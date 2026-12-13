@@ -27,7 +27,6 @@ _REQUESTS = (
     ("org.repair", {"org": _ORG}),
     ("org.repair", {"apply": True}),
     ("org.invite", {"org": _ORG}),
-    ("org.execute", {}),
     ("org.join", {}),
     ("org.leave", {"org": _ORG}),
     ("org.remove", {"org": _ORG, "user": "user:bob@example.test"}),
@@ -104,10 +103,9 @@ def org_ipc(tmp_path, monkeypatch):
         create=settle,
         repair=settle,
         invite=settle,
-        execute=settle,
         join=settle,
         leave=settle,
-        leave_prepare=lambda *args, **kwargs: (settle(), False),
+        leave_prepare=settle,
         remove=settle,
         delete=settle,
         network=settle,
@@ -143,7 +141,7 @@ def org_ipc(tmp_path, monkeypatch):
 def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, params):
     app, actor, commands = org_ipc
     monkeypatch.setattr(actor, "_call_timeout_s", _TIMEOUT_SECONDS)
-    if method in {"org.execute", "org.join"}:
+    if method == "org.join":
         params = {"link": _join_link()}
 
     entered, release = Event(), Event()
@@ -175,16 +173,16 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
     assert commands[0].done.wait(5)
     assert blocker.done.is_set() and blocker.error is None
     assert commands[0].error is None
-    expected = ({"org": _ORG}, False) if method == "org.leave" else {"org": _ORG}
-    assert commands[0].outcome == expected
+    assert commands[0].outcome == {"org": _ORG}
 
 
 def test_only_org_methods_that_dispatch_the_actor_declare_its_timeout():
+    """``org.request`` reaches the actor through ``org.join`` once its request is approved."""
     methods = {
         spec.name for spec in METHOD_REGISTRY.specs
         if any(error.code == "ORG_ACTOR_TIMEOUT" for error in spec.errors)
     }
-    assert methods == {method for method, _params in _REQUESTS}
+    assert methods == {method for method, _params in _REQUESTS} | {"org.request"}
 
 
 def test_other_actor_errors_still_fail_closed(org_ipc, monkeypatch):

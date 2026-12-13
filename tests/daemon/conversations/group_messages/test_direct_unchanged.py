@@ -68,7 +68,6 @@ def _direct_script(booted: GroupDaemon, monkeypatch) -> list[dict[str, Any]]:
         answers.append(handle(booted, "conversations.history", BOUND_TARGET, conversationId=head["conversationId"]))
         answers.append(handle(booted, "conversations.history", BOUND_TARGET,
                               conversationId=head["conversationId"], mode="tail", limit=1))
-    answers.append(handle(booted, "message.history", BOUND_TARGET, conversationId=sent["conversationId"]))
     answers.append(handle(booted, "conversations.list", "alpha"))
     return answers
 

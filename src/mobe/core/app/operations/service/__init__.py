@@ -31,4 +31,5 @@ from .types import (
     ServicePlatform as ServicePlatform,
     ServiceStatus as ServiceStatus,
     SupervisionState as SupervisionState,
+    ServiceUnitPathError as ServiceUnitPathError,
 )

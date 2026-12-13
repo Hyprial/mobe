@@ -51,9 +51,6 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 	memberAdmits := newMemberAdmitBroker(writer)
 	eng.AdmissionDescription = descriptions.read
 	eng.MemberAdmit = memberAdmits.admit
-	eng.OrgLeaveNotice = func(spaceID string) {
-		logf("org-leave-notice received space=%q", spaceID)
-	}
 
 	lines := make(chan []byte)
 	scanErr := make(chan error, 1)
@@ -219,6 +216,18 @@ func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writ
 			return writeError(writer, err, proto.CodeInternal, command.RequestID)
 		}
 		return writeResponse(writer, proto.MobileUnexposed(command.Port), command.RequestID)
+	case "mailbox-seal":
+		authPub, ciphertext, err := eng.MailboxSeal(command.MailboxSeal.Binding, command.MailboxSeal.Payload)
+		if err != nil {
+			return writeResponse(writer, proto.Error(codeFor(err, proto.CodeInternal), "Mailbox seal failed."), command.RequestID)
+		}
+		return writeResponse(writer, proto.MailboxSealed(authPub, ciphertext), command.RequestID)
+	case "mailbox-open":
+		payload, expiresAtMs, err := eng.MailboxOpen(command.MailboxOpen.AuthorityServerPublic, command.MailboxOpen.Binding, command.MailboxOpen.Ciphertext)
+		if err != nil {
+			return writeResponse(writer, proto.Error(codeFor(err, proto.CodeInternal), "Mailbox open failed."), command.RequestID)
+		}
+		return writeResponse(writer, proto.MailboxOpened(expiresAtMs, payload), command.RequestID)
 	case "peer-key":
 		found, public, err := eng.PeerKey(command.Addr)
 		if err != nil {
@@ -312,6 +321,10 @@ func codeFor(err error, fallback string) string {
 		return proto.CodePortInUse
 	case errors.Is(err, keys.ErrInvalid):
 		return proto.CodeKeyFileInvalid
+	case errors.Is(err, engine.ErrMailboxBoxInvalid):
+		return proto.CodeMailboxBoxInvalid
+	case errors.Is(err, engine.ErrMailboxBoxExpired):
+		return proto.CodeMailboxBoxExpired
 	default:
 		return fallback
 	}

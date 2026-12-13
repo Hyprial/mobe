@@ -11,7 +11,11 @@ from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import directory as directory_composition
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
-from tests.support.tailnet_membership import FakeMembershipSidecar, member
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    make_tailnet_service,
+    member,
+)
 
 
 _INTERVAL = 60.0
@@ -185,11 +189,18 @@ def test_a_continuously_online_holder_is_reached_while_others_flap(
         runtime.close()
 
 class _LeaveStore:
+    def __init__(self, orgs: tuple[str, ...] = ("group-left",)) -> None:
+        self._orgs = list(orgs)
+        self.leave_requests: list[tuple[str, str, dict[str, object]]] = []
+
+    def orgs(self) -> list[str]:
+        return list(self._orgs)
+
     def remove_device(self, *_args, **_kwargs) -> bool:
         return True
 
-    def put_leave_request(self, *_args, **_kwargs) -> None:
-        return None
+    def put_leave_request(self, org: str, user: str, record: dict[str, object]) -> None:
+        self.leave_requests.append((org, user, dict(record)))
 
 
 def _leave_org(home, monkeypatch) -> None:
@@ -208,13 +219,15 @@ def _leave_org(home, monkeypatch) -> None:
         sidecar = authority.for_device("reader@example", "node-reader")
         sidecar.membership_request("roster-fetch", {"tailnetId": directory.space_id})
         discarded = []
+        leave_store = _LeaveStore(("group-left",))
         service = OrgNetworkService(
             fs=fs,
             home=home,
             node_id="node-reader",
             owner="user:reader@example",
-            store=_LeaveStore(),
+            store=leave_store,
             membership_request=sidecar.membership_request,
+            tailnet=make_tailnet_service(home, rpc=sidecar.membership_request),
             discard_member_replicas=lambda *args, **kwargs: discarded.append((args, kwargs)),
         )
         monkeypatch.setattr(service, "_require_allows", lambda **_kwargs: None)
@@ -222,8 +235,12 @@ def _leave_org(home, monkeypatch) -> None:
         result = confirm_removal(service.leave, "group-left")
         assert result["phase"] == "complete"
         assert result["deviceIds"] == ["node-reader"]
-        assert result["tailnetUnchanged"] is True
+        assert result["tailnetUnchanged"] is False
+        assert sidecar.membership_request("membership-status", {})["tailnets"] == []
         assert authority.tailnets[directory.space_id]["members"]["node-reader"]["state"] == "active"
+        assert [
+            (org, user, rec["operationId"]) for org, user, rec in leave_store.leave_requests
+        ] == [("group-left", "reader@example", result["operationId"])]
         assert discarded == [(
             ("group-left", directory.space_id, acl.space_id),
             {"expected_owner": "user:owner@example", "operation_id": result["operationId"]},

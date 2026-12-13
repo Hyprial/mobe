@@ -9,7 +9,7 @@
 
 ## 组件与数据
 
-- `pages/ContactsPage.tsx`、`features/agents/impl/`：创建、目录、配置和管理动作；共享展示，不复制预览页。
+- `features/account/impl/contacts/ContactsView.tsx` 提供共享 Agent 目录。`features/agents/impl/edit/AgentEditView.tsx` 和 `features/agents/impl/panel/AgentPanelView.tsx` 承载创建、编辑和管理动作。
 - `features/agent-provider/`：Key/Auth 共享清单与空状态；原生 Auth 读能力独立注入。
 - `agent.list.runState` 是运行状态来源，凭据/平台在线不替代运行观测；筛选在目录结果上进行。
 - 创建只写记录及凭据；配置模型后显式启动。点击“开始对话”才打开聊天，真实已有会话仍读后端。

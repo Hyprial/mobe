@@ -2,7 +2,7 @@
  * Decision record (PR 1f/F0b, 2026-11-14):
 - The shell hides a destination whose source or port is absent (hiddenPages).
   Navigation that starts inside a page does not pass through the rail, so an
-  entry point elsewhere would land on the start page silently.
+  entry point elsewhere would land on the chat page silently.
 - This module is the one shared fact for such entry points: the shell
   provides the hidden set, and a control that navigates to another
   destination renders only when `usePageAvailable(page)` is true.

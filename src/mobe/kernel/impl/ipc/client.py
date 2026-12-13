@@ -24,10 +24,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import ExitStack
 import errno
+from functools import lru_cache
 import json
 import math
 import os
-import socket
 from pathlib import Path
 import time
 from typing import Any, TYPE_CHECKING
@@ -35,7 +35,6 @@ from uuid import uuid4 as _stdlib_uuid4
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.ports import RequestPortError
-from .cancellation import current_request_cancellation
 
 if TYPE_CHECKING:
     from mobe.kernel.impl.manysys.interface import LocalIpcStream
@@ -105,6 +104,35 @@ def _tty_viewer_max_seconds() -> float:
     if not math.isfinite(value) or value < 0.0:
         return _TTY_VIEWER_MAX_SECONDS
     return value
+
+
+@lru_cache(maxsize=1)
+def _declared_method_timeouts() -> dict[str, float]:
+    from mobe.kernel.impl.contracts.daemon.request_declarations import (
+        daemon_request_declarations,
+    )
+
+    timeouts: dict[str, float] = {}
+    for entry in daemon_request_declarations():
+        name = entry.get("name")
+        declared = entry.get("timeoutSeconds")
+        if (
+            isinstance(name, str)
+            and isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and 0 < declared <= _DAEMON_IPC_ROUNDTRIP_MAX_SECONDS
+        ):
+            timeouts[name] = float(declared)
+    return timeouts
+
+
+def _default_request_timeout(method: str) -> float:
+    if os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS") is not None:
+        return _daemon_ipc_roundtrip_seconds()
+    declared = _declared_method_timeouts().get(method)
+    if declared is not None:
+        return declared
+    return _DAEMON_IPC_ROUNDTRIP_SECONDS
 
 
 def _restore_wait_budget() -> float:
@@ -198,7 +226,7 @@ def daemon_request(
     active = resolve_clock()
     active = time if active is None else active
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     if timeout_allowance:
         timeout += timeout_allowance
     budget = _restore_wait_budget() if restore_wait is None else restore_wait
@@ -239,7 +267,7 @@ def daemon_request_once(
 
     clock = time if clock is None else clock
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     request_id = str((uuid4 or _stdlib_uuid4)())
     frame: JsonObject = {"version": 1, "id": request_id, "method": method}
     if tty_fd is not None:
@@ -253,11 +281,7 @@ def daemon_request_once(
     if params is not None:
         frame["params"] = params
     client: "LocalIpcStream | None" = None
-    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None
-    unsubscribe = None
     try:
-        if cancellation is not None and cancellation.cancelled:
-            raise ipc_errors.DaemonDisconnectedError("credential probe cancelled before dispatch")
         try:
             client = _connect_daemon_socket(socket_path, timeout, clock=clock)
         except OSError as error:
@@ -270,14 +294,6 @@ def daemon_request_once(
                 f"cannot connect to the Harness daemon socket "
                 f"{socket_path}: {error}"
             ) from error
-        if cancellation is not None:
-            def disconnect() -> None:
-                try:
-                    client.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-            unsubscribe = cancellation.subscribe(disconnect)
         try:
             client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
         except OSError as error:
@@ -388,8 +404,6 @@ def daemon_request_once(
             f"{socket_path} to answer method {method!r}",
         ) from error
     finally:
-        if unsubscribe is not None:
-            unsubscribe()
         try:
             if client is not None:
                 client.close()

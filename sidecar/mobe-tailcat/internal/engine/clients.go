@@ -304,9 +304,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 			e.mu.Unlock()
 			go func() {
 				defer e.wg.Done()
-				if spaceID := member.ServeControl(conn, pub.String()); spaceID != "" && e.OrgLeaveNotice != nil {
-					e.OrgLeaveNotice(spaceID)
-				}
+				member.ServeControl(conn, pub.String())
 				e.mu.Lock()
 				delete(e.controlPairs, conn)
 				e.mu.Unlock()

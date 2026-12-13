@@ -19,9 +19,9 @@ from mobe.core.edge.api.request_catalog.conversations.examples import CONVERSATI
 from mobe.core.edge.api.request_catalog.conversations.group_examples import GROUP_EXAMPLES
 from mobe.core.edge.api.request_catalog.conversations.groups import GROUP_BINDINGS
 from mobe.kernel import validate_method_example_set
-from mobe.core.edge.api.request_http.catalog import build_view
-from mobe.core.edge.api.request_http.config import Budgets, RequestHttpConfig
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.catalog import build_view
+from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 HOST_ONLY = frozenset({"from", "actor", "sessionRef", "onBehalfOf"})
 CALLER = {

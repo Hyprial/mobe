@@ -17,12 +17,12 @@ class _NativeAuthObserver:
         self._proof = proof
         self._observer = observer
 
-    def turn_started(self, delivery, *, started_at_ms):
+    def turn_started(self, delivery, *, started_at_ms, turn_id):
         callback = getattr(self._observer, "turn_started", None)
         if callable(callback):
-            callback(delivery, started_at_ms=started_at_ms)
+            callback(delivery, started_at_ms=started_at_ms, turn_id=turn_id)
 
-    def __call__(self, delivery, result, *, started_at_ms, ended_at_ms, tool_names):
+    def __call__(self, delivery, result, *, started_at_ms, ended_at_ms, tool_names, turn_id):
         if (result.status == HarnessResultStatus.COMPLETED and result.output.strip()
                 and result.error is None and result.failure_code is None
                 and result.delivery_id == delivery.delivery_id and result.recipient == delivery.recipient
@@ -30,4 +30,4 @@ class _NativeAuthObserver:
             self._proof.confirm(ended_at_ms)
         if self._observer is not None:
             self._observer(delivery, result, started_at_ms=started_at_ms,
-                           ended_at_ms=ended_at_ms, tool_names=tool_names)
+                           ended_at_ms=ended_at_ms, tool_names=tool_names, turn_id=turn_id)

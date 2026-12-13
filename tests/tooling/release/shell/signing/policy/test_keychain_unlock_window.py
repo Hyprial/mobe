@@ -3,12 +3,12 @@
 Decision record (t1rd / owner 2026-12-10, S4b):
 - In `.github/workflows/package-clients.yml::desktop-macos-signed`, the signing
   keychain must stay locked during dependency installation and building
-  (npm, cargo, rustup, tauri build, uv pip/sync, build-wheel.sh, stage_runtime)
+  (npm, cargo, rustup, tauri build, uv pip/sync and other dependency tools)
   AND during post-sign verification (`verify_signed`, `--verify-only`,
-  `verify_runtime`), launch smokes, and app execution (`smoke_bundle.py`,
+  bootstrap validation), launch smokes, and app execution (`smoke_bundle.py`,
   `smoke_sigterm`, `smoke_kill9`, `mobe-desktop`, `open -a`).
-- The keychain may be unlocked only after the unsigned app bundle and runtime
-  are staged by a dedicated pre-unlock `--build-only` step, and must be locked
+- The keychain may be unlocked only after the unsigned thin app bundle and
+  bootstrap metadata are staged by a dedicated pre-unlock `--build-only` step, and must be locked
   (with original search list restored) by an `if: always()` step immediately
   after the `--developer-id --from-staged` signing step (which runs ONLY
   `sign_preflight`, `sign`, and unverified handoff recording) — before

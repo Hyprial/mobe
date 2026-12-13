@@ -147,15 +147,23 @@ impl Job {
     }
 }
 
-pub fn spawn_child(
+pub fn spawn_child<S: AsRef<std::ffi::OsStr>>(
     command: &LaunchCommand,
-    args: &[&str],
+    args: &[S],
     stderr: Option<File>,
+    capture_stderr: bool,
 ) -> io::Result<Spawned> {
     let job = Job::new()?;
-    let stderr = match stderr {
-        Some(file) => Stdio::from(file),
-        None => Stdio::null(),
+    if stderr.is_some() && capture_stderr {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let stderr = if capture_stderr {
+        Stdio::piped()
+    } else {
+        match stderr {
+            Some(file) => Stdio::from(file),
+            None => Stdio::null(),
+        }
     };
     let mut process = Command::new(command.program());
     process
@@ -180,6 +188,13 @@ pub fn spawn_child(
     }
     let stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+    let stderr = if capture_stderr {
+        Some(File::from(OwnedHandle::from(
+            child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?,
+        )))
+    } else {
+        None
+    };
     Ok(Spawned {
         process: Process {
             child: Mutex::new(child),
@@ -188,6 +203,7 @@ pub fn spawn_child(
         },
         stdin: File::from(OwnedHandle::from(stdin)),
         stdout: File::from(OwnedHandle::from(stdout)),
+        stderr,
     })
 }
 
@@ -267,7 +283,7 @@ mod tests {
 
     fn spawn_cmd(script: &[&str]) -> Spawned {
         let command = LaunchCommand::new("cmd.exe").with_prefix(["/d", "/c"]);
-        spawn_child(&command, script, None).unwrap()
+        spawn_child(&command, script, None, false).unwrap()
     }
 
     fn wait_exit(process: &Process, timeout: Duration) -> Option<ExitStatus> {

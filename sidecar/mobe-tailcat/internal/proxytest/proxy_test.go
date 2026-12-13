@@ -29,7 +29,7 @@ import (
 )
 
 func TestProxyEnvironment(t *testing.T) {
-	for _, variable := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
+	for _, variable := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "MOBE_PROXY"} {
 		for _, status := range []int{200, 407} {
 			t.Run(fmt.Sprintf("%s/%d", variable, status), func(t *testing.T) {
 				requests := make(chan string, 8)
@@ -46,7 +46,11 @@ func TestProxyEnvironment(t *testing.T) {
 				defer upstream.Close()
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					requests <- r.Method + " " + r.Host
-					if r.Header.Get("Proxy-Authorization") != "Basic ZmFrZS11c2VyOmZha2UtcHJveHktc2VjcmV0" {
+					if variable == "MOBE_PROXY" {
+						if r.Header.Get("Proxy-Authorization") != "" {
+							t.Error("managed proxy sent unexpected authentication")
+						}
+					} else if r.Header.Get("Proxy-Authorization") != "Basic ZmFrZS11c2VyOmZha2UtcHJveHktc2VjcmV0" {
 						t.Error("missing proxy authentication")
 					}
 					if status != 200 {
@@ -83,6 +87,13 @@ func TestProxyEnvironment(t *testing.T) {
 				defer cancel()
 				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProxyChild$", "-test.v")
 				cmd.Env = []string{"HOME=" + t.TempDir(), fmt.Sprintf("MOBE_PROXY_TEST_CHILD=%d", status), "NO_PROXY=127.0.0.1,localhost,::1", variable + "=" + strings.Replace(proxy.URL, "http://", "http://fake-user:fake-proxy-secret@", 1), "TEST_PROXY=" + proxy.URL}
+				if variable == "MOBE_PROXY" {
+					cmd.Env = []string{
+						"HOME=" + t.TempDir(), fmt.Sprintf("MOBE_PROXY_TEST_CHILD=%d", status),
+						"HTTP_PROXY=" + proxy.URL, "HTTPS_PROXY=" + proxy.URL,
+						"MOBE_PROXY=" + proxy.URL, "TEST_PROXY=" + proxy.URL, "NO_PROXY=localhost,.localhost",
+					}
+				}
 				out, err := cmd.CombinedOutput()
 				if strings.Contains(string(out), "fake-user") || strings.Contains(string(out), "fake-proxy-secret") {
 					t.Fatal("proxy credential leaked")

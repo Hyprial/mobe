@@ -38,6 +38,7 @@
 import { ClientError, DomainError, accessRefusal, methodRefusal, type MethodAccess } from '../../../../client';
 
 export const CHAT_SEND_OPERATION_KEY_NAME = 'mobe.gui.chat.send.operationKey';
+const CHAT_SEND_SESSION_NAME = 'mobe.gui.chat.send.session';
 export const CHAT_SEND_ACCEPTED_NOTICE = '消息已提交。';
 export const CHAT_SEND_UNKNOWN_NOTICE = '发送结果未知；不会自动重发，可用该操作键手动查询。';
 export const CHAT_SEND_STORE_FAILED_NOTICE = '无法保存恢复键，发送未开始。';
@@ -90,6 +91,8 @@ export interface ChatSendParams {
   readonly summary: string;
   readonly conversationId?: string;
   readonly idempotencyKey: string;
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
 }
 
 /** Frozen contract v1: the generated `message.send` / `message.send.key_lookup`. */
@@ -102,8 +105,9 @@ export interface ChatSendIntent {
   readonly to: readonly string[];
   readonly message: string;
   readonly summary?: string;
-  /** Omitted for a first message: the daemon names the default conversation. */
   readonly conversationId?: string;
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
 }
 
 export type ChatSendRefusal =
@@ -154,6 +158,7 @@ export interface ChatSendApi {
 export interface ChatSendOptions {
   readonly access?: MethodAccess;
   readonly storage?: ChatSendStorage;
+  readonly session?: { readonly actor: string; readonly generation: string };
   readonly randomBytes?: (count: number) => Uint8Array;
 }
 
@@ -206,36 +211,51 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
   const storage = options.storage ?? defaultStorage();
   const randomBytes = options.randomBytes
     ?? ((count: number) => globalThis.crypto.getRandomValues(new Uint8Array(count)));
+  const session = options.session ? JSON.stringify([options.session.actor, options.session.generation]) : undefined;
+  let storageEpoch = 0;
+
+  function removeStoredOperation(): void {
+    storage.removeItem(CHAT_SEND_OPERATION_KEY_NAME);
+    if (session !== undefined) storage.removeItem(CHAT_SEND_SESSION_NAME);
+  }
 
   function pendingOperationKey(): string | null {
     try {
       const stored = storage.getItem(CHAT_SEND_OPERATION_KEY_NAME);
-      return stored === null ? null : stored;
+      if (stored === null || session === undefined) return stored;
+      const owner = storage.getItem(CHAT_SEND_SESSION_NAME);
+      if (owner === null) storage.setItem(CHAT_SEND_SESSION_NAME, session);
+      else if (owner !== session) {
+        removeStoredOperation();
+        return null;
+      }
+      return stored;
     } catch {
       return null;
     }
   }
 
-  function clearStorage(): void {
+  function clearStorage(operationKey?: string): void {
     try {
-      storage.removeItem(CHAT_SEND_OPERATION_KEY_NAME);
-    } catch {
-      return;
-    }
-  }
-
-  function clearStorageIfCurrent(operationKey: string): void {
-    try {
-      if (storage.getItem(CHAT_SEND_OPERATION_KEY_NAME) === operationKey) {
-        storage.removeItem(CHAT_SEND_OPERATION_KEY_NAME);
+      if (session !== undefined && storage.getItem(CHAT_SEND_SESSION_NAME) !== session) return;
+      if (operationKey === undefined || storage.getItem(CHAT_SEND_OPERATION_KEY_NAME) === operationKey) {
+        removeStoredOperation();
       }
     } catch {
       return;
     }
   }
 
+  function clearStorageIfCurrent(operationKey: string, epoch: number): void {
+    if (epoch === storageEpoch) clearStorage(operationKey);
+  }
+
   function persist(operationKey: string): boolean {
     try {
+      if (session !== undefined) {
+        storage.setItem(CHAT_SEND_SESSION_NAME, session);
+        if (storage.getItem(CHAT_SEND_SESSION_NAME) !== session) return false;
+      }
       storage.setItem(CHAT_SEND_OPERATION_KEY_NAME, operationKey);
       return storage.getItem(CHAT_SEND_OPERATION_KEY_NAME) === operationKey;
     } catch {
@@ -249,11 +269,16 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
     const message = typeof intent.message === 'string' ? intent.message : '';
     if (message.trim().length === 0) return null;
     if (intent.conversationId !== undefined && !conversationIdOf(intent.conversationId)) return null;
+    if (intent.kind !== undefined && intent.kind !== 'message' && intent.kind !== 'recap') return null;
+    if (intent.tags !== undefined && (!Array.isArray(intent.tags) || !intent.tags.every(nonEmpty))) return null;
     const summary = (intent.summary ?? summaryOf(message)).trim();
     if (summary.length === 0) return null;
+    const tags = intent.tags && intent.tags.length > 0 ? [...intent.tags] : undefined;
     return {
       to: [intent.to[0]], message, summary,
       ...(intent.conversationId === undefined ? {} : { conversationId: intent.conversationId }),
+      ...(intent.kind === undefined ? {} : { kind: intent.kind }),
+      ...(tags === undefined ? {} : { tags }),
       idempotencyKey: '',
     };
   }
@@ -285,6 +310,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
     storageName: CHAT_SEND_OPERATION_KEY_NAME,
     pendingOperationKey,
     clear() {
+      storageEpoch += 1;
       clearStorage();
     },
     async send(intent) {
@@ -311,13 +337,14 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
         return refusal('store-failed', CHAT_SEND_STORE_FAILED_NOTICE);
       }
       const target = params.to[0];
+      const epoch = storageEpoch;
       try {
         const raw = await port.send({ ...params, idempotencyKey: operationKey });
         const accepted = acceptedSend(raw, operationKey, target, params.conversationId);
         if (accepted === null) {
           return { status: 'unknown', operationKey, reason: 'response-mismatch', notice: CHAT_SEND_UNKNOWN_NOTICE };
         }
-        clearStorageIfCurrent(operationKey);
+        clearStorageIfCurrent(operationKey, epoch);
         return {
           status: 'accepted', operationKey, conversationId: accepted.conversationId,
           messageId: accepted.messageId, notice: CHAT_SEND_ACCEPTED_NOTICE,
@@ -325,16 +352,16 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
       } catch (error) {
         const transportRefusal = methodRefusal(error);
         if (transportRefusal !== null) {
-          clearStorageIfCurrent(operationKey);
+          clearStorageIfCurrent(operationKey, epoch);
           return methodRefused(transportRefusal.code, transportRefusal.source ?? 'message.send');
         }
         if (error instanceof ClientError && error.dispatch === 'not-dispatched') {
-          clearStorageIfCurrent(operationKey);
+          clearStorageIfCurrent(operationKey, epoch);
           return refusal('capability-unavailable', `发送未开始：${error.code}。`);
         }
         if (error instanceof ClientError && error.dispatch === 'dispatched'
           && Object.hasOwn(DEFINITIVE_SEND_REFUSALS, error.code)) {
-          clearStorageIfCurrent(operationKey);
+          clearStorageIfCurrent(operationKey, epoch);
           const data = error instanceof DomainError ? error.data : undefined;
           return {
             status: 'refused', operationKey, reason: 'dispatch-refused', code: error.code,
@@ -416,6 +443,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
       };
     },
     async recover() {
+      const epoch = storageEpoch;
       const operationKey = pendingOperationKey();
       if (operationKey === null) return { status: 'idle', notice: CHAT_SEND_NO_RECOVERY_NOTICE };
       if (!OPERATION_KEY_PATTERN.test(operationKey)) {
@@ -432,7 +460,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
       }
       if (isObject(raw) && raw.status === 'accepted' && raw.commandId === operationKey
         && nonEmpty(raw.conversationId) && nonEmpty(raw.messageId)) {
-        clearStorageIfCurrent(operationKey);
+        clearStorageIfCurrent(operationKey, epoch);
         return {
           status: 'accepted', operationKey, conversationId: raw.conversationId,
           messageId: raw.messageId, notice: CHAT_SEND_RECOVERY_ACCEPTED_NOTICE,

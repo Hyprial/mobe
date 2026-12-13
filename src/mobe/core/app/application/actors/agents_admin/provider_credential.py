@@ -39,8 +39,6 @@ from mobe.identity import (
     AgentSecretStore,
     NativeCredentialError,
     install_native_credential_set,
-    inspect_native_credentials,
-    remove_native_credentials,
 )
 from mobe.kernel import DaemonRequestError, atomic_json_write, ipc_errors
 
@@ -50,21 +48,6 @@ _DEFAULT_LOCK = threading.Lock()
 
 class _AgentProviderMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
-
-    def _handle_native_auth_list(
-        self, params: JsonObject, *, trusted_message_origin: str | None = None,
-    ) -> dict[str, object]:
-        """List owned native file metadata; no Key-store or launch inference."""
-        attribution = {key: value for key, value in params.items() if key != "actor"}
-        operator, _ = self._identity_binding_operator(attribution, trusted_message_origin=trusted_message_origin)
-        if not operator:
-            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "native Auth inventory requires the local operator")
-        try:
-            return native_auth_records(self, params)
-        except AgentError as error:
-            raise DaemonRequestError(error.code, "native Auth agent inventory unavailable") from error
-        except AgentHomeError as error:
-            raise DaemonRequestError(AgentError.code, "native Auth agent home unavailable") from error
 
     def _handle_agent_provider_request(
         self, method: str, params: JsonObject, *, trusted_message_origin: str | None,
@@ -100,9 +83,6 @@ class _AgentProviderMixin:
                 raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "only the host operator may change the provider default")
             self._refuse_user_agent_credential(params, "log in")
             return handle_provider_login(self, params)
-        if method == "agent.provider.logout":
-            self._refuse_user_agent_credential(params, "log out")
-            return handle_provider_logout(self, params)
         if method == "agent.provider.default":
             reference = self._agent_registry.default_claude_credential()
             result = handle_provider_default(
@@ -234,58 +214,10 @@ def _owned_agent(application: Any, actor: str) -> Any:
     if agent.owner != application.owner:
         raise DaemonRequestError(
             ipc_errors.TARGET_NOT_AUTHORIZED,
-            f"agent {agent.actor} belongs to {agent.owner}; provider login and "
-            "logout act only on agents owned by the user this daemon is logged in as",
+            f"agent {agent.actor} belongs to {agent.owner}; provider login "
+            "acts only on agents owned by the user this daemon is logged in as",
         )
     return agent
-
-
-def native_auth_records(application: Any, params: JsonObject) -> dict[str, object]:
-    """Keep unavailable records visible without exposing paths or secrets."""
-    actor = params.get("actor")
-    agents = ([_owned_agent(application, actor)] if actor is not None else
-              [agent for agent in application.agents.list()
-               if agent.owner == application.owner])
-    harnesses = [params["harness"]] if "harness" in params else sorted(NATIVE_CREDENTIAL_FILES)
-    records = []
-    for agent in agents:
-        for harness in harnesses:
-            error_code = None
-            try:
-                receipt = application._agent_registry.home_receipt(agent.actor, require_ready=False)
-                observation = inspect_native_credentials(
-                    Path(receipt.path), harness,
-                    import_record=application._agent_registry.native_credential_import_record(agent.actor),
-                )
-            except (NativeCredentialError, AgentError, AgentHomeError, OSError) as error:
-                error_code = error.code if isinstance(error, NativeCredentialError) else ipc_errors.DAEMON_ERROR
-                observation = {"state": "unavailable", "files": [], "missingFiles": []}
-            if observation["state"] == "absent":
-                continue
-            records.append({
-                "actor": agent.uri, "displayName": agent.display_name or agent.actor,
-                "harness": harness, **observation, "errorCode": error_code,
-                "importedAt": observation.get("importedAt"),
-                "startupConfirmedAt": observation.get("startupConfirmedAt"),
-            })
-    return {"ok": True, "records": records}
-
-
-def handle_provider_logout(application: Any, params: JsonObject) -> dict[str, object]:
-    """Remove the provider's credential files from the agent's secrets tree."""
-
-    actor = _required_string(params.get("actor"), "actor")
-    provider = _required_string(params.get("provider"), "provider")
-    agent = _owned_agent(application, actor)
-    receipt = application._agent_registry.home_receipt(agent.actor, require_ready=False)
-    try:
-        removed = remove_native_credentials(
-            Path(receipt.path), provider,
-            import_record=application._agent_registry.native_credential_import_record(agent.actor),
-        )
-    except NativeCredentialError as error:
-        raise DaemonRequestError(error.code, error.message) from error
-    return {"ok": True, "actor": agent.actor, **removed}
 
 
 def handle_provider_default(

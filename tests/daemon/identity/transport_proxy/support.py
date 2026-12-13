@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from mobe.core.app.application.onboarding import _OnboardingAssemblyMixin
+from mobe.kernel import secure_private_directory
 from tests.shell.login.oidc_merge.support import ForwardingProxy, clear_proxy_environment
 from tests.support.runtime._tmp import mobe_test_tmp_root
 from tests.support.runtime.environment import home_with_node_id
@@ -54,7 +55,7 @@ class AssemblyApp(_OnboardingAssemblyMixin):
 
 
 def seed_login(home: Path) -> None:
-    home.mkdir(parents=True, exist_ok=True)
+    secure_private_directory(home, create=True, mode=0o700)
     (home / "settings.json").write_text(
         json.dumps(
             {
@@ -107,6 +108,8 @@ class RecordingGateway:
 
 def promoted_inputs(home: Path) -> tuple[Any, Any, Any]:
     """A runtime, an application and a context the promoted install accepts."""
+
+    secure_private_directory(home, create=True, mode=0o700)
 
     runtime = SimpleNamespace(
         operation_service=None,

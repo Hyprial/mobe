@@ -1,3 +1,12 @@
+/**
+ * Retired input (GUI rework F-d1, 2026-12-08): the journey used to sign the
+ * preview in through the first-run actions before authorizing the Feishu channel.
+ * The first-run state and its actions are deleted; the initial session already
+ * carries the baseline Squire, and the retained cases assert the projection
+ * contract without the deleted entry: authorization connects only for an existing
+ * Agent, a failure flow keeps it unconnected, and the channel is projected onto the
+ * bound Agent only.
+ */
 import { createInitialSession } from '../../../src/dev/session/initial-session';
 import { sessionReducer } from '../../../src/dev/session/session-reducer';
 import {
@@ -8,10 +17,7 @@ import {
 
 describe('J4 Feishu session projections', () => {
   it('J4 session: authorization only connects when the Agent exists and failure keeps it unconnected', () => {
-    let state = sessionReducer(createInitialSession(), {
-      type: 'first-run-select-provider',
-      provider: 'service-a',
-    });
+    let state = createInitialSession();
     expect(state.messageConnection).toBe('not-connected');
 
     state = sessionReducer(state, {
@@ -20,16 +26,7 @@ describe('J4 Feishu session projections', () => {
     });
     expect(state.messageConnection).toBe('not-connected');
 
-    state = sessionReducer(state, {
-      type: 'first-run-select-model-method',
-      method: 'account',
-    });
-    for (const step of ['account', 'model', 'conversation'] as const) {
-      state = sessionReducer(state, { type: 'first-run-submit', step });
-      state = sessionReducer(state, { type: 'first-run-succeed', step });
-    }
-    const squire = state.agents.find((agent) => agent.id === 'agent-squire');
-    expect(squire).toBeTruthy();
+    expect(state.agents.some((agent) => agent.id === 'agent-squire')).toBe(true);
 
     const authorized = sessionReducer(state, {
       type: 'feishu-authorize',
@@ -51,12 +48,7 @@ describe('J4 Feishu session projections', () => {
 
 describe('J4 channel projection (J2 regression)', () => {
   it('projects the Feishu channel onto the bound Agent only', () => {
-    let state = createInitialSession();
-    for (const step of ['account', 'model', 'conversation'] as const) {
-      state = sessionReducer(state, { type: 'first-run-submit', step });
-      state = sessionReducer(state, { type: 'first-run-succeed', step });
-    }
-    state = sessionReducer(state, {
+    let state = sessionReducer(createInitialSession(), {
       type: 'agent-create',
       draft: {
         displayName: '整理助手',
@@ -75,6 +67,8 @@ describe('J4 channel projection (J2 regression)', () => {
     const after = selectAgentSeed(state).agents;
     const squire = after.find((agent) => agent.id === 'agent-squire');
     const created = after.find((agent) => agent.id !== 'agent-squire');
+    expect(created).toBeDefined();
+    expect(before.find((agent) => agent.id === created!.id)?.channelServiceId).not.toBe(FEISHU_CHANNEL_ID);
     expect(squire?.channelServiceId).toBe(FEISHU_CHANNEL_ID);
     expect(created?.channelServiceId).not.toBe(FEISHU_CHANNEL_ID);
 

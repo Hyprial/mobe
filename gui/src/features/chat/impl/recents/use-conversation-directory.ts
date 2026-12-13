@@ -1,0 +1,78 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.10, §2.2, §3.2 R5, §3.3 Q3, layer D):
+ * - One directory hook serves both the sidebar recent list and the ⌘K search popover so neither duplicates
+ *   conversation reads or disagrees on order, previews, unread counts or avatars.
+ * - Conversation heads come from the connection's shared `ConnectedChatController`. Without `messageRead` the hook
+ *   reports `unavailable` with no rows; a read-only connection (no `chatTargets`) lists its conversations (layer G).
+ * - Previews and unread counts come only from `ports.unread` (`conversations.unread.list`). When that port is
+ *   absent (or when there are no listed conversations), nothing is called and rows carry no preview or badge.
+ *   A failed unread read keeps the last good summary rather than failing the directory.
+ * - Avatars resolve in one batch through `useAvatars` from `features/avatar`.
+ */
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import type { GuiCapabilities } from '../../../../app/capabilities';
+import type { SessionTarget } from '../../../../state/gui-view-model';
+import { useAvatars } from '../../../avatar';
+import { useSharedConnectedChat } from '../controller/shared-connected-chat';
+import type { ConversationPorts } from '../ports';
+import { unreadStore } from './unread-store';
+import {
+  recentRows,
+  recentsViewModel,
+  type RecentRow,
+  type RecentsStatus,
+} from './recents-view-model';
+
+const noSubscription = () => () => {};
+const noSnapshot = () => null;
+const noUnread = () => undefined;
+
+export interface ConversationDirectoryInput {
+  readonly capabilities: GuiCapabilities;
+  readonly ports?: Pick<ConversationPorts, 'avatar' | 'unread'>;
+}
+
+export interface ConversationDirectory {
+  readonly status: RecentsStatus;
+  readonly rows: readonly RecentRow[];
+  readonly targets: readonly SessionTarget[];
+  readonly error: string | null;
+  readonly retry?: () => void;
+}
+
+/** Shared recent-conversation directory with optional unread/preview enrichment and batch avatars. */
+export function useConversationDirectory({
+  capabilities,
+  ports,
+}: ConversationDirectoryInput): ConversationDirectory {
+  const controller = useSharedConnectedChat(capabilities);
+  const snapshot = useSyncExternalStore(
+    controller?.subscribe ?? noSubscription,
+    controller?.getSnapshot ?? noSnapshot,
+  );
+  const baseRows = useMemo(
+    () => (snapshot ? recentRows(snapshot) : []),
+    [snapshot],
+  );
+  const avatarKeys = useMemo(
+    () => baseRows.map(row => row.avatar.key),
+    [baseRows],
+  );
+  const avatars = useAvatars(ports?.avatar, avatarKeys);
+  const unreadPort = ports?.unread;
+  const store = useMemo(() => unreadPort ? unreadStore(unreadPort) : undefined, [unreadPort]);
+  const effectiveUnread = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getSnapshot ?? noUnread);
+  useEffect(() => { store?.setHeads(baseRows); }, [store, baseRows]);
+  const view = useMemo(
+    () => recentsViewModel(snapshot, null, 0, { unread: effectiveUnread, avatars }),
+    [snapshot, effectiveUnread, avatars],
+  );
+
+  return {
+    status: view.status,
+    rows: view.rows,
+    targets: snapshot?.targets ?? [],
+    error: view.error,
+    retry: controller ? () => { void controller.retry(); } : undefined,
+  };
+}

@@ -84,12 +84,13 @@ CONCRETE_OWNERS = frozenset({
 CLIENT_ROOTS = ("mobe.cli", "mobe.gui")
 DECLARED_CORE_FACES = frozenset({
     *(f"mobe.core.domain.cells.{name}" for name in ("model", "permissions", "codec", "ports")),
+    "mobe.core.domain.cells.kinds.org.network.request.operations",
     "mobe.core.engine.port",
     "mobe.core.edge.adapters.storage.bundle_stream.interface",
-    "mobe.core.edge.api.http_contract",
-    "mobe.core.edge.api.request_http",
+    "mobe.core.edge.services.forwarding.membership",
     "mobe.core.edge.services.orgfs_web.web",
     "mobe.core.edge.services.orgfs_web.webserver.interface",
+    "mobe.core.edge.services.tailnet",
 })
 OUTER_ENTRIES = ("mobe.gui_build_hook", "mobe")
 

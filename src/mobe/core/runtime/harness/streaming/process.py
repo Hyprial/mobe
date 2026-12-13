@@ -114,6 +114,7 @@ class SequentialTurnProcess(
             self._on_turn_completed = on_turn_completed
             self._turn_deliveries: dict[str, HarnessDelivery] = {}
             self._turn_started_ms: dict[str, int] = {}
+            self._turn_ids: dict[str, str] = {}
             self._turn_tool_names: dict[str, list[str]] = {}
             # Every turn failure is reported to this observer with the verbatim
             # failure text; classification (terminal/auth/entitlement/transient)
@@ -302,6 +303,7 @@ class SequentialTurnProcess(
                     # re-offer must not replace or remove the live turn's observer
                     # state, especially the tool names collected since acceptance.
                     self._turn_deliveries[delivery.delivery_id] = delivery
+                    self._turn_ids.setdefault(delivery.delivery_id, f"turn:{uuid4().hex}")
                     self._turn_tool_names.setdefault(delivery.delivery_id, [])
             return accepted
 
@@ -328,11 +330,13 @@ class SequentialTurnProcess(
                     started_at_ms = self._turn_started_ms.pop(
                         result.delivery_id, ended_at_ms
                     )
+                    turn_id = self._turn_ids.pop(result.delivery_id, None)
                     tool_names = tuple(
                         self._turn_tool_names.pop(result.delivery_id, ())
                     )
                 if delivery is None:
                     continue
+                assert turn_id is not None
                 observed = tuple(
                     (member, replace(result, delivery_id=member.delivery_id,
                                      message_ids=()))
@@ -341,11 +345,9 @@ class SequentialTurnProcess(
                 try:
                     for member_delivery, member_result in observed:
                         observer(
-                            member_delivery,
-                            member_result,
-                            started_at_ms=started_at_ms,
-                            ended_at_ms=ended_at_ms,
-                            tool_names=tool_names,
+                            member_delivery, member_result,
+                            started_at_ms=started_at_ms, ended_at_ms=ended_at_ms,
+                            tool_names=tool_names, turn_id=turn_id,
                         )
                 except Exception:
                     # Turn settlement is authoritative; an observer is advisory.
@@ -620,11 +622,13 @@ class SequentialTurnProcess(
                                     current_fence = None
                                     continue
                             self._log_turn("worker.turn.started", current)
+                            turn_id = f"turn:{uuid4().hex}"
                             if self._on_turn_completed is not None:
                                 with self._lock:
                                     self._turn_started_ms[current.delivery_id] = (
                                         time.time_ns() // 1_000_000
                                     )
+                                    turn_id = self._turn_ids.setdefault(current.delivery_id, turn_id)
                             turn_started = True
                             query_delivery = getattr(client, "query_delivery", None)
                             if callable(query_delivery):
@@ -645,7 +649,7 @@ class SequentialTurnProcess(
                                 if abort_timer is not None:
                                     abort_timer.cancel()
                             if self._on_turn_started is not None:
-                                self._on_turn_started(current, client)
+                                self._on_turn_started(current, client, turn_id=turn_id)
                             if stop_interrupt_pending:
                                 # The turn exists now.  The latched stop interrupt
                                 # is delivered strictly after prompt, never before.

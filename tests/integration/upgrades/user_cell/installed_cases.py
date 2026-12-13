@@ -68,9 +68,9 @@ def _check_delivered(app) -> None:
     delivery, push = original["delivery"], original["push"]
     message_id = delivery["messageId"]
     assert push["messageId"] == message_id
-    [entry] = app.handle("message.history", {**session(ALPHA), "conversationId": delivery["conversationId"]})["entries"]
-    assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
-        message_id, ALPHA, OWNER_USER, "body uc01-delivered ☃",
+    assert all(
+        head["legacyConversationId"] != delivery["conversationId"]
+        for head in app.handle("conversations.list", session(ALPHA))["conversations"]
     )
     [receipt] = app.handle("message.status", {**session(ALPHA), "messageId": message_id})["records"]
     assert receipt == original["status"]

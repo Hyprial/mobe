@@ -207,9 +207,14 @@ def test_excluded_owner_names_are_declared_by_real_components() -> None:
     assert set(_RUNTIME_EXCLUDED_OWNERS) <= names
 
 
+def _production_like_counters() -> RuntimeCpuCounters:
+    return RuntimeCpuCounters(excluded_owners=_RUNTIME_EXCLUDED_OWNERS)
+
+
 def test_agent_registry_keeps_existing_side_without_runtime_double_count() -> None:
+    assert runtime_cpu_counters.owner("agent-registry-authority") is None
+    private = _production_like_counters()
     explicit = CallCostCounters(["ProbeCommand"], wall=False)
-    before = runtime_cpu_counters.snapshot().get("agent-registry-authority/ProbeCommand")
     handled = threading.Event()
 
     def handle(command: object) -> None:
@@ -219,7 +224,7 @@ def test_agent_registry_keeps_existing_side_without_runtime_double_count() -> No
             type(command).__name__, cpu_seconds=time.thread_time() - started
         )
 
-    engine = create_engine(ActorEngineConfig(cpu_accounting=runtime_cpu_counters))
+    engine = create_engine(ActorEngineConfig(cpu_accounting=private))
     actor = engine.spawn(
         ActorSpec(name="agent-registry-authority", handler_factory=lambda: handle)
     )
@@ -229,28 +234,37 @@ def test_agent_registry_keeps_existing_side_without_runtime_double_count() -> No
     assert engine.drain(None, 1).complete
 
     assert explicit.snapshot()["ProbeCommand"]["calls"] == 1
-    assert (
-        runtime_cpu_counters.snapshot().get("agent-registry-authority/ProbeCommand")
-        == before
-    )
+    assert private.snapshot() == {}
 
 
-def _owner_calls(owner: str) -> int:
+def _owner_calls(counters: RuntimeCpuCounters, owner: str) -> int:
     return sum(
         row["calls"]
-        for key, row in runtime_cpu_counters.snapshot().items()
+        for key, row in counters.snapshot().items()
         if key.startswith(f"{owner}/")
     )
 
 
 def test_desired_state_io_work_is_counted_in_runtime_once_its_side_is_retired() -> None:
-    before = _owner_calls("desired-state-io")
+    assert runtime_cpu_counters.owner("desired-state-io") == "desired-state-io"
+    private = _production_like_counters()
 
-    _run_one_effect(
-        runtime_cpu_counters, name="desired-state-io", payload=ProbeEffect(1)
-    )
+    _run_one_effect(private, name="desired-state-io", payload=ProbeEffect(1))
 
-    assert _owner_calls("desired-state-io") == before + 1
+    assert _owner_calls(private, "desired-state-io") == 1
+
+
+def test_global_counter_tests_hold_when_the_global_is_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    full = RuntimeCpuCounters(excluded_owners=_RUNTIME_EXCLUDED_OWNERS)
+    for i in range(511):
+        full.record("probe", f"w{i}", cpu_seconds=0.0)
+    assert len(full.snapshot()) == 511
+    monkeypatch.setitem(globals(), "runtime_cpu_counters", full)
+
+    test_desired_state_io_work_is_counted_in_runtime_once_its_side_is_retired()
+    test_agent_registry_keeps_existing_side_without_runtime_double_count()
 
 
 def test_cpu_burning_effect_covers_ninety_percent_of_process_cpu() -> None:

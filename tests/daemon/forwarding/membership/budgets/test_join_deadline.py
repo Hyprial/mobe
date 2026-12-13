@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
 
 def test_two_orgfs_joins_share_remaining_budget(monkeypatch):
@@ -80,7 +81,6 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
 @pytest.mark.parametrize("timeout,expected", [(7, 7), (None, 120)])
 @pytest.mark.parametrize("operation", ["join", "checkout", "open-mesh"])
 def test_orgfs_lifecycle_bounds_wait_without_cancelling_accepted_operation(monkeypatch, timeout, expected, operation):
-    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
     from mobe.core.edge.adapters.storage.replicated_spaces.composition import lifecycle
     from mobe.kernel import AdmissionResult
 
@@ -132,7 +132,6 @@ def test_orgfs_lifecycle_bounds_wait_without_cancelling_accepted_operation(monke
 
 def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, tmp_path):
     from mobe.core.domain.cells.kinds.org.network import join, service as module
-    from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
     def attempt(service, link, _device):
         return nullcontext(join.JoinAttempt(service, link, tmp_path / "attempt.json", "digest"))
@@ -141,7 +140,17 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
     clock = [0.0]
     calls = []
     monkeypatch.setattr(module.time, "monotonic", lambda: clock[0])
-    parsed = SimpleNamespace(space_id="directory", acl_space_id="acl", workflow_yaml="", parent_org=None)
+    parsed = SimpleNamespace(
+        space_id="directory",
+        acl_space_id="acl",
+        workflow_yaml="",
+        parent_org=None,
+        tailnet={
+            "inviteId": "inv-deadline",
+            "tailnetId": "directory",
+            "authority": {"deviceId": "authority-1"},
+        },
+    )
     monkeypatch.setattr(module, "decode_invite", lambda link: parsed)
 
     def never_answers(space, *, timeout):
@@ -149,12 +158,28 @@ def test_join_returns_at_shared_deadline_when_orgfs_never_answers(monkeypatch, t
         clock[0] += timeout
         raise OrgFsError("unavailable", {"leg": "join-orgfs", "budgetSeconds": timeout})
 
+    def slow_rpc(op, params):
+        if op == "membership-status":
+            return {"tailnets": []}
+        if op == "invite-redeem":
+            clock[0] = 100
+            return {}
+        if op == "member-announce":
+            return {}
+        raise AssertionError(f"unexpected op {op}")
+
+    from tests.support.tailnet_membership import make_tailnet_service
+
     service = object.__new__(OrgNetworkService)
     steps = (SimpleNamespace(kind="join-org"), SimpleNamespace(kind="register-device"))
+    service._home = tmp_path
     service._join_tokens = module.JoinTokenLedger()
     service._validate_join = lambda _parsed: (steps, None)
-    service._redeem_tailnet = lambda parsed: clock.__setitem__(0, 100)
-    service._announce_tailnet = lambda space: None
+    service._membership_request = slow_rpc
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._tailnet = make_tailnet_service(tmp_path, rpc=slow_rpc)
+    service._read_own_address = lambda: "100.64.0.1:41641"
     service._join_timeout_seconds = 30
     service._fs = SimpleNamespace(join=never_answers)
     with pytest.raises(OrgNetworkError) as caught:
@@ -191,3 +216,106 @@ def test_join_cli_budget_and_stage_plan_use_stderr(capsys, json_output):
         assert json.loads(captured.err) == {"event": "org-join", "detail": message}
     else:
         assert captured.err == message + "\n"
+
+
+def _retry_service(monkeypatch, errors, *, elapsed=0.0, with_budget=True):
+    from mobe.core.domain.cells.kinds.org.network import service as module
+    from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
+
+    clock = [0.0]
+    calls, waits = [], []
+    outcomes = iter(errors)
+
+    def join(space, *, timeout=None):
+        calls.append((space, timeout))
+        error = next(outcomes)
+        if error is not None:
+            raise error
+
+    def sleep(seconds):
+        assert 0 < seconds <= 0.5
+        waits.append(seconds)
+        clock[0] += seconds
+
+    timer = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr(module, "time", timer)
+    service = object.__new__(OrgNetworkService)
+    service._join_budget = JoinBudget(clock=timer.monotonic) if with_budget else None
+    service._join_timeout_seconds = 30
+    service._fs = SimpleNamespace(join=join)
+    service._sleep = sleep
+    clock[0] = elapsed
+    return service, calls, waits
+
+
+@pytest.mark.parametrize("details", [None, {"spaceId": "directory"}, {"reason": "not-a-member"}])
+def test_join_reconciliation_waits_for_missing_seat(monkeypatch, details):
+    error = OrgFsError("not-a-member", details)
+    service, calls, waits = _retry_service(monkeypatch, [error, error, None])
+    service._join_with_retry("directory", await_reconciliation=True)
+    assert calls == [("directory", 30), ("directory", 29.5), ("directory", 29)]
+    assert waits == [0.5, 0.5]
+
+
+@pytest.mark.parametrize("details", [{}, {"reason": "not-a-member"}])
+@pytest.mark.parametrize("space_timeout", [30, 0.75], ids=["shared-first", "simultaneous"])
+def test_join_reconciliation_stops_at_shared_deadline(monkeypatch, details, space_timeout):
+    error = OrgFsError("not-a-member", details)
+    service, calls, waits = _retry_service(monkeypatch, [error, error], elapsed=104.25)
+    service._join_timeout_seconds = space_timeout
+    with pytest.raises(OrgNetworkError) as caught:
+        service._join_with_retry("acl", await_reconciliation=True)
+    assert caught.value.code == "MEMBERSHIP_SIDECAR_TIMEOUT"
+    assert caught.value.details == {
+        "operation": "join", "leg": "join-orgfs", "budgetSeconds": 105,
+    }
+    assert calls == [("acl", 0.75), ("acl", 0.25)]
+    assert waits == [0.5, 0.25]
+
+
+def test_join_reconciliation_stops_at_space_deadline(monkeypatch):
+    error = OrgFsError("not-a-member", {"reason": "not-a-member"})
+    service, calls, waits = _retry_service(monkeypatch, [error, error])
+    service._join_timeout_seconds = 0.75
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is error
+    assert calls == [("directory", 0.75), ("directory", 0.25)]
+    assert waits == [0.5, 0.25]
+
+
+@pytest.mark.parametrize("reason", ["supplier-not-member", "not-invited", "unknown-denial"])
+def test_join_reconciliation_preserves_denials(monkeypatch, reason):
+    error = OrgFsError("not-a-member", {"reason": reason})
+    service, calls, waits = _retry_service(monkeypatch, [error])
+    with pytest.raises(OrgFsError) as caught:
+        service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is error
+    assert calls == [("directory", 30)]
+    assert waits == []
+
+
+@pytest.mark.parametrize("with_budget", [False, True], ids=["outside-join", "default-v7"])
+@pytest.mark.parametrize("details", [{}, {"reason": "not-a-member"}])
+def test_missing_seat_requires_both_budget_and_opt_in(monkeypatch, with_budget, details):
+    error = OrgFsError("not-a-member", details)
+    service, calls, waits = _retry_service(monkeypatch, [error], with_budget=with_budget)
+    with pytest.raises(OrgFsError) as caught:
+        if with_budget:
+            service._join_with_retry("directory")
+        else:
+            service._join_with_retry("directory", await_reconciliation=True)
+    assert caught.value is error
+    assert calls == [("directory", 30 if with_budget else None)]
+    assert waits == []
+
+
+@pytest.mark.parametrize("code,details", [
+    ("not-a-member", {"reason": "supplier-not-online"}), ("no-holder-online", {}),
+])
+@pytest.mark.parametrize("staged", [False, True])
+def test_transient_join_errors_remain_retryable(monkeypatch, code, details, staged):
+    service, calls, waits = _retry_service(monkeypatch, [OrgFsError(code, details), None])
+    service._join_with_retry("directory", await_reconciliation=staged)
+    assert calls == [("directory", 30), ("directory", 29.5)]
+    assert waits == [0.5]

@@ -58,9 +58,20 @@ core/runtime/ports/platform (boundary slices S1 and A, 2026-12-08); the moved ro
 original attribution.
 daemon/impl/adapters/worker/control.py was retired when its callback lane moved into
 daemon_link.py to free a file slot for the worker face (boundary slice B2, 2026-12-08).
+daemon/impl/updates/resolution.py was retired with the git-tag upgrade path when upgrades
+moved to the install-script channel (2026-12-10).
 """
 HISTORICAL_ROWS = frozenset(
     {
+        "daemon/impl/conversations/record/segments.py",
+        "daemon/impl/model_probe/__init__.py",
+        "daemon/impl/model_probe/network.py",
+        "daemon/impl/model_probe/request.py",
+        "daemon/impl/request_catalog/agent/provider_auth/__init__.py",
+        "daemon/impl/request_catalog/message/history.py",
+        "daemon/impl/request_catalog/onboarding/first_run_examples/__init__.py",
+        "daemon/impl/request_catalog/setup/probe.py",
+        "daemon/impl/request_catalog/setup/routes.py",
         "daemon/impl/adapters/user_delivery/actor.py",
         "daemon/impl/adapters/user_delivery/ledger_actor.py",
         "daemon/impl/adapters/user_delivery/receiver.py",
@@ -82,6 +93,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/owner_migration/planning.py",
         "daemon/impl/owner_migration/user_agent.py",
         "daemon/impl/owner_migration/vocabulary.py",
+        "daemon/impl/provider_keys/examples/__init__.py",
         "daemon/impl/harnesses/python_worker/_user_proxy_worker.py",
         "daemon/impl/application/messaging/inbox_surface/send_targets/route.py",
         "daemon/impl/harnesses/actor/behaviors/transfer.py",
@@ -319,6 +331,11 @@ HISTORICAL_ROWS = frozenset(
         'daemon/impl/adapters/contracts/values.py',
         'daemon/impl/adapters/common/transport/types.py',
         'daemon/impl/adapters/worker/control.py',
+        'daemon/impl/updates/resolution.py',
+        "daemon/impl/forwarding/membership/projection.py",
+        "core/edge/api/request_catalog/conversations/recap/__init__.py",
+        "core/edge/api/request_catalog/conversations/recap/examples.py",
+        "core/edge/api/request_catalog/feed/examples.py",
     }
 )
 

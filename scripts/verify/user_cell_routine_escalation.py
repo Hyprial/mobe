@@ -3,6 +3,9 @@
 # (``message.status`` with ``onBehalfOf``), not under a session minted by the
 # retired ``session.register``.  The reporter never runs a harness here; the
 # session existed only to read that receipt.
+# 2026-12-10: ``message.history`` is retired; the owner finds the conversation
+# cell of the escalation's send-side id with ``conversations.list`` and reads
+# it with ``conversations.history``.
 """Verify a UID-addressed Routine alert and its receipt on one isolated POSIX daemon.
 
 Run: uv run --extra test python -m scripts.verify.user_cell_routine_escalation
@@ -70,7 +73,12 @@ def run(daemon: IsolatedDaemon) -> dict:
     daemon.wait(lambda: daemon.request("routine.status", {"name": ROUTINE, "actor": "user:" + E2E_TEST_OWNER}),
                 lambda row: "escalated" in row["outcomes"], timeout=90)
     conversation = default_conversation_id(endpoint_key(actor), endpoint_key(OWNER))
-    page = daemon.wait(lambda: daemon.request("message.history", {"from": OWNER, "conversationId": conversation}),
+    listed = daemon.wait(lambda: daemon.request("conversations.list", {"from": OWNER}),
+                         lambda result: any(head["legacyConversationId"] == conversation
+                                            for head in result["conversations"]))
+    cell, = [head["conversationId"] for head in listed["conversations"]
+             if head["legacyConversationId"] == conversation]
+    page = daemon.wait(lambda: daemon.request("conversations.history", {"from": OWNER, "conversationId": cell}),
                        lambda result: bool(result["entries"]))
     entry, = page["entries"]
     assert (entry["from"], entry["to"], entry["message"]) == (actor, OWNER, TEXT), entry

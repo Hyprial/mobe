@@ -39,6 +39,7 @@ Decision record:
 
 from __future__ import annotations
 
+from mobe.identity import create_user_provider
 import hashlib
 import json
 import os
@@ -310,8 +311,7 @@ def seed_worker(daemon: IsolatedDaemon, name: str, *, payload_bytes: int) -> Wor
 
     ok(daemon, "agent.create", {"name": name})
     entry = f"env-{name}"
-    ok(daemon, "agent.secret.provider-write",
-       {"entryId": entry, "fieldName": "token", "value": f"sk-dummy-{name}"})
+    create_user_provider(Path(daemon.env["MOBE_HOME"]), entry, {"token": f"sk-dummy-{name}"})
     ok(daemon, "agent.secret.grant", {
         "actor": name,
         "grantId": "g-token",

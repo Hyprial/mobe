@@ -24,11 +24,6 @@ from mobe.core.edge.api.request_catalog.onboarding.handlers import (
     auth_operation_get,
     auth_relogin,
     onboarding_device_ensure,
-    onboarding_first_run_begin,
-    onboarding_first_run_bind,
-    onboarding_first_run_cancel,
-    onboarding_first_run_confirm,
-    onboarding_first_run_skip,
     onboarding_initialize,
     onboarding_status,
 )
@@ -141,11 +136,6 @@ def test_bindings_cover_all_declared_specs_in_declaration_order():
         "onboarding.initialize": onboarding_initialize,
         "auth.logout": auth_logout,
         "auth.relogin": auth_relogin,
-        "onboarding.firstRun.begin": onboarding_first_run_begin,
-        "onboarding.firstRun.bind": onboarding_first_run_bind,
-        "onboarding.firstRun.confirm": onboarding_first_run_confirm,
-        "onboarding.firstRun.cancel": onboarding_first_run_cancel,
-        "onboarding.firstRun.skip": onboarding_first_run_skip,
     }
 
 

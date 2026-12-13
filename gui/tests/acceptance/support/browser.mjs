@@ -3,12 +3,29 @@
  * - Shared Playwright browser launcher (`launchBrowser`), HTTP `probe`,
  *   chat layout capture (`captureChatLayout`), ordinary App navigation checks
  *   (`runBrowser`), and developer-tools / API-docs checks (`runDevToolsBrowser`).
- * - `runBrowser` verifies that the daemon empty directory renders `群聊` with
- *   zero `[data-target-id]` items, Contract Mock `success` renders the worker
- *   chat history, and the launch grant is single-use (`409 LAUNCH_GRANT_USED`).
+ * - `runBrowser` verifies the empty recent conversation list, the Contract Mock worker chat history, and
+ *   single use of the launch grant (`409 LAUNCH_GRANT_USED`).
  * - `runDevToolsBrowser` observes the full browser context (covering both the
  *   main tab and the second `/docs` tab) to assert no `Authorization` header
  *   and no bearer leakage.
+ * - Shell (GUI rework F, 2026-12-09): the rail is gone, so nothing is clicked to reach the chat page: the
+ *   shell opens on it, and `runBrowser` asserts that instead of pressing a 「聊天」 button. Where
+ *   `runDevToolsBrowser` needs the product to issue a request after the tools panel closes, it opens the ＋
+ *   menu's 通讯录 entry.
+ * - `openFromPlus`, `openContacts`, `openOrganisation` and `openChatPage` are the way the other acceptance
+ *   scripts reach a destination through the new shell (GUI rework F, 2026-12-09). The main navigation tabs are
+ *   gone: the Agent list (contacts) and the organisation page are entries of the ＋ menu, and the chat page is
+ *   where the shell opens and where its way back leads. `openOrganisation` lands on the organisation page's
+ *   邀请 tab through the ＋ menu; a script that needs another tab passes its id. Every helper waits until the
+ *   shell frame carries the destination, so a script does not continue on the page it came from.
+ * - The sidebar ＋ is looked up inside the sidebar, because a page may carry its own button with the same name.
+ * - Organisation page (GUI rework P3, 2026-12-09): the page's tabs are the shared Tabs primitive inside the
+ *   tablist 「组织页签」, so `openOrganisation` selects a tab by its `data-tab-id` there and waits for the panel's
+ *   `data-org-section`. The 文件 tab is a read-only list (owner #23), so its 新建 button and
+ *   `orgFilesNewButton` are gone.
+ * - Contacts (GUI rework P3 follow-up, 2026-12-09): the old contacts page and its Agent detail with 「开始对话」 are
+ *   gone. `openTargetChat` opens contacts through the ＋ menu and presses the row's own 「给 <名> 发消息」 in the
+ *   Agent group, the only product control that opens a 1:1 chat from contacts; there is no fallback to the old path.
  */
 
 import assert from 'node:assert/strict';
@@ -27,17 +44,56 @@ export function launchBrowser() {
   });
 }
 
+const SHELL_PAGE = (page, name) => page.locator(`.app-frame[data-shell-page="${name}"]`);
+
+export async function openFromPlus(page, entry, landing) {
+  await page.locator('.app-frame').waitFor();
+  await page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true }).click();
+  const menu = page.getByRole('menu', { name: '新建' });
+  await menu.waitFor();
+  await menu.getByRole('menuitem', { name: entry }).click();
+  await menu.waitFor({ state: 'hidden' });
+  await SHELL_PAGE(page, landing).waitFor();
+}
+
+export async function openContacts(page) {
+  await openFromPlus(page, /^通讯录/, 'contacts');
+}
+
+export async function openOrganisation(page, tab) {
+  await openFromPlus(page, '邀请成员', 'org');
+  if (tab === undefined || tab === 'invites') return;
+  await page.getByRole('tablist', { name: '组织页签' }).locator(`[data-tab-id="${tab}"]`).click();
+  await page.locator(`[data-org-section="${tab}"]`).waitFor();
+}
+
+export async function openChatPage(page) {
+  await SHELL_PAGE(page, 'chat').waitFor();
+}
+
+export const chatPage = page => page.locator('section[data-page="chat"]');
+
+export const recentConversation = (page, id) => page.getByRole('navigation', { name: '最近对话' })
+  .locator(`[data-conversation-id="${id}"]`).getByRole('button');
+
+export async function openTargetChat(page, name) {
+  await openContacts(page);
+  await page.locator('[data-contacts-group="agents"]')
+    .getByRole('button', { name: `给 ${name} 发消息`, exact: true })
+    .click();
+  await chatPage(page).getByRole('heading', { name, exact: true }).waitFor();
+}
+
 export async function probe(origin, path) {
   const response = await fetch(`${origin}${path}`, { redirect: 'manual' });
   return { status: response.status, body: await response.text() };
 }
 
 export async function captureChatLayout(page, name) {
-  const layout = page.getByTestId('chat-layout');
+  const layout = chatPage(page);
   await layout.waitFor();
-  await page.getByRole('heading', { name: '聊天对象' }).waitFor();
   await delay(300);
-  const chatText = await page.locator('[data-page="chat"]').innerText();
+  const chatText = await layout.innerText();
   assert.equal(chatText.includes('READ_FAILED'), false);
   assert.equal(chatText.includes('历史会话目录读取失败'), false);
   const focus = await page.evaluate(() => {
@@ -89,7 +145,7 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     assert.equal(new URL(page.url()).hash, '');
     assert.equal(page.url().includes(launchUrl.split('#')[1]), false);
-    await page.getByRole('button', { name: /^聊天/ }).click();
+    assert.equal(await page.locator('.app-frame').getAttribute('data-shell-page'), 'chat', 'the shell must open on the chat page');
     const chat = await captureChatLayout(page, `ordinary-${driver}-${scenario}`);
     await delay(500);
     const chatReceipts = (await Promise.all(receipts)).filter(Boolean);
@@ -114,23 +170,13 @@ export async function runBrowser(handoffPath, launchUrl, origin, secrets = [], d
     }
     let chatState;
     if (driver === 'contract-mock' && scenario === 'success') {
-      await page.getByRole('button', { name: /worker/ }).click();
-      await page.getByText('hello', { exact: true }).waitFor();
+      await recentConversation(page, 'c.defaultconversationaaaaaaa').click();
+      await chatPage(page).getByText('hello', { exact: true }).waitFor();
       chatState = 'selectable-history';
-    } else if (driver === 'daemon') {
-      const targets = page.locator('aside[aria-label="聊天对象"]');
-      await targets.getByRole('group', { name: '群聊' }).waitFor();
-      assert.equal(
-        await targets.locator('[data-target-id]').count(),
-        0,
-        'the empty scenario must have zero selectable targets',
-      );
-      chatState = 'empty-directory';
     } else {
-      const emptyState = page.getByRole('status').filter({ hasText: '暂无聊天对象' });
-      await emptyState.first().waitFor();
-      assert.equal(await emptyState.count(), 1,
-        'the empty scenario must render exactly one explicit empty-directory state');
+      const sidebar = page.getByRole('navigation', { name: '侧栏', exact: true });
+      await sidebar.getByText('还没有对话', { exact: true }).waitFor();
+      assert.equal(await sidebar.locator('[data-conversation-id]').count(), 0);
       chatState = 'empty-directory';
     }
     await delay(500);
@@ -274,7 +320,12 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
       for (const secret of gui.secrets) assert.equal(docsStorage.includes(secret), false);
       const [next] = await Promise.all([
         page.waitForResponse((response) => new URL(response.url()).pathname.startsWith('/daemon/request/')),
-        page.locator('[data-dev-tools-toggle]').click().then(() => page.getByRole('button', { name: /^聊天/ }).click()),
+        page.locator('[data-dev-tools-toggle]').click().then(async () => {
+          const back = page.getByRole('button', { name: /^(返回|返回对话)$/ });
+          if (await back.count()) await back.first().click();
+          await page.getByRole('button', { name: '新建', exact: true }).click();
+          await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click();
+        }),
       ]);
       assert.equal(next.status(), 200, "the main tab's next call still succeeds");
       assert.equal((await next.json()).ok, true);

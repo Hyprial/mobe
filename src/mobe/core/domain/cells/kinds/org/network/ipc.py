@@ -1,4 +1,4 @@
-"""The ``org.*`` IPC family: create/invite/execute/network (§4.3).
+"""The ``org.*`` IPC family: create/invite/join/network (§4.3).
 
 The handlers are module-level functions over the application object
 (``app``), mirroring how ``orgfs_bridge`` reaches the OrgFS facade
@@ -11,7 +11,8 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   one construction point of the network service, so the ``org.*`` handlers,
   ``publish_self_for_app`` and the per-org actor all publish the pair and no
   caller has to remember it.  ``publish_self_for_app`` has one caller, the
-  forwarding maintenance tick, which runs it on the first tick and whenever
+  org-maintenance cadence the maintenance tick submits (never the forwarding
+  cadence a join waits on, KP-370), which runs it on the first tick and whenever
   the sidecar address changes, and otherwise at most every ten seconds.
 - The reader is bound to the home, the state directory, and a per-app in-memory
   ``EncryptionKeyCache`` keyed by ``(user_id, device_uid)`` so steady-state
@@ -26,6 +27,13 @@ Decision record (service grant device encryption key, 2026-11-26: the published 
   here: this path needs an org to publish into and a sidecar address.
 - ``invalid_device_diagnostics`` is public for other modules; the underscore
   alias remains only for the org callers that still import it.
+
+Decision record (KP-370, 2026-12-11):
+- A bootstrap redial waits at most ``JOIN_REDIAL_WAIT_SECONDS`` (10 s, further
+  bounded by the join budget) for the forwarding reconcile.  It is the redial's
+  own limit, no longer borrowed from the membership-status sidecar budget; the
+  value is unchanged because the reconcile the join waits on no longer queues
+  behind the join's own org actor.
 """
 
 from __future__ import annotations
@@ -34,7 +42,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.runtime.ports import AllLocal
+from mobe.kernel import DaemonRequestError, MethodError, ipc_errors
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 from mobe.core.app.configuration.identity import normalize_agent_recipient
 from mobe.core.edge.api.ipc.params import (
@@ -77,6 +86,8 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     lookup_owner_org_cell,
     owner_org_cell_bound,
 )
+
+JOIN_REDIAL_WAIT_SECONDS = 10.0
 
 
 def invalid_device_diagnostics(app: Any) -> InvalidDeviceQuarantine:
@@ -124,11 +135,19 @@ def _build_service(
     def membership_request(op: str, params: dict) -> dict:
         return bounded_membership_request(op, params, membership_timeout)
 
+    tailnet = getattr(app, "_tailnet_service", None)
+
     def network_status_probe() -> dict:
         bound = NETWORK_STATUS_PROBE_SECONDS
         if membership_timeout is not None:
             bound = min(bound, membership_timeout)
-        return bounded_membership_request("membership-status", {}, bound)
+        if tailnet is None:
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        app._start_forwarding_supervisor()
+        snapshot = tailnet.status(AllLocal(), deadline=bound)
+        if snapshot.source == "unavailable":
+            raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+        return snapshot.to_dict()
 
     def map_peer(peer: str, address: str) -> int | None:
         # The invite/join bootstrap connects a peer by assigning it a
@@ -164,7 +183,7 @@ def _build_service(
         # Bootstrap steps need the redial done before the next step, but it
         # runs on the single-owner cadence, bounded, never on this thread.
         try:
-            timeout = REQUEST_MEMBERSHIP_WAIT_SECONDS
+            timeout = JOIN_REDIAL_WAIT_SECONDS
             if service._join_budget is not None:
                 timeout = service._join_budget.remaining("redial", timeout)
             app._await_forwarding_reconcile("org-join", timeout=timeout)
@@ -261,6 +280,9 @@ def _build_service(
         read_own_address=read_own_address,
         forwarding_status=lambda: app._forwarding_status_json(),
         membership_request=membership_request,
+        tailnet=tailnet,
+        start_tailnet=getattr(app, "_start_forwarding_supervisor", None),
+        membership_timeout=membership_timeout,
         network_probe=network_status_probe,
         ensure_owner_cell=ensure_owner_cell,
         owner_cell_roster=owner_cell_roster,
@@ -269,7 +291,11 @@ def _build_service(
         discard_member_replicas=getattr(runtime, "discard_member_replicas", None),
         leave_authority_pin=getattr(app, "_org_leave_authority_pin", None),
         leave_clear_redemption=getattr(app, "_org_leave_clear_redemption", None),
-        leave_notice=getattr(app, "_org_leave_notice", None),
+        detach_zenoh=getattr(app, "_detach_zenoh_tailnet", None),
+        run_detach=getattr(app, "_run_forwarding_detach", None),
+        request_mailbox_ports=getattr(app, "_request_mailbox_ports", None),
+        deployed_issuer=lambda: getattr(app, "user_issuer", None),
+        on_request_policy_changed=getattr(app, "_on_org_request_policy_changed", None),
         network_isolated=bool(getattr(app, "network_isolated", False)),
         logger=lambda level, domain, event, **fields: app._log(
             level, domain, event, **fields
@@ -295,9 +321,18 @@ def _org_from_link(link: str) -> str | None:
         return None
 
 
-def _translate(error: BaseException) -> DaemonRequestError:
+def _translate(
+    error: BaseException, *, declared_errors: tuple[MethodError, ...] = (),
+) -> DaemonRequestError:
     if isinstance(error, OrgFsError):
-        return DaemonRequestError(error.code, str(error), error.details)
+        declared = next((item for item in declared_errors if item.code == error.code), None)
+        data = error.details
+        if declared is not None:
+            if declared.data_schema is None:
+                return DaemonRequestError(error.code, str(error))
+            fields = declared.data_schema["properties"]
+            data = {key: value for key, value in data.items() if key in fields}
+        return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, InviteError):
         return DaemonRequestError(error.code, str(error))
     if isinstance(error, OrgNetworkError) and error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
@@ -375,27 +410,6 @@ def ipc_org_invite(app: Any, params: JsonObject) -> dict:
         actors.prune_if_unowned(org)
 
 
-def ipc_org_execute(app: Any, params: JsonObject) -> dict:
-    link = _required_string(params.get("link"), "link")
-    org = _org_from_link(link)
-    actors = _org_actors(app)
-    try:
-        if org is not None:
-            with actors.use_org(org) as actor:
-                result = actor.org_execute(link)
-        else:
-            service = _request_service(app)
-            result = service.execute(link)
-        return _access_changed(app, "org-execute", result, org=result.get("org"))
-    except OrgFsError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-    finally:
-        if org is not None:
-            actors.prune_if_unowned(org)
-
-
 def _join_and_settle(app: Any, link: str) -> dict:
     """One join: the org service and the reconcile request."""
 
@@ -414,16 +428,16 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
-def ipc_org_join(app: Any, params: JsonObject) -> dict:
-    """``org.join``: the §5.1 alias of execute, all three link forms."""
+def ipc_org_join(
+    app: Any, params: JsonObject, *, declared_errors: tuple[MethodError, ...] = (),
+) -> dict:
+    """``org.join``: all three link forms, over the service execute path (§5.1)."""
 
     link = _required_string(params.get("link"), "link")
     try:
         return _join_and_settle(app, link)
-    except (OrgFsError, ForwardingSidecarError) as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:
@@ -507,12 +521,11 @@ def ipc_org_list(app: Any, params: JsonObject) -> dict:
 
 def ipc_org_network(app: Any, params: JsonObject) -> dict:
     if 'peerKey' in params:
-        from mobe.core.edge.services.forwarding.membership.projection import owner_for_key, status_for_app
-        from mobe.identity import read_device_record
         key = _required_string(params['peerKey'], 'peerKey')
-        record = read_device_record(app.mobe_home)
-        status = status_for_app(app, timeout=REQUEST_MEMBERSHIP_WAIT_SECONDS)
-        return {'owner': owner_for_key(status, key, record.server_public) if record else None}
+        tailnet = getattr(app, "_tailnet_service", None)
+        if tailnet is None:
+            return {'owner': None}
+        return {'owner': tailnet.owner_for_key(key, deadline=REQUEST_MEMBERSHIP_WAIT_SECONDS)}
     org = params.get("org")
     if org is not None and not isinstance(org, str):
         raise DaemonRequestError(
@@ -785,11 +798,17 @@ def process_leave_requests_for_app(app: Any) -> dict:
         return {"processed": [], "skipped": []}
 
 
-def directory_peers_for_app(app: Any) -> dict[str, str]:
+def directory_peers_for_app(
+    app: Any, *, exclude_tailnet_id: str | None = None
+) -> dict[str, str]:
     """Compatibility call name; candidates come exclusively from the sidecar."""
-    from mobe.core.edge.services.forwarding.membership.projection import candidates_for_app
-
-    return candidates_for_app(app)
+    tailnet = getattr(app, "_tailnet_service", None)
+    if tailnet is None:
+        return {}
+    return tailnet.candidates(
+        exclude_tailnet_id=exclude_tailnet_id,
+        best_effort=True,
+    )
 
 
 def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:
@@ -819,7 +838,6 @@ __all__ = [
     "ipc_org_acl_revoke",
     "ipc_org_create",
     "ipc_org_delete",
-    "ipc_org_execute",
     "ipc_org_invite",
     "ipc_org_join",
     "ipc_org_leave",

@@ -11,9 +11,8 @@ Decision record (S2, 2026-11-21):
 - The live-daemon contract test starts a real isolated ``DaemonProcess`` and
   ``running_http`` over a prepared home (without ``MOBE_OWNER`` or
   ``MOBE_NODE_ID`` overrides) and proves that ``onboarding.status`` projects
-  ``authenticated=True``, ``deviceReady=True``, and ``initialized=True``, and
-  that ``onboarding.firstRun.skip`` transitions ``firstRun`` to ``recorded``
-  with ``skipped=True``. If product readiness rules change, this test fails.
+  ``authenticated=True``, ``deviceReady=True``, and ``initialized=True``, with
+  no first-run history. If product readiness rules change, this test fails.
 """
 
 from __future__ import annotations
@@ -236,7 +235,7 @@ def test_cli_prepare_emits_json_and_refuses_second_run(isolated_root: Path):
     assert second.stderr.strip()
 
 
-def test_prepared_home_projects_ready_and_records_first_run_skip_on_real_daemon(
+def test_prepared_home_projects_ready_on_real_daemon(
     isolated_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
@@ -275,32 +274,5 @@ def test_prepared_home_projects_ready_and_records_first_run_skip_on_real_daemon(
             assert before_result["firstRun"]["state"] == "none"
             assert before_result["firstRun"]["revision"] == 0
             assert before_result["firstRun"].get("skipped", False) is False
-
-            status, _, skipped = http.request(
-                "POST",
-                "/daemon/request/onboarding.firstRun.skip",
-                body={
-                    "expectedRevision": before_result["firstRun"]["revision"],
-                    "operationKey": "gui-home-first-run-skip-01",
-                },
-            )
-            assert status == 200, skipped
-            skip_result = skipped["result"]
-            assert skip_result["ok"] is True
-            assert skip_result["firstRun"]["state"] == "recorded"
-            assert skip_result["firstRun"]["skipped"] is True
-            assert skip_result["firstRun"]["revision"] == 1
-
-            status, _, after = http.request(
-                "POST", "/daemon/request/onboarding.status", body={}
-            )
-            assert status == 200, after
-            after_result = after["result"]
-            assert after_result["authenticated"] is True
-            assert after_result["deviceReady"] is True
-            assert after_result["initialized"] is True
-            assert after_result["firstRun"]["state"] == "recorded"
-            assert after_result["firstRun"]["skipped"] is True
-            assert after_result["firstRun"]["revision"] == 1
     finally:
         daemon.stop()

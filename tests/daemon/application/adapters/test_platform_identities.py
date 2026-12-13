@@ -172,7 +172,7 @@ def test_member_budget_keeps_collected_page_without_claiming_all_members(tmp_pat
     ("Group", "App"), (None, "App"), ("Group", None), (None, None),
 ])
 def test_real_http_lists_and_syncs_with_operator_admission(platform_app, monkeypatch, tmp_path, chat_name, bot_name):
-    from mobe.core.edge.api.request_http.server import RequestHttpServer
+    from mobe.gui.request.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
     gateway = FakeCollectionGateway()

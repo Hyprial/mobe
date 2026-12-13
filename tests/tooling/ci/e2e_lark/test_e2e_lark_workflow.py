@@ -260,3 +260,9 @@ def test_verdict_maps_exit_codes_and_fails_unless_pass(
         assert "evidence artifact: e2e-004-evidence-101-1" in summary
     else:
         assert "no evidence was uploaded" in summary
+
+
+def test_run_name_titles_the_exact_candidate_for_nightly_evidence() -> None:
+    """Gap 1 (D6): the promoter matches E2E evidence by display_title."""
+
+    assert document()["run-name"] == "E2E Lark credentialed ${{ inputs.sha }}"

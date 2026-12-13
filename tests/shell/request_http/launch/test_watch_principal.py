@@ -19,8 +19,8 @@ import threading
 from typing import Any
 
 from mobe.kernel.impl.ipc import gui_host
-from mobe.core.edge.api.request_http.bootstrap import gui
-from mobe.core.edge.api.request_http.server import Rebound, RequestHttpServer
+from mobe.gui.request.request_http.bootstrap import gui
+from mobe.gui.request.request_http.server import Rebound, RequestHttpServer
 from tests.shell.request_http.launch.support import status_of
 from tests.shell.request_http.rebind.support import OWNER, Gate, PhaseDaemon, gui_config, write_home
 

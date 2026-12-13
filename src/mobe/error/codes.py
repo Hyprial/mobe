@@ -176,7 +176,7 @@
 # the roundtrip budget (0.5.5.1 hotfix, 2026-10-28).
 #
 # >>> FORWARDING_RECONCILE_TIMEOUT
-# A join/execute bootstrap step waits (bounded by the request path) for the
+# A join bootstrap step waits (bounded by the request path) for the
 # forwarding reconcile it requested; the cadence did not finish one in time,
 # or the run it waited on failed without a code of its own.
 #
@@ -306,6 +306,11 @@
 # is called.  Magpie answers a connection that opens with a PROXY v2 header
 # with 400, so such an exposure would admit a grant and then fail every call.
 #
+# >>> PROXY_REVISION_CONFLICT
+# N2 daemon proxy settings (2026-12-12): daemon.proxy.set requires optimistic
+# concurrency via expectedRevision; a stale revision is refused with HTTP 409
+# and data containing currentRevision only so the caller reloads before retrying.
+#
 # >>> ALL_CODES
 #: Every registered proto-facing code.  Membership is frozen by test; a
 #: change here must be deliberate and reviewed as a protocol change.
@@ -352,6 +357,13 @@ Rules:
   a group conversation (``g.`` id) that no readable chat space holds, and
   a caller that is not a current member of the group it names.  Both were
   approved by the repository owner on 2026-11-19.
+- ``BLOCK_NOT_FOUND`` and ``BLOCK_NOT_PUBLISHABLE`` (feed/recap #746, Slice 3,
+  2026-12-13): raised by ``conversations.block.edit`` and ``feed.blocks.publish``
+  when a conversation has no block with the given id or when a non-recap block
+  is targeted for publication.
+- ``FEED_REF_INVALID`` (feed/recap #746, Slice 4c, 2026-12-13): raised by
+  ``feed.blocks.ref.resolve`` when ``ref`` does not match the
+  ``mobe://feed/<conversationId>/<blockId>`` grammar.
 """
 
 USER_KEY_ABSENT = "USER_KEY_ABSENT"
@@ -361,6 +373,11 @@ USER_KEY_QUARANTINED = "USER_KEY_QUARANTINED"
 PURPOSE_UNKNOWN = "PURPOSE_UNKNOWN"
 PAYLOAD_INVALID = "PAYLOAD_INVALID"
 RATE_LIMITED = "RATE_LIMITED"
+ORG_REQUESTS_CLOSED = "ORG_REQUESTS_CLOSED"
+ORG_REQUEST_OWNER_UNSUPPORTED = "ORG_REQUEST_OWNER_UNSUPPORTED"
+ORG_REQUEST_AUTHORITY_CHANGED = "ORG_REQUEST_AUTHORITY_CHANGED"
+REQUEST_EXPIRED = "REQUEST_EXPIRED"
+REQUEST_PENDING = "REQUEST_PENDING"
 DAEMON_ERROR = "DAEMON_ERROR"
 INVALID_REQUEST = "INVALID_REQUEST"
 INVALID_ARGUMENT = "INVALID_ARGUMENT"
@@ -419,6 +436,9 @@ INVALID_AGENT_NAME = "INVALID_AGENT_NAME"
 USER_AGENT_IMMUTABLE = "USER_AGENT_IMMUTABLE"
 CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
 CONVERSATION_NOT_MEMBER = "CONVERSATION_NOT_MEMBER"
+BLOCK_NOT_FOUND = "BLOCK_NOT_FOUND"
+BLOCK_NOT_PUBLISHABLE = "BLOCK_NOT_PUBLISHABLE"
+FEED_REF_INVALID = "FEED_REF_INVALID"
 AGENT_ADDRESS_RETIRED = "AGENT_ADDRESS_RETIRED"
 AGENT_CREATE_COMMIT_FAILED = "AGENT_CREATE_COMMIT_FAILED"
 AGENT_CREATE_ROLLBACK_PENDING = "AGENT_CREATE_ROLLBACK_PENDING"
@@ -599,6 +619,7 @@ INTERACTIVE_KEY_CONNECTION_UNSUPPORTED = "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
 TERMINAL_STILL_FINISHING = "TERMINAL_STILL_FINISHING"
 TERMINAL_HOST_UNAVAILABLE = "TERMINAL_HOST_UNAVAILABLE"
 TERMINAL_SOCKET_PATH_TOO_LONG = "TERMINAL_SOCKET_PATH_TOO_LONG"
+PROXY_REVISION_CONFLICT = "PROXY_REVISION_CONFLICT"
 
 
 ALL_CODES: frozenset[str] = frozenset(

@@ -3,7 +3,7 @@
 #   on the daemon's `ActorHostRegistry.host_for("org-cell")` and stopped when
 #   left, deleted, unknown or detached on shutdown.
 # - Wraps existing `OrgNetworkService` operations (create, repair, invite, join,
-#   execute, leave, remove, delete, network,
+#   leave, remove, delete, network,
 #   publish_self, process_leave_requests) without changing external payloads or
 #   error codes.
 # - Uses non-blocking `actor.tell(...)` plus bounded `Event.wait(timeout=...)`
@@ -334,19 +334,28 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_join(self, link: str) -> dict[str, Any]:
+    def org_request_policy_prepare(self, accept: bool) -> Any:
+        def _op() -> Any:
+            return self._service_factory().prepare_request_policy_set(self._org, accept)
+
+        return self._dispatch(_op)
+
+    def org_request_policy_commit(
+        self, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
+    ) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
-            service = self._service_factory()
-            result = service.join(link)
-            self._refresh_snapshot(retired=False)
+            result = self._service_factory().commit_request_policy_set(
+                self._org, accept, issuer=issuer, mailbox_id=mailbox_id
+            )
+            self._refresh_snapshot()
             return result
 
         return self._dispatch(_op)
 
-    def org_execute(self, link: str) -> dict[str, Any]:
+    def org_join(self, link: str) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
             service = self._service_factory()
-            result = service.execute(link)
+            result = service.join(link)
             self._refresh_snapshot(retired=False)
             return result
 
@@ -359,8 +368,8 @@ class OrgCellActor:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        def _prepare() -> tuple[dict[str, Any], bool]:
-            result, notice = self._service_factory().leave_prepare(
+        def _prepare() -> dict[str, Any]:
+            result = self._service_factory().leave_prepare(
                 self._org,
                 confirmed=confirmed,
                 operation_id=operation_id,
@@ -368,12 +377,12 @@ class OrgCellActor:
             )
             if result.get("phase") != "orgfs-pending":
                 self._refresh_snapshot(retired=result.get("phase") == "complete")
-            return result, notice
+            return result
 
-        result, notice = self._dispatch(_prepare)
+        result = self._dispatch(_prepare)
         if result.get("phase") != "orgfs-pending":
             return result
-        self._service_factory().leave_settle(self._org, result["operationId"], notice=notice)
+        self._service_factory().leave_settle(self._org, result["operationId"])
 
         def _complete() -> dict[str, Any]:
             receipt = self._service_factory().leave_complete(self._org, result["operationId"])

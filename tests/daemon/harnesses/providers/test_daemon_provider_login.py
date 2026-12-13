@@ -231,31 +231,6 @@ def test_files_must_be_a_non_empty_list(provider_app: DaemonApplication) -> None
     assert not (_agent_home(provider_app) / "secrets" / "native").exists()
 
 
-def test_logout_removes_the_seeded_files(provider_app: DaemonApplication) -> None:
-    _login(provider_app)
-    target = _target(provider_app, "claude", ".credentials.json")
-
-    result = provider_app.handle(
-        "agent.provider.logout", {"actor": ACTOR, "provider": "claude"}
-    )
-
-    assert result["ok"] is True
-    assert result["actor"] == ACTOR
-    assert result["removed"] == [str(target)]
-    assert not target.exists()
-
-
-def test_logout_of_an_unknown_actor_keeps_the_registry_refusal(
-    provider_app: DaemonApplication,
-) -> None:
-    with pytest.raises(DaemonRequestError) as refused:
-        provider_app.handle(
-            "agent.provider.logout", {"actor": "ghost", "provider": "claude"}
-        )
-
-    assert refused.value.code == ipc_errors.AGENT_NOT_FOUND
-
-
 def test_the_default_is_unset_then_set_then_replaced_then_cleared(
     provider_app: DaemonApplication,
 ) -> None:
@@ -320,7 +295,7 @@ def test_agent_create_reports_the_default_without_seeding(
     assert not (late_home / "secrets" / "native" / "claude").exists()
 
 
-def test_cli_to_daemon_login_create_and_logout_round_trip(
+def test_cli_to_daemon_login_and_create_round_trip(
     provider_app: DaemonApplication,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -374,13 +349,7 @@ def test_cli_to_daemon_login_create_and_logout_round_trip(
     assert fresh_file.read_bytes() == PAYLOAD
     assert stat.S_IMODE(fresh_file.lstat().st_mode) == 0o600
 
-    revoked = runner.invoke(
-        cli.app, ["agent", "provider", "logout", "claude", "--actor", "fresh", "--json"]
-    )
-    assert revoked.exit_code == 0, revoked.output
-    assert not fresh_file.exists()
-    assert _target(provider_app, "claude", ".credentials.json").exists()
-    for output in (seeded, created, revoked):
+    for output in (seeded, created):
         assert "test-only" not in output.stdout + output.stderr
 
 
@@ -430,18 +399,3 @@ def test_unowned_provider_methods_are_left_to_the_agent_handler(
         provider_app.handle("agent.provider.inspect", {"name": ACTOR})
 
     assert refused.value.code == ipc_errors.METHOD_NOT_FOUND
-
-
-def test_logout_refuses_a_hosted_visitor_like_login(
-    provider_app: DaemonApplication, tmp_path: Path
-) -> None:
-    provider_app.agents.create_transfer_hosted(
-        "guest", pinned_owner="visitor", cwd=str(tmp_path / "guest")
-    )
-
-    with pytest.raises(DaemonRequestError) as refused:
-        provider_app.handle(
-            "agent.provider.logout", {"actor": "guest", "provider": "claude"}
-        )
-
-    assert refused.value.code == ipc_errors.TARGET_NOT_AUTHORIZED

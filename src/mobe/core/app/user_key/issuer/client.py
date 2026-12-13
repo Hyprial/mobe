@@ -35,6 +35,31 @@ def _integer(value: object) -> bool:
     return type(value) is int and 0 <= value < 2**53
 
 
+def _challenge_text(value: object) -> bool:
+    """Validate the issuer's newline-separated challenge text.
+
+    The issuer joins the version and five fields with newlines (see
+    ``challengeText`` in the issuer repository); this client signs the text
+    verbatim and never parses it. The accepted rule is ``char == "\n"`` or
+    ``char.isprintable()``. That is deliberately stricter than the issuer's
+    ``isSafeText``: it also rejects DEL/C1, separators, format characters,
+    private-use and unassigned characters. This is safe for today's format
+    because the client-controlled ``deviceUid`` is a 32-character lowercase
+    hexadecimal UUID4 and the other fields are the issuer's base64/base64url,
+    UUID and constant values. Re-evaluate this rule if any field's character
+    set is widened beyond ASCII.
+    """
+    return (
+        isinstance(value, str)
+        and 0 < len(value) <= TEXT_LIMIT
+        and not any(
+            (char != "\n" and not char.isprintable())
+            or 0xD800 <= ord(char) <= 0xDFFF
+            for char in value
+        )
+    )
+
+
 def _status(payload: tuple[int, Any]) -> dict[str, Any]:
     status, value = payload
     if status != 200 or not isinstance(value, dict):
@@ -75,7 +100,7 @@ class IssuerClient:
         challenge_id = value["challengeId"]
         challenge = value["challenge"]
         key_id = value["keyId"]
-        if (not _text(challenge_id, maximum=128) or not _text(challenge, maximum=TEXT_LIMIT)
+        if (not _text(challenge_id, maximum=128) or not _challenge_text(challenge)
                 or not _integer(value["expiresAt"])
                 or not isinstance(key_id, str) or KEY_ID.fullmatch(key_id) is None):
             raise IssuerError("ISSUER_RESPONSE_INVALID")

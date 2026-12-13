@@ -105,6 +105,9 @@ jobs:
         run: |
           set -euo pipefail
           (cd gui && npx vitest run tests/app/mobile-boundary.test.tsx tests/app/mobile-shell.test.tsx)
+      - name: Connected mobile shell touch targets and safe areas
+        working-directory: gui
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" node --test tests/acceptance/shell/mobile-footer.acceptance.mjs
       - name: Mobile guard and packaging script self-tests
         run: |
           set -euo pipefail

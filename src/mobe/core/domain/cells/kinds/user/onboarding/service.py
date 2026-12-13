@@ -31,6 +31,21 @@
 # - ``with_access_token`` is the only access-token consumption path: it refreshes
 #   once, gives the action a bearer JSON POST and a public JSON GET, and never
 #   returns or logs the token.
+# Decision record (logout revocation budget, owner ruling 2026-12-10):
+# - The revocation's ``timeout`` is the same issuer deadline the login side
+#   grants one issuer round trip (``_MINT_TIMEOUT_SECONDS``: the budget of
+#   ``with_access_token`` and ``mint_org_join_proof``, which bounds the lock
+#   wait and all the issuer requests together), not a constant of its own.
+# - Why: a staging acceptance measured, from one machine through its egress
+#   proxy, discovery at 1.66 s and the RFC 7009 POST at 2.26 s and 3.52 s.
+#   Both requests share the deadline, so the former 3 s ran out on that path
+#   and the acceptance's logout answered ``unreachable`` (the receipt keeps
+#   no reason, so for that logout the cause is inferred); the refresh token
+#   then stayed alive at the issuer until it expired (30 days).
+# - Nothing else changes: the deadline still covers the lock wait and both
+#   requests, ``skipped``/``refused``/``unreachable`` keep their meaning, and
+#   logout still completes whatever the answer is.  A caller may pass a shorter
+#   ``timeout``.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -56,7 +71,7 @@ from .ports import (
 )
 
 _MINT_TIMEOUT_SECONDS = 30.0
-_REVOKE_TIMEOUT_SECONDS = 3.0
+_REVOKE_TIMEOUT_SECONDS = _MINT_TIMEOUT_SECONDS
 _REVOKE_MIN_WAIT_SECONDS = 0.05
 
 _OperationState = Literal["pending", "committed", "cancelled", "failed"]
@@ -316,6 +331,32 @@ class IdentityCredentialService(IdentityCredentialPort):
             busy=IdentityTransactionBusy,
             transport=transport,
             timeout=timeout,
+        )
+
+    def create_org_request_mailbox(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+    ) -> Any:
+        """Build a credential-owned ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mailbox import OrgRequestMailboxService
+
+        target = Path(home)
+        return OrgRequestMailboxService(
+            target,
+            resolve_principal=resolve_principal,
+            transport=transport,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            wire_contract=wire_contract,
         )
 
     def with_access_token(

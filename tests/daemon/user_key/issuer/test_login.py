@@ -62,7 +62,7 @@ def test_login_binding_verifies_stores_and_marks_the_key_bound(tmp_path, issuer,
         issue_binding=issue_binding, keys=lambda: issuer.keys,
         subject=SUBJECT, now=1001,
     )
-    assert answer["state"] == "bound"
+    assert answer == {"state": "bound", "code": None}
     assert observed == {
         "device_uid": record.device_uid,
         "public_key": record.public_key,
@@ -249,6 +249,30 @@ def test_login_binding_preserves_the_quarantine_code(tmp_path, issuer, home_and_
         issue_binding=valid, keys=lambda: issuer.keys, subject=SUBJECT, now=1001,
     )
     assert answer == {"state": "unbound", "code": ipc_errors.USER_KEY_QUARANTINED}
+
+
+def test_login_binding_fails_closed_when_the_evidence_has_expired(
+    tmp_path, issuer, home_and_device
+):
+    home, device = home_and_device
+    state_dir = tmp_path / "state"
+    store, record = _record(home, state_dir, device)
+
+    def valid(*, device_uid, public_key, subject, sign):
+        return {"binding": _binding_token(issuer, record),
+                "revocations": _revocations(issuer)}
+
+    answer = ensure_login_binding(
+        home, state_dir, OWNER, device, issuer=ISSUER,
+        issue_binding=valid, keys=lambda: issuer.keys, subject=SUBJECT,
+        now=1000 + 86400 + 1,
+    )
+
+    assert answer["state"] == "unbound"
+    assert store.status()["state"] == "unbound"
+    state = IssuerState(state_dir=state_dir, owner=OWNER, subject=SUBJECT, issuer=ISSUER)
+    assert state.binding_token(record.key_id) is None
+    assert state.revocation_token() is None
 
 
 def test_login_binding_refuses_a_name_claim_that_differs_from_the_owner(

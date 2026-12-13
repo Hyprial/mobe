@@ -555,143 +555,6 @@
   },
   {
    "step": 22,
-   "method": "message.history",
-   "label": "alpha",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha",
-    "conversationId": "conv-request"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-request",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "2d40684e-527f-50cd-be10-26ec20ff0008",
-      "conversationId": "conv-request",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "the answer",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "899f56f1-d74a-5e5a-bf3d-c9f5f1346519",
-      "conversationId": "conv-request",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "body request",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 23,
-   "method": "message.history",
-   "label": "beta",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:beta",
-    "sessionRef": "session-beta",
-    "conversationId": "conv-request"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-request",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "2d40684e-527f-50cd-be10-26ec20ff0008",
-      "conversationId": "conv-request",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "the answer",
-      "origin": {
-       "via": "session"
-      }
-     },
-     {
-      "kind": "message",
-      "messageId": "899f56f1-d74a-5e5a-bf3d-c9f5f1346519",
-      "conversationId": "conv-request",
-      "from": "agent:op:node-1:alpha",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "createdAtMs": 1800000000000,
-      "message": "body request",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 24,
-   "method": "message.history",
-   "label": "non-participant",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:gamma",
-    "sessionRef": "session-gamma",
-    "conversationId": "conv-request"
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-request",
-    "entries": [],
-    "nextCursor": null
-   }
-  },
-  {
-   "step": 25,
-   "method": "message.history",
-   "label": "limit-1",
-   "origin": "ipc",
-   "params": {
-    "from": "agent:op:node-1:alpha",
-    "sessionRef": "session-alpha",
-    "conversationId": "conv-request",
-    "limit": 1
-   },
-   "result": {
-    "ok": true,
-    "conversationId": "conv-request",
-    "entries": [
-     {
-      "kind": "message",
-      "messageId": "2d40684e-527f-50cd-be10-26ec20ff0008",
-      "conversationId": "conv-request",
-      "from": "agent:op:node-1:beta",
-      "to": "agent:op:node-1:alpha",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "message": "the answer",
-      "origin": {
-       "via": "session"
-      }
-     }
-    ],
-    "nextCursor": "eyJjb252ZXJzYXRpb25JZCI6ImNvbnYtcmVxdWVzdCIsImNyZWF0ZWRBdE1zIjoxODAwMDAwMDAwMDAwLCJtZXNzYWdlSWQiOiIyZDQwNjg0ZS01MjdmLTUwY2QtYmUxMC0yNmVjMjBmZjAwMDgiLCJwYXJ0aWNpcGFudCI6ImFnZW50Om9wOm5vZGUtMTphbHBoYSIsInYiOjF9"
-   }
-  },
-  {
-   "step": 26,
    "method": "message.status",
    "label": "all",
    "origin": "ipc",
@@ -736,7 +599,7 @@
    }
   },
   {
-   "step": 27,
+   "step": 23,
    "method": "message.query",
    "label": "peer-inbox-after",
    "origin": "ipc",
@@ -752,7 +615,7 @@
    }
   },
   {
-   "step": 28,
+   "step": 24,
    "method": "outbox.list",
    "origin": "ipc",
    "params": {},
@@ -762,7 +625,7 @@
    }
   },
   {
-   "step": 29,
+   "step": 25,
    "method": "outbox.prune",
    "label": "dry-run",
    "origin": "ipc",
@@ -778,7 +641,7 @@
    }
   },
   {
-   "step": 30,
+   "step": 26,
    "method": "progress.list",
    "origin": "ipc",
    "params": {
@@ -792,7 +655,7 @@
    }
   },
   {
-   "step": 31,
+   "step": 27,
    "observe": "network-leg",
    "value": []
   }

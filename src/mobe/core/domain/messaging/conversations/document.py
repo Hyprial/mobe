@@ -1,37 +1,7 @@
-"""``ConversationDocuments``: reading conversation records as documents (plan slice RM1).
+"""Direct conversation block-file reads, cached by space, path and version.
 
-Decision notes (plan §2.1, §11.1, R13, R15; brief RM1):
-
-- A conversation document is the union of every segment under
-  ``cells/conversation/<c.id>/rec-<writer>/`` in every owner-home space of
-  the local authority (``CellSpaces.home_spaces``: readers take the union
-  of an owner's homes).  Reading never creates a space and never composes
-  the cell runtime or OrgFS: ``fs`` answers the facade of an OrgFS that is
-  already up, or raises.
-- ``read_cell`` lists one conversation's record directory per home space
-  and reads each segment missing from the versioned LRU
-  (``FULL_CACHE_SEGMENTS``). ``cell_entries`` projects the confirmed entries
-  for callers that only need the rows.
-- ``known_cells`` is the list read and must not scan OrgFS on every call.
-  Conversations are enumerated from two sources:
-  1. the recorder's own index ``conversation-records.sqlite3`` (opened
-     read-only): ``COUNT(*)`` and ``MAX(rowid)`` of the recorded rows per
-     conversation is a change marker for everything this node wrote; a
-     conversation whose marker moved gets one recursive ``listdir`` of its
-     own directory;
-  2. a sweep, at most every ``SWEEP_S`` seconds: one recursive ``listdir``
-     of ``cells/conversation`` per home space.  It finds conversations and
-     segments other writers (another device of the owner, when the home
-     space syncs) added, which no local marker shows.
-  A warm list refreshes conversations with changed markers or pending
-  segments. Pending content can arrive without changing a tree version.
-  The list keeps entries without bodies (heads need no text).
-- ``unknown-doc`` reads as empty. ``ORGFS_CONTENT_PENDING`` marks an
-  incomplete read while leaving confirmed segments available. Other read
-  failures raise ``RecordUnavailable`` so callers can fall back to the
-  delivery queue. A broken index only costs freshness until the next sweep.
-- Entries are kept only when their ``cellId`` names the directory they were
-  found in.
+Index changes refresh locally recorded files. A periodic sweep discovers
+other devices and a pending file is checked again on every refresh.
 """
 
 from __future__ import annotations
@@ -47,49 +17,50 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.cells.runtime.layout import kind_directory
+from mobe.core.domain.messaging.conversations.record.blocks import (
+    ROOT,
+    SUFFIX,
+    block_path,
+    decode_blocks,
+    parse_records,
+)
 from mobe.core.domain.messaging.conversations.record.contracts import (
-    CONVERSATION_KIND,
     RecordEntry,
     RecordUnavailable,
-    parse_segment,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.domain.messaging.conversations.record.kinds import (
+    BlockOverlays,
+    EMPTY_OVERLAYS,
+    merge_overlays,
+    parse_block_overlays,
+)
+from mobe.core.runtime.ports import StorageError
 from mobe.kernel import ORGFS_CONTENT_PENDING
 
 SWEEP_S = 30.0
-FULL_CACHE_SEGMENTS = 32
+FULL_CACHE_FILES = 32
 INDEX_TIMEOUT_S = 1.0
-_SEGMENT_SUFFIX = ".jsonl"
-_WRITER_PREFIX = "rec-"
-
-SegmentKey = tuple[str, str]
+FileKey = tuple[str, str]
 Spaces = Callable[[Any], Sequence[str]]
 
 
-def _segment_cell(path: str, base: str) -> str | None:
-    """The ``c.`` id naming the record directory of a segment path, or None."""
-
+def _file_cell(path: str, base: str) -> str | None:
     prefix = base + "/"
-    if not path.startswith(prefix):
+    if not path.startswith(prefix + "c.") or not path.endswith(SUFFIX):
         return None
-    parts = path[len(prefix):].split("/")
-    if len(parts) != 3:
-        return None
-    cell_id, writer, name = parts
-    if not writer.startswith(_WRITER_PREFIX) or not name.endswith(_SEGMENT_SUFFIX):
-        return None
-    return cell_id
+    key = path[len(prefix):-len(SUFFIX)]
+    return key if "/" not in key else None
 
 
 @dataclass(frozen=True)
 class CellRead:
     entries: tuple[RecordEntry, ...]
     pending: bool
+    overlays: BlockOverlays = EMPTY_OVERLAYS
 
 
 class ConversationDocuments:
-    """Reads a conversation's record segments as one document per id."""
+    """Reads a conversation's record files as one document per id."""
 
     def __init__(
         self,
@@ -105,13 +76,13 @@ class ConversationDocuments:
         self._index = None if index is None else Path(index)
         self._clock = clock
         self._sweep_s = sweep_s
-        self._base = kind_directory(CONVERSATION_KIND)
+        self._base = ROOT
         self._lock = threading.Lock()
-        self._light: dict[SegmentKey, tuple[str, tuple[RecordEntry, ...]]] = {}
-        self._full: OrderedDict[SegmentKey, tuple[str, tuple[RecordEntry, ...]]] = (
+        self._light: dict[FileKey, tuple[str, tuple[RecordEntry, ...]]] = {}
+        self._full: OrderedDict[FileKey, tuple[str, tuple[RecordEntry, ...], BlockOverlays]] = (
             OrderedDict()
         )
-        self._cells: dict[str, set[SegmentKey]] = {}
+        self._cells: dict[str, set[FileKey]] = {}
         self._pending_cells: set[str] = set()
         self._markers: dict[str, tuple[int, int]] = {}
         self._swept_at: float | None = None
@@ -171,23 +142,23 @@ class ConversationDocuments:
     def _listing(self, fs: Any, space: str, path: str) -> tuple[Any, ...]:
         self.listings += 1
         try:
-            return tuple(fs.listdir(space, path, recursive=True))
-        except OrgFsError as error:
+            return tuple(fs.listdir(space, path, recursive=False))
+        except StorageError as error:
             if error.code == "unknown-doc":
                 return ()
             raise RecordUnavailable(str(error.code)) from error
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
             raise RecordUnavailable(type(error).__name__) from error
 
-    def _segments_under(
+    def _files_under(
         self, fs: Any, spaces: Sequence[str], path: str
-    ) -> dict[str, dict[SegmentKey, str]]:
-        found: dict[str, dict[SegmentKey, str]] = {}
+    ) -> dict[str, dict[FileKey, str]]:
+        found: dict[str, dict[FileKey, str]] = {}
         for space in spaces:
             for node in self._listing(fs, space, path):
                 if getattr(node, "kind", None) != "doc":
                     continue
-                cell_id = _segment_cell(str(node.path), self._base)
+                cell_id = _file_cell(str(node.path), self._base)
                 if cell_id is not None:
                     found.setdefault(cell_id, {})[(space, str(node.path))] = str(node.version)
         return found
@@ -195,71 +166,84 @@ class ConversationDocuments:
     def _list_cell(
         self, fs: Any, spaces: Sequence[str], cell_id: str, *, with_bodies: bool = False
     ) -> CellRead:
-        found = self._segments_under(fs, spaces, f"{self._base}/{cell_id}").get(cell_id, {})
+        path = block_path(cell_id)
+        found = {}
+        for space in spaces:
+            try:
+                found[(space, path)] = str(fs.stat(space, path).version)
+            except StorageError as error:
+                if error.code != "unknown-doc":
+                    raise RecordUnavailable(str(error.code)) from error
         return self._refresh(fs, cell_id, found, with_bodies=with_bodies)
 
     def _sweep(self, fs: Any, spaces: Sequence[str]) -> None:
-        found = self._segments_under(fs, spaces, self._base)
+        found = self._files_under(fs, spaces, self._base)
         for cell_id in set(self._cells) - found.keys():
             self._refresh(fs, cell_id, {})
-        for cell_id, segments in found.items():
-            self._refresh(fs, cell_id, segments)
+        for cell_id, files in found.items():
+            self._refresh(fs, cell_id, files)
 
     def _refresh(
-        self, fs: Any, cell_id: str, segments: dict[SegmentKey, str], *, with_bodies: bool = False
+        self, fs: Any, cell_id: str, files: dict[FileKey, str], *, with_bodies: bool = False
     ) -> CellRead:
-        for key in self._cells.get(cell_id, set()) - segments.keys():
+        for key in self._cells.get(cell_id, set()) - files.keys():
             self._light.pop(key, None)
             self._full.pop(key, None)
         entries: list[RecordEntry] = []
+        overlay_sets: list[BlockOverlays] = []
         pending = False
-        for (space, path), version in sorted(segments.items()):
+        for (space, path), version in sorted(files.items()):
             known = self._light.get((space, path))
             if not with_bodies and known is not None and known[0] == version:
                 continue
-            segment = self._full_segment(fs, space, path, version)
-            if segment is None:
+            file = self._full_file(fs, space, path, version)
+            if file is None:
                 pending = True
             elif with_bodies:
-                entries.extend(entry for entry in segment if entry.cell_id == cell_id)
-        if segments:
-            self._cells[cell_id] = set(segments)
+                file_entries, file_overlays = file
+                entries.extend(entry for entry in file_entries if entry.cell_id == cell_id)
+                overlay_sets.append(file_overlays)
+        if files:
+            self._cells[cell_id] = set(files)
         else:
             self._cells.pop(cell_id, None)
         if pending:
             self._pending_cells.add(cell_id)
         else:
             self._pending_cells.discard(cell_id)
-        return CellRead(tuple(entries), pending)
+        overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
+        return CellRead(tuple(entries), pending, overlays)
 
-    def _full_segment(
+    def _full_file(
         self, fs: Any, space: str, path: str, version: str
-    ) -> tuple[RecordEntry, ...] | None:
+    ) -> tuple[tuple[RecordEntry, ...], BlockOverlays] | None:
         key = (space, path)
         cached = self._full.get(key)
         if cached is not None and cached[0] == version:
             self._full.move_to_end(key)
-            return cached[1]
+            return cached[1], cached[2]
         self.reads += 1
         try:
             content, read_version = fs.read_text(space, path)
-        except OrgFsError as error:
+        except StorageError as error:
             if error.code not in {"unknown-doc", ORGFS_CONTENT_PENDING}:
                 raise RecordUnavailable(str(error.code)) from error
             self._light.pop(key, None)
             self._full.pop(key, None)
-            return None if error.code == ORGFS_CONTENT_PENDING else ()
+            return None if error.code == ORGFS_CONTENT_PENDING else ((), EMPTY_OVERLAYS)
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
             raise RecordUnavailable(type(error).__name__) from error
-        entries = tuple(parse_segment(str(content)).values())
+        text = str(content)
+        entries = tuple(parse_records(text).values())
+        overlays = parse_block_overlays(decode_blocks(text))
         self._light[key] = (
             str(read_version), tuple(dataclasses.replace(entry, body=b"") for entry in entries)
         )
-        self._full[key] = (str(read_version), entries)
+        self._full[key] = (str(read_version), entries, overlays)
         self._full.move_to_end(key)
-        while len(self._full) > FULL_CACHE_SEGMENTS:
+        while len(self._full) > FULL_CACHE_FILES:
             self._full.popitem(last=False)
-        return entries
+        return entries, overlays
 
     def _index_markers(self) -> dict[str, tuple[int, int]]:
         if self._index is None or not self._index.is_file():
@@ -276,4 +260,4 @@ class ConversationDocuments:
         return {str(row[0]): (int(row[1]), int(row[2])) for row in rows}
 
 
-__all__ = ["FULL_CACHE_SEGMENTS", "SWEEP_S", "ConversationDocuments"]
+__all__ = ["FULL_CACHE_FILES", "SWEEP_S", "ConversationDocuments"]

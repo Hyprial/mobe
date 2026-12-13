@@ -1,0 +1,83 @@
+"""Check the installed mailbox operations from the daemon composition root."""
+
+from mobe.core.app.application import DaemonApplication
+from mobe.core.app.daemon_wiring import daemon_dependencies
+from mobe.core.domain.cells.kinds.org.interface import RequestMailboxPorts
+
+
+def test_daemon_installs_authority_mailbox_ports(tmp_path, own_daemon_application):
+    app = own_daemon_application(DaemonApplication(
+        state_dir=tmp_path / "state", socket_path=tmp_path / "daemon.sock",
+        mobe_home=tmp_path / "home", node_id="node-test", owner="test-owner",
+        **daemon_dependencies(),
+    ))
+    ports = app._request_mailbox_ports
+    assert isinstance(ports, RequestMailboxPorts)
+    assert callable(ports.mailbox.list_requests)
+    assert callable(ports.issuer.issue_and_encrypt)
+    assert callable(ports.verifier.verify_request)
+    assert callable(ports.precheck.precheck_admission)
+
+
+def test_authority_refuses_unrepresentable_owner_before_membership_access():
+    from mobe.core.app.application.netendpoints.org_admission import precheck_org_member_admission
+
+    for owner in ("historical:name", " leading", "trailing "):
+        assert precheck_org_member_admission(
+            None, owner=owner, verified_sub="stable-uid", space_id="space", tailnet_id="tailnet",
+        ) == "ORG_REQUEST_OWNER_UNSUPPORTED"
+
+
+def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_application, monkeypatch):
+    import ssl
+    from types import SimpleNamespace
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    import pytest
+
+    from mobe.core.domain.cells.kinds.org.interface import OrgAddress, encode_address
+    from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.identity.org_request_mailbox import test_betterauth_wire_and_jwks as wire
+    from tests.daemon.identity.org_request_mailbox.support import seed_bound_home
+    from tests.identity.devices.binding.support import make_ca, issue_leaf
+
+    ca = make_ca()
+    tls_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    leaf = issue_leaf(ca, tls_key.public_key(), common_name="localhost", ip_addresses=("127.0.0.1",))
+    cert_path, key_path, root = (tmp_path / name for name in ("cert.pem", "key.pem", "ca.pem"))
+    cert_path.write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(tls_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                              serialization.NoEncryption()))
+    root.write_bytes(ca.pem)
+    monkeypatch.setenv("SSL_CERT_FILE", str(root))
+    monkeypatch.delenv("MOBE_OWNER", raising=False)
+    monkeypatch.delenv("MOBE_USER_ID", raising=False)
+    server = wire.BetterAuthV1StubServer()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert_path, key_path)
+    server._server.socket = context.wrap_socket(server._server.socket, server_side=True)
+    server.issuer = server.issuer.replace("http://", "https://", 1)
+    uid = "00000000-0000-4000-8000-000000000001"
+    monkeypatch.setattr(wire, "UID", uid)
+    with server:
+        home = seed_bound_home(tmp_path, server.issuer, uid=uid)
+        app = own_daemon_application(DaemonApplication(
+            state_dir=home / "state", socket_path=home / "daemon.sock", mobe_home=home,
+            node_id="node-test", **daemon_dependencies(),
+        ))
+        mailbox = app._request_mailbox_ports.mailbox.create_mailbox("group-test")
+        pin = "nodekey:" + "11" * 32
+        address = encode_address(OrgAddress("group-test", server.issuer, mailbox.mailbox_id, pin))
+        monkeypatch.setattr(app, "_forwarding_supervisor", SimpleNamespace(
+            derive_client_key=lambda *_args, **_kwargs: wire.V1_NODEKEY, mailbox_open=None,
+        ))
+        for _ in range(2):
+            with pytest.raises(DaemonRequestError) as caught:
+                METHOD_REGISTRY.invoke(app, "org.request", {"address": address})
+            assert caught.value.code == "REQUEST_PENDING"
+            assert caught.value.data["requestId"] in server.requests
+        posts = [row for row in server.received if row["path"] == f"{wire.V1_BASE}/request"]
+        reads = [row for row in server.received if row["path"].startswith(f"{wire.V1_BASE}/request/")]
+        assert len(posts) == len(reads) == 1

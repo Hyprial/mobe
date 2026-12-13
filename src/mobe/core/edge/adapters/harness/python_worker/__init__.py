@@ -16,7 +16,8 @@ import threading
 import time
 from collections import deque
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field as dataclass_field
+from uuid import uuid4
 from pathlib import Path
 from typing import Any
 
@@ -100,6 +101,7 @@ class _DeliveryState:
     accepted_at: float
     started_at_ms: int
     terminal: bool = False
+    turn_id: str = dataclass_field(default_factory=lambda: f"turn:{uuid4().hex}")
 
 
 class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
@@ -362,6 +364,7 @@ class PythonWorkerTurnAdapter(ConcurrentTurnProcess):
                             record.delivery,
                             result,
                             started_at_ms=record.started_at_ms,
+                            turn_id=record.turn_id,
                             ended_at_ms=time.time_ns() // 1_000_000,
                             tool_names=(),
                         )

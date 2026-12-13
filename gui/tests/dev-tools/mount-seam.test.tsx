@@ -4,6 +4,9 @@
  * context and over the fixture context, stay outside the product #root, and
  * render no fixture-only tool and no explanatory text over the backend: no operable
  * scenario or session control, no URL mirror, no request, no storage write.
+ * Retired surfaces (GUI rework F-d1, 2026-12-08): the fixture panel carries the
+ * archived scenario selectors of the remaining pages only; the "当前旅程 / 归档场景"
+ * tab pair and its presets went with the deleted first-run wizard and start page.
  */
 import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -202,30 +205,27 @@ describe('mountDevTools over the fixture context', () => {
     const panel = await openPanel(user);
 
     expect(within(panel).getByRole('note', { name: '开发预览数据来源' })).toBeInTheDocument();
-    expect(within(panel).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['当前旅程', '归档场景']);
-    expect(within(panel).getByRole('tab', { name: '当前旅程' })).toHaveAttribute('aria-selected', 'true');
-    expect(panel.querySelectorAll('[data-dev-scenario-control]')).toHaveLength(2);
-    expect(within(panel).queryAllByRole('combobox')).toHaveLength(0);
+    expect(within(panel).queryAllByRole('tab')).toHaveLength(0);
+    expect(panel.querySelector('[role="tabpanel"]')).toBeNull();
+    expect(panel.querySelector('.dev-tools-presets')).toBeNull();
+    expect(panel.querySelectorAll('[data-dev-scenario-control]')).toHaveLength(0);
+    expect(within(panel).getAllByRole('combobox').map((box) => box.getAttribute('aria-label') ?? box.id))
+      .toEqual(['dev-j2-scenario', 'dev-j3-scenario']);
+    expect(within(panel).getByRole('link', { name: '打开归档场景 ↗' })).toBeInTheDocument();
 
     const order = Array.from(panel.children).map((child) => child.className || child.getAttribute('role'));
-    expect(order).toEqual(['dev-data-source', 'dev-tools-tabs', 'tabpanel']);
-    expect(panel.querySelector('[role="tabpanel"] > .dev-tools-presets')).not.toBeNull();
-
-    await user.click(within(panel).getByRole('tab', { name: '归档场景' }));
-    expect(within(panel).getAllByRole('combobox')).toHaveLength(7);
-    expect(within(panel).getByRole('link', { name: '打开归档场景 ↗' })).toBeInTheDocument();
-    expect(panel.querySelectorAll('[data-dev-scenario-control]')).toHaveLength(0);
+    expect(order).toEqual(['dev-data-source', 'dev-tools-scenarios']);
   });
 
-  it('keeps the selected scenario tab while the panel is closed', async () => {
+  it('closes on Escape and reopens with the archived selectors', async () => {
     const user = userEvent.setup({ delay: null });
     await mount(createFixtureDevToolsContext());
-    const panel = await openPanel(user);
-    await user.click(within(panel).getByRole('tab', { name: '归档场景' }));
+    await openPanel(user);
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '开发工具面板' })).not.toBeInTheDocument();
 
     const reopened = await openPanel(user);
-    expect(within(reopened).getByRole('tab', { name: '归档场景' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(reopened).getAllByRole('combobox')).toHaveLength(2);
+    expect(within(reopened).queryAllByRole('tab')).toHaveLength(0);
   });
 });

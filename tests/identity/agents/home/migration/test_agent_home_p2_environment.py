@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from urllib.parse import urlsplit
 
-from mobe.core.app.updates import FORGEJO_GIT_URL as _FORGEJO_GIT_URL
+from mobe.kernel import FORGEJO_GIT_URL as _FORGEJO_GIT_URL
 
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.runtime.agent.home.environment import (

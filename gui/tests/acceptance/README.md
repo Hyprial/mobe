@@ -10,8 +10,8 @@ gui/tests/acceptance/
     home.mjs        Isolated temp roots (`withRoot`), `cleanEnvironment`, `prepareDaemonHome`, `withSourceWorktree`, driver filter (`MOBE_ACCEPTANCE_DRIVERS`)
     ipc-proxy.mjs   Minimal network helper: `freePort` and `startIpcDropProxy` (fault-injection proxy on daemon AF_UNIX socket)
     cli.mjs         `mobe gui` / `mobe gui dev` launcher, startup JSON / private `launch.url` handoff checks, process-group cleanup (`terminateGuiAndCheck`, `stopChild`)
-    daemon.mjs      Isolated `mobe daemon run` startup, `ipcCall`, readiness polling, `onboarding.firstRun.skip`
-    browser.mjs     Playwright Chromium launcher, HTTP `probe`, chat layout capture, ordinary App & dev-tools browser flows
+    daemon.mjs      Isolated `mobe daemon run` startup, `ipcCall`, readiness polling
+    browser.mjs     Playwright Chromium launcher, HTTP `probe`, chat layout capture, ordinary App & dev-tools browser flows, and the shell navigation helpers (`openFromPlus`, `openContacts`, `openOrganisation`, `openChatPage`)
     assertions.mjs  Built dev-tools path enumeration and Settings read-only catalog assertions
   shell/
     lifecycle.acceptance.mjs   Ordinary App driver parity, `gui dev` handoff consumption, launch expiry, SIGTERM reclamation
@@ -19,17 +19,21 @@ gui/tests/acceptance/
     dev-tools.acceptance.mjs   `--with-dev-tools` matrix (`N`, `N-daemon`, `M`, `D`) and `/docs` Try-it-out checks
     live-source.acceptance.mjs Live-source HMR/reload (`L`, `L-plain`) and `gui dev` over real daemon (`L-daemon`)
   org/
-    org-create.acceptance.mjs   Local org creation, nullable publication, member projection, file/folder trash & restore, invalid/duplicate create, delete refusal
-    org-unknown.acceptance.mjs  IPC response drops (`orgfs.write`, partial `orgfs.restore`, post-write `orgfs.ls` refresh failure) without automatic retry
-    org-surfaces.acceptance.mjs Invites, join, machines, file move, settings segments, `org.fetch` sync, and leave preview
+    org-create.acceptance.mjs   Org creation on both drivers (Contract Mock `success`, real daemon: nullable publication, owner row, duplicate creation), and sub-org creation and two-step deletion
+    org-unknown.acceptance.mjs  Dropped `org.create` and follow-up `org.list` responses, no write replay, and manual read recovery
+    org-surfaces.acceptance.mjs Organisation tabs, read-only files, member removal preview, and invalid-link join refusal
+    org-page.mjs               Shared organisation app start (daemon or Contract Mock), navigation and redacted request observations
   agents/
     agent-create-loss.acceptance.mjs  G6 `agent.create` lost response without retry
     lark-unbind.acceptance.mjs        Lark adapter conditional unbind across 5 non-replaying IPC-drop scenarios
   chat/
     chat-mock.acceptance.mjs    Contract Mock chat workspace reads (`conversations.history`), send, and recovery state
     chat-daemon.acceptance.mjs  Real-daemon 1:1 chat happy path, reply, messageId parity, polling rate, IPC-drop recovery, legacy id, and daemon SIGTERM restart recovery
-    group-daemon-flow.acceptance.mjs  Real-daemon group chat list, polling isolation, messages, reply, departed member names (`G1–G5`, `G10`, `G12`), and 390px narrow viewport / create-dialog keyboard accessibility (`G11`)
+    group-daemon-flow.acceptance.mjs  Real-daemon group chat list, polling isolation, messages, reply, departed member names (`G1–G5`, `G10`, `G12`), create-dialog keyboard accessibility at the desktop width (`G11`), and the 390px phone home screen (sidebar is the home, no conversation can be opened before the recent list)
     group-daemon-admin.acceptance.mjs Real-daemon group chat dropped `conversations.post` recovery (`G6`), UI create + members add/remove + real `AGENT_NOT_FOUND` rejection (`G7`, `G8`), and dropped `conversations.create` retry (`G9`, `G12`)
+  feed/
+    feed-mock.acceptance.mjs    Contract Mock feed (`feed.blocks.*`) at 1440 and 390: search-paste `feed.blocks.ref.resolve`, tag filter and its exit, comment continuation (`conversations.post` once), 与我有关 row focusing its post, 我赞过的 emptied by unliking, share copying the `mobe://feed/...` reference and refused-clipboard leg, bell → 全部 → notifications page and bell → row → device page, and zero legacy `feed.*`/`conversations.recap(s).*` calls
+    feed-unavailable.acceptance.mjs Real-daemon acceptance verifying 12 live `feed.blocks.*`/`conversations.block.edit`/`conversations.members.publish.set` methods are served, the 14 retired `feed.*`/`conversations.recap(s).*` names are absent from catalog/OpenAPI/session, and bell (`notifications.*`) remains the 3 `DECLARED_ONLY` IPC refusals with zero browser calls, plus end-to-end live group human recap creation, author edit, publish, whitelist toggle, chat/search `mobe://feed/...` resolution, feed interactions (like, save, tag filter, reply), and unpublish
 ```
 
 Every `.acceptance.mjs` file allocates an isolated temp root (`withRoot`), ephemeral loopback port (`freePort()`), isolated `MOBE_HOME` / `HARNESS_STATE_DIR`, and its own Playwright browser instance so individual acceptance files can still be invoked standalone without shared state.

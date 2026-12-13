@@ -22,11 +22,13 @@ import time
 import weakref
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from mobe.core.runtime.ports.interface import Registration, UserDeliveryPort
 from mobe.core.app.composition.actors import ActorHostRegistry, create_generation_scheduler
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
 from mobe.core.app.terminals import private_core_hosts_peer
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence
 from mobe.core.edge.services.service_connect  import CatalogEntry
@@ -181,6 +183,7 @@ from mobe.core.app.state_persistence.alarm import (
 )
 from mobe.core.app.application.messaging.operator_alarm import OperatorAlarmDelivery
 from mobe.core.app.application.messaging.inbox_surface.history import _MessageHistoryMixin
+from mobe.core.app.application.messaging.feed import _FeedMixin
 from mobe.core.app.application.messaging.inbox_surface.queries import (
     _MessageQueriesMixin,
     new_message_wait_slots,
@@ -225,6 +228,10 @@ from mobe.core.app.application.netendpoints.endpoints import _endpoint_list, _is
 from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcStream
 
+if TYPE_CHECKING:
+    from mobe.core.app.session_plugins import ConversationBlockPort, RecapGenerator, SessionPluginHost
+
+
 class DaemonApplication(
     _OnboardingAssemblyMixin,
     _InitializationMixin,
@@ -256,6 +263,7 @@ class DaemonApplication(
     _MessageReplyMixin,
     _MessageQueriesMixin,
     _MessageHistoryMixin,
+    _FeedMixin,
     _StatusViewsMixin,
     _WorkerSnapshotMixin,
     _OrgFsBridgeMixin,
@@ -312,7 +320,10 @@ class DaemonApplication(
         forwarding_automatic: AutomaticForwarding | None = None,
         forwarding_unavailable: str | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
         legacy_timer_home: Path | None = None,
     ) -> None:
         self.state_dir = Path(state_dir)
@@ -367,6 +378,9 @@ class DaemonApplication(
         #: Set by from_environment when MOBE_NETWORK_ISOLATED is on: no
         #: path off this machine (see _isolated_endpoints for the inventory).
         self.network_isolated = False
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=lambda: self.network_isolated
+        )
         #: What startup ACTUALLY did on the network paths the switch governs,
         #: recorded where each decision is made -- so `ps` reports the
         #: effective state, not an echo of the environment variable.
@@ -402,6 +416,7 @@ class DaemonApplication(
         self._forwarding_effective: tuple[str, ...] = ()
         self._forwarding_start_attempted = forwarding_discovery is not None
         self._forwarding_supervisor: ForwardingSidecarSupervisor | None = None
+        self._tailnet_service = self._require_tailnet_service()
         self._service_admission_lock = threading.Lock()
         self._service_manager_lock = threading.Lock()
         self._service_manager: Any | None = None
@@ -466,6 +481,8 @@ class DaemonApplication(
         self._routine_text_loader = routine_text_loader
         self._hook_consumers_factory = hook_consumers
         self._hook_consumers: Mapping[str, Any] | None = None
+        self._session_conversation_port = session_conversation_port
+        self._recap_generator = recap_generator
         self._service_discovery = service_discovery
         self._routine_coordinator: Any | None = None
         self._routine_legacy_lock = threading.RLock()
@@ -483,9 +500,11 @@ class DaemonApplication(
         self._dispatch_cadence: BoundedCadence[ReconcileSummary] | None = None
         self._member_turn_cadence: BoundedCadence[None] | None = None
         self._forwarding_cadence: BoundedCadence[None] | None = None
+        self._org_maintenance_cadence: BoundedCadence[None] | None = None
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
         self._hook_bus: Any | None = None
+        self._session_plugins: SessionPluginHost | None = None
         self._daemon_hooks: Any | None = None
         self._delivery_hooks: Any | None = None
         self._transport: TransportSessionAuthority | None = None
@@ -544,6 +563,9 @@ class DaemonApplication(
         ))
         self._database_health = None
         self._maintenance_generation = 0
+        self._org_request_mailbox_worker = None
+        self.org_request_admission = org_request_admission_factory(self) if org_request_admission_factory else None
+        self._request_mailbox_ports = self.org_request_admission.authority_ports if self.org_request_admission else None
         self._owns_process_exit = False
         self._exit_unless_logout = False
         # The daemon.readiness projection (phase ③): one entry per connector
@@ -888,6 +910,11 @@ class DaemonApplication(
             scheduler=self._maintenance_scheduler,
         ))
 
+    def _on_org_request_policy_changed(self, org: str, space_id: str, accept: bool) -> None:
+        from mobe.core.domain.cells.kinds.org.interface import notify_org_request_policy_changed_for_app
+
+        notify_org_request_policy_changed_for_app(self, org, space_id, accept)
+
     def _bound_grantor(self, owner: str) -> tuple[str, str, int] | None:
         """Identify this grantor from the serving daemon and the committed login only."""
         from mobe.identity import read_login_generation
@@ -900,6 +927,11 @@ class DaemonApplication(
         if uid is None or generation is None or read_login_generation(self.mobe_home) != generation:
             return None
         return issuer, uid, generation
+
+    def bind_session_conversation_port(self, port: ConversationBlockPort) -> None:
+        self._session_conversation_port = port
+        if self._session_plugins is not None:
+            self._session_plugins.bind_conversation_port(port)
 
     @classmethod
     def from_environment(
@@ -914,7 +946,10 @@ class DaemonApplication(
         quota_hook_consumer_factory: QuotaHookConsumerFactory | None = None,
         reply_reminder_consumer_factory: ReplyReminderConsumerFactory | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
+        org_request_admission_factory: Callable[[Any], Any] | None = None,
     ) -> DaemonApplication:
         node_id = resolve_node_id()
         zenoh_listen = _endpoint_list("MOBE_ZENOH_LISTEN")
@@ -949,7 +984,9 @@ class DaemonApplication(
             quota_hook_consumer_factory=quota_hook_consumer_factory,
             reply_reminder_consumer_factory=reply_reminder_consumer_factory,
             hook_consumers=hook_consumers,
+            session_conversation_port=session_conversation_port, recap_generator=recap_generator,
             service_discovery=service_discovery,
+            org_request_admission_factory=org_request_admission_factory,
             routine_runtime_factory=routine_runtime_factory,
             routine_text_loader=routine_text_loader,
             keepalive_duration=keepalive_duration_from_environment(),

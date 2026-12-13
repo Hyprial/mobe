@@ -52,8 +52,4 @@ PROVIDER_KEY_IMPORT_LINES = (
     ('core/edge/api/request_catalog/registry.py', f'    from {_PROVIDER_KEY_MODULE}.examples import EXAMPLES as PROVIDER_KEY_EXAMPLES'),
     ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
     ('core/edge/api/request_catalog/setup/__init__.py', f'    from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
-    ('core/edge/api/request_catalog/setup/probe.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
-    ('core/edge/api/request_catalog/setup/probe.py', f'            from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
-    ('core/edge/api/request_catalog/setup/routes.py', f'    from {_PROVIDER_KEY_MODULE}.ipc import preauthorize'),
-    ('core/edge/api/request_catalog/setup/routes.py', f'    from {_PROVIDER_KEY_MODULE}.legacy import _gate_closed'),
 )

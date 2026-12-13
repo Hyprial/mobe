@@ -10,7 +10,6 @@ export {
   encodeFixtureId,
   getDevPreviewStore,
   resetDevPreviewStore,
-  type DevAuthInitState,
   type DevPreviewStore,
   type DevScenarioState,
 } from './impl/preview-store';

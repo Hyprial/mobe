@@ -1,3 +1,7 @@
+/*
+ * Decision record (GUI rework F, 2026-12-09): the application frame is the shell's (`app/shell/shell.css`); `app.css`
+ * keeps the page styles.
+ */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -14,6 +18,10 @@ const devIndexCss = readFileSync(
   'utf8',
 );
 const indexHtml = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+const shellCss = readFileSync(
+  resolve(process.cwd(), 'src/app/shell/shell.css'),
+  'utf8',
+);
 
 function rule(source: string, selector: string): string {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -68,39 +76,26 @@ describe('safe R1 fixed-frame layout contract', () => {
   });
 
   it('keeps the app frame fixed and scrolls content inside at every width', () => {
-    const app = rule(appCss, '.app');
-    const windowFrame = rule(appCss, '.window');
-    const shell = rule(appCss, '.shell');
-    const main = rule(appCss, '.main');
-    const content = rule(appCss, '.content');
+    const frame = rule(shellCss, '.app-frame');
+    const main = rule(shellCss, '.app-main');
 
-    expect(app).toMatch(/height\s*:\s*100dvh\s*;/i);
-    expect(app).toMatch(/overflow\s*:\s*hidden\s*;/i);
-    expect(windowFrame).toMatch(/height\s*:\s*(?:100%|100dvh)\s*;/i);
-    expect(windowFrame).toMatch(/overflow\s*:\s*hidden\s*;/i);
-    expect(shell).toMatch(/height\s*:\s*100%\s*;/i);
+    expect(frame).toMatch(/height\s*:\s*100dvh\s*;/i);
+    expect(frame).toMatch(/min-height\s*:\s*0\s*;/i);
     expect(main).toMatch(/min-height\s*:\s*0\s*;/i);
-    expect(main).toMatch(/overflow\s*:\s*hidden\s*;/i);
-    expect(content).toMatch(/overflow-y\s*:\s*auto\s*;/i);
+    expect(main).toMatch(/overflow\s*:\s*auto\s*;/i);
   });
 
-  it('does not replace the fixed frame with page growth at the 760px layout', () => {
-    expect(appCss).toMatch(/@media\s*\(max-width:\s*979px\)/i);
-    const narrowRules = appCss.slice(
-      appCss.search(/@media\s*\(max-width:\s*979px\)/i),
-    );
+  it('does not replace the fixed frame with page growth on a phone', () => {
+    const phoneRules = shellCss.slice(shellCss.search(/@media\s*\(max-width:\s*820px\)/i));
 
-    expect(narrowRules).not.toMatch(
-      /\.(?:app|window|shell|main)\s*\{[^}]*(?:height\s*:\s*auto|min-height\s*:\s*100dvh)/is,
-    );
+    expect(phoneRules).not.toMatch(/\.app-frame[^{}]*\{[^}]*(?:height\s*:\s*auto|height\s*:\s*100%|min-height\s*:\s*100dvh)/is);
+    expect(phoneRules).not.toMatch(/\.app-main[^{}]*\{[^}]*overflow\s*:\s*(?:visible|hidden)\s*;/is);
   });
 
   it('lets chat fill the main workspace without a card frame', () => {
-    const contentWide = rule(appCss, '.content-wide');
     const chatPage = rule(appCss, '.page-chat');
     const chatLayout = rule(appCss, '.chat-layout');
 
-    expect(contentWide).toMatch(/overflow\s*:\s*hidden\s*;/i);
     expect(chatPage).toMatch(/height\s*:\s*100%\s*;/i);
     expect(chatPage).toMatch(/overflow\s*:\s*hidden\s*;/i);
     expect(chatLayout).toMatch(/width\s*:\s*100%\s*;/i);

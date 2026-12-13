@@ -17,9 +17,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jsonschema import Draft202012Validator
-
-from .contract import Contract, ContractError
+from .contract import Contract, ContractError, MockSchemaValidator
 
 SCHEMA_VERSION = 1
 
@@ -33,8 +31,8 @@ class Envelope:
         error = definitions.get("error")
         if not isinstance(success, dict) or not isinstance(error, dict):
             raise ContractError("HTTP envelope schema needs success and error definitions")
-        self._success = Draft202012Validator(success)
-        self._error = Draft202012Validator(error)
+        self._success = MockSchemaValidator(success)
+        self._error = MockSchemaValidator(error)
 
     @staticmethod
     def _message(value: str) -> str:
@@ -79,7 +77,7 @@ class Envelope:
         return payload
 
     @staticmethod
-    def _require(validator: Draft202012Validator, payload: dict[str, Any], kind: str) -> None:
+    def _require(validator: Any, payload: dict[str, Any], kind: str) -> None:
         errors = sorted(validator.iter_errors(payload), key=lambda item: item.path)
         if errors:
             raise ContractError(

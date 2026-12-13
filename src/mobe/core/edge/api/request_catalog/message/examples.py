@@ -1,7 +1,7 @@
 """Synthetic, schema-validated examples for HTTP-exposed message reads.
 
 Decision record (chat layout increment, 2026-11-05)
-- ``targets``, ``message.query``, ``message.history``, ``message.send`` and
+- ``targets``, ``message.query``, ``message.send`` and
   ``message.send.key_lookup`` now describe one synthetic world: user alice, the
   deliverable agent ``agent:alice:node:worker``, conversation ``conversation-1``
   and message ``message-1``.  The previous split world (a ``demo`` agent and a
@@ -36,33 +36,6 @@ _ENTRY = {
 _OUTBOX_ENTRY = {**_ENTRY, "sender": _USER, "recipient": _TARGET}
 
 MESSAGE_EXAMPLES = (
-    MethodExampleSet(
-        method="message.history",
-        cases=(
-            MethodExample(
-                name="one-message", kind="success",
-                description="synthetic participant conversation with one message",
-                params={"conversationId": _CONVERSATION, "limit": 20},
-                result={"ok": True, "conversationId": _CONVERSATION,
-                        "entries": [_ENTRY], "nextCursor": None},
-            ),
-            MethodExample(
-                name="empty-conversation", kind="empty",
-                description="a conversation can have no visible messages",
-                params={"conversationId": _CONVERSATION},
-                result={"ok": True, "conversationId": _CONVERSATION,
-                        "entries": [], "nextCursor": None},
-                reason="a participant-scoped history read may legitimately be empty",
-            ),
-            MethodExample(
-                name="missing-conversation", kind="invalid-params",
-                description="conversationId is required",
-                params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT,
-                                                    "conversationId is required"),
-            ),
-        ),
-        domain_errors_not_applicable="a safe deterministic domain error needs a real session or participant",
-    ),
     MethodExampleSet(
         method="message.query",
         cases=(

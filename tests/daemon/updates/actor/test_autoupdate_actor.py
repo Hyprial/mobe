@@ -4,13 +4,29 @@ import threading
 import time
 from datetime import datetime
 
+import pytest
+
+import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
+from mobe.kernel import secure_private_directory
+from tests.support.upgrade_channel import pin_install_kind
 
 
-def test_stale_run_completion_cannot_release_new_active_update(tmp_path, actor_host, generation_scheduler):
-    home = tmp_path / "home"
-    home.mkdir()
+@pytest.fixture(autouse=True)
+def _script_install(monkeypatch):
+    pin_install_kind(monkeypatch)
+
+
+@pytest.fixture
+def private_home(tmp_path):
+    home = secure_private_directory(tmp_path / "home", create=True, mode=0o700)
     (home / "settings.json").write_text(json.dumps({"autoUpgrade": True}))
+    return home
+
+
+def test_stale_run_completion_cannot_release_new_active_update(
+    tmp_path, private_home, actor_host, generation_scheduler
+):
     entered, release = threading.Event(), threading.Event()
     calls = []
     completions = []
@@ -25,7 +41,9 @@ def test_stale_run_completion_cannot_release_new_active_update(tmp_path, actor_h
     actor = AutoUpdateAuthority(
         actor_host=actor_host,
         scheduler=generation_scheduler,
-        state_dir=tmp_path / "state", mobe_home=home, runner=runner
+        state_dir=tmp_path / "state",
+        mobe_home=private_home,
+        runner=runner,
     )
     original = actor._effects._complete
 
@@ -57,16 +75,15 @@ def test_stale_run_completion_cannot_release_new_active_update(tmp_path, actor_h
         assert actor.stop(timeout=2)
 
 
-def test_trigger_before_start_is_queued_without_running_child(tmp_path, actor_host, generation_scheduler):
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "settings.json").write_text(json.dumps({"autoUpgrade": True}))
+def test_trigger_before_start_is_queued_without_running_child(
+    tmp_path, private_home, actor_host, generation_scheduler
+):
     calls = []
     actor = AutoUpdateAuthority(
         actor_host=actor_host,
         scheduler=generation_scheduler,
         state_dir=tmp_path / "state",
-        mobe_home=home,
+        mobe_home=private_home,
         runner=lambda command, **kwargs: (
             calls.append(command) or subprocess.CompletedProcess(command, 0)
         ),
@@ -93,15 +110,16 @@ def _wait(predicate):
     assert predicate()
 
 
-def test_default_off_actor_does_not_spawn_or_write_update_artifacts(tmp_path, actor_host, generation_scheduler):
-    home = tmp_path / "home"
-    home.mkdir()
+def test_developer_install_actor_does_not_spawn_or_write_update_artifacts(
+    tmp_path, private_home, monkeypatch, actor_host, generation_scheduler
+):
+    pin_install_kind(monkeypatch, updates.INSTALL_KIND_INDEX)
     calls = []
     actor = AutoUpdateAuthority(
         actor_host=actor_host,
         scheduler=generation_scheduler,
         state_dir=tmp_path / "state",
-        mobe_home=home,
+        mobe_home=private_home,
         runner=lambda *args, **kwargs: calls.append(args),
     )
     try:
@@ -115,10 +133,9 @@ def test_default_off_actor_does_not_spawn_or_write_update_artifacts(tmp_path, ac
         assert actor.stop(timeout=2)
 
 
-def test_stalled_upgrade_does_not_block_status_or_admit_duplicate_run(tmp_path, actor_host, generation_scheduler):
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "settings.json").write_text(json.dumps({"autoUpgrade": True}))
+def test_stalled_upgrade_does_not_block_status_or_admit_duplicate_run(
+    tmp_path, private_home, actor_host, generation_scheduler
+):
     entered, release = threading.Event(), threading.Event()
 
     def runner(*args, **kwargs):
@@ -129,7 +146,9 @@ def test_stalled_upgrade_does_not_block_status_or_admit_duplicate_run(tmp_path, 
     actor = AutoUpdateAuthority(
         actor_host=actor_host,
         scheduler=generation_scheduler,
-        state_dir=tmp_path / "state", mobe_home=home, runner=runner
+        state_dir=tmp_path / "state",
+        mobe_home=private_home,
+        runner=runner,
     )
     try:
         actor.start()
@@ -143,17 +162,16 @@ def test_stalled_upgrade_does_not_block_status_or_admit_duplicate_run(tmp_path, 
         assert actor.stop(timeout=2)
 
 
-def test_calendar_catches_clock_jump_without_repeated_runs(tmp_path, actor_host, generation_scheduler):
+def test_calendar_catches_clock_jump_without_repeated_runs(
+    tmp_path, private_home, actor_host, generation_scheduler
+):
     clock = [datetime(2026, 9, 27, 3, 16, 59)]
-    home = tmp_path / "home"
-    home.mkdir()
-    (home / "settings.json").write_text(json.dumps({"autoUpgrade": True}))
     calls = []
     actor = AutoUpdateAuthority(
         actor_host=actor_host,
         scheduler=generation_scheduler,
         state_dir=tmp_path / "state",
-        mobe_home=home,
+        mobe_home=private_home,
         now=lambda: clock[0],
         calendar_recheck_seconds=0.01,
         runner=lambda command, **kwargs: (

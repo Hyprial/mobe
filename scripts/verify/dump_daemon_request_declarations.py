@@ -52,7 +52,7 @@ DECLARATION_FIELDS = (
     "errors",
     "ipcParamValidation",
 )
-PRESENCE_FIELDS = ("preview", "previewOf")
+PRESENCE_FIELDS = ("preview", "previewOf", "timeoutSeconds")
 
 
 def project(contract: dict[str, Any]) -> dict[str, Any]:

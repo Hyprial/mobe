@@ -71,7 +71,7 @@ from mobe.core.runtime.harness.turn_delivery.service  import (
     InboxTurnHookInvoker,
     )
 from mobe.core.app.application.ports import HookConsumersDeps
-from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks
+from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks, wire_session_writes
 from mobe.core.app.hooks import (
     DaemonHookService,
     TurnObserver,
@@ -378,7 +378,7 @@ class _WiringTransportMixin:
             self._forwarding_environment = self._forwarding_automatic.environment(target)
             listen = forwarding_listen
         if self._forwarding_environment:
-            from mobe.core.edge.services.forwarding.membership.migration import start_before_transport
+            from mobe.core.app.composition.tailnet import start_before_transport
             self._startup_step(
                 lambda: start_before_transport(self, listen=listen, connect=connect),
                 DaemonStartupPhase.ACTOR_RUNTIME_FORWARDING_RECONFIGURE,
@@ -645,15 +645,17 @@ class _WiringTransportMixin:
             logger=self._log,
             read_keys=self._consumer_read_keys,
         )
+        wire_session_writes(self, daemon_hooks=daemon_hooks, inbox=inbox)
         from mobe.core.runtime.harness import HarnessLauncher
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
         from mobe.core.app.composition.cells.reconcile import member_launch_policy
 
         from mobe.core.app.terminals.connector import MemberTerminalConnector
 
+        turn_observer = TurnObserver(daemon_hooks)
         connector = MemberTerminalConnector(
             self, inbox=inbox, drain_member_turns=daemon_hooks.drain_member_turns,
-            observe=daemon_hooks.observe_carrier_turn,
+            observe=turn_observer.observe_carrier_turn,
             actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
         )
         self._member_terminal_connector = connector
@@ -726,7 +728,7 @@ class _WiringTransportMixin:
                 runtime_launch_custody=self._agent_runtime_launch_custody,
                 state_dir=self.state_dir,
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
-                turn_completed_observer=TurnObserver(daemon_hooks),
+                turn_completed_observer=turn_observer,
                 process_observer=self._cell_member_policies.record_launch_process,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),

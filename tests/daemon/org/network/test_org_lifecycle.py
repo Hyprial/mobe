@@ -5,6 +5,10 @@
 #   (local write ``protected-path``, design §3.4; the same row from a peer is
 #   ``Rejected("protected-path")``, §3.6), so the test now has Bob try to file
 #   Alice's leave through both entries and pins that nothing is fulfilled.
+# - Org network membership slice 4 (2026-12-11): admitted root-org leave
+#   requests complete directly on the authority sweep with ``reason='self-leave'``
+#   instead of stopping at ``pending-confirmation``; protected rows stay
+#   physically non-deleted and become inert through meta-driven visibility.
 """Org lifecycle against a real local OrgFS runtime: leave/remove/delete/list.
 
 Unlike test_org_network_service.py (recording fake, service logic), these
@@ -42,7 +46,7 @@ from mobe.core.domain.cells.kinds.org.org_directory import (
 )
 
 from tests.daemon.orgfs.membership.support import forge_content, forge_tree_row
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member, confirm_removal, confirmation
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member, confirm_removal, confirmation
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -97,6 +101,9 @@ class _IpcApp:
         if not hasattr(runtime, "membership_sidecar"):
             runtime.membership_sidecar = FakeMembershipSidecar(now_ms=None)
         self._forwarding_supervisor = runtime.membership_sidecar.for_device(owner, self.node_id)
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        self._tailnet_service = build_tailnet_service(self)
         self._forwarding_supervisor.now_ms = None
 
     def _start_forwarding_supervisor(self) -> None:
@@ -144,6 +151,12 @@ def _service(
         "now": lambda: datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC),
     }
     defaults.update(overrides)
+    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+        defaults["tailnet"] = make_tailnet_service(
+            home,
+            rpc=defaults["membership_request"],
+            own_address=defaults.get("read_own_address"),
+        )
     return OrgNetworkService(
         fs=runtime.facade,
         home=home,
@@ -237,13 +250,15 @@ def test_member_leave_confirms_local_cleanup_without_revoking_other_devices(
         result = confirm_removal(bob.leave, "group-acme")
     assert result["phase"] == "complete"
     assert result["deviceIds"] == ["node-b"]
-    assert result["tailnetUnchanged"] is True
+    assert result["tailnetUnchanged"] is False
     assert discarded == ["group-acme"]
     assert table["members"]["node-b"]["state"] == "active"
     assert table["members"]["node-c"]["state"] == "active"
     assert peers.unmapped == []
     assert [d.device_id for d in store.list_devices("group-acme")] == [NODE_ID, "node-b", "node-c"]
-    assert store.list_leave_requests("group-acme") == {}
+    requests = store.list_leave_requests("group-acme")
+    assert set(requests) == {BOB}
+    assert requests[BOB]["operationId"] == result["operationId"]
     assert read_left_orgs(home) == ["group-acme"]
     assert bob.list()["orgs"] == []
 
@@ -500,7 +515,7 @@ def test_list_reports_member_roles(runtime: OrgFsRuntime, home: Path) -> None:
 # -- process_leave_requests -------------------------------------------------------
 
 
-def test_process_leave_requests_retains_members_until_confirmation(
+def test_process_leave_requests_completes_admitted_root_org_leave(
     runtime: OrgFsRuntime, home: Path
 ) -> None:
     service = _service(runtime, home)
@@ -512,7 +527,6 @@ def test_process_leave_requests_retains_members_until_confirmation(
     store = OrgFsDirectoryStore(runtime.facade)
     with _as_bob(runtime):
         store.put_device("group-acme", _bob_device("node-b"))
-    # bob's node left: its leave request is in the directory.
     with _as_bob(runtime):
         store.put_leave_request(
             "group-acme", BOB, {
@@ -529,31 +543,38 @@ def test_process_leave_requests_retains_members_until_confirmation(
 
     result = service.process_leave_requests()
 
-    assert result == {"processed": [], "skipped": ["group-acme"], "unbound": []}
-    assert f"user:{BOB}" in _member_users(runtime, "group-acme")
-    assert f"user:{BOB}" in _acl_member_users(runtime, "group-acme")
-    assert BOB in store.list_leave_requests("group-acme")
+    assert result == {
+        "processed": [
+            {
+                "org": "group-acme",
+                "user": BOB,
+                "removedDevices": [],
+                "requestedAt": "t1",
+            }
+        ],
+        "skipped": [],
+        "unbound": [],
+    }
+    assert f"user:{BOB}" not in _member_users(runtime, "group-acme")
+    assert f"user:{BOB}" not in _acl_member_users(runtime, "group-acme")
+    assert BOB not in store.list_leave_requests("group-acme")
     journals = [json.loads(path.read_text()) for path in (home / "tailnet/removals").glob("*.json")]
     assert len(journals) == 1
-    assert journals[0]["phase"] == "pending-confirmation"
+    assert journals[0]["phase"] == "complete"
+    assert journals[0]["reason"] == "self-leave"
     physical = runtime.facade._space(_space_id(runtime, "group-acme")).nodes
     assert not physical[device.node_id].deleted
     assert not physical[request.node_id].deleted
-    # Reconciling again is a no-op.
-    assert service.process_leave_requests()["processed"] == []
+    assert service.process_leave_requests() == {"processed": [], "skipped": [], "unbound": []}
 
 
 def test_process_leave_requests_skips_invalid_member_written_names(
     runtime: OrgFsRuntime, home: Path
 ) -> None:
-    # Leave filenames are member-written: a name that cannot be a user must
-    # not stop the sweep for the requests after it (review 951).
     service = _service(runtime, home)
     service.create("group-acme")
     runtime.facade.invite(_space_id(runtime, "group-acme"), f"user:{BOB}", "rw")
     store = OrgFsDirectoryStore(runtime.facade)
-    # Leave rows sit at protected per-principal ids, so a name that cannot be
-    # a user is refused at write time; the sweep's own skip is the fallback.
     for name in (" mallory", "a:b"):
         with pytest.raises(ValueError):
             store.put_leave_request(
@@ -569,10 +590,20 @@ def test_process_leave_requests_skips_invalid_member_written_names(
 
     result = service.process_leave_requests()
 
-    assert result == {"processed": [], "skipped": ["group-acme"], "unbound": []}
-    assert f"user:{BOB}" in _member_users(runtime, "group-acme")
-    # The valid request awaits confirmation; invalid names still never enter the store.
-    assert list(store.list_leave_requests("group-acme")) == [BOB]
+    assert result == {
+        "processed": [
+            {
+                "org": "group-acme",
+                "user": BOB,
+                "removedDevices": [],
+                "requestedAt": "t1",
+            }
+        ],
+        "skipped": [],
+        "unbound": [],
+    }
+    assert f"user:{BOB}" not in _member_users(runtime, "group-acme")
+    assert store.list_leave_requests("group-acme") == {}
     assert service.process_leave_requests()["processed"] == []
 
 
@@ -625,7 +656,7 @@ def test_r11_stale_leave_does_not_remove_a_rejoined_member_with_skewed_clocks(
     assert BOB in store.list_leave_requests("group-acme")
 
 
-def test_r11_fresh_leave_records_pending_removal_with_skewed_clocks(
+def test_r11_fresh_leave_completes_removal_with_skewed_clocks(
     runtime: OrgFsRuntime,
     home: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -656,12 +687,24 @@ def test_r11_fresh_leave_records_pending_removal_with_skewed_clocks(
 
     result = service.process_leave_requests()
 
-    assert result == {"processed": [], "skipped": ["group-acme"], "unbound": []}
+    assert result == {
+        "processed": [
+            {
+                "org": "group-acme",
+                "user": BOB,
+                "removedDevices": [],
+                "requestedAt": "2000-01-01T00:00:00+00:00",
+            }
+        ],
+        "skipped": [],
+        "unbound": [],
+    }
     journals = [json.loads(path.read_text()) for path in (home / "tailnet/removals").glob("*.json")]
     assert len(journals) == 1
     assert journals[0]["owner"] == BOB
-    assert journals[0]["phase"] == "pending-confirmation"
-    assert f"user:{BOB}" in _member_users(runtime, "group-acme")
+    assert journals[0]["phase"] == "complete"
+    assert journals[0]["reason"] == "self-leave"
+    assert f"user:{BOB}" not in _member_users(runtime, "group-acme")
 
 
 # -- policy wiring on the existing verbs -----------------------------------------

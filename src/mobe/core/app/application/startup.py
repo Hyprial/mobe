@@ -15,6 +15,8 @@ import os
 import re
 import tempfile
 
+from mobe import __version__
+from mobe.core.app.autoupdate import reconcile_serving_restart
 from mobe.core.app.application.start_backoff import (
     record_start_failure,
     relaunch_wait_seconds,
@@ -315,6 +317,9 @@ class _StartupMixin:
                 identity_transaction_stream = None
             if endpoint := getattr(self, "_owner_device_endpoint", None):
                 endpoint.restore_selected()
+            from mobe.core.domain.cells.kinds.org.interface import start_org_request_mailbox_worker_for_app
+
+            start_org_request_mailbox_worker_for_app(self)
             self._serve()
             # A restore step that escapes its own recovery must still fail the
             # daemon, as it did when restore ran inline -- just through the
@@ -747,6 +752,10 @@ class _StartupMixin:
             os.replace(temporary, path)
         finally:
             temporary.unlink(missing_ok=True)
+        try:
+            reconcile_serving_restart(self.state_dir, {"pid": marker["pid"], "epoch": self.epoch, "version": __version__})
+        except (OSError, RuntimeError) as error:
+            self._log("warn", "autoupdate", "restart.confirmation.failed", error=str(error))
 
     def _build_provider_auth_coordinator(self) -> Any:
         """Wire provider-auth relogin/alert coordination (spec 2026-09-14).

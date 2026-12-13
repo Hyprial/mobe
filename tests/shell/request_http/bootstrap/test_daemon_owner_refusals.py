@@ -27,8 +27,8 @@ from mobe.core.app.application.onboarding.service import ServingOnboardingGatewa
 from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-from mobe.core.edge.api.request_http.bootstrap import gui
-from mobe.core.edge.api.request_http.server import StartupRefusal
+from mobe.gui.request.request_http.bootstrap import gui
+from mobe.gui.request.request_http.server import StartupRefusal
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 OWNER = "refusal-owner@example.test"

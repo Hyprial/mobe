@@ -27,6 +27,8 @@ from mobe.core.domain.messaging.inbox import (
     InboxService,
     MemoryDeliveryTransport,
 )
+from mobe.core.domain.messaging.inbox.authority.read import InboxReadProjection
+from mobe.core.domain.messaging.inbox.history import conversation_groups
 from mobe.core.domain.cells.kinds.agent import addressing
 from mobe.kernel import canonical_agent_uri
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
@@ -60,6 +62,10 @@ def flipped(tmp_path: Path, request, id_form):
     inbox = InboxService(
         tmp_path / "inbox.sqlite3",
         MemoryDeliveryTransport(),
+    )
+    reads = InboxReadProjection(tmp_path / "inbox.sqlite3")
+    inbox.conversation_groups = lambda participant: reads.read(  # type: ignore[attr-defined]
+        lambda connection: conversation_groups(connection, participant=participant)
     )
     app._inbox = inbox  # type: ignore[assignment]
     app._harnesses = SimpleNamespace(status=lambda: ())  # type: ignore[assignment]
@@ -165,14 +171,15 @@ def test_session_fetch_does_not_drain_the_name_uri_row(
 
 
 def _history(app, id_uri: str, **page) -> dict:
+    caller = {"from": f"user:{OWNER}", "onBehalfOf": id_uri}
+    cells = [
+        head["conversationId"]
+        for head in app.handle("conversations.list", caller)["conversations"]
+        if head["legacyConversationId"] == "conversation-pre-flip"
+    ]
+    assert len(cells) == 1, cells
     return app.handle(
-        "message.history",
-        {
-            "from": f"user:{OWNER}",
-            "onBehalfOf": id_uri,
-            "conversationId": "conversation-pre-flip",
-            **page,
-        },
+        "conversations.history", {**caller, "conversationId": cells[0], **page}
     )
 
 
@@ -182,17 +189,21 @@ def _entry_ids(page: dict) -> list[str]:
 
 def test_history_reads_only_the_agents_own_address(flipped) -> None:
     app, id_uri = flipped
-    post_flip = InboxMessage(
-        message_id="post-flip",
-        conversation_id="conversation-pre-flip",
-        sender="channel:lark:test",
-        recipient=id_uri,
-        payload=json.dumps({"message": "queued after the flip"}).encode(),
-        intent="request",
-        lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-        created_at_ms=2,
-    )
-    assert app._inbox.receive(post_flip).accepted
+    requester = f"agent:{OWNER}:{NODE}:requester"
+    for message_id, recipient, created_at_ms in (
+        ("pre-flip-agent", NAME_URI, 1),
+        ("post-flip", id_uri, 2),
+    ):
+        assert app._inbox.receive(InboxMessage(
+            message_id=message_id,
+            conversation_id="conversation-pre-flip",
+            sender=requester,
+            recipient=recipient,
+            payload=json.dumps({"message": message_id}).encode(),
+            intent="request",
+            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=created_at_ms,
+        )).accepted
 
     assert _entry_ids(_history(app, id_uri)) == ["post-flip"]
 

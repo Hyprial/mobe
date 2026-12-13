@@ -125,6 +125,13 @@
     },
     {
       "kind": "callback",
+      "module": "mobe.core.edge.services.forwarding.membership.impl.network",
+      "spelling": "redial",
+      "target": "mobe.core.domain.cells.kinds.org.network.ipc:_build_service.<locals>.request_redial",
+      "reason": "membership.attach 的 redial 形参由 org network 的 _connect_tailnet_peers 传入 OrgNetworkService._request_redial；调用点自 service 移入 membership 公共面后等待仍在 org turn 内（盲区 3，A1 路径）"
+    },
+    {
+      "kind": "callback",
       "module": "mobe.core.edge.adapters.platform.lark.outbound.reactions",
       "spelling": "self.completion",
       "target": "mobe.core.edge.adapters.platform.lark.outbound.reactions:ReactionEffectsRuntime.__init__.<locals>.completion",
@@ -152,17 +159,6 @@
       "bounded": null,
       "count": 1,
       "reason": "C1：future 已完成时 completion 在本 turn 内联执行，邮箱满时自旋 sleep(0.01) 最多 5 s（条件自环）；已裁定入基线",
-      "override": null
-    },
-    {
-      "source": "ast",
-      "actor": "org-cell-*",
-      "path": "src/mobe/core/domain/cells/kinds/org/cell_actor/sync.py",
-      "function": "_roster_devices",
-      "primitive": "helper:membership_request",
-      "bounded": null,
-      "count": 1,
-      "reason": "A3：org roster 读 membership-status，经 forwarding-sidecar-io 往返，timeout 1.0 s；已裁定入基线",
       "override": null
     },
     {
@@ -359,6 +355,22 @@
         "pr": 474,
         "head": "f7ac79ebc3fb9354696546f86b7c6f34058481d5",
         "reason": "KP-213 账本更正：#450 两次 CI 运行时比对实测到的有界等待，阈值附近随调度时序出现，播种漏记；owner 批准入账，环分析待做（KP-214）",
+        "approvedBy": "owner"
+      }
+    },
+    {
+      "source": "runtime",
+      "actor": "org-cell-*",
+      "path": "src/mobe/core/app/application/netendpoints/forwarding.py",
+      "function": "_ForwardingOpsMixin._await_forwarding_reconcile",
+      "primitive": "Event.wait",
+      "bounded": true,
+      "count": null,
+      "reason": "A1 运行时实证：org.join/org.request 的 redial 步骤在 org turn 里有界等待 forwarding-reconcile（JOIN_REDIAL_WAIT_SECONDS=10 s）；KP-370 已拆掉 reconcile 借用同一 org actor 的环，等待保留；#615 CI 分片 3 由 test_forwarding_reconcile_join_cycle.py::test_join_redial_completes_while_the_org_directory_publication_is_due 命中（b88a8ecc15 1 次 3.1 ms，df340b2e5e 1 次 0.87 ms）；与 ast 行 ipc.py request_redial 配对，由 KP-213 修复一并删除",
+      "override": {
+        "pr": 615,
+        "head": "df340b2e5e428f93bdd5ed36719cfe025b6304d2",
+        "reason": "owner 2026-12-11 批准：KP-370 拆环后保留的有界 redial 等待，与 AST A1 行配对，由 KP-213 修复一并删除",
         "approvedBy": "owner"
       }
     },

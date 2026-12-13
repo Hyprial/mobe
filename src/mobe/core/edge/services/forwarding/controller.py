@@ -32,6 +32,7 @@ from .authority import (  # noqa: F401  (re-exported; the authority moved out)
     _UnexposeSidecar,
     _UnmapSidecarPeer,
 )
+from .mailbox import MailboxWireMixin
 from .membership import MembershipWireMixin
 from .membership.wire import CAPABILITIES, unique_object
 from .policy import (
@@ -68,7 +69,7 @@ _RESPONSE_BUFFER_CAPACITY = 128
 _RESPONSE_BUFFER_MAX_AGE_SECONDS = 60.0
 
 
-class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
+class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, MailboxWireMixin):
     """Own one candidate sidecar process and its closed v7 JSON-lines wire."""
 
     def __init__(
@@ -617,9 +618,19 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
         keys = ("addr", "found", "key")
         return {key: event[key] for key in keys if key in event}
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
         """Return this device's public client identity for one target server."""
 
+        if timeout is not None or cancel is not None:
+            return self.derive_client_key_correlated(
+                server_public, timeout=timeout, cancel=cancel
+            )
         if not self._client_key_derivation_capable:
             raise ForwardingSidecarError(
                 "SIDECAR_CLIENT_KEY_DERIVATION_UNSUPPORTED: forwarding sidecar "

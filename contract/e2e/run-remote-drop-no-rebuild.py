@@ -308,6 +308,7 @@ def _run(root: Path) -> int:
         listen=a_listen,
         binary=str(tailcat),
         derp=derp,
+        loopback_identity=True,
     )
     _TAILCAT["_configure_tailcat"](
         daemon_b,

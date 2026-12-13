@@ -12,7 +12,6 @@ from .support import (
     FRESH_LAUNCH_PING,
     _REAL_LAUNCH_DAEMON_PROCESS,
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
 )
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app

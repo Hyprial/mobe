@@ -5,6 +5,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from tests.support.tailnet_membership import make_tailnet_service
+
+from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
@@ -30,7 +33,7 @@ def example(method, name):
     )
 
 
-def test_network_example_matches_real_three_pane_producer():
+def test_network_example_matches_real_three_pane_producer(tmp_path):
     case = example("org.network", "configured-network")
     org = case.params["org"]
     device = DirectoryDevice(
@@ -43,7 +46,8 @@ def test_network_example_matches_real_three_pane_producer():
         updated_at="2026-11-03T00:00:00+00:00",
     )
     fs = SimpleNamespace(
-        spaces=lambda: (SimpleNamespace(name=org, space_id="space-mobe-dev"),)
+        spaces=lambda: (SimpleNamespace(name=org, space_id="space-mobe-dev"),),
+        read_text=lambda space_id, path: '{"acceptRequests":true}',
     )
     store = SimpleNamespace(
         org_state=lambda name: "active",
@@ -70,6 +74,7 @@ def test_network_example_matches_real_three_pane_producer():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=backend,
         _forwarding_effective=("tcp/127.0.0.1:41002",),
         _forwarding_dialed=(),
@@ -95,34 +100,6 @@ def test_network_example_matches_real_three_pane_producer():
     assert actual["mappedPeers"] == forwarding["peers"]
     assert actual["sidecar"] is not None
     assert actual["paneStatus"]["mappedPeers"] == actual["paneStatus"]["sidecar"]
-
-
-def test_execute_success_link_is_decodable_and_has_matching_workflow():
-    from mobe.identity import decode_invite, parse_bootstrap_yaml
-
-    case = example("org.execute", "bootstrap-complete")
-    link = decode_invite(case.params["link"])
-    assert (link.org, link.space_id) == (case.result["org"], case.result["spaceId"])
-    assert link.inviter == link.tailnet["authority"]["owner"] == "alice"
-    assert link.inviter_device == link.tailnet["authority"]["deviceId"]
-    assert link.inviter_address == link.tailnet["authority"]["address"]
-    assert link.space_id == link.tailnet["tailnetId"]
-    assert [step.kind for step in parse_bootstrap_yaml(link.workflow_yaml)] == [
-        step["kind"] for step in case.result["steps"]
-    ]
-
-
-def test_execute_expired_link_reaches_expiry_producer():
-    import pytest
-    from mobe.identity import InviteError, decode_invite
-
-    case = example("org.execute", "expired-invite")
-    with pytest.raises(InviteError) as caught:
-        decode_invite(case.params["link"])
-    assert (caught.value.code, str(caught.value)) == (
-        case.error.code,
-        case.error.message,
-    )
 
 
 def test_removal_examples_match_real_journal(tmp_path, monkeypatch):
@@ -173,7 +150,7 @@ def test_leave_example_matches_real_local_departure(tmp_path, monkeypatch):
     assert example_to_json(case)["result"] == actual
 
 
-def test_network_empty_example_matches_real_forwarding_off_projection():
+def test_network_empty_example_matches_real_forwarding_off_projection(tmp_path):
     from mobe.core.app.application.netendpoints.forwarding import (
         _ForwardingOpsMixin,
     )
@@ -183,6 +160,7 @@ def test_network_empty_example_matches_real_forwarding_off_projection():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=None,
         _forwarding_unavailable=None,
         _forwarding_diagnostic_counters=lambda: {},
@@ -276,7 +254,10 @@ def _removal_service(home, local, table):
     service._require_space = lambda org: SimpleNamespace(space_id=table["tailnetId"])
     service._org_state = lambda org: "active"
     service._org_cell_bound = None
-    service._tailnet_raw_call = lambda op, params: {"tailnets": [table]}
+    service._tailnet = make_tailnet_service(home, rpc=lambda op, params: {"tailnets": [table]})
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
     return service
 
 
@@ -292,10 +273,11 @@ def _leave_service(tmp_path, local, table):
         fs.invite(acl.space_id, "user:alice", "ro")
         service = _removal_service(tmp_path / "home", local, table)
         service._fs = fs
+        service._store = OrgFsDirectoryStore(fs)
         service._log = lambda *_args, **_fields: None
         service._leave_authority_pin = None
         service._leave_clear_redemption = None
-        service._leave_notice = None
+        service._detach_zenoh = None
         service._discard_member_replicas = None
         del service._require_space
         yield service

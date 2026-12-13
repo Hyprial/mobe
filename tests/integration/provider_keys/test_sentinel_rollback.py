@@ -1,21 +1,22 @@
 """Scenarios 4 and 5: no plaintext anywhere on disk, and a replayed grant never survives a restart [security]."""
 from __future__ import annotations
 
+from mobe.core.edge.adapters.provider.provider_key_management.context import service_for
 import pytest
 
 from mobe.core.edge.adapters.provider.provider_key_management import api, storage
 from mobe.identity import SecretResolutionError
 from mobe.kernel import ipc_errors
 from tests.daemon.provider_keys.service.conftest import HOUR, NOW
-from .flows import cli_flow, gui_flow
-from .support import CLI_SECRET, ENV, GUI_SECRET, compose, invoke, ipc_app
+from .flows import owner_key_flow, gui_flow
+from .support import CLI_SECRET, ENV, GUI_SECRET, compose, ipc_app
 
 AFTER_TTL = NOW + api.GRANT_TTL_MS + HOUR
 
 
-def test_no_owner_key_plaintext_on_disk_after_the_cli_and_gui_flows(worlds, tmp_path, monkeypatch, launch_clock):
+def test_no_owner_key_plaintext_on_disk_after_the_owner_key_and_gui_flows(worlds, tmp_path, launch_clock):
     cli_world, gui_world = worlds
-    cli_flow(cli_world, monkeypatch)
+    owner_key_flow(cli_world)
     gui = gui_flow(gui_world)
     scanned = {str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*") if path.is_file()}
     assert any(name.startswith("cli/orgfs/") for name in scanned)
@@ -48,11 +49,11 @@ def _refused_launch(world, app) -> SecretResolutionError:
 def test_replayed_grant_after_revoke_and_restart_is_refused_at_launch(world, launch_clock):
     app = ipc_app(world)
     key = world.service().login(provider='deepseek', kind='api-key', secret=CLI_SECRET, environment_names=[ENV])['key']
-    invoke(app, api.AGENT_PROVIDER_ALLOW, {"agent": "worker", "provider": "deepseek", "keyId": key["keyId"]})
+    world.service().allow(agent=world.ref(), provider="deepseek", key_id=key["keyId"])
     assert dict(compose(world, app).environment.for_exec())[ENV] == CLI_SECRET
     path = storage.grant_path(world.ref().agent, "deepseek")
     active = world.store.read(path)[0]
-    invoke(app, api.AGENT_PROVIDER_REVOKE, {"agent": "worker", "provider": "deepseek"})
+    world.service().revoke(agent=world.ref(), grant_id="deepseek")
     _put(world, path, active)
 
     restarted = ipc_app(world, fresh_signer=True)
@@ -66,6 +67,5 @@ def test_replayed_grant_after_revoke_and_restart_is_refused_at_launch(world, lau
     launch_clock[0] = lambda: NOW + 1
     assert _refused_launch(world, ipc_app(world, fresh_signer=True)).category == \
         ipc_errors.PROVIDER_KEY_SIGNATURE_INVALID
-    status = invoke(ipc_app(world, fresh_signer=True), api.AGENT_PROVIDER_STATUS,
-                    {"agent": "worker", "provider": "deepseek"})
+    status = service_for(ipc_app(world, fresh_signer=True)).status(agent=world.ref(), provider="deepseek")
     assert [(row["state"], row["unsealable"]) for row in status["grants"]] == [("signature-invalid", False)]

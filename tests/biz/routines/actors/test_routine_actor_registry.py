@@ -822,7 +822,11 @@ def test_busy_tick_does_not_orphan_the_in_flight_cycle(tmp_path: Path) -> None:
         # ... and the next slot runs.
         clock.now_ms = 240_000
         service.submit_timer()
-        wait_for(lambda: len(pac.created) == 2)
+        wait_for(lambda: any(
+            row["taskUuid"] == "scheduled:240000"
+            for row in service.status(name="actor-routine")["inFlight"]
+        ))
+        assert len(pac.created) == 2
         assert service.status(name="actor-routine")["inFlight"] == [
             {
                 "taskUuid": "scheduled:240000",

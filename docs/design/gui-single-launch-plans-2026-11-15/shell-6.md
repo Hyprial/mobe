@@ -1,5 +1,34 @@
 # PR 6 plan — the minimal native shell (macOS arm64 first)
 
+> **SUPERSEDED for the current macOS launch/install model (owner-approved
+> 2026-12-11).** This file remains the historical record of the 2026-11-15
+> planning and its then-current evidence; it is not the current packaging
+> contract. The signed native shell is now thin: it contains no PBS/Python
+> runtime, mobe wheel or uv executable, and embeds the exact repository
+> `install.sh` bytes. The #652 follow-up makes the user-level `install.json` the
+> sole installation authority. A missing receipt triggers the unchanged script
+> via `/bin/sh -s` with stable track, even if tool files remain. An invalid
+> receipt or unusable interpreter requires repair. App and CLI share the script
+> installation and default `~/.mobe`. An explicit `MOBE_HOME` selects the home
+> to initialize and launch. The receipt resolves to
+> `<tool_dir>/mobe/bin/python -I -m mobe.cli`, with only the documented legacy
+> uv locations for receipts without `tool_dir`. Every app launch with a valid
+> receipt, including after a fresh install, runs idempotent
+> `mobe init --service --json` for the selected home before `mobe gui`. Init must
+> exit 0 with JSON `service.ok=true`. The shell saves no readiness state and
+> leaves any old `shell-bootstrap.json` untouched. The daemon's existing
+> script-kind auto-upgrade replaces the shared tool environment (and therefore
+> the GUI/daemon used by later launches). A DMG replaces the native executable.
+>
+> Consequently OD-1/P1, the bundled-runtime staging and launch steps, the old
+> separate-app-home decision, the F4 premise that app and CLI necessarily run
+> different versions, and §I's app-specific mobe updater are superseded below.
+> **OD-11 (`MOBE_SHELL_LAUNCHER`) remains in force**, as do the zero-IPC shell,
+> port 0, stdin-stop and the daemon's exact identity/package-version/catalog
+> admission checks. Coexistence is fixed by running one installed mobe, never by
+> weakening those checks. The current operator and cleanup contract is in
+> [packaging/clients/README.md](../../../packaging/clients/README.md).
+
 - Base read: `dev` @ `9932b2b63` (detached worktree the plan-6 worktree, removed after planning). Date 2026-11-15.
 - Authority: `docs/design/gui-single-launch-2026-11-14.md` §4, §4.1, §4.3, §4.4, §5, §7a; `contract/gui-session/README.md`; `docs/design/gui-single-launch-plans-2026-11-15/host-2-3.md` §0, A.1, C.3, G, I.
 - Planning only. Nothing was edited, built or tested in any worktree. No test suite and no build was run.

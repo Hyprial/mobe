@@ -413,19 +413,25 @@ state_dir.mkdir(parents=True, exist_ok=True)
 
 # Pre-install resolution and uv are below the guarded boundary. The fake
 # install is the only place that activates profiling and the import fence.
-resolution = SimpleNamespace(tag="v0.4.0.dev2", commit="d" * 40, version="0.4.0.dev2")
-commands._resolve_upgrade_target = lambda **_kwargs: (
-    "https://example.invalid/mobe.git", None, resolution,
-    {"resolvedTag": resolution.tag, "resolvedCommit": resolution.commit,
-        "source": "official", "persistentUpdateSource": "https://example.invalid/mobe.git"},
+wheel = SimpleNamespace(
+    track="nightly", name="mobe-0.4.0.dev2-py3-none-any.whl", sha256="d" * 64,
+    version="0.4.0.dev2",
 )
+resolved = {
+    "installKind": "script", "track": wheel.track,
+    "source": "https://example.invalid/wheel/nightly/", "installedVersion": "0.4.0.dev1",
+    "resolvedVersion": wheel.version, "resolvedWheel": wheel.name, "resolvedSha256": wheel.sha256,
+}
+commands._resolve_channel_target = lambda _installation, _receipt: ("uv", wheel, resolved)
 installation = updates.Installation(
-    url="git+https://example.invalid/mobe.git", version="0.4.0.dev1",
-    requested_revision="old", commit="c" * 40,
+    url="file:///tmp/mobe-install.test/mobe-0.4.0.dev1-py3-none-any.whl",
+    version="0.4.0.dev1", archive=True,
 )
 updates.read_installation = lambda: installation
-updates.installation_is_local = lambda _installation: False
-updates.uv_tool_dir_guard = lambda: {
+updates.read_install_receipt = lambda: SimpleNamespace(track="nightly")
+updates.installation_kind = lambda _installation, _receipt: updates.INSTALL_KIND_SCRIPT
+updates.channel_decision = lambda *_args: updates.DECISION_UPGRADE
+updates.uv_tool_dir_guard = lambda **_kwargs: {
     "allowed": True, "toolDir": str(root / "tool"), "sysPrefix": str(root / "tool")
 }
 
@@ -470,9 +476,9 @@ def install_boundary(**_kwargs):
         sys.meta_path.insert(0, fence)
     sys.setprofile(profile)
     completed = subprocess.CompletedProcess(["uv"], 0, stdout="installed", stderr="")
-    installed = SimpleNamespace(version="0.4.0.dev2", commit=resolution.commit)
+    installed = SimpleNamespace(version="0.4.0.dev2")
     return completed, installed
-commands._install_locked_requirement = install_boundary
+commands._install_channel_wheel = install_boundary
 
 # One service-manager seam drives supervised and direct restart through the
 # shared product verdict. Process, socket, and transport are the IO seams.
@@ -563,7 +569,7 @@ if scenario == "gui-present":
     digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
     (bundle_dir / "release.json").write_text(json.dumps({
         "schema": "mobe.product-gui/v1", "version": "0.4.0.dev2",
-        "productVersion": "0.4.0.dev2", "commit": resolution.commit,
+        "productVersion": "0.4.0.dev2", "commit": "d" * 40,
         "sha256": digest, "file": "gui.tar.gz",
         "manifest": "mobe-install.json",
     }), encoding="utf-8")
@@ -596,8 +602,7 @@ with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
     try:
         commands.upgrade(
             SimpleNamespace(invoked_subcommand=None),
-            tag=None, source="official", ref=None, force=True,
-            no_restart=False, json_output=True,
+            force=True, allow_downgrade=False, no_restart=False, json_output=True,
         )
     except BaseException as error:
         caught = error

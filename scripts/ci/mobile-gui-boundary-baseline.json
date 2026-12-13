@@ -29,28 +29,6 @@
         "adapter.list"
       ],
       "reason": "createConnectedGuiCapabilities attaches agentAdapterBindings unconditionally without checking served('agent.list') or served('adapter.list'); currently unconsumed in mobile because ContactsPage is hidden."
-    },
-    {
-      "capability": "agentProviderLoginFiles",
-      "file": "gui/src/app/capabilities.tsx",
-      "gapId": "GAP-03",
-      "group": "agent-provider-login-files",
-      "pcMethodsOrPaths": [
-        "~/.claude",
-        "~/.codex",
-        "~/.gemini/antigravity-cli"
-      ],
-      "reason": "createConnectedGuiCapabilities attaches agentProviderLoginFiles unconditionally without checking served('agent.provider.login') or excluding mobile driver; currently unconsumed in mobile because ContactsPage is hidden."
-    },
-    {
-      "capability": "agentProviderLoginFilePicker",
-      "file": "gui/src/app/capabilities.tsx",
-      "gapId": "GAP-03",
-      "group": "agent-provider-login-files",
-      "pcMethodsOrPaths": [
-        "browser-local harness auth file picker"
-      ],
-      "reason": "createConnectedGuiCapabilities attaches agentProviderLoginFilePicker unconditionally alongside agentProviderLoginFiles; currently unconsumed in mobile because ContactsPage and FirstRunPage are hidden."
     }
   ]
 }

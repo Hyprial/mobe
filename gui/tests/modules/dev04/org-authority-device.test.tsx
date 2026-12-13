@@ -1,14 +1,13 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { beforeAll, describe, expect, it } from 'vitest';
-import { FixtureApp } from '../../../src/dev/FixtureApp';
-import { OrgDomainProvider, type OrgStore } from '../../../src/features/org/impl/domain/context';
-import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
+/*
+ * Decision record (GUI rework P3, 2026-12-09; P3-plan §6.3, owner #21):
+ * the new organisation page draws no 离开组织 or 删除根组织 entry, so the cases
+ * that clicked them on the old settings page left with it. The data-layer
+ * mapping of org.list authorityDevice stays here.
+ */
+import { describe, expect, it } from 'vitest';
+import type { OrgStore } from '../../../src/features/org/impl/domain/context';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
 import { createOrgLiveSourceForPort } from '../../support/org-backend';
-import { openOrgTab, openRail, stubRadixPointerApis } from './org-render';
-
-beforeAll(stubRadixPointerApis);
 
 function fakePort(result: (method: string) => unknown) {
   const calls: string[] = [];
@@ -42,29 +41,7 @@ function row(org: string, authorityDevice?: boolean | null) {
   };
 }
 
-async function renderSettings(authorityDevice?: boolean | null) {
-  const port = fakePort(() => ({ orgs: [row('group-x', authorityDevice)], leftOrgs: [] }));
-  const source = createOrgLiveSourceForPort(port);
-  const user = userEvent.setup();
-  render(
-    <OrgDomainProvider source={source}>
-      <FixtureApp dataMode="fixture" firstRunMode="complete" />
-    </OrgDomainProvider>,
-  );
-  await openRail(user, '组织');
-  await openOrgTab(user, '设置');
-  await user.click(await screen.findByRole('tab', { name: '危险操作' }));
-  return { port, user };
-}
-
 describe('org.list authorityDevice 映射', () => {
-  it('offers organization deletion when the owner has permission', async () => {
-    const { port } = await renderSettings(false);
-
-    expect(screen.getByRole('button', { name: ORG_COPY.deleteOrg })).toBeEnabled();
-    expect(port.calls).not.toContain('org.delete');
-  });
-
   it('true/false/null 原样映射，字段缺失保持 null 不推断', async () => {
     const port = fakePort(() => ({
       orgs: [
@@ -87,30 +64,5 @@ describe('org.list authorityDevice 映射', () => {
       null,
     ]);
     expect(port.calls).not.toContain('org.leave');
-  });
-
-  it('authorityDevice=true 时预禁用离开组织，且不发起 org.leave', async () => {
-    const { port } = await renderSettings(true);
-
-    const leave = await screen.findByRole('button', { name: ORG_COPY.leaveOrg });
-    expect(leave).toBeDisabled();
-    expect(screen.getByText(ORG_COPY.authorityCannotLeave)).toBeTruthy();
-    expect(port.calls).not.toContain('org.leave');
-  });
-
-  it('authorityDevice=false 时不禁用，也不显示 authority 说明', async () => {
-    await renderSettings(false);
-
-    const leave = await screen.findByRole('button', { name: ORG_COPY.leaveOrg });
-    expect(leave).not.toBeDisabled();
-    expect(screen.queryByText(ORG_COPY.authorityCannotLeave)).toBeNull();
-  });
-
-  it('authorityDevice=null 时保持状态未确认，不推断为 false 或 true', async () => {
-    await renderSettings(null);
-
-    const leave = await screen.findByRole('button', { name: ORG_COPY.leaveOrg });
-    expect(leave).not.toBeDisabled();
-    expect(screen.queryByText(ORG_COPY.authorityCannotLeave)).toBeNull();
   });
 });

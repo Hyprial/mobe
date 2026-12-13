@@ -23,7 +23,6 @@ from mobe.cli.runtime import entry as cli
 from .support import (
     FRESH_LAUNCH_PING,
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
 )
 
 

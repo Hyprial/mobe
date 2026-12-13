@@ -643,6 +643,7 @@ class _MaintenanceMixin:
             admission = forwarding.submit(self._forwarding_reconcile_requests.observation())
             if admission is AdmissionResult.OVERLOADED:
                 self._log("warn", "daemon", "forwarding.tick_overloaded")
+        self._submit_org_maintenance()
         self._note_forwarding_timer_tick()
         observed_at_ms = int(time.time_ns() // 1_000_000)
         cadence = self._dispatch_cadence

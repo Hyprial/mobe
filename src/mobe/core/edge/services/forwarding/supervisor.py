@@ -19,25 +19,20 @@ from typing import Any
 import uuid
 from enum import StrEnum
 from mobe.kernel import (
+    ActorSpec,
+    AdmissionResult,
     DEFAULT_POLICIES,
     FORWARDING_UP_ENV,
     PROCESS_LIFECYCLE,
     SupervisionPolicy,
 )
-from mobe.kernel import ActorSpec, AdmissionResult
+from .mailbox import ForwardingMailboxMixin
 from .membership.removal import ForwardingOrgLeaveMixin
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
-from .controller import (
-    ForwardingControllerAuthority,
-    ForwardingSidecarController,
-)
-from .policy import (
-    ADMISSION_KEYS,
-    ForwardingSidecarError,
-    sidecar_exposure,
-)
+from .controller import ForwardingControllerAuthority, ForwardingSidecarController
+from .policy import ADMISSION_KEYS, ForwardingSidecarError, sidecar_exposure
 
 
 _FORWARDING_LAUNCH_KEY = "forwarding-sidecar-relaunch"
@@ -262,7 +257,7 @@ def _environment_controller(
     return ForwardingSidecarController.from_environment(environ, on_exit=on_exit)
 
 
-class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
+class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixin):
     """Bounded-relaunch owner for the environment-configured sidecar process.
 
     A sidecar that dies once used to mean forwarding stayed down until the
@@ -302,6 +297,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
         on_installed: Callable[[], object] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
         org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
+        launch_environ: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> None:
         self._environ = dict(environ)
         self._event_log = event_log
@@ -334,6 +330,7 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
         self._on_installed = on_installed
         self._admission_source = admission_source
         self._org_member_admitter = org_member_admitter
+        self._launch_environ_projector = launch_environ
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
         self._failures: deque[float] = deque()
@@ -486,16 +483,28 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
             self.last_membership_observation = {'code': error.code, 'observedAtMs': int(time.time() * 1000)}
             raise
         if op == 'membership-status' and not params.get('tailnetId'):
-            from .membership.projection import public_observation
+            from mobe.core.edge.services.tailnet import public_observation
             self.last_membership_observation = public_observation(result) | {
                 'observedAtMs': int(time.time() * 1000), 'observedMonotonic': time.monotonic(),
                 'sidecarPid': self.current_pid}
         return result
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
         backend = self.endpoints()
         if backend is None:
-            raise ForwardingSidecarError("forwarding sidecar is not running")
+            raise ForwardingSidecarError(
+                "forwarding sidecar is not running", code="AUTHORITY_UNREACHABLE"
+            )
+        if timeout is not None or cancel is not None:
+            return backend.controller.derive_client_key(
+                server_public, timeout=timeout, cancel=cancel
+            )
         return backend.controller.derive_client_key(server_public)
 
     def map_peer(self, peer: str, address: str, slot: str) -> str:
@@ -772,23 +781,27 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
             self._spawn(expected_generation=expected_generation)
 
     def _launch_environ(self) -> Mapping[str, str]:
-        """Refresh persisted TCP slot ports for every sidecar incarnation."""
+        """Refresh slots and policy, keeping raw projection errors out of launch logs."""
 
-        if self._up_slots is None or self._slot_transport != "tcp":
-            return self._environ
-        raw = self._environ.get(FORWARDING_UP_ENV)
-        if not isinstance(raw, str) or not raw.strip():
-            return self._environ
-        try:
-            up = json.loads(raw)
-        except ValueError:
-            return self._environ
-        if not isinstance(up, dict):
-            return self._environ
-        up["slots"] = list(self._up_slots())
         environ = dict(self._environ)
-        environ[FORWARDING_UP_ENV] = json.dumps(up, separators=(",", ":"))
-        return environ
+        raw = environ.get(FORWARDING_UP_ENV)
+        if self._up_slots is not None and self._slot_transport == "tcp" and isinstance(raw, str) and raw.strip():
+            try:
+                up = json.loads(raw)
+            except ValueError:
+                up = None
+            if isinstance(up, dict):
+                up["slots"] = list(self._up_slots())
+                environ[FORWARDING_UP_ENV] = json.dumps(up, separators=(",", ":"))
+        if self._launch_environ_projector is None:
+            return environ
+        try:
+            projected = self._launch_environ_projector(environ)
+            if isinstance(projected, Mapping):
+                return dict(projected)
+        except Exception:
+            pass
+        raise ForwardingSidecarError("forwarding launch environment is unavailable")
 
     def _report_slots(self, controller: Any) -> None:
         """Persist this incarnation's TCP ports before allow replay."""
@@ -820,14 +833,15 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin):
 
         controller: Any | None = None
         try:
+            launch_environ = self._launch_environ()
             if self._controller_factory is _environment_controller:
                 controller = ForwardingSidecarController.from_environment(
-                    self._launch_environ(), on_exit=_exit,
+                    launch_environ, on_exit=_exit,
                     admission_source=self._admission_source,
                     org_member_admitter=self._org_member_admitter,
                 )
             else:
-                controller = self._controller_factory(self._launch_environ(), _exit)
+                controller = self._controller_factory(launch_environ, _exit)
                 if self._admission_source is not None:
                     controller.set_admission_description_source(self._admission_source)
                 if self._org_member_admitter is not None:

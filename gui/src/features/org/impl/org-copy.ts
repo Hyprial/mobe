@@ -1,4 +1,6 @@
-import type { OrgCopyHandler } from '../../../pages/org/org-view-model';
+export type OrgCopyKind = 'link' | 'code';
+
+export type OrgCopyHandler = (kind: OrgCopyKind, text: string) => boolean | Promise<boolean>;
 
 /**
  * Copy feedback for the organization invitation.

@@ -17,16 +17,16 @@ export function RemovalPreviewView({
 }) {
   const isNew = (device: string) => Boolean(previous) && !previous?.devices.includes(device);
   return (
-    <dl className="org-facts">
+    <dl className="org-manage-dialog__facts">
       <div>
         <dt>受影响的设备</dt>
         <dd>
           {preview.devices.length > 0 ? (
-            <ul className="org-device-list">
+            <ul className="org-manage-dialog__devices">
               {preview.devices.map((device) => (
                 <li key={device}>
                   {device}
-                  {isNew(device) ? <span className="org-tag org-tag--warning">新出现</span> : null}
+                  {isNew(device) ? <span className="org-manage-dialog__tag">新出现</span> : null}
                 </li>
               ))}
             </ul>
@@ -66,5 +66,5 @@ export function RemovalStages() {
     label,
     status: index === 0 ? 'completed' : index === 1 ? 'active' : 'pending',
   }));
-  return <Stepper steps={steps} currentId="stage-1" ariaLabel="处理阶段" className="org-stepper org-stepper--rows" />;
+  return <Stepper steps={steps} currentId="stage-1" ariaLabel="处理阶段" className="org-manage-dialog__stages" />;
 }

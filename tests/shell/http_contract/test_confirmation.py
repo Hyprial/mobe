@@ -4,8 +4,8 @@ from copy import deepcopy
 
 import pytest
 
-from mobe.core.edge.api.http_contract import HttpMethod, ProjectionError, build_openapi
-from mobe.core.edge.api.request_http.catalog import declaration_digest
+from mobe.gui.request.http_contract import HttpMethod, ProjectionError, build_openapi
+from mobe.gui.request.request_http.catalog import declaration_digest
 from tests.shell.http_contract.test_projection import _entry
 from tests.shell.request_http.test_catalog import _view
 

@@ -52,6 +52,7 @@ export interface GroupHead {
   readonly lastMessageAtMs: number;
 }
 export type ConversationPage = {
+  readonly participant?: string;
   readonly entries: readonly ConversationHead[];
   readonly groups?: readonly GroupHead[];
   readonly nextCursor: string | null;
@@ -77,7 +78,59 @@ function isObject(value: unknown): value is Record<string, unknown> { return !!v
 const UNKNOWN_REASONS = ['not-found', 'invalid-record', 'request-mismatch', 'unavailable'] as const;
 const MESSAGE_CLASSES = ['interaction', 'system'];
 const SYSTEM_EVENTS = ['created', 'member-added', 'member-removed', 'member-left'];
+const ENTRY_KINDS = ['message', 'recap'];
+const TAG_PATTERN = /^[^#\s]+$/;
+const MAX_TAGS = 8;
+const MAX_TAG_LENGTH = 32;
 function optionalBoolean(value: unknown): boolean { return value === undefined || typeof value === 'boolean'; }
+function nonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+export interface HistoryBlockMetadata {
+  readonly blockKind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
+  readonly editedAtMs?: number;
+  readonly published?: boolean;
+  readonly publishedBy?: string;
+  readonly publishedAtMs?: number;
+}
+
+export interface HistoryBlockInput {
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
+  readonly editedAtMs?: number;
+  readonly published?: boolean;
+  readonly publishedBy?: string;
+  readonly publishedAtMs?: number;
+}
+
+export function historyBlockMetadata(entry: HistoryBlockInput): HistoryBlockMetadata {
+  return {
+    ...(entry.kind === 'recap' ? { blockKind: 'recap' as const } : {}),
+    ...(Array.isArray(entry.tags) ? { tags: entry.tags } : {}),
+    ...(typeof entry.editedAtMs === 'number' ? { editedAtMs: entry.editedAtMs } : {}),
+    ...(typeof entry.published === 'boolean' ? { published: entry.published } : {}),
+    ...(typeof entry.publishedBy === 'string' ? { publishedBy: entry.publishedBy } : {}),
+    ...(typeof entry.publishedAtMs === 'number' ? { publishedAtMs: entry.publishedAtMs } : {}),
+  };
+}
+
+function validBlockFields(entry: Record<string, unknown>): boolean {
+  if (entry.blockId !== undefined && !nonempty(entry.blockId)) return false;
+  if (entry.author !== undefined && !nonempty(entry.author)) return false;
+  if (entry.tags !== undefined) {
+    if (!Array.isArray(entry.tags) || entry.tags.length > MAX_TAGS) return false;
+    if (!entry.tags.every((tag) => typeof tag === 'string' && tag.length >= 1 && tag.length <= MAX_TAG_LENGTH && TAG_PATTERN.test(tag))) {
+      return false;
+    }
+  }
+  if (entry.editedAtMs !== undefined && !nonNegativeInteger(entry.editedAtMs)) return false;
+  if (entry.published !== undefined && typeof entry.published !== 'boolean') return false;
+  if (entry.publishedBy !== undefined && !nonempty(entry.publishedBy)) return false;
+  if (entry.publishedAtMs !== undefined && !nonNegativeInteger(entry.publishedAtMs)) return false;
+  return true;
+}
 
 function validGroupEntryFields(entry: Record<string, unknown>): boolean {
   if (entry.replyTo !== undefined) {
@@ -120,11 +173,12 @@ async function readHistory(
   }
   for (const raw of result.entries) {
     const entry = object(raw);
-    if (entry.kind !== 'message' || !nonempty(entry.messageId) || typeof entry.conversationId !== 'string' ||
+    if (!ENTRY_KINDS.includes(entry.kind as string) || !nonempty(entry.messageId) || typeof entry.conversationId !== 'string' ||
         typeof entry.from !== 'string' || typeof entry.to !== 'string' || typeof entry.message !== 'string' ||
         typeof entry.createdAtMs !== 'number' || !Number.isFinite(entry.createdAtMs) || !isObject(entry.origin) ||
         (entry.messageClass !== undefined && !MESSAGE_CLASSES.includes(entry.messageClass as string)) ||
         (entry.bodyOmitted !== undefined && !nonempty(entry.bodyOmitted)) ||
+        !validBlockFields(entry) ||
         !validGroupEntryFields(entry)) {
       throw new Error('历史消息格式不正确');
     }
@@ -228,6 +282,7 @@ export function createMessageReadApiFromClient(
       }
       const includeGroups = Boolean(kinds?.includes('group')) || groups.length > 0;
       return {
+        participant: result.participant,
         entries,
         ...(includeGroups ? { groups } : {}),
         nextCursor: result.nextCursor as string | null,

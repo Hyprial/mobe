@@ -8,17 +8,12 @@ revokes it through the public method.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-import pytest
 
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.edge.adapters.provider.provider_key_management import api
-from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from mobe.core.domain.cells.user_agent import local_user_agent
 from tests.support.user_cell.retained import install_retained_user_agent
-from mobe.core.domain.cells.user_agent.naming import user_agent_capabilities
 from mobe.identity import (
     AgentCapabilityGrantCompleted,
     AgentSecretGrantCompleted,
@@ -27,8 +22,6 @@ from mobe.identity import (
     SecretSource,
 )
 from mobe.kernel import canonical_user_uri
-from tests.daemon.provider_keys.ipc.conftest import make_app
-from tests.daemon.provider_keys.service.conftest import World
 from tests.identity.agents.registry.entity.support import (
     OWNER,
     _close_test_applications as _close_test_applications,
@@ -91,39 +84,3 @@ def test_a_secret_grant_on_the_user_agent_can_be_revoked(tmp_path: Path) -> None
 
     assert revoked == {"ok": True, "revoked": True}
     assert app.handle("agent.secret.list", {"actor": agent.uri})["grants"] == []
-
-
-@pytest.fixture
-def keys_world(tmp_path: Path):  # type: ignore[no-untyped-def]
-    world = World(tmp_path)
-    yield world
-    world.close()
-
-
-def test_a_provider_grant_on_the_user_agent_can_be_revoked(keys_world, tmp_path: Path) -> None:  # type: ignore[no-untyped-def]
-    world = keys_world
-    world.registry.create(USER_AGENT_NAME, capabilities=user_agent_capabilities())
-    world.service().put_awaiting(
-        agent=world.ref(USER_AGENT_NAME), grant_id="deepseek", provider="deepseek",
-        environment_names=["DEEPSEEK_API_KEY"],
-        legacy_ref={"entryId": "deepseek", "fieldName": "key", "revision": 1},
-    )
-    app = make_app(tmp_path / "app")
-    for name in ("mobe_home", "state_dir", "owner", "agents", "_user_key_signer",
-                 "_provider_key_space_resolver", "_provider_key_owner_key_port",
-                 "_provider_key_clock"):
-        setattr(app, name, getattr(world.app, name))
-
-    with pytest.raises(DaemonRequestError) as raised:
-        METHOD_REGISTRY.invoke(app, api.AGENT_PROVIDER_ALLOW,
-                               {"agent": USER_AGENT_NAME, "provider": "deepseek"},
-                               trusted_message_origin="ipc")
-    assert raised.value.code == CODE
-    revoked = METHOD_REGISTRY.invoke(app, api.AGENT_PROVIDER_REVOKE,
-                                     {"agent": USER_AGENT_NAME, "provider": "deepseek"},
-                                     trusted_message_origin="ipc")
-
-    assert revoked["changed"] is True, json.dumps(revoked)
-    status = METHOD_REGISTRY.invoke(app, api.AGENT_PROVIDER_STATUS,
-                                    {"agent": USER_AGENT_NAME}, trusted_message_origin="ipc")
-    assert [row["state"] for row in status["grants"]] == ["revoked"]

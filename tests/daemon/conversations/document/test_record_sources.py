@@ -49,7 +49,7 @@ from mobe.core.domain.messaging.conversations import (
     ConversationDocuments,
     RecordEntry,
     RecordUnavailable,
-    SegmentStore,
+    BlockStore,
     visible_messages,
 )
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX, SOURCE_SENDER_COPY
@@ -191,12 +191,12 @@ def _versions(fs: Any, spaces: Sequence[str]) -> dict[tuple[str, str], str]:
     return {
         (space, str(node.path)): str(node.version)
         for space in spaces
-        for node in fs.listdir(space, "cells/conversation", recursive=True)
+        for node in fs.listdir(space, "conversations", recursive=True)
         if node.kind == "doc"
     }
 
 
-def test_a_pending_segment_is_read_again_on_the_next_refresh(golden_daemon, monkeypatch) -> None:
+def test_pending_file_is_read_again_on_the_next_refresh(golden_daemon, monkeypatch) -> None:
     # One process creates at most one owner home, but a record can still sit
     # in one home or be split across two (two devices of one owner, or data
     # written before that fix); every segment is held, whichever homes hold it.
@@ -244,10 +244,10 @@ def _split_record(fs: LocalOrgFs) -> tuple[list[str], list[RecordEntry]]:
         )
     ]
     target = [homes[1]]
-    store = SegmentStore(fs=lambda: fs, space_for=lambda _owner: target[0], writer="node-1")
-    store.append(OWNER_PRINCIPAL, "c.split", entries[:1], 0)
+    store = BlockStore(fs=lambda: fs, space_for=lambda _owner: target[0])
+    store.append(OWNER_PRINCIPAL, "c.split", entries[:1])
     target[0] = homes[0]
-    store.append(OWNER_PRINCIPAL, "c.split", entries[1:], 0)
+    store.append(OWNER_PRINCIPAL, "c.split", entries[1:])
     return homes, entries
 
 

@@ -348,6 +348,7 @@ def _run_case(
     )
     cleanup_errors: list[str] = []
     try:
+        directory_id = _FORWARDING["seed_directory"](daemon_a, daemon_b, "group-restart")
         forwarder.start()
         status_a = _start_forwarding_loopback(daemon_a)
         forwarding = status_a.get("forwarding")
@@ -361,16 +362,8 @@ def _run_case(
         _start_forwarding_loopback(daemon_b)
         daemon_a.command("agent", "create", "--name", DRIVER, "--json")
         daemon_b.command("agent", "create", "--name", DRIVER, "--json")
-        directory = daemon_a.command(
-            "org", "create", "group-restart", "--json", exits=(0, 1)
-        )
-        directory_id = directory.get("space_id", directory.get("spaceId"))
-        if not isinstance(directory_id, str) or not directory_id:
-            raise AssertionError(f"org create returned no space id: {directory}")
-        daemon_a.command(
-            "org", "fs", "member", "invite", directory_id, f"user:{_owner(daemon_b)}",
-            "--no-notify", "--json",
-        )
+        if not directory_id or _owner(daemon_b) != daemon_b.env["MOBE_OWNER"]:
+            raise AssertionError("unexpected fixture directory or joining owner")
         roster_source = root / "roster-fixture.json"
         owner_a = _owner(daemon_a)
         members = [

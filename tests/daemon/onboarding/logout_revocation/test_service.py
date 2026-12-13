@@ -3,9 +3,11 @@
 Decisions recorded here instead of inline:
 
 * Interface (plan step 3, section 2):
-  ``revoke_refresh_token(home, *, issuer, client_id, transport, timeout=3.0)
+  ``revoke_refresh_token(home, *, issuer, client_id, transport, timeout=30.0)
   -> str`` returning one of ``revoked``/``refused``/``unreachable``/
-  ``skipped``; it never raises for an issuer outcome.
+  ``skipped``; it never raises for an issuer outcome.  The default ``timeout``
+  is the login side's issuer round-trip deadline (owner ruling 2026-12-10); a
+  test that needs a short budget passes ``timeout`` itself.
 * Every mapping case asserts how many revocations the issuer saw: 0 for
   ``skipped`` and for a lock that could not be taken, 1 otherwise.
 * The intent marker: after a revocation the stored refresh is never sent
@@ -93,6 +95,20 @@ def test_a_timeout_is_unreachable(tmp_path: Path) -> None:
 
         assert revoke(home, issuer=issuer.issuer, timeout=1.0) == "unreachable"
         assert issuer.revoke_count == 1
+
+
+@pytest.mark.parametrize("delays", [(2.0, 2.5), (1.5, 3.0)])
+def test_the_default_budget_covers_a_distant_issuer(
+    tmp_path: Path, delays: tuple[float, float]
+) -> None:
+    with RevokingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        issuer.state.discovery_delay, issuer.state.revoke_delay = delays
+
+        assert revoke(home, issuer=issuer.issuer) == "revoked"
+
+        assert issuer.revoke_count == 1
+        assert issuer.family_revoked is False
 
 
 def test_a_redirect_is_unreachable_and_never_followed(tmp_path: Path) -> None:

@@ -163,7 +163,8 @@ jobs:
           set -euo pipefail
           for gate in check_network_reachability check_unbounded_waits \
               check_windows_portability check_node_net_apis \
-              check_node_platform_idioms check_import_ratchet; do
+              check_node_platform_idioms check_import_ratchet \
+              check_third_party_notices; do
             echo "== ${gate}"
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done

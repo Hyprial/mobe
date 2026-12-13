@@ -55,6 +55,16 @@ def test_owner_only_home_starts_with_its_public_agent_inventory():
             _assert_registry_and_work(harness)
 
 
+def _cell(harness, legacy: str) -> str:
+    def listed() -> list[str]:
+        heads = harness.ipc("conversations.list", {"from": TARGET})["conversations"]
+        return [head["conversationId"] for head in heads if head["legacyConversationId"] == legacy]
+
+    _blocking_wait_until(lambda: bool(listed()))
+    cell, = listed()
+    return cell
+
+
 def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and_work() -> None:
     with TemporaryDirectory(dir=mobe_test_tmp_root(), prefix="uc11-") as directory:
         harness = IsolatedHarness(Path(directory))
@@ -69,9 +79,9 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             sent = harness.ipc("message.send", params)
             delivery, = sent["deliveries"]
             assert delivery["target"] == TARGET and delivery["accepted"] and not delivery["queued"]
-            query = {"from": TARGET, "conversationId": sent["conversationId"]}
-            _blocking_wait_until(lambda: bool(harness.ipc("message.history", query)["entries"]))
-            entry, = harness.ipc("message.history", query)["entries"]
+            query = {"from": TARGET, "conversationId": _cell(harness, sent["conversationId"])}
+            _blocking_wait_until(lambda: bool(harness.ipc("conversations.history", query)["entries"]))
+            entry, = harness.ipc("conversations.history", query)["entries"]
             assert (entry["messageId"], entry["from"], entry["to"], entry["message"]) == (
                 delivery["messageId"], TARGET, TARGET, "remember",
             )
@@ -81,7 +91,7 @@ def test_a_bound_daemon_restarts_with_the_same_self_send_and_assert_registry_and
             replay = harness.ipc("message.send", params)
             assert replay["deliveries"] == sent["deliveries"]
             assert replay["conversationId"] == sent["conversationId"]
-            assert harness.ipc("message.history", query)["entries"] == [entry]
+            assert harness.ipc("conversations.history", query)["entries"] == [entry]
             status = harness.ipc("message.status", {"from": TARGET, "messageId": entry["messageId"]})
             record, = status["records"]
             assert (status["state"], record["messageId"], record["reason"]) == (

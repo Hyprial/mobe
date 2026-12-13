@@ -38,6 +38,8 @@ export interface GroupPostIntent {
   readonly summary?: string;
   readonly replyTo?: string;
   readonly mentions?: readonly string[];
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
 }
 
 export interface GroupPostMethodRefused {
@@ -122,6 +124,8 @@ interface NormalisedGroupPost {
   readonly summary: string;
   readonly replyTo?: string;
   readonly mentions?: string[];
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: string[];
 }
 
 function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
@@ -134,13 +138,18 @@ function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
   if (intent.mentions !== undefined && (!Array.isArray(intent.mentions) || !intent.mentions.every(nonEmpty))) {
     return null;
   }
+  if (intent.kind !== undefined && intent.kind !== 'message' && intent.kind !== 'recap') return null;
+  if (intent.tags !== undefined && (!Array.isArray(intent.tags) || !intent.tags.every(nonEmpty))) return null;
   const mentions = intent.mentions && intent.mentions.length > 0 ? [...intent.mentions] : undefined;
+  const tags = intent.tags && intent.tags.length > 0 ? [...intent.tags] : undefined;
   return {
     conversationId: intent.conversationId,
     message,
     summary,
     ...(intent.replyTo === undefined ? {} : { replyTo: intent.replyTo }),
     ...(mentions === undefined ? {} : { mentions }),
+    ...(intent.kind === undefined ? {} : { kind: intent.kind }),
+    ...(tags === undefined ? {} : { tags }),
   };
 }
 

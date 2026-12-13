@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.sealed_envelope import SealedEnvelope as SealedEnvelope
     from mobe.core.domain.cells.kinds.user.user_key import UserKey as UserKey
     from mobe.core.domain.cells.kinds.user.user_key.encryption import EncryptionKey as EncryptionKey
-    from mobe.core.domain.cells.adapter_contracts import AgentIdentitySnapshot as AgentIdentitySnapshot
-    from mobe.core.domain.cells.adapter_contracts import ClaimReceiptV1 as ClaimReceiptV1
-    from mobe.core.domain.cells.adapter_contracts import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
-    from mobe.core.domain.cells.adapter_contracts import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
-    from mobe.core.domain.cells.adapter_contracts import OrgRef as OrgRef
+    from mobe.core.runtime.ports import AgentIdentitySnapshot as AgentIdentitySnapshot
+    from mobe.core.runtime.ports import ClaimReceiptV1 as ClaimReceiptV1
+    from mobe.core.runtime.ports import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
+    from mobe.core.runtime.ports import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
+    from mobe.core.runtime.ports import OrgRef as OrgRef
     from mobe.core.domain.cells.authorization import AuthorizationMechanism as AuthorizationMechanism
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_NAMESPACE as BINDING_URI_NAMESPACE
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_PREFIX as BINDING_URI_PREFIX
@@ -198,6 +198,29 @@ if TYPE_CHECKING:
         LEGACY_USER_KEYS_DIR as LEGACY_USER_KEYS_DIR,
         OnboardingSubject as OnboardingSubject,
     )
+    from mobe.core.domain.cells.kinds.user.interface import (
+        MailboxCapabilityMissing as MailboxCapabilityMissing,
+        MailboxClosed as MailboxClosed,
+        MailboxClosedError as MailboxClosedError,
+        MailboxConflict as MailboxConflict,
+        MailboxCreated as MailboxCreated,
+        MailboxError as MailboxError,
+        MailboxHttpRequest as MailboxHttpRequest,
+        MailboxNotFound as MailboxNotFound,
+        MailboxNotLoggedIn as MailboxNotLoggedIn,
+        MailboxPrincipal as MailboxPrincipal,
+        MailboxPrincipalMismatch as MailboxPrincipalMismatch,
+        MailboxRateLimited as MailboxRateLimited,
+        MailboxReplyReceipt as MailboxReplyReceipt,
+        MailboxRequestItem as MailboxRequestItem,
+        MailboxRequestPage as MailboxRequestPage,
+        MailboxRequestReceipt as MailboxRequestReceipt,
+        MailboxRequestView as MailboxRequestView,
+        MailboxUnauthorized as MailboxUnauthorized,
+        MailboxUnavailable as MailboxUnavailable,
+        MailboxWireContract as MailboxWireContract,
+        OrgRequestMailboxPort as OrgRequestMailboxPort,
+    )
     from mobe.core.domain.cells.kinds.user.onboarding.logout import (
         LOGIN_ARTIFACT_LABELS as LOGIN_ARTIFACT_LABELS, LOGIN_SETTINGS_FIELDS as LOGIN_SETTINGS_FIELDS, LogoutArtifacts as LogoutArtifacts, LogoutCredentialUnreadable as LogoutCredentialUnreadable,
         LogoutError as LogoutError, LogoutPartialRemoval as LogoutPartialRemoval, LogoutPermissionDenied as LogoutPermissionDenied, LogoutSettingsUnreadable as LogoutSettingsUnreadable,
@@ -318,7 +341,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.environment import resolve_agent_secrets as resolve_agent_secrets
     from mobe.core.runtime.agent.home.native_credential import (
         NativeCredentialError as NativeCredentialError, NATIVE_CREDENTIAL_FILES as NATIVE_CREDENTIAL_FILES, install_native_credential as install_native_credential, install_native_credential_set as
-        install_native_credential_set, inspect_native_credentials as inspect_native_credentials, remove_native_credentials as remove_native_credentials, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
+        install_native_credential_set, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
         prepare_legacy_claude_native_root,
     )
     from mobe.core.domain.cells.kinds.org.org_directory import bootstrap_yaml as bootstrap_yaml
@@ -397,6 +420,9 @@ __all__ = [
     'IdentityCredentialService', 'IdentityError', 'IdentityPublicState', 'IdentityRecordError', 'IdentitySnapshot', 'IdentityTransactionBusy', 'IdentityTransactionLock', 'IdentityWorkerError',
     'IdentityWorkerProtocolError', 'IdentityWorkerUnavailable', 'OnboardingSubject', 'InvalidAgentNameError', 'InviteError', 'InviteLink', 'LEAVES_DIR', 'LEGACY_BUSINESS_DATABASES', 'LEGACY_BUSINESS_TEXT_FILES', 'LEGACY_DEVICE_STATE_FILES', 'LEGACY_UNBOUND_REASON', 'LEGACY_USER_KEYS_DIR', 'LOGIN_ARTIFACT_LABELS', 'LOGIN_FILENAME', 'LOGIN_SETTINGS_FIELDS',
     'LogoutArtifacts', 'LogoutCredentialUnreadable', 'LogoutError', 'LogoutPartialRemoval', 'LogoutPermissionDenied', 'LogoutSettingsUnreadable', 'MachineBinding',
+    'MailboxCapabilityMissing', 'MailboxClosed', 'MailboxClosedError', 'MailboxConflict', 'MailboxCreated', 'MailboxError', 'MailboxHttpRequest', 'MailboxNotFound', 'MailboxNotLoggedIn',
+    'MailboxPrincipal', 'MailboxPrincipalMismatch', 'MailboxRateLimited', 'MailboxReplyReceipt', 'MailboxRequestItem',
+    'MailboxRequestPage', 'MailboxRequestReceipt', 'MailboxRequestView', 'MailboxUnauthorized', 'MailboxUnavailable', 'MailboxWireContract', 'OrgRequestMailboxPort',
     'MigrationAuthorizationWindow', 'MigrationPreflightManifest', 'NATIVE_CREDENTIAL_FILES', 'NativeCredentialError', 'ORG_META_DOC', 'ORG_SPACE_PREFIX', 'OrgPolicy',
     'PAC_EDGE_EXISTS', 'PAC_EDGE_INVALID', 'PAC_EVENTS_RESYNC', 'PAC_EVENT_ENVELOPE_INVALID', 'PAC_EVENT_TYPE_UNKNOWN', 'PAC_EXPANSION_ALREADY_BOUND', 'PAC_EXPANSION_INVALID',
     'PAC_EXPANSION_POLICY_UNAVAILABLE', 'PAC_EXPANSION_SYSTEM_NODE', 'PAC_FLAG_ALREADY_SET', 'PAC_FLAG_NOT_OWNER', 'PAC_FLAG_NOT_SET', 'PAC_GRAPH_CLOSED', 'PAC_GRAPH_EXISTS',
@@ -416,12 +442,12 @@ __all__ = [
     'bootstrap_yaml', 'check_org_context', 'check_shared_path', 'compose_worker_child_launch', 'consume_rotation_event',
     'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'derived_proxy_environment', 'desired_generation', 'device_key_path', 'device_record_path',
     'directory_device_path', 'directory_owner_principal', 'encode_invite', 'explain', 'explain_target', 'id_form_minting', 'identity_credential_path', 'identity_slug', 'inspect_logout_artifacts',
-    'install_native_credential', 'install_native_credential_set', 'inspect_native_credentials', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
+    'install_native_credential', 'install_native_credential_set', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
     'load_packaged_support_matrix', 'machine_binding_path', 'machine_fingerprint', 'mark_first_published', 'may_send', 'migrate_legacy_agent_keep_list', 'name_taken_remedy', 'native_secrets_root', 'node_owner_or_none',
     'home_account_conflict_message', 'legacy_business_data_present', 'normalize_capabilities', 'normalize_harness_args', 'normalize_issuer', 'official_agent_uri', 'option_value', 'org_from_space_name', 'org_space_name', 'parse_bootstrap_yaml', 'parse_principal', 'parse_protected_directory_doc_id',
     'parse_protected_directory_node_id', 'parse_tool_declaration', 'preflight_codex_credential', 'prepare_legacy_claude_native_root', 'principal_kind', 'principal_matches_local_actor',
     'protected_directory_author_allowed', 'protected_directory_doc_id', 'protected_directory_node_id', 'read_device_record', 'read_user_provider_value', 'read_home_binding', 'read_identity_admission', 'read_identity_credential',
-    'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'remove_logout_artifacts', 'remove_native_credentials',
+    'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'remove_logout_artifacts',
     'reserve_identity_generation', 'resolve_agent_runtime_context', 'capture_native_auth_launch', 'resolve_agent_secrets', 'resolve_agent_tool_profile', 'resolve_local_actor', 'resolve_node_owner', 'resolve_node_user_id', 'role_grants_from_document', 'runtime_capabilities',
     'update_user_provider_field_if_digest',
     'secret_environment_name_is_allowed', 'secret_fingerprint', 'settings_path', 'shared_credential_status', 'snapshot_home_payload', 'validate_oidc_join', 'validate_shared_credential_binding',

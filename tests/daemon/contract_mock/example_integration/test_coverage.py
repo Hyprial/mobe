@@ -1,4 +1,4 @@
-"""The exact 31-method example increment, including refusal-only declarations.
+"""The exact 30-method example increment, including refusal-only declarations.
 
 Serving the cases is covered by gui/tests/contract-mock (conformance and
 chat-world tests) against the same projection.
@@ -14,7 +14,7 @@ from contract_mock import load_contract
 from mobe.daemon import daemon_openapi
 
 TARGETS = frozenset(
-    "hosts top.snapshot org.delete org.execute org.leave "
+    "hosts top.snapshot org.delete org.leave "
     "org.network org.publish org.remove org.repair orgfs.spaces orgfs.resolve "
     "orgfs.ls orgfs.stat orgfs.read "
     "orgfs.status orgfs.trash orgfs.watch orgfs.members "
@@ -33,9 +33,9 @@ def projection(tmp_path):
     return document, load_contract(path)
 
 
-def test_exact_31_have_same_source_mock_cases(projection):
+def test_exact_30_have_same_source_mock_cases(projection):
     document, contract = projection
-    assert len(TARGETS) == 31
+    assert len(TARGETS) == 30
     assert TARGETS <= contract.methods.keys(), sorted(TARGETS - contract.methods.keys())
     catalog = {entry["name"]: entry for entry in document["x-mobe-methods"]}
     for method in sorted(TARGETS):

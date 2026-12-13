@@ -16,10 +16,12 @@
   parity artifact registers the chat mock port like the development entry;
   the formal artifact gate scans only the formal `dist`.
 - Mock input contract (WP6), consumed inside the parity module by both mock
-  entries: the scenario URL query and the first-run gate query;
+  entries: the scenario URL query;
   a present scenario id selects the pure URL-derived composition so identical
   ids render identical trees; absent parameters keep the default entry
   behaviour. Product components never read the environment or the URL.
+  Retired input (GUI rework F-d1, 2026-12-08): the first-run gate query left
+  with the first-run wizard.
 - Developer tools (PR 4b-G, 2026-11-15): the formal entry loads the tool layer
   with one dynamic import of `./dev/tools`, only after the session response
   carries `devTools`. The host alone reports that capability; no URL

@@ -64,7 +64,7 @@
 | S3 | Windows 桌面包（NSIS，**已接入**，2026-12-09）：`runtime-lock.json` 补 `x86_64-pc-windows-msvc`（PBS 20261110）、`stage_runtime.py` / `verify_runtime.py` / `launcher/src/command.rs` 支持 Windows PBS 布局与 `icon.ico`、`package-windows-shell.ps1` + `smoke_windows_bundle.py`、`wheels` 加 `windows-2025`、启用 `desktop-windows` 与 `emit-windows` | S1 |
 | S4a | macOS 正式签名与公证（**已接入**，2026-12-09）：打开 `inputs.signing=formal` 分支，新增 `desktop-macos-signed`（`runs-on: [macos-signing]`、`environment: release-signing`、独立 keychain `/Users/mobe-release-ci/signing.keychain-db`、公证 profile `mobe-notary`、Team ID `X477ZWLC8H`），`emit-macos --mode formal` 记录 `distributable: yes` 与公证 submission id，Release 说明逐平台标注签名状态；待合入 `dev` 后首次审批试跑 | owner 批准、communicator runner 就绪（已完成） |
 | S4b–d | 其余三端正式签名（**待证书**）：Windows 代码签名（Authenticode / EV）、Android 发布 keystore、iOS 发布证书与 `.ipa`；凭据到位后各自进受保护 environment 接入 | Windows / Android / iOS 正式证书到位 |
-| S5 | 候选包自动发 GitHub Release（prerelease，已随 S1 落地）；正式签名版发布接 R2 / 正式 Release，与 wheel 发布同一 track | S1（候选 prerelease）/ S4（正式版） |
+| S5 | 候选包自动发 GitHub Release（prerelease，已随 S1 落地）；正式 macOS 签名版的发布编排已由 `release-desktop.yml` 接入（2026-12-12）：先要求同版本 stable wheel 与公网清单可见且 wheel 字节逐项吻合，再以 formal run/attempt 的未过期 bundle artifact 绑定预发布的四个对象，核对签名清单后把 DMG 和三个清单附到不可变 `v<VERSION>` Release；不另写 R2。真实签名、公证和正式附加仍待逐次批准试跑 | S1（候选 prerelease）/ S4（正式版） |
 
 ## 6. owner 2026-12-09 已决定
 

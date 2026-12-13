@@ -1,5 +1,7 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
+from collections.abc import Sequence
+from enum import StrEnum
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -10,6 +12,13 @@ from .adapter_spec import (
     is_adapter_platform,
     is_adapter_provider,
     split_legacy_launch_rows,
+)
+from .adapter_contracts import (
+    AgentIdentitySnapshot,
+    ClaimReceiptV1,
+    ManagementAuthorizationRefV1,
+    OrganizationAuthorizationLeaseV1,
+    OrgRef,
 )
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
@@ -126,8 +135,44 @@ from .storage import (
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
+    StorageError,
     SpaceProtectedDocument,
     SpaceProtectedSection,
+)
+from .tailnet import (
+    AllLocal,
+    AuthoritySeed,
+    Binding,
+    BindingKind,
+    CreateReceipt,
+    DeviceKeyMaterial,
+    InviteGrant,
+    InviteReceipt,
+    JoinEntry,
+    JoinReceipt,
+    JoinStage,
+    MemberRecord,
+    MembershipSnapshot,
+    Op,
+    PreparedSpaceImport,
+    Readiness,
+    RedeemInvite,
+    ResumeReceipt,
+    RootSpace,
+    Scope,
+    SnapshotSource,
+    StatusSelection,
+    SubSpace,
+    TailnetBindPort,
+    TailnetCreatePort,
+    TailnetDeviceKeyPort,
+    TailnetError,
+    TailnetInvitePort,
+    TailnetJoinPort,
+    TailnetPort,
+    TailnetRow,
+    TailnetStatusPort,
+    UserCell,
 )
 from .user_delivery import (
     FencedBeforeAdmission,
@@ -168,7 +213,33 @@ class DecisionModelExecution(ModelExecution):
     gateway_key: str = field(repr=False)
 
 
+class ChatSpeaker(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatTurn:
+    speaker: ChatSpeaker
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatCompletion:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class ModelProviderPort(Protocol):
+    def complete_chat(
+        self, model_id: str, messages: Sequence[ChatTurn], *, temperature: float = 0.2,
+    ) -> ChatCompletion:
+        """Complete a chat using a logical model selected by the runtime."""
+        ...
+
     def list_models(self) -> tuple[str, ...]:
         """Read exact logical IDs without starting the gateway.
 
@@ -191,6 +262,11 @@ class ModelProviderPort(Protocol):
 
 
 __all__ = [
+    "AgentIdentitySnapshot",
+    "ClaimReceiptV1",
+    "ManagementAuthorizationRefV1",
+    "OrganizationAuthorizationLeaseV1",
+    "OrgRef",
     "ADAPTER_PROVIDERS",
     "DEFAULT_ADAPTER_PROVIDER",
     "AdapterSpec",
@@ -201,6 +277,9 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "ChatCompletion",
+    "ChatSpeaker",
+    "ChatTurn",
     "DecisionModelExecution",
     "binding_directory",
     "execution_directory",
@@ -212,8 +291,42 @@ __all__ = [
     "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "StorageError",
     "SpaceProtectedDocument",
     "SpaceProtectedSection",
+    "AllLocal",
+    "AuthoritySeed",
+    "Binding",
+    "BindingKind",
+    "CreateReceipt",
+    "DeviceKeyMaterial",
+    "InviteGrant",
+    "InviteReceipt",
+    "JoinEntry",
+    "JoinReceipt",
+    "JoinStage",
+    "MemberRecord",
+    "MembershipSnapshot",
+    "Op",
+    "PreparedSpaceImport",
+    "Readiness",
+    "RedeemInvite",
+    "ResumeReceipt",
+    "RootSpace",
+    "Scope",
+    "SnapshotSource",
+    "StatusSelection",
+    "SubSpace",
+    "TailnetBindPort",
+    "TailnetCreatePort",
+    "TailnetDeviceKeyPort",
+    "TailnetError",
+    "TailnetInvitePort",
+    "TailnetJoinPort",
+    "TailnetPort",
+    "TailnetRow",
+    "TailnetStatusPort",
+    "UserCell",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",

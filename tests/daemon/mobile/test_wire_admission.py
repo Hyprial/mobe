@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,9 @@ from mobe.core.edge.api.request_catalog.mobile.wire import (
 )
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
+
+from tests.daemon.conversations.group_requests.group_request_support import group_daemon
+from tests.support.golden.app import golden_daemon as golden_daemon
 
 from .support import (
     CLIENT_PUBLIC_A,
@@ -93,6 +97,10 @@ def _paired_app(tmp_path: Path) -> tuple[FakeDaemonApp, str, str, str]:
     )
     app._inbox = object()
     target_host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
+    return app, owner_uid, target_host, _pair(app, owner_uid, target_host)
+
+
+def _pair(app: Any, owner_uid: str, target_host: str) -> str:
     store = app.mobile_access_store()
     created = store.create(owner_uid=owner_uid, target_host=target_host)
     store.handle_pair_request(
@@ -105,7 +113,7 @@ def _paired_app(tmp_path: Path) -> tuple[FakeDaemonApp, str, str, str]:
         tunnel_public=CLIENT_PUBLIC_A, expected_target_host=target_host,
     )
     assert issued.bearer is not None
-    return app, owner_uid, target_host, issued.bearer
+    return issued.bearer
 
 
 def test_frame_codec_roundtrip_eof_and_protocol_rejections() -> None:
@@ -164,6 +172,10 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     app._inbox = object()
     digest_ready, methods_ready = build_mobile_catalog(app)
     assert tuple(e["name"] for e in methods_ready) == MOBILE_WHITELIST
+    group_read = next(item for item in methods_ready if item["name"] == "conversations.get")
+    assert not group_read["mutates"]
+    assert set(group_read["paramsSchema"]["properties"]) == {"conversationId"}
+    assert group_read["paramsSchema"]["required"] == ["conversationId"]
     assert list(VERIFIED_WRITES) == ["conversations.post", "message.send"]
     expected_keys = {"name", "callable", "state", "mutates", "revision", "paramsSchema", "resultSchema"}
     for entry in methods_ready:
@@ -299,3 +311,38 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
     app.handle = lambda _m, _p: {"running": True, "version": "0.5.5.5", "phase": "invalid-phase"}
     bad_res, bad_close = handle_rpc_request(app, session, _rpc("daemon.status", {}))
     assert bad_close and bad_res["code"] == "INVALID_RESPONSE" and bad_res["dispatch"] == "unknown"
+
+
+def test_bound_owner_reads_and_posts_to_the_same_group(golden_daemon, monkeypatch) -> None:
+    pc = group_daemon(partial(golden_daemon, bound_owner=True), monkeypatch)
+    app = pc.app
+    owner_uid = app.trusted_owner_uid()
+    assert owner_uid
+    host = derive_target_host(owner_uid, VECTOR_SERVER_PUBLIC)
+    bearer = _pair(app, owner_uid, host)
+    monkeypatch.setattr(app, "mobile_forwarding_server_public", lambda: VECTOR_SERVER_PUBLIC)
+    session, hello = handle_hello(
+        app, {
+            "wire": WIRE_PROTOCOL, "type": "hello", "requestId": HELLO_ID,
+            "interfaceVersion": INTERFACE_VERSION, "targetHost": host, "bearer": bearer,
+        },
+        peer_public=CLIENT_PUBLIC_A,
+    )
+    assert session is not None
+    revisions = {item["name"]: item["revision"] for item in hello["methods"]}
+    group = pc.create(["alpha"])["conversationId"]
+
+    def call(method: str, params: dict[str, Any], **metadata: str) -> dict[str, Any]:
+        result, close = handle_rpc_request(app, session, _rpc(method, params, **metadata))
+        assert not close and result["ok"], result.get("code")
+        return result["result"]
+
+    listed = call("conversations.list", {"kinds": ["direct", "group"]})
+    assert group in {row["conversationId"] for row in listed["conversations"]}
+    target = {"conversationId": group}
+    assert call("conversations.get", target)["self"] == canonical_user_uri(app.owner)
+    posted = call("conversations.post", {**POST_PARAMS, **target}, rev=revisions["conversations.post"], op_key=OP_KEY)
+    assert posted["operationId"] == OP_KEY
+    history = call("conversations.history", {**target, "mode": "tail"})
+    rows = [row for row in history["entries"] if row["messageId"] == posted["messageId"]]
+    assert len(rows) == 1 and rows[0]["from"] == canonical_user_uri(app.owner)

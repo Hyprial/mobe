@@ -1,52 +1,9 @@
 """Pure synthetic management values; no runtime, configuration or credential reads.
 
-The invitation uses the public encoder. Receipt digests below are fixed values
+Receipt digests below are fixed values
 for the synthetic nodekey:333… and nodekey:444… identities, independently
 compared with RemovalJournal in the producer tests.
 """
-
-from hashlib import sha256
-
-from mobe.identity import (
-    InviteLink,
-    bootstrap_yaml,
-    default_bootstrap,
-    encode_invite,
-)
-
-
-def invite_link(*, expired: bool) -> str:
-    workflow = bootstrap_yaml(default_bootstrap())
-    expiry = "2000-01-01T00:00:00+00:00" if expired else "9999-01-01T00:00:00+00:00"
-    return encode_invite(
-        InviteLink(
-            org="group-mobe-dev",
-            space_id="space-mobe-dev",
-            acl_space_id="space-mobe-dev-acl",
-            inviter="alice",
-            inviter_device="node-authority",
-            inviter_address="tcp://127.0.0.1:7447#synthetic",
-            token="synthetic-example",
-            workflow_yaml=workflow,
-            workflow_sha256=sha256(workflow.encode()).hexdigest(),
-            expires_at=expiry,
-            tailnet={
-                "version": 3,
-                "tailnetId": "space-mobe-dev",
-                "inviteId": "invite-example",
-                "token": "s" * 43,
-                "expiresAtMs": 946684800000 if expired else 253370764800000,
-                "authority": {
-                    "owner": "alice",
-                    "deviceId": "node-authority",
-                    "masterPublic": "nodekey:" + "1" * 64,
-                    "serverPublic": "nodekey:" + "2" * 64,
-                    "address": "tcp://127.0.0.1:7447#synthetic",
-                    "controlPort": 7448,
-                },
-            },
-        )
-    )
 
 
 def removal_receipt(user: str | None) -> dict[str, object]:

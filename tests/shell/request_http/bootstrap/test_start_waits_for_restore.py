@@ -45,8 +45,8 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.edge.api.ipc.router import _RESTORE_GATE_LIGHT_METHODS
-from mobe.core.edge.api.request_http.bootstrap import gui
-from mobe.core.edge.api.request_http.server import StartupRefusal
+from mobe.gui.request.request_http.bootstrap import gui
+from mobe.gui.request.request_http.server import StartupRefusal
 from mobe.gui.backend.admission import admit_source
 from mobe.gui.errors import GuiError
 from mobe.kernel import ipc_errors

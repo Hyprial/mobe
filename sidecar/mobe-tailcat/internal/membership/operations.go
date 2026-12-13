@@ -3,13 +3,16 @@ package membership
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"net"
 	"reflect"
 	"sort"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
+	"tailscale.com/types/key"
 )
 
 func randomToken() string {
@@ -78,7 +81,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		return bounded(status)
 	}
-	if r.Op == admissionFetchOp || r.Op == "org-leave-notice" {
+	if r.Op == admissionFetchOp {
 		if tn == nil {
 			m.mu.Unlock()
 			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
@@ -93,9 +96,6 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		pin, self := tn.Authority, m.self
 		m.mu.Unlock()
-		if r.Op == "org-leave-notice" {
-			return m.sendLeaveNotice(ctx, pin, r, self)
-		}
 		return m.fetchAdmissionDescription(ctx, pin, r, self)
 	}
 	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" || (tn != nil && isAuthority(tn.Authority, m.self)) {
@@ -115,7 +115,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		return data, err
 	}
-	if r.Op == "invite-create" || (r.Op == "tailnet-shutdown" && tn != nil && !isAuthority(tn.Authority, m.self)) {
+	if r.Op == "invite-create" || r.Op == "invite-withdraw" || (r.Op == "tailnet-shutdown" && tn != nil && !isAuthority(tn.Authority, m.self)) {
 		m.mu.Unlock()
 		return nil, fail("AUTHORITY_REQUIRED")
 	}
@@ -305,14 +305,14 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if !sameIdentity(row, s) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
-			if r.Op == admissionFetchOp || r.Op == "org-leave-notice" {
+			if r.Op == admissionFetchOp {
 				if tn.Closed || s.DeviceID == m.self.DeviceID {
 					return nil, fail("AUTHORITY_REQUIRED")
 				}
 				if peer == "" || row.ClientPublicByServer[m.self.ServerPublic] != peer {
 					return nil, fail("MEMBER_CONFLICT")
 				}
-				if r.Op == admissionFetchOp && !m.valid(tn, time.Now()) {
+				if !m.valid(tn, time.Now()) {
 					return nil, fail("AUTHORITY_REQUIRED")
 				}
 				return nil, nil
@@ -467,17 +467,34 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		}
 		sort.Strings(p.DeviceIDs)
 		result = RevokeResult{id, current.Revision, p.DeviceIDs, backup, "lease-bounded"}
+	case "invite-withdraw":
+		if remote || current == nil || !isAuthority(current.Authority, m.self) {
+			return nil, fail("AUTHORITY_REQUIRED")
+		}
+		var p WithdrawParams
+		json.Unmarshal(r.Params, &p)
+		out, err := withdrawIssued(current, p, next.Operations[p.Generation])
+		if err != nil {
+			return nil, err
+		}
+		data, err := bounded(out)
+		if err != nil || tn.Invites[p.InviteID].State == "revoked" {
+			return data, err
+		}
+		if err := m.commit(next); err != nil {
+			return nil, err
+		}
+		return data, nil
 	case "invite-create":
 		if remote || current == nil || !isAuthority(current.Authority, m.self) {
 			return nil, fail("AUTHORITY_REQUIRED")
 		}
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
-		now := time.Now().UnixMilli()
-		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 {
+		if !p.validGrant(time.Now().UnixMilli()) {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{InviteID: randomToken(), Token: randomToken(), SpaceID: p.SpaceID, ExpiresAtMs: p.ExpiresAtMs, State: "issued"}
+		invite := p.newInvite()
 		current.Invites[invite.InviteID] = invite
 		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
 	case "invite-redeem":
@@ -555,7 +572,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if !current.Closed && isAuthority(current.Authority, m.self) {
 			return nil, fail("LAST_AUTHORITY_REFUSED")
 		}
-		if !current.Closed && !p.OrgDeleted {
+		if !current.Closed && !p.OrgDeleted && !p.Left {
 			return nil, fail("CONFIRMATION_REQUIRED")
 		}
 		delete(next.Tailnets, id)
@@ -600,9 +617,375 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	return data, nil
 }
+
+func (p CreateParams) validGrant(nowMs int64) bool {
+	return ID(p.SpaceID, 1024) && p.ExpiresAtMs > nowMs && p.ExpiresAtMs <= nowMs+3_600_000 &&
+		validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic)
+}
+
+func (p CreateParams) newInvite() Invite {
+	return Invite{
+		InviteID: randomToken(), Token: randomToken(), SpaceID: p.SpaceID,
+		BoundOwner: p.BoundOwner, BoundSubject: p.BoundSubject, BoundClientPublic: p.BoundClientPublic,
+		ExpiresAtMs: p.ExpiresAtMs, State: InviteStateIssued,
+	}
+}
+
+func (rows InvitationRecords) Create(p CreateParams, nowMs int64) (InvitationRecord, error) {
+	if !ID(p.OperationID, 128) || !ID(p.TailnetID, 1024) || !p.validGrant(nowMs) || p.ExpiresAtMs <= 0 || p.ExpiresAtMs > MaxNumber {
+		return InvitationRecord{}, fail("BAD_REQUEST")
+	}
+	if rows == nil {
+		return InvitationRecord{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	for _, existing := range rows {
+		if existing.Generation != p.OperationID {
+			continue
+		}
+		if existing.State == InviteStateWithdrawn {
+			return InvitationRecord{}, fail("INVITE_WITHDRAWN")
+		}
+		return InvitationRecord{}, fail("OPERATION_CONFLICT")
+	}
+	record := InvitationRecord{Invite: p.newInvite(), Generation: p.OperationID}
+	if _, exists := rows[record.InviteID]; exists {
+		return InvitationRecord{}, fail("OPERATION_CONFLICT")
+	}
+	rows[record.InviteID] = record
+	return record, nil
+}
+
+func (rows InvitationRecords) CheckCreateReplay(generation string, invite InviteV3) error {
+	record, ok := rows[invite.InviteID]
+	if !ok || record.Generation != generation || record.State == InviteStateWithdrawn {
+		return fail("INVITE_WITHDRAWN")
+	}
+	if invite.Version != 3 || record.Token != invite.Token || record.ExpiresAtMs != invite.ExpiresAtMs {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	_, err := record.decision(invite.TailnetID, invite.InviteID)
+	return err
+}
+
+func withdrawIssued(tn *Tailnet, p WithdrawParams, issuance Receipt) (WithdrawResult, error) {
+	inv, ok := tn.Invites[p.InviteID]
+	if !ok || inv.SpaceID == "" {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if inv.State == "claimed" || inv.State == InviteStateRedeemed || inv.DeviceID != "" {
+		return WithdrawResult{}, fail("INVITE_CONSUMED")
+	}
+	row := InvitationRecord{Invite: inv, Generation: p.Generation}
+	rows := InvitationRecords{inv.InviteID: row}
+	if issuance.Op != "invite-create" || issuance.TailnetID != tn.TailnetID ||
+		!validDecisionReceipt(&storedTailnet[InvitationRecord]{Invites: rows}, issuance) {
+		return WithdrawResult{}, fail("INVITE_GENERATION_MISMATCH")
+	}
+	if inv.State == "revoked" {
+		row.State = InviteStateWithdrawn
+		return row.withdrawResult(tn.TailnetID), nil
+	}
+	if inv.State != InviteStateIssued {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if row.expired(time.Now().UnixMilli()) {
+		return WithdrawResult{}, fail("INVITE_EXPIRED")
+	}
+	out, err := rows.Withdraw(tn.TailnetID, inv.InviteID, p.Generation)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	inv.State = "revoked"
+	tn.Invites[inv.InviteID] = inv
+	return out, nil
+}
+
+func (rows InvitationRecords) Withdraw(tailnetID, inviteID, generation string) (WithdrawResult, error) {
+	if !ID(tailnetID, 1024) || !ID(inviteID, 128) || !ID(generation, 128) {
+		return WithdrawResult{}, fail("BAD_REQUEST")
+	}
+	record, ok := rows[inviteID]
+	if !ok {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if record.Generation != generation {
+		return WithdrawResult{}, fail("INVITE_GENERATION_MISMATCH")
+	}
+	if _, err := record.decision(tailnetID, inviteID); err != nil {
+		return WithdrawResult{}, err
+	}
+	record.State = InviteStateWithdrawn
+	rows[inviteID] = record
+	return record.withdrawResult(tailnetID), nil
+}
+
+func (record InvitationRecord) withdrawResult(tailnetID string) WithdrawResult {
+	return WithdrawResult{
+		TailnetID: tailnetID, SpaceID: record.SpaceID, InviteID: record.InviteID, Generation: record.Generation,
+		State: record.State, Withdrawn: true, Consumed: record.DeviceID != "",
+		Owner: record.Owner, DeviceID: record.DeviceID, Peer: record.Peer,
+		MasterPublic: record.MasterPublic, ServerPublic: record.ServerPublic,
+	}
+}
+
+func (m *DecisionStore) authorityLocked(id string) (*storedTailnet[InvitationRecord], error) {
+	if m.closed || m.poisoned {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	tn := m.store.Tailnets[id]
+	if tn == nil || !isAuthority(tn.Authority, m.self) {
+		return nil, fail("AUTHORITY_REQUIRED")
+	}
+	if tn.Closed {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	return tn, nil
+}
+
+func (m *DecisionStore) Decisions(tailnetID, after string) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn, err := m.authorityLocked(tailnetID)
+	if err != nil {
+		return nil, err
+	}
+	return InvitationRecords(tn.Invites).Decisions(tailnetID, after, time.Now().UnixMilli())
+}
+
+func (m *DecisionStore) prepareLocked(op, id, operation string, params any) (Receipt, error) {
+	if !ID(id, 1024) || !ID(operation, 128) {
+		return Receipt{}, fail("BAD_REQUEST")
+	}
+	if _, err := m.authorityLocked(id); err != nil {
+		return Receipt{}, err
+	}
+	return m.invitationReceiptLocked(op, id, operation, marshal(params), m.self)
+}
+
+func (m *DecisionStore) invitationReceiptLocked(op, id, operation string, params json.RawMessage, sender Sender) (Receipt, error) {
+	normal := normalized(Request{Op: op, Params: params}, sender)
+	prior, ok := m.store.Operations[operation]
+	if !ok {
+		return Receipt{OperationID: operation, Op: op, TailnetID: id, Request: normal}, nil
+	}
+	if prior.Op != op || prior.TailnetID != id {
+		return Receipt{}, fail("OPERATION_CONFLICT")
+	}
+	var saved invitationRequest
+	if err := decodeParams(prior.Request, &saved); err != nil {
+		return Receipt{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	if string(normalized(Request{Op: saved.Op, Params: saved.Params}, saved.Sender)) != string(normal) {
+		return Receipt{}, fail("OPERATION_CONFLICT")
+	}
+	return prior, nil
+}
+
+func (m *DecisionStore) commitInvitationLocked(next membershipStore[InvitationRecord], r Receipt, result any) error {
+	data, err := bounded(result)
+	if err != nil {
+		return err
+	}
+	r.Result = data
+	next.Operations[r.OperationID] = r
+	return m.commit(next)
+}
+
+func (m *DecisionStore) admissionLocked(p RedeemParams, s Sender, peer string) (InvitationRecord, error) {
+	inv := p.Invite
+	tn, err := m.authorityLocked(inv.TailnetID)
+	if err != nil {
+		return InvitationRecord{}, err
+	}
+	if inv.Version != 3 {
+		return InvitationRecord{}, fail("INVITE_VERSION_UNSUPPORTED")
+	}
+	row, ok := tn.Invites[inv.InviteID]
+	if !ok || inv.Authority != tn.Authority || inv.ExpiresAtMs != row.ExpiresAtMs ||
+		subtle.ConstantTimeCompare([]byte(inv.Token), []byte(row.Token)) != 1 ||
+		(row.State != InviteStateIssued && row.State != InviteStateRedeemed) {
+		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if !address(s.Address, s.ServerPublic, false) || len(p.ClientPublicByServer) != 1 || !validPeerBinding(p.ClientPublicByServer, m.self.ServerPublic, peer, s) {
+		return InvitationRecord{}, fail("MEMBER_CONFLICT")
+	}
+	if row.BoundOwner != "" && (row.BoundOwner != s.Owner || row.BoundClientPublic != peer) {
+		return InvitationRecord{}, fail("INVITE_INVALID")
+	}
+	if row.expired(time.Now().UnixMilli()) {
+		return InvitationRecord{}, fail("INVITE_EXPIRED")
+	}
+	return row, nil
+}
+
+func (m *DecisionStore) redeem(conn net.Conn, r Request, peer string, server key.NodePrivate, derive Derive, deadline time.Time) (json.RawMessage, error) {
+	var p RedeemParams
+	if json.Unmarshal(r.Params, &p) != nil || r.Sender == nil {
+		return nil, fail("BAD_REQUEST")
+	}
+	s := *r.Sender
+	m.mu.Lock()
+	issued, err := m.admissionLocked(p, s, peer)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if server.IsZero() || server.Public().String() != p.Invite.Authority.ServerPublic {
+		return nil, fail("INVITE_INVALID")
+	}
+	var nonce [32]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, fail("INTERNAL")
+	}
+	challenge := challengeData{ProofKey: proofKey(issued.Invite), SpaceID: issued.SpaceID, Generation: issued.Generation, Nonce: base64.RawURLEncoding.EncodeToString(nonce[:])}
+	if json.NewEncoder(conn).Encode(Response{V: PeerVersion, Event: "invite-challenge", RequestID: r.RequestID, Op: r.Op, Data: marshal(challenge)}) != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	frame, _, err := readControlFrame(conn)
+	if err != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	c := proofContext(p, peer, s.MasterPublic, issued.SpaceID, issued.Generation, nonce)
+	if err := verifyRedemption(frame, r.RequestID, server, issued.BoundClientPublic, c); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !time.Now().Before(deadline) {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	row, err := m.admissionLocked(p, s, peer)
+	if err != nil {
+		return nil, err
+	}
+	if row.Generation != issued.Generation || row.SpaceID != issued.SpaceID || row.BoundOwner != issued.BoundOwner ||
+		row.BoundSubject != issued.BoundSubject || row.BoundClientPublic != issued.BoundClientPublic {
+		return nil, fail("INVITE_INVALID")
+	}
+	return m.consumeLocked(row, p, s, peer, derive)
+}
+
+func (m *DecisionStore) consumeLocked(row InvitationRecord, p RedeemParams, s Sender, peer string, derive Derive) (json.RawMessage, error) {
+	id := p.Invite.TailnetID
+	tn := m.store.Tailnets[id]
+	if row.State == InviteStateRedeemed {
+		if row.Peer != peer {
+			return nil, fail("INVITE_CONSUMED")
+		}
+		if !sameInviteClaim(row.Invite, s) {
+			return nil, fail("MEMBER_CONFLICT")
+		}
+		member := tn.Members[s.DeviceID]
+		if member.State != "active" {
+			return nil, fail("MEMBER_REVOKED")
+		}
+		if !sameIdentity(member, s) || member.ClientPublicByServer[m.self.ServerPublic] != peer {
+			return nil, fail("MEMBER_CONFLICT")
+		}
+	}
+	receipt, err := m.invitationReceiptLocked("invite-redeem", id, p.OperationID, marshal(p), s)
+	if err != nil {
+		return nil, err
+	}
+	if row.State == InviteStateRedeemed {
+		if receipt.Result == nil {
+			return nil, fail("INVITE_CONSUMED")
+		}
+		return receipt.Result, nil
+	}
+	if receipt.Result != nil {
+		return nil, fail("OPERATION_CONFLICT")
+	}
+	if err := checkInviteAdmitPreconditions(m.store, tn, row.Invite, s, peer, m.self.ServerPublic, p.ClientPublicByServer, derive != nil); err != nil {
+		return nil, err
+	}
+	if row.SpaceID != id {
+		for _, prior := range tn.Invites {
+			if prior.State == InviteStateRedeemed && prior.SpaceID == row.SpaceID && (prior.DeviceID == s.DeviceID || prior.Owner == s.Owner) {
+				return nil, fail("MEMBER_CONFLICT")
+			}
+		}
+	}
+	next := cloneStore(m.store)
+	current := next.Tailnets[id]
+	if row.SpaceID == id {
+		if err := current.addRootMember(m.self.DeviceID, s, p.ClientPublicByServer, derive); err != nil {
+			return nil, err
+		}
+	}
+	row.State, row.Owner, row.DeviceID, row.Peer = InviteStateRedeemed, s.Owner, s.DeviceID, peer
+	row.MasterPublic, row.ServerPublic = s.MasterPublic, s.ServerPublic
+	current.Invites[row.InviteID] = row
+	out := roster(current)
+	out.DeviceID = s.DeviceID
+	if err := m.commitInvitationLocked(next, receipt, out); err != nil {
+		return nil, err
+	}
+	return m.store.Operations[p.OperationID].Result, nil
+}
+
+func (m *DecisionStore) Create(p CreateParams) (InviteV3, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.prepareLocked("invite-create", p.TailnetID, p.OperationID, p)
+	if err != nil {
+		return InviteV3{}, err
+	}
+	if r.Result != nil {
+		var out createResult
+		if err := decodeParams(r.Result, &out); err != nil {
+			return InviteV3{}, fail("MEMBERSHIP_STORE_INVALID")
+		}
+		rows := InvitationRecords(m.store.Tailnets[p.TailnetID].Invites)
+		if err := rows.CheckCreateReplay(p.OperationID, out.Invite); err != nil {
+			return InviteV3{}, err
+		}
+		return out.Invite, nil
+	}
+	next := cloneStore(m.store)
+	tn := next.Tailnets[p.TailnetID]
+	record, err := InvitationRecords(tn.Invites).Create(p, time.Now().UnixMilli())
+	if err != nil {
+		return InviteV3{}, err
+	}
+	inv := InviteV3{3, p.TailnetID, tn.Authority, record.InviteID, record.Token, record.ExpiresAtMs}
+	if err := m.commitInvitationLocked(next, r, createResult{Invite: inv}); err != nil {
+		return InviteV3{}, err
+	}
+	return inv, nil
+}
+
+func (m *DecisionStore) Withdraw(p WithdrawParams) (WithdrawResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, err := m.prepareLocked("invite-withdraw", p.TailnetID, p.OperationID, p)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	if r.Result != nil {
+		var out WithdrawResult
+		if err := decodeParams(r.Result, &out); err != nil {
+			return WithdrawResult{}, fail("MEMBERSHIP_STORE_INVALID")
+		}
+		return out, nil
+	}
+	next := cloneStore(m.store)
+	rows := InvitationRecords(next.Tailnets[p.TailnetID].Invites)
+	out, err := rows.Withdraw(p.TailnetID, p.InviteID, p.Generation)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	if err := m.commitInvitationLocked(next, r, out); err != nil {
+		return WithdrawResult{}, err
+	}
+	return out, nil
+}
+
+const maxResultBytes = MaxFrame - 1024
+
 func bounded(v any) (json.RawMessage, error) {
 	b := marshal(v)
-	if len(b) > MaxFrame-1024 {
+	if len(b) > maxResultBytes {
 		return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
 	}
 	return b, nil

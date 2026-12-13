@@ -1,4 +1,4 @@
-"""Twice-daily latest-tag pull scheduling owned by the daemon.
+"""Twice-daily wheel channel scheduling owned by the daemon.
 
 The daemon owns the active 03:17/15:17 calendar and executes the hidden
 ``mobe daemon upgrade run`` path from a dedicated worker thread.  Legacy
@@ -25,6 +25,10 @@ from mobe.core.app.configuration.launchd_jobs import (
     owned_unit_file,
     printed_plist_path,
 )
+from mobe.core.app.updates.environment import (
+    AUTOUPDATE_CHILD_ENV as AUTOUPDATE_CHILD_ENV,
+    AUTOUPDATE_TRIGGER_ENV as AUTOUPDATE_TRIGGER_ENV,
+)
 from mobe.kernel import configured_mobe_home
 
 AUTOUPDATE_LABEL = "com.hyprial.mobe.autoupdate"
@@ -32,8 +36,6 @@ SYSTEMD_SERVICE_UNIT = "mobe-autoupdate.service"
 SYSTEMD_TIMER_UNIT = "mobe-autoupdate.timer"
 LAST_RUN_FILENAME = "autoupdate-last.json"
 LOG_FILENAME = "autoupdate.log"
-AUTOUPDATE_CHILD_ENV = "MOBE_AUTOUPDATE_IN_PROCESS_CHILD"
-AUTOUPDATE_TRIGGER_ENV = "MOBE_AUTOUPDATE_TRIGGER"
 CALENDAR_RECHECK_SECONDS = 30.0
 
 # Fixed twice-daily schedule (local time), deliberately off round hours so
@@ -242,18 +244,38 @@ class InProcessAutoUpdateScheduler:
                 with self._lock:
                     self._active = False
 
-    def _auto_upgrade_enabled(self) -> bool:
-        """Read the autoUpgrade switch from the home this scheduler serves."""
-
+    def _resolved_home(self) -> Path:
         home = self._mobe_home
         if home is None:
             home, _source = configured_mobe_home()
-        return updates.auto_upgrade_enabled(home)
+        return home
 
-    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
-        environment = dict(os.environ)
+    def _auto_upgrade_enabled(self) -> bool:
+        """Read the autoUpgrade switch from the home this scheduler serves."""
+
+        return updates.auto_upgrade_enabled(self._resolved_home())
+
+    def _child_environment(self, reason: str) -> dict[str, str]:
+        from mobe.core.app.configuration.daemon_proxy import (
+            DaemonProxy,
+            ProxyUnavailableError,
+            StoreUnavailable,
+        )
+
+        source = dict(os.environ)
+        try:
+            snapshot = DaemonProxy.for_home(
+                self._resolved_home(), environ=source
+            ).snapshot()
+        except StoreUnavailable:
+            raise ProxyUnavailableError("daemon proxy policy is unavailable") from None
+        environment = snapshot.child_environment(source, opt_in=True, export_schemes=False)
         environment[AUTOUPDATE_CHILD_ENV] = "1"
         environment[AUTOUPDATE_TRIGGER_ENV] = reason
+        return environment
+
+    def _execute(self, reason: str) -> subprocess.CompletedProcess[str]:
+        environment = self._child_environment(reason)
         self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         log_path = self.state_dir / LOG_FILENAME
         with log_path.open("a", encoding="utf-8") as stream:
@@ -495,9 +517,49 @@ def _require_legacy_unit_path(reported: Path | str | None, expected: Path) -> No
         )
 
 
-def write_last_run(state_dir: Path, record: Json) -> Path:
-    """Atomically persist the most recent timer run result."""
+def reconcile_serving_restart(state_dir: Path, running: Json) -> None:
+    """Settle the installed wheel only from the generation publishing its serving record."""
+    pending_path = state_dir / updates.pending.PENDING_RESTART_FILE
+    if not pending_path.is_file():
+        return
+    with updates.pending.restart_state_lock(state_dir):
+        pending = updates.pending.read_pending_restart(state_dir)
+        if pending is None or not updates.pending.running_target_matches(pending, running):
+            return
+        record = read_last_run(state_dir)
+        if (
+            record and record.get("ok") is True and record.get("restartRequired") is True
+            and record.get("resolvedVersion") == pending["version"]
+            and pending.get("sha256") and record.get("resolvedSha256") == pending["sha256"]
+        ):
+            restart = record.get("restart")
+            record["restart"] = {
+                **(restart if isinstance(restart, dict) else {}),
+                "restarted": True, "awaitingConfirmation": False, "after": running,
+                "reason": "new daemon is serving the installed version",
+            }
+            record.update(wheelInstalled=True, upgraded=True, restartRequired=False)
+            record["restartConfirmation"] = {
+                "via": "daemon startup", "newPid": running["pid"], "newEpoch": running["epoch"],
+                "restartedAt": datetime.now().astimezone().isoformat(),
+            }
+            _write_last_run(state_dir, record)
+        pending_path.unlink(missing_ok=True)
 
+
+def write_last_run(state_dir: Path, record: Json) -> Path:
+    """Do not let a late scheduler launch report overwrite restart confirmation."""
+    if "autoRestart" in record and record.get("restartRequired") is True:
+        with updates.pending.restart_state_lock(state_dir):
+            current = read_last_run(state_dir)
+            if (current and current.get("restartConfirmation") and current.get("at") == record.get("at")
+                    and current.get("resolvedSha256") == record.get("resolvedSha256")):
+                record = {**current, "autoRestart": record["autoRestart"]}
+            return _write_last_run(state_dir, record)
+    return _write_last_run(state_dir, record)
+
+
+def _write_last_run(state_dir: Path, record: Json) -> Path:
     directory = Path(state_dir)
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = directory / LAST_RUN_FILENAME

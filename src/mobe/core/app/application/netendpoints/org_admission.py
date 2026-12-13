@@ -49,11 +49,13 @@ from mobe.kernel import (
     atomic_json_write,
     canonical_user_uri,
     fsync_directory,
+    ipc_errors,
     is_user_id_segment,
     keyed_cell_id,
 )
 
 _RECORD_VERSION = 1
+_DECISION_VERSION = 2
 _MAX_FIELD_LEN = 1024
 _FILE_LOCK_TIMEOUT_SECONDS = 15.0
 _LEFT_ORGS_RELPATH = "state/tailcat/left-orgs.json"
@@ -289,7 +291,10 @@ def refresh_org_admission(app: Any, directory_id: str, space_id: str) -> SpaceAd
     if supervisor is None:
         raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
     reply = supervisor.membership_request("org-admission-fetch", {"tailnetId": tailnet_id, "spaceId": space_id})
-    status = supervisor.membership_request("membership-status", {"tailnetId": tailnet_id})
+    from mobe.core.runtime.ports import RootSpace
+
+    tailnet = app._tailnet_service
+    status = tailnet.status(tailnet.bind(RootSpace(tailnet_id))).to_dict()
     device_id, authority_owner = _ready_authority(status, tailnet_id)
     if (
         reply.get("tailnetId") != tailnet_id
@@ -310,7 +315,7 @@ def _valid_field(value: object) -> str:
     return text
 
 
-def _hash_key(first: str, second: str) -> str:
+def redemption_key(first: str, second: str) -> str:
     return hashlib.sha256(f"{first}\0{second}".encode("utf-8")).hexdigest()
 
 
@@ -342,12 +347,12 @@ def _in_process_lock(
 
 
 @contextmanager
-def _serialized_redemption(
+def serialized_redemption(
     home: Path, space_id: str, invite_id: str, principal: str
 ) -> Iterator[Path]:
     """Acquire invite then member locks in strict total order and yield the record path."""
-    invite_key = _hash_key(space_id, invite_id)
-    member_key = _hash_key(space_id, principal)
+    invite_key = redemption_key(space_id, invite_id)
+    member_key = redemption_key(space_id, principal)
     root = home / "state" / "org" / "member-admit"
     invites_dir, locks_dir = root / "invites", root / "locks"
     try:
@@ -424,8 +429,8 @@ def _deserialize_member(value: object) -> SpaceMember | None:
     return SpaceMember(principal, mode, added_by, added_at, removed_at)
 
 
-def _read_redemption_record(
-    path: Path, *, space_id: str, invite_id: str
+def read_redemption_record(
+    path: Path, *, space_id: str, invite_id: str, decision: bool = False
 ) -> dict[str, Any] | None:
     if not path.exists():
         return None
@@ -433,12 +438,18 @@ def _read_redemption_record(
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
+    keys = _RECORD_KEYS | {"generation", "boundSubject"} if decision else _RECORD_KEYS
+    states = ("pending", "completed", "withdrawn") if decision else ("pending", "completed")
     if (
         not isinstance(raw, dict)
-        or set(raw) != _RECORD_KEYS
+        or set(raw) != keys
         or type(raw["version"]) is not int
-        or raw["version"] != _RECORD_VERSION
-        or raw["state"] not in ("pending", "completed")
+        or raw["version"] != (_DECISION_VERSION if decision else _RECORD_VERSION)
+        or raw["state"] not in states
+        or (decision and (
+            not isinstance(raw["generation"], str) or not raw["generation"]
+            or not isinstance(raw["boundSubject"], str)
+        ))
     ):
         raise _AdmitFailure("AUTHORITY_UNREACHABLE")
     for field in ("tailnetId", "spaceId", "aclSpaceId", "inviteId", "peer", "deviceId", "uid"):
@@ -457,7 +468,7 @@ def _read_redemption_record(
     return dict(raw)
 
 
-def _write_redemption_record(path: Path, record: Mapping[str, Any]) -> None:
+def write_redemption_record(path: Path, record: Mapping[str, Any]) -> None:
     try:
         atomic_json_write(path, dict(record))
         fsync_directory(path.parent)
@@ -478,7 +489,7 @@ def _read_left_orgs_strict(home: Path) -> set[str]:
     return set(raw)
 
 
-def _resolve_facade(app: Any) -> Any:
+def admission_facade(app: Any) -> Any:
     runtime = getattr(app, "_orgfs_runtime", None)
     if runtime is None:
         require = getattr(app, "_require_orgfs_runtime", None)
@@ -629,11 +640,14 @@ def _uid_in_cell_strict(
     bare_uid: str,
     principal: str,
     bindings: Mapping[str, str],
+    extra_aliases: tuple[str, ...] = (),
 ) -> bool:
     org_members = _validated_cell_org_members(cell)
-    candidates = {bare_uid, principal}
+    candidates = {bare_uid, principal, *extra_aliases}
+    for alias in extra_aliases:
+        candidates.add(canonical_user_uri(alias))
     for legacy_owner, uid_ref in bindings.items():
-        if bare_uid in (legacy_owner, uid_ref):
+        if bare_uid in (legacy_owner, uid_ref) or any(a in (legacy_owner, uid_ref) for a in extra_aliases):
             candidates.update({legacy_owner, uid_ref})
     for member in cell.members:
         ref = str(member.ref)
@@ -773,6 +787,8 @@ def _apply_redemption_writes(
         )
         if already_done:
             continue
+        if record["version"] == _DECISION_VERSION and record["state"] == "completed":
+            raise _AdmitFailure("MEMBER_CONFLICT")
         if current_row != expected or is_active:
             raise _AdmitFailure("MEMBER_CONFLICT")
         pending_writes.append((space_id, mode, expected, added_at))
@@ -781,81 +797,128 @@ def _apply_redemption_writes(
         _cas_invite(fs, space_id, principal, mode, expected=expected, added_at=added_at)
 
     if record["state"] != "completed":
-        _write_redemption_record(record_path, {**record, "state": "completed"})
+        write_redemption_record(record_path, {**record, "state": "completed"})
 
 
-def admit_org_member(
+def _inspect_target_membership(
+    app: Any, fs: Any, home: Path, *, space_id: str, acl_space_id: str,
+    target: Any, target_cell: Any, bare_uid: str, principal: str,
+    extra_aliases: tuple[str, ...] = (),
+) -> tuple[SpaceMember | None, SpaceMember | None, bool, bool, bool, bool, bool, bool]:
+    try:
+        dir_snap = fs.read_space_members(space_id)
+        acl_snap = fs.read_space_members(acl_space_id)
+    except (OrgFsError, OSError, ValueError) as error:
+        raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
+    target_roles = _space_roles_strict(fs, space_id, target.owner, member_modes=("rw", "ro"))
+    bindings = _local_legacy_bindings_strict(app, home)
+    conflict_ids = {bare_uid, *extra_aliases}
+    dir_row = next((row for row in dir_snap.rows if row.principal == principal), None)
+    acl_row = next((row for row in acl_snap.rows if row.principal == principal), None)
+    dir_owner = dir_snap.owner.removeprefix("user:") in conflict_ids
+    acl_owner = acl_snap.owner.removeprefix("user:") in conflict_ids
+    dir_active = dir_owner or any(
+        row.removed_at is None and row.principal.removeprefix("user:") in conflict_ids
+        for row in dir_snap.rows
+    )
+    acl_active = acl_owner or any(
+        row.removed_at is None and row.principal.removeprefix("user:") in conflict_ids
+        for row in acl_snap.rows
+    )
+    roles_active = any(
+        cid in target_roles or _matches_legacy_owner(cid, target_roles, bindings)
+        for cid in conflict_ids
+    )
+    cell_active = _uid_in_cell_strict(target_cell, bare_uid, principal, bindings, extra_aliases)
+    return (dir_row, acl_row, dir_owner, acl_owner, dir_active, acl_active, roles_active, cell_active)
+
+
+def _subject_aliases(subject: str) -> tuple[str, ...]:
+    sub = _valid_field(subject)
+    try:
+        canonical_user_uri(sub)
+    except ValueError as error:
+        raise _AdmitFailure("BAD_REQUEST") from error
+    return (sub,) if is_user_id_segment(sub) else (sub, f"u.{sub}")
+
+
+def precheck_org_member_admission(
     app: Any,
     *,
     tailnet_id: str,
     space_id: str,
-    invite_id: str,
     owner: str,
-    device_id: str,
-    peer: str,
+    verified_sub: str | None = None,
+) -> str:
+    """Read-only admission precheck before BetterAuth mailbox approval (zero writes)."""
+    try:
+        tailnet_id, space_id = _valid_field(tailnet_id), _valid_field(space_id)
+        try:
+            principal = canonical_user_uri(owner)
+        except ValueError as error:
+            raise _AdmitFailure(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED) from error
+        _valid_field(owner)
+        extra_aliases = _subject_aliases(verified_sub) if verified_sub is not None else ()
+        home_raw = getattr(app, "mobe_home", None)
+        if not home_raw:
+            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+        home, fs = Path(home_raw), admission_facade(app)
+        target, acl_space, target_cell = _verify_scope_and_parent_chain(
+            app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=owner,
+        )
+        state = _inspect_target_membership(
+            app, fs, home, space_id=space_id, acl_space_id=acl_space.space_id,
+            target=target, target_cell=target_cell, bare_uid=owner, principal=principal,
+            extra_aliases=extra_aliases,
+        )
+        return "MEMBER_CONFLICT" if any(state[4:]) else ""
+    except _AdmitFailure as failure:
+        return failure.code
+    except Exception:  # noqa: BLE001
+        return "AUTHORITY_UNREACHABLE"
+
+
+def admit_org_member(
+    app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
+    generation: str | None = None, bound_subject: str = "",
 ) -> str:
     """Admit one authenticated invite redeemer into target org directory (rw) and ACL (ro)."""
     claim_releasable = False
     try:
-        tailnet_id = _valid_field(tailnet_id)
-        space_id = _valid_field(space_id)
-        invite_id = _valid_field(invite_id)
-        owner = _valid_field(owner)
-        device_id = _valid_field(device_id)
-        peer = _valid_field(peer)
+        tailnet_id, space_id, invite_id = _valid_field(tailnet_id), _valid_field(space_id), _valid_field(invite_id)
+        owner, device_id, peer = _valid_field(owner), _valid_field(device_id), _valid_field(peer)
         try:
             principal = canonical_user_uri(owner)
         except ValueError as error:
             raise _AdmitFailure("BAD_REQUEST") from error
+        decision = generation is not None
+        if decision:
+            generation = _valid_field(generation)
+        elif bound_subject:
+            raise _AdmitFailure("BAD_REQUEST")
+        aliases = _subject_aliases(bound_subject) if bound_subject else ()
         bare_uid = owner
-
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
             raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        home = Path(home_raw)
-        fs = _resolve_facade(app)
+        home, fs = Path(home_raw), admission_facade(app)
 
-        with _serialized_redemption(home, space_id, invite_id, principal) as record_path:
-            existing = _read_redemption_record(
-                record_path, space_id=space_id, invite_id=invite_id
+        with serialized_redemption(home, space_id, invite_id, principal) as record_path:
+            existing = read_redemption_record(
+                record_path, space_id=space_id, invite_id=invite_id, decision=decision,
             )
             claim_releasable = existing is None
             target, acl_space, target_cell = _verify_scope_and_parent_chain(
-                app,
-                fs,
-                home,
-                tailnet_id=tailnet_id,
-                space_id=space_id,
-                bare_uid=bare_uid,
+                app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=bare_uid,
             )
             acl_space_id = acl_space.space_id
-
-            try:
-                dir_snap = fs.read_space_members(space_id)
-                acl_snap = fs.read_space_members(acl_space_id)
-            except (OrgFsError, OSError, ValueError) as error:
-                raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
-            target_roles = _space_roles_strict(
-                fs, space_id, target.owner, member_modes=("rw", "ro")
+            dir_row, acl_row, dir_owner_match, acl_owner_match, dir_active, acl_active, roles_active, cell_active = (
+                _inspect_target_membership(
+                    app, fs, home, space_id=space_id, acl_space_id=acl_space_id,
+                    target=target, target_cell=target_cell, bare_uid=bare_uid, principal=principal,
+                    extra_aliases=aliases,
+                )
             )
-            bindings = _local_legacy_bindings_strict(app, home)
-
-            dir_row = next((row for row in dir_snap.rows if row.principal == principal), None)
-            acl_row = next((row for row in acl_snap.rows if row.principal == principal), None)
-            dir_owner_match = dir_snap.owner.removeprefix("user:") == bare_uid
-            acl_owner_match = acl_snap.owner.removeprefix("user:") == bare_uid
-            dir_active = dir_owner_match or any(
-                row.removed_at is None and row.principal.removeprefix("user:") == bare_uid
-                for row in dir_snap.rows
-            )
-            acl_active = acl_owner_match or any(
-                row.removed_at is None and row.principal.removeprefix("user:") == bare_uid
-                for row in acl_snap.rows
-            )
-            roles_active = bare_uid in target_roles or _matches_legacy_owner(
-                bare_uid, target_roles, bindings
-            )
-            cell_active = _uid_in_cell_strict(target_cell, bare_uid, principal, bindings)
 
             if existing is None:
                 if dir_active or acl_active or roles_active or cell_active:
@@ -878,11 +941,16 @@ def admit_org_member(
                     "aclAddedAt": acl_added_at,
                     "state": "pending",
                 }
+                if decision:
+                    record.update(version=_DECISION_VERSION, generation=generation, boundSubject=bound_subject)
                 claim_releasable = False
-                _write_redemption_record(record_path, record)
+                write_redemption_record(record_path, record)
             else:
                 identity_matches = (
-                    existing["tailnetId"] == tailnet_id
+                    existing["state"] != "withdrawn"
+                    and existing.get("generation") == generation
+                    and existing.get("boundSubject", "") == bound_subject
+                    and existing["tailnetId"] == tailnet_id
                     and existing["spaceId"] == space_id
                     and existing["aclSpaceId"] == acl_space_id
                     and existing["inviteId"] == invite_id
@@ -921,3 +989,10 @@ def admit_org_member(
         return failure.code
     except Exception:  # noqa: BLE001
         return "AUTHORITY_UNREACHABLE"
+
+
+__all__ = [
+    "admission_facade", "admit_org_member", "precheck_org_member_admission",
+    "read_redemption_record", "redemption_key", "refresh_org_admission",
+    "serialized_redemption", "serve_org_admission", "write_redemption_record",
+]

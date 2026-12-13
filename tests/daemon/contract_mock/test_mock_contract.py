@@ -5,16 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
-
 import contract_mock.checks as checks
+import pytest
 from contract_mock import SCENARIOS, ContractError, check_contract, load_contract
 from contract_mock.contract import DEFAULT_CONTRACT
 from contract_mock.sensitive import SENTINEL, SensitiveMaterialError
 
+from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
-    "agent.provider.allow", "agent.provider.revoke", "agent.provider.status",
+    "user.provider.setEnabled",
+    "user.provider.catalog",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 
@@ -126,8 +127,6 @@ def test_no_product_import_is_used_by_the_mock(contract_file: Path) -> None:
         assert "import mobe" not in text, source
 
 
-
-
 def test_a_method_without_examples_is_skipped_not_faked(
     contract_file: Path, tmp_path: Path
 ) -> None:
@@ -191,7 +190,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "adapter.status",
         "agent.cell.get",
         "agent.cell.update",
-        "message.history",
         "message.query",
         "message.send",
         "message.send.key_lookup",
@@ -202,10 +200,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.list",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -213,9 +208,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "agent.stop",
         "agent.start",
         "agent.provider.default",
-        "agent.provider.auth.list",
         "agent.provider.login",
-        "agent.provider.logout",
         "routine.list",
         "routine.status",
         "workflow.list",
@@ -224,11 +217,6 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "onboarding.status",
         "onboarding.device.ensure",
         "onboarding.initialize",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
         "auth.login.begin",
         "auth.logout",
         "auth.operation.cancel",
@@ -239,15 +227,18 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.invite",
         "org.join",
         "org.list",
+        "org.address",
+        "org.request",
+        "org.request_policy.set",
         "hosts",
         "autoupdate.status",
+        "daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test",
         "daemon.status",
         "identity.users.list",
         "log.page",
         "upgrade.steps.status",
         "identity.users.add",
         "org.delete",
-        "org.execute",
         "org.leave",
         "org.network",
         "org.publish",
@@ -285,7 +276,19 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
-    }
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
+        "feed.blocks.list",
+        "feed.blocks.get",
+        "feed.blocks.like.set",
+        "feed.blocks.save.set",
+        "feed.blocks.read",
+        "feed.blocks.related.list",
+        "feed.blocks.status",
+        "feed.blocks.replies.list",
+        "feed.blocks.ref.resolve",
+    } | EXPECTED
     declarations = document["x-mobe-methods"]
     http_with_examples = {
         entry["name"] for entry in declarations

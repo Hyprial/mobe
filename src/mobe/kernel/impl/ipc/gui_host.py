@@ -68,7 +68,8 @@ Decision: daemon-first-z6c-phase-states-20261117.  Phase unavailability is
 ``not-ready``, never ``disabled``: a method the daemon exposes over HTTP but the
 current phase cannot call is ``not-ready`` with reason ``ACCOUNT_REQUIRED``
 (bootstrap) or ``BOOTSTRAP_ONLY`` (serving, the two ``DISABLED_METHODS``), and
-``disabled`` stays for methods the daemon does not expose.  The HTTP route set
+``disabled`` stays for methods the daemon does not expose. The projection
+preserves the daemon's ``unsupported`` state and reason. The HTTP route set
 and both contract digests therefore do not depend on the phase, so one
 listener, one pinned browser catalog and one set of generated routes serve every
 phase.
@@ -430,7 +431,9 @@ class GuiRuntimeHost:
         methods: list[dict[str, Any]] = []
         for raw in entries:
             entry = dict(raw)
-            if entry.get("callable") is True:
+            if entry.get("state") == "unsupported":
+                state, usable, reason = "unsupported", False, entry.get("reason")
+            elif entry.get("callable") is True:
                 state, usable, reason = "available", True, None
             elif entry.get("httpExposed") is True:
                 state, usable, reason = "not-ready", False, "ACCOUNT_REQUIRED"

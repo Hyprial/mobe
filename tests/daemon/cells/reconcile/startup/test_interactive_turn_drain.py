@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
-from mobe.core.app.hooks.service import DaemonHookService
+from mobe.core.app.hooks.service import DaemonHookService, TurnObserver
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
 from mobe.core.edge.api.mcp.unix import UnixDaemonConnection
@@ -99,7 +99,7 @@ def member_launch(tmp_path_factory, authority, request):
         app,
         inbox=authority[0],
         supervisor_for=lambda _: host,
-        observe=hooks.observe_carrier_turn,
+        observe=TurnObserver(hooks).observe_carrier_turn,
         drain_member_turns=hooks.drain_member_turns,
     )
     app._member_terminal_connector = connector

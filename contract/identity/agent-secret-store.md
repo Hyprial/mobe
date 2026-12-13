@@ -63,9 +63,7 @@ observation, not an atomic snapshot or a lease against later local file changes.
 The method uses the existing local-operator IPC admission and authority gate.
 An `owner-keys`, damaged or injected alternate authority refuses this local
 file catalog; it cannot fall back to files behind an active alternate authority.
-The writer remains `agent.secret.provider-write`, and authorization remains
-`agent.secret.grant`. This adds no U2, OrgFS or identity requirement to their
-existing local path.
+Existing entries can still be authorized with `agent.secret.grant`.
 
 `agent.secret.revoke` now has an HTTP declaration for the existing IPC handler:
 `{actor, grantId}` returns `{ok: true, revoked: boolean}`. It is an operator

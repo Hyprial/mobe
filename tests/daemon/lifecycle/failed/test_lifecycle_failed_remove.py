@@ -36,6 +36,7 @@ from mobe.kernel import (
 )
 from mobe.core.engine import AdmissionResult
 from tests.daemon.application.composition.composition.test_final_composition_lifecycle import _Inbox, _LocalDelivery, _Transport, _isolated_application
+from tests.daemon.harnesses.actors.authority.support import WAIT_TIMEOUT_SECONDS
 
 
 #: How long mode E's remove step waits for its (deterministic) IO failure:
@@ -727,8 +728,27 @@ def test_unadmitted_stale_control_has_no_delete_provenance(tmp_path):
         rig.close()
 
 
+def _assert_close_settles_failed_removal(
+    rig: RemoveRig, caller: int, seen: list[int]
+) -> None:
+    """Assert failed-removal settlement on close before releasing hung stop I/O."""
+    assert not rig.actor.close_runtime(0.2)
+    wait_until(
+        lambda: rig.actor.read_harness(rig.key) is None,
+        timeout=WAIT_TIMEOUT_SECONDS,
+    )
+    assert seen and all(thread != caller for thread in seen)
+    assert not rig.app.desired_state.load().harnesses
+    assert rig.actor.read_harness(rig.key) is None
+    rig.launcher.release.set()
+    wait_until(lambda: rig.actor._io.in_flight == 0)
+    assert rig.actor.close_runtime(5.0)
+    rig.app._harnesses = None
+    rig.close()
+
+
 def test_close_settles_failed_removal_on_actor_not_calling_thread(hanging_remove, monkeypatch):
-    rig, request = hanging_remove
+    rig, _request = hanging_remove
     caller = threading.get_ident()
     seen = []
     original = rig.app.desired_state.fail_harness_removal
@@ -738,15 +758,54 @@ def test_close_settles_failed_removal_on_actor_not_calling_thread(hanging_remove
         return original(attempt, token)
 
     monkeypatch.setattr(rig.app.desired_state, "fail_harness_removal", observed)
-    assert not rig.actor.close_runtime(0.2)
-    assert seen and all(thread != caller for thread in seen)
-    assert not rig.app.desired_state.load().harnesses
-    assert rig.actor.read_harness(rig.key) is None
-    rig.launcher.release.set()
-    wait_until(lambda: rig.actor._io.in_flight == 0)
-    assert rig.actor.close_runtime(5.0)
-    rig.app._harnesses = None
-    rig.close()
+    _assert_close_settles_failed_removal(rig, caller, seen)
+
+
+def test_close_settles_failed_removal_when_projection_lags_deadline(
+    hanging_remove, monkeypatch
+):
+    """KP-401: projection lags past the 0.2s close deadline after store commit.
+
+    Blocks the desired-state worker on an Event immediately after durable
+    fail_harness_removal commits until the first post-close projection read,
+    so the unfixed immediate assertion fails deterministically with the CI
+    shape (stale HarnessStatusProjection) and the bounded wait settles before
+    hung stop I/O is released.
+    """
+    rig, _request = hanging_remove
+    caller = threading.get_ident()
+    seen: list[int] = []
+    original = rig.app.desired_state.fail_harness_removal
+    committed = threading.Event()
+    release_after_commit = threading.Event()
+    stale_reads: list[object] = []
+
+    def observed(attempt, token):
+        seen.append(threading.get_ident())
+        result = original(attempt, token)
+        committed.set()
+        assert release_after_commit.wait(WAIT_TIMEOUT_SECONDS)
+        return result
+
+    real_read = rig.actor.read_harness
+
+    def read_then_release(key: str):
+        if not release_after_commit.is_set():
+            assert committed.wait(WAIT_TIMEOUT_SECONDS)
+            projection = real_read(key)
+            stale_reads.append(projection)
+            release_after_commit.set()
+            return projection
+        return real_read(key)
+
+    monkeypatch.setattr(rig.app.desired_state, "fail_harness_removal", observed)
+    monkeypatch.setattr(rig.actor, "read_harness", read_then_release)
+    try:
+        _assert_close_settles_failed_removal(rig, caller, seen)
+    finally:
+        release_after_commit.set()
+    assert committed.is_set()
+    assert stale_reads and stale_reads[0] is not None
 
 
 def test_failed_removal_store_error_does_not_claim_settlement(hanging_remove, monkeypatch):

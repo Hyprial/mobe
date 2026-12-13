@@ -31,7 +31,7 @@ class _Poison(dict):
 
 def test_the_four_legacy_names_are_the_routed_set() -> None:
     assert legacy.LEGACY_SECRET_METHODS == frozenset({
-        "agent.secret.provider-write", "agent.secret.grant",
+        "agent.secret.grant",
         "agent.secret.list", "agent.secret.revoke",
     })
     assert repr(legacy.NOT_HANDLED) == "NOT_HANDLED"
@@ -49,8 +49,6 @@ def test_a_closed_gate_is_not_handled_before_any_param_read(
 
 
 REFUSALS = [
-    ("agent.secret.provider-write", {"entryId": "deepseek", "fieldName": "key", "value": "v"},
-     ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.grant", dict(GRANT), ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.revoke", {"actor": "alpha", "grantId": "slot"}, ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.list", {"actor": "alpha"}, "AGENT_ERROR"),
@@ -156,8 +154,6 @@ def test_the_adapter_uses_the_single_storage_gate_reader(
 
 
 @pytest.mark.parametrize(("method", "params", "code"), [
-    ("agent.secret.provider-write", {"entryId": "deepseek", "fieldName": "key", "value": "v"},
-     ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.grant", dict(GRANT), ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.revoke", {"actor": "alpha", "grantId": "slot"}, ipc_errors.AGENT_SECRET_RESOLUTION_FAILED),
     ("agent.secret.list", {"actor": "alpha"}, "AGENT_ERROR"),

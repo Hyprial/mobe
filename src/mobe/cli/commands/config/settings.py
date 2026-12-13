@@ -8,6 +8,9 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 
+UPDATE_TRACK_KEY = "updateTrack"
+
+
 config_app = group(
     help="Read and write operator switches in settings.json."
 )
@@ -17,15 +20,15 @@ def config_set(
     key: str = typer.Argument(
         ...,
         help=(
-            "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, "
+            "Config key (supported: autoUpgrade, updateTrack, "
             "forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit)."
         ),
     ),
     value: str = typer.Argument(
         ...,
         help=(
-            "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: "
-            "positive seconds; forwarding.mode: off|auto|on; org.fetchSource: "
+            "New value (autoUpgrade: true|false; updateTrack: "
+            "stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: "
             "mesh|orgfs; "
             "dispatch.reminder: text, empty disables)."
         ),
@@ -34,10 +37,14 @@ def config_set(
 ) -> None:
     """Set an operator switch in settings.json.
 
-    ``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic
-    self-upgrade: the daemon scheduler and its ``autoupdate run`` child skip
-    until this is explicitly ``true``.  The manual
+    ``autoUpgrade`` gates the daemon's scheduled self-upgrade.  A script
+    install (install.sh / install.ps1) upgrades automatically unless this is
+    explicitly ``false``; developer installs never do.  The manual
     ``mobe daemon upgrade`` is an operator's explicit act and stays ungated.
+
+    ``updateTrack`` is the script install's track.  It is stored in the
+    installer receipt (``$XDG_CONFIG_HOME/mobe/install.json``), not in
+    settings.json: it belongs to the installation, not to one home.
 
     ``forwarding.mode`` is the durable forwarding switch: ``auto`` (the
     default) forwards through the sidecar on a sidecar-joined home, ``off``
@@ -82,17 +89,24 @@ def config_set(
                 "value": value,
                 "path": str(path),
             }
-        if key in updates.LS_REMOTE_TIMEOUT_KEY_ALIASES:
+        if key == UPDATE_TRACK_KEY:
+            track = value.strip().lower()
+            if updates.current_install_kind() != updates.INSTALL_KIND_SCRIPT:
+                raise services.CliError(
+                    "INVALID_CONFIGURATION",
+                    "updateTrack applies only to a script install (install.sh / "
+                    "install.ps1); this is a developer install, upgrade it yourself",
+                )
             try:
-                timeout = float(value)
-                path = updates.write_ls_remote_timeout(timeout, services._mobe_home())
-            except (ValueError, OverflowError) as error:
+                receipt = updates.write_receipt_track(track)
+            except (ValueError, OSError) as error:
                 raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
             return {
                 "ok": True,
-                "key": updates.LS_REMOTE_TIMEOUT_SETTINGS_KEY,
-                "value": timeout,
-                "path": str(path),
+                "key": UPDATE_TRACK_KEY,
+                "value": receipt.track,
+                "path": str(receipt.path),
+                "appliesOn": "next upgrade; an older track is not installed without --allow-downgrade",
             }
         if key == forwarding_key:
             try:
@@ -127,7 +141,7 @@ def config_set(
                 + ", ".join(
                     (
                         *updates.AUTOUPGRADE_KEY_ALIASES,
-                        *updates.LS_REMOTE_TIMEOUT_KEY_ALIASES,
+                        UPDATE_TRACK_KEY,
                         forwarding_key,
                         org_fetch_source_key,
                         "dispatch.reminder",
@@ -154,5 +168,9 @@ def config_set(
             "path": str(path),
         }
 
-    services.runtime.execute(operation, json_output=json_output,
-                             ensure_daemon=key != "modelBinding.operationLimit")
+    services.runtime.execute(
+        operation,
+        json_output=json_output,
+        allow_missing_home=key == UPDATE_TRACK_KEY,
+        ensure_daemon=key not in ("modelBinding.operationLimit", UPDATE_TRACK_KEY),
+    )

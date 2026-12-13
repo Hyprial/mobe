@@ -8,6 +8,13 @@
 # are agents the directory shows.
 # I4b (owner items Q0-a and Q0-d, 2026-11-23): ``channel_route`` leaves the
 # target kinds with the retired ``route:<adapter>:<route>`` address.
+# Multi-org preview (2026-12-09): ``multi-org-directory`` is the agent
+# directory of the org examples' story (request_catalog/org/examples.py):
+# alice's reviewer and worker carry the orgs they are published in, bob's
+# agent comes from both mobe orgs and carol's from group-acme-lab, rows sorted
+# by address and ``orgs`` in sorted org order, as ``_ipc_targets`` and
+# ``chat_directory_for_app`` build them.  The GUI sends ``{kind: agent}``, so,
+# like ``shared-organization-agent``, it is reached by case name.
 """Deliverable target directory projected from the daemon's existing authority."""
 
 from __future__ import annotations
@@ -120,6 +127,47 @@ TARGETS_EXAMPLES = MethodExampleSet(
                               "displayName": "peer", "orgs": ["group-team"],
                           }],
                           "orgDirectoryStatus": {"group-team": "partial"},
+                      }),
+        MethodExample(name="multi-org-directory", kind="success",
+                      description=(
+                          "agents across two root organizations and a sub-org, each "
+                          "listing the organizations that publish it"
+                      ),
+                      params={"kind": "agent"}, result={
+                          "targets": [{
+                              "targetKind": "agent", "targetUri": "agent:alice:node:reviewer",
+                              "actor": "agent:alice:node:reviewer", "status": "online",
+                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
+                              "displayName": "reviewer",
+                              "orgs": ["group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:alice:node:worker",
+                              "actor": "agent:alice:node:worker", "status": "online",
+                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                              "displayName": "worker",
+                              "orgs": ["group-acme-lab", "group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:bob:node:a." + "b" * 26,
+                              "actor": "agent:bob:node:a." + "b" * 26,
+                              "status": "unknown", "deliverable": True,
+                              "agentId": "a." + "b" * 26,
+                              "displayName": "designer",
+                              "orgs": ["group-mobe-design", "group-mobe-dev"],
+                          }, {
+                              "targetKind": "agent", "targetUri": "agent:carol:node:a." + "c" * 26,
+                              "actor": "agent:carol:node:a." + "c" * 26,
+                              "status": "unknown", "deliverable": True,
+                              "agentId": "a." + "c" * 26,
+                              "displayName": "lab-assistant",
+                              "orgs": ["group-acme-lab"],
+                          }],
+                          "orgDirectoryStatus": {
+                              "group-acme-lab": "ok",
+                              "group-mobe-design": "ok",
+                              "group-mobe-dev": "ok",
+                          },
                       }),
         MethodExample(name="bound-user-inbox", kind="success",
                       description="the serving account has a bound local UID inbox, without an IM route or Agent",

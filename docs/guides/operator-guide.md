@@ -15,17 +15,19 @@ mobe 的 Python 全栈重写:zenoh 传输层 + IRC 语法层 + 去中心 durable
   app-scoped open_id，未配置侍从时明确提示改由协调者转达
 - 双机(真机 / 本地模拟)Zenoh 显式端点部署:`zenoh-two-machine.md`
 - 开发方式:TDD,契约测试红绿驱动;一次性完整开发,P0-P4 为内部里程碑
-- 分发:`uv tool install git+ssh://git@git.internal.example.com/HyprialOS/harness-bridge.git@<version-tag>`
+- 分发:`curl -fsSL https://dl.hyprial.com/install.sh | sh`(Windows:`install.ps1`)
 - 仓库切换已完成:Python 实现使用 mobe,原 TS 仓(封版于
   71ea88c,46 PR)已改名 harness-bridge-ts 归档
 
 ## 安装
 
 ```sh
-uv tool install git+ssh://git@git.internal.example.com/HyprialOS/harness-bridge.git@<version-tag>
+curl -fsSL https://dl.hyprial.com/install.sh | sh                 # 缺省 stable 轨道
+curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 ```
 
-源码安装在本机构建 wheel:除 Go 与 npm 外,携带 `crates/` 的版本还需要 Rust 1.93.1
+这是普通用户唯一的安装方式，之后按所选轨道自动升级（见下文「升级与轨道」）。开发者从源码
+`uv tool install` 的安装不自动升级。源码安装在本机构建 wheel:除 Go 与 npm 外,携带 `crates/` 的版本还需要 Rust 1.93.1
 (`rustup toolchain install 1.93.1`,或以 `MOBE_CARGO` 指定 cargo),否则构建明确报错。
 
 可执行文件 `mobe` 落在 `~/.local/bin`,确保它在 PATH 上。daemon 启动必须
@@ -79,43 +81,22 @@ home 上；按[退役 TS 安装处理](cutover-runbook.md)先停掉旧 daemon、
 
 ```sh
 npm uninstall -g @hyprial/harness-bridge
-uv tool install --force git+ssh://git@git.internal.example.com/HyprialOS/harness-bridge.git@<version-tag>
+curl -fsSL https://dl.hyprial.com/install.sh | sh
 ```
 
 上面两条命令之间必须先完成 runbook 的 PID 与 state 归档检查。新的 Python home
 从空目录初始化；此路径**不迁移旧状态**，也不承诺保留旧 channels、secrets、
 desired state、users 或消息历史。
 
-### tag-only 升级与排序规则
+### 升级与轨道（2026-12-10 起）
 
-`mobe daemon upgrade` 只读取 Forgejo 的全部 tags，绝不跟踪 `dev`、`nightly` 或任何
-其他分支。**发什么版 = 在 Forgejo 打什么 tag**；分支与 tag 的绑定、移动和
-发布节奏都在 Forgejo 侧管理。每次成功解析(包括 no-op)都会输出
-`resolvedTag` 和 `resolvedCommit`；没有可解析 tag 时 fail-loud，不回落分支。
-
-默认候选必须以恰好一个小写 `v` 开头、无 epoch、具有恰好三段 release 号，
-并能按 PEP 440 解析。排序使用 `packaging.version.Version` 的完整 PEP 440
-次序，默认包含预发布：同一 release 内
-`dev < alpha < beta < rc < final < local < post`，例如
-`v1.2.3.dev1 < v1.2.3rc1 < v1.2.3 < v1.2.3.post1`；下一 release 的
-预发布仍更高，如 `v1.2.4.dev1 > v1.2.3.post1`。PEP 440 等价的不同拼写
-以原始 tag 字典序作稳定 tie-break。annotated tag 使用 peeled commit。
-团队用 dev tag 发布预发布，因此不另设“只看稳定版”的客户端过滤器。
-
-需要回退、复现或安装非版本 tag 时，使用 `mobe daemon upgrade --tag <t>` 精确覆盖
-（显式 `--tag` 永远优先于任何 track 配置）。
-
-升级轨道（2026-08-20 Allen 定案，task 25）：`settings.json` 的
-`updateTrack` 是三轨选择器，可设 `dev` / `nightly` / `stable`，各解析同名
-可移动 tag（`dev` = 单测绿后的 dev 分支头，`nightly` = 双闸门全绿的每夜
-晋升点，`stable` = 手动发版点）；track 安装钉解析到的确切 commit
-（可移动 tag 在解析与 uv 抓取之间可能移动），track tag 缺失 = 报错，
-绝不回落最高版本 tag。**未设 `updateTrack` 的机器保持旧"最高版本 tag"
-行为逐字节不变**（过渡态；三 tag 初始化完成后缺省才翻为 `stable`）。
-`settings.json` 里蛇形 `update_track` 拼写是退役残留，仅触发兼容提示，
-不参与解析，也不会被命令写回；`mobe set update_track` 已移除（track 由运维
-直接编辑 settings.json）。**`config.json` 是 TS 版遗留物，Python 版完全不读它** ——
-它里面的任何 track 键既不参与解析，也不再触发任何提示。
+普通用户只用安装脚本安装（`curl -fsSL https://dl.hyprial.com/install.sh | sh`，Windows 用
+`install.ps1`），轨道在安装时以 `MOBE_TRACK=stable|nightly|internal` 选定并记在安装回执
+`~/.config/mobe/install.json`。`mobe daemon upgrade` 只升级这种安装：读该轨道的
+`SHA256SUMS`，按安装脚本的同一规则选本平台 wheel，核对 SHA-256 后用安装脚本找到的 uv 安装，
+成功后重写回执并重启 daemon。换轨用 `mobe config set updateTrack <track>`；换到较旧的轨道不会
+自动降级，需要 `mobe daemon upgrade --allow-downgrade`。包索引、git 与本地安装是开发者安装，
+`mobe daemon upgrade` 只返回 `skipped:true` 与提示。规则全文见 [升级轨道](upgrade-tracks.md)。
 
 ### 转发(sidecar 联网)开关
 
@@ -188,37 +169,23 @@ GUI 开着的时候登录或登出：
   `mobe gui`：同一 home 的前台 GUI 同时只能有一个。
 - 页面在 `DAEMON_UNAVAILABLE` 期间显示什么、macOS 与原生壳上的这些行为，未实测（UNKNOWN）。
 
-### 自动更新 loop(每天两次，按轨道或最新 tag)
+### 自动更新(每天两次，按安装轨道)
 
-⭐ **默认关(2026-09-15 Allen 定案，spec autoupdate-isolated-home r1)**:
-自动升级开关是 `settings.json` 的 `autoUpgrade`（布尔），缺省/未设 = **关**。
-未开启时，daemon 内调度器到点只记一条 `autoupdate.run.skipped`
-（`reason=disabled`）事件、不起子进程。隐藏的 `upgrade run` 只供 daemon
-调度器的子进程使用；daemon 不在线时直接跳过，不会退回本地升级（遗留
-launchd/systemd timer 直跑的入口同样被拦，last-run 记录 `skipped/disabled`）。
-开启/关闭:
+自动升级开关是 `settings.json` 的 `autoUpgrade`（布尔）。脚本安装未设置时缺省**开**
+（2026-12-10 owner 裁定，取代 2026-09-15 的缺省关）；开发者安装恒为关。安装脚本不写 mobe home。
 
 ```sh
-mobe config set autoUpgrade true    # 开启自动升级（或 false 关闭）
-mobe daemon upgrade status --json       # autoUpgradeEnabled 字段读出当前开/关
+mobe config set autoUpgrade false   # 关闭（true 重新打开）
+mobe daemon upgrade status --json   # autoUpgradeEnabled、installKind、track、当前/可用版本、pending restart
 ```
 
-手动 `mobe daemon upgrade` 是操作员显式动作，**不受此开关约束**。开启后仍有
-两道安全防线：本进程安装源是 `file://`/本地路径（工作树安装）时拒绝升级
-（`UPGRADE_LOCAL_SOURCE`）；执行 `uv tool install` 前校验本进程确实位于 uv
-将写入的 tool 目录内，否则拒绝（`UPGRADE_TOOL_DIR_MISMATCH`，fail-closed）。
-**迁移影响**：已开 autoupdate 的旧安装升到含此开关的版本后默认变关，需要
-自动升级的机器由运维显式 `config set autoUpgrade true`。
-
-每台机器每天 03:17 / 15:17(本地时间)按上述规则检查升级目标（设了
-`updateTrack` 的机器解析其轨道 tag，未设的保持最高版本 tag）。调度器由
-daemon 自己持有、在独立线程触发升级子进程；升级和新 daemon 因而继承
-daemon 的完整环境，且不会占用 IPC accept/reconcile 执行流。机器睡眠错过
-时间点会在唤醒后补跑:
-
-```sh
-mobe daemon upgrade status --json  # 进程内调度状态 + 上次运行结果
-```
+daemon 自己持有调度器，每天 03:17 / 15:17（本地时间）在独立线程起升级子进程；机器睡眠错过
+时间点会在唤醒后补跑。子进程安装新 wheel 但不重启，写下 pending restart；随后读
+`top.snapshot`，没有 agent 打开的 turn、没有排队消息时起一个脱离会话的
+`mobe daemon upgrade apply` 完成重启，否则留到下一次调度。交互式会话的 turn 不在 `top` 里，
+见 known-problems 的登记。隐藏的 `upgrade run` 只供调度器子进程使用；daemon 不在线时直接跳过。
+手动 `mobe daemon upgrade` 不受开关约束，执行前校验本进程位于 uv 将写入的 tool 目录内
+（`UPGRADE_TOOL_DIR_MISMATCH`，fail-closed）。
 
 `autoupdate install/uninstall` 已删除。旧版留下的 launchd/systemd 自动更新
 单元由 `mobe daemon upgrade`（或 `mobe doctor --fix`）的第二个升级步骤
@@ -228,10 +195,9 @@ mobe daemon upgrade status --json  # 进程内调度状态 + 上次运行结果
 会话，再用 `doctor` 确认 legacy argv/进程计数为 0。旧单元若仍调用已删除的
 `mobe upgrade run` 会 exit 2，因此该步骤必须在删除顶层命令的同一版本执行。
 
-- 执行体是 `mobe daemon upgrade`:最高 tag 的 commit 未动时是秒级 no-op(一次
-  `git ls-remote --tags`);新 tag 安装成功后会平滑重启正在运行的 daemon,
-  并报告重启前后的 PID 与版本。无 daemon 时明确跳过;需只换盘时使用
-  `--no-restart`。紧急回退使用显式 `--tag`。
+- 执行体是 `mobe daemon upgrade`:清单摘要与回执一致时是秒级 no-op(一次清单下载);
+  新 wheel 安装成功后平滑重启正在运行的 daemon,并报告重启前后的 PID 与版本。无 daemon 时
+  明确跳过;只换盘时使用 `--no-restart`。回退使用 `--allow-downgrade`。
 - 运行日志:`$MOBE_HOME/state/autoupdate.log`;上次运行结果:
   `$MOBE_HOME/state/autoupdate-last.json`。失败会落盘并在 `status` 里可见,
   不静默。

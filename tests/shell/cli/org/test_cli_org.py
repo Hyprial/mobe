@@ -678,6 +678,34 @@ def test_org_leave_confirmation_failure_does_not_direct_members_to_authority(
     assert "execute/retry on the pinned authority" not in pending.stdout
 
 
+def test_org_leave_cli_uses_declared_sixty_second_deadline(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from mobe.kernel.impl.ipc import client as ipc_client
+
+    _org_ipc_env(monkeypatch, tmp_path)
+    monkeypatch.delenv("MOBE_IPC_ROUNDTRIP_SECONDS", raising=False)
+    monkeypatch.setattr(_cli_support, "ensure_listening", lambda *_args, **_kwargs: None)
+    observed_timeouts: list[tuple[str, float | None]] = []
+
+    def fake_once(method, params=None, *, timeout=None, **_kwargs):
+        observed_timeouts.append((method, timeout))
+        return {
+            "org": "group-acme",
+            "operationId": "preview-id",
+            "deviceIds": ["b1"],
+            "phase": "complete" if (params or {}).get("confirmed") else "pending-confirmation",
+        }
+
+    monkeypatch.setattr(ipc_client, "daemon_request_once", fake_once)
+
+    result = CliRunner().invoke(
+        _cli_root_app, ["org", "leave", "group-acme", "--yes", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert observed_timeouts == [("org.leave", 60.0), ("org.leave", 60.0)]
+
+
 def test_org_list_asks_the_daemon_for_this_nodes_orgs(
     monkeypatch, tmp_path: Path
 ) -> None:

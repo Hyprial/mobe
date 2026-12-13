@@ -20,9 +20,9 @@
 #   finished output directory, the final artifact: `codesign --verify --deep --strict` and
 #   the audit of the app and of every inner item, the leaf certificate, the
 #   dmg's signature, `stapler validate` of app and dmg, both Gatekeeper
-#   assessments, SHA256SUMS, the copied manifest equal to the app's and the
-#   Team ID in BUILD-INFO.txt, then the launch check of the signed runtime.
-#   Neither mode changes --out; both write evidence. The evidence of
+#   assessments, exact SHA256SUMS, validated bootstrap metadata and the Team ID
+#   in BUILD-INFO.txt. Neither mode launches the app; explicit smoke stages own
+#   launch checks. Neither mode changes --out; both write evidence. The evidence of
 #   `--verify-only` records the SHA-256 of the dmg, the manifest and
 #   SHA256SUMS it verified, so the packaging script can require that what it
 #   collects is exactly that.
@@ -45,15 +45,20 @@
 #   real signature (probe_signature), so a keychain that locked during the
 #   long build fails within the 120 s bound.
 # - The functions take the running sign_bundle Run and the sign_bundle module
-#   itself, so the helpers (audit, gatekeeper, the launch check) stay in one
-#   place and a test that replaces one of them there is seen here too. Moved
-#   out of sign_bundle.py to keep that file under the 1000-line limit.
+#   itself, so the signature and Gatekeeper helpers stay in one place and a
+#   test that replaces one of them there is seen here too. Moved out of
+#   sign_bundle.py to keep that file under the 1000-line limit.
 # - S4b (2026-12-10): when `--verify-only` is called without `--identity` or
 #   `--discover-identity`, `verify_output` skips `preflight_signer()` so it
 #   never queries the signing keychain after `lock-keychain` has restored the
 #   user search list; `check_leaf` still enforces the 3-cert Apple Root CA
 #   chain while `audit` enforces Developer ID Application authority and
 #   consistent Team ID across app, inner Mach-Os, dmg, and BUILD-INFO.txt.
+# - KP-433 (2026-12-12): `--verify-only` also validates the five-field
+#   bootstrap-manifest.json and verifies the offline-seed inventory (via the
+#   repository inventory module) on the signed app, on the read-only mounted
+#   DMG app before `ditto`, and on the extracted quarantined copy, recording
+#   `verified.seedSha256`, `verified.target` and `finalCopy.seedSha256`.
 """--check-only and --verify-only of the Developer ID signing tool (macOS arm64)."""
 
 from __future__ import annotations
@@ -115,8 +120,16 @@ def quarantine_value() -> str:
     return f"0081;{int(time.time()):08x};Safari;{str(uuid.uuid4()).upper()}"
 
 
-def extract(run: Any, sb: Any, dmg: Path, target: Path) -> dict[str, Any]:
-    """Attach the final dmg read-only, ditto its app out, quarantine and check the copy, detach on every path."""
+def extract(
+    run: Any,
+    sb: Any,
+    dmg: Path,
+    target: Path,
+    *,
+    source_commit: str,
+    seed_sha256: str,
+) -> dict[str, Any]:
+    """Attach the final dmg read-only, verify its seed, ditto out, quarantine and re-verify the copy."""
 
     tools = run.tools
     before = sb._sha256(dmg)
@@ -128,6 +141,10 @@ def extract(run: Any, sb: Any, dmg: Path, target: Path) -> dict[str, Any]:
     copy.parent.mkdir()
     tools.must("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount), str(dmg), timeout=sb.DEFAULT_TIMEOUT)
     try:
+        try:
+            sb.seed_module.verify_seed(mount / copy.name, source_commit, seed_sha256)
+        except ValueError as error:
+            raise sb.SignError(str(error)) from error
         tools.must("ditto", str(mount / copy.name), str(copy), timeout=sb.HDIUTIL_TIMEOUT)
     except BaseException:
         with contextlib.suppress(sb.SignError):
@@ -141,7 +158,18 @@ def extract(run: Any, sb: Any, dmg: Path, target: Path) -> dict[str, Any]:
     tools.must("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(copy))
     tools.must("xcrun", "stapler", "validate", str(copy))
     verdict = sb.gatekeeper(tools, "--assess", "--type", "execute", "-vv", str(copy))
-    return {"app": str(copy), "dmg": dmg.name, "dmgSha256": before, "quarantine": value, "gatekeeper": verdict}
+    try:
+        sb.seed_module.verify_seed(copy, source_commit, seed_sha256)
+    except ValueError as error:
+        raise sb.SignError(str(error)) from error
+    return {
+        "app": str(copy),
+        "dmg": dmg.name,
+        "dmgSha256": before,
+        "quarantine": value,
+        "gatekeeper": verdict,
+        "seedSha256": seed_sha256,
+    }
 
 
 def verify_output(run: Any, sb: Any) -> None:
@@ -155,7 +183,6 @@ def verify_output(run: Any, sb: Any) -> None:
     if len(dmgs) != 1 or len(apps) != 1:
         raise sb.Refused(f"{run.out} is not a signed output directory (dmgs {len(dmgs)}, apps {len(apps)})")
     dmg, app = dmgs[0], apps[0]
-    runtime = app / sb.RUNTIME
     tools = run.tools
 
     def signatures() -> None:
@@ -183,35 +210,45 @@ def verify_output(run: Any, sb: Any) -> None:
             "dmg": sb.gatekeeper(tools, "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", str(dmg)),
         }
 
-    def contents() -> None:
+    def contents() -> dict[str, Any]:
         manifest = run.out / sb.MANIFEST_NAME
+        try:
+            _, source = sb.read_bootstrap_manifest(manifest)
+            sb.seed_module.verify_seed(app, source["sourceCommit"], source["seedSha256"])
+        except ValueError as error:
+            raise sb.SignError(str(error)) from error
         expected = "".join(f"{sb._sha256(path)}  {path.name}\n" for path in (dmg, manifest))
         if (run.out / "SHA256SUMS").read_text(encoding="utf-8") != expected:
-            raise sb.SignError("SHA256SUMS does not match the dmg and the manifest")
-        if manifest.read_bytes() != (runtime / sb.MANIFEST_NAME).read_bytes():
-            raise sb.SignError("runtime-manifest.json is not the signed app's manifest")
-        problems, _ = sb.verify_runtime.check_manifest(runtime)
-        if problems:
-            raise sb.SignError(f"runtime manifest of the signed app does not verify: {problems[:5]}")
-        if f"team id: {run.team}\n" not in (run.out / "BUILD-INFO.txt").read_text(encoding="utf-8"):
+            raise sb.SignError("SHA256SUMS does not match the dmg and the bootstrap manifest")
+        build_info = (run.out / "BUILD-INFO.txt").read_text(encoding="utf-8")
+        if f"team id: {run.team}\n" not in build_info:
             raise sb.SignError("BUILD-INFO.txt does not name the Team ID of the signature")
+        if f"seed sha256: {source['seedSha256']}\n" not in build_info:
+            raise sb.SignError("BUILD-INFO.txt does not name the verified offline-seed SHA-256")
         run.evidence["verifiedSha256"] = {name: sb._sha256(run.out / name) for name in (dmg.name, sb.MANIFEST_NAME, "SHA256SUMS")}
-
-    def launch() -> None:
-        parent = Path(tempfile.mkdtemp(prefix="hsb", dir=run.args.root_parent))
-        try:
-            code, line, _ = sb.runtime_check(runtime, parent)
-        finally:
-            shutil.rmtree(parent, ignore_errors=True)
-        if code != 0:
-            raise sb.SignError(f"launch check of the signed runtime failed: {line}")
+        return source
 
     run.step("verify-signatures", signatures)
     run.step("stapler-validate", stapled)
     run.step("gatekeeper", assess)
-    run.step("checksums", contents)
-    run.step("runtime-launch", launch)
+    source = run.step("checksums", contents)
     if run.args.extract_to is not None:
-        run.evidence["finalCopy"] = run.step("final-copy", lambda: extract(run, sb, dmg, run.args.extract_to.absolute()))
-    run.evidence["verified"] = {"output": str(run.out), "dmg": dmg.name, "teamId": run.team}
+        run.evidence["finalCopy"] = run.step(
+            "final-copy",
+            lambda: extract(
+                run,
+                sb,
+                dmg,
+                run.args.extract_to.absolute(),
+                source_commit=source["sourceCommit"],
+                seed_sha256=source["seedSha256"],
+            ),
+        )
+    run.evidence["verified"] = {
+        "output": str(run.out),
+        "dmg": dmg.name,
+        "teamId": run.team,
+        "seedSha256": source["seedSha256"],
+        "target": source["target"],
+    }
     print(f"verified: {dmg.name}, app and dmg Developer ID signed, notarized, stapled, accepted by Gatekeeper")

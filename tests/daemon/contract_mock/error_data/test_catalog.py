@@ -57,6 +57,15 @@ class _DestroyApp(_IdentityApp):
         pytest.fail("invalid parameters reached Agent deletion")
 
 
+class _DaemonProxyApp:
+    def _is_local_operator(self, params, origin):
+        return origin == "ipc"
+
+    @property
+    def daemon_proxy(self):
+        pytest.fail("invalid parameters reached daemon proxy settings")
+
+
 class _AgentApp(_AgentRegistryOpsMixin):
     def _resolve_agent_alias(self, name):
         pytest.fail(f"invalid name reached agent lookup: {name!r}")
@@ -80,6 +89,8 @@ def test_invalid_examples_preserve_error_and_data_omission(method, case):
     app = _handler_app(method) if needs_handler else object()
     if method in {"agent.destroy", "agent.destroy.preview"}:
         app = _DestroyApp()
+    if method in {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}:
+        app = _DaemonProxyApp()
     with pytest.raises(DaemonRequestError) as raised:
         METHOD_REGISTRY.invoke(app, method, case["params"], trusted_message_origin="ipc")
     assert raised.value.code == case["error"]["code"]

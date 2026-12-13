@@ -27,7 +27,6 @@ from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectorySto
 from mobe.core.domain.cells.kinds.org.network.ipc import (
     ipc_org_create,
     ipc_org_delete,
-    ipc_org_execute,
     ipc_org_invite,
     ipc_org_join,
     ipc_org_leave,
@@ -41,7 +40,7 @@ from mobe.core.domain.cells.kinds.user.device import (
     write_device_record,
 )
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
 
 OWNER = "owner@example"
 NODE_ID = "node-a"
@@ -56,6 +55,11 @@ class _FakeApp:
         self.node_id = NODE_ID
         self.owner = OWNER
         self._forwarding_supervisor = FakeMembershipSidecar(now_ms=None)
+        self._tailnet_service = make_tailnet_service(
+            home,
+            get_supervisor=lambda: self._forwarding_supervisor,
+            logger=self._log,
+        )
         self.events: list[tuple[str, str]] = []
         self.records: list[dict[str, Any]] = []
 
@@ -453,13 +457,7 @@ def test_ipc_org_join_rejects_a_malformed_link(app: _FakeApp) -> None:
     assert raised.value.code == "INVITE_MALFORMED"
 
 
-@pytest.mark.parametrize(
-    ("handler", "service_method"),
-    [(ipc_org_join, "join"), (ipc_org_execute, "execute")],
-)
-def test_ipc_org_join_and_execute_publish_no_identity_binding(
-    app: _FakeApp, handler: Any, service_method: str
-) -> None:
+def test_ipc_org_join_publishes_no_identity_binding(app: _FakeApp) -> None:
     def publish() -> None:
         raise AssertionError("a join no longer publishes an identity binding")
 
@@ -468,12 +466,12 @@ def test_ipc_org_join_and_execute_publish_no_identity_binding(
     with patch(
         "mobe.core.domain.cells.kinds.org.network.ipc._build_service"
     ) as build_service:
-        getattr(build_service.return_value, service_method).return_value = {
+        build_service.return_value.join.return_value = {
             "org": "group-acme",
             "spaceId": "space-1",
             "steps": [],
         }
-        result = handler(app, {"link": "v1.payload"})
+        result = ipc_org_join(app, {"link": "v1.payload"})
 
     assert result["org"] == "group-acme"
 
@@ -563,6 +561,39 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
     assert isinstance(fields["durationMs"], int) and fields["durationMs"] >= 0
     # The invite itself was stored before the reply: the directory holds it.
     assert ("info", "org.org.invite") in app.events
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("tailnetId", "different-root", "INVITE_INVALID"),
+        ("version", 2, "BAD_REQUEST"),
+        ("token", "invalid-shape", "INVITE_MALFORMED"),
+    ],
+)
+def test_ipc_org_invite_rejects_an_inconsistent_sidecar_reply_before_registration(
+    app: _FakeApp, monkeypatch: pytest.MonkeyPatch, field: str, value: object, code: str,
+) -> None:
+    from mobe.identity import INVITES_DIR
+
+    params = {"org": "group-acme"}
+    space_id = ipc_org_create(app, params)["spaceId"]
+    ipc_org_invite(app, params)
+    fs = app._runtime.facade
+    before = {entry.name for entry in fs.listdir(space_id, INVITES_DIR)}
+    assert len(before) == 1
+    sidecar = app._forwarding_supervisor
+    create = sidecar._invite_create
+
+    def inconsistent(request):
+        result = create(request)
+        return {"invite": {**result["invite"], field: value}}
+
+    monkeypatch.setattr(sidecar, "_invite_create", inconsistent)
+    with pytest.raises(DaemonRequestError) as refused:
+        ipc_org_invite(app, params)
+    assert {entry.name for entry in fs.listdir(space_id, INVITES_DIR)} == before
+    assert refused.value.code == code
 
 
 def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp) -> None:

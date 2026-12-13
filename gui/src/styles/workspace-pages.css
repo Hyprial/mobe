@@ -1,33 +1,23 @@
-.page-settings > .ui-notice,
-.page-first-run > .ui-notice {
+.page-settings > .ui-notice {
   margin-bottom: var(--ui-space-6);
 }
 
-.settings-card,
-.first-run-card {
+.settings-card {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-4);
   min-width: 0;
 }
 
-.settings-card h2,
-.first-run-card h2 {
+.settings-card h2 {
   margin: 0;
 }
 
-.settings-card .section-heading p,
-.first-run-card > p {
+.settings-card .section-heading p {
   margin: var(--ui-space-1) 0 0;
   max-width: var(--ui-width-prose);
   color: var(--ui-ink-3);
   line-height: var(--ui-leading-normal);
-}
-
-.settings-status-list {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
-  gap: var(--ui-space-3);
 }
 
 .account-progress {
@@ -107,31 +97,6 @@
   gap: var(--ui-space-3);
 }
 
-.settings-footnote {
-  margin: 0;
-  max-width: var(--ui-width-prose);
-  color: var(--ui-ink-3);
-  font-size: var(--ui-text-xs);
-  line-height: var(--ui-leading-normal);
-}
-
-.page-first-run .ui-page-header__stepper {
-  margin-top: var(--ui-space-4);
-}
-
-.start-setup-status {
-  width: fit-content;
-  max-width: 100%;
-  margin: 0 0 var(--ui-space-6);
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border: 0;
-  border-radius: var(--ui-radius-sm);
-  background: var(--ui-ground-2);
-  color: var(--ui-ink-2);
-  font-size: var(--ui-text-sm);
-  line-height: var(--ui-leading-normal);
-}
-
 .page-chat--stacked {
   flex-direction: column;
   gap: var(--ui-space-3);
@@ -180,7 +145,9 @@
 .mobile-shell {
   display: flex;
   flex-direction: column;
-  min-height: 100dvh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
   background: var(--ui-ground);
 }
 
@@ -262,8 +229,12 @@
 }
 
 .mobile-shell__content {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
+}
+
+.mobile-shell__content > .app-frame {
+  height: 100%;
 }
 
 .mobile-shell__card {

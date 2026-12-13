@@ -14,7 +14,7 @@ from mobe.core.domain.messaging.inbox import DeliveryCustodyCoordinator, Deliver
 from mobe.core.domain.messaging.inbox.authority.errors import InboxSubmissionOutcomeUnknown
 from mobe.core.domain.messaging.inbox.service import InboxService
 from mobe.kernel import DaemonRequestError
-from tests.daemon.delivery.message.test_message_history import (
+from tests.daemon.delivery.message.history_support import (
     CONVERSATION, OTHER_SESSION, SESSION,
     _remote_delivery, harness as harness,
 )

@@ -108,6 +108,13 @@ Decision record (retire hosted invite short link, 2026-12-09)
 - The hosted invite short-link service is offline; ``org.invite`` returns the
   ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
   ``shortLinkReason``.
+
+Decision record (declared call deadline, 2026-12-10)
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
+  approved mailbox request joins synchronously. Both methods wait on the org
+  cell actor (30 s call budget, about 45 s worst case end to end), which the
+  15 s request_http default cut off. request_http, the GUI host relay and the
+  generated browser client all derive their deadline from this declaration.
 """
 
 from __future__ import annotations
@@ -135,11 +142,14 @@ from .network_specs import (
     ORG_REPAIR_SPEC,
 )
 from .orgfs import BATCH3_ORGFS_BINDINGS, BATCH4_ORGFS_BINDINGS
+from .membership.request_specs import (
+    ORG_ADDRESS_SPEC, ORG_REQUEST_ERRORS, ORG_REQUEST_PARAMS, ORG_REQUEST_POLICY_SPEC,
+    org_address, org_request, org_request_policy_set,
+)
 from .view_specs import BATCH5_VIEW_BINDINGS
 from .removal_specs import (
     BATCH1_ORG_BINDINGS,
     ORG_DELETE_SPEC,
-    ORG_EXECUTE_SPEC,
     ORG_LEAVE_SPEC,
     ORG_REMOVE_SPEC,
 )
@@ -423,6 +433,23 @@ _TRANSPORT_CAUSE = {
     ]
 }
 
+_RECONCILE_TIMEOUT_DATA = {
+    "type": "object",
+    "properties": {
+        "reason": {"type": "string"},
+        "timeoutSeconds": {"type": "number", "minimum": 0},
+    },
+    "required": ["reason", "timeoutSeconds"],
+    "additionalProperties": False,
+}
+
+_RECONCILE_FAILED_DATA = {
+    "type": "object",
+    "properties": {"reason": {"type": "string"}},
+    "required": ["reason"],
+    "additionalProperties": False,
+}
+
 _MEMBERSHIP_TIMEOUT_DATA = {
     "type": "object",
     "properties": {
@@ -700,6 +727,23 @@ _ORG_JOIN_ERRORS = (
         description="forwarding is not configured, so bootstrap peers cannot be mapped",
     ),
     MethodError(
+        ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+        _RECONCILE_TIMEOUT_DATA,
+        description=(
+            "a bootstrap step's redial waited longer than its bound for the "
+            "forwarding reconcile; the wire data names the reconcile reason and "
+            "the bound in seconds"
+        ),
+    ),
+    MethodError(
+        ipc_errors.FORWARDING_RECONCILE_FAILED,
+        _RECONCILE_FAILED_DATA,
+        description=(
+            "the forwarding reconcile a bootstrap step's redial waited on failed "
+            "without a typed code; the wire data names the reconcile reason"
+        ),
+    ),
+    MethodError(
         "no-holder-online",
         _NO_HOLDER_DATA,
         description="no other device holding a space answered within the join budget",
@@ -775,6 +819,19 @@ ORG_JOIN_SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="org-join"),
+    call_timeout_seconds=60,
+)
+
+
+ORG_REQUEST_SPEC = MethodSpec(
+    name="org.request", owner="daemon.org", params_schema=ORG_REQUEST_PARAMS,
+    result_schema=_ORG_JOIN_RESULT,
+    errors=tuple(error for error in _ORG_JOIN_ERRORS if not error.code.startswith("INVITE_"))
+    + ORG_REQUEST_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
+    mode="unary", mutates=True, retry="never", audience=("local-operator",),
+    http_exposed=True, http_binding=HttpBinding(IdentityBinding("none")), confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="org-request-device"),
+    call_timeout_seconds=60,
 )
 
 
@@ -808,7 +865,7 @@ def org_join(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join
 
-    return ipc_org_join(app, dict(params))
+    return ipc_org_join(app, dict(params), declared_errors=ORG_JOIN_SPEC.errors)
 
 
 
@@ -847,6 +904,9 @@ def org_fetch(
 
 
 ORG_BINDINGS = (
+    (ORG_ADDRESS_SPEC, org_address),
+    (ORG_REQUEST_SPEC, org_request),
+    (ORG_REQUEST_POLICY_SPEC, org_request_policy_set),
     (ORG_CREATE_SPEC, org_create),
     (ORG_FETCH_SPEC, org_fetch),
     (ORG_INVITE_SPEC, org_invite),
@@ -858,7 +918,6 @@ __all__ = [
     "ORG_BINDINGS",
     "ORG_CREATE_SPEC",
     "ORG_DELETE_SPEC",
-    "ORG_EXECUTE_SPEC",
     "ORG_FETCH_SPEC",
     "ORG_INVITE_SPEC",
     "ORG_JOIN_SPEC",

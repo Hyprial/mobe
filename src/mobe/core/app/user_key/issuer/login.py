@@ -48,7 +48,7 @@ def ensure_login_binding(
     keys: Callable[[], Mapping[str, Any]],
     subject: str,
     now: float,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """Fetch and verify a binding after the local user key exists.
 
     Never raises for a missing prerequisite or issuer failure; login continues
@@ -115,7 +115,7 @@ def ensure_login_binding(
         ):
             return _unbound()
         store.mark_bound(record.key_id)
-        return {"state": "bound", "code": ""}
+        return {"state": "bound", "code": None}
     except UserKey.Error as error:
         return _unbound(error.code)
     except Exception:
@@ -132,7 +132,7 @@ def ensure_login_user_key_and_binding(
     issue_binding: Callable[..., Mapping[str, Any]],
     keys: Callable[[], Mapping[str, Any]],
     now: float,
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     """Local key creation followed by the optional online binding step."""
     from ..login_key import ensure_login_user_key
 

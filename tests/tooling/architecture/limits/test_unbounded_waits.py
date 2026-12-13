@@ -175,7 +175,7 @@ def bounded(event, queue, future, thread, lock, condition, timeout):
 
     def test_resolves_bounded_lock_receivers_and_timeouts(self) -> None:
         root = self.tree()
-        path = root / "src/mobe/core/edge/api/request_http/probe.py"
+        path = root / "src/mobe/gui/request/request_http/probe.py"
         path.parent.mkdir(parents=True)
         path.write_text(
             """\
@@ -207,7 +207,7 @@ class Server:
         self.assertEqual(report["status"], "PASS", report)
 
     def test_recognized_lock_apis_pass_bounded_arguments_to_the_file_lock(self) -> None:
-        from mobe.core.edge.api.request_http.config import RuntimeLock
+        from mobe.gui.request.request_http.config import RuntimeLock
         from mobe.identity import IdentityTransactionLock
         from mobe.kernel import ProcessFileLock
 
@@ -243,7 +243,7 @@ class Server:
             """\
 from mobe.kernel import ProcessFileLock
 from mobe.identity import IdentityTransactionLock
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 def blocked(path, unknown):
     from mobe.identity import IdentityTransactionLock as Transaction
@@ -311,7 +311,7 @@ class Server:
         self.source(
             root,
             """\
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):
@@ -558,7 +558,7 @@ def shutdown(thread):
             root,
             """\
 import threading
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):
@@ -582,7 +582,7 @@ def replace(server):
         self.source(
             root,
             """\
-from mobe.core.edge.api.request_http.config import RuntimeLock
+from mobe.gui.request.request_http.config import RuntimeLock
 
 class Server:
     def __init__(self, directory):

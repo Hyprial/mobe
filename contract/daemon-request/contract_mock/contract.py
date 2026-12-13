@@ -21,16 +21,29 @@ Decision record (M-03, 2026-10-31)
 - Decision update (2026-11-21): validate ``x-mobe-mock-echo`` on each
   method contract using the same structural rules as ``gui/contract-mock``
   (non-empty string->string mapping over declared param and result properties).
+- Decision update (2026-12-11, pattern end-anchor parity): this package must
+  not import ``mobe`` (enforced by ``test_no_product_import_is_used_by_the_mock``),
+  and ``scripts/ci/gui-mock-source-scanner.json`` fixes its file set to these
+  five validation modules. ``MockSchemaValidator`` therefore lives here as a
+  local Draft 2020-12 extension implementing the same ECMA-262 ``$`` end-anchor
+  rule as ``mobe.kernel.SchemaValidator`` (rewriting unescaped ``$`` outside
+  character classes to ``\\Z``), while meta-schema checks remain on
+  ``Draft202012Validator.check_schema``. ``tests/daemon/contract_mock/test_pattern_parity.py``
+  replays ``gui/tests/contract-mock/pattern-parity.fixture.json`` against it to
+  keep it equal to the product validator.
 """
 
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import Draft202012Validator, FormatChecker, ValidationError, validators
 
 SCENARIOS = ("success", "empty", "unconfigured", "error")
 SCENARIO_KINDS = {
@@ -67,12 +80,79 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _validator(schema: MappingLike, where: str) -> Draft202012Validator:
+def _rewrite_end_anchors(pattern: str) -> str:
+    out: list[str] = []
+    in_class = False
+    index = 0
+    length = len(pattern)
+    while index < length:
+        char = pattern[index]
+        if char == "\\":
+            if index + 1 < length:
+                out.append(pattern[index : index + 2])
+                index += 2
+            else:
+                out.append(char)
+                index += 1
+            continue
+        if in_class:
+            out.append(char)
+            index += 1
+            if char == "]":
+                in_class = False
+            continue
+        if char == "[":
+            in_class = True
+            out.append(char)
+            index += 1
+            if index < length and pattern[index] == "^":
+                out.append("^")
+                index += 1
+            if index < length and pattern[index] == "]":
+                out.append("]")
+                index += 1
+            continue
+        if char == "$":
+            out.append(r"\Z")
+            index += 1
+            continue
+        out.append(char)
+        index += 1
+    return "".join(out)
+
+
+@lru_cache(maxsize=1024)
+def _compile_ecma_pattern(pattern: str) -> re.Pattern[str]:
+    return re.compile(_rewrite_end_anchors(pattern))
+
+
+def _ecma_pattern(
+    validator: Any,
+    patrn: str,
+    instance: Any,
+    schema: Any,
+) -> Iterator[ValidationError]:
+    if (
+        validator.is_type(instance, "string")
+        and _compile_ecma_pattern(patrn).search(instance) is None
+    ):
+        yield ValidationError(f"{instance!r} does not match {patrn!r}")
+
+
+MockSchemaValidator: Any = validators.extend(
+    Draft202012Validator,
+    validators={"pattern": _ecma_pattern},
+)
+MockSchemaValidator.__name__ = "MockSchemaValidator"
+MockSchemaValidator.__qualname__ = "MockSchemaValidator"
+
+
+def _validator(schema: MappingLike, where: str) -> Any:
     try:
         Draft202012Validator.check_schema(_plain(schema))
     except Exception as error:
         raise ContractError(f"{where}: invalid JSON schema: {error}") from error
-    return Draft202012Validator(_plain(schema), format_checker=FormatChecker())
+    return MockSchemaValidator(_plain(schema), format_checker=FormatChecker())
 
 
 MappingLike = dict[str, Any]

@@ -75,12 +75,21 @@ def test_audit_includes_unenriched_quarantine_and_migrations(app):
         app._routine_service = original
 
 
-def test_other_routine_methods_remain_legacy():
+def test_all_routine_methods_are_declared_and_the_family_is_closed():
     from mobe.core.edge.api.request_catalog.migration import MIGRATED_FAMILIES
 
-    assert "routine" not in MIGRATED_FAMILIES
-    for method in ("routine.add", "routine.remove", "routine.set"):
-        assert method not in METHOD_REGISTRY
+    assert "routine" in MIGRATED_FAMILIES
+    assert {name for name in METHOD_REGISTRY.names if name.startswith("routine.")} == {
+        "routine.add",
+        "routine.audit",
+        "routine.list",
+        "routine.pause",
+        "routine.plan",
+        "routine.remove",
+        "routine.resume",
+        "routine.set",
+        "routine.status",
+    }
 
 
 @pytest.mark.parametrize("method", ["routine.pause", "routine.resume"])

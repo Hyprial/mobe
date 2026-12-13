@@ -13,12 +13,36 @@ ports, cells and OrgFS, never the inbox engine or composition;
 (``conversations.read``: heads, list cursors, the thread filter and the queue
 threads) is pure and is what ``conversations.*`` consumes.
 Since plan slice RM1 the record is the read model of ``conversations.*``:
-``ConversationDocuments`` reads a conversation's record segments as one
-document and ``conversations.merge`` folds it with the queue rows the
+``ConversationDocuments`` reads each conversation file and ``conversations.merge`` folds it with the queue rows the
 record lacks.
 """
 
 from mobe.core.domain.messaging.conversations.bodies import ConversationBodies
+from mobe.core.domain.messaging.conversations.record.blocks import (
+    ConversationReactions, ENTRY_MAX_BYTES, block_path, conversation_orgs, read_blocks, update_blocks,
+)
+from mobe.core.domain.messaging.conversations.record.kinds import (
+    BlockCoverage,
+    BlockEdit,
+    SessionBlock,
+    BlockOverlays,
+    BlockPublish,
+    EMPTY_OVERLAYS,
+    PublishRight,
+    apply_block_overlay,
+    direct_metadata,
+    edit_key,
+    effective_can_publish,
+    merge_overlays,
+    parse_block_overlays,
+    posted_block,
+    publish_key,
+    publish_right_key,
+    recap_fields,
+    recap_input_allowed,
+    stable_agent_block_id,
+    tags_for,
+)
 from mobe.core.domain.messaging.conversations.document import ConversationDocuments
 from mobe.core.domain.messaging.conversations.keys import (
     DIRECT_KINDS,
@@ -67,7 +91,7 @@ from mobe.core.domain.messaging.conversations.record import (
     RecordUnavailable,
     Redaction,
     RetentionFor,
-    SegmentStore,
+    BlockStore,
     ThreadIdFor,
     conversation_attribution,
     conversation_cell_id,
@@ -79,6 +103,32 @@ from mobe.core.domain.messaging.conversations.record import (
 )
 
 __all__ = [
+    "BlockCoverage",
+    "BlockEdit",
+    "SessionBlock",
+    "BlockOverlays",
+    "BlockPublish",
+    "EMPTY_OVERLAYS",
+    "ENTRY_MAX_BYTES",
+    "PublishRight",
+    "apply_block_overlay",
+    "ConversationReactions",
+    "block_path",
+    "conversation_orgs",
+    "direct_metadata",
+    "edit_key",
+    "effective_can_publish",
+    "merge_overlays",
+    "parse_block_overlays",
+    "posted_block",
+    "publish_key",
+    "publish_right_key",
+    "read_blocks",
+    "recap_fields",
+    "recap_input_allowed",
+    "stable_agent_block_id",
+    "tags_for",
+    "update_blocks",
     "CONVERSATION_KIND",
     "DIRECT_KINDS",
     "DIRECT_SEED_TAG",
@@ -104,7 +154,7 @@ __all__ = [
     "RecordUnavailable",
     "Redaction",
     "RetentionFor",
-    "SegmentStore",
+    "BlockStore",
     "ThreadIdFor",
     "conversation_attribution",
     "conversation_cell_id",

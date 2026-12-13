@@ -17,10 +17,6 @@ VALID = {
     api.USER_PROVIDER_LOGIN: {"provider": "anthropic", "kind": "api-key", "secret": SECRET},
     api.USER_PROVIDER_LIST: {},
     api.USER_PROVIDER_LOGOUT: {"provider": "sample", "keyId": KEY_ID},
-
-    api.AGENT_PROVIDER_ALLOW: {"agent": "worker", "provider": "anthropic"},
-    api.AGENT_PROVIDER_REVOKE: {"agent": "worker", "provider": "anthropic"},
-    api.AGENT_PROVIDER_STATUS: {"agent": "worker"},
 }
 METHODS = sorted(VALID)
 

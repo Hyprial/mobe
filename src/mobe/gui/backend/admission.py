@@ -59,7 +59,7 @@ from mobe.kernel import (
 )
 
 from ..errors import GuiError
-from ...core.edge.api.request_http import CatalogProblem, build_view
+from ..request.request_http import CatalogProblem, build_view
 
 SOURCE_DRIVERS = frozenset({"daemon", "contract-mock"})
 MOCK_OWNER = "contract-mock"

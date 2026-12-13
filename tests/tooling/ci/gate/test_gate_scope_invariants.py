@@ -553,3 +553,24 @@ def test_invariant_7_mutations_are_reported(case_id, mutator, fragment):
 
     messages = [str(item) for item in scope.gate_scope_offenders(mutated(mutator))]
     assert any(message.startswith(fragment) for message in messages), (case_id, fragment, messages)
+
+
+def test_nightly_promote_grants_apply_to_the_two_registered_jobs_only():
+    """Gap 1: admit may read actions, publish may dispatch; nothing else is granted."""
+
+    name = "release-nightly-promote.yml"
+    document = TREE[name]
+    assert scope.job_permission_offenders(document, name) == []
+
+    def offenders(mutator):
+        mutated_document = copy.deepcopy(document)
+        mutator(mutated_document)
+        return scope.job_permission_offenders(mutated_document, name)
+
+    assert offenders(lambda doc: doc["jobs"]["admit"].__setitem__("if", "github.ref == 'refs/heads/main'"))
+    assert offenders(lambda doc: doc["jobs"]["admit"]["permissions"].__setitem__("actions", "write"))
+    assert offenders(lambda doc: doc["jobs"]["publish"]["permissions"].__setitem__("contents", "write"))
+    assert offenders(lambda doc: doc["jobs"]["publish"].__setitem__(
+        "if", "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.promote.outputs.promoted != ''"))
+    assert offenders(lambda doc: doc["jobs"].__setitem__("promote", doc["jobs"].pop("admit")))
+    assert scope.job_permission_offenders(document, "nightly-full.yml")

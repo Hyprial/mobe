@@ -19,6 +19,10 @@ Decisions recorded here instead of inline:
   302 target, which must stay 0 (KP-273: never follow a redirect).
 * ``discovery_revocation`` is ``"same-origin"`` (default), ``"missing"`` or a
   full URL (the foreign-origin case passes another fake's endpoint).
+* ``discovery_delay`` and ``revoke_delay`` slow the two issuer requests of a
+  revocation (seconds; default 0).  They stand for a distant issuer: a
+  revocation whose two requests take 4-5 s in total must still be confirmed,
+  and each request on its own may stay under any former per-call budget.
 * ``on_revoke`` runs inside the revocation handler before the answer; it may
   only record (an assert in the server thread never reaches pytest).
 * Handler threads are not daemon threads, so ``server_close`` joins them:
@@ -28,7 +32,9 @@ Decisions recorded here instead of inline:
   fail by accident.
 * ``revoke`` builds a fresh ``IdentityCredentialService`` per call and looks
   ``revoke_refresh_token`` up at call time, so a missing implementation fails
-  each test on its own (AttributeError) instead of breaking collection.
+  each test on its own (AttributeError) instead of breaking collection.  It
+  passes ``timeout`` only when the test gives one, so a call without it
+  exercises the service's own default budget.
 * The serving harness uses only today's ``ServingOnboardingGateway`` keyword
   arguments: ``identity_factory``, ``transport`` and ``profile_resolver`` are
   the assembly seams the plan names for the revocation call (A7).  The
@@ -97,6 +103,7 @@ class IssuerState:
     revoke_status_override: int | None = None
     revoke_redirect: bool = False
     revoke_delay: float = 0.0
+    discovery_delay: float = 0.0
     token_drop_responses: int = 0
     on_revoke: Callable[[], None] | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -244,6 +251,10 @@ class RevokingIssuer:
                 if path != "/.well-known/openid-configuration":
                     self._send(404, {"error": "not_found"})
                     return
+                with fake.state.lock:
+                    discovery_delay = fake.state.discovery_delay
+                if discovery_delay:
+                    time.sleep(discovery_delay)
                 base = fake.issuer
                 document = {
                     "issuer": base,
@@ -375,20 +386,21 @@ def revoke(
     *,
     issuer: str,
     client_id: str = CLIENT_ID,
-    timeout: float = 3.0,
+    timeout: float | None = None,
     lock_held: bool = False,
 ):
     from mobe.identity import HttpTransport
 
     service = IdentityCredentialService()
     method = getattr(service, "revoke_refresh_token")
+    budget = {} if timeout is None else {"timeout": timeout}
     return method(
         home,
         issuer=issuer,
         client_id=client_id,
         transport=HttpTransport(),
-        timeout=timeout,
         lock_held=lock_held,
+        **budget,
     )
 
 

@@ -36,7 +36,7 @@ from mobe.core.domain.cells.kinds.org.membership.context import for_app
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.api.request_catalog.org import ORG_LIST_SPEC
 from mobe.identity import ORG_META_DOC
 from mobe.core.domain.cells.kinds.org.org_directory import decode_invite
@@ -577,7 +577,10 @@ def test_sub_org_leave_and_repair_preserve_inherited_tailnet(tmp_path: Path) -> 
         assert left["phase"] == "complete"
         assert left["tailnetUnchanged"] is True
         assert saved.read_bytes() == root_credentials
-        assert process_leave_requests_for_app(app_a)["processed"] == []
+        swept = process_leave_requests_for_app(app_a)["processed"]
+        assert [(item["org"], item["user"], item["removedDevices"]) for item in swept] == [
+            ("group-dept", BOB_OWNER, []),
+        ]
         assert "group-root" in _network_orgs(app_b)
         assert "group-dept" not in _network_orgs(app_b)
 

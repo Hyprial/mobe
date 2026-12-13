@@ -22,7 +22,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+import ssl
 from typing import Any, Callable, Literal, Mapping, Protocol
+import urllib.request
 
 from mobe.error.codes import IDENTITY_SOURCE_UNAVAILABLE
 
@@ -227,6 +229,28 @@ class HttpTransport:
 
     proxy: str | None = None
     ca_bundle: str | None = None
+    proxy_handler_factory: Callable[[ssl.SSLContext | None], urllib.request.BaseHandler] | None = field(
+        default=None, repr=False
+    )
+
+    def build_opener(
+        self, *handlers: urllib.request.BaseHandler
+    ) -> urllib.request.OpenerDirector:
+        """Build a stdlib urllib opener from this transport's proxy and CA."""
+
+        context = ssl.create_default_context(cafile=self.ca_bundle) if self.ca_bundle else None
+        if self.proxy_handler_factory is not None:
+            return urllib.request.build_opener(self.proxy_handler_factory(context), *handlers)
+        opener_handlers = list(handlers)
+        if self.proxy:
+            opener_handlers.append(
+                urllib.request.ProxyHandler(
+                    {"http": self.proxy, "https": self.proxy}
+                )
+            )
+        if context is not None:
+            opener_handlers.append(urllib.request.HTTPSHandler(context=context))
+        return urllib.request.build_opener(*opener_handlers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -305,14 +329,28 @@ class IdentityCredentialPort(Protocol):
         issuer: str,
         client_id: str,
         transport: HttpTransport,
-        timeout: float = 3.0,
+        timeout: float = 30.0,
         lock_held: bool = False,
     ) -> str:
         """Revoke this home's refresh token at the issuer, at most once.
 
         Answers ``revoked``, ``refused``, ``unreachable`` or ``skipped`` and
         never raises for an issuer outcome; logout continues whatever it is.
+        ``timeout`` bounds the lock wait and both issuer requests (discovery
+        and the RFC 7009 POST) together; its default is the issuer round-trip
+        deadline the login side grants, so a distant issuer is still revoked.
         """
+        ...
+
+    def create_org_request_mailbox(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+    ) -> Any:
+        """Build a secret-free ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
         ...
 
     def with_access_token(
