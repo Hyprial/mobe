@@ -11,15 +11,20 @@
  */
 import { ClientError, DomainError, accessRefusal, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
-import type { DaemonProxySetParams, DaemonProxyTestParams } from '../../../../client/generated/types';
+import type {
+  DaemonProxySetParams,
+  DaemonProxyTestParams,
+  DaemonProxyTestResult as GeneratedTestResult,
+} from '../../../../client/generated/types';
 
 export type DaemonProxyMode = 'auto' | 'off' | 'custom';
 export type DaemonProxySource = 'environment' | 'system' | 'direct' | 'unavailable' | 'custom';
 export type DaemonProxyAction = 'get' | 'set' | 'test';
 export type DaemonProxyDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
-export type DaemonProxyTestRoute = 'direct' | 'proxy';
-export type DaemonProxyTestVerdict = 'direct' | 'working' | 'same_exit' | 'bypassed' | 'failed';
-export type DaemonProxyTestLegStatus = 'ok' | 'timeout' | 'tls_error' | 'http_error' | 'invalid_response' | 'network_error';
+export type DaemonProxyTestInput = Readonly<DaemonProxyTestParams>;
+export type DaemonProxyTestResult = Readonly<GeneratedTestResult>;
+export type DaemonProxyTestLeg = Readonly<NonNullable<GeneratedTestResult['through']>>;
+export type DaemonProxyTestLegStatus = DaemonProxyTestLeg['status'];
 
 export interface DaemonProxySettings {
   readonly revision: number;
@@ -35,10 +40,6 @@ export interface DaemonProxySetInput {
   readonly endpoint?: string;
   readonly noProxy: readonly string[];
 }
-
-export interface DaemonProxyTestInput { readonly expectedRevision: number; }
-export interface DaemonProxyTestLeg { readonly status: DaemonProxyTestLegStatus; readonly elapsedMs: number; readonly usedProxy: boolean; readonly exitAddress?: string; readonly location?: string; }
-export interface DaemonProxyTestResult { readonly revision: number; readonly route: DaemonProxyTestRoute; readonly direct: DaemonProxyTestLeg & { readonly usedProxy: false }; readonly through?: DaemonProxyTestLeg; readonly verdict: DaemonProxyTestVerdict; }
 
 export class DaemonProxyRequestError extends Error {
   constructor(
@@ -137,7 +138,7 @@ export function validateTestResult(v: unknown, expectedRevision: number): Daemon
   if (through.usedProxy && direct.exitAddress && through.exitAddress) {
     if ((verdict === 'same_exit') !== (direct.exitAddress === through.exitAddress)) return null;
   }
-  return { revision: v.revision, route, direct, through, verdict: verdict as DaemonProxyTestVerdict };
+  return { revision: v.revision, route, direct, through, verdict: verdict as DaemonProxyTestResult['verdict'] };
 }
 
 function checkSettings(value: unknown, action: DaemonProxyAction, method: string): DaemonProxySettings {
