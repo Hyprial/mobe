@@ -5,10 +5,12 @@ from __future__ import annotations
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.hooks import DaemonHookService
+from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
+from mobe.core.app.hooks import DaemonHookService, DeliveryHookService, TurnObserver
 from mobe.core.app.session_plugins import (
     RecapDraft,
     RecapGenerationRequest,
@@ -24,7 +26,9 @@ from mobe.core.app.session_plugins import (
 )
 from mobe.core.domain.messaging.inbox.batch.service import capture_batch
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
-from mobe.kernel import HookBus, HookEvent, turn_event_payload
+from mobe.core.runtime.harness.streaming import StreamingTurnProcess
+from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import TurnDeliveryProjection
+from mobe.kernel import HookBus, HookEvent, HookInterceptPort, turn_event_payload
 from tests.daemon.harnesses.interactive.member_channel.inbox_support import open_member_inbox
 
 from .support import InMemoryBlockStore, Routes
@@ -49,18 +53,26 @@ def _turn_event(
     *, actor: str = AGENT, conversation: str = CONV_A, delivery_id: str = "d-1",
     turn_id: str | None = "turn-1", source: str = "daemon.turns", seq: int = 1,
 ) -> HookEvent:
-    payload = dict(turn_event_payload(
+    payload = turn_event_payload(
         delivery_id=delivery_id, sender=SENDER, conversation=conversation,
         started_at_ms=100, ended_at_ms=200, status="completed", tool_names=(),
-        output="done", prompt="summarize", tool_calls=(), fidelity="observed",
-    ))
-    if turn_id is not None:
-        payload["turnId"] = turn_id
+        output="done", prompt="summarize", tool_calls=(), fidelity="observed", turn_id=turn_id,
+    )
     return HookEvent("turn.completed", "observe", 200, seq, source, actor=actor, payload=payload)
 
 
+class _BatchClient:
+    async def __aenter__(self): return self
+    async def __aexit__(self, *_a): return None
+    async def query(self, _p: str) -> None: return None
+    async def interrupt(self) -> None: return None
+    async def receive_response(self): yield SimpleNamespace(result="batch done", is_error=False)
+
+
 @pytest.mark.parametrize("manual", [False, True], ids=["new", "same-author-manual-recap"])
-def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn(manual) -> None:
+def test_paired_observer_and_settlement_generate_once_replay_noop_next_turn_edits(
+    actor_host, tmp_path: Path, manual,
+) -> None:
     store = InMemoryBlockStore()
     if manual:
         original = SessionBlock("manual", CONV_A, "recap", AGENT, "by hand")
@@ -73,19 +85,52 @@ def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn(manual)
         generated.append(req)
         return RecapDraft(body=f"prior={req.previous_body or 'none'}|new={','.join(m.body for m in req.new_messages)}", tags=("recap",))
 
-    host = SessionPluginHost(inbox=ROUTES, plugins=(RecapPlugin(generator=gen),), conversation_port=store.as_port())
+    bus = HookBus(actor_host=actor_host)
+    hooks = DaemonHookService(
+        bus=bus, config_path_for_agent=lambda _a: tmp_path / "missing.json",
+        consumers={}, handler_notifier=lambda *_a, **_kw: None,
+    )
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(mobe_home=tmp_path, _session_plugins=None, _log=None)
+    wire_app_session_plugins(
+        app, plugins=None,
+        daemon_hooks=hooks, inbox=ROUTES,
+        conversation_port=store.as_port(), recap_generator=gen,
+    )
+    host = app._session_plugins
+    delivery_hooks = DeliveryHookService(hooks=hooks, port=HookInterceptPort(invoke=lambda *_a, **_kw: ""))
+    observer = TurnObserver(hooks)
+    d1 = HarnessDelivery("d-1", CONV_A, SENDER, AGENT, "First topic")
+    r1 = HarnessResult("d-1", AGENT, HarnessResultStatus.COMPLETED, output="ok")
+    p1 = TurnDeliveryProjection("d-1", CONV_A, SENDER, AGENT, "First topic")
     try:
-        host.observe(_turn_event(delivery_id="d-1", turn_id="t-1", seq=1))
+        prepared = None
+        deadline = time.monotonic() + 2.0
+        while prepared is None and time.monotonic() < deadline:
+            prepared = delivery_hooks.prepare_delivery(d1)
+            if prepared is None:
+                time.sleep(0.005)
+        assert prepared is d1
+        delivery_hooks.mark_dispatched("d-1")
+        observer.turn_started(p1, started_at_ms=100, turn_id="t-1")
+        observer(d1, r1, started_at_ms=100, ended_at_ms=200, tool_names=(), turn_id="t-1")
+        delivery_hooks.settled(r1)
         _wait_until(lambda: len(store.calls) == 1)
-        assert host.wait_idle(2.0) and len(generated) == 1 and store.calls[0].op == "write"
+        assert host.wait_idle(2.0)
+        time.sleep(0.05)
+        assert len(generated) == 1 and store.calls[0].op == "write"
         first = store.block_for(CONV_A, AGENT)
         assert first is not None and first.body == "prior=none|new=First topic"
 
-        host.observe(_turn_event(delivery_id="d-1", turn_id="t-1", seq=2))
+        observer(d1, r1, started_at_ms=100, ended_at_ms=200, tool_names=(), turn_id="t-1")
+        time.sleep(0.05)
         assert host.wait_idle(2.0) and len(generated) == 1 and len(store.calls) == 1
 
         store.append_message(CONV_A, block_id="m2", author=SENDER, body="Second update", created_at_ms=20)
-        host.observe(_turn_event(delivery_id="d-2", turn_id="t-2", seq=3))
+        d2 = HarnessDelivery("d-2", CONV_A, SENDER, AGENT, "Second update")
+        r2 = HarnessResult("d-2", AGENT, HarnessResultStatus.COMPLETED, output="ok2")
+        observer(d2, r2, started_at_ms=300, ended_at_ms=400, tool_names=(), turn_id="t-2")
         _wait_until(lambda: len(store.calls) == 2)
         assert host.wait_idle(2.0)
         updated = store.block_for(CONV_A, AGENT)
@@ -95,7 +140,7 @@ def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn(manual)
             assert updated.block_id != original.block_id and updated.plugin_name == "recap"
         assert store.calls[1].op == "edit" and updated.body == "prior=prior=none|new=First topic|new=Second update"
     finally:
-        assert host.close(2.0)
+        assert delivery_hooks.close(2.0) and bus.close(2.0) and host.close(2.0)
 
 
 def test_interactive_member_turn_recovers_conversation_and_skips_unbound(
@@ -137,6 +182,43 @@ def test_interactive_member_turn_recovers_conversation_and_skips_unbound(
             assert host.wait_idle(2.0) and sorted(generated) == [CONV_A, CONV_B]
         finally:
             assert bus.close(2.0) and host.close(2.0)
+
+
+def test_headless_batch_splits_conversations_and_dedups_same_conversation(
+    actor_host, tmp_path: Path,
+) -> None:
+    store, generated = InMemoryBlockStore(), []
+    inbox = Routes(AGENT, SENDER, {"m1": CONV_A, "m2": CONV_A, "m3": CONV_B})
+    for cid in (CONV_A, CONV_B):
+        store.allow_member(cid, AGENT)
+    for mid, cid, body, ts in (("m1", CONV_A, "A1", 10), ("m2", CONV_A, "A2", 11), ("m3", CONV_B, "B1", 12)):
+        store.append_message(cid, block_id=mid, author=SENDER, body=body, created_at_ms=ts)
+    bus = HookBus(actor_host=actor_host)
+    hooks = DaemonHookService(bus=bus, config_path_for_agent=lambda _a: tmp_path / "missing.json", consumers={}, handler_notifier=lambda *_a, **_kw: None)
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(mobe_home=tmp_path, _session_plugins=None, _log=None)
+    wire_app_session_plugins(
+        app, plugins=None,
+        daemon_hooks=hooks, inbox=inbox, conversation_port=store.as_port(),
+        recap_generator=lambda req: (generated.append(req.conversation_id), RecapDraft(body=f"batch:{req.conversation_id}"))[1],
+    )
+    host = app._session_plugins
+    process = StreamingTurnProcess(harness="test", label="test", client_factory=_BatchClient, thread_name="batch-plugin-test", on_turn_completed=TurnObserver(hooks))
+    delivery = HarnessDelivery("m1", CONV_A, SENDER, AGENT, "batch", batch_cursor="cursor-1", message_ids=("m1", "m2", "m3"))
+    try:
+        assert process.wait_ready(timeout=2.0) and process.enqueue(delivery)
+        deadline = time.monotonic() + 2.0
+        while not process.drain_results():
+            assert time.monotonic() < deadline
+            time.sleep(0.005)
+        _wait_until(lambda: len(generated) == 2)
+        assert host.wait_idle(2.0)
+        time.sleep(0.05)
+        assert sorted(generated) == [CONV_A, CONV_B]
+    finally:
+        process.stop()
+        assert bus.close(2.0) and host.close(2.0)
 
 
 def test_coalescing_stale_drop_retries_and_permission_preservation() -> None:

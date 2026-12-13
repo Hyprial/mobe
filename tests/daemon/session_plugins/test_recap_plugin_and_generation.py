@@ -10,6 +10,9 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.composition import build_model_provider
+from mobe.core.app.application import DaemonApplication
+from mobe.core.app.daemon_wiring import daemon_dependencies
+from mobe.core.app.hooks import DaemonHookService
 from mobe.core.app.session_plugins import (
     RecapDraft,
     RecapGenerationRequest,
@@ -19,8 +22,11 @@ from mobe.core.app.session_plugins import (
     SessionPluginHost,
     VisibleMessage,
     read_session_plugin_config,
+    wire_app_session_plugins,
 )
-from mobe.kernel import HookEvent, turn_event_payload
+from mobe.kernel import HookBus, HookEvent, turn_event_payload
+from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime._owned_applications import close_application
 
 from .support import InMemoryBlockStore, Routes
 
@@ -229,3 +235,35 @@ def test_privacy_is_required_and_unknown_denies_input():
         assert host.wait_idle(2) and not store.calls
     finally:
         host.close()
+
+
+def test_daemon_application_wires_late_bind_seam_and_shuts_down_cleanly(tmp_path: Path) -> None:
+    store, calls = InMemoryBlockStore(), []
+    store.allow_member(CONV, AGENT)
+    store.append_message(CONV, block_id="m1", author=SENDER, body="Wired", created_at_ms=10)
+    app = DaemonApplication(
+        state_dir=tmp_path / "state", mobe_home=tmp_path, socket_path=tmp_path / "daemon.sock",
+        node_id="test-node", owner="owner",
+        recap_generator=lambda req: (calls.append(req.conversation_id), RecapDraft(body="wired-recap"))[1],
+        **daemon_dependencies(),
+    )
+    try:
+        bus = HookBus(actor_host=new_actor_host())
+        hooks = DaemonHookService(bus=bus, config_path_for_agent=lambda _a: tmp_path / "missing.json", consumers={}, handler_notifier=lambda *_a, **_kw: None)
+        wire_app_session_plugins(
+            app, daemon_hooks=hooks, inbox=Routes(AGENT, SENDER, {"d-t-bound": CONV}), conversation_port=None,
+            recap_generator=app._recap_generator, plugins=None,
+        )
+        host = app._session_plugins
+        try:
+            assert host.plugin_names == ("recap",)
+            host.observe(_event("t-unbound", 1))
+            assert host.wait_idle(2.0) and calls == []
+            app.bind_session_conversation_port(store.as_port())
+            host.observe(_event("t-bound", 2))
+            assert host.wait_idle(2.0) and calls == [CONV] and store.block_for(CONV, AGENT).body == "wired-recap"
+        finally:
+            assert bus.close(2.0)
+    finally:
+        close_application(app)
+    assert app._session_plugins is None

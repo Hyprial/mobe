@@ -201,7 +201,11 @@ class DaemonHookService:
         )
 
     def observe_started(
-        self, delivery: TurnDeliveryProjection, *, started_at_ms: int
+        self,
+        delivery: TurnDeliveryProjection,
+        *,
+        started_at_ms: int,
+        turn_id: str | None = None,
     ) -> None:
         if delivery.hook_request or not self._publishes(
             delivery.recipient, "turn.started"
@@ -222,6 +226,7 @@ class DaemonHookService:
                 prompt=delivery.message,
                 tool_calls=(),
                 fidelity="observed",
+                turn_id=turn_id,
             ),
             emitted_at_ms=started_at_ms,
         )
@@ -234,6 +239,7 @@ class DaemonHookService:
         started_at_ms: int,
         ended_at_ms: int,
         tool_names: tuple[str, ...] = (),
+        turn_id: str | None = None,
     ) -> None:
         if delivery.hook_request:
             return
@@ -261,6 +267,7 @@ class DaemonHookService:
                     else None
                 ),
                 fidelity="inferred" if tool_names else "observed",
+                turn_id=turn_id,
             ),
             emitted_at_ms=ended_at_ms,
         )
@@ -814,6 +821,7 @@ class TurnObserver:
         started_at_ms: int,
         ended_at_ms: int,
         tool_names: tuple[str, ...] = (),
+        turn_id: str | None = None,
     ) -> None:
         self._hooks.observe_turn(
             delivery,
@@ -821,12 +829,19 @@ class TurnObserver:
             started_at_ms=started_at_ms,
             ended_at_ms=ended_at_ms,
             tool_names=tool_names,
+            turn_id=turn_id,
         )
 
     def turn_started(
-        self, delivery: TurnDeliveryProjection, *, started_at_ms: int
+        self,
+        delivery: TurnDeliveryProjection,
+        *,
+        started_at_ms: int,
+        turn_id: str | None = None,
     ) -> None:
-        self._hooks.observe_started(delivery, started_at_ms=started_at_ms)
+        self._hooks.observe_started(
+            delivery, started_at_ms=started_at_ms, turn_id=turn_id
+        )
 
 
 __all__ = [
