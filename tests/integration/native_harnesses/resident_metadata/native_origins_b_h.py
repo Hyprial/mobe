@@ -577,4 +577,11 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/lifecycle/departure/leave.py": ("resident", ("new-module: tailcat-side local departure, authority pin lookup, and receipt cleanup (slice 3)",)),
     "core/edge/services/tailnet/lifecycle/departure/revoke.py": ("resident", ("new-module: direct authority-side tailnet member-revoke operation (slice 3)",)),
     "core/runtime/ports/tailnet/departure.py": ("resident", ("new-module: runtime tailnet immutable departure value types and Protocols (slice 3)",)),
+    "core/edge/services/tailnet/lifecycle/departure/destroy.py": ("resident", ("new-module: authority-side tailnet shutdown operation (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/__init__.py": ("binding", ("new-module: tailnet offline maintenance package entry (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/left_orgs.py": ("resident", ("new-module: leaf left-orgs reader moved from forwarding/membership/hardening (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/offline.py": ("resident", ("new-module: offline membership pin and migration status tool moved from forwarding/membership/hardening (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/repin.py": ("resident", ("new-module: pure offline authority re-pin engine extracted from forwarding/membership/maintenance (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/settings.py": ("resident", ("new-module: private tailnet settings moved from forwarding/membership (slice 4)",)),
+    "core/edge/services/tailnet/maintenance/store.py": ("resident", ("new-module: consolidated read-only membership store, authority selection, space skip rules, and row hygiene (slice 4)",)),
 }
