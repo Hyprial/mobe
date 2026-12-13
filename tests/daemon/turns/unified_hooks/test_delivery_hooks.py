@@ -26,7 +26,6 @@ from mobe.core.app.hooks import (
     DaemonHookService,
     DeliveryHookService,
     TurnObserver,
-    consumer_intercept_context,
     harness_supports_delivery_intercept,
 )
 from mobe.kernel import HookBus, HookEvent, HookInterceptPort
@@ -268,7 +267,7 @@ def test_intercept_request_document_shape_and_options_passthrough(
     actor_host, tmp_path: Path,
 ) -> None:
     _write_hooks_config(
-        tmp_path, timeout_ms=5_000, options={"recentRecaps": 5}
+        tmp_path, timeout_ms=5_000, options={"sampleLimit": 5}
     )
     invoker = _Invoker("context")
     service = _delivery_hooks(tmp_path, invoker, actor_host=actor_host)
@@ -281,12 +280,8 @@ def test_intercept_request_document_shape_and_options_passthrough(
     assert document["mode"] == "intercept"
     assert document["schemaVersion"] == 2
     assert document["actor"] == RECIPIENT
-    assert document["options"] == {"recentRecaps": 5}
-    # No provider is registered: the seam yields an empty context, never a
-    # blocked delivery (H2's recap consumer fills it at integration).
+    assert document["options"] == {"sampleLimit": 5}
     assert document["context"] == {}
-    # The configured handler composes context for the real delivery, so the
-    # request carries the message verbatim, unlike the bounded observe event.
     assert document["payload"]["message"] == "password=hunter2 full body"
     assert document["payload"]["deliveryId"] == "delivery-1"
 
@@ -294,21 +289,21 @@ def test_intercept_request_document_shape_and_options_passthrough(
 def test_registered_context_provider_fills_the_intercept_request(
     actor_host, tmp_path: Path,
 ) -> None:
-    _write_hooks_config(tmp_path, timeout_ms=5_000, options={"recentRecaps": 2})
+    _write_hooks_config(tmp_path, timeout_ms=5_000, options={"sampleLimit": 2})
     provider_calls: list[tuple[str, dict[str, object]]] = []
 
     def provider(actor: str, options: dict[str, object]) -> dict[str, object]:
         provider_calls.append((actor, options))
-        return {"recentRecaps": [{"event": "turn"}, {"event": "annotation"}]}
+        return {"items": [{"event": "turn"}, {"event": "annotation"}]}
 
     invoker = _Invoker("context")
     service = _delivery_hooks(tmp_path, invoker, intercept_context=provider, actor_host=actor_host)
 
     prepared = _prepare_until_decided(service, _delivery())
     assert prepared.hook_text == "context"
-    assert provider_calls == [(RECIPIENT, {"recentRecaps": 2})]
+    assert provider_calls == [(RECIPIENT, {"sampleLimit": 2})]
     assert invoker.calls[0]["context"] == {
-        "recentRecaps": [{"event": "turn"}, {"event": "annotation"}]
+        "items": [{"event": "turn"}, {"event": "annotation"}]
     }
 
 
@@ -459,138 +454,6 @@ def test_config_wait_hold_is_bounded_and_fails_open(actor_host, tmp_path: Path) 
         assert invoker.calls == []
     finally:
         release.set()
-
-
-def test_intercept_request_carries_recent_recaps_from_the_recap_consumer(
-    actor_host, tmp_path: Path,
-) -> None:
-    """H2 x H3 seam: the recap consumer's serving reaches the handler.
-
-    The shell wires ``consumer_intercept_context`` over its registered
-    ``recap`` consumer (post-H2 that is RecapHookConsumer); the intercept
-    request the handler receives then carries ``context.recentRecaps``.
-    """
-
-    class _RecapConsumer:
-        def __init__(self) -> None:
-            self.served: list[tuple[str, int]] = []
-
-        def recent_recaps(self, actor: str, count: int) -> list[object]:
-            self.served.append((actor, count))
-            return [{"schemaVersion": 1, "deliveryId": "delivery-1"}]
-
-    recap = _RecapConsumer()
-    invoker = _Invoker("CTX")
-    _write_hooks_config(tmp_path, timeout_ms=5_000)
-    service = _delivery_hooks(
-        tmp_path,
-        invoker,
-        consumers={"recap": recap},
-        intercept_context=consumer_intercept_context({"recap": recap}),
-        actor_host=actor_host,
-    )
-
-    prepared = _prepare_until_decided(service, _delivery())
-
-    assert prepared is not None
-    assert prepared.hook_text == "CTX"
-    assert recap.served == [(RECIPIENT, 5)]
-    event = invoker.calls[-1]
-    assert event["context"]["recentRecaps"] == [
-        {"schemaVersion": 1, "deliveryId": "delivery-1"}
-    ]
-
-
-def test_consumer_intercept_context_without_a_recap_consumer_is_absent() -> None:
-    assert consumer_intercept_context({}) is None
-    assert consumer_intercept_context(None) is None
-    assert consumer_intercept_context({"recap": object()}) is None
-
-
-def test_consumer_intercept_context_bounds_the_requested_count() -> None:
-    class _Reader:
-        def __init__(self) -> None:
-            self.counts: list[int] = []
-
-        def recent_recaps(self, _actor: str, count: int) -> list[object]:
-            self.counts.append(count)
-            return []
-
-    reader = _Reader()
-    provider = consumer_intercept_context({"recap": reader})
-    assert provider is not None
-    assert provider(RECIPIENT, {}) == {"recentRecaps": []}
-    assert provider(RECIPIENT, {"recentRecaps": 12}) == {"recentRecaps": []}
-    assert provider(RECIPIENT, {"recentRecaps": 0}) == {"recentRecaps": []}
-    assert provider(RECIPIENT, {"recentRecaps": 999}) == {"recentRecaps": []}
-    assert provider(RECIPIENT, {"recentRecaps": True}) == {"recentRecaps": []}
-    assert reader.counts == [5, 12, 5, 5, 5]
-
-
-def test_shell_recap_consumer_serves_the_intercept_context_end_to_end(
-    actor_host, tmp_path: Path,
-) -> None:
-    """The real composition: shell ``recap`` consumer -> intercept context.
-
-    Assembles the delivery hooks exactly the way the daemon does (shell
-    ``hook_consumers`` factory + ``wire_delivery_hooks``): with recaps on
-    disk and an intercept entry asking ``options.recentRecaps = 2``, the
-    request the handler receives carries the two most recent records.  Goes
-    red if the wiring stops passing the recap consumer's serving in as the
-    intercept context.
-    """
-
-    import json as _json
-    from types import SimpleNamespace
-
-    from mobe.core.app.application.ports import HookConsumersDeps
-    from mobe.core.app.application.wiring.delivery_hooks import (
-        wire_delivery_hooks,
-    )
-    from mobe.core.app.hooks import DaemonHookService
-    from mobe.kernel import HookBus
-    from mobe.core.app.daemon_wiring.hooks import hook_consumers
-
-    home = tmp_path / "home"
-    (home / "state").mkdir(parents=True)
-    records = [
-        {"schemaVersion": 1, "event": "turn", "deliveryId": f"delivery-{index}"}
-        for index in range(3)
-    ]
-    (home / "state" / "recaps.jsonl").write_text(
-        "".join(_json.dumps(record) + "\n" for record in records), encoding="utf-8"
-    )
-    _write_hooks_config(home, timeout_ms=5_000, options={"recentRecaps": 2})
-
-    def home_for_agent(_actor: str) -> Path:
-        return home
-
-    consumers = hook_consumers(
-        HookConsumersDeps(home_for_agent=home_for_agent, logger=None)
-    )
-    assert sorted(consumers) == ["recap"]
-    hooks = DaemonHookService(
-        bus=HookBus(actor_host=actor_host),
-        config_path_for_agent=lambda _actor: home / "config" / "hooks.json",
-        consumers=consumers,
-        handler_notifier=lambda *_args, **_kwargs: None,
-    )
-    invoker = _Invoker("CTX")
-    service = wire_delivery_hooks(
-        daemon_hooks=hooks,
-        hook_invoker=invoker,
-        hook_consumers=consumers,
-        node_id="node",
-        desired_state=SimpleNamespace(load=lambda: SimpleNamespace(harnesses=())),
-        logger=None,
-    )
-
-    prepared = _prepare_until_decided(service, _delivery())
-
-    assert prepared is not None
-    assert prepared.hook_text == "CTX"
-    document = invoker.calls[-1]
-    assert document["context"]["recentRecaps"] == records[-2:]
 
 
 def test_turn_lifecycle_is_ledgered_without_any_hooks_subscription(

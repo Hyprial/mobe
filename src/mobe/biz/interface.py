@@ -9,8 +9,6 @@ if TYPE_CHECKING:
     from mobe.core.app.biz_hooks.quota.consumer import QuotaHookConsumer as QuotaHookConsumer
     from mobe.core.app.biz_hooks.quota.consumer import QuotaWatchdogAuthority as QuotaWatchdogAuthority
     from mobe.core.app.biz_hooks.quota.policy import QuotaWatchdog as QuotaWatchdog
-    from mobe.core.app.biz_hooks.recap import RecapHookConsumer as RecapHookConsumer
-    from mobe.core.app.biz_hooks.recap import RecapWriter as RecapWriter
     from mobe.core.app.biz_hooks.reminder import REPLY_REMINDER_EVENTS as REPLY_REMINDER_EVENTS
     from mobe.core.app.biz_hooks.reminder import ReplyReminderConsumer as ReplyReminderConsumer
     from mobe.core.domain.pac.routine.execution.coordinator import RoutineCoordinator as RoutineCoordinator
@@ -45,8 +43,6 @@ _FACADE_EXPORTS = {
     'QuotaHookConsumer': ('mobe.core.app.biz_hooks.quota.consumer', 'QuotaHookConsumer'),
     'QuotaWatchdog': ('mobe.core.app.biz_hooks.quota.policy', 'QuotaWatchdog'),
     'QuotaWatchdogAuthority': ('mobe.core.app.biz_hooks.quota.consumer', 'QuotaWatchdogAuthority'),
-    'RecapHookConsumer': ('mobe.core.app.biz_hooks.recap', 'RecapHookConsumer'),
-    'RecapWriter': ('mobe.core.app.biz_hooks.recap', 'RecapWriter'),
     'ReplyReminderConsumer': ('mobe.core.app.biz_hooks.reminder', 'ReplyReminderConsumer'),
     'RoutineCoordinator': ('mobe.core.domain.pac.routine.execution.coordinator', 'RoutineCoordinator'),
     'RoutineCoordinatorError': ('mobe.core.domain.pac.routine.execution.coordinator.generation', 'RoutineCoordinatorError'),
@@ -99,8 +95,6 @@ __all__ = [
     'QuotaHookConsumer',
     'QuotaWatchdog',
     'QuotaWatchdogAuthority',
-    'RecapHookConsumer',
-    'RecapWriter',
     'ReplyReminderConsumer',
     'RoutineCoordinator',
     'RoutineCoordinatorError',
