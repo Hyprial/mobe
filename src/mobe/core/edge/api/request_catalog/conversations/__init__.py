@@ -117,6 +117,14 @@ Decision notes (slice GC3, group chat design draft §3.5):
 Decision notes (slice B1): group ``conversations.history`` results carry the
 optional ``memberNames`` map (``GROUP_HISTORY_PROPERTIES``); direct
 ``conversations.history`` results omit it.
+
+Decision notes (feed/recap slice 4a commit 1, #746, 2026-12-13):
+``conversations.history`` entries carry typed conversation blocks on the same
+flat object shape to minimize churn for existing consumers: ``kind`` widens to
+``message`` or ``recap``, ``messageId`` stays the message identity, ``message``
+remains the content field, every entry keeps ``messageClass``, and
+optional block metadata (``blockId``, ``author``, ``tags``, ``editedAtMs``,
+``published``, ``publishedBy``, ``publishedAtMs``) is added for CRDT blocks.
 """
 
 from __future__ import annotations
@@ -141,6 +149,7 @@ from .group_schema import (
     GROUP_HEAD,
     GROUP_HISTORY_PROPERTIES,
     KINDS,
+    TAGS,
 )
 
 JsonObject = dict[str, Any]
@@ -249,8 +258,16 @@ _JSON_VALUE = {"type": ["string", "number", "boolean", "null", "object", "array"
 _ENTRY = {
     "type": "object",
     "properties": {
-        "kind": {"const": "message"},
+        "kind": {"enum": ["message", "recap"]},
         "messageId": _STRING,
+        "blockId": {
+            **_STRING,
+            "description": "Block identity in the conversation document; equals messageId.",
+        },
+        "author": {
+            **_STRING,
+            "description": "Stable principal id (user:<owner> or a.<id>) of the block author.",
+        },
         "conversationId": {
             "type": "string",
             "description": "The conversation id message.send took for this message.",
@@ -259,7 +276,29 @@ _ENTRY = {
         "to": {"type": "string"},
         "intent": {"enum": ["request", "reply"]},
         "createdAtMs": {"type": "integer"},
+        "editedAtMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
+        },
         "message": {"type": "string"},
+        "tags": {
+            **TAGS,
+            "description": "Normalized tags attached to a recap block.",
+        },
+        "published": {
+            "type": "boolean",
+            "description": "Whether this recap block is currently published to the feed.",
+        },
+        "publishedBy": {
+            **_STRING,
+            "description": "Stable principal id that published this recap block.",
+        },
+        "publishedAtMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
+        },
         "origin": {"type": "object", "additionalProperties": _JSON_VALUE},
         "messageClass": {"enum": ["system", "interaction"]},
         "bodyOmitted": {

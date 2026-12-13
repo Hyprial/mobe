@@ -121,6 +121,10 @@ def _entry_json(row: _Row, *, names: dict[str, str]) -> dict[str, Any]:
         document["message"] = _sentence(entry, entry.system, names)
         document["system"] = {"event": entry.system.event, "memberId": entry.system.member_id}
         return document
+    if entry.kind == "recap":
+        from mobe.core.domain.messaging.interface import recap_fields
+
+        document.update(recap_fields(entry.entry_id, entry.sender, entry.tags))
     if entry.body_omitted is not None:
         document["bodyOmitted"] = entry.body_omitted
     else:
