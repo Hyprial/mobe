@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -959,5 +960,41 @@ func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t
 		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
 	}); respDOK.Event != "membership-result" {
 		t.Fatalf("original peer retry after non-whitelisted error failed: %+v", respDOK)
+	}
+}
+
+func TestInviteDecisionsResultValidation(t *testing.T) {
+	rows := make([]InviteDecision, 65)
+	for i := range rows {
+		id := fmt.Sprintf("i%02d", i)
+		rows[i] = InviteDecision{TailnetID: "tn", SpaceID: "sp", InviteID: id, Generation: "gen-" + id, State: InviteStateIssued}
+	}
+	a, b := rows[0], rows[1]
+	invalid, other := b, b
+	invalid.Generation = ""
+	other.TailnetID = "other"
+	for _, tc := range []struct {
+		name      string
+		decisions []InviteDecision
+		next      string
+		want      bool
+	}{
+		{"empty", rows[:0], "", true},
+		{"64 terminal", rows[:64], "", true},
+		{"64 continued", rows[:64], "i63", true},
+		{"short continued", rows[:2], b.InviteID, true},
+		{"nil", nil, "", false},
+		{"65 rows", rows, "", false},
+		{"invalid row", []InviteDecision{a, invalid}, "", false},
+		{"duplicate id", []InviteDecision{a, a}, "", false},
+		{"out of order", []InviteDecision{b, a}, "", false},
+		{"mixed tailnet", []InviteDecision{a, other}, "", false},
+		{"orphan cursor", rows[:0], a.InviteID, false},
+		{"non-last cursor", rows[:2], a.InviteID, false},
+		{"unknown cursor", rows[:2], "i99", false},
+	} {
+		if got := validInviteDecisionsResult(InviteDecisionsResult{Decisions: tc.decisions, Next: tc.next}); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }
