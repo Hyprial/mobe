@@ -15,7 +15,7 @@ READS = (
 )
 WRITES = (
     "identity.users.add",
-    "agent.secret.provider-write", "agent.secret.grant",
+    "agent.secret.grant",
     "agent.secret.revoke",
 )
 
@@ -37,4 +37,4 @@ def test_combined_slice_registers_exact_writes_and_keeps_other_families_open():
         assert spec.mutates and spec.http_exposed
         assert spec.retry == "never"
     assert "identity" in MIGRATED_FAMILIES
-    assert not {"agent", "upgrade", "autoupdate"}.intersection(MIGRATED_FAMILIES)
+    assert not {"agent", "upgrade"}.intersection(MIGRATED_FAMILIES)

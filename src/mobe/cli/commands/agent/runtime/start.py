@@ -179,12 +179,12 @@ def start(
             if tier is not None or model_provider is not None or model is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "jev model selection belongs to each request; --tier, --provider, and --model are not accepted",
+                    "configure the Jev model with mobe agent model configure; --tier, --provider, and --model are not accepted",
                 )
             if resume is not None:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "jev has no persistent session; model selection is per request",
+                    "jev has no persistent session; start with its saved binding",
                 )
             headless = True
         if harness_kind == "claude":

@@ -823,27 +823,10 @@ class _RestoreMixin:
         from mobe.core.app.application.start_backoff import reset_start_failures
 
         reset_start_failures(self.state_dir)
-        self._schedule_user_agent_ensure("startup")
         self._start_maintenance_scheduler()
         # #1803: PAC is restored, so a held graph can be aged and reminded.
         # Its own failure is logged and never undoes a finished restore.
         self._start_held_reminder()
-
-    def _schedule_user_agent_ensure(self, reason: str) -> None:
-        """UA1b: ensure this machine's user agent off this thread; never fails restore.
-
-        UA2: an existing user agent first binds ``user:<owner>`` to local delivery.
-        """
-
-        try:
-            from mobe.core.domain.cells.user_agent.local_target import bind_local_user_target
-            from mobe.core.domain.cells.user_agent.runtime import schedule_user_agent_ensure
-
-            bind_local_user_target(self)
-            schedule_user_agent_ensure(self, reason)
-        except Exception as error:  # noqa: BLE001 - a finished restore stays finished
-            self._log("warn", "agents", "user_agent.schedule_failed",
-                      errorType=type(error).__name__)
 
     def _restore_provider_auth(self) -> None:
         """Re-open broken provider-auth episodes after a daemon restart.

@@ -24,10 +24,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import ExitStack
 import errno
+from functools import lru_cache
 import json
 import math
 import os
-import socket
 from pathlib import Path
 import time
 from typing import Any, TYPE_CHECKING
@@ -35,7 +35,6 @@ from uuid import uuid4 as _stdlib_uuid4
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.ports import RequestPortError
-from .cancellation import current_request_cancellation
 
 if TYPE_CHECKING:
     from mobe.kernel.impl.manysys.interface import LocalIpcStream
@@ -86,6 +85,54 @@ def _daemon_ipc_roundtrip_seconds() -> float:
     if not math.isfinite(value) or not 0.0 < value <= _DAEMON_IPC_ROUNDTRIP_MAX_SECONDS:
         return _DAEMON_IPC_ROUNDTRIP_SECONDS
     return value
+
+
+def _tty_viewer_max_seconds() -> float:
+    """Viewer lifetime for one attach, honouring the documented override.
+
+    ``MOBE_TTY_VIEWER_MAX_SECONDS`` accepts any non-negative number of
+    seconds; ``0`` keeps the viewer attached until it ends or its terminal
+    closes.  Unparseable or negative values fall back to the default so an
+    operator override can never make the attach command unusable.
+    """
+
+    raw = os.environ.get("MOBE_TTY_VIEWER_MAX_SECONDS")
+    try:
+        value = _TTY_VIEWER_MAX_SECONDS if raw is None else float(raw)
+    except ValueError:
+        return _TTY_VIEWER_MAX_SECONDS
+    if not math.isfinite(value) or value < 0.0:
+        return _TTY_VIEWER_MAX_SECONDS
+    return value
+
+
+@lru_cache(maxsize=1)
+def _declared_method_timeouts() -> dict[str, float]:
+    from mobe.kernel.impl.contracts.daemon.request_declarations import (
+        daemon_request_declarations,
+    )
+
+    timeouts: dict[str, float] = {}
+    for entry in daemon_request_declarations():
+        name = entry.get("name")
+        declared = entry.get("timeoutSeconds")
+        if (
+            isinstance(name, str)
+            and isinstance(declared, int)
+            and not isinstance(declared, bool)
+            and 0 < declared <= _DAEMON_IPC_ROUNDTRIP_MAX_SECONDS
+        ):
+            timeouts[name] = float(declared)
+    return timeouts
+
+
+def _default_request_timeout(method: str) -> float:
+    if os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS") is not None:
+        return _daemon_ipc_roundtrip_seconds()
+    declared = _declared_method_timeouts().get(method)
+    if declared is not None:
+        return declared
+    return _DAEMON_IPC_ROUNDTRIP_SECONDS
 
 
 def _restore_wait_budget() -> float:
@@ -179,7 +226,7 @@ def daemon_request(
     active = resolve_clock()
     active = time if active is None else active
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     if timeout_allowance:
         timeout += timeout_allowance
     budget = _restore_wait_budget() if restore_wait is None else restore_wait
@@ -220,7 +267,7 @@ def daemon_request_once(
 
     clock = time if clock is None else clock
     if timeout is None:
-        timeout = _daemon_ipc_roundtrip_seconds()
+        timeout = _default_request_timeout(method)
     request_id = str((uuid4 or _stdlib_uuid4)())
     frame: JsonObject = {"version": 1, "id": request_id, "method": method}
     if tty_fd is not None:
@@ -230,14 +277,11 @@ def daemon_request_once(
     tty_context = ExitStack()
     handoff_phase = "requested" if tty_fd is not None else None
     viewer_deadline = None
+    viewer_limit = 0.0
     if params is not None:
         frame["params"] = params
     client: "LocalIpcStream | None" = None
-    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None
-    unsubscribe = None
     try:
-        if cancellation is not None and cancellation.cancelled:
-            raise ipc_errors.DaemonDisconnectedError("credential probe cancelled before dispatch")
         try:
             client = _connect_daemon_socket(socket_path, timeout, clock=clock)
         except OSError as error:
@@ -250,14 +294,6 @@ def daemon_request_once(
                 f"cannot connect to the Harness daemon socket "
                 f"{socket_path}: {error}"
             ) from error
-        if cancellation is not None:
-            def disconnect() -> None:
-                try:
-                    client.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-
-            unsubscribe = cancellation.subscribe(disconnect)
         try:
             client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
         except OSError as error:
@@ -271,11 +307,14 @@ def daemon_request_once(
             raise
         buffer = bytearray()
         while len(buffer) <= 8 * 1024 * 1024:
-            if viewer_deadline is not None:
-                remaining = viewer_deadline - clock.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError
-                client.settimeout(remaining)
+            if handoff_phase == "started":
+                if viewer_deadline is None:
+                    client.settimeout(None)
+                else:
+                    remaining = viewer_deadline - clock.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    client.settimeout(remaining)
             try:
                 chunk = client.recv(64 * 1024)
             except OSError as error:
@@ -329,7 +368,10 @@ def daemon_request_once(
                             raise RequestPortError(ipc_errors.INVALID_ARGUMENT, "cannot hand over local terminal") from error
                         handoff_phase = "sent"
                     elif phase == "started" and handoff_phase == "sent":
-                        viewer_deadline = clock.monotonic() + _TTY_VIEWER_MAX_SECONDS
+                        viewer_limit = _tty_viewer_max_seconds()
+                        viewer_deadline = (
+                            clock.monotonic() + viewer_limit if viewer_limit > 0.0 else None
+                        )
                         handoff_phase = "started"
                     else:
                         raise RequestPortError("INVALID_RESPONSE", "unexpected terminal handoff phase")
@@ -353,17 +395,15 @@ def daemon_request_once(
             "IPC_RESPONSE_TOO_LARGE", "daemon IPC response exceeded 8 MiB"
         )
     except TimeoutError as error:
-        if viewer_deadline is not None:
+        if handoff_phase == "started" and viewer_deadline is not None:
             raise ipc_errors.IpcTimeoutError(
-                f"terminal viewer exceeded its {_TTY_VIEWER_MAX_SECONDS:g}s session limit"
+                f"terminal viewer exceeded its {viewer_limit:g}s session limit"
             ) from error
         raise ipc_errors.IpcTimeoutError(
             f"timed out after {timeout:g}s waiting for the Harness daemon at "
             f"{socket_path} to answer method {method!r}",
         ) from error
     finally:
-        if unsubscribe is not None:
-            unsubscribe()
         try:
             if client is not None:
                 client.close()

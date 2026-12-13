@@ -579,7 +579,7 @@ bearer in memory. After start a runtime directory holds `host.log`,
 record has `backend_pid: null` and an empty `backend_endpoint` for this driver
 (`record_version` stays 1). With the `contract-mock` driver the launcher still
 starts the Contract Mock as a separate Node child, records its pid and endpoint,
-and the host relays to it. `python -m mobe.core.edge.api.request_http serve`
+and the host relays to it. `python -m mobe.gui.request.request_http serve`
 still exists as a standalone entry for `local-operator` configurations only; given
 a `local-gui` configuration it exits 2 with `CONFIG_INVALID`, because the GUI host
 serves that principal in its own process. `mobe gui` does not use it.

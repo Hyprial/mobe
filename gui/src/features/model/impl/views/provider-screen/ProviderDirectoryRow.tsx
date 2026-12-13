@@ -1,0 +1,197 @@
+/**
+ * Decision record (ppx-v1, 2026-12-12; ppx-p4-view, 2026-12-12; docs/design/provider-proxy-magpie-2026-12-12.md §4):
+ * - Reusable provider disclosure row keeping the provider switch outside the disclosure button.
+ * - Connects provider and API-key switches to `actions.onSetEnabled` only when BOTH catalog capabilities and
+ *   method access allow that exact target; subscription accounts never switch.
+ * - Enforces per-row `canAddAccount`/`canImportKey` and per-child `canRemove` via `catalogAllows`, denying
+ *   mutations on `catalog: null` until refresh while preserving legacy `catalog: undefined` port-gated actions.
+ */
+import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../../../client/generated/types';
+import { Button, Icon, Switch } from '../../../../../components/primitives';
+import type { ProviderKeysActions } from '../../use-provider-keys-controller';
+import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
+import { CredentialRow } from './CredentialRow';
+import { canSwitchTarget, catalogAllows } from './provider-capabilities';
+
+export interface ProviderDirectoryRowProps {
+  readonly row: ProviderRowModel;
+  readonly model: ProviderKeysViewModel;
+  readonly actions: ProviderKeysActions;
+  readonly catalog: UserProviderCatalogResult | null | undefined;
+  readonly switchBusy: boolean;
+  readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly writeBlocked: boolean;
+  readonly onUnavailable: (subject: string, source: string) => void;
+}
+
+export function ProviderDirectoryRow({
+  row,
+  model,
+  actions,
+  catalog,
+  switchBusy,
+  onSetEnabled,
+  writeBlocked,
+  onUnavailable,
+}: ProviderDirectoryRowProps) {
+  const panelId = `provider-${row.provider}-credentials`;
+  const accounts = row.credentials.filter((item) => item.kind === 'account');
+  const keys = row.credentials.filter((item) => item.kind === 'key');
+  const switchDisabled = writeBlocked || switchBusy;
+  const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
+  const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
+  const canAddAccount = catalogAllows(
+    catalog,
+    Boolean(actions.onOpenAdd && model.canLogin),
+    (loaded) => loaded.capabilities.find((c) => c.provider === row.provider)?.canAddAccount === true,
+  );
+  const canImportKey = catalogAllows(
+    catalog,
+    Boolean(actions.onOpenAdd && model.canImportKey),
+    (loaded) => loaded.capabilities.find((c) => c.provider === row.provider)?.canImportKey === true,
+  );
+  const canRemoveChild = (kind: 'account' | 'key', id: string) =>
+    catalogAllows(catalog, hasRemovePort, (loaded) => {
+      const entry = loaded.capabilities.find((c) => c.provider === row.provider);
+      if (!entry) return false;
+      return kind === 'key'
+        ? entry.keys.some((k) => k.keyId === id && k.canRemove)
+        : entry.accounts.some((a) => a.accountId === id && a.canRemove);
+    });
+
+  const handleToggleProvider = (nextEnabled: boolean) => {
+    if (switchDisabled) return;
+    if (canSwitchProvider && onSetEnabled) {
+      onSetEnabled({ provider: row.provider, scope: 'provider', enabled: nextEnabled });
+      return;
+    }
+    onUnavailable(`切换 ${row.provider} 状态`, 'user.provider.setEnabled');
+  };
+
+  const openAddAccount = () => {
+    if (writeBlocked) return;
+    if (canAddAccount && actions.onOpenAdd) {
+      actions.onOpenAdd({ provider: row.provider, method: 'subscription' });
+      return;
+    }
+    onUnavailable('订阅账号登录', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
+  };
+
+  const openAddKey = () => {
+    if (writeBlocked) return;
+    if (canImportKey && actions.onOpenAdd) {
+      actions.onOpenAdd({ provider: row.provider, method: 'api-key', keepExisting: true });
+      return;
+    }
+    onUnavailable('添加 Key', catalog === null ? 'user.provider.catalog' : 'user.provider.login');
+  };
+
+  return (
+    <li className={`model-provider${row.expanded ? ' model-provider--expanded' : ''}`}>
+      <div className="model-provider__row">
+        <button
+          type="button"
+          className="model-provider__head disclosure-trigger"
+          aria-expanded={row.expanded}
+          aria-controls={panelId}
+          onClick={() => actions.onToggle(row.provider)}
+        >
+          <span className="model-provider__initial" aria-hidden="true">{row.initial}</span>
+          <span className="model-provider__identity">
+            <span className="model-provider__name">{row.provider}</span>
+            <span className="model-provider__summary">
+              <span>{row.summary}</span>
+              <span className={`model-status-pill model-status-pill--${row.enabled ? 'positive' : 'neutral'}`}>
+                <span className="model-status-pill__dot" aria-hidden="true" />
+                {row.enabled ? '已启用' : '已停用'}
+              </span>
+            </span>
+          </span>
+          <span className="model-provider__chevron" aria-hidden="true">
+            <Icon name={row.expanded ? 'caret-up' : 'caret-down'} size="sm" />
+          </span>
+        </button>
+        <div className="model-provider__control">
+          <Switch
+            hideLabel
+            label={`切换 ${row.provider} 启用状态`}
+            checked={row.enabled}
+            disabled={switchDisabled}
+            onChange={handleToggleProvider}
+          />
+        </div>
+      </div>
+      {row.expanded ? (
+        <div id={panelId} className="model-provider__panel">
+          <p className="model-provider__scope-note">更改会影响共用本机模型网关的全部客户端。</p>
+          <section className="model-provider__group" aria-label={`订阅账号（${accounts.length}）`}>
+            <div className="model-provider__group-head">
+              <h3 className="model-provider__group-title">订阅账号</h3>
+              <span className="model-provider__group-count">{accounts.length}</span>
+            </div>
+            {accounts.length > 0 ? (
+              <ul className="model-provider__credentials">
+                {accounts.map((credential, index) => (
+                  <CredentialRow
+                    key={`account:${credential.id}`}
+                    provider={row.provider}
+                    providerEnabled={row.enabled}
+                    credential={credential}
+                    index={index}
+                    writeBlocked={writeBlocked}
+                    switchBusy={switchBusy}
+                    canSwitch={false}
+                    canRemove={canRemoveChild('account', credential.id)}
+                    onSetEnabled={onSetEnabled}
+                    onAskRemove={actions.onAskRemove}
+                    onUnavailable={onUnavailable}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="model-provider__group-empty">暂无订阅账号</p>
+            )}
+            <div className="model-provider__group-footer">
+              <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={openAddAccount}>
+                再登录一个账号
+              </Button>
+            </div>
+          </section>
+          <section className="model-provider__group" aria-label={`API Key（${keys.length}）`}>
+            <div className="model-provider__group-head">
+              <h3 className="model-provider__group-title">API Key</h3>
+              <span className="model-provider__group-count">{keys.length}</span>
+            </div>
+            {keys.length > 0 ? (
+              <ul className="model-provider__credentials">
+                {keys.map((credential, index) => (
+                  <CredentialRow
+                    key={`key:${credential.id}`}
+                    provider={row.provider}
+                    providerEnabled={row.enabled}
+                    credential={credential}
+                    index={index}
+                    writeBlocked={writeBlocked}
+                    switchBusy={switchBusy}
+                    canSwitch={canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider, credential.id)}
+                    canRemove={canRemoveChild('key', credential.id)}
+                    onSetEnabled={onSetEnabled}
+                    onAskRemove={actions.onAskRemove}
+                    onUnavailable={onUnavailable}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="model-provider__group-empty">暂无 API Key</p>
+            )}
+            <div className="model-provider__group-footer">
+              <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={openAddKey}>
+                再添加一把 Key
+              </Button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+    </li>
+  );
+}

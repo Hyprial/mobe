@@ -113,12 +113,11 @@ _CLEAR_PARAMS = {
     "additionalProperties": False,
 }
 
-_AGENT_ROW = agent_status_row(with_activity=False)
 _GET_RESULT = {
     "type": "object",
     "properties": {
         "ok": {"const": True},
-        "agent": _AGENT_ROW,
+        "agent": agent_status_row(with_activity=False, include_user_agent=True),
         "harnessArgs": _STORED_ARG_MAP,
         "harnesses": {"type": "array", "items": _PREVIEW},
     },
@@ -146,7 +145,7 @@ _MUTATION_RESULT = {
     "properties": {
         "ok": {"const": True},
         "changed": {"type": "boolean"},
-        "agent": _AGENT_ROW,
+        "agent": agent_status_row(with_activity=False),
         "harnessArgs": _STORED_ARG_MAP,
         "auditId": {"type": ["string", "null"]},
     },
@@ -400,14 +399,6 @@ def _preview(harness: str, args: tuple[str, ...]) -> JsonObject:
 
 
 def _operator(app: Any, trusted_message_origin: str | None) -> str:
-    operator, _caller_pid = app._identity_binding_operator(
-        {}, trusted_message_origin=trusted_message_origin
-    )
-    if not operator:
-        raise DaemonRequestError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            "only the host local operator may change stored harness arguments",
-        )
     digest = hashlib.sha256(
         f"uid:{current_uid()}".encode("utf-8")
     ).hexdigest()[:16]

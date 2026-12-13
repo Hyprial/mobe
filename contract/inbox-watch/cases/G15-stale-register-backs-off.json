@@ -1,0 +1,173 @@
+{
+  "id": "G15",
+  "title": "STALE_SESSION on a re-register backs off like any refused register; only the first re-register after a stale read is immediate",
+  "steps": [
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 0
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "ok": {
+          "ok": true,
+          "daemonEpoch": "e1"
+        }
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "list"
+      }
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      }
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "sleep",
+        "ms": 500
+      }
+    },
+    {
+      "at": 500,
+      "lane": "heartbeat",
+      "expect": {
+        "op": "sleep",
+        "ms": 1000
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 500
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "sleep",
+        "ms": 1000
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 1500
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "sleep",
+        "ms": 2000
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 3500
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "sleep",
+        "ms": 4000
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 7500
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "rejected": "STALE_SESSION"
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "sleep",
+        "ms": 5000
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "register"
+      },
+      "at": 12500
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "ok": {
+          "ok": true,
+          "daemonEpoch": "e1"
+        }
+      }
+    },
+    {
+      "lane": "poll",
+      "expect": {
+        "op": "list"
+      }
+    },
+    {
+      "lane": "poll",
+      "respond": {
+        "ok": {
+          "ok": true,
+          "daemonEpoch": "e1",
+          "messages": []
+        }
+      }
+    }
+  ]
+}

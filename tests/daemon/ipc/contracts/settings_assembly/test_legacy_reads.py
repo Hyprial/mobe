@@ -40,10 +40,7 @@ def test_registered_maintenance_reads_keep_legacy_params_and_result(app, monkeyp
     }
 
 
-def test_neighboring_write_stays_on_legacy_handler(app):
-    expected = {'legacy': True}
-    app._ipc_autoupdate_trigger = lambda: expected
-    assert app.handle('autoupdate.trigger', {}) is expected
+def test_upgrade_apply_validation_remains_with_its_handler(app):
     assert app.handle('upgrade.steps.run', {'apply': False}) == {
         'ok': False, 'code': 'INVALID_ARGUMENT', 'error': 'apply required',
     }

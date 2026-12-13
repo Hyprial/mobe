@@ -7,8 +7,7 @@
 #   journal's transport generation, adopts the migrated surface, installs the
 #   port and marks the application as serving.  It never starts, stops or
 #   interrupts anything; the caller owns ``run_daemon`` and ``interrupt``.
-# - The port's issuer transport comes from issuer_transport(os.environ), the
-#   shared proxy rule (step 4, t1rd 2026-12-08 Q2).
+# - Keep the admitted home's proxy setting across promotion.
 """Install the serving onboarding port on a promoted application."""
 
 from __future__ import annotations
@@ -45,6 +44,7 @@ def install_serving_port(
     surface = context.surface
     owner = context.owner
     controller = ControllerIdentity.current()
+    transport = issuer_transport(os.environ, home=runtime.home)
     port = ServingOnboardingGateway(
         operations=runtime.operation_service,
         home=runtime.home,
@@ -54,7 +54,7 @@ def install_serving_port(
         request_stop=lambda: application._request_stop("auth-logout"),
         profile_resolver=default_profile_resolver,
         identity_factory=IdentityCredentialService,
-        transport=issuer_transport(os.environ),
+        transport=transport,
     )
     port.migrate_generation(
         context,

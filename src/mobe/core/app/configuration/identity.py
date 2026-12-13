@@ -17,7 +17,6 @@ from mobe.identity import (
     normalize_issuer,
     read_home_binding,
     read_identity_snapshot,
-    node_owner_or_none as node_owner_or_none,
     read_settings_identity as read_settings_identity,
     read_settings_identity_metadata as read_settings_identity_metadata,
     resolve_node_owner as resolve_node_owner,

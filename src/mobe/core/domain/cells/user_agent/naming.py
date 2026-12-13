@@ -45,16 +45,11 @@
 # - Destroy and rename of the user agent are refused: it is the owner's
 #   identity on this machine and the daemon recreates nothing it was told to
 #   remove.
-# - No session binds to the user agent (PR 2941, owner approval 2026-11-18):
-#   ``session.register``/``register_guarded`` refuse it by name, name-form
-#   URI (any machine's), and this machine's id-form URI and ``a.`` id with
-#   USER_AGENT_IMMUTABLE, after the process-claim check and before anything is written.  Until the
-#   ensure has created the record the id-form URI and the bare ``a.`` id are
-#   refused earlier by the stale-address check with SESSION_SUPERSEDED (still
-#   nothing written); the name and name-form URI keep USER_AGENT_IMMUTABLE.  Refresh,
-#   heartbeat, turns and fenced message calls all need the session only
-#   register persists.  A later slice opens exactly one path, for the
-#   owner's client surfaces; nothing here anticipates it.
+# - No session binds to the user agent (PR 2941, owner approval 2026-11-18).
+#   Its USER_AGENT_IMMUTABLE refusal in ``session.register`` and
+#   ``register_guarded`` left with those methods (S9).  A later slice opens
+#   exactly one path, for the owner's client surfaces; nothing here
+#   anticipates it.
 """The user agent's name, marker and the refusals that protect them."""
 
 from __future__ import annotations
@@ -76,7 +71,6 @@ __all__ = [
     "is_user_agent_target",
     "refuse_user_agent_change",
     "refuse_user_agent_name",
-    "refuse_user_agent_session",
     "refuse_user_agent_target",
     "refuse_user_agent_work",
     "refuse_user_template_capability",
@@ -135,17 +129,6 @@ def refuse_user_agent_change(agent: Any, verb: str) -> None:
             ipc_errors.USER_AGENT_IMMUTABLE,
             f"cannot {verb} {getattr(agent, 'actor', USER_AGENT_NAME)!r}: it is the "
             "owner's user agent, which the daemon keeps as the owner's identity",
-        )
-
-
-def refuse_user_agent_session(agents: Any, actor: str) -> None:
-    """Refuse binding an interactive session to *actor* when it is a user agent."""
-
-    if is_user_agent_target(agents, actor):
-        raise DaemonRequestError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            f"cannot register a session as {actor!r}: it is the owner's user agent, "
-            "which no harness or carrier session speaks for",
         )
 
 

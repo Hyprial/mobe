@@ -311,13 +311,14 @@ AGENT_IDENTITY_SNAPSHOT = {
 }
 
 
-def agent_status_row(*, with_activity: bool) -> dict[str, Any]:
+def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -> dict[str, Any]:
     """The ``_agent_status_json`` row shape.
 
     ``with_activity=True`` is the ``agent.list`` row (activity hints always
     attached, ``lastActiveAtMs`` always present).  ``with_activity=False`` is
-    the create-result row: no activity hints, and ``lastActiveAtMs`` only when
-    a restore projection emits it.
+    used for individual rows: no activity hints, and ``lastActiveAtMs`` only when
+    a restore projection emits it. Include the owner-agent fields only for
+    methods which can return a stored owner-agent row.
     """
 
     properties: dict[str, Any] = {
@@ -341,15 +342,6 @@ def agent_status_row(*, with_activity: bool) -> dict[str, Any]:
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
         "activityHints": _ACTIVITY_HINTS,
-        "userAgent": {
-            "const": True,
-            "description": "Present only on the owner's user agent: no harness; lifecycle and credential methods are refused.",
-        },
-        "userActor": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Present only on a user agent: the user:<owner> every machine's instance shares.",
-        },
         "status": {"type": "string", "minLength": 1},
         "harness": {"type": ["string", "null"]},
         "runtime": {"type": ["string", "null"]},
@@ -410,6 +402,16 @@ def agent_status_row(*, with_activity: bool) -> dict[str, Any]:
         "sessionId",
         "heartbeatAgeSeconds",
     ]
+    if include_user_agent:
+        properties["userAgent"] = {
+            "const": True,
+            "description": "Present on the owner's user agent in an explicit inventory read.",
+        }
+        properties["userActor"] = {
+            "type": "string",
+            "minLength": 1,
+            "description": "User address recorded for this agent.",
+        }
     if not with_activity:
         del properties["activityHints"]
         required = [

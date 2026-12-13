@@ -22,6 +22,7 @@ from mobe.core.domain.messaging.inbox import (
 from mobe.core.domain.messaging.inbox.links.io import (
     CorrelatedInboxEventRouter,
     InboxDeliveryIoAdapter,
+    InboxIoError,
 )
 from mobe.core.domain.messaging.inbox.links.local_link import LocalFirstDeliveryTransport
 from mobe.core.domain.pac.actors.daemon import DaemonPacNotificationSender
@@ -49,6 +50,10 @@ def test_pac_notification_from_human_preserves_the_recorded_addresses(golden_dae
         receipt = pac.send(recipient=BOUND_TARGET, sender=original_sender, idempotency_key=f"notice-{index}", **request)
         rows = [row for row in app._inbox.pending_messages(BOUND_TARGET) if row.message_id == receipt]
         assert [(row.sender, row.recipient) for row in rows] == [(original_sender, BOUND_TARGET)]
+
+    with pytest.raises(InboxIoError) as retired:
+        pac.send(recipient=OWNER_USER, sender=OWNER_USER, idempotency_key="retired", **request)
+    assert retired.value.code == "TARGET_UNRESOLVED"
 
 
 def test_report_from_live_agent_uses_the_stored_uid_without_reselecting_the_owner(golden_daemon, monkeypatch):
@@ -104,6 +109,64 @@ def test_persisted_graph_reminder_retries_only_its_recorded_uid_destination(gold
     daemon.workflow_tick()
     assert app._inbox.pending_messages(BOUND_TARGET) == deliveries
     assert not app._inbox.pending_messages(OWNER_USER) and not daemon.user_delivery.requests
+
+
+@pytest.mark.parametrize(("reused_name", "previously_bound"), [(False, False), (True, False), (True, True)])
+def test_missing_graph_creator_reminds_the_bound_uid_when_it_becomes_available(
+    golden_daemon, monkeypatch, reused_name, previously_bound,
+):
+    daemon = golden_daemon(id_form=True)
+    app = daemon.app
+    workflow = daemon.enable_workflows()
+    creator = "agent:op:node-1:former-creator"
+    if reused_name:
+        assert app.agents.create("former-creator").uri != creator
+    if previously_bound:
+        pin_owner(app, monkeypatch)
+    monkeypatch.setattr(app, "user_id", None)
+    reviewer = app.agents.require("beta").uri
+    graph = workflow.start(
+        yaml_text=f"""version: 2
+name: reminder
+on_failure: hold
+nodes:
+  - id: review
+    role: review
+    owner: {reviewer}
+    task: review""",
+        sender=creator, operation_key="removed-creator",
+    )["graphId"]
+    daemon.workflow_tick()
+    fail_node(workflow, graph, "review")
+    app._compose_held_reminder()
+    hour = app._held_reminder
+    hour._clock = daemon.clock.ms
+    hour._wake_delivery = None
+    daemon.clock.advance(7 * HOUR_MS)
+    try:
+        assert hour.run_once() == []
+        assert reminder_rows(workflow, graph) == []
+        pin_owner(app, monkeypatch)
+        notice, = hour.run_once()
+        monkeypatch.setattr(app, "user_id", None)
+        daemon.workflow_tick()
+        waiting, = reminder_rows(workflow, graph)
+        assert waiting["message_id"] is None and waiting["failed_at"] is None
+        assert not app._inbox.pending_messages(BOUND_TARGET)
+        pin_owner(app, monkeypatch, "renamed")
+        daemon.workflow_tick()
+        row, = reminder_rows(workflow, graph)
+        assert row["event_id"] == notice
+        assert row["recipient"] == BOUND_TARGET
+        assert row["sender"] == creator
+        delivery, = app._inbox.pending_messages(BOUND_TARGET)
+        assert delivery.message_id == row["message_id"]
+        assert delivery.sender == creator
+        assert graph in delivery.conversation_id
+        assert b"PAC held-reminder:" in delivery.payload
+        assert hour.run_once() == []
+    finally:
+        hour.close()
 
 
 def _app(tmp_path: Path) -> DaemonApplication:

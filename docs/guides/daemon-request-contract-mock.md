@@ -108,8 +108,11 @@ An explicit `--case` wins over the quality selection.
 ### Case selection inside a scenario
 
 Several cases may share one scenario shape (for example one success case per
-message view). The mock prefers the case whose declared params agree with the
-request; a declared param the request omits is not a conflict. A case may also
+message view). The mock prefers a case whose declared params agree with the
+request; a declared param the request omits is not a conflict. When several
+cases agree, the one that matches the most keys the request supplies wins, and
+ties go to the first declared case. So `feed.list` with only `tag` gets the
+case that declares that tag, not an earlier case that names no tag. A case may also
 answer a request whose declared params disagree only where no published result
 speaks about that field: a caller's own request content (the typed message text
 of a send) keeps the fixed example.
@@ -118,8 +121,8 @@ A declared param that the published result also speaks about is a **selector**
 (`conversationId` and `view` for the chat reads, `spaceId`, `actor`, `name`
 elsewhere). When the request's selector disagrees with every case for the
 selected scenario the mock returns 409 `MOCK_EXAMPLE_MISSING` and no `result`.
-It never answers `message.history(conversationId=unknown)` with
-`conversation-1`'s messages. A method with no case at all for the scenario stays
+It never answers `conversations.history` for an unknown `conversationId` with
+another conversation's messages. A method with no case at all for the scenario stays
 `MOCK_SCENARIO_MISSING`.
 
 Caller-minted identity keys (`idempotencyKey`, `operationKey`) are never

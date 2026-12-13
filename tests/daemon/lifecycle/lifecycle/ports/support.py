@@ -39,12 +39,8 @@ from mobe.kernel import LifecycleMutationRequest
 TERMINAL_WAIT_SECONDS = (
     LIFECYCLE_OPERATION_DEADLINE_SECONDS + LIFECYCLE_WAIT_MARGIN_SECONDS
 )
-# Agent/session lifecycle domain events: the composition layer waits for
-# exactly these events with this timeout (composition.py
-# AgentSessionDomains.call_agent/call_session; wait_agent_lifecycle and
-# wait_session_lifecycle use the same value).
 DOMAIN_EVENT_WAIT_SECONDS = inspect.signature(
-    AgentSessionDomains.call_session
+    AgentSessionDomains.call_agent
 ).parameters["timeout"].default
 # Intermediate observables (attempt records, reconcile ticks, admission
 # rejections, test-double coordination): bounded at the manager's per-step

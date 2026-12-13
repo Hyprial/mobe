@@ -62,10 +62,11 @@ npx vitest run tests/dev-03 --maxWorkers=1
 npm run verify
 npm run verify:production-copy
 npm run verify:safe-r1-build
-npm run verify:safe-r1-browser
 ```
 
-私有浏览器测试覆盖 1440/760/375、根横向溢出、桌面列布局、信息关闭按钮中心命中和真实点击、焦点返回、草稿切换、未知禁止发送、飞书步骤和未接线零请求。截图默认写到 `/tmp/dev03-browser-evidence`，可设置 `DEV03_EVIDENCE_DIR`。
+`verify:safe-r1-browser` 已退役（GUI 重构 F，2026-12-09）：脚本与 `package.json` 条目删除，`npm run verify` 链不再经过它；退役依据见 [KP-075](../reference/known-problems.md#kp-075-npm-run-verify-链上的浏览器旅程脚本与当前界面不一致)。
+
+私有浏览器测试覆盖 1440/760/375、根横向溢出、桌面列布局、信息关闭按钮中心命中和真实点击、焦点返回、草稿切换、未知禁止发送、飞书步骤和未接线零请求。这是迁移到新外壳之前的覆盖面；新外壳下 `j3`、`linked` 只在 1440 宽运行聊天旅程，`j4`–`j7` 不含旅程，以各脚本的结果行为准（KP-075 状态更新 ④）。截图默认写到 `/tmp/dev03-browser-evidence`，可设置 `DEV03_EVIDENCE_DIR`。
 
 本机 `/mnt/d` 是 9p，曾导致 Vitest worker 启动超时。验证使用 ext4 临时副本时必须复制源码、原 package-lock 与配置，按锁安装依赖，并逐字节核对测试对象；报告明确区分工作树执行失败与一致副本通过。不能更改测试配置或放宽断言来掩盖失败。
 

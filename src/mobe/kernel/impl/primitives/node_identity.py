@@ -1,15 +1,22 @@
-"""Canonical local node-id resolution.
+"""Canonical local node-id resolution and shared device-id validation rule.
 
 The node id lives in one file in the MOBE home, minted once when the home
 is created (owner decision, 2026-11-20).  The host name is never read for
 identity; an existing install writes its old value into the file once (see
 the migration guide named in :class:`NodeIdNotConfigured`).
+
+Decision (service device-id rule, 2026-12-11): the device-id character pattern
+(``DEVICE_ID_PATTERN``) and maximum length (``DEVICE_ID_MAX_LENGTH``) live here
+beside ``mint_node_id`` and are exported through ``mobe.kernel`` so the request
+catalog, service-connect, forwarding wire codecs, and desired-state cache all
+enforce one definition that accepts minted ``d.<32 hex>`` ids.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -21,6 +28,21 @@ _LOG = logging.getLogger(__name__)
 
 NODE_ID_FILE = "node-id"
 MIGRATION_GUIDE = "docs/guides/migration-im-push-by-agent-binding.md"
+DEVICE_ID_MAX_LENGTH = 200
+DEVICE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+_DEVICE_ID_RE = re.compile(
+    r"\A" + DEVICE_ID_PATTERN.removeprefix("^").removesuffix("$") + r"\Z"
+)
+
+
+def is_valid_device_id(value: object) -> bool:
+    """Whether *value* satisfies the shared device-id rule (length 1..200)."""
+
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= DEVICE_ID_MAX_LENGTH
+        and _DEVICE_ID_RE.fullmatch(value) is not None
+    )
 
 
 class NodeIdNotConfigured(ValueError):

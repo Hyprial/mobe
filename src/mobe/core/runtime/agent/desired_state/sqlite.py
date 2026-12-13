@@ -43,7 +43,7 @@ from typing import Any
 from mobe.core.app.state_db  import StateDatabase
 from .settlements import HARNESS_SETTLEMENT_SCHEMA
 from .bindings import schema as binding_schema
-from mobe.kernel import DECLARED_HARNESSES
+from mobe.kernel import DECLARED_HARNESSES, Logger
 from mobe.core.edge.adapters.platform.rollback import backup_document
 from mobe.core.edge.adapters.platform.storage import ADAPTER_SCHEMA, read_adapters, insert_adapters, migrate_adapters
 from .services import (
@@ -80,31 +80,6 @@ CREATE TABLE IF NOT EXISTS root_state (
     as_mailbox INTEGER NOT NULL
 );
 """ + _HARNESS_SCHEMA + """
-CREATE TABLE IF NOT EXISTS interactive_sessions (
-    actor TEXT PRIMARY KEY,
-    cwd TEXT NOT NULL,
-    command_json TEXT NOT NULL,
-    source TEXT NOT NULL,
-    session_ref TEXT,
-    runtime TEXT,
-    channel_confirmed INTEGER NOT NULL,
-    channel_build_version TEXT,
-    channel_protocol_version INTEGER,
-    owner_fence INTEGER,
-    channel_lease_digest TEXT,
-    tmux_session TEXT,
-    process_pid INTEGER,
-    process_identity TEXT
-);
-CREATE TABLE IF NOT EXISTS pending_session_agent_effects (
-    effect_id TEXT PRIMARY KEY,
-    correlation_id TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    actor TEXT NOT NULL,
-    harness TEXT,
-    runtime TEXT,
-    session_id TEXT
-);
 CREATE TABLE IF NOT EXISTS lifecycle_resources (
     domain TEXT NOT NULL,
     resource_key TEXT NOT NULL,
@@ -262,54 +237,6 @@ class DesiredStateSqliteShadow:
             self._document_seen = True
         return present
 
-    def insert_session_agent_effects(self, effects: list[Mapping[str, Any]]) -> bool:
-        """Add pending session effects without rewriting the document.
-
-        Recording an effect used to replace every row of every desired-state
-        table (``write_document``), so its cost grew with the number of
-        harnesses and lifecycle resources; at one heartbeat per second per
-        session that saturated the single state writer in production
-        (2026-10-05).  The caller has already validated the merge.
-
-        Returns False, writing nothing, when the document root is gone -- the
-        database was replaced under a cached ``has_document`` -- so the caller
-        writes the whole document instead of rows no document will read.
-        """
-
-        if not effects:
-            return True
-        with self._state_db.transaction(schema=_SCHEMA) as db:
-            if db.execute("SELECT 1 FROM root_state WHERE id = 1").fetchone() is None:
-                self._document_seen = False
-                return False
-            db.executemany(
-                "INSERT OR IGNORE INTO pending_session_agent_effects("
-                "effect_id, correlation_id, operation, actor, harness, runtime, "
-                "session_id) VALUES(?, ?, ?, ?, ?, ?, ?)",
-                [
-                    (
-                        effect["effectId"],
-                        effect["correlationId"],
-                        effect["operation"],
-                        effect["actor"],
-                        effect.get("harness"),
-                        effect.get("runtime"),
-                        effect.get("sessionId"),
-                    )
-                    for effect in effects
-                ],
-            )
-        return True
-
-    def delete_session_agent_effect(self, effect_id: str) -> None:
-        """Retire one pending session effect without rewriting the document."""
-
-        with self._state_db.transaction(schema=_SCHEMA) as db:
-            db.execute(
-                "DELETE FROM pending_session_agent_effects WHERE effect_id = ?",
-                (effect_id,),
-            )
-
     def upsert_lifecycle_rows(
         self,
         resource: Mapping[str, Any],
@@ -420,46 +347,10 @@ class DesiredStateSqliteShadow:
                         "SELECT * FROM harnesses ORDER BY rowid"
                     )
                 ],
-                "interactiveSessions": [
-                    self._session_document(row)
-                    for row in db.execute(
-                        "SELECT * FROM interactive_sessions ORDER BY rowid"
-                    )
-                ],
+                "interactiveSessions": [],
             }
             if int(root["schema_version"]) >= 3:
                 document["adapters"] = read_adapters(db)
-            effects = [
-                {
-                    "effectId": row["effect_id"],
-                    "correlationId": row["correlation_id"],
-                    "operation": row["operation"],
-                    "actor": row["actor"],
-                    **(
-                        {"harness": row["harness"]}
-                        if row["harness"] is not None
-                        else {}
-                    ),
-                    **(
-                        {"runtime": row["runtime"]}
-                        if row["runtime"] is not None
-                        else {}
-                    ),
-                    **(
-                        {"sessionId": row["session_id"]}
-                        if row["session_id"] is not None
-                        else {}
-                    ),
-                }
-                # effect_id order: the order the whole-document write always
-                # produced (effects are merged sorted by id), and independent
-                # of insertion order now that effects are written row by row.
-                for row in db.execute(
-                    "SELECT * FROM pending_session_agent_effects ORDER BY effect_id"
-                )
-            ]
-            if effects:
-                document["pendingSessionAgentEffects"] = effects
             resources = [
                 {
                     "domain": row["domain"],
@@ -615,35 +506,32 @@ class DesiredStateSqliteShadow:
                 ghosts,
             )
 
-    def migrate_interactive_process_identity(self) -> None:
-        """Add the optional PID/birth fence without judging legacy sessions."""
+    def drop_retired_session_tables(self) -> None:
+        """Drop the interactive session tables S9 retired, if a pre-S9 home has them."""
 
         if not self._state_db.exists():
             return
         with self._state_db.read() as db:
-            table = db.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' "
-                "AND name = 'interactive_sessions'"
+            present = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN "
+                "('interactive_sessions', 'pending_session_agent_effects')"
             ).fetchone()
-            if table is None:
-                return
-            columns = {
-                row[1] for row in db.execute("PRAGMA table_info(interactive_sessions)")
-            }
-        if {"process_pid", "process_identity"}.issubset(columns):
+        if present is None:
             return
         with self._state_db.transaction(schema=_SCHEMA) as db:
-            columns = {
-                row[1] for row in db.execute("PRAGMA table_info(interactive_sessions)")
-            }
-            for name, definition in (
-                ("process_pid", "INTEGER"),
-                ("process_identity", "TEXT"),
-            ):
-                if name not in columns:
-                    db.execute(
-                        f"ALTER TABLE interactive_sessions ADD COLUMN {name} {definition}"
+            pending_table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_session_agent_effects'"
+            ).fetchone()
+            if pending_table:
+                count = db.execute("SELECT COUNT(*) FROM pending_session_agent_effects").fetchone()[0]
+                if count:
+                    Logger.daemon(self._state_db.path.parent, name="desired-state").warn(
+                        "desired_state.discarding_session_effects",
+                        discardCount=count,
+                        guide="docs/guides/migration-interactive-sessions-retired.md",
                     )
+            db.execute("DROP TABLE IF EXISTS interactive_sessions")
+            db.execute("DROP TABLE IF EXISTS pending_session_agent_effects")
 
     @staticmethod
     def _harness_document(row: sqlite3.Row) -> dict[str, Any]:
@@ -717,63 +605,6 @@ class DesiredStateSqliteShadow:
         }
 
     @staticmethod
-    def _session_document(row: sqlite3.Row) -> dict[str, Any]:
-        return {
-            "actor": row["actor"],
-            "cwd": row["cwd"],
-            "command": json.loads(row["command_json"]),
-            "source": row["source"],
-            **(
-                {"sessionRef": row["session_ref"]}
-                if row["session_ref"] is not None
-                else {}
-            ),
-            **(
-                {"runtime": row["runtime"]}
-                if row["runtime"] is not None
-                else {}
-            ),
-            **(
-                {"channelConfirmed": True} if row["channel_confirmed"] else {}
-            ),
-            **(
-                {"channelBuildVersion": row["channel_build_version"]}
-                if row["channel_build_version"] is not None
-                else {}
-            ),
-            **(
-                {"channelProtocolVersion": row["channel_protocol_version"]}
-                if row["channel_protocol_version"] is not None
-                else {}
-            ),
-            **(
-                {"ownerFence": bool(row["owner_fence"])}
-                if row["owner_fence"] is not None
-                else {}
-            ),
-            **(
-                {"channelLeaseDigest": row["channel_lease_digest"]}
-                if row["channel_lease_digest"] is not None
-                else {}
-            ),
-            **(
-                {"tmuxSession": row["tmux_session"]}
-                if row["tmux_session"] is not None
-                else {}
-            ),
-            **(
-                {"processPid": row["process_pid"]}
-                if row["process_pid"] is not None
-                else {}
-            ),
-            **(
-                {"processIdentity": row["process_identity"]}
-                if row["process_identity"] is not None
-                else {}
-            ),
-        }
-
-    @staticmethod
     def _receipt_document(row: sqlite3.Row) -> dict[str, Any]:
         # Mirrors StoredLifecycleReceipt.to_json(): expectedResourceToken is
         # written UNCONDITIONALLY (null when None); correlationId, generation
@@ -817,8 +648,6 @@ class DesiredStateSqliteShadow:
             "root_state",
             "harnesses",
             "adapters",
-            "interactive_sessions",
-            "pending_session_agent_effects",
             "lifecycle_resources",
             "lifecycle_receipts",
             "deprecated_shared_channels",
@@ -872,50 +701,6 @@ class DesiredStateSqliteShadow:
                     _json_text(spec["modelBinding"]) if spec.get("modelBinding") is not None else None,
                 )
                 for spec in _items(document, "providers")
-            ],
-        )
-        db.executemany(
-            "INSERT INTO interactive_sessions("
-            "actor, cwd, command_json, source, session_ref, runtime, "
-            "channel_confirmed, channel_build_version, "
-            "channel_protocol_version, owner_fence, channel_lease_digest, "
-            "tmux_session, process_pid, process_identity) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    session["actor"],
-                    session["cwd"],
-                    _json_text(session["command"]),
-                    session["source"],
-                    session.get("sessionRef"),
-                    session.get("runtime"),
-                    int(bool(session.get("channelConfirmed", False))),
-                    session.get("channelBuildVersion"),
-                    session.get("channelProtocolVersion"),
-                    session.get("ownerFence"),
-                    session.get("channelLeaseDigest"),
-                    session.get("tmuxSession"),
-                    session.get("processPid"),
-                    session.get("processIdentity"),
-                )
-                for session in _items(document, "interactiveSessions")
-            ],
-        )
-        db.executemany(
-            "INSERT INTO pending_session_agent_effects("
-            "effect_id, correlation_id, operation, actor, harness, runtime, "
-            "session_id) VALUES(?, ?, ?, ?, ?, ?, ?)",
-            [
-                (
-                    effect["effectId"],
-                    effect["correlationId"],
-                    effect["operation"],
-                    effect["actor"],
-                    effect.get("harness"),
-                    effect.get("runtime"),
-                    effect.get("sessionId"),
-                )
-                for effect in _items(document, "pendingSessionAgentEffects")
             ],
         )
         db.executemany(

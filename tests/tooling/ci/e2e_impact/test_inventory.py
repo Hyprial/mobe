@@ -19,7 +19,7 @@ def test_every_real_scenario_has_valid_coverage_and_automatic_dependencies() -> 
     snapshot = module.Snapshot(ROOT, "HEAD")
     value = json.loads((ROOT / REGISTRY).read_text())
     mapping = module.coverage(snapshot, value)
-    assert len(mapping) == 27
+    assert len(mapping) == 28
     for identifier, entry in mapping.items():
         row = entry["row"]
         assert f"contract/e2e/{row['runner']}" in entry["dependencies"], identifier
@@ -37,6 +37,13 @@ def test_every_real_scenario_has_valid_coverage_and_automatic_dependencies() -> 
         "contract/e2e/_service_grant_scenario.py",
         "contract/e2e/run-tailcat-org-invite-join.py",
     } <= service_grants["dependencies"]
+    org_network_staging = mapping["E2E-034"]
+    assert org_network_staging["row"]["real_environment_required"] is True
+    assert {
+        "contract/e2e/_org_network_membership_auth.py",
+        "contract/e2e/_org_network_membership_probes.py",
+        "contract/e2e/run-org-network-membership.py",
+    } <= org_network_staging["dependencies"]
 
 
 def test_real_boundary_selection_is_specific() -> None:
@@ -45,7 +52,7 @@ def test_real_boundary_selection_is_specific() -> None:
         "src/mobe/cli/commands/message/outbox.py": {"E2E-001", "E2E-017"},
         "src/mobe/core/domain/pac/routine/execution/service.py": {"E2E-016"},
         "src/mobe/core/domain/pac/views/changed.py": {"E2E-015", "E2E-016", "E2E-018", "E2E-020"},
-        "sidecar/mobe-tailcat/internal/membership/runtime.go": {"E2E-001", "E2E-025", "E2E-029", "E2E-030", "E2E-033"},
+        "sidecar/mobe-tailcat/internal/membership/runtime.go": {"E2E-001", "E2E-025", "E2E-029", "E2E-030", "E2E-033", "E2E-034"},
         "src/mobe/core/domain/cells/service_grants/service.py": {"E2E-033"},
     }
     for path, expected in examples.items():

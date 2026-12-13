@@ -97,7 +97,7 @@ composition), never in product components, routes or interaction logic.
 | Area | Ordinary M1 source entry | Explicit development preview |
 | --- | --- | --- |
 | Shared shell, navigation and responsive layout | Shared implementation | Shared implementation |
-| Chat | Real `message.query` / `message.history` reads; send remains unavailable until its contract is registered | Labelled fixture conversation |
+| Chat | Real `message.query` / `conversations.list` / `conversations.history` reads; send remains unavailable until its contract is registered | Labelled fixture conversation |
 | Agent/contacts | Same generated client for list/create/start/stop; missing methods are unavailable | Fixture composition |
 | Organization | Same generated client through `createOrgLiveSource` | Fixture composition |
 | Settings | Reviewed hosts/top-snapshot/provider adapters through the same client; unregistered settings remain unavailable | Fixture composition |

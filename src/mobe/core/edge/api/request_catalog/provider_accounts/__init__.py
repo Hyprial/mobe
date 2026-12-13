@@ -41,7 +41,45 @@ ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
 PROVIDER = obj(
     {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
 )
+CHOICE = obj(
+    {
+        "provider": NAME,
+        "label": TEXT,
+        "kind": {"enum": ["api-key", "subscription"]},
+    }
+)
+KEY_CAPABILITY = obj({"keyId": TEXT, "canRemove": FLAG, "canSetEnabled": FLAG})
+ACCOUNT_CAPABILITY = obj({"accountId": TEXT, "canRemove": FLAG, "canSetEnabled": FLAG})
+CAPABILITY = obj(
+    {
+        "provider": NAME,
+        "canImportKey": FLAG,
+        "canAddAccount": FLAG,
+        "canSetEnabled": FLAG,
+        "keys": items(KEY_CAPABILITY),
+        "accounts": items(ACCOUNT_CAPABILITY),
+    }
+)
+CATALOG = obj({"choices": items(CHOICE), "capabilities": items(CAPABILITY)})
 OP = obj({"operationId": NAME})
+STATUS = obj(
+    {
+        "operationId": NAME,
+        "waitSeconds": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 900,
+            "x-mobe-http-forbidden": True,
+            "description": (
+                "Local IPC only. Park the read for up to this many seconds. It"
+                " answers at a terminal state, when verificationUrl or userCode"
+                " differs from the start of this wait, or when the wait runs out;"
+                " a client that disconnects ends it. Omitted or 0 reads once."
+            ),
+        },
+    },
+    ["operationId"],
+)
 FLOW = obj(
     {
         "operationId": NAME,
@@ -78,8 +116,30 @@ REMOVED = {
     "properties": {**TARGET["properties"], "state": {"const": "removed"}},
     "required": ["provider", "state"],
 }
+SET_ENABLED = obj(
+    {
+        "provider": NAME,
+        "scope": {"enum": ["provider", "key"]},
+        "enabled": FLAG,
+        "keyId": TEXT,
+    },
+    ["provider", "scope", "enabled"],
+)
+SET_ENABLED["oneOf"] = [
+    {
+        "type": "object",
+        "properties": {"scope": {"const": "provider"}},
+        "not": {"type": "object", "required": ["keyId"]},
+    },
+    {
+        "type": "object",
+        "properties": {"scope": {"const": "key"}},
+        "required": ["keyId"],
+    },
+]
 METHODS = {
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
+    "user.provider.catalog": (obj({}), CATALOG),
     "user.provider.login": (
         LOGIN,
         {
@@ -95,20 +155,25 @@ METHODS = {
         },
     ),
     "user.provider.logout": (TARGET, REMOVED),
-    "user.provider.login.status": (OP, FLOW),
+    "user.provider.login.status": (STATUS, FLOW),
     "user.provider.login.cancel": (OP, obj({"operationId": NAME, "accepted": {"const": True}})),
     "user.provider.login.callback": (obj({"operationId": NAME, "callbackUrl": SECRET}), FLOW),
+    "user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),
 }
 _ERRORS = {
     "unknown_preset": (ipc_errors.TARGET_NOT_FOUND, "No matching gateway preset or configured account service."),
     "already_configured": (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "This ID is already configured."),
     "target_not_found": (
         ipc_errors.TARGET_NOT_FOUND,
-        "The requested account, key or login does not exist.",
+        "The requested entry, account, key or login does not exist.",
     ),
     "last_key_in_use": (
         ipc_errors.MODEL_CONFIGURATION_CONFLICT,
-        "Enable another key before removing the last key in use.",
+        "Enable another key before disabling or removing the last key in use.",
+    ),
+    "managed_provider": (
+        ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+        "This entry is managed by a service grant and cannot be changed directly.",
     ),
     "account_discovery_disabled": (
         ipc_errors.MODEL_AUTH_UNAVAILABLE,
@@ -122,6 +187,18 @@ _ERRORS = {
     "request_refused": (
         ipc_errors.MODEL_UPSTREAM_ERROR,
         "The model service refused the request.",
+    ),
+}
+_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled"})
+_LEDGER_UNAVAILABLE = MethodError(
+    ipc_errors.PROVIDER_STORE_UNAVAILABLE,
+    data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
+    description="The local grant ledger could not be read.",
+)
+_SWITCH_ERRORS = {
+    "switch_unavailable": (
+        ipc_errors.UNSUPPORTED_CAPABILITY,
+        "This model gateway version does not support changing enabled state.",
     ),
 }
 _UNAVAILABLE = (
@@ -146,11 +223,16 @@ def handle(action, app, params, *, trusted_message_origin=None):
                     "Write-only input must fit in 16384 UTF-8 bytes.",
                 )
     accounts = app.provider_accounts
+    data = None
     try:
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
+        if action == "catalog":
+            return accounts.catalog()
         if action == "logout":
             return accounts.logout(**params)
+        if action == "setEnabled":
+            return accounts.set_enabled(**params)
         if action == "login":
             if params["kind"] == "api-key":
                 return accounts.import_key(params["provider"], params["secret"], new=params.get("new", False))
@@ -160,26 +242,36 @@ def handle(action, app, params, *, trusted_message_origin=None):
             return accounts.callback(operation, params["callbackUrl"])
         if action == "login.cancel":
             return accounts.cancel(operation)
-        return accounts.status(operation)
+        return accounts.status(operation, wait_seconds=params.get("waitSeconds", 0))
     except ModelProviderError as error:
-        code, message = _ERRORS.get(error.reason, _UNAVAILABLE)
+        if action in _LEDGER_ACTIONS and error.reason == "grant_ledger_unreadable":
+            code = _LEDGER_UNAVAILABLE.code
+            message = _LEDGER_UNAVAILABLE.description
+            data = {"reason": "grant-ledger-unreadable"}
+        else:
+            mapping = {**_ERRORS, **_SWITCH_ERRORS} if action == "setEnabled" else _ERRORS
+            code, message = mapping.get(error.reason, _UNAVAILABLE)
     except Exception:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
-    raise DaemonRequestError(code, message)
+    raise DaemonRequestError(code, message, data)
 
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "login.status")
-    errors = {code for code, _ in (*_ERRORS.values(), _UNAVAILABLE)} | {
+    read = action in ("list", "catalog", "login.status")
+    mapped = (*_ERRORS.values(), *_SWITCH_ERRORS.values()) if action == "setEnabled" else _ERRORS.values()
+    errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }
+    declared = [MethodError(code) for code in sorted(errors)]
+    if action in _LEDGER_ACTIONS:
+        declared.append(_LEDGER_UNAVAILABLE)
     return MethodSpec(
         name=name,
         owner="daemon.provider-accounts",
         params_schema=schemas[0],
         result_schema=schemas[1],
-        errors=tuple(MethodError(code) for code in sorted(errors)),
+        errors=tuple(declared),
         mode="unary",
         mutates=not read,
         retry="safe" if read else "never",

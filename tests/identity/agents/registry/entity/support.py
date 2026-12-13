@@ -1,6 +1,13 @@
 """The Agent entity: identity, uniqueness, liveness, handover and destroy.
 
 Design: docs/notes/design-agent-entity.md (decisions A1, A2, A5, A6, A7, A9).
+
+Decision (S9-A, 2026-12-08): the legacy ``session.register`` family is gone,
+so no request writes an interactive session row any more.  Decision (S9
+layer F, 2026-12-09): the table is deleted with the code that fenced,
+switched, reaped and reported its rows, and ``restore_interactive_session``
+went with it; tests that need an online member use
+``tests.support.members.bring_member_online``.
 """
 
 from __future__ import annotations
@@ -190,7 +197,7 @@ _TEST_APPLICATIONS: list[DaemonApplication] = []
 
 
 @pytest.fixture(autouse=True)
-def _close_test_applications():  # type: ignore[no-untyped-def]
+def _close_test_applications(actor_host):  # type: ignore[no-untyped-def]
     yield
     while _TEST_APPLICATIONS:
         app = _TEST_APPLICATIONS.pop()
@@ -267,7 +274,9 @@ def official_uri(app: DaemonApplication, name: str = "foo") -> str:
 
 
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
-    return app.handle(
+    """Launch ``name`` headless through the daemon's internal start funnel."""
+
+    return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
     )
@@ -275,28 +284,6 @@ def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str,
 
 
 
-
-
-def register_interactive(
-    app: DaemonApplication,
-    actor: str,
-    *,
-    session_ref: str = "session-1",
-    source: str = "claude-channel",
-    runtime: str = "claude_interactive",
-) -> dict[str, Any]:
-    return app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": "/work",
-            "command": ["claude"],
-            "source": source,
-            "runtime": runtime,
-            "channelConfirmed": True,
-        },
-    )
 
 
 def message_for(recipient: str, message_id: str = "message-1") -> InboxMessage:

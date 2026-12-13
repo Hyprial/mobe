@@ -7,7 +7,11 @@ A parameter or ``self`` attribute annotated with an in-tree class resolves to
 that class's own method, unless the class is extended, is a Protocol/ABC, or
 lacks a concrete definition; those keep the conservative name fallback.
 Relative imports in a package ``__init__`` resolve against the package itself,
-so re-exported annotations reach the defining module.
+so re-exported annotations reach the defining module. OrgNetworkService receives
+an OrgFs protocol in its constructor. Its storage calls also reach matching
+replicated-space implementations when the method name is common elsewhere.
+Migrated workflow and PAC callbacks are resolved at the exact
+``MethodRegistry.invoke`` call to ``binding.handler``.
 Existing root/caller/boundary paths live in a reviewed baseline; only a newly
 reachable path fails CI. Runtime owner tracing covers dynamic protocol dispatch
 that this stdlib-only graph cannot resolve.
@@ -29,11 +33,42 @@ from typing import Any
 DEFAULT_BASELINE = Path("scripts/ci/network-reachability-baseline.json")
 IPC_MODULE = "mobe.core.edge.api.ipc.router"
 IPC_ROOT_SUFFIX = "._IpcDispatchMixin.handle"
+METHOD_REGISTRY_TYPE = "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
+REGISTRY_INVOKE = f"{METHOD_REGISTRY_TYPE}.invoke"
 IMPORTED_RECEIVER_TYPES = {
-    "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": (
-        "mobe.core.edge.api.request_catalog.registry.MethodRegistry"
-    ),
+    "mobe.core.edge.api.request_catalog.METHOD_REGISTRY": METHOD_REGISTRY_TYPE,
 }
+REGISTRY_HANDLERS = frozenset(
+    f"mobe.core.edge.api.request_catalog.{path}"
+    for path in (
+        "workflow.control._handle_dispatch_matrix_resolve",
+        "workflow.control._handle_workflow_remote_current",
+        "workflow.control._handle_workflow_worker_stop",
+        "workflow.control._handle_workflow_worker_restart",
+        "workflow.control._handle_workflow_start",
+        "workflow.control._handle_workflow_plan",
+        "workflow.control._handle_workflow_expansion_plan",
+        "workflow.control._handle_workflow_complete",
+        "workflow.control._handle_workflow_fail",
+        "workflow.state._handle_workflow_status",
+        "workflow.state._handle_workflow_node_inspect",
+        "workflow.state._handle_workflow_cancel",
+        "workflow.state._handle_workflow_history_status",
+        "pac_control._handle_pac_flag_set",
+        "pac_control._handle_pac_flag_reset",
+        "pac_control._handle_pac_graph_activate",
+        "pac_control._handle_pac_graph_close",
+        "pac_control._handle_pac_actor_stop",
+        "maintenance.controls._handle_autoupdate_trigger",
+        "maintenance.controls._handle_down",
+        "maintenance.process_status._handle_ps",
+        "restore_light._handle_ping",
+        "restore_light._handle_shutdown",
+        "worker_relay._handle_worker_channel_request",
+    )
+)
+ORG_NETWORK_SERVICE = "mobe.core.domain.cells.kinds.org.network.service.OrgNetworkService"
+REPLICATED_SPACES = "mobe.core.edge.adapters.storage.replicated_spaces."
 
 # Exact effect ports from network-daemon-decoupling §8.2.  Calls through an
 # injected receiver resolve conservatively to every matching method name.
@@ -405,6 +440,8 @@ def _resolve_calls(
         parts = _attribute(call)
         if parts is None:
             continue
+        if function.name == REGISTRY_INVOKE and parts == ("binding", "handler"):
+            edges.update(REGISTRY_HANDLERS)
         imported = aliases.get(parts[0])
         if imported is not None:
             receiver = IMPORTED_RECEIVER_TYPES.get(imported)
@@ -421,6 +458,8 @@ def _resolve_calls(
             edges.add(annotated)
             continue
         candidates = by_short_name.get(parts[-1], set())
+        if function.name.rpartition(".")[0] == ORG_NETWORK_SERVICE and parts[:-1] == ("self", "_fs"):
+            edges.update(method for method in candidates if method.startswith(REPLICATED_SPACES))
         if len(parts) == 2 and parts[0] in {"self", "cls"}:
             same_owner = f"{function.name.rsplit('.', 1)[0]}.{parts[-1]}"
             if same_owner in functions:
@@ -510,6 +549,8 @@ def scan(
         )
         for name, function in functions.items()
     }
+    missing_handlers = graph.get(REGISTRY_INVOKE, set()) - functions.keys()
+    errors.extend({"kind": "missing-registry-handler", "handler": name} for name in sorted(missing_handlers))
     roots = sorted(
         name
         for name in functions

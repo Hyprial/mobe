@@ -60,7 +60,7 @@ NEVER_READY_WORKER = ROOT / "tests" / "fixtures" / "lark" / "never_ready_lark_wo
 # --------------------------------------------------------------------------- #
 
 def _never_ready_supervisor(
-    tmp_path: Path, *, startup_timeout: float, start_confirm_timeout: float
+    tmp_path: Path, *, startup_timeout: float, start_confirm_timeout: float, actor_host
 ) -> AdapterRuntime:
     home = tmp_path / "home"
     secret = home / "secrets" / "lark-wedge.json"
@@ -74,7 +74,7 @@ def _never_ready_supervisor(
         config_store=PersistentConfigStore(home, tmp_path / "state"),
         command=[sys.executable, str(NEVER_READY_WORKER)],
         startup_timeout=startup_timeout,
-    )
+    actor_host=actor_host)
     channels = ChannelConfiguration(
         gateways=(
             LarkGatewayConfig(
@@ -89,11 +89,11 @@ def _never_ready_supervisor(
         launcher,
         channels,
         start_confirm_timeout=start_confirm_timeout,
-    )
+    actor_host=actor_host)
 
 
 def test_start_returns_promptly_and_never_fakes_online_for_a_stuck_worker(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     # The worker never signals on the dedicated fd, so it can never confirm
     # online within the launcher's 5s startup window.  Before the fix, `start`
@@ -101,7 +101,7 @@ def test_start_returns_promptly_and_never_fakes_online_for_a_stuck_worker(
     # the bounded confirmation and reports the adapter as still starting.
     supervisor = _never_ready_supervisor(
         tmp_path, startup_timeout=5.0, start_confirm_timeout=0.5
-    )
+    , actor_host=actor_host)
     try:
         began = time.monotonic()
         try:

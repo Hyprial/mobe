@@ -41,7 +41,7 @@ def test_process_completes_turn_records_progress_tools_and_facts(tmp_path: Path)
         spec,
         command=fake_acp_command(),
         env={"FAKE_ACP_MODE": "normal"},
-        on_turn_completed=lambda delivery, result, **kw: completed_calls.append(
+        on_turn_completed=lambda delivery, result, *, turn_id, **kw: completed_calls.append(
             (delivery.delivery_id, result.status, kw["tool_names"])
         ),
         reconnect_delay_seconds=0.01,

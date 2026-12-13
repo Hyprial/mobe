@@ -42,6 +42,10 @@ from mobe.cli.commands.log import log as _log_command  # noqa: F401
 from mobe.cli.commands.message.observe import trajectory as _observe_trajectory  # noqa: F401
 from mobe.cli.commands.init.init import init_app
 from mobe.cli.commands.daemon.commands import daemon_app
+from mobe.cli.commands.daemon.proxy import (
+    proxy_app as daemon_proxy_app,
+    proxy_set_app as daemon_proxy_set_app,
+)
 from mobe.cli.commands.daemon import service as _daemon_service  # noqa: F401
 from mobe.cli.commands.service import service_app
 from mobe.cli.commands.agent.runtime import start as _agent_start  # noqa: F401
@@ -73,8 +77,11 @@ from mobe.cli.commands.agent.harness_args import (
 from mobe.cli.commands.agent.provider import provider_app
 from mobe.cli.commands.agent.runtime.tiers import tiers_app
 from mobe.cli.commands.user.commands import user_app
+from mobe.cli.commands.user.device import device_app as user_device_app
+from mobe.cli.commands.user.device import pairing_app as user_pairing_app
+from mobe.cli.commands.user.device import receiver_app as user_receiver_app
 from mobe.cli.commands.user.key import key_app as user_key_app
-from mobe.cli.commands.user.provider import provider_app as user_provider_app
+from mobe.cli.commands.provider import provider_app as model_provider_app
 from mobe.cli.commands.adapter.admin import adapter_app, scopes_app
 from mobe.cli.commands.adapter import authorize as _adapter_authorize  # noqa: F401
 from mobe.cli.commands.adapter.routes import route_app
@@ -137,10 +144,15 @@ def build_app(runtime: CliRuntime) -> typer.Typer:
     runtime.add_family(adapter_app, name="adapter")
     runtime.add_family(daemon_app, name="daemon")
     runtime.add_family(upgrade_app, name="upgrade", parent=daemon_app)
+    runtime.add_family(daemon_proxy_set_app, name="set", parent=daemon_proxy_app)
+    runtime.add_family(daemon_proxy_app, name="proxy", parent=daemon_app)
     runtime.add_family(service_app, name="service", parent=org_app)
     runtime.add_family(socialware_app, name="socialware")
+    runtime.add_family(user_device_app, name="device", parent=user_app)
+    runtime.add_family(user_pairing_app, name="pairing", parent=user_device_app)
+    runtime.add_family(user_receiver_app, name="receiver", parent=user_device_app)
     runtime.add_family(user_key_app, name="key", parent=user_app)
-    runtime.add_family(user_provider_app, name="provider", parent=user_app)
+    runtime.add_family(model_provider_app, name="provider")
     runtime.add_family(message_app, name="message")
     runtime.add_family(config_app, name="config")
     runtime.add_family(agent_app, name="agent")

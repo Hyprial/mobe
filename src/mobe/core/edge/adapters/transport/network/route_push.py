@@ -518,13 +518,13 @@ def selected_route_available(app, adapter: str, route: str) -> bool:
     return _resolve_selection(app, adapter, route) is not None
 
 
-def push_selected_route(app, adapter, route, request):
+def push_selected_route(app, adapter, route, request, *, admitted=None, expected_route=None):
     from mobe.core.runtime.ports.interface import UserDeliveryResult
 
     try:
         posted = push_to_adapter_route(
             app, adapter=adapter, route=route, text=request.message, sender=request.sender,
-            idempotency_key=request.operation_key,
+            idempotency_key=request.operation_key, admitted=admitted, expected_route=expected_route,
         )
     except PushFailure as error:
         definite = error.state == NOT_SENT and not error.posts

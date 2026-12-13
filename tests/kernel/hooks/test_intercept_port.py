@@ -219,7 +219,7 @@ def test_document_factory_resolves_on_the_invocation_thread() -> None:
 
     def factory() -> dict[str, object]:
         factory_threads.append(threading.get_ident())
-        return {"event": "delivery.prepared", "context": {"recentRecaps": []}}
+        return {"event": "delivery.prepared", "context": {"items": []}}
 
     invoker = _Invoker("context text")
     port = HookInterceptPort(invoke=invoker)
@@ -234,7 +234,7 @@ def test_document_factory_resolves_on_the_invocation_thread() -> None:
     assert _decide(port, request).text == "context text"
     caller = threading.get_ident()
     assert factory_threads and factory_threads[0] != caller
-    assert invoker.calls[0][1]["context"] == {"recentRecaps": []}
+    assert invoker.calls[0][1]["context"] == {"items": []}
     assert port.close(2.0)
 
 

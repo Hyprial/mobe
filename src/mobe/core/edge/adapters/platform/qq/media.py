@@ -13,15 +13,13 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.core.edge.adapters.platform.common.transport import (
+from mobe.core.runtime.ports import (
+    AdapterInstanceRef,
     HttpAccepted,
     HttpEffectState,
+    NativeMediaAuthority,
     NativeMediaDenied,
     NativeMediaScope,
-    SealedNativeMediaAuthority,
-)
-from mobe.core.edge.adapters.platform.contracts import (
-    AdapterInstanceRef,
     NativeTargetResolution,
     PartSubmission,
     SealedProviderMediaRef,
@@ -119,7 +117,7 @@ class QQMedia:
         self,
         *,
         rest: QQRestWire,
-        authority: SealedNativeMediaAuthority,
+        authority: NativeMediaAuthority,
         store: QQOperationStore,
         instance: AdapterInstanceRef,
         app_id: str,

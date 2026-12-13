@@ -1,10 +1,20 @@
 """P1-P10, G3p, G4p, G5: the pi attach carrier on the send-links contract.
 
-Runs the shipped ``pi_harness_attach.ts`` under node against the fake daemon
-(see ``_pi_attach_support``). The carrier injects daemon-rendered batch text,
-reports ``session.turn.started``/``ended`` with one reportId and retries them,
-asks ``message.settle_hint`` per injected id at the turn end and obeys it, and
-never replies on anyone's behalf (wp5c.md 2, 5, 6.1).
+Runs the shipped ``pi_harness_attach.ts`` under node against the member-mode
+rig (see ``_pi_attach_support``). The carrier injects daemon-rendered batch
+text, reports ``agent.member.turn.started``/``ended`` to its member relay with
+one reportId and retries them, asks ``message.settle_hint`` per injected id at
+the turn end and obeys it, and never replies on anyone's behalf (wp5c.md 2, 5,
+6.1).
+
+S9 decisions: the extension runs in member mode only.  Shutdown flushes the
+turn reports and never unregisters.  A restarted extension is a new producer
+on the same relay and session.
+
+KP-300: P7 pins both halves.  A kept message is not re-injected in the same
+daemon epoch, and is re-injected exactly once after an epoch change: the
+re-wake drops the successor cursor, because a successor capture never repeats
+a predecessor member, so the next capture starts without one.
 """
 from __future__ import annotations
 
@@ -18,7 +28,10 @@ from tests.daemon.harnesses.pi.extension._pi_attach_support import (
     ATTACH_EXTENSION,
     BODY_SENTINEL,
     POLL_MS,
+    HELLO,
     SDK_AVAILABLE,
+    TURN_ENDED,
+    TURN_STARTED,
     Carrier,
     carrier_for,
     ACTOR,
@@ -63,7 +76,7 @@ def _turn_frames(carrier: Carrier) -> list[tuple[int, str, dict[str, Any]]]:
     return [
         (index, str(f["method"]), f["params"])
         for index, f in enumerate(frames)
-        if f["method"] in {"session.turn.started", "session.turn.ended"}
+        if f["method"] in {TURN_STARTED, TURN_ENDED}
     ]
 
 
@@ -85,7 +98,7 @@ def _index_of(carrier: Carrier, method: str, nth: int = 0) -> int:
 # --------------------------------------------------------------------------- #
 # Interactive principal carrier
 # --------------------------------------------------------------------------- #
-def test_session_ref_file_registers_the_interactive_carrier(tmp_path: Path) -> None:
+def test_session_ref_file_binds_the_interactive_carrier(tmp_path: Path) -> None:
     binding = tmp_path / "session-ref"
     binding.write_text(SESSION_REF + "\n", encoding="utf-8")
     binding.chmod(0o666)
@@ -99,8 +112,8 @@ def test_session_ref_file_registers_the_interactive_carrier(tmp_path: Path) -> N
     )
     try:
         rig.command({"cmd": "start"})
-        _wait_until(lambda: bool(rig.daemon.frames_for("session.register")))
-        registration = rig.daemon.frames_for("session.register")[0]["params"]
+        _wait_until(lambda: bool(rig.daemon.frames_for(HELLO)))
+        registration = rig.daemon.frames_for(HELLO)[0]["params"]
         assert registration["actor"] == ACTOR
         assert registration["sessionRef"] == SESSION_REF
     finally:
@@ -211,15 +224,15 @@ def test_turn_boundaries_are_reported_in_order(carrier: Carrier) -> None:
     carrier.command({"cmd": "start"})
     _wait_sent(carrier)
     carrier.command({"cmd": "agent_start"})
-    carrier.wait_for_frames("session.turn.started", 1)
+    carrier.wait_for_frames(TURN_STARTED, 1)
     carrier.command({"cmd": "consumed"})
     carrier.command({"cmd": "agent_end"})
     carrier.command({"cmd": "settled"})
-    carrier.wait_for_frames("session.turn.ended", 1)
+    carrier.wait_for_frames(TURN_ENDED, 1)
     carrier.wait_for_frames("message.settle_hint", 1)
 
     turns = _turn_frames(carrier)
-    assert [m for _, m, _ in turns] == ["session.turn.started", "session.turn.ended"]
+    assert [m for _, m, _ in turns] == [TURN_STARTED, TURN_ENDED]
     started, ended = turns[0][2], turns[1][2]
     assert started["reportId"] and started["actor"] and started["sessionRef"]
     assert ended["reportIds"] == [started["reportId"]]
@@ -228,7 +241,7 @@ def test_turn_boundaries_are_reported_in_order(carrier: Carrier) -> None:
 
 
 def test_started_is_accepted_before_the_batch_capture(carrier: Carrier) -> None:
-    carrier.daemon.turn_delay["session.turn.started"] = 0.3
+    carrier.daemon.turn_delay[TURN_STARTED] = 0.3
     carrier.daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
     _wait_sent(carrier)
@@ -237,13 +250,11 @@ def test_started_is_accepted_before_the_batch_capture(carrier: Carrier) -> None:
     with d._lock:
         frames = list(d.frames)
         times = list(d.received_at)
-    started = next(i for i, f in enumerate(frames) if f["method"] == "session.turn.started")
+    started = next(i for i, f in enumerate(frames) if f["method"] == TURN_STARTED)
     captured = next(
         i for i, f in enumerate(frames) if f["method"] == "message.pending.batch"
     )
     assert started < captured
-    # The daemon held its answer for 0.3 s: batch capture can only have been
-    # sent after that answer arrived.
     assert times[captured] - times[started] >= 0.28
 
 
@@ -257,7 +268,7 @@ def test_retry_exhaustion_reports_failed_and_settles_nothing(carrier: Carrier) -
     carrier.command({"cmd": "agent_start"})
     for _ in range(3):
         carrier.command({"cmd": "settled"})
-    ended = carrier.wait_for_frames("session.turn.ended", 1)
+    ended = carrier.wait_for_frames(TURN_ENDED, 1)
     assert ended[0]["params"]["status"] == "failed"
     carrier.command({"cmd": "settled"})
     time.sleep(POLL_MS * 8 / 1000)
@@ -269,10 +280,7 @@ def test_retry_exhaustion_reports_failed_and_settles_nothing(carrier: Carrier) -
     assert any(n["type"] == "warning" for n in carrier.command({"cmd": "noop"})["notifications"])
 
 
-# --------------------------------------------------------------------------- #
-# P7: keep is not reinjected until a daemon epoch change
-# --------------------------------------------------------------------------- #
-def test_kept_message_is_not_reinjected_until_rewake(carrier: Carrier) -> None:
+def test_kept_message_is_not_reinjected(carrier: Carrier) -> None:
     carrier.daemon.hints = {"m-1": "keep"}
     carrier.daemon.pending.append(request_message("m-1", "status?"))
     carrier.command({"cmd": "start"})
@@ -282,13 +290,33 @@ def test_kept_message_is_not_reinjected_until_rewake(carrier: Carrier) -> None:
     time.sleep(POLL_MS * 12 / 1000)
     assert len(carrier.command({"cmd": "noop"})["sent"]) == 1
     assert carrier.daemon.frames_for("message.ack") == []
+    assert carrier.daemon.frames_for("message.reply") == []
+
+
+def test_kept_message_is_reinjected_once_after_a_daemon_epoch_change(
+    carrier: Carrier,
+) -> None:
+    carrier.daemon.hints = {"m-1": "keep"}
+    carrier.daemon.pending.append(request_message("m-1", "status?"))
+    carrier.command({"cmd": "start"})
+    _wait_sent(carrier)
+    _run_turn(carrier)
+    carrier.wait_for_frames("message.settle_hint", 1)
+    time.sleep(POLL_MS * 12 / 1000)
+    assert len(carrier.command({"cmd": "noop"})["sent"]) == 1
 
     carrier.daemon.epoch = "epoch-2"
     answer = _wait_sent(carrier, 2)
+    assert "m-1" in answer["sent"][1]["text"]
+    _run_turn(carrier)
+    carrier.wait_for_frames("message.settle_hint", 2)
     time.sleep(POLL_MS * 12 / 1000)
-    answer = carrier.command({"cmd": "noop"})
-    assert len(answer["sent"]) == 2
+
+    assert len(carrier.command({"cmd": "noop"})["sent"]) == 2
+    assert carrier.daemon.frames_for("message.ack") == []
     assert carrier.daemon.frames_for("message.reply") == []
+    assert [m["messageId"] for m in carrier.daemon.pending] == ["m-1"]
+    assert len(carrier.daemon.frames_for(TURN_STARTED)) == 2
 
 
 # --------------------------------------------------------------------------- #
@@ -297,13 +325,12 @@ def test_kept_message_is_not_reinjected_until_rewake(carrier: Carrier) -> None:
 def test_shutdown_with_open_turn_reports_failed(carrier: Carrier) -> None:
     carrier.command({"cmd": "start"})
     carrier.command({"cmd": "agent_start"})
-    carrier.wait_for_frames("session.turn.started", 1)
+    carrier.wait_for_frames(TURN_STARTED, 1)
     carrier.command({"cmd": "shutdown"})
-    ended = carrier.wait_for_frames("session.turn.ended", 1)
-    carrier.wait_for_frames("session.unregister", 1)
+    ended = carrier.wait_for_frames(TURN_ENDED, 1)
 
     assert ended[0]["params"]["status"] == "failed"
-    assert _index_of(carrier, "session.turn.ended") < _index_of(carrier, "session.unregister")
+    assert not [m for m in carrier.daemon.methods() if m.startswith("session.")]
 
 
 # --------------------------------------------------------------------------- #
@@ -313,17 +340,21 @@ def _ended_ids(carrier: Carrier) -> list[str]:
     return [
         rid
         for _, m, p in _turn_frames(carrier)
-        if m == "session.turn.ended"
+        if m == TURN_ENDED
         for rid in p["reportIds"]
     ]
 
 
 def test_turn_report_retries_with_the_same_report_id(tmp_path: Path) -> None:
-    # (a) accepted by the daemon, response lost: retried, accepted once.
+    """(a) a lost response is retried and accepted once; (b) a failure before
+    arrival is retried; (c) an unconfirmed start holds the end and keeps its id;
+    (d) SESSION_SUPERSEDED drops the queue and nothing is sent again.
+    """
+
     a = tmp_path / "a"
     a.mkdir()
     with carrier_for(a) as rig:
-        rig.daemon.drop_response["session.turn.ended"] = 1
+        rig.daemon.drop_response[TURN_ENDED] = 1
         rig.command({"cmd": "start"})
         rig.command({"cmd": "agent_start"})
         rig.command({"cmd": "agent_end"})
@@ -332,11 +363,10 @@ def test_turn_report_retries_with_the_same_report_id(tmp_path: Path) -> None:
         assert len(set(_ended_ids(rig))) == 1
         assert len([t for t in rig.daemon.accepted_turns if t[0] == "ended"]) == 1
 
-    # (b) failed before arrival: the next tick retries and succeeds.
     b = tmp_path / "b"
     b.mkdir()
     with carrier_for(b) as rig:
-        rig.daemon.fail_next("session.turn.ended", "DAEMON_BUSY")
+        rig.daemon.fail_next(TURN_ENDED, "DAEMON_BUSY")
         rig.command({"cmd": "start"})
         rig.command({"cmd": "agent_start"})
         rig.command({"cmd": "settled"})
@@ -344,27 +374,25 @@ def test_turn_report_retries_with_the_same_report_id(tmp_path: Path) -> None:
         assert len(set(_ended_ids(rig))) == 1
         assert len(_ended_ids(rig)) == 2
 
-    # (c) started unconfirmed: ended is not sent and the id does not change.
     c = tmp_path / "c"
     c.mkdir()
     with carrier_for(c) as rig:
-        rig.daemon.fail_next("session.turn.started", "DAEMON_BUSY", times=1000)
+        rig.daemon.fail_next(TURN_STARTED, "DAEMON_BUSY", times=1000)
         rig.command({"cmd": "start"})
         rig.command({"cmd": "agent_start"})
         rig.command({"cmd": "settled"})
-        _wait_until(lambda: len(rig.daemon.frames_for("session.turn.started")) >= 3)
-        assert rig.daemon.frames_for("session.turn.ended") == []
-        ids = {f["params"]["reportId"] for f in rig.daemon.frames_for("session.turn.started")}
+        _wait_until(lambda: len(rig.daemon.frames_for(TURN_STARTED)) >= 3)
+        assert rig.daemon.frames_for(TURN_ENDED) == []
+        ids = {f["params"]["reportId"] for f in rig.daemon.frames_for(TURN_STARTED)}
         assert len(ids) == 1
-        rig.daemon.clear_errors("session.turn.started")
-        _wait_until(lambda: len(rig.daemon.frames_for("session.turn.ended")) >= 1)
+        rig.daemon.clear_errors(TURN_STARTED)
+        _wait_until(lambda: len(rig.daemon.frames_for(TURN_ENDED)) >= 1)
         assert _ended_ids(rig) == list(ids)
 
-    # (d) SESSION_SUPERSEDED: the queue is dropped, nothing is sent again.
     d = tmp_path / "d"
     d.mkdir()
     with carrier_for(d) as rig:
-        rig.daemon.fail_next("session.turn.started", "SESSION_SUPERSEDED")
+        rig.daemon.fail_next(TURN_STARTED, "SESSION_SUPERSEDED")
         rig.command({"cmd": "start"})
         rig.command({"cmd": "agent_start"})
         rig.command({"cmd": "settled"})
@@ -372,7 +400,7 @@ def test_turn_report_retries_with_the_same_report_id(tmp_path: Path) -> None:
         before = len(_turn_frames(rig))
         time.sleep(POLL_MS * 10 / 1000)
         assert len(_turn_frames(rig)) == before
-        assert rig.daemon.frames_for("session.turn.ended") == []
+        assert rig.daemon.frames_for(TURN_ENDED) == []
 
 
 def test_report_retry_survives_a_timer_that_fires_before_the_deadline(
@@ -384,16 +412,15 @@ def test_report_retry_survives_a_timer_that_fires_before_the_deadline(
     idle session, so the report would be held for good.
     """
 
-    carrier.daemon.fail_next("session.turn.started", "DAEMON_BUSY")
+    carrier.daemon.fail_next(TURN_STARTED, "DAEMON_BUSY")
     carrier.command({"cmd": "start"})
     carrier.command({"cmd": "agent_start"})
-    # Within the first backoff window: the timer is pending, the clock lags.
     carrier.command({"cmd": "skew_clock", "ms": 30, "forMs": 150})
     carrier.command({"cmd": "settled"})
     _wait_until(
         lambda: any(t[0] == "ended" for t in carrier.daemon.accepted_turns), timeout=5.0
     )
-    assert len({f["params"]["reportId"] for f in carrier.daemon.frames_for("session.turn.started")}) == 1
+    assert len({f["params"]["reportId"] for f in carrier.daemon.frames_for(TURN_STARTED)}) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -410,11 +437,11 @@ def test_no_settle_hint_or_ended_between_agent_end_and_agent_settled(
     carrier.command({"cmd": "agent_end"})
     time.sleep(POLL_MS * 8 / 1000)
     assert carrier.daemon.frames_for("message.settle_hint") == []
-    assert carrier.daemon.frames_for("session.turn.ended") == []
+    assert carrier.daemon.frames_for(TURN_ENDED) == []
 
     carrier.command({"cmd": "settled"})
     carrier.wait_for_frames("message.settle_hint", 1)
-    carrier.wait_for_frames("session.turn.ended", 1)
+    carrier.wait_for_frames(TURN_ENDED, 1)
     time.sleep(POLL_MS * 6 / 1000)
     assert len(carrier.daemon.frames_for("message.settle_hint")) == 1
 
@@ -466,6 +493,11 @@ def test_ambiguous_sender_standing_is_rendered_only_by_daemon(
 # P10: R3 and the recorded restart boundary
 # --------------------------------------------------------------------------- #
 def test_extension_restart_boundary_is_recorded(tmp_path: Path) -> None:
+    """Same epoch, a kept message is never injected again; the restarted
+    extension is a new producer whose kept set is lost by design, so the
+    still-pending row is injected once as an ordinary pending message.
+    """
+
     first_dir = tmp_path / "first"
     first_dir.mkdir()
     rig = Carrier(first_dir)
@@ -476,23 +508,16 @@ def test_extension_restart_boundary_is_recorded(tmp_path: Path) -> None:
         _wait_sent(rig)
         _run_turn(rig)
         rig.wait_for_frames("message.settle_hint", 1)
-        # Same epoch, ten polls: a kept message is never injected again.
         polls = len(rig.daemon.frames_for("message.pending.list"))
         _wait_until(lambda: len(rig.daemon.frames_for("message.pending.list")) >= polls + 10)
         assert len(rig.command({"cmd": "noop"})["sent"]) == 1
         rig.command({"cmd": "shutdown"})
         rig.command({"cmd": "quit"})
 
-        # The restarted extension is a new session: kept is lost by design, so
-        # the still-pending row is injected as an ordinary pending message once.
         second_dir = tmp_path / "second"
         second_dir.mkdir()
         rig.daemon.hints = {}
-        again = Carrier(
-            second_dir,
-            daemon=rig.daemon,
-            extra_env={"MOBE_WORKER_SESSION_REF": "attach-session-2"},
-        )
+        again = Carrier(second_dir, daemon=rig.daemon)
         try:
             again.command({"cmd": "start"})
             _wait_sent(again)

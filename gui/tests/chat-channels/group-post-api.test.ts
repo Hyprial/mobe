@@ -227,4 +227,22 @@ describe('createGroupPostApiFromClient', () => {
       source: 'conversations.post',
     });
   });
+
+  it('forwards kind=recap and tags to conversations.post when authoring a human recap', async () => {
+    const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+    const outcome = await api.post({
+      conversationId: GROUP_ID,
+      message: '第一阶段联调结论',
+      kind: 'recap',
+      tags: ['release', 'v1'],
+    });
+    expect(outcome).toMatchObject({ status: 'accepted', conversationId: GROUP_ID });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.params).toMatchObject({
+      conversationId: GROUP_ID,
+      message: '第一阶段联调结论',
+      kind: 'recap',
+      tags: ['release', 'v1'],
+    });
+  });
 });

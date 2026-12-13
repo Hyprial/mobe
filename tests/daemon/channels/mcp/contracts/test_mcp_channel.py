@@ -1,7 +1,15 @@
+"""Claude channel MCP contract: wake payloads, batch edges and harness tools.
+
+Decisions (S9, docs/design/hc-terminal-backend-plan-2026-11-27.md):
+- The channel speaks member mode only: the handshake and the turn reports go
+  to a ``FakeMemberReports`` double, so the scripted proxy answers hold only
+  ``message.*`` traffic.
+- The heartbeat lease-token test was deleted with the lease itself.
+"""
+
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +19,7 @@ from mcp.client.session import ClientSession
 
 from mobe import __version__
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.kernel.impl.log import Logger
-from mobe.core.app.inbox_watch import Heartbeat, Ok
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
@@ -21,17 +27,16 @@ from mobe.core.edge.api.mcp import (
     WakeCommand,
     WakeCoordinator,
     WakeStatus,
+    WakeTarget,
     channel_initialization_options,
     create_channel_mcp_server,
 )
-
-
-@dataclass
-class FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
+from tests.daemon.channels.member_rig import (
+    HELLO,
+    TURN_REFRESH,
+    TURN_STARTED,
+    FakeMemberReports,
+)
 
 
 class FakeConnection:
@@ -140,13 +145,8 @@ async def test_channel_notification_exposes_message_provenance() -> None:
     }
 
 
-def interactive(actor: str = "alice") -> InteractiveSession:
-    return InteractiveSession(
-        actor=actor,
-        cwd=f"/work/{actor}",
-        command=("claude", "--resume", actor),
-        source="claude-channel",
-    )
+def wake_targets(actor: str = "alice") -> dict[str, WakeTarget]:
+    return {actor: WakeTarget(cwd=f"/work/{actor}", command=("claude", "--resume", actor))}
 
 
 def test_channel_capability_is_experimental_not_standard_extensions() -> None:
@@ -270,7 +270,7 @@ async def test_zero_turn_channel_wake_has_only_delivery_identity_and_read_instru
     channel = RecordingChannel()
     driver = ClaudeChannelDriver(channel)
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))), driver
+        wake_targets(), driver
     )
     coordinator.enqueue("alice", "delivery-zero-turn")
 
@@ -289,11 +289,12 @@ async def test_zero_turn_channel_wake_has_only_delivery_identity_and_read_instru
 
 @pytest.mark.anyio
 async def test_empty_inbox_on_start_never_starts_a_turn() -> None:
-    factory = FakeFactory([{"ok": True}, {"ok": True}, batch_answer([])])
+    factory = FakeFactory([batch_answer([])])
     proxy = StatelessDaemonProxy(factory)
+    reports = FakeMemberReports()
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -303,102 +304,55 @@ async def test_empty_inbox_on_start_never_starts_a_turn() -> None:
         session_ref="session-1",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=reports,
     )
 
     await adapter.start()
 
-    assert [method for method, _params in factory.calls] == [
-        "session.register",
-        "session.turn.refresh",
-        "message.pending.list",
-    ]
-    registration = factory.calls[0][1]
-    assert registration["channelBuildVersion"] == __version__
-    assert registration["channelProtocolVersion"] == CHANNEL_PROTOCOL_VERSION
-    assert registration["turnReporting"] is True
-    assert registration["ownerFence"] is False
-    assert len(registration["channelLeaseToken"]) >= 32
-    assert "fetched" not in factory.calls[2][1]
+    assert [method for method, _params in factory.calls] == ["message.pending.list"]
+    assert reports.methods == [HELLO, TURN_REFRESH]
+    hello = reports.of(HELLO)[0]
+    assert hello["channelBuildVersion"] == __version__
+    assert hello["channelProtocolVersion"] == CHANNEL_PROTOCOL_VERSION
+    assert TURN_STARTED not in reports.methods
+    assert "fetched" not in factory.calls[0][1]
     assert channel.notifications == []
-
-
-@pytest.mark.anyio
-async def test_heartbeat_reuses_registration_misuse_fence() -> None:
-    factory = FakeFactory([{"ok": True, "alive": True, "daemonEpoch": "epoch"}])
-    adapter = ClaudeChannelAdapter(
-        StatelessDaemonProxy(factory),
-        WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
-            ClaudeChannelDriver(RecordingChannel()),
-        ),
-        actor="alice",
-        session_ref="session-1",
-        cwd="/work/alice",
-        command=("claude",),
-        lease_token="fixed-private-channel-lease-token-0001",
-    )
-
-    outcome = await adapter.perform(Heartbeat())
-
-    assert isinstance(outcome, Ok) and outcome.response["alive"] is True
-    assert factory.calls == [
-        (
-            "session.heartbeat",
-            {
-                "channelLeaseToken": "fixed-private-channel-lease-token-0001",
-                "actor": "alice",
-                "sessionRef": "session-1",
-            },
-        )
-    ]
 
 
 @pytest.mark.anyio
 async def test_daemon_epoch_change_uses_guarded_refresh_not_registration() -> None:
     factory = FakeFactory(
         [
-            {"ok": True, "daemonEpoch": "epoch-old"},
-            {"ok": True},
             {"ok": True, "messages": [], "daemonEpoch": "epoch-old"},
             {"ok": True, "messages": [], "daemonEpoch": "epoch-new"},
-            {
-                "ok": True,
-                "refreshed": True,
-                "daemonEpoch": "epoch-new",
-                "channelCurrentThisGeneration": True,
-            },
-            {"ok": True},
             {"ok": True, "messages": [], "daemonEpoch": "epoch-new"},
         ]
     )
+    reports = FakeMemberReports(daemon_epoch="epoch-old")
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
         session_ref="session-1",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=reports,
     )
 
     await adapter.start()
+    reports.daemon_epoch = "epoch-new"
     await adapter.poll_once()
 
-    # The list that saw the new daemon owes a refresh (never a register),
-    # and the owed re-wake rides on one more list in the same call.
     assert [method for method, _params in factory.calls] == [
-        "session.register",
-        "session.turn.refresh",
         "message.pending.list",
         "message.pending.list",
-        "session.refresh",
-        "session.turn.refresh",
         "message.pending.list",
     ]
-    assert factory.calls[4][1]["actor"] == "alice"
-    assert factory.calls[4][1]["sessionRef"] == "session-1"
+    assert reports.methods == [HELLO, TURN_REFRESH, HELLO, TURN_REFRESH]
+    assert reports.of(TURN_REFRESH)[-1]["daemonEpoch"] == "epoch-new"
 
 
 @pytest.mark.anyio
@@ -406,8 +360,6 @@ async def test_restart_resume_resignals_daemon_pending_without_preview() -> None
     batch_text = "[Harness Network inbox batch cursor=delivery-resume]\nsummary only"
     factory = FakeFactory(
         [
-            {"ok": True},
-            {"ok": True},
             {
                 "ok": True,
                 "messages": [
@@ -427,7 +379,7 @@ async def test_restart_resume_resignals_daemon_pending_without_preview() -> None
     )
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -437,6 +389,7 @@ async def test_restart_resume_resignals_daemon_pending_without_preview() -> None
         session_ref="session-resumed",
         cwd="/work/alice",
         command=("claude", "--resume", "session-resumed"),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.start()
@@ -461,8 +414,6 @@ async def test_recovered_session_drains_backlog_from_one_batch_wake_without_new_
     recovered_text = "[Harness Network inbox batch cursor=batch-recovered]\n3 pending items"
     factory = FakeFactory(
         [
-            {"ok": True},
-            {"ok": True},
             {"ok": True, "messages": []},
             {"ok": True, "messages": pending},
             batch_answer(pending, cursor="batch-recovered", text=recovered_text),
@@ -479,7 +430,7 @@ async def test_recovered_session_drains_backlog_from_one_batch_wake_without_new_
     )
     channel = RecordingChannel()
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
     )
     adapter = ClaudeChannelAdapter(
@@ -489,6 +440,7 @@ async def test_recovered_session_drains_backlog_from_one_batch_wake_without_new_
         session_ref="session-recovered",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.start()
@@ -535,8 +487,6 @@ async def test_channel_wake_logs_stable_message_id_not_epoch_delivery_id(
 ) -> None:
     factory = FakeFactory(
         [
-            {"ok": True},
-            {"ok": True},
             {
                 "ok": True,
                 "messages": [
@@ -562,7 +512,7 @@ async def test_channel_wake_logs_stable_message_id_not_epoch_delivery_id(
     )
     logger = Logger.worker(tmp_path, runtime="claude", name="alice")
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
         logger=logger,
     )
@@ -573,6 +523,7 @@ async def test_channel_wake_logs_stable_message_id_not_epoch_delivery_id(
         session_ref="session-trajectory",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.start()
@@ -589,7 +540,6 @@ async def test_channel_wake_logs_stable_message_id_not_epoch_delivery_id(
 async def test_read_then_successful_ack_is_the_only_completion_path() -> None:
     factory = FakeFactory(
         [
-            {"ok": True},  # session.turn.started: harness_read opens the turn
             batch_answer(
                 [{"messageId": "message-1", "deliveryId": "delivery-1"}],
                 cursor="delivery-1",
@@ -599,7 +549,7 @@ async def test_read_then_successful_ack_is_the_only_completion_path() -> None:
         ]
     )
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
     )
     coordinator.enqueue_batch(
@@ -616,6 +566,7 @@ async def test_read_then_successful_ack_is_the_only_completion_path() -> None:
         session_ref="session-1",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.harness_read()
@@ -631,8 +582,6 @@ async def test_out_of_band_cli_ack_completes_wake_key_and_stops_repush() -> None
 
     factory = FakeFactory(
         [
-            {"ok": True},
-            {"ok": True},
             {
                 "ok": True,
                 "messages": [{"messageId": "message-1", "deliveryId": "message-1"}],
@@ -648,7 +597,7 @@ async def test_out_of_band_cli_ack_completes_wake_key_and_stops_repush() -> None
     channel = RecordingChannel()
     now = {"value": 0.0}
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(channel),
         clock=lambda: now["value"],
     )
@@ -659,6 +608,7 @@ async def test_out_of_band_cli_ack_completes_wake_key_and_stops_repush() -> None
         session_ref="session-1",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.start()
@@ -683,8 +633,6 @@ async def test_reconcile_only_completes_disappeared_deliveries() -> None:
     ]
     factory = FakeFactory(
         [
-            {"ok": True},
-            {"ok": True},
             {"ok": True, "messages": both},
             batch_answer(both, cursor="cursor-both"),
             {
@@ -695,7 +643,7 @@ async def test_reconcile_only_completes_disappeared_deliveries() -> None:
         ]
     )
     coordinator = WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+        wake_targets(),
         ClaudeChannelDriver(RecordingChannel()),
     )
     adapter = ClaudeChannelAdapter(
@@ -705,6 +653,7 @@ async def test_reconcile_only_completes_disappeared_deliveries() -> None:
         session_ref="session-1",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
 
     await adapter.start()
@@ -726,17 +675,19 @@ async def test_reconcile_only_completes_disappeared_deliveries() -> None:
 
 @pytest.mark.anyio
 async def test_channel_stdio_server_keeps_all_harness_tools_in_same_process() -> None:
-    factory = FakeFactory([{"ok": True}, {"ok": True}, batch_answer([])])
+    factory = FakeFactory([{"ok": True}])
+    reports = FakeMemberReports()
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
         session_ref="session-fixed",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=reports,
     )
     server = create_channel_mcp_server(adapter)
 
@@ -782,8 +733,8 @@ async def test_channel_stdio_server_keeps_all_harness_tools_in_same_process() ->
         "orgfs_write",
     }
     assert result.is_error is not True
-    assert factory.calls[0][0] == "session.turn.started"
-    method, params = factory.calls[1]
+    assert reports.methods == [TURN_STARTED]
+    method, params = factory.calls[0]
     assert method == "message.pending.batch"
     assert params["actor"] == "alice"
     assert params["sessionRef"] == "session-fixed"
@@ -795,13 +746,14 @@ async def test_mutating_orgfs_p2_surfaces_are_not_mcp_tools() -> None:
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(FakeFactory([])),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
         session_ref="session-fixed",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
     server = create_channel_mcp_server(adapter)
 
@@ -841,13 +793,14 @@ async def test_harness_reply_preserves_already_submitted_result_fields() -> None
     adapter = ClaudeChannelAdapter(
         StatelessDaemonProxy(factory),
         WakeCoordinator(
-            FakeStore(DesiredState(interactive_sessions=(interactive(),))),
+            wake_targets(),
             ClaudeChannelDriver(RecordingChannel()),
         ),
         actor="alice",
         session_ref="session-fixed",
         cwd="/work/alice",
         command=("claude",),
+        member_reports=FakeMemberReports(),
     )
     server = create_channel_mcp_server(adapter)
 

@@ -7,7 +7,6 @@ import os
 import selectors
 import socket
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
@@ -132,7 +131,7 @@ class LarkWorkerProcess:
         drainer: threading.Thread | None = None,
         control_socket: socket.socket | None = None,
         logger: Logger | None = None,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self._process = process
         self._name = name
@@ -622,29 +621,29 @@ class LarkWorkerLauncher:
         state_dir: Path,
         socket_path: Path,
         config_store: PersistentConfigStore,
-        command: Sequence[str] | None = None,
+        command: Sequence[str],
         env: Mapping[str, str] | None = None,
         startup_timeout: float = 20.0,
-        actor_host: ActorHost | None = None,
+        actor_host: ActorHost,
     ) -> None:
         self.mobe_home = Path(mobe_home)
         self.state_dir = Path(state_dir)
         self.socket_path = Path(socket_path)
         self.config_store = config_store
         self.actor_host = actor_host
-        self.command = tuple(
-            command or (sys.executable, "-m", "mobe.core.edge.adapters.platform.lark.worker.entry")
-        )
+        self.command = tuple(command)
         self.env = dict(env or os.environ)
         self.startup_timeout = startup_timeout
 
     @classmethod
     def from_environment(
         cls, *, mobe_home: Path, state_dir: Path, socket_path: Path,
-        config_store: PersistentConfigStore, actor_host: ActorHost | None = None,
+        config_store: PersistentConfigStore, actor_host: ActorHost,
+        command: Sequence[str],
     ) -> LarkWorkerLauncher:
+        """Build the launcher; ``MOBE_LARK_WORKER_COMMAND`` overrides the caller's default command."""
+
         raw = os.environ.get("MOBE_LARK_WORKER_COMMAND")
-        command = None
         if raw:
             try:
                 parsed = json.loads(raw)

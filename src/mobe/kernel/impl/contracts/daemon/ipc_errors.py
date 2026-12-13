@@ -1,3 +1,10 @@
+# Decision (boundary-gui-host move-B step 1, 2026-12-08): the onboarding wire
+# failure ``OnboardingGatewayError`` and ``DaemonOwnershipBusy`` live here,
+# beside the other IPC exception types.  Both are raised and caught on the daemon
+# side and on the GUI runtime host side, which may import only kernel; their
+# names, ``code`` values, messages and ``data`` are unchanged.  ``mobe.error``
+# keeps only wire code vocabulary, and ``kernel/impl/contracts/daemon`` already
+# holds seven direct files, so a separate module was not added.
 """Daemon IPC exception types and the transient-code registry.
 
 The wire error-code constants and ``ALL_CODES`` live in
@@ -35,6 +42,11 @@ from mobe.error.codes import (
     PURPOSE_UNKNOWN as PURPOSE_UNKNOWN,
     PAYLOAD_INVALID as PAYLOAD_INVALID,
     RATE_LIMITED as RATE_LIMITED,
+    ORG_REQUESTS_CLOSED as ORG_REQUESTS_CLOSED,
+    ORG_REQUEST_OWNER_UNSUPPORTED as ORG_REQUEST_OWNER_UNSUPPORTED,
+    ORG_REQUEST_AUTHORITY_CHANGED as ORG_REQUEST_AUTHORITY_CHANGED,
+    REQUEST_EXPIRED as REQUEST_EXPIRED,
+    REQUEST_PENDING as REQUEST_PENDING,
     DAEMON_ERROR as DAEMON_ERROR,
     INVALID_REQUEST as INVALID_REQUEST,
     INVALID_ARGUMENT as INVALID_ARGUMENT,
@@ -92,6 +104,9 @@ from mobe.error.codes import (
     USER_AGENT_IMMUTABLE as USER_AGENT_IMMUTABLE,
     CONVERSATION_NOT_FOUND as CONVERSATION_NOT_FOUND,
     CONVERSATION_NOT_MEMBER as CONVERSATION_NOT_MEMBER,
+    BLOCK_NOT_FOUND as BLOCK_NOT_FOUND,
+    BLOCK_NOT_PUBLISHABLE as BLOCK_NOT_PUBLISHABLE,
+    FEED_REF_INVALID as FEED_REF_INVALID,
     AGENT_ADDRESS_RETIRED as AGENT_ADDRESS_RETIRED,
     AGENT_CREATE_COMMIT_FAILED as AGENT_CREATE_COMMIT_FAILED,
     AGENT_CREATE_ROLLBACK_PENDING as AGENT_CREATE_ROLLBACK_PENDING,
@@ -178,6 +193,7 @@ from mobe.error.codes import (
     ORGFS_INVALID_URI as ORGFS_INVALID_URI,
     ORGFS_CROSS_SPACE_URI as ORGFS_CROSS_SPACE_URI,
     ORGFS_ACL_SPACE_EXTERNAL_MUTATION as ORGFS_ACL_SPACE_EXTERNAL_MUTATION,
+    ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG as ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG,
     ORG_ACL_WRITE_DENIED as ORG_ACL_WRITE_DENIED,
     ORG_ACL_GRANT_FORBIDDEN as ORG_ACL_GRANT_FORBIDDEN,
     ORG_ACL_GRANT_NOT_OWNED as ORG_ACL_GRANT_NOT_OWNED,
@@ -222,7 +238,6 @@ from mobe.error.codes import (
     TRANSFER_PIN_CONFLICT as TRANSFER_PIN_CONFLICT,
     TRANSFER_START_FAILED as TRANSFER_START_FAILED,
     STRICT_RESUME_FAILED as STRICT_RESUME_FAILED,
-    INTERACTIVE_CARRIER_STOP_FAILED as INTERACTIVE_CARRIER_STOP_FAILED,
     RESUME_SESSION_NOT_FOUND as RESUME_SESSION_NOT_FOUND,
     TRANSFER_PREREQUISITE as TRANSFER_PREREQUISITE,
     TRANSFER_CREDENTIALS as TRANSFER_CREDENTIALS,
@@ -252,6 +267,8 @@ from mobe.error.codes import (
     ORG_CELL_UNBOUND as ORG_CELL_UNBOUND,
     ORG_ALREADY_DELETED as ORG_ALREADY_DELETED,
     ORG_ACTOR_TIMEOUT as ORG_ACTOR_TIMEOUT,
+    MODEL_GATEWAY_PROXY_UNSUPPORTED as MODEL_GATEWAY_PROXY_UNSUPPORTED,
+    PROXY_REVISION_CONFLICT as PROXY_REVISION_CONFLICT,
 )
 
 
@@ -273,6 +290,27 @@ class SubmitOutcomeUnknownError(DaemonRequestError):
 
     def __init__(self, message: str, data: Any | None = None) -> None:
         super().__init__(SUBMIT_OUTCOME_UNKNOWN, message, data)
+
+
+class OnboardingGatewayError(Exception):
+    """A refused onboarding call carrying a public wire code and data.
+
+    The port chooses a code from the MethodSpec's declared error set.  The
+    handler still verifies the declaration and downgrades an undeclared code to
+    ``DAEMON_ERROR``; internal receipt/recovery/store errors are never assigned
+    a new wire code here.
+    """
+
+    def __init__(
+        self, code: str, message: str, data: Any | None = None
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.data = data
+
+
+class DaemonOwnershipBusy(RuntimeError):
+    code = "DAEMON_OWNERSHIP_BUSY"
 
 
 #: Wire code -> registered transient class (PR #332 F4②).  Populated

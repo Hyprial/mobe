@@ -29,7 +29,6 @@ from mobe.core.app.lifecycle.lifecycle_receipts  import (
     )
 from mobe.kernel import LifecycleMutationCompleted
 from mobe.kernel import LifecycleMutationRequest
-from mobe.core.app.operations.session_ports  import RegisterSessionCommand, UnregisterSessionCommand
 from mobe.kernel import ipc_errors
 
 
@@ -214,12 +213,6 @@ def agent_resource_key(payload: object) -> str:
     raise TypeError(f"invalid Agent lifecycle payload: {type(payload).__name__}")
 
 
-def session_resource_key(payload: object) -> str:
-    if isinstance(payload, (RegisterSessionCommand, UnregisterSessionCommand)):
-        return f"session:{payload.actor}"
-    raise TypeError(f"invalid Session lifecycle payload: {type(payload).__name__}")
-
-
 def harness_resource_key(payload: object) -> str:
     if isinstance(payload, EnsureHarnessCommand):
         return f"harness:{payload.spec.harness}:{payload.spec.name}"
@@ -232,5 +225,4 @@ __all__ = [
     "AtomicLifecycleDomainPort",
     "agent_resource_key",
     "harness_resource_key",
-    "session_resource_key",
 ]

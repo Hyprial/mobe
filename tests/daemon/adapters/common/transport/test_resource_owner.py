@@ -4,10 +4,8 @@ import asyncio
 
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    ResourceCloseState,
-    TransportResourceOwner,
-)
+from mobe.core.edge.adapters.platform.common.transport import TransportResourceOwner
+from mobe.core.runtime.ports import ResourceCloseState
 
 from .support import ClosingResource, ClosingSocket
 

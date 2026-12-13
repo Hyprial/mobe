@@ -7,12 +7,11 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from mobe.core.edge.adapters.platform.common.transport import (
-    WebSocketCloseOrigin,
-    WebSocketLocalClose,
     WebSocketOpenError,
     observe_connection_closed,
     open_websocket_once,
 )
+from mobe.core.runtime.ports import WebSocketCloseOrigin, WebSocketLocalClose
 
 from .support import close_writer
 

@@ -16,6 +16,10 @@ These tests pin the root cause (``message.delegate`` is unroutable), the fix
 drive every advertised tool through the real daemon dispatch and assert none of
 them routes to an unknown method. The file is self-contained so it runs
 standalone.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): alice is put
+online as a daemon-launched member (``bring_member_online``) instead of through
+``session.register``; the routing assertions are unchanged.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from mobe.core.domain.messaging.inbox import AckResult, InboxMessage, Submission
 from mobe.core.domain.messaging.inbox.batch import BatchBounds, BatchSelection
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 
 
 class FakeInbox:
@@ -117,17 +122,7 @@ def make_daemon(tmp_path: Path) -> DaemonApplication:
     app._inbox = FakeInbox()  # type: ignore[assignment]
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = FakePresence()  # type: ignore[assignment]
-    app.handle(
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": "session-1",
-            "cwd": "/work/alice",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
+    bring_member_online(app, "alice", "session-1", cwd="/work/alice")
     return app
 
 

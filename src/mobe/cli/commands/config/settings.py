@@ -8,6 +8,9 @@ from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
 
+UPDATE_TRACK_KEY = "updateTrack"
+
+
 config_app = group(
     help="Read and write operator switches in settings.json."
 )
@@ -17,19 +20,16 @@ def config_set(
     key: str = typer.Argument(
         ...,
         help=(
-            "Config key (supported: autoUpgrade, lsRemoteTimeoutSeconds, "
-            "forwarding.mode, org.fetchSource, workerProxy.url, "
-            "workerProxy.vendors, workerProxy.noProxy, dispatch.reminder, modelBinding.operationLimit)."
+            "Config key (supported: autoUpgrade, updateTrack, "
+            "forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit)."
         ),
     ),
     value: str = typer.Argument(
         ...,
         help=(
-            "New value (autoUpgrade: true|false; lsRemoteTimeoutSeconds: "
-            "positive seconds; forwarding.mode: off|auto|on; org.fetchSource: "
+            "New value (autoUpgrade: true|false; updateTrack: "
+            "stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: "
             "mesh|orgfs; "
-            "workerProxy.url: http(s) URL, empty clears; workerProxy.vendors: "
-            "comma list; workerProxy.noProxy: NO_PROXY list, empty = ambient; "
             "dispatch.reminder: text, empty disables)."
         ),
     ),
@@ -37,10 +37,14 @@ def config_set(
 ) -> None:
     """Set an operator switch in settings.json.
 
-    ``autoUpgrade`` (spec autoupdate-isolated-home r1) gates every automatic
-    self-upgrade: the daemon scheduler and its ``autoupdate run`` child skip
-    until this is explicitly ``true``.  The manual
+    ``autoUpgrade`` gates the daemon's scheduled self-upgrade.  A script
+    install (install.sh / install.ps1) upgrades automatically unless this is
+    explicitly ``false``; developer installs never do.  The manual
     ``mobe daemon upgrade`` is an operator's explicit act and stays ungated.
+
+    ``updateTrack`` is the script install's track.  It is stored in the
+    installer receipt (``$XDG_CONFIG_HOME/mobe/install.json``), not in
+    settings.json: it belongs to the installation, not to one home.
 
     ``forwarding.mode`` is the durable forwarding switch: ``auto`` (the
     default) forwards through the sidecar on a sidecar-joined home, ``off``
@@ -48,14 +52,6 @@ def config_set(
     -- and ``on`` refuses to start the daemon without it.
     ``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes
     effect on the next daemon start.
-
-    ``workerProxy.*`` is mobe's own proxy for model-vendor workers:
-    ``url`` (http/https; empty clears the whole setting and restores the
-    ambient behaviour), ``vendors`` (the model-vendor families that use it,
-    default ``openai,anthropic``; every other vendor's worker gets NO proxy
-    variables) and ``noProxy`` (the workers' ``NO_PROXY``; empty keeps the
-    daemon's own).  It is read at each worker launch, so it applies to the
-    next launch without a daemon restart.
     """
     services = get_services()
 
@@ -63,12 +59,6 @@ def config_set(
         from mobe.daemon import ForwardingConfigurationError
         services = get_services()
         from mobe.daemon import updates
-        from mobe.identity import (
-            WORKER_PROXY_FIELDS,
-            WORKER_PROXY_SETTINGS_KEY,
-            WorkerProxyError,
-            write_worker_proxy_field,
-        )
         from mobe.daemon import (
             FORWARDING_SETTINGS_KEY,
             write_forwarding_mode,
@@ -86,10 +76,6 @@ def config_set(
             return {"ok": True, "key": key, "value": limit, "path": str(path),
                     "appliesOn": "next new model configuration operation"}
         org_fetch_source_key = "org.fetchSource"
-        worker_proxy_keys = {
-            f"{WORKER_PROXY_SETTINGS_KEY}.{field}": field
-            for field in WORKER_PROXY_FIELDS
-        }
         if key == "dispatch.reminder":
             from mobe.daemon import write_workflow_reminder
 
@@ -103,37 +89,24 @@ def config_set(
                 "value": value,
                 "path": str(path),
             }
-        if key in updates.LS_REMOTE_TIMEOUT_KEY_ALIASES:
+        if key == UPDATE_TRACK_KEY:
+            track = value.strip().lower()
+            if updates.current_install_kind() != updates.INSTALL_KIND_SCRIPT:
+                raise services.CliError(
+                    "INVALID_CONFIGURATION",
+                    "updateTrack applies only to a script install (install.sh / "
+                    "install.ps1); this is a developer install, upgrade it yourself",
+                )
             try:
-                timeout = float(value)
-                path = updates.write_ls_remote_timeout(timeout, services._mobe_home())
-            except (ValueError, OverflowError) as error:
+                receipt = updates.write_receipt_track(track)
+            except (ValueError, OSError) as error:
                 raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
             return {
                 "ok": True,
-                "key": updates.LS_REMOTE_TIMEOUT_SETTINGS_KEY,
-                "value": timeout,
-                "path": str(path),
-            }
-        if key in worker_proxy_keys:
-            try:
-                path, setting = write_worker_proxy_field(
-                    worker_proxy_keys[key], value, services._mobe_home()
-                )
-            except WorkerProxyError as error:
-                raise services.CliError(
-                    "INVALID_CONFIGURATION", str(error), data={"reason": error.code}
-                ) from error
-            return {
-                "ok": True,
-                "key": key,
-                "path": str(path),
-                # The effective setting after this write; None means no url,
-                # i.e. workers keep the ambient behaviour.
-                WORKER_PROXY_SETTINGS_KEY: (
-                    None if setting is None else setting.to_json()
-                ),
-                "appliesOn": "next worker launch",
+                "key": UPDATE_TRACK_KEY,
+                "value": receipt.track,
+                "path": str(receipt.path),
+                "appliesOn": "next upgrade; an older track is not installed without --allow-downgrade",
             }
         if key == forwarding_key:
             try:
@@ -168,12 +141,11 @@ def config_set(
                 + ", ".join(
                     (
                         *updates.AUTOUPGRADE_KEY_ALIASES,
-                        *updates.LS_REMOTE_TIMEOUT_KEY_ALIASES,
+                        UPDATE_TRACK_KEY,
                         forwarding_key,
                         org_fetch_source_key,
                         "dispatch.reminder",
                         "modelBinding.operationLimit",
-                        *worker_proxy_keys,
                     )
                 ),
             )
@@ -196,5 +168,9 @@ def config_set(
             "path": str(path),
         }
 
-    services.runtime.execute(operation, json_output=json_output,
-                             ensure_daemon=key != "modelBinding.operationLimit")
+    services.runtime.execute(
+        operation,
+        json_output=json_output,
+        allow_missing_home=key == UPDATE_TRACK_KEY,
+        ensure_daemon=key not in ("modelBinding.operationLimit", UPDATE_TRACK_KEY),
+    )

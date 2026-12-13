@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.core.app.application.netendpoints import services
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
@@ -112,9 +113,11 @@ class _FirstReceipt:
         return value
 
     def user_write(self, *, same_value):
-        SecretResolver(self.home, None).write_user_provider(
-            ENTRY_ID, {"KEY": self.granted if same_value else self.changed},
-        )
+        values = {"KEY": self.granted if same_value else self.changed}
+        if self.path.exists():
+            model_records.write(self.path, values)
+        else:
+            SecretResolver(self.home, None).create_user_provider(ENTRY_ID, values)
         snapshot = self.provider()
         self.record("user_write", snapshot)
         return snapshot

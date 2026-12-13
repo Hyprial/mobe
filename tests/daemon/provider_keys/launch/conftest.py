@@ -94,7 +94,7 @@ class Harness:
 
     def legacy_user_grant(self, grant_id: str, entry_id: str, env: str, *, write: bool = True) -> None:
         if write:
-            SecretResolver(self.home, self.registry).write_user_provider(entry_id, {"key": LEGACY_VALUE})
+            SecretResolver(self.home, self.registry).create_user_provider(entry_id, {"key": LEGACY_VALUE})
         self.registry.grant_secret(
             "worker", grant_id=grant_id, source=SecretSource.USER_PROVIDER,
             entry_id=entry_id, field_name="key", environment_names=(env,), revision=1,

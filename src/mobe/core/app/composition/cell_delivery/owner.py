@@ -10,6 +10,7 @@ from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
 from mobe.core.domain.cells.kinds.user.interface import (
     HandoffJournal,
+    DeviceEvent,
     DeviceReceiver,
     DeviceRegistry,
     ReceivingDevice,
@@ -41,6 +42,14 @@ def local_signing_identity(app):
         record.public_key,
         record.private_key,
     )
+
+
+def signed_local_device_event(app, identity, nomination):
+    """Prove possession for one operator-nominated local device membership event."""
+    device, keys = local_signing_identity(app)
+    if device != nomination["device"] or keys[0] != nomination["keyId"]:
+        raise HandoffError("requested device and key must match the provisioned local device")
+    return DeviceEvent.sign(identity, device, nomination["generation"], nomination["state"], *keys)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,16 +109,21 @@ class OwnerDeviceDelivery:
         )
 
     def _installed(self):
-        return self.app._owner_device_installation.receiver is self
+        return getattr(self.app._owner_device_installation, "receiver", None) is self
 
     @property
     def receiver(self):
-        registry = self.registry_for()
-        if (
-            not self._installed() or cell_runtime(self.app) is not self.runtime
-            or registry.identity != self.runtime.identity
-        ):
+        return self._receiver()
+
+    def _receiver(self, permit=None):
+        if not self._installed() or cell_runtime(self.app) is not self.runtime:
             raise HandoffError("serving device generation changed")
+        registry = self.registry_for()
+        if registry.identity != self.runtime.identity or not self._installed():
+            raise HandoffError("serving device generation changed")
+        return self.receiver_for_registry(registry, permit)
+
+    def receiver_for_registry(self, registry, permit=None):
         return DeviceReceiver(
             self.device,
             registry,
@@ -118,7 +132,9 @@ class OwnerDeviceDelivery:
                 self.app, policy.adapter, policy.route
             ),
             lambda policy, request: push_selected_route(
-                self.app, policy.adapter, policy.route, request
+                self.app, policy.adapter, policy.route, request,
+                admitted=(lambda: self.local_copy_permit(request.owner) == permit) if permit else None,
+                expected_route=permit.route_snapshot if permit else None,
             ),
         )
 
@@ -150,11 +166,16 @@ class OwnerDeviceDelivery:
         before = (replace(cell, revision=expect_revision,
                           params={k: v for k, v in cell.params.items() if k != "user.delivery"})
                   if replay else cell)
-        self.receiver.check_initial(before, policy, expect_revision=expect_revision, approvals=approvals)
-        selected = cell if replay else self.runtime.update(
-            cell.cell_id, params={**cell.params, "user.delivery": policy.document()}, expect_revision=expect_revision,
+        return self.commit_initial(cell, before, self.receiver, policy, approvals, expect_revision=expect_revision)
+
+    def commit_initial(self, cell, before, receiver, policy, approvals, *, expect_revision, pairing_fingerprint=None):
+        receiver.check_initial(before, policy, expect_revision=expect_revision, approvals=approvals,
+                               pairing_fingerprint=pairing_fingerprint)
+        selected = cell if cell.revision == expect_revision + 1 else self.runtime.update(
+            cell.cell_id, members=before.members, params={**cell.params, "user.delivery": policy.document()},
+            expect_revision=expect_revision,
         )
-        self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"])
+        self.journal.install(policy.document(), (), local_key_id=approvals[self.device]["keyId"], pairing_fingerprint=pairing_fingerprint)
         return selected
 
     def offer(self, successor: ReceivingDevice, *, expect_revision: int) -> dict:
@@ -190,7 +211,9 @@ class OwnerDeviceDelivery:
             params={**before.params, "user.delivery": successor.document()},
             revision=before.revision + 1,
         )
-        rows = self.receiver.check_handoff(before, after, transfer["handoff"])
+        receiver = self.receiver
+        key_id = self._key()[0]
+        rows, lineage = receiver.verified_transfer(before, after, transfer["handoff"], local_key_id=key_id)
         current = self._cell()
         if current == before:
             current = self.runtime.update(
@@ -202,7 +225,9 @@ class OwnerDeviceDelivery:
             or current.members != before.members
         ):
             raise HandoffError("local cell changed during handoff")
-        self.journal.install(successor.document(), rows, local_key_id=self._key()[0])
+        pairing = receiver.registry.pairing
+        self.journal.install(successor.document(), rows, local_key_id=key_id,
+                             pairing_fingerprint=pairing.fingerprint if pairing else None, lineage=lineage)
         return current
 
     def local_copy_permit(self, target: str) -> LocalCopyPermit | None:
@@ -213,7 +238,8 @@ class OwnerDeviceDelivery:
             return None
         try:
             receiver = self.receiver
-            selection = receiver.local_selection(self._cell())
+            cell = self._cell()
+            selection = receiver.local_selection(cell)
         except HandoffError:
             return None
         device = read_device_record(self.app.mobe_home)
@@ -225,7 +251,7 @@ class OwnerDeviceDelivery:
         key = store.status()
         if (not key.get("keyId") or key["state"] in {"absent", "quarantined", "retired"}
                 or receiver.registry.signing_key(self.device, key["keyId"]) != key["publicKey"]
-                or not self.journal.permits_local_copy(selection.document(), key["keyId"])):
+                or not receiver.holds_local_selection(cell, selection, key["keyId"])):
             return None
         route = selected_route_snapshot(self.app, selection.adapter, selection.route)
         return None if route is None else LocalCopyPermit(selection, key["keyId"], generation, route)
@@ -270,10 +296,16 @@ class OwnerDeviceDelivery:
     def deliver(self, request):
         return self.receiver.deliver(self._cell(), request)
 
+    def deliver_confirmed(self, request, destination):
+        permit = self.local_copy_permit(request.owner)
+        if permit is None or permit.selection.document() != destination:
+            raise HandoffError("local receiver is no longer admitted")
+        return self._receiver(permit).deliver(self._cell(), request, local_key_id=permit.key_id)
+
     def receipt(self, request, *, original=None):
         return self.receiver.receipt(request, original=original)
 
-    def listen(self, session, keys):
+    def listen(self, session, keys, *, local_confirmations=False):
         from .peer import SelectedDeviceEndpoint
 
-        return SelectedDeviceEndpoint(session, keys, self)
+        return SelectedDeviceEndpoint(session, keys, self, local_confirmations=local_confirmations)

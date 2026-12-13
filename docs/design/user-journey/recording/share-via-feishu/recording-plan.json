@@ -1,0 +1,124 @@
+{
+  "id": "ShareAndFind",
+  "title": "从飞书演示消息打开原帖，再从赞藏找回",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "duration_s": 66,
+  "focus_mode": "none",
+  "prototype_sha256": "0a1603d06717202df45bb41b9e6a8b1ee0be758a92e624dd3e516e7acb09e205",
+  "scenes": [
+    {
+      "id": "share-01",
+      "from_s": 0,
+      "to_s": 8,
+      "actor": "Alice",
+      "title": "从原帖第2分享真实复制链接"
+    },
+    {
+      "id": "share-02",
+      "from_s": 8,
+      "to_s": 18,
+      "actor": "Alice",
+      "title": "粘贴到飞书演示私聊并发送"
+    },
+    {
+      "id": "share-03",
+      "from_s": 18,
+      "to_s": 23,
+      "actor": "小周",
+      "title": "演示私聊收到Alice的原帖链接"
+    },
+    {
+      "id": "share-04",
+      "from_s": 23,
+      "to_s": 29,
+      "actor": "小周",
+      "title": "点击消息anchor打开同一原帖"
+    },
+    {
+      "id": "share-05",
+      "from_s": 29,
+      "to_s": 38,
+      "actor": "小周",
+      "title": "点赞并收藏"
+    },
+    {
+      "id": "share-06",
+      "from_s": 38,
+      "to_s": 44,
+      "actor": "小周",
+      "title": "刷新后关系保留"
+    },
+    {
+      "id": "share-07",
+      "from_s": 44,
+      "to_s": 55,
+      "actor": "小周",
+      "title": "我赞过的结果打开原帖"
+    },
+    {
+      "id": "share-08",
+      "from_s": 55,
+      "to_s": 66,
+      "actor": "小周",
+      "title": "我的收藏结果打开同一原帖"
+    }
+  ],
+  "captions": [
+    {
+      "from_s": 0,
+      "to_s": 4,
+      "text": "Alice 要把这篇动态\n发给小周。",
+      "after_event": "recording.start"
+    },
+    {
+      "from_s": 8,
+      "to_s": 13,
+      "text": "在演示私聊里，\n粘贴原帖链接。",
+      "after_event": "chat.paste.visible"
+    },
+    {
+      "from_s": 18,
+      "to_s": 22.5,
+      "text": "小周收到 Alice\n分享的原帖。",
+      "after_event": "chat.message.received"
+    },
+    {
+      "from_s": 23,
+      "to_s": 28,
+      "text": "点击消息里的链接，\n打开同一篇动态。",
+      "after_event": "share.original.visible"
+    },
+    {
+      "from_s": 29,
+      "to_s": 36,
+      "text": "点赞并收藏，\n方便以后找回。",
+      "after_event": "post.save"
+    },
+    {
+      "from_s": 38,
+      "to_s": 43,
+      "text": "刷新后，\n点赞和收藏仍保留。",
+      "after_event": "personal.relations.restored"
+    },
+    {
+      "from_s": 46,
+      "to_s": 53,
+      "text": "从“我赞过的”\n打开原帖。",
+      "after_event": "feed.original.opened:我赞过的"
+    },
+    {
+      "from_s": 57,
+      "to_s": 64,
+      "text": "从“我的收藏”\n打开同一篇动态。",
+      "after_event": "feed.original.opened:我的收藏"
+    }
+  ],
+  "limits": [
+    "飞书演示会话只在本机页面之间传递消息，不发真人消息。",
+    "实际浏览器剪贴板仅在本机安全上下文授予权限，不代表生产客户端权限。",
+    "小周通过消息anchor真实点击导航，不模拟原生客户端唤起。",
+    "正式拍摄须等待修订原型和演示场景独审，以及协调者单独放行。"
+  ]
+}

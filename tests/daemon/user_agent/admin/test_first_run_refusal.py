@@ -1,13 +1,12 @@
-"""``onboarding.firstRun.begin`` never makes the user agent the first-run agent.
+"""The first-run attempt service never makes the user agent the first-run agent.
 
-The method records which agent the first message goes to.  It reads that
-agent through the daemon's agent registry and accepts only an agent with a
-harness and exactly one credential; the user agent has no harness, so the
-existing check answers ``FIRST_RUN_CONFIGURATION_CHANGED`` before the attempt
-store is touched.  No dedicated code is needed (``OTHER_NOT_A_TARGET`` in
-``test_admin_refusals``).  The tests run the attempt service over the real
-registry of an application whose user agent was ensured, because the request
-handler needs a logged-in onboarding subject.
+``FirstRunAttemptService.begin`` records which agent the first message goes
+to.  It reads that agent through the daemon's agent registry and accepts only
+an agent with a harness and exactly one credential; the user agent has no
+harness, so the existing check answers ``FIRST_RUN_CONFIGURATION_CHANGED``
+before the attempt store is touched.  No dedicated code is needed.  The tests
+run the attempt service over the real registry of an application whose user
+agent was ensured.
 """
 
 from __future__ import annotations
@@ -28,11 +27,8 @@ from mobe.core.app.onboarding.first_run import (
     FirstRunStore,
 )
 from mobe.core.app.onboarding.first_run_attempt import FILENAME, FirstRunAttemptStore
-from mobe.core.domain.cells.user_agent import (
-    USER_AGENT_NAME,
-    local_user_agent,
-    run_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.identity import OnboardingSubject, SecretResolver, SecretSource
 from tests.identity.agents.registry.entity.support import (
     NODE,
@@ -51,7 +47,7 @@ SUBJECT = OnboardingSubject(
 
 def _service(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     registry = app._agent_session_domains._registry
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None and not registry.get(agent.uri).preferred_harness
@@ -101,7 +97,7 @@ def test_an_ordinary_agent_with_a_harness_and_one_key_begins(tmp_path: Path) -> 
     plain = registry.create(
         "first-run", preferred_harness="pi", provider="deepseek", model="deepseek-flash"
     )
-    SecretResolver(app.mobe_home, registry).write_user_provider("deepseek", {"apiKey": "k"})
+    SecretResolver(app.mobe_home, registry).create_user_provider("deepseek", {"apiKey": "k"})
     registry.grant_secret(
         plain.actor,
         grant_id="model-deepseek",

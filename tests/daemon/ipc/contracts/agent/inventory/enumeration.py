@@ -24,6 +24,12 @@ The scanner rules and the module set are the enumeration of record; the
 evidence notes docs/notes/gui-agents-implBc-2026-11-02.md (round 4) and
 docs/notes/gui-agents-implB3-2026-11-02.md carry the human-readable tables
 derived from them.
+
+Decision record (S9 layer C/E, 2026-12-09)
+- ``SERVICE_UNAVAILABLE`` and ``TARGET_NOT_FOUND`` are the model gateway's
+  admission refusals from ``model_binding/logical.prepare_launch``.  Only the
+  deleted ``lifecycle.start`` used to return them; ``agent.start`` now
+  declares them, so they join the start-only launch family.
 """
 
 from __future__ import annotations
@@ -60,7 +66,6 @@ _PRODUCER_CALLS = frozenset(
         "interrupt_running_operations",
         "_notify_undelivered",
         "NativeCredentialError",
-        "WorkerProxyError",
     }
 )
 
@@ -90,7 +95,6 @@ _PRODUCER_MODULES = (
     "core/domain/cells/kinds/agent/runtime/context.py",
     "core/domain/cells/kinds/agent/runtime/secrets.py",
     "core/runtime/agent/home/native_credential.py",
-    "core/domain/cells/kinds/agent/state/worker_proxy.py",
     "core/domain/cells/kinds/agent/actor/_core.py",
     "core/domain/cells/kinds/agent/actor/_generation_ops.py",
     "core/domain/cells/kinds/agent/actor/_base.py",
@@ -406,8 +410,6 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("SHARED_CREDENTIAL_CONFLICT", "identity runtime/context launch shared-credential environment check", "launch"),
     _CodeFact("PROVIDER_UNSAFE_PATH", "identity agents/home/native_credential legacy Claude native-root preparation", "launch"),
     _CodeFact("UNSUPPORTED", "identity agents/home/native_credential descriptor-relative I/O prerequisite", "launch"),
-    _CodeFact("WORKER_PROXY_SETTINGS_INVALID", "identity agents/state/worker_proxy per-launch read", "launch"),
-    _CodeFact("WORKER_PROXY_URL_INVALID", "identity agents/state/worker_proxy per-launch read", "launch"),
     _CodeFact("MODEL_SESSION_BUSY", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_CONFIGURATION_INCOMPLETE", "model binding pending/cleanup admission", "launch"),
     _CodeFact("MODEL_CONFIGURATION_CONFLICT", "model binding revision/Cell intent admission", "launch"),
@@ -415,7 +417,8 @@ _INVENTORY: tuple[_CodeFact, ...] = (
     _CodeFact("MODEL_RESUME_MISMATCH", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_COMBINATION_UNSUPPORTED", "Pi typed connection/session admission", "launch"),
     _CodeFact("MODEL_AUTH_UNAVAILABLE", "Pi typed connection/session admission", "launch"),
-    _CodeFact("WORKER_PROXY_VENDORS_INVALID", "identity agents/state/worker_proxy per-launch read", "launch"),
+    _CodeFact("SERVICE_UNAVAILABLE", "model_binding/logical prepare_launch gateway admission (gateway-unavailable)", "launch"),
+    _CodeFact("TARGET_NOT_FOUND", "model_binding/logical prepare_launch gateway admission (model-not-found)", "launch"),
 )
 
 #: Candidates the enumeration proves cannot reach the agent.stop /
@@ -508,10 +511,6 @@ _EXCLUSIONS: dict[str, str] = {
     "CLAUDE_CODE_OAUTH_TOKEN": (
         "OAuth environment-name constant, as ANTHROPIC_OAUTH_TOKEN."
     ),
-    "WORKER_PROXY_KEY_UNKNOWN": (
-        "write_worker_proxy_field (config set) only; the launch read path "
-        "(read_worker_proxy) never raises it."
-    ),
     "SHARED_CREDENTIAL_UNSUPPORTED": (
         "validate_shared_credential_binding runs only on the agent actor's "
         "home-effect lane and the read-only shared_credential_status "
@@ -603,9 +602,6 @@ _START_ONLY_CODES = frozenset(
         "SHARED_CREDENTIAL_CONFLICT",
         "PROVIDER_UNSAFE_PATH",
         "UNSUPPORTED",
-        "WORKER_PROXY_SETTINGS_INVALID",
-        "WORKER_PROXY_URL_INVALID",
-        "WORKER_PROXY_VENDORS_INVALID",
         "MODEL_SESSION_BUSY",
         "MODEL_CONFIGURATION_INCOMPLETE",
         "MODEL_CONFIGURATION_CONFLICT",
@@ -613,6 +609,8 @@ _START_ONLY_CODES = frozenset(
         "MODEL_RESUME_MISMATCH",
         "MODEL_COMBINATION_UNSUPPORTED",
         "MODEL_AUTH_UNAVAILABLE",
+        "SERVICE_UNAVAILABLE",
+        "TARGET_NOT_FOUND",
     }
 )
 

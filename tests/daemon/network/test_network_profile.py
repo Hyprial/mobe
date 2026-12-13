@@ -348,65 +348,48 @@ def test_t7_equal_profiles_compare_equal_regardless_of_write(tmp_path: Path) -> 
     assert reread != differing
 
 
-# -- inviteBaseUrl: the optional v2 invite landing-page host (§5.1) -----------
+
+def test_the_invite_base_url_setting_is_gone() -> None:
+    from mobe.core.app.configuration import network_profile
+
+    assert not hasattr(DEFAULT_PROFILE, "invite_base_url")
+    assert not hasattr(network_profile, "DEFAULT_INVITE_BASE_URL")
+    assert "DEFAULT_INVITE_BASE_URL" not in network_profile.__all__
 
 
-def test_invite_base_url_defaults_to_the_placeholder() -> None:
-    """The placeholder stands until operations delivers INVITE_HOST (§5.1)."""
-
-    assert DEFAULT_PROFILE.invite_base_url == "https://hyprial.ai"
-    assert NetworkProfile(
-        org="acme",
-        issuer="https://auth.acme.io",
-        client_id="test-client-id",
-    ).invite_base_url == "https://hyprial.ai"
-
-
-def test_v2_record_without_invite_base_url_reads_the_default(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "value",
+    ["https://invites.example", "https://invites.acme.io", "http://invites.acme.io", 42],
+)
+def test_v2_record_with_retired_invite_base_url_reads_without_it(
+    tmp_path: Path, value: object
+) -> None:
     home = _empty_home(tmp_path)
-    path = _write_record(home, _record())
+    path = _write_record(home, _record(inviteBaseUrl=value))
 
     profile = read_profile(path)
 
-    assert profile.invite_base_url == "https://hyprial.ai"
+    assert profile == NetworkProfile(
+        org="acme", issuer="https://auth.acme.io", client_id="test-client-id"
+    )
+    assert not hasattr(profile, "invite_base_url")
 
 
-def test_v2_invite_base_url_round_trips(tmp_path: Path) -> None:
+def test_as_record_and_written_file_carry_no_invite_base_url(tmp_path: Path) -> None:
     home = _empty_home(tmp_path)
     profile = NetworkProfile(
         org="acme",
         issuer="https://auth.acme.io",
         client_id="test-client-id",
-        invite_base_url="https://invites.acme.io",
     )
 
+    assert "inviteBaseUrl" not in profile.as_record()
     path = write_profile(profile, mobe_home=home)
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    assert raw["inviteBaseUrl"] == "https://invites.acme.io"
-    assert read_profile(path) == profile
-
-
-@pytest.mark.parametrize(
-    "value",
-    [
-        "http://invites.acme.io",  # not https
-        "https://invites.acme.io?x=1",  # query
-        "https://invites.acme.io#top",  # fragment
-        "https://",  # empty host
-        42,  # not a string
-    ],
-)
-def test_v2_invite_base_url_validation(tmp_path: Path, value: object) -> None:
-    home = _empty_home(tmp_path)
-    path = _write_record(home, _record(inviteBaseUrl=value))
-
-    with pytest.raises(ValueError) as caught:
-        read_profile(path)
-    assert "inviteBaseUrl" in str(caught.value)
+    assert "inviteBaseUrl" not in json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_v1_record_rejects_invite_base_url_as_unknown(tmp_path: Path) -> None:
-    """inviteBaseUrl is a v2 key; a v1 record never carried it."""
+    """inviteBaseUrl was only ever a v2 key; a v1 record never carried it."""
 
     home = _empty_home(tmp_path)
     path = _write_record(
@@ -416,22 +399,6 @@ def test_v1_record_rejects_invite_base_url_as_unknown(tmp_path: Path) -> None:
     with pytest.raises(ValueError) as caught:
         read_profile(path)
     assert "unknown top-level key" in str(caught.value)
-
-
-def test_write_profile_rejects_a_bad_invite_base_url(tmp_path: Path) -> None:
-    home = _empty_home(tmp_path)
-
-    with pytest.raises(ValueError):
-        write_profile(
-            NetworkProfile(
-                org="acme",
-                issuer="https://auth.acme.io",
-                client_id="test-client-id",
-                invite_base_url="http://invites.acme.io",
-            ),
-            mobe_home=home,
-        )
-    assert not (home / "profile.json").exists()
 
 
 # -- T9: configuration issuer and fixed protocol namespace each have one owner --

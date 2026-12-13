@@ -55,7 +55,7 @@ def runtime(tmp_path, *, actor_host):
     inbox.close()
 
 
-def test_migrated_adapter_runs_and_both_workers_receive(runtime, tmp_path):
+def test_migrated_adapter_runs_and_both_workers_receive(runtime, tmp_path, actor_host):
     from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
     from mobe.core.app.composition.ports import LarkDesiredStatePort
     from mobe.kernel import ChannelConfiguration
@@ -65,7 +65,7 @@ def test_migrated_adapter_runs_and_both_workers_receive(runtime, tmp_path):
     agents = tmp_path / "agents.sqlite3"
     before = agents.read_bytes()
     adapter = AdapterRuntime(_Launcher(), ChannelConfiguration(gateways=(_gateway("sprite"),)),
-                             desired_state=LarkDesiredStatePort(bridge.desired_state))
+                             desired_state=LarkDesiredStatePort(bridge.desired_state), actor_host=actor_host)
     try:
         adapter.restore(bridge.desired_state.load().adapters)
         (status,) = adapter.status("sprite")

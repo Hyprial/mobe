@@ -9,22 +9,18 @@ delays and an injected clock.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 
 import pytest
 
-from mobe.core.app import DesiredState, InteractiveSession
-from mobe.core.edge.api.mcp import WakeAttempt, WakeCoordinator, WakeDeliveryState, WakeStatus
+from mobe.core.edge.api.mcp import (
+    WakeAttempt,
+    WakeCoordinator,
+    WakeDeliveryState,
+    WakeStatus,
+    WakeTarget,
+)
 
 LONG_FALLBACK = 600.0
-
-
-@dataclass
-class FakeStore:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
 
 
 class FakeWakeDriver:
@@ -36,13 +32,11 @@ class FakeWakeDriver:
         return WakeAttempt(WakeStatus.ACCEPTED)
 
 
-def session(actor: str) -> InteractiveSession:
-    return InteractiveSession(
-        actor=actor,
-        cwd=f"/work/{actor}",
-        command=("claude", "--resume", actor),
-        source="attach",
-    )
+def targets(*actors: str) -> dict[str, WakeTarget]:
+    return {
+        actor: WakeTarget(cwd=f"/work/{actor}", command=("claude", "--resume", actor))
+        for actor in actors
+    }
 
 
 class Clock:
@@ -57,7 +51,7 @@ def coordinator_with_defaults(driver: FakeWakeDriver, clock: Clock) -> WakeCoord
     """Production-default delays; only the clock is injected."""
 
     return WakeCoordinator(
-        FakeStore(DesiredState(interactive_sessions=(session("bob"),))),
+        targets("bob"),
         driver,
         clock=clock,
     )

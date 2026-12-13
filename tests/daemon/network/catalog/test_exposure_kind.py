@@ -127,3 +127,40 @@ def test_the_catalog_declares_the_kinds_the_store_accepts():
 @pytest.mark.parametrize("module", [policy, router, request_network])
 def test_every_reader_of_the_kinds_uses_the_kernel_set(module):
     assert module.EXPOSURE_KINDS is EXPOSURE_KINDS
+
+
+
+def _private_unix_target(tmp_path):
+    directory = tmp_path / "gateway"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    return f"unix:{directory / 'magpie.sock'}"
+
+
+@pytest.mark.parametrize("unix", [False, True])
+@pytest.mark.parametrize("proxy", [{"proxyProtocol": "v2"}, {}])
+def test_a_model_gateway_with_a_proxy_preface_is_refused_before_the_sidecar(tmp_path, unix, proxy):
+    host = _Host(tmp_path / "exposures.json")
+    target = _private_unix_target(tmp_path) if unix else GATEWAY["target"]
+    params = {"port": 8443, "target": target, "kind": "model-gateway", **proxy}
+
+    with pytest.raises(DaemonRequestError) as caught:
+        host.handle("network.expose", params)
+
+    assert caught.value.code == "MODEL_GATEWAY_PROXY_UNSUPPORTED"
+    assert "--proxy-protocol none" in str(caught.value)
+    assert host.starts == 0
+    assert host._forwarding_supervisor.calls == []
+    assert host.handle("network.exposures", {})["exposures"] == []
+
+
+def test_a_general_exposure_keeps_the_v2_default(tmp_path):
+    host = _Host(tmp_path / "exposures.json")
+    params = {"port": 8443, "target": _private_unix_target(tmp_path)}
+
+    assert host.handle("network.expose", params) == {"exposure": {**params, "proxyProtocol": "v2"}}
+
+
+def test_the_expose_method_declares_the_model_gateway_proxy_refusal():
+    assert "MODEL_GATEWAY_PROXY_UNSUPPORTED" in {error.code for error in EXPOSE.errors}
+    assert "MODEL_GATEWAY_PROXY_UNSUPPORTED" not in {error.code for error in EXPOSURES.errors}

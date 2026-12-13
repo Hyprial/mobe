@@ -14,6 +14,25 @@ import time
 from typing import Any
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.tailnet import TailnetService
+
+
+def make_tailnet_service(
+    home,
+    *,
+    rpc=None,
+    own_address=None,
+    get_supervisor=None,
+    logger=None,
+) -> TailnetService:
+    """Build one per-home TailnetService test double over a fake RPC or supervisor."""
+    return TailnetService(
+        home=home,
+        rpc=rpc,
+        own_address=own_address,
+        get_supervisor=get_supervisor,
+        logger=logger,
+    )
 
 
 def confirmation(preview):
@@ -60,18 +79,25 @@ class FakeMembershipSidecar:
         "member-announce": {"operationId", "tailnetId", "address", "clientPublicByServer"},
         "member-revoke": {"operationId", "tailnetId", "deviceIds", "expectedRevision", "confirmed", "reason"},
         "membership-status": set(),
-        "invite-create": {"operationId", "tailnetId", "owner", "expiresAtMs"},
+        "invite-create": {"operationId", "tailnetId", "spaceId", "expiresAtMs"},
         "invite-redeem": {"operationId", "invite"},
         "authority-repin": {"operationId", "tailnetId", "authority", "expectedRevision", "confirmed"},
         "tailnet-shutdown": {"operationId", "tailnetId", "expectedRevision", "confirmed", "reason"},
-        "tailnet-forget": {"operationId", "tailnetId", "orgDeleted"},
+        "tailnet-forget": {"operationId", "tailnetId"},
+    }
+    optional_fields = {
+        "membership-status": {"tailnetId"},
+        "tailnet-forget": {"orgDeleted", "left"},
     }
 
     def __init__(self, *, owner="owner@example", device_id="node-a", local=None,
                  now_ms=1791028800000):
+        self._admitters = {}
         self.local = deepcopy(local or member(owner, device_id))
         self.now_ms = now_ms
         self.tailnets: dict[str, dict] = {}
+        self._forgotten: set[str] = set()
+        self._shared_peers = False
         self.receipts: dict[str, tuple[str, dict]] = {}
         self.receipt_tailnets: dict[str, str] = {}
         self.leases: dict[str, int] = {}
@@ -83,10 +109,28 @@ class FakeMembershipSidecar:
         self.timeouts: list[tuple[str, float | None]] = []
 
     def for_device(self, owner: str, device_id: str) -> FakeMembershipSidecar:
+        self._shared_peers = True
         peer = FakeMembershipSidecar(owner=owner, device_id=device_id, now_ms=self.now_ms)
+        peer._admitters = self._admitters
         peer.tailnets = self.tailnets
         peer.receipts = self.receipts
+        peer._shared_peers = True
         return peer
+
+    def set_member_admission_source(self, callback):
+        self._admitters[self.local["serverPublic"]] = callback
+
+    def grant_spaces_on_redeem(self, fs):
+        """Supply two real space grants in join tests without a daemon authority actor."""
+        def grant(data):
+            space = data["spaceId"]
+            acl = fs.space_meta(space)["aclSpaceId"]
+            user = "user:" + data["owner"]
+            fs.invite(space, user, "rw")
+            fs.invite(acl, user, "ro")
+            return ""
+
+        self.set_member_admission_source(grant)
 
     def seed(self, tailnet_id: str, *, authority=None, members=None) -> None:
         rows = deepcopy(members if members is not None else [self.local])
@@ -97,6 +141,7 @@ class FakeMembershipSidecar:
             "tailnetId": tailnet_id, "authority": authority, "revision": 1,
             "members": {row["deviceId"]: row for row in rows}, "invites": {},
         }
+        self._forgotten.discard(tailnet_id)
         self.leases[tailnet_id] = 300
 
     @staticmethod
@@ -107,7 +152,7 @@ class FakeMembershipSidecar:
         return table["authority"]["deviceId"] == self.local["deviceId"]
 
     def _table(self, tailnet_id):
-        if tailnet_id not in self.tailnets:
+        if tailnet_id in self._forgotten or tailnet_id not in self.tailnets:
             self._error("MEMBERSHIP_NOT_INITIALIZED")
         return self.tailnets[tailnet_id]
 
@@ -144,12 +189,20 @@ class FakeMembershipSidecar:
         if op not in self.fields or not isinstance(params, dict):
             self._error("BAD_REQUEST")
         expected = self.fields[op]
-        if (op == "membership-status" and set(params) - {"tailnetId"}) or (
-            op != "membership-status" and set(params) != expected
-        ):
+        optional = self.optional_fields.get(op, set())
+        keys = set(params)
+        if not expected <= keys or keys - (expected | optional):
             self._error("BAD_REQUEST")
+        if op == "invite-redeem":
+            invite = params["invite"]
+            table = self.tailnets.get(invite.get("tailnetId"), {})
+            stored = table.get("invites", {}).get(invite.get("inviteId"), {})
+            if stored.get("peer"):
+                peer = key(self.local["masterPublic"] + table["authority"]["serverPublic"])
+                if peer != stored["peer"]:
+                    self._error("INVITE_CONSUMED")
         operation_id = params.get("operationId")
-        normalized = json.dumps([op, params, self.local["owner"], self.local["deviceId"]], sort_keys=True)
+        normalized = json.dumps([op, params, self.local["owner"], self.local["deviceId"], self.local["masterPublic"]], sort_keys=True)
         if "operationId" in expected:
             if not isinstance(operation_id, str) or not 0 < len(operation_id.encode()) <= 128:
                 self._error("BAD_REQUEST")
@@ -167,10 +220,14 @@ class FakeMembershipSidecar:
         return deepcopy(result)
 
     def _membership_status(self, params):
-        if params.get('tailnetId') and params['tailnetId'] not in self.tailnets:
+        if params.get('tailnetId') and (
+            params['tailnetId'] in self._forgotten or params['tailnetId'] not in self.tailnets
+        ):
             self._error('MEMBERSHIP_NOT_INITIALIZED')
         statuses = []
         for tailnet_id, table in sorted(self.tailnets.items()):
+            if tailnet_id in self._forgotten:
+                continue
             if params.get("tailnetId", tailnet_id) != tailnet_id:
                 continue
             authority = self._authority(table)
@@ -197,7 +254,7 @@ class FakeMembershipSidecar:
 
     def _membership_init(self, params):
         tailnet_id = params["tailnetId"]
-        if tailnet_id in self.tailnets:
+        if tailnet_id in self.tailnets and tailnet_id not in self._forgotten:
             self._error("MEMBERSHIP_ALREADY_INITIALIZED")
         authority = params["authority"]["deviceId"] == self.local["deviceId"]
         rows = deepcopy(params["members"])
@@ -271,22 +328,22 @@ class FakeMembershipSidecar:
         now = self.now_ms if self.now_ms is not None else int(time.time() * 1000)
         if not now < params["expiresAtMs"] <= now + 3600000:
             self._error("INVITE_EXPIRED")
-        invite = {"version": 2, "tailnetId": params["tailnetId"], "authority": table["authority"],
+        invite = {"version": 3, "tailnetId": params["tailnetId"], "authority": table["authority"],
                   "inviteId": secrets.token_hex(16), "token": secrets.token_urlsafe(32),
-                  "owner": params["owner"], "expiresAtMs": params["expiresAtMs"]}
-        table["invites"][invite["inviteId"]] = {"invite": invite, "deviceId": ""}
+                  "expiresAtMs": params["expiresAtMs"]}
+        table["invites"][invite["inviteId"]] = {"invite": invite, "deviceId": "", "spaceId": params["spaceId"]}
         return {"invite": invite}
 
     def _invite_redeem(self, params):
         invite = params["invite"]
-        if invite["version"] != 2:
+        if invite["version"] != 3:
             self._error("INVITE_VERSION_UNSUPPORTED")
-        if invite["owner"] != self.local["owner"]:
-            self._error("INVITE_INVALID")
         now = self.now_ms if self.now_ms is not None else int(time.time() * 1000)
         if invite["expiresAtMs"] <= now:
             self._error("INVITE_EXPIRED")
-        table = self._table(invite["tailnetId"])
+        if invite["tailnetId"] not in self.tailnets:
+            self._error("MEMBERSHIP_NOT_INITIALIZED")
+        table = self.tailnets[invite["tailnetId"]]
         if self._closed(table):
             self._error("MEMBER_REVOKED")
         stored = table["invites"].get(invite["inviteId"])
@@ -294,7 +351,35 @@ class FakeMembershipSidecar:
             self._error("INVITE_INVALID")
         if stored["deviceId"] and stored["deviceId"] != self.local["deviceId"]:
             self._error("INVITE_CONSUMED")
+        server = table["authority"]["serverPublic"]
+        peer = key(self.local["masterPublic"] + server)
+        if stored.get("peer", peer) != peer:
+            self._error("INVITE_CONSUMED")
         if not stored["deviceId"]:
+            prior = table["members"].get(self.local["deviceId"])
+            owner_present = any(row["owner"] == self.local["owner"] for row in table["members"].values())
+            if stored["spaceId"] == invite["tailnetId"]:
+                if prior is not None or owner_present:
+                    self._error("MEMBER_CONFLICT")
+            elif prior is None:
+                self._error("MEMBER_CONFLICT" if owner_present else "MEMBER_UNKNOWN")
+            elif prior["state"] != "active":
+                self._error("MEMBER_REVOKED")
+            elif prior["owner"] != self.local["owner"] or prior["clientPublicByServer"].get(server) != peer:
+                self._error("MEMBER_CONFLICT")
+            admit = self._admitters.get(server)
+            if admit is not None:
+                code = admit({
+                    "tailnetId": invite["tailnetId"], "spaceId": stored["spaceId"],
+                    "inviteId": invite["inviteId"], "owner": self.local["owner"],
+                    "deviceId": self.local["deviceId"], "peer": peer,
+                })
+                if code:
+                    public_codes = {f"NO_WRITE_{name}": name for name in (
+                        "MEMBER_CONFLICT", "ORG_ACTION_NOT_AUTHORIZED", "INVITE_INVALID", "AUTHORITY_REQUIRED",
+                    )}
+                    self._error(public_codes.get(code, code))
+            stored["peer"] = peer
             stored["deviceId"] = self.local["deviceId"]
             table["revision"] += 1
             row = deepcopy(self.local)
@@ -306,6 +391,7 @@ class FakeMembershipSidecar:
             authority['clientPublicByServer'][row['serverPublic']] = key(
                 authority['masterPublic'] + row['serverPublic'])
             authority['revision'] = table['revision']
+        self._forgotten.discard(invite["tailnetId"])
         self.leases[invite["tailnetId"]] = 300
         if "result" not in stored:
             stored["result"] = deepcopy(self._roster(table) | {"deviceId": self.local["deviceId"]})
@@ -357,14 +443,20 @@ class FakeMembershipSidecar:
                 "propagation": "lease-bounded"}
 
     def _tailnet_forget(self, params):
+        for flag in ("orgDeleted", "left"):
+            if flag in params and type(params[flag]) is not bool:
+                self._error("BAD_REQUEST")
         table = self._table(params["tailnetId"])
         if not self._closed(table):
             if self._authority(table):
                 self._error("LAST_AUTHORITY_REFUSED")
-            if params.get("orgDeleted") is not True:
+            if params.get("orgDeleted") is not True and params.get("left") is not True:
                 self._error("CONFIRMATION_REQUIRED")
         tailnet_id = params["tailnetId"]
-        del self.tailnets[tailnet_id]
+        if params.get("left") is True and self._shared_peers:
+            self._forgotten.add(tailnet_id)
+        else:
+            del self.tailnets[tailnet_id]
         self.leases.pop(tailnet_id, None)
         for operation_id, owner in list(self.receipt_tailnets.items()):
             if owner == tailnet_id:

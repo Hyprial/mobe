@@ -50,8 +50,8 @@ def test_export_is_independent_of_declaration_order() -> None:
     assert _dump(forward) == _dump(reverse)
 
 
-def test_isolated_onboarding_export_declares_thirteen_paths_with_phases_and_examples() -> None:
-    """A1 fixes the isolated contract; generating the snapshot is the A1b mechanical commit."""
+def test_isolated_onboarding_export_declares_retained_paths_with_phases_and_examples() -> None:
+    """The isolated and production exports share the onboarding contract."""
 
     from mobe.core.edge.api.request_catalog.onboarding import (
         ONBOARDING_EXAMPLES,
@@ -59,14 +59,21 @@ def test_isolated_onboarding_export_declares_thirteen_paths_with_phases_and_exam
     )
 
     document = export_openapi(ONBOARDING_SPECS, example_sets=ONBOARDING_EXAMPLES)
-    expected = {f"/daemon/request/{spec.name}" for spec in ONBOARDING_SPECS}
+    retained = {
+        "auth.login.begin",
+        "auth.logout",
+        "auth.operation.cancel",
+        "auth.operation.get",
+        "auth.relogin",
+        "onboarding.device.ensure",
+        "onboarding.initialize",
+        "onboarding.status",
+    }
+    expected = {f"/daemon/request/{name}" for name in retained}
     assert set(document["paths"]) == expected
-    assert len(document["paths"]) == 13
     for operation in document["paths"].values():
         assert operation["post"]["x-mobe-phase-caller"]
         assert operation["post"]["x-mobe-examples"]
-    # The isolated declaration must agree with how the registered production
-    # registry projects these same thirteen methods.
     production = daemon_openapi()
     assert expected <= set(production["paths"])
     isolated_methods = {
@@ -97,7 +104,6 @@ def test_paths_are_the_explicit_http_projection_only() -> None:
         "/daemon/request/agent.list",
         "/daemon/request/agent.provider.default",
         "/daemon/request/agent.provider.login",
-        "/daemon/request/agent.provider.logout",
         "/daemon/request/agent.secret.list",
         "/daemon/request/agent.start",
         "/daemon/request/agent.stop",
@@ -172,7 +178,6 @@ def test_the_five_agent_methods_carry_same_source_examples() -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
     ):
         operation = next(entry for entry in document["x-mobe-methods"] if entry["name"] == method)
         cases = operation["x-mobe-examples"]
@@ -305,6 +310,21 @@ def _assert_no_runtime_metadata(document: dict) -> None:
             for segment in path:
                 schema = schema[segment]
             assert schema.pop("pid") == {"minimum": 0, "type": "integer"}
+    ps = methods["ps"]["resultSchema"]["properties"]
+    nullable_pid = {"type": ["integer", "null"]}
+    for name in ("adapters", "connectors"):
+        assert ps[name]["items"]["properties"].pop("pid") == nullable_pid
+    assert ps["daemon"]["properties"].pop("pid") == {
+        "description": "Current daemon process id (CLI status/restart).",
+        "type": "integer",
+    }
+    assert ps["forwarding"]["properties"].pop("pid") == nullable_pid
+    for name in ("daemon", "forwarding"):
+        ps[name]["required"].remove("pid")
+    for name in ("ping", "shutdown"):
+        schema = methods[name]["resultSchema"]
+        assert schema["properties"].pop("pid") == {"minimum": 1, "type": "integer"}
+        schema["required"].remove("pid")
     for case in methods["top.inspect"]["x-mobe-examples"]:
         if "pid" in case.get("params", {}):
             assert case["params"]["pid"] == 123
@@ -388,5 +408,3 @@ def test_projection_rejects_pid_in_example_properties() -> None:
     examples["runtime-leak"] = {"value": {"properties": {"pid": 4242}}}
     with pytest.raises(AssertionError):
         _assert_no_runtime_metadata(document)
-
-

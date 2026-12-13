@@ -57,12 +57,6 @@
       "count": 3
     },
     {
-      "kind": "request-fanout",
-      "path": "gui/src/features/settings/impl/read-adapters/index.ts",
-      "subject": "createSettingsReadApis.<anonymous>",
-      "count": 2
-    },
-    {
       "kind": "request-in-loop",
       "path": "gui/src/features/account/impl/connected-account-actions.ts",
       "subject": "createConnectedAccountPort.logoutAccount",

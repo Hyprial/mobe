@@ -55,8 +55,7 @@ asserted:
 - The home is prepared by `python -m tests.support.gui_home prepare --home
   <root>/home --state-dir <root>/state --owner e2e-org-switch --json`, which
   commits the owner and a synthetic device record so the connected GUI treats
-  the home as device-ready. It writes no first-run record; the runner sends
-  the real request `onboarding.firstRun.skip`.
+  the home as device-ready. It writes no first-run record.
 - The daemon is `mobe daemon run`, a plain child of the runner in its own
   process group, with `MOBE_NETWORK_ISOLATED=1`, empty Zenoh endpoints,
   `MOBE_PEER_DISCOVERY=0`, `MOBE_SERVICE_AUTOINSTALL=0` and
@@ -75,9 +74,7 @@ asserted:
 
 ## Steps
 
-- **OS-00 fixture**: prepare the home; start the daemon; send
-  `onboarding.firstRun.skip {expectedRevision: 0, operationKey}` over the
-  daemon socket and require `firstRun.state == "recorded"`; run
+- **OS-00 fixture**: prepare the home; start the daemon; run
   `mobe org create e2e032-a-<nonce> --json` and
   `mobe org create e2e032-b-<nonce> --json` and extract their two distinct
   non-empty `org` ids; read `org.list` over the socket and require its `org`
@@ -128,8 +125,8 @@ asserted:
 
 ## Assertions
 
-- **OS-00**: the prepared home commits the scenario owner, the first-run skip
-  is recorded, and `org.list` lists exactly the two created orgs.
+- **OS-00**: the prepared home commits the scenario owner and `org.list`
+  lists exactly the two created orgs.
 - **OS-01**: the handoff is consumed, the org page opens, 查看组织 offers both
   orgs, and the viewed org is one of the two listed ids.
 - **OS-02**: after the switch the page sends at least one `org.network` whose

@@ -45,6 +45,13 @@
 #   A member that has exited leaves the first stop incomplete; the
 #   unclosed orphan collection then appended to the next test's reused
 #   tmp_path journal and failed its load with a sequence gap.
+# - KP-342 (2026-12-09): a test that needs the exit already handled waits
+#   until the record has dropped its process and the published status no
+#   longer says running, reconciling against a 5 s deadline
+#   with a short sleep. It used to stop after 50 back-to-back reconciles.
+#   On a loaded runner the facts poll had not settled by then, so the
+#   record still held its owner. The wait now follows the same rule as the
+#   not-running preflight case.
 """agent.start's running-member refusal must rest on a confirmed observation."""
 
 from __future__ import annotations
@@ -334,12 +341,13 @@ def test_confirming_a_member_whose_exit_was_handled_is_answered_at_once(tmp_path
     runtime, process, _app = _member(tmp_path, composition)
     try:
         process.alive = False
-        for _ in range(50):
-            if not _running(runtime):
-                break
-            runtime.reconcile()
         record, = _actor(runtime)._records.values()
+        deadline = time.monotonic() + 5
+        while (record.process is not None or _running(runtime)) and time.monotonic() < deadline:
+            runtime.reconcile()
+            time.sleep(0.005)
         assert record.process is None
+        assert not _running(runtime)
         began = time.monotonic()
         runtime.confirm_member_observation(SPEC.harness, SPEC.name, None, timeout=5.0)
         assert time.monotonic() - began < 2.0
@@ -429,10 +437,10 @@ def test_preflight_does_not_confirm_a_member_that_is_not_running(tmp_path, monke
     runtime, process, app = _member(tmp_path, composition)
     try:
         process.alive = False
-        for _ in range(50):
-            if not _running(runtime):
-                break
+        deadline = time.monotonic() + 5
+        while _running(runtime) and time.monotonic() < deadline:
             runtime.reconcile()
+            time.sleep(0.005)
         assert not _running(runtime)
         calls: list[object] = []
         monkeypatch.setattr(

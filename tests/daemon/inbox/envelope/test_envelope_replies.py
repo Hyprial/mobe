@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
-from tests.daemon.delivery.message import test_message_history as history
-from tests.daemon.delivery.message.test_message_history import (
+from tests.daemon.delivery.message import history_support as history
+from tests.daemon.delivery.message.history_support import (
     CONVERSATION,
     SESSION,
     _HistoryHarness,

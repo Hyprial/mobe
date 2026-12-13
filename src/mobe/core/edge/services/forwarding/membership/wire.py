@@ -4,15 +4,24 @@ Redeem includes two Go control exchanges. Late replies remain correlated and
 are aged out by the shared response demultiplexer, never misattributed.
 Transport diagnostics follow contract/sidecar-tailcat: byte counts include at
 most one overflow-detection byte beyond the control frame maximum, not content.
+
+Decision (2026-12-10): ``tailnet-shutdown`` and ``tailnet-forget`` join the
+operation table. Both were budgeted in ``MEMBERSHIP_BUDGETS``, documented in
+``contract/tailcat-admission`` and implemented by the sidecar, but only the
+test double answered them, so a confirmed ``org delete`` marked the org
+deleted and then failed with ``BAD_REQUEST`` before the tailnet closed.
+Composite totals (``join``, ``join-cli``, ``join-ipc``) name no sidecar
+operation and stay out.
 """
 from __future__ import annotations
 
 import ipaddress
 import json
 import re
+import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mobe.kernel import ipc_errors
@@ -21,10 +30,31 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
-    "membership-status", "invite-create", "invite-redeem", "authority-repin",
+    "membership-status", "invite-create", "invite-withdraw", "invite-redeem", "authority-repin", "org-admission-fetch",
+    "tailnet-shutdown", "tailnet-forget",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
+DECISION_OPERATIONS = OPERATIONS | {"invite-decisions"}
+DECISION_CAPABILITIES = (CAPABILITIES - {"tailnet-control-v1"}) | {"tailnet-control-v2"}
 CONTROL_FRAME_MAX_BYTES = 1 << 20
+_ADMIT_DATA_KEYS = frozenset({"tailnetId", "spaceId", "inviteId", "owner", "deviceId", "peer"})
+_ADMIT_REPLY_CODES = frozenset({
+    "AUTHORITY_REQUIRED",
+    "AUTHORITY_UNREACHABLE",
+    "BAD_REQUEST",
+    "INVITE_CONSUMED",
+    "INVITE_EXPIRED",
+    "INVITE_INVALID",
+    "MEMBER_CONFLICT",
+    "MEMBER_REVOKED",
+    "MEMBERSHIP_LIMIT_EXCEEDED",
+    "MEMBERSHIP_NOT_INITIALIZED",
+    "NO_WRITE_AUTHORITY_REQUIRED",
+    "NO_WRITE_INVITE_INVALID",
+    "NO_WRITE_MEMBER_CONFLICT",
+    "NO_WRITE_ORG_ACTION_NOT_AUTHORIZED",
+    "ORG_ACTION_NOT_AUTHORIZED",
+})
 
 
 def _diagnostic_node(value: object) -> bool:
@@ -110,6 +140,137 @@ class MembershipWireMixin:
                 code='SIDECAR_PROTOCOL_MISMATCH',
             )
         self.readiness = dict(readiness)
+
+    def set_admission_description_source(
+        self, source: Callable[[str, str, str], dict[str, object] | None],
+    ) -> None:
+        self._admission_source = source
+
+    def set_org_member_admitter(
+        self, admitter: Callable[[str, str, str, str, str, str], str] | None,
+    ) -> None:
+        self._org_member_admitter = admitter
+
+    def _send_org_member_admitted(self, request_id: str, code: str) -> None:
+        response = {
+            "v": FORWARD_PROTOCOL_VERSION,
+            "op": "org-member-admitted",
+            "requestId": request_id,
+            "code": code,
+        }
+        try:
+            with self._write_lock:
+                self._send(response)
+        except ForwardingSidecarError:
+            pass
+
+    def _reply_to_org_member_admit(self, raw: bytes) -> bool:
+        if b'"org-member-admit"' not in raw or len(raw) > CONTROL_FRAME_MAX_BYTES:
+            return False
+        try:
+            event = json.loads(raw, object_pairs_hook=unique_object)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        if not isinstance(event, dict) or event.get("event") != "org-member-admit":
+            return False
+        request_id, data = event.get("requestId"), event.get("data")
+        if (
+            type(event.get("v")) is not int
+            or event["v"] != FORWARD_PROTOCOL_VERSION
+            or not isinstance(request_id, str)
+            or not request_id
+            or len(request_id) > 128
+        ):
+            return True
+        if (
+            set(event) != {"v", "event", "requestId", "data"}
+            or not isinstance(data, dict)
+            or set(data) != _ADMIT_DATA_KEYS
+            or any(
+                not isinstance(value, str)
+                or not value
+                or value.strip() != value
+                or len(value) > 1024
+                for value in data.values()
+            )
+        ):
+            self._send_org_member_admitted(request_id, "BAD_REQUEST")
+            return True
+        slots = getattr(self, "_member_admit_slots", None)
+        if slots is None:
+            slots = threading.BoundedSemaphore(16)
+            self._member_admit_slots = slots
+        if not slots.acquire(blocking=False):
+            self._send_org_member_admitted(request_id, "MEMBERSHIP_LIMIT_EXCEEDED")
+            return True
+
+        admitter = getattr(self, "_org_member_admitter", None)
+
+        def _run() -> None:
+            code = "AUTHORITY_UNREACHABLE"
+            try:
+                if admitter is not None:
+                    result = admitter(
+                        data["tailnetId"],
+                        data["spaceId"],
+                        data["inviteId"],
+                        data["owner"],
+                        data["deviceId"],
+                        data["peer"],
+                    )
+                    if result == "" or (isinstance(result, str) and result in _ADMIT_REPLY_CODES):
+                        code = result
+            except Exception:
+                code = "AUTHORITY_UNREACHABLE"
+            finally:
+                try:
+                    self._send_org_member_admitted(request_id, code)
+                finally:
+                    slots.release()
+
+        worker = threading.Thread(
+            target=_run,
+            daemon=True,
+            name="forward-sidecar-member-admit",
+        )
+        worker.start()
+        return True
+
+    def _reply_to_admission_read(self, raw: bytes) -> bool:
+        if b'"org-admission-read"' not in raw or len(raw) > 1024 * 1024:
+            return False
+        try:
+            event = json.loads(raw, object_pairs_hook=unique_object)
+        except (UnicodeDecodeError, ValueError):
+            return False
+        if not isinstance(event, dict) or event.get("event") != "org-admission-read":
+            return False
+        request_id, data = event.get("requestId"), event.get("data")
+        if (
+            set(event) != {"v", "event", "requestId", "data"}
+            or event["v"] != FORWARD_PROTOCOL_VERSION
+            or not isinstance(request_id, str) or not request_id or len(request_id) > 128
+            or not isinstance(data, dict) or set(data) != {"tailnetId", "spaceId", "requester"}
+            or any(not isinstance(value, str) or not value or len(value) > 1024 for value in data.values())
+        ):
+            return True
+        source = self._admission_source
+        description = None
+        if source is not None:
+            try:
+                description = source(data["tailnetId"], data["spaceId"], data["requester"])
+            except Exception:
+                description = None
+        response = {"v": FORWARD_PROTOCOL_VERSION, "op": "org-admission-description",
+                    "requestId": request_id, "description": description}
+        if len(json.dumps(response).encode()) > 1024 * 1024 - 1024:
+            response["description"] = None
+        try:
+            with self._write_lock:
+                self._send(response)
+        except ForwardingSidecarError:
+            pass
+        return True
 
     def membership_request(
         self, op: str, params: Mapping[str, Any], *, timeout: float | None = None

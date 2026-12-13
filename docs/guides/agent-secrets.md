@@ -273,17 +273,22 @@ validator 只判断字段是否齐全、值的形态是否符合声明。v1 不�
 
 下表按规格顺序映射到 pytest node id。8b 保留为 8 的独立阻断检查。
 
+4、5 两项与 6、8、8b 的启动侧一半曾由 `materialize_agent_secret_environment`
+在交互启动时逐行核对；该函数随 S9 D 与已退役的 `agent.runtime-launch.acquire`
+一起删除。现行成员启动经授权读取 `secrets.sqlite`，不核对写入事件与指纹，这两项
+目前没有可运行节点，见 [KP-239](../reference/known-problems.md#kp-239-授权读取-agent-自有-secretssqlite-时不核对写入事件与指纹)。
+
 | 验收 | 可运行测试 node id |
 | --- | --- |
 | 1 | `tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_1_set_stores_value_but_never_puts_it_in_events` |
 | 2 | `tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_2_update_event_is_aborted_by_append_only_trigger`<br>`tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_2_delete_event_is_aborted_by_append_only_trigger` |
 | 3 | `tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_3_rotate_changes_current_fingerprint_and_keeps_history` |
-| 4 | `tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_4_remove_stops_injection_and_keeps_events` |
-| 5 | `tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_5_sql_row_without_write_event_is_rejected` |
-| 6 | `tests/identity/agents/configuration/test_agent_secret_identity_policy.py::test_wp1_reserved_name_rejection_carries_the_required_event`<br>`tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_6_reserved_sql_row_is_never_injected` |
+| 4 | 无（启动侧核对随 S9 D 删除，见 KP-239） |
+| 5 | 无（启动侧核对随 S9 D 删除，见 KP-239） |
+| 6 | `tests/identity/agents/configuration/test_agent_secret_identity_policy.py::test_wp1_reserved_name_rejection_carries_the_required_event` |
 | 7 | `tests/shell/cli/agents/secret/test_commands.py::test_acceptance_7_unknown_service_refuses_without_override_and_counts_override`<br>`tests/shell/cli/agents/secret/test_commands.py::test_acceptance_7_validator_is_declarative_shape_only` |
-| 8 | `tests/shell/cli/agents/secret/test_commands.py::test_revoke_flow_records_assertion_and_idempotently_resumes`<br>`tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_8_remote_revoke_remains_materializable_until_remove` |
-| 8b | `tests/shell/cli/agents/secret/test_commands.py::test_list_and_history_expose_incomplete_remote_revoke`<br>`tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_8b_event_and_table_reads_agree_remote_only_is_present` |
+| 8 | `tests/shell/cli/agents/secret/test_commands.py::test_revoke_flow_records_assertion_and_idempotently_resumes` |
+| 8b | `tests/shell/cli/agents/secret/test_commands.py::test_list_and_history_expose_incomplete_remote_revoke` |
 | 9 | `tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_9_rotation_and_completed_revoke_leave_no_value_copy` |
 
 从仓库根目录运行整个清单：
@@ -294,15 +299,10 @@ uv run pytest -q \
   tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_2_update_event_is_aborted_by_append_only_trigger \
   tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_2_delete_event_is_aborted_by_append_only_trigger \
   tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_3_rotate_changes_current_fingerprint_and_keeps_history \
-  tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_4_remove_stops_injection_and_keeps_events \
-  tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_5_sql_row_without_write_event_is_rejected \
   tests/identity/agents/configuration/test_agent_secret_identity_policy.py::test_wp1_reserved_name_rejection_carries_the_required_event \
-  tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_6_reserved_sql_row_is_never_injected \
   tests/shell/cli/agents/secret/test_commands.py::test_acceptance_7_unknown_service_refuses_without_override_and_counts_override \
   tests/shell/cli/agents/secret/test_commands.py::test_acceptance_7_validator_is_declarative_shape_only \
   tests/shell/cli/agents/secret/test_commands.py::test_revoke_flow_records_assertion_and_idempotently_resumes \
-  tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_8_remote_revoke_remains_materializable_until_remove \
   tests/shell/cli/agents/secret/test_commands.py::test_list_and_history_expose_incomplete_remote_revoke \
-  tests/identity/agents/home/migration/test_sqlite_secret_launch.py::test_acceptance_8b_event_and_table_reads_agree_remote_only_is_present \
   tests/identity/agents/secret_storage/test_secret_store.py::test_acceptance_9_rotation_and_completed_revoke_leave_no_value_copy
 ```

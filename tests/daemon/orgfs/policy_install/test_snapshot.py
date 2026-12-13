@@ -77,6 +77,62 @@ def test_members_and_revision_cover_mode_removal_and_rejoin(replica):
     assert reopened.read_space_members(space_id) == meta_changed
 
 
+def test_invite_if_member_row_compares_the_committed_generation(replica):
+    fs = replica()
+    space_id = fs.create_space("notes").space_id
+    first = "2026-12-06T10:00:00.000001Z"
+    competing = "2026-12-06T10:00:00.000002Z"
+    next_generation = "2026-12-06T10:00:00.000003Z"
+    start = Barrier(2)
+
+    def invite(at):
+        start.wait(timeout=5)
+        try:
+            return fs.invite_if_member_row(space_id, MEMBER, "ro", expected=None, added_at=at)
+        except OrgFsError as error:
+            return error.code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(invite, (first, competing)))
+    assert results.count("stale-write") == 1
+
+    def member(facade):
+        return next(row for row in facade.read_space_members(space_id).rows if row.principal == MEMBER)
+
+    joined = member(fs)
+    assert joined in results
+    assert (joined.mode, joined.added_by, joined.removed_at) == ("ro", OWNER, None)
+    assert joined.added_at in (first, competing)
+    snapshot = fs.read_space_members(space_id)
+    with pytest.raises(OrgFsError, match="stale-write"):
+        fs.invite_if_member_row(space_id, MEMBER, "ro", expected=None, added_at=joined.added_at)
+    with pytest.raises(OrgFsError, match="stale-write"):
+        fs.invite_if_member_row(space_id, MEMBER, "rw", expected=joined, added_at=next_generation)
+    assert fs.read_space_members(space_id) == snapshot
+
+    fs.close_effects()
+    reopened = replica()
+    reopened.load_space(space_id)
+    assert member(reopened) == joined
+    reopened.remove_member(space_id, MEMBER)
+    tombstone = member(reopened)
+    assert tombstone.removed_at and tombstone.added_at == joined.added_at
+    for expected, at in ((None, next_generation), (joined, next_generation), (tombstone, joined.added_at)):
+        with pytest.raises(OrgFsError, match="stale-write"):
+            reopened.invite_if_member_row(space_id, MEMBER, "ro", expected=expected, added_at=at)
+    assert member(reopened) == tombstone
+
+    reopened.update_space_meta(space_id, {"unrelated": True})
+    assert reopened.read_space_members(space_id).revision != snapshot.revision
+    rejoined = reopened.invite_if_member_row(space_id, MEMBER, "rw", expected=tombstone, added_at=next_generation)
+    assert member(reopened) == rejoined == replace(joined, mode="rw", added_at=next_generation)
+    reopened.remove_member(space_id, MEMBER)
+    revoked = member(reopened)
+    with pytest.raises(OrgFsError, match="stale-write"):
+        reopened.invite_if_member_row(space_id, MEMBER, "rw", expected=tombstone, added_at=next_generation)
+    assert member(reopened) == revoked
+
+
 def _policy(fs, space_id, version, members):
     snapshot = fs.read_space_members(space_id)
     return SpaceAdmissionSnapshot(space_id, OWNER, version, snapshot.revision, members)

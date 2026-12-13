@@ -41,12 +41,13 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Protocol
 
-from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import FormatChecker
 
 from mobe.kernel import (
     DaemonRequestError,
     MethodSpec,
     MethodSpecError,
+    SchemaValidator,
     ipc_errors,
     validate_method_specs,
 )
@@ -78,13 +79,37 @@ class BoundMethod:
     preauthorize: MethodHandler | None = None
 
 
+def _folded(
+    app: Any, binding: BoundMethod, error: DaemonRequestError, fold: str, message: str
+) -> DaemonRequestError:
+    """Record the code a handler raised before the wire folds it to DAEMON_ERROR.
+
+    The reply stays ``DAEMON_ERROR`` (the method never declared it), but the
+    daemon log keeps the original code and its cause so the real failure is
+    distinguishable afterwards (KP-370).
+    """
+
+    log = getattr(app, "_log", None)
+    if callable(log):
+        cause = error.__cause__
+        try:
+            log(
+                "warn", "daemon", "daemon.request.error_folded",
+                method=binding.spec.name, code=error.code, fold=fold,
+                causeType=type(cause).__name__ if cause is not None else None,
+            )
+        except Exception:  # noqa: BLE001 - logging never replaces the reply
+            pass
+    return DaemonRequestError(ipc_errors.DAEMON_ERROR, message)
+
+
 class MethodRegistry:
     """Declared methods only; missing/duplicate names and handlers are rejected."""
 
     def __init__(self) -> None:
         self._bindings: dict[str, BoundMethod] = {}
-        self._params: dict[str, Draft202012Validator] = {}
-        self._results: dict[str, Draft202012Validator] = {}
+        self._params: dict[str, SchemaValidator] = {}
+        self._results: dict[str, SchemaValidator] = {}
         self._validator_lock = threading.Lock()
         self._format_checker = FormatChecker()
         self._frozen = False
@@ -182,15 +207,15 @@ class MethodRegistry:
             self._params_validator(spec.name)
             self._results_validator(spec.name)
 
-    def _params_validator(self, method: str) -> Draft202012Validator:
+    def _params_validator(self, method: str) -> SchemaValidator:
         return self._lazy_validator(self._params, method, "params_schema")
 
-    def _results_validator(self, method: str) -> Draft202012Validator:
+    def _results_validator(self, method: str) -> SchemaValidator:
         return self._lazy_validator(self._results, method, "result_schema")
 
     def _lazy_validator(
-        self, cache: dict[str, Draft202012Validator], method: str, attribute: str
-    ) -> Draft202012Validator:
+        self, cache: dict[str, SchemaValidator], method: str, attribute: str
+    ) -> SchemaValidator:
         validator = cache.get(method)
         if validator is not None:
             return validator
@@ -198,7 +223,7 @@ class MethodRegistry:
             validator = cache.get(method)
             if validator is None:
                 schema = getattr(self._bindings[method].spec, attribute)
-                validator = Draft202012Validator(
+                validator = SchemaValidator(
                     _plain(schema), format_checker=self._format_checker
                 )
                 cache[method] = validator
@@ -246,7 +271,7 @@ class MethodRegistry:
                     app, params, trusted_message_origin=trusted_message_origin
                 )
             except DaemonRequestError as error:
-                self._check_declared_error(binding, error)
+                self._check_declared_error(binding, error, app)
                 raise
         if binding.spec.ipc_param_validation == "schema":
             self._refuse_params(binding, params)
@@ -255,14 +280,14 @@ class MethodRegistry:
         try:
             refuse_user_agent_method(app, binding.spec, params)
         except DaemonRequestError as error:
-            self._check_declared_error(binding, error)
+            self._check_declared_error(binding, error, app)
             raise
         try:
             result = binding.handler(
                 app, params, trusted_message_origin=trusted_message_origin
             )
         except DaemonRequestError as error:
-            self._check_declared_error(binding, error)
+            self._check_declared_error(binding, error, app)
             raise
         self._refuse_invalid(
             self._results_validator(method),
@@ -291,33 +316,27 @@ class MethodRegistry:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message)
 
     @staticmethod
-    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError) -> None:
+    def _check_declared_error(binding: BoundMethod, error: DaemonRequestError, app: Any = None) -> None:
         declared = {item.code: item for item in binding.spec.errors}
         spec_error = declared.get(error.code)
         if spec_error is None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} handler raised an undeclared error code",
-            )
+            raise _folded(app, binding, error, "undeclared-code",
+                          f"{binding.spec.name} handler raised an undeclared error code")
         if error.data is None:
             return
         if spec_error.data_schema is None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} handler attached undeclared error data",
-            )
-        validator = Draft202012Validator(
+            raise _folded(app, binding, error, "undeclared-data",
+                          f"{binding.spec.name} handler attached undeclared error data")
+        validator = SchemaValidator(
             _plain(spec_error.data_schema), format_checker=FormatChecker()
         )
         if next(iter(sorted(validator.iter_errors(error.data), key=_error_order)), None) is not None:
-            raise DaemonRequestError(
-                ipc_errors.DAEMON_ERROR,
-                f"{binding.spec.name} error data violates its declared schema",
-            )
+            raise _folded(app, binding, error, "data-schema",
+                          f"{binding.spec.name} error data violates its declared schema")
 
     @staticmethod
     def _refuse_invalid(
-        validator: Draft202012Validator,
+        validator: SchemaValidator,
         value: Any,
         method: str,
         *,
@@ -350,6 +369,8 @@ def _error_order(error: Any) -> tuple[str, ...]:
 
 
 def _build_registry() -> MethodRegistry:
+    from mobe.kernel import WORKER_CHANNEL_METHODS
+
     from .adapter import ADAPTER_BINDINGS
     from .adapter.lifecycle import ADAPTER_LIFECYCLE_BINDINGS
     from .adapter.identities import ADAPTER_IDENTITY_BINDINGS
@@ -363,17 +384,21 @@ def _build_registry() -> MethodRegistry:
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
     from .agent.provider import AGENT_PROVIDER_BINDINGS
-    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS
     from .agent.relations import RELATIONS_BINDINGS
     from .agent.rename import AGENT_RENAME_BINDINGS
     from .agent.destroy import BINDINGS as AGENT_DESTROY_BINDINGS, admit as destroy_admit
     from .daemon.catalog import CATALOG_BINDINGS
+    from .daemon_proxy import (
+        BINDINGS as DAEMON_PROXY_BINDINGS,
+        preauthorize as daemon_proxy_preauthorize,
+    )
     from .migration import validate_migration_coverage
     from .upgrade import UPGRADE_BINDINGS
     from .identity import IDENTITY_PRODUCTION_READ_BINDINGS
     from .identity.writes import IDENTITY_WRITE_BINDINGS
     from .identity.binding import BINDINGS as IDENTITY_BINDING_METHODS
-    from .message import MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING, PENDING_BATCH_BINDING
+    from .message import MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING, PENDING_BATCH_BINDING
+    from .message.consumer import BINDINGS as CONSUMER_BINDINGS
     from .message.query import OUTBOX_LIST_BINDING
     from .message.recovery import BINDING as MEMBER_DELIVERY_RETRY_BINDING
     from .message.directory import CHAT_DIRECTORY_BINDINGS
@@ -382,40 +407,54 @@ def _build_registry() -> MethodRegistry:
     from .mobile import MOBILE_BINDINGS
     from .network import NETWORK_BINDINGS
     from .maintenance import MAINTENANCE_BINDINGS
+    from .maintenance.controls import BINDINGS as MAINTENANCE_CONTROL_BINDINGS
+    from .maintenance.process_status import PS_BINDING
+    from .restore_light import RESTORE_LIGHT_BINDINGS
     from .daemon.message_lookup import MESSAGE_LOOKUP_BINDINGS
     from .org import ORG_BINDINGS
     from .onboarding.handlers import ONBOARDING_BINDINGS
     from .service import SERVICE_BINDINGS
     from .workflow_history import BINDINGS as WORKFLOW_HISTORY_BINDINGS
     from .routine import ROUTINE_BINDINGS
+    from .routine.control import BINDINGS as ROUTINE_CONTROL_BINDINGS
     from .routine.plan import BINDINGS as ROUTINE_PLAN_BINDINGS
     from .workflow import BINDINGS as WORKFLOW_CONTEXT_BINDINGS
+    from .workflow.control import BINDINGS as WORKFLOW_CONTROL_BINDINGS
+    from .workflow.state import BINDINGS as WORKFLOW_STATE_BINDINGS
+    from .pac_control import BINDINGS as PAC_CONTROL_BINDINGS
     from .pac_gc import BINDINGS as PAC_GC_BINDINGS
-    from .session import SESSION_BINDINGS
     from .setup import SETUP_BINDINGS
     from .model import BINDINGS as MODEL_BINDINGS, admit as model_admit
-    from .setup.routes import SPEC as ROUTE_SPEC, handle as route_handle, admit as route_admit
-    from .setup.probe import SPEC as PROBE_SPEC, handle as probe_handle, admit as probe_admit
     from .teleport import TELEPORT_BINDINGS
     from .conversations import CONVERSATION_BINDINGS
     from .conversations.groups import GROUP_BINDINGS
+    from .conversations.blocks import BINDINGS as CONVERSATION_BLOCK_BINDINGS
+    from .conversations.surface import BINDINGS as CONVERSATION_SURFACE_BINDINGS
+    from .feed.blocks import BINDINGS as FEED_BLOCK_BINDINGS
+    from .notifications import BINDINGS as NOTIFICATION_BINDINGS
+    from .account import BINDINGS as USER_ACCOUNT_BINDINGS
+    from .avatar import BINDINGS as AVATAR_BINDINGS
+    from .agent.library import BINDINGS as AGENT_LIBRARY_BINDINGS
 
     from mobe.core.app.user_key.ipc import USER_KEY_BINDINGS, preauthorize
     from mobe.core.edge.adapters.provider.provider_key_management.ipc import (
-        PROVIDER_KEY_BINDINGS, preauthorize as pk_preauthorize,
+        preauthorize as pk_preauthorize,
     )
 
     user_keys = (
         BoundMethod(spec, handler, preauthorize=partial(preauthorize, spec.name))
         for spec, handler in USER_KEY_BINDINGS
     )
+    from .identity.binding import device as owner_device
     from .provider_accounts import BINDINGS as account_bindings
 
     owner_keys = (
         BoundMethod(spec, handler, preauthorize=partial(pk_preauthorize, spec.name))
-        for spec, handler in (*PROVIDER_KEY_BINDINGS, *account_bindings)
+        for spec, handler in account_bindings
     )
-    registry = MethodRegistry.from_bindings((
+    from .worker_relay import build_worker_relay_binding
+
+    base_bindings = (
         *CATALOG_BINDINGS, *ADAPTER_BINDINGS, *ADAPTER_LIFECYCLE_BINDINGS,
         *ADAPTER_IDENTITY_BINDINGS, *ADAPTER_REGISTRATION_BINDINGS,
         *ADAPTER_AUTHORIZATION_BINDINGS,
@@ -423,23 +462,37 @@ def _build_registry() -> MethodRegistry:
         *ADAPTER_ROUTE_BINDINGS,
         *MOBILE_BINDINGS,
         *NETWORK_BINDINGS, *MESSAGE_LOOKUP_BINDINGS,
-        *MAINTENANCE_BINDINGS, *IDENTITY_PRODUCTION_READ_BINDINGS,
-        MESSAGE_STATUS_BINDING, MESSAGE_HISTORY_BINDING, MESSAGE_QUERY_BINDING,
+        *MAINTENANCE_BINDINGS, *MAINTENANCE_CONTROL_BINDINGS, PS_BINDING,
+        *RESTORE_LIGHT_BINDINGS,
+        *IDENTITY_PRODUCTION_READ_BINDINGS,
+        MESSAGE_STATUS_BINDING, MESSAGE_QUERY_BINDING,
         OUTBOX_LIST_BINDING, MEMBER_DELIVERY_RETRY_BINDING,
-        PENDING_BATCH_BINDING, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
+        PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
-        TUI_ATTACH_BINDING, *SESSION_BINDINGS, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
-        *AGENT_PROVIDER_BINDINGS, *NATIVE_AUTH_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
+        TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
+        *AGENT_PROVIDER_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,
         *IDENTITY_WRITE_BINDINGS, *IDENTITY_BINDING_METHODS, *SETUP_BINDINGS, *ORG_BINDINGS,
-        BoundMethod(ROUTE_SPEC, route_handle, preauthorize=route_admit),
-        *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_PLAN_BINDINGS, *WORKFLOW_CONTEXT_BINDINGS, *PAC_GC_BINDINGS,
+        *ONBOARDING_BINDINGS, *SERVICE_BINDINGS, *ROUTINE_BINDINGS, *ROUTINE_CONTROL_BINDINGS, *ROUTINE_PLAN_BINDINGS,
+        *WORKFLOW_CONTEXT_BINDINGS, *WORKFLOW_CONTROL_BINDINGS, *WORKFLOW_STATE_BINDINGS,
+        *PAC_CONTROL_BINDINGS, *PAC_GC_BINDINGS,
         *CONVERSATION_BINDINGS, *GROUP_BINDINGS, *UPGRADE_BINDINGS, *TELEPORT_BINDINGS,
+        *CONVERSATION_BLOCK_BINDINGS, *CONVERSATION_SURFACE_BINDINGS, *FEED_BLOCK_BINDINGS,
+        *NOTIFICATION_BINDINGS, *USER_ACCOUNT_BINDINGS, *AVATAR_BINDINGS, *AGENT_LIBRARY_BINDINGS,
         *user_keys, *owner_keys,
-        BoundMethod(PROBE_SPEC, probe_handle, preauthorize=probe_admit),
+        *(BoundMethod(spec, partial(owner_device.handle, mutates=spec.mutates), preauthorize=owner_device.admit)
+          for spec in (owner_device.APPROVE_DEVICE, owner_device.DEVICE_STATUS, owner_device.REGISTER_LOCAL_DEVICE)),
+        *(BoundMethod(spec, handler, preauthorize=owner_device.admit)
+          for spec, handler in (*owner_device.PAIRING_BINDINGS, *owner_device.RECEIVER_BINDINGS)),
         *(BoundMethod(spec, handler, preauthorize=model_admit) for spec, handler in MODEL_BINDINGS),
-    ))
+        *(
+            BoundMethod(spec, handler, preauthorize=daemon_proxy_preauthorize)
+            for spec, handler in DAEMON_PROXY_BINDINGS
+        ),
+    )
+    relay_binding = build_worker_relay_binding(base_bindings, WORKER_CHANNEL_METHODS)
+    registry = MethodRegistry.from_bindings((*base_bindings, relay_binding))
 
     validate_migration_coverage(registry.specs)
     return registry
@@ -480,16 +533,23 @@ def _frozen_catalog() -> JsonObject:
     return export_catalog(METHOD_REGISTRY.specs, metaschema=False)
 
 
-def daemon_catalog() -> JsonObject:
-    """Return the complete declared catalog as pure JSON-safe data."""
+def daemon_catalog(*, include_declared_only_state: bool = False) -> JsonObject:
+    """Return the declarations, with the registry's fixed availability if requested."""
 
-    return copy.deepcopy(_frozen_catalog())
+    document = copy.deepcopy(_frozen_catalog())
+    if include_declared_only_state:
+        from .daemon.declared import DECLARED_ONLY_REASON, declared_only_names
+
+        declared_only = declared_only_names()
+        for entry in document["methods"]:
+            if entry["name"] in declared_only:
+                entry.update(state="unsupported", callable=False, reason=DECLARED_ONLY_REASON)
+    return document
 
 
 def daemon_openapi() -> JsonObject:
     """Return the deterministic contract projection; no HTTP server starts."""
 
-    from mobe.core.edge.adapters.provider.provider_key_management.examples import EXAMPLES as PROVIDER_KEY_EXAMPLES
     from mobe.kernel import export_openapi
 
     from .adapter.examples import ADAPTER_EXAMPLES
@@ -525,9 +585,15 @@ def daemon_openapi() -> JsonObject:
     from .workflow.examples import EXAMPLES as WORKFLOW_CONTEXT_EXAMPLES
     from .setup import SETUP_EXAMPLES
     from .model.examples import EXAMPLES as MODEL_EXAMPLES
-    from .setup.routes import EXAMPLES as ROUTE_EXAMPLES
-    from .setup.probe import EXAMPLES as PROBE_EXAMPLES
     from .conversations.examples import CONVERSATION_EXAMPLES
+    from .conversations.blocks.examples import EXAMPLES as CONVERSATION_BLOCK_EXAMPLES
+    from .conversations.surface.examples import EXAMPLES as CONVERSATION_SURFACE_EXAMPLES
+    from .feed.blocks.examples import EXAMPLES as FEED_BLOCK_EXAMPLES
+    from .notifications.examples import EXAMPLES as NOTIFICATION_EXAMPLES
+    from .account.examples import EXAMPLES as USER_ACCOUNT_EXAMPLES
+    from .avatar.examples import EXAMPLES as AVATAR_EXAMPLES
+    from .agent.library.examples import EXAMPLES as AGENT_LIBRARY_EXAMPLES
+    from .daemon_proxy.examples import EXAMPLES as DAEMON_PROXY_EXAMPLES
 
     return export_openapi(
         METHOD_REGISTRY.specs,
@@ -539,11 +605,14 @@ def daemon_openapi() -> JsonObject:
             *NETWORK_EXAMPLES, *MESSAGE_EXAMPLES, *OUTBOX_EXAMPLES, MESSAGE_SEND_EXAMPLES,
             *IDENTITY_EXAMPLES, *IDENTITY_BINDING_EXAMPLES, *MAINTENANCE_EXAMPLES,
             MESSAGE_SEND_KEY_LOOKUP_EXAMPLES, TARGETS_EXAMPLES,
-            PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES, *ROUTE_EXAMPLES, PROBE_EXAMPLES,
+            PROGRESS_LIST_EXAMPLES, *IDENTITY_WRITE_EXAMPLES, *SETUP_EXAMPLES,
             *ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES, *TOP_INSPECT_EXAMPLES, *ORGFS_READ_EXAMPLES, *ORGFS_WRITE_EXAMPLES,
             *ONBOARDING_EXAMPLES, *SERVICE_EXAMPLES, *ROUTINE_EXAMPLES, *ROUTINE_PLAN_EXAMPLES, *WORKFLOW_CONTEXT_EXAMPLES,
             *PAC_GC_EXAMPLES, *WORKFLOW_HISTORY_EXAMPLES,
-            *CONVERSATION_EXAMPLES, *PROVIDER_KEY_EXAMPLES, *ACCOUNT_EXAMPLES,
+            *CONVERSATION_EXAMPLES, *ACCOUNT_EXAMPLES,
             *MODEL_EXAMPLES,
+            *CONVERSATION_BLOCK_EXAMPLES, *CONVERSATION_SURFACE_EXAMPLES, *FEED_BLOCK_EXAMPLES,
+            *NOTIFICATION_EXAMPLES, *USER_ACCOUNT_EXAMPLES, *AVATAR_EXAMPLES, *AGENT_LIBRARY_EXAMPLES,
+            *DAEMON_PROXY_EXAMPLES,
         ),
     )

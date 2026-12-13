@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -621,5 +622,71 @@ func TestMobileExposeWithMembershipDeliversProxyV2AndEnforcesGuards(t *testing.T
 	_ = stream.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if n, rerr := stream.Read(make([]byte, 1)); rerr == nil || n != 0 {
 		t.Fatalf("stream survived MobileUnexpose: n=%d err=%v", n, rerr)
+	}
+}
+
+type deviceIDSampleFile struct {
+	MaxLength int              `json:"maxLength"`
+	Pattern   string           `json:"pattern"`
+	Samples   []deviceIDSample `json:"samples"`
+}
+
+type deviceIDSample struct {
+	ID    string `json:"id"`
+	Valid bool   `json:"valid"`
+	Label string `json:"label"`
+}
+
+func TestValidateServiceRequestDeviceIDCrossLanguageSamples(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "contract", "service-connect", "device-id-samples.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read shared device-id samples %s: %v", path, err)
+	}
+	var file deviceIDSampleFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		t.Fatalf("unmarshal shared device-id samples: %v", err)
+	}
+	if len(file.Samples) == 0 {
+		t.Fatal("shared device-id samples file has no samples")
+	}
+
+	serverKey := key.NewNode()
+	info := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: serverKey.Public()}, RegionID: 1}
+	address := string(info.Addr())
+	serverPublic := serverKey.Public().String()
+
+	for _, sample := range file.Samples {
+		req := ServiceRequest{
+			Name:             "api",
+			DeviceID:         sample.ID,
+			Address:          address,
+			ServerPublic:     serverPublic,
+			RemotePort:       8080,
+			RecordGeneration: 1,
+			LocalPort:        0,
+		}
+		err := validateServiceRequest(req)
+		if sample.Valid && err != nil {
+			t.Errorf("validateServiceRequest rejected valid deviceId %s (%q): %v", sample.Label, sample.ID, err)
+		}
+		if !sample.Valid && !errors.Is(err, ErrBadInput) {
+			t.Errorf("validateServiceRequest accepted invalid deviceId %s (%q): %v", sample.Label, sample.ID, err)
+		}
+	}
+
+	for _, badName := range []string{"svc.dot", "API", "svc:colon", ".svc", ""} {
+		req := ServiceRequest{
+			Name:             badName,
+			DeviceID:         "d.0123456789abcdef0123456789abcdef",
+			Address:          address,
+			ServerPublic:     serverPublic,
+			RemotePort:       8080,
+			RecordGeneration: 1,
+			LocalPort:        0,
+		}
+		if err := validateServiceRequest(req); !errors.Is(err, ErrBadInput) {
+			t.Errorf("validateServiceRequest accepted invalid service name %q: %v", badName, err)
+		}
 	}
 }

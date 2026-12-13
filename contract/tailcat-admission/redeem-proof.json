@@ -1,0 +1,468 @@
+{
+  "schemaVersion": 1,
+  "protocolVersion": 2,
+  "purpose": "mobe-tailcat/redeem-proof/v2",
+  "devicePurpose": "mobe-tailcat/redeem-device-proof/v2",
+  "note": "Synthetic deterministic test-only corpus derived from explicit labels; contains no real keys, credentials, or secrets.",
+  "fixtures": {
+    "keyDerivation": "clamp_rfc7748(SHA-256(utf8(label)))",
+    "peerDerivation": "keys.DeriveClientPrivate(redeemerMaster, authorityServerPublic).Public()",
+    "challengeDerivation": "SHA-256(utf8(label))",
+    "authorityServerSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+    "alternateAuthorityServerSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/2",
+    "redeemerMasterSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/1",
+    "alternateRedeemerMasterSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/2",
+    "challengeLabel": "mobe-test-only/redeem-proof/v2/challenge/conn-1",
+    "replayChallengeLabel": "mobe-test-only/redeem-proof/v2/challenge/conn-2",
+    "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d",
+    "alternateAuthorityServer": "nodekey:4f5b2c9eb3e15eb52adf7d60ea5bfe7ac5d184cc10fbaa9ebd7fb15ff79c1161",
+    "masterPublic": "nodekey:503693933ce38260d76a7b6fe939c9551e7b1660252ac7f0bcc017a598204468",
+    "alternateMasterPublic": "nodekey:aad0708fc9047b127fa90d203a73f2b7a539f93bd6bb3a4bd109067950a0a55b",
+    "peer": "nodekey:46457c2fda447d5798ad61aee3581a47043132fccc65ca01eceeba22d4dbb171",
+    "alternatePeer": "nodekey:2d9d1f98295dee55f1d84ca6f1b52ab923743475dbc2b690dd9d97999bad9525",
+    "challengeHex": "9ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c",
+    "replayChallengeHex": "8e0c9faf99526054fd48406eacfad154a56e59948d5bc1541a8ca62367b873b8"
+  },
+  "positive": [
+    {
+      "name": "valid-subspace-redemption",
+      "proverSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/1",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+      "context": {
+        "peer": "nodekey:46457c2fda447d5798ad61aee3581a47043132fccc65ca01eceeba22d4dbb171",
+        "authorityId": "dev-authority-synthetic-01",
+        "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d",
+        "tailnetId": "tn-root-synthetic-01",
+        "spaceId": "sp-sub-synthetic-01",
+        "inviteId": "inv-synthetic-01",
+        "generation": "op-issue-synthetic-01",
+        "masterPublic": "nodekey:503693933ce38260d76a7b6fe939c9551e7b1660252ac7f0bcc017a598204468",
+        "operationId": "op-redeem-synthetic-01",
+        "challengeHex": "9ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c"
+      },
+      "transcriptHex": "0000001c6d6f62652d7461696c6361742f72656465656d2d70726f6f662f763200000002000000486e6f64656b65793a343634353763326664613434376435373938616436316165653335383161343730343331333266636363363563613031656365656261323264346462623137310000001a6465762d617574686f726974792d73796e7468657469632d3031000000486e6f64656b65793a3261353461623462343263646433343230626231366434663162363563333032373931666439633834343733613239323138336233366164383530653066346400000014746e2d726f6f742d73796e7468657469632d30310000001373702d7375622d73796e7468657469632d303100000010696e762d73796e7468657469632d3031000000156f702d69737375652d73796e7468657469632d3031000000486e6f64656b65793a35303336393339333363653338323630643736613762366665393339633935353165376231363630323532616337663062636330313761353938323034343638000000166f702d72656465656d2d73796e7468657469632d3031000000209ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c",
+      "expectedMacHex": "0586cd47a4eee595000ce18dc5bb81008e8878b9da42ad34ab79b1c9c51fc372"
+    },
+    {
+      "name": "valid-utf8-opaque-ids",
+      "proverSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/1",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+      "context": {
+        "peer": "nodekey:46457c2fda447d5798ad61aee3581a47043132fccc65ca01eceeba22d4dbb171",
+        "authorityId": "dev-authority-区域-01",
+        "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d",
+        "tailnetId": "tn-根网-01",
+        "spaceId": "sp-子组织-José",
+        "inviteId": "inv-utf8-01",
+        "generation": "op-issue-代次-01",
+        "masterPublic": "nodekey:503693933ce38260d76a7b6fe939c9551e7b1660252ac7f0bcc017a598204468",
+        "operationId": "op-redeem-操作-01",
+        "challengeHex": "9ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c"
+      },
+      "transcriptHex": "0000001c6d6f62652d7461696c6361742f72656465656d2d70726f6f662f763200000002000000486e6f64656b65793a34363435376332666461343437643537393861643631616565333538316134373034333133326663636336356361303165636565626132326434646262313731000000176465762d617574686f726974792de58cbae59f9f2d3031000000486e6f64656b65793a326135346162346234326364643334323062623136643466316236356333303237393166643963383434373361323932313833623336616438353065306634640000000c746e2de6a0b9e7bd912d30310000001273702de5ad90e7bb84e7bb872d4a6f73c3a90000000b696e762d757466382d3031000000126f702d69737375652de4bba3e6aca12d3031000000486e6f64656b65793a35303336393339333363653338323630643736613762366665393339633935353165376231363630323532616337663062636330313761353938323034343638000000136f702d72656465656d2de6938de4bd9c2d3031000000209ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c",
+      "expectedMacHex": "8c9783ef48a460747e29be6b8fccd5eccd31df4deba828ad14c8219ec92356b5"
+    }
+  ],
+  "negative": [
+    {
+      "name": "wrong-generation",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "generation": "op-issue-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-peer",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "peer": "nodekey:2d9d1f98295dee55f1d84ca6f1b52ab923743475dbc2b690dd9d97999bad9525"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-authority-id",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "authorityId": "dev-authority-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-authority-server",
+      "base": "valid-subspace-redemption",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/2",
+      "override": {
+        "authorityServer": "nodekey:4f5b2c9eb3e15eb52adf7d60ea5bfe7ac5d184cc10fbaa9ebd7fb15ff79c1161"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-verifier-private-key",
+      "base": "valid-subspace-redemption",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/2",
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-prover-private-key",
+      "base": "valid-subspace-redemption",
+      "proverSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/2",
+      "expectProveError": true
+    },
+    {
+      "name": "wrong-tailnet-id",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "tailnetId": "tn-root-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-space-id",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "spaceId": "sp-sub-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-invite-id",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "inviteId": "inv-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "wrong-master-public",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "masterPublic": "nodekey:aad0708fc9047b127fa90d203a73f2b7a539f93bd6bb3a4bd109067950a0a55b"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "wrong-operation-id",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "operationId": "op-redeem-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "old-connection-replay",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "challengeHex": "8e0c9faf99526054fd48406eacfad154a56e59948d5bc1541a8ca62367b873b8"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "tampered-mac",
+      "base": "valid-subspace-redemption",
+      "macHex": "0486cd47a4eee595000ce18dc5bb81008e8878b9da42ad34ab79b1c9c51fc372",
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "invalid-public-key-uppercase",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "peer": "nodekey:46457C2FDA447D5798AD61AEE3581A47043132FCCC65CA01ECEEBA22D4DBB171"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "invalid-public-key-missing-prefix",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "authorityServer": "2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "zero-public-key",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "masterPublic": "nodekey:0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "low-order-authority-server",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "authorityServer": "nodekey:e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "low-order-master-public",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "masterPublic": "nodekey:0100000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "low-order-peer",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "peer": "nodekey:ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "non-canonical-high-bit-authority-server",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0fcd"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "reused-peer-equals-master",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "peer": "nodekey:503693933ce38260d76a7b6fe939c9551e7b1660252ac7f0bcc017a598204468"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "reused-peer-equals-authority-server",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "peer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "reused-master-equals-authority-server",
+      "base": "valid-subspace-redemption",
+      "proverSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+      "override": {
+        "masterPublic": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "empty-generation",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "generation": ""
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "zero-challenge",
+      "base": "valid-subspace-redemption",
+      "override": {
+        "challengeHex": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    }
+  ],
+  "devicePositive": [
+    {
+      "name": "valid-device-bound-redemption",
+      "proverMasterSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/1",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+      "context": {
+        "peer": "nodekey:46457c2fda447d5798ad61aee3581a47043132fccc65ca01eceeba22d4dbb171",
+        "authorityId": "dev-authority-synthetic-01",
+        "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d",
+        "tailnetId": "tn-root-synthetic-01",
+        "spaceId": "sp-sub-synthetic-01",
+        "inviteId": "inv-synthetic-01",
+        "generation": "op-issue-synthetic-01",
+        "masterPublic": "",
+        "operationId": "op-redeem-synthetic-01",
+        "challengeHex": "9ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c"
+      },
+      "transcriptHex": "000000236d6f62652d7461696c6361742f72656465656d2d6465766963652d70726f6f662f763200000002000000486e6f64656b65793a343634353763326664613434376435373938616436316165653335383161343730343331333266636363363563613031656365656261323264346462623137310000001a6465762d617574686f726974792d73796e7468657469632d3031000000486e6f64656b65793a3261353461623462343263646433343230626231366434663162363563333032373931666439633834343733613239323138336233366164383530653066346400000014746e2d726f6f742d73796e7468657469632d30310000001373702d7375622d73796e7468657469632d303100000010696e762d73796e7468657469632d3031000000156f702d69737375652d73796e7468657469632d3031000000166f702d72656465656d2d73796e7468657469632d3031000000209ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c",
+      "expectedMacHex": "e53c211829a28e254385ce1ddaf370b49b0cf715e5efc52c451db29eb4eb9140"
+    },
+    {
+      "name": "valid-device-bound-utf8",
+      "proverMasterSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/1",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/1",
+      "context": {
+        "peer": "nodekey:46457c2fda447d5798ad61aee3581a47043132fccc65ca01eceeba22d4dbb171",
+        "authorityId": "dev-authority-区域-01",
+        "authorityServer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d",
+        "tailnetId": "tn-根网-01",
+        "spaceId": "sp-子组织-José",
+        "inviteId": "inv-utf8-01",
+        "generation": "op-issue-代次-01",
+        "masterPublic": "",
+        "operationId": "op-redeem-操作-01",
+        "challengeHex": "9ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c"
+      },
+      "transcriptHex": "000000236d6f62652d7461696c6361742f72656465656d2d6465766963652d70726f6f662f763200000002000000486e6f64656b65793a34363435376332666461343437643537393861643631616565333538316134373034333133326663636336356361303165636565626132326434646262313731000000176465762d617574686f726974792de58cbae59f9f2d3031000000486e6f64656b65793a326135346162346234326364643334323062623136643466316236356333303237393166643963383434373361323932313833623336616438353065306634640000000c746e2de6a0b9e7bd912d30310000001273702de5ad90e7bb84e7bb872d4a6f73c3a90000000b696e762d757466382d3031000000126f702d69737375652de4bba3e6aca12d3031000000136f702d72656465656d2de6938de4bd9c2d3031000000209ee8c3a17e6ae6d57de2034ca0fafee03a60d047e412bc8c39f15a8726120c2c",
+      "expectedMacHex": "2fbbdea952b5d081b8609fb82dd54f80691a121cb9acfa2299ca9718bf6cca39"
+    }
+  ],
+  "deviceNegative": [
+    {
+      "name": "device-wrong-peer",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "peer": "nodekey:2d9d1f98295dee55f1d84ca6f1b52ab923743475dbc2b690dd9d97999bad9525"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "device-wrong-authority-id",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "authorityId": "dev-authority-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-authority-server",
+      "base": "valid-device-bound-redemption",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/2",
+      "override": {
+        "authorityServer": "nodekey:4f5b2c9eb3e15eb52adf7d60ea5bfe7ac5d184cc10fbaa9ebd7fb15ff79c1161"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-tailnet-id",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "tailnetId": "tn-root-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-space-id",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "spaceId": "sp-sub-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-invite-id",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "inviteId": "inv-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-generation",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "generation": "op-issue-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-operation-id",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "operationId": "op-redeem-synthetic-02"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-session-replay",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "challengeHex": "8e0c9faf99526054fd48406eacfad154a56e59948d5bc1541a8ca62367b873b8"
+      },
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-verifier-key",
+      "base": "valid-device-bound-redemption",
+      "verifierSeedLabel": "mobe-test-only/redeem-proof/v2/authority-server-key/2",
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-wrong-prover-key",
+      "base": "valid-device-bound-redemption",
+      "proverMasterSeedLabel": "mobe-test-only/redeem-proof/v2/redeemer-master-key/2",
+      "expectProveError": true
+    },
+    {
+      "name": "device-non-empty-master-public",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "masterPublic": "nodekey:503693933ce38260d76a7b6fe939c9551e7b1660252ac7f0bcc017a598204468"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "device-cross-purpose-bearer-mac",
+      "base": "valid-device-bound-redemption",
+      "macHex": "0586cd47a4eee595000ce18dc5bb81008e8878b9da42ad34ab79b1c9c51fc372",
+      "expectVerify": false,
+      "expectProveError": false
+    },
+    {
+      "name": "device-low-order-peer",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "peer": "nodekey:0100000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "device-peer-equals-authority-server",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "peer": "nodekey:2a54ab4b42cdd3420bb16d4f1b65c302791fd9c84473a292183b36ad850e0f4d"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    },
+    {
+      "name": "device-zero-challenge",
+      "base": "valid-device-bound-redemption",
+      "override": {
+        "challengeHex": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectVerify": false,
+      "expectProveError": true
+    }
+  ]
+}

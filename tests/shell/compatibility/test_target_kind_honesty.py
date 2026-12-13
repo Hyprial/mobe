@@ -17,9 +17,11 @@ Pinned behaviors, each in both directions so a mutation cannot pass silently:
   shapes never appear; node visibility lives in the ``hosts`` method;
 * the send-time gate rejects node-shaped and formless targets outright
   (Allen: development phase, break old scripts, facts-only errors), while
-  canonical agents, registered aliases and user: forms pass;
-* the ``_ensure_interactive_route`` admission gate: canonical actors are
-  advertised, non-canonical ones receive-but-are-not-advertised.
+  canonical agents, registered aliases and user: forms pass.
+
+S9 layer F (2026-12-09) deleted the interactive route and its
+``_ensure_interactive_route`` admission gate, so the two cases that pinned
+advertise-versus-downgrade and their routable fake transport are removed.
 """
 
 from __future__ import annotations
@@ -33,7 +35,6 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
-from mobe.core.app.correlation.correlation import CorrelationEventRouter
 from mobe.core.app.configuration.identity import (
     DELIVERABLE_TARGET_KINDS,
     classify_target_identity,
@@ -44,9 +45,7 @@ from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxService,
     MemoryDeliveryTransport,
-    ZenohInboxEndpoint,
 )
-from mobe.core.app.route_registration import RouteRegistrationClient, RouteRegistrationIo
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
@@ -438,131 +437,6 @@ def test_reply_to_a_node_sender_is_rejected_and_stays_pending(
     assert failure.value.code == "TARGET_IS_NODE"
     # The pending message survives the refusal: no silent ack.
     assert [m.message_id for m in inbox.pending_messages(foo)] == ["m-from-node"]
-
-
-# -- the _ensure_interactive_route admission gate ----------------------------
-
-
-class _FakeRegistration:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _FakeTransport:
-    """Records liveliness declarations and inbox subscriptions."""
-
-    def __init__(self) -> None:
-        self.liveliness_keys: list[str] = []
-        self.subscribed_keys: list[str] = []
-
-    def declare_liveliness(self, key: str) -> _FakeRegistration:
-        self.liveliness_keys.append(key)
-        return _FakeRegistration()
-
-    def subscribe(self, key: str, _callback: Any) -> _FakeRegistration:
-        self.subscribed_keys.append(key)
-        return _FakeRegistration()
-
-    def close(self) -> None:
-        pass
-
-
-def _routable_application(tmp_path: Path) -> tuple[DaemonApplication, _FakeTransport]:
-    app = DaemonApplication(
-        state_dir=tmp_path,
-        socket_path=tmp_path / "daemon.sock",
-        node_id=NODE,
-        owner=OWNER,
-    **_deep_module_daemon_dependencies())
-    transport = _FakeTransport()
-    app._transport = transport  # type: ignore[assignment]
-    inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
-    app._inbox = inbox
-    router = CorrelationEventRouter()
-
-    def register(spec: Any) -> tuple[Any, Any]:
-        token = (
-            transport.declare_liveliness(spec.liveliness_key)
-            if spec.advertise
-            else None
-        )
-        return token, ZenohInboxEndpoint(
-            transport, inbox, spec.route_id, declare_receipts=False
-        )
-
-    routes = RouteRegistrationIo(
-        transport,
-        lambda _route: lambda _selector: b"ok",
-        router,
-        registration_factory=register,
-    )
-    app._route_registration = routes
-    app._routes = RouteRegistrationClient(routes, router)
-    app._lifecycle_router = router
-    return app, transport
-
-
-def _close_routable(app: DaemonApplication) -> None:
-    assert app._route_registration is not None
-    app._route_registration.close_registrations()
-    assert app._route_registration.drain(1)
-    assert app._lifecycle_router is not None
-    app._lifecycle_router.close()
-    assert app._agent_session_domains.close(shutdown_hosts=False)
-    assert app._inbox is not None
-    app._inbox.close()
-
-
-def test_interactive_route_advertises_a_canonical_actor(tmp_path: Path) -> None:
-    """Admitted really is admitted: the liveliness token is declared."""
-
-    app, transport = _routable_application(tmp_path)
-
-    try:
-        assert app._ensure_interactive_route(URI) is True  # type: ignore[attr-defined]
-
-        assert any(key.endswith(f"/{URI}") for key in transport.liveliness_keys)
-        assert any(URI in key for key in transport.subscribed_keys)
-        app._close_interactive_route(URI)  # type: ignore[attr-defined]
-        assert app._routes is not None
-        assert app._routes.owners(URI) == ()
-    finally:
-        _close_routable(app)
-
-
-def test_interactive_route_downgrades_a_noncanonical_actor(tmp_path: Path) -> None:
-    """Rejected really is rejected: no token, but the inbox still receives.
-
-    A pre-canonical desired-state session can restore a bare actor name.
-    The gate must not advertise it into the agent liveliness keyspace (that
-    keyspace feeds `targets`), while the inbox endpoint stays open so
-    in-flight messages are not dropped.
-    """
-
-    app, transport = _routable_application(tmp_path)
-    events: list[tuple[str, str, str]] = []
-
-    def capture_log(level: str, component: str, event: str, **fields: Any) -> None:
-        del component
-        events.append((level, event, str(fields.get("targetKind"))))
-
-    app._log = capture_log  # type: ignore[method-assign]
-
-    try:
-        ensured = app._ensure_interactive_route("legacy-bare-actor")  # type: ignore[attr-defined]
-        assert ensured is True
-
-        assert transport.liveliness_keys == []
-        assert any("legacy-bare-actor" in key for key in transport.subscribed_keys)
-        assert ("warn", "daemon.interactive_route.not_advertised", "host") in events
-        app._close_interactive_route("legacy-bare-actor")  # type: ignore[attr-defined]
-        assert app._routes is not None
-        assert app._routes.owners("legacy-bare-actor") == ()
-    finally:
-        _close_routable(app)
 
 
 # -- the CLI rendering -------------------------------------------------------

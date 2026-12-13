@@ -1,12 +1,4 @@
-"""AT01/AT04 split the daemon's own user agent out of the P4 comparison.
-
-The hosted scenarios start a real daemon, which creates the owner's user agent
-(``mobe-user``) on its own thread after ``daemon.ready``.  These tests seed
-the same bd6eb960 fixture, open it with the product's AgentRegistry and run
-the product's ensure (no daemon), then pin that the split leaves exactly the
-P4 rewrite, that the split-out part is checked, and that any other change
-still fails the comparison.
-"""
+"""Compare retained records from a pre-cutover installation against the P4 rewrite."""
 from __future__ import annotations
 
 import importlib.util
@@ -15,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.user_agent import CREATED, ensure_user_agent
+from tests.support.user_cell.retained import retained_user_agent
 from mobe.identity import AgentRegistry
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -37,7 +29,7 @@ def _start(root: Path) -> None:
     registry = AgentRegistry(root / "state/agents.sqlite3", owner="host-owner", machine="host-node",
                              mobe_home=root / "home")
     try:
-        assert ensure_user_agent(agents=registry) == CREATED
+        retained_user_agent(registry)
     finally:
         registry.close()
 
@@ -54,6 +46,18 @@ def test_the_rest_is_exactly_p4_and_the_user_agent_part_is_checked(root: Path) -
     assert own["files"] and all(path.startswith("home/agents/mobe-user/") for path in own["files"])
     with pytest.raises(AssertionError):
         split.check_user_agent(own, "other-owner", "host-node", registry_mod.agent_id_for)
+
+
+def test_retired_status_still_checks_the_captured_owner_agent(root: Path, monkeypatch) -> None:
+    original = registry_mod.snapshot(root)
+    _start(root)
+    monkeypatch.setattr(split, "ps", lambda _: {"agents": []})
+    args = (None, registry_mod.snapshot, root, "host-owner", "host-node", registry_mod.agent_id_for)
+    assert split.settled_snapshot(*args) == registry_mod.after_p4(original)
+    with sqlite3.connect(root / "state/agents.sqlite3") as db:
+        db.execute("UPDATE agents SET capabilities = '{}' WHERE actor = 'mobe-user'")
+    with pytest.raises(AssertionError):
+        split.settled_snapshot(*args)
 
 
 def test_any_other_change_still_fails_the_comparison(root: Path) -> None:

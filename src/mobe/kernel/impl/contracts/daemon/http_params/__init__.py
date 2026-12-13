@@ -139,3 +139,15 @@ def project_http_params_schema(
         original = projected.get("required", [])
         projected["required"] = [*original, *(name for name in required if name not in original)]
     return projected
+
+
+CALL_TIMEOUT_RANGE = (1, 120)
+
+
+def validate_call_timeout(name: str, value: Any, error: type[Exception]) -> None:
+    """A declared call deadline is whole seconds inside request_http's request budget range."""
+    if value is None:
+        return
+    low, high = CALL_TIMEOUT_RANGE
+    if type(value) is not int or not low <= value <= high:
+        raise error(f"{name}: call_timeout_seconds must be an integer in {low}..{high}, got {value!r}")

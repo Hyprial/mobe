@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
-from mobe.core.app import DesiredState, InteractiveSession
-from mobe.core.edge.api.mcp import WakeAttempt, WakeCoordinator, WakeStatus
+from mobe.core.edge.api.mcp import WakeAttempt, WakeCoordinator, WakeStatus, WakeTarget
 from mobe.kernel.impl.log import Logger
 
 
@@ -24,14 +22,6 @@ def _isolated_daemon_environment(tmp_path: Path, monkeypatch) -> None:  # type: 
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
 
 
-@dataclass
-class _Store:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
-
-
 class _Driver:
     def __init__(self, *attempts: WakeAttempt) -> None:
         self.calls = []
@@ -44,13 +34,8 @@ class _Driver:
         return WakeAttempt(WakeStatus.ACCEPTED)
 
 
-def _session() -> InteractiveSession:
-    return InteractiveSession(
-        actor="alice",
-        cwd="/work/alice",
-        command=("claude", "--resume", "alice"),
-        source="claude-channel",
-    )
+def _targets() -> dict[str, WakeTarget]:
+    return {"alice": WakeTarget(cwd="/work/alice", command=("claude", "--resume", "alice"))}
 
 
 @pytest.mark.anyio
@@ -61,7 +46,7 @@ async def test_unconsumed_signalled_batch_resignals_while_new_mail_waits(
     driver = _Driver()
     logger = Logger.worker(tmp_path, runtime="claude", name="alice")
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         driver,
         logger=logger,
         clock=lambda: now,
@@ -119,7 +104,7 @@ async def test_refused_edge_retries_the_same_cursor_and_text() -> None:
         WakeAttempt(WakeStatus.ACCEPTED),
     )
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         driver,
         clock=lambda: now,
         retry_delay=lambda _attempt: 2.0,
@@ -143,7 +128,7 @@ async def test_awaiting_ack_recovery_replays_the_exact_consumed_batch() -> None:
     now = 30.0
     driver = _Driver()
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         driver,
         clock=lambda: now,
         read_retry_delay=120.0,
@@ -168,7 +153,7 @@ async def test_older_awaiting_ack_timer_cannot_bypass_newer_unconsumed_edge() ->
     now = 35.0
     driver = _Driver()
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         driver,
         clock=lambda: now,
         read_retry_delay=120.0,
@@ -217,7 +202,7 @@ async def test_generation_rearm_and_restart_recovery_each_queue_one_batch() -> N
     text = "[Harness Network inbox batch cursor=recover items=2]\nbody"
     driver = _Driver()
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         driver,
         clock=lambda: now,
     )
@@ -237,7 +222,7 @@ async def test_generation_rearm_and_restart_recovery_each_queue_one_batch() -> N
 
     restarted_driver = _Driver()
     restarted = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))),
+        _targets(),
         restarted_driver,
         clock=lambda: now,
     )
@@ -255,7 +240,7 @@ async def test_generation_rearm_and_restart_recovery_each_queue_one_batch() -> N
 
 def test_batch_members_settle_individually_without_retiring_the_cursor_early() -> None:
     coordinator = WakeCoordinator(
-        _Store(DesiredState(interactive_sessions=(_session(),))), _Driver()
+        _targets(), _Driver()
     )
     coordinator.enqueue_batch(
         "alice", cursor="c1", message_ids=("m1", "m2"), text="batch"

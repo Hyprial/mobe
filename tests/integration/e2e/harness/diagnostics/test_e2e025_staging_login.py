@@ -1,9 +1,18 @@
-"""E2E-025's command line: loopback by default, attended staging login on request."""
+"""E2E-025's command line: loopback by default, attended staging login on request.
+
+Decision record (E2E-025 staging login-time environment, 2026-12-11):
+- Verifies that _staging_login sets MOBE_FORWARDING=off and assigns a
+  device-shaped MOBE_NODE_ID (8+ chars matching ^[A-Za-z0-9][A-Za-z0-9._:-]*$)
+  synced to daemon.node_id before starting mobe login, mirroring E2E-034's
+  staging_login_account so the login-time daemon does not fail with
+  FORWARDING_TARGET_INVALID or short-label device-id schema errors.
+"""
 
 from __future__ import annotations
 
 import io
 import json
+import re
 import runpy
 import sys
 from pathlib import Path
@@ -18,6 +27,7 @@ SCENARIO = Path(__file__).resolve().parents[5] / "contract/e2e/run-tailcat-org-i
 STAGING = "https://staging.example"
 TOKEN_MARKER = "synthetic-refresh-token-marker"
 LOOPBACK_BLOCKED = "RESULT BLOCKED E2E-025 tailcat-org-invite-join: sidecar or relay fixture unavailable"
+DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 
 @pytest.fixture(scope="module")
@@ -33,6 +43,24 @@ def _blocked(scenario, *argv: str) -> str:
     with pytest.raises(scenario["PrerequisiteUnavailable"]) as blocked:
         _profile(scenario, *argv)
     return str(blocked.value)
+
+
+def test_loopback_daemon_requires_the_expected_committed_account(scenario, tmp_path) -> None:
+    from mobe.identity import HomeBinding, write_settings_identity
+
+    daemon = scenario["IsolatedDaemon"](Path(sys.executable), tmp_path, "a", tailcat_forwarding=True)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700, exist_ok=True)
+    owner = "alice"
+    user_id = scenario["paired_user_id"](owner)
+    issuer = scenario["E2E_TEST_ISSUER"]
+    write_settings_identity(owner, mode="oidc", issuer=issuer, user_id=user_id,
+                            home_account=HomeBinding(issuer, user_id, owner), environ={}, mobe_home=home)
+    daemon.use_committed_tailcat_identity(owner, user_id, issuer)
+    assert not {"MOBE_OWNER", "MOBE_USER_ID"}.intersection(daemon.env)
+    daemon.require_no_external_triggers()
+    with pytest.raises(AssertionError, match="expected committed identity"):
+        daemon.use_committed_tailcat_identity(owner, scenario["paired_user_id"]("bob"), issuer)
 
 
 def test_no_arguments_keep_the_loopback_mode(scenario) -> None:
@@ -176,7 +204,13 @@ import sys
 from pathlib import Path
 
 Path(os.environ["HOME"], "login-call.json").write_text(json.dumps(
-    {"argv": sys.argv[1:], "home": os.environ["HOME"], "owner": os.environ.get("MOBE_OWNER")}
+    {
+        "argv": sys.argv[1:],
+        "home": os.environ["HOME"],
+        "owner": os.environ.get("MOBE_OWNER"),
+        "forwarding": os.environ.get("MOBE_FORWARDING"),
+        "node_id": os.environ.get("MOBE_NODE_ID"),
+    }
 ))
 sys.stderr.write(json.dumps({"event": "progress", "token": TOKEN}) + "\\n")
 sys.stderr.write(json.dumps({"event": "device", "verificationUri": URI, "userCode": "ABCD-EFGH"}) + "\\n")
@@ -232,13 +266,65 @@ def test_staging_login_shows_only_the_challenge_and_adopts_the_identity(
     assert terminal.getvalue() == f"Open {STAGING}/device\nEnter code ABCD-EFGH\n"
     assert TOKEN_MARKER not in terminal.getvalue()
     call = json.loads((daemon.root / "login-call.json").read_text(encoding="utf-8"))
-    assert call == {"argv": ["login", "--no-open", "--json"], "home": str(daemon.root), "owner": None}
+    assert {key: call[key] for key in ("argv", "home", "owner")} == {
+        "argv": ["login", "--no-open", "--json"],
+        "home": str(daemon.root),
+        "owner": None,
+    }
     assert read_profile(daemon.root / "home" / "profile.json") == profile
     assert owner == "staging-owner"
     assert daemon.node_id == "device-a"
     assert {key: daemon.env[key] for key in ("MOBE_OWNER", "MOBE_USER_ID", "MOBE_NODE_ID")} == {
         "MOBE_OWNER": "staging-owner", "MOBE_USER_ID": "ou_staging", "MOBE_NODE_ID": "device-a",
     }
+
+
+def test_staging_login_disables_forwarding_and_uses_device_shaped_node_id(
+    scenario, monkeypatch, tmp_path,
+) -> None:
+    root = tmp_path / "role"
+    (root / "state").mkdir(parents=True)
+    listen = scenario["free_tcp_endpoint"]()
+    daemon = scenario["IsolatedDaemon"](
+        _fake_login(tmp_path, _receipt()),
+        root,
+        "a",
+        listen=listen,
+        tailcat_forwarding=True,
+    )
+    observed_at_challenge: list[str] = []
+    observed_before_adopt: list[str] = []
+
+    class _RecordingTerminal(io.StringIO):
+        def write(self, s: str) -> int:
+            observed_at_challenge.append(daemon.node_id)
+            return super().write(s)
+
+    def fake_read_identity(_home: Path) -> tuple[Any, Any, Any]:
+        observed_before_adopt.append(daemon.node_id)
+        return _view()
+
+    monkeypatch.setitem(
+        scenario["_staging_login"].__globals__,
+        "read_onboarding_identity",
+        fake_read_identity,
+    )
+    terminal = _RecordingTerminal()
+    profile = NetworkProfile(org="e2e-025", issuer=STAGING, client_id="mobe")
+
+    owner = scenario["_staging_login"](daemon, profile, "/opt/tailcat", terminal)
+
+    call = json.loads((daemon.root / "login-call.json").read_text(encoding="utf-8"))
+    assert call["forwarding"] == "off"
+    node_id = call["node_id"]
+    assert isinstance(node_id, str)
+    assert 8 <= len(node_id) <= 200
+    assert DEVICE_ID_RE.fullmatch(node_id) is not None
+    assert observed_at_challenge and set(observed_at_challenge) == {node_id}
+    assert observed_before_adopt == [node_id]
+    assert owner == "staging-owner"
+    assert daemon.node_id == "device-a"
+    assert daemon.env["MOBE_NODE_ID"] == "device-a"
 
 
 @pytest.mark.parametrize(

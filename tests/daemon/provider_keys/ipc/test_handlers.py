@@ -5,12 +5,9 @@ import pytest
 
 from mobe.core.edge.adapters.provider.provider_key_management import api
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.identity import ProviderKeys
 from mobe.kernel import DaemonRequestError, ipc_errors
 
-from .conftest import AGENT_REF, KEY_ID, RESULTS, SECRET
-
-EXPECTED = {"uri": AGENT_REF.uri, "createdAtMs": AGENT_REF.created_at_ms}
+from .conftest import SECRET
 
 
 def _invoke(app, method, params):
@@ -23,37 +20,6 @@ def _error(app, method, params):
     assert SECRET not in str(caught.value)
     assert SECRET not in repr(caught.value.data)
     return caught.value
-
-
-CALLS = [
-    (api.AGENT_PROVIDER_ALLOW, {"agent": "worker", "provider": "anthropic"},
-     ("allow", {"agent": AGENT_REF, "provider": "anthropic", "key_id": None,
-                "environment_names": None, "replace": False}), "allow"),
-    (api.AGENT_PROVIDER_ALLOW,
-     {"agent": "a." + "b" * 26, "provider": "anthropic", "keyId": KEY_ID,
-      "environmentNames": ["ANTHROPIC_API_KEY"], "replace": True, "expectedAgent": EXPECTED},
-     ("allow", {"agent": AGENT_REF, "provider": "anthropic", "key_id": KEY_ID,
-                "environment_names": ["ANTHROPIC_API_KEY"], "replace": True}), "allow"),
-    (api.AGENT_PROVIDER_REVOKE, {"agent": "worker", "provider": "anthropic"},
-     ("revoke", {"agent": AGENT_REF, "grant_id": "anthropic"}), "revoke"),
-    (api.AGENT_PROVIDER_STATUS, {"agent": "worker"},
-     ("status", {"agent": AGENT_REF, "provider": None}), "status"),
-    (api.AGENT_PROVIDER_STATUS, {"agent": AGENT_REF.uri, "provider": "anthropic",
-                                 "expectedAgent": EXPECTED},
-     ("status", {"agent": AGENT_REF, "provider": "anthropic"}), "status"),
-]
-
-
-@pytest.mark.parametrize(("method", "params", "call", "result"), CALLS)
-def test_method_maps_params_to_service(app, service, resolver, method, params, call, result):
-    assert _invoke(app, method, params) == RESULTS[result]
-    assert service.calls == [call]
-    assert SECRET not in repr(RESULTS[result])
-    if method.startswith("agent."):
-        assert resolver.calls == [(params["agent"], params.get("expectedAgent"))]
-    else:
-        assert resolver.calls == []
-
 
 BAD_PARAMS = [
     (api.USER_PROVIDER_LOGIN, {"provider": "anthropic", "kind": "api-key", "secret": SECRET,
@@ -80,19 +46,6 @@ BAD_PARAMS = [
     (api.USER_PROVIDER_LIST, {"includeDeleted": "yes"}),
     (api.USER_PROVIDER_LOGOUT, {}),
     (api.USER_PROVIDER_LOGOUT, {"keyId": "pk.short"}),
-    (api.AGENT_PROVIDER_ALLOW, {"agent": "", "provider": "anthropic"}),
-    (api.AGENT_PROVIDER_ALLOW, {"agent": "worker", "provider": "anthropic", "replace": 1}),
-    (api.AGENT_PROVIDER_ALLOW, {"agent": "worker", "provider": "anthropic",
-                                "expectedAgent": {"uri": "x"}}),
-    (api.AGENT_PROVIDER_ALLOW, {"agent": "worker", "provider": "anthropic",
-                                "expectedAgent": {**EXPECTED, "entityToken": "t"}}),
-    (api.AGENT_PROVIDER_REVOKE, {"agent": "worker", "provider": "anthropic",
-                                 "expectedAgent": {"uri": "", "createdAtMs": 1}}),
-    (api.AGENT_PROVIDER_STATUS, {"agent": "worker",
-                                 "expectedAgent": {"uri": "x", "createdAtMs": -1}}),
-    (api.AGENT_PROVIDER_STATUS, {"agent": "worker",
-                                 "expectedAgent": {"uri": "x", "createdAtMs": True}}),
-    (api.AGENT_PROVIDER_STATUS, {"agent": "worker", "grantId": "anthropic"}),
 ]
 
 
@@ -104,81 +57,10 @@ def test_schema_rejections_are_invalid_argument_without_values(app, service, res
     assert service.calls == [] and resolver.calls == []
 
 
-@pytest.mark.parametrize("method", [api.AGENT_PROVIDER_ALLOW, api.AGENT_PROVIDER_REVOKE,
-                                    api.AGENT_PROVIDER_STATUS])
-def test_incarnation_mismatch_and_missing_agent_pass_through(app, service, method):
-    params = {"agent": "worker", "provider": "anthropic",
-              "expectedAgent": {"uri": AGENT_REF.uri, "createdAtMs": 1}}
-    assert _error(app, method, params).code == ipc_errors.AGENT_INCARNATION_MISMATCH
-    assert _error(app, method, {"agent": "missing", "provider": "anthropic"}).code \
-        == ipc_errors.AGENT_NOT_FOUND
-    assert service.calls == []
-
-
-DECLARED = [
-    (api.AGENT_PROVIDER_ALLOW, ipc_errors.PROVIDER_CREDENTIAL_EXISTS),
-    (api.AGENT_PROVIDER_ALLOW, ipc_errors.PROVIDER_KEY_RECIPIENT_PENDING),
-    (api.AGENT_PROVIDER_REVOKE, ipc_errors.PROVIDER_GRANT_MISSING),
-    (api.AGENT_PROVIDER_STATUS, ipc_errors.PROVIDER_STORE_UNAVAILABLE),
-]
-UNDECLARED = [
-    (api.AGENT_PROVIDER_STATUS, ipc_errors.PROVIDER_GRANT_REVOKED),
-]
-PARAMS = {
-    api.AGENT_PROVIDER_ALLOW: {"agent": "worker", "provider": "anthropic"},
-    api.AGENT_PROVIDER_REVOKE: {"agent": "worker", "provider": "anthropic"},
-    api.AGENT_PROVIDER_STATUS: {"agent": "worker"},
-}
-
-
-@pytest.mark.parametrize(("method", "code"), DECLARED)
-def test_declared_service_errors_pass_through(app, service, method, code):
-    service.error = ProviderKeys.Error(code)
-    assert _error(app, method, dict(PARAMS[method])).code == code
-
-
-@pytest.mark.parametrize(("method", "code"), UNDECLARED)
-def test_undeclared_service_errors_become_daemon_error(app, service, method, code):
-    service.error = ProviderKeys.Error(code)
-    assert _error(app, method, dict(PARAMS[method])).code == ipc_errors.DAEMON_ERROR
-
-
-@pytest.mark.parametrize("method", sorted(PARAMS))
-def test_unexpected_exception_never_echoes_the_secret(app, service, method):
-    service.error = ValueError(f"backend broke near {SECRET}")
-    assert _error(app, method, dict(PARAMS[method])).code == ipc_errors.DAEMON_ERROR
-
-
-@pytest.mark.parametrize("method", sorted(PARAMS))
-def test_gate_closed_without_service_is_store_unavailable(app, service, method):
-    del app._provider_key_service
-    assert _error(app, method, dict(PARAMS[method])).code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
-
-
-@pytest.mark.parametrize(("method", "result"), [
-    (api.AGENT_PROVIDER_ALLOW, "allow"), (api.AGENT_PROVIDER_STATUS, "status"),
-])
-def test_results_are_validated_and_a_leaked_secret_is_refused(app, service, method, result):
-    service.results[result] = {**RESULTS[result], "secret": SECRET}
-    assert _error(app, method, dict(PARAMS[method])).code == ipc_errors.DAEMON_ERROR
-
-
-def test_nested_result_fields_are_closed(app, service):
-    service.results["status"] = {**RESULTS["status"], "grants": [
-        {**RESULTS["status"]["grants"][0], "state": "maybe"}]}
-    assert _error(app, api.AGENT_PROVIDER_STATUS, {"agent": "worker"}).code \
-        == ipc_errors.DAEMON_ERROR
-
-
 def test_undeclared_user_method_is_not_found(app):
     with pytest.raises(DaemonRequestError) as caught:
         app.handle("user.provider.import", {}, _trusted_message_origin="ipc")
     assert caught.value.code == ipc_errors.METHOD_NOT_FOUND
-
-
-def test_router_serves_declared_agent_provider_methods_from_the_registry(app, service):
-    assert app.handle(api.AGENT_PROVIDER_STATUS, {"agent": "worker"},
-                      _trusted_message_origin="ipc") == RESULTS["status"]
 
 
 WRITE_ONLY = [(api.USER_PROVIDER_LOGIN, "secret")]

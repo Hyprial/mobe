@@ -25,6 +25,7 @@ from mobe.kernel import (
 from mobe.kernel.impl.contracts.channels import worker_channel
 from mobe.core.edge.adapters.platform.lark.contracts.wire import ActorTarget, HarnessRequest
 from mobe.core.edge.adapters.platform.lark.worker import daemon_link
+from mobe.core.app.composition.platform_workers import lark as lark_root
 from mobe.core.domain.messaging.inbox import InboxMessage
 from mobe.core.edge.api.ipc.router import _IPC_STATS_METHODS
 
@@ -33,7 +34,7 @@ from ..support import (
     _close_application_domains as _close_application_domains,
     application,
     pending_message,
-    register,
+    register_member,
 )
 
 TARGET = "agent:op:node-1:bob"
@@ -81,8 +82,16 @@ def test_the_lark_worker_sends_a_derived_summary(
             ],
         }
 
+    supplied: dict[str, object] = {}
+
+    def capture_run(arguments: list[str] | None, **kwargs: object) -> int:
+        supplied.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(lark_root, "run", capture_run)
+    assert lark_root.main(["lark-e2e"]) == 0
     monkeypatch.setattr(daemon_link, "_ipc", fake_ipc)
-    daemon_link._Harness(tmp_path / "daemon.sock").send_request(request)
+    daemon_link._Harness(tmp_path / "daemon.sock", summarize=supplied["summarize"]).send_request(request)
 
     from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 
@@ -180,7 +189,7 @@ def test_the_two_new_methods_are_routed_and_counted(tmp_path: Path) -> None:
     assert IPC_MESSAGE_SETTLE_HINT in _CONSUMER_METHODS
 
     app = application(tmp_path, FakeInbox(pending_message()))
-    register(app)
+    register_member(app)
 
     with pytest.raises(DaemonRequestError) as error:
         app.handle(

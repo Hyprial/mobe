@@ -53,9 +53,9 @@ def require_dev_history(tracks: Tracks, candidate: str) -> None:
     head = dev_head(tracks)
     tracks.network("fetch", "--no-tags", tracks.remote, candidate, head)
     if tracks.git("rev-parse", f"{candidate}^{{commit}}") != candidate:
-        raise TrackError(f"internal candidate {candidate} is not a commit")
+        raise TrackError(f"candidate {candidate} is not a commit")
     if not tracks.ancestor(candidate, head):
-        raise TrackError(f"internal candidate {candidate} is outside dev history")
+        raise TrackError(f"candidate {candidate} is outside dev history")
 
 
 def report(sha: str) -> None:

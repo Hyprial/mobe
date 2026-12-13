@@ -48,3 +48,23 @@ def test_control_replays_a_persisted_uid_graph_using_its_original_creator(golden
     assert app.handle("workflow.start", request)["runId"] == run
     assert workflow.status(run_id=run)["sender"] == BOUND_TARGET
     app.handle("workflow.cancel", {"actor": "user:renamed", "runId": run})
+
+
+def test_new_workflow_pins_bound_creator_before_dispatch(golden_daemon, monkeypatch):
+    daemon = golden_daemon()
+    daemon.enable_workflows()
+    app = daemon.app
+    pin_owner(app, monkeypatch)
+    document = yaml.safe_dump({
+        "version": 2, "name": "bound-request",
+        "nodes": [{"id": "review", "role": "review", "owner": BETA, "task": "review"}],
+    })
+    run = app.handle("workflow.start", {"actor": OWNER_USER, "yaml": document})["runId"]
+    status = app.handle("workflow.status", {"actor": OWNER_USER, "runId": run})
+    assert status["sender"] == BOUND_TARGET
+    monkeypatch.setattr(app, "user_id", None)
+    daemon.workflow_tick()
+    dispatch, = app._inbox.pending_messages(BETA)
+    assert dispatch.sender == BOUND_TARGET
+    pin_owner(app, monkeypatch, "renamed")
+    app.handle("workflow.cancel", {"actor": "user:renamed", "runId": run})

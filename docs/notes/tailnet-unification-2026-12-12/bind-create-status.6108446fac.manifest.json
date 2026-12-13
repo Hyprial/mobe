@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "6108446facfe9e912cc1918be4966f86534c8072",
+  "rules": [
+    {
+      "rule_id": "tailnet.projection.layout",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Move read-only roster projections to the Tailnet lifecycle module.",
+      "moves": [
+        {
+          "from": "src/mobe/core/edge/services/forwarding/membership/projection.py",
+          "to": "src/mobe/core/edge/services/tailnet/lifecycle/projection.py",
+          "from_sha256": "45caf499006518b5173e5b43acf8d891ee827ed9011aca290947b01d2d4c87cf"
+        }
+      ]
+    }
+  ]
+}

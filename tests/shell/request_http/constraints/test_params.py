@@ -7,9 +7,9 @@ import json
 import pytest
 
 from mobe.kernel import export_catalog
-from mobe.core.edge.api.request_http import server as server_module
-from mobe.core.edge.api.request_http.catalog import build_view, CatalogProblem
-from mobe.core.edge.api.request_http.errors import HttpFailure
+from mobe.gui.request.request_http import server as server_module
+from mobe.gui.request.request_http.catalog import build_view, CatalogProblem
+from mobe.gui.request.request_http.errors import HttpFailure
 from tests.daemon.ipc.contracts.http_params.test_constraints import declaration, http_schema
 from tests.daemon.ipc.contracts.http_params.test_formats import VALID_UUID, uuid_declaration
 from tests.shell.request_http.test_catalog import PING, _catalog
@@ -52,7 +52,7 @@ def test_real_http_listener_rejects_missing_key_without_dispatch_and_never_retri
             raise TimeoutError("test response lost after dispatch")
         return {"ok": True}
 
-    monkeypatch.setattr(server_module, "local_daemon_catalog", lambda: {"methods": rows})
+    monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
     listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
     listener.start()
     try:
@@ -88,7 +88,7 @@ def test_real_listener_enforces_format_before_dispatch(tmp_path, monkeypatch):
         writes.append(deepcopy(params))
         return {"ok": True}
 
-    monkeypatch.setattr(server_module, "local_daemon_catalog", lambda: {"methods": rows})
+    monkeypatch.setattr(server_module, "daemon_request_declarations", lambda: rows)
     listener = server_module.RequestHttpServer(_config(tmp_path), request_once=request)
     listener.start()
     try:

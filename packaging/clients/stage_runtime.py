@@ -4,8 +4,11 @@
 #   "install_only_stripped" asset per target by URL, size and SHA-256, plus
 #   the mobe wheel platform tag and the uv target triple used to pick
 #   dependency wheels. Unknown keys are refused, so a typo cannot silently
-#   drop a check. Targets are macOS arm64 (packaged) and Linux x86-64 (only
-#   for the script's own tests and a later Linux package); no Windows entry.
+#   drop a check. Targets are macOS arm64, Linux x86-64 (S2), and Windows x86-64
+#   (S3, owner lifted "Windows 不排期" on 2026-11-21 and ordered five-platform
+#   packaging on 2026-12-09). Windows PBS layout puts python.exe at the root
+#   and stdlib/site-packages under Lib/ rather than bin/python3.12 and
+#   lib/python3.12/site-packages.
 # - The archive is verified (size and SHA-256) before a single member is
 #   read. Extraction is by hand: only regular files and directories under
 #   `python/` are written; absolute names, `..` and other prefixes are
@@ -94,10 +97,12 @@ DEFAULT_OUT = ROOT / "clients" / "native" / "src-tauri" / "runtime"
 MANIFEST_NAME = "runtime-manifest.json"
 INTERPRETER = "bin/python3.12"
 SITE_PACKAGES = "lib/python3.12/site-packages"
+WINDOWS_INTERPRETER = "python.exe"
+WINDOWS_SITE_PACKAGES = "Lib/site-packages"
 PBS_PREFIX = "https://github.com/astral-sh/python-build-standalone/releases/download/"
 LOCK_KEYS = {"version", "python", "pbsTag", "targets"}
 TARGET_KEYS = {"url", "sha256", "size", "wheelPlatform", "pythonPlatform"}
-KNOWN_TARGETS = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"}
+KNOWN_TARGETS = {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"}
 PRUNED = (
     "include", "share", "lib/pkgconfig", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*",
     "lib/libtcl*", "lib/libtk*", "lib/python3.12/test", "lib/python3.12/idlelib",
@@ -105,7 +110,29 @@ PRUNED = (
     "lib/python3.12/config-3.12-*", "lib/python3.12/lib-dynload/_tkinter*",
     "lib/python3.12/site-packages/*",
 )
+WINDOWS_PRUNED = (
+    "include", "libs", "Scripts", "tcl", "pythonw.exe",
+    "DLLs/_tkinter*", "DLLs/tcl*", "DLLs/tk*", "DLLs/_test*", "DLLs/_ctypes_test*",
+    "Lib/test", "Lib/idlelib", "Lib/tkinter", "Lib/turtledemo", "Lib/ensurepip",
+    "Lib/site-packages/*",
+)
 INSTALLER_METADATA = {"INSTALLER", "REQUESTED", "direct_url.json"}
+
+
+def is_windows_target(target: str) -> bool:
+    return "windows" in target
+
+
+def interpreter_relpath(target: str) -> str:
+    return WINDOWS_INTERPRETER if is_windows_target(target) else INTERPRETER
+
+
+def site_packages_relpath(target: str) -> str:
+    return WINDOWS_SITE_PACKAGES if is_windows_target(target) else SITE_PACKAGES
+
+
+def lib_root_relpath(target: str) -> str:
+    return "Lib" if is_windows_target(target) else "lib"
 
 
 class StageError(Exception):
@@ -191,22 +218,24 @@ def fetch_archive(entry: dict[str, Any], cache_dir: Path) -> Path:
     return target
 
 
-def _pruned(relative: str) -> bool:
+def _pruned(relative: str, *, windows: bool = False) -> bool:
     parts = PurePosixPath(relative).parts
     if "__pycache__" in parts:
         return True
-    if parts and parts[0] == "bin" and relative != INTERPRETER:
+    if not windows and parts and parts[0] == "bin" and relative != INTERPRETER:
         return len(parts) > 1
+    patterns = WINDOWS_PRUNED if windows else PRUNED
     for depth in range(1, len(parts) + 1):
         prefix = "/".join(parts[:depth])
-        if any(fnmatch.fnmatchcase(prefix, pattern) for pattern in PRUNED):
+        if any(fnmatch.fnmatchcase(prefix, pattern) for pattern in patterns):
             return True
     return False
 
 
-def extract(archive: Path, destination: Path) -> list[str]:
+def extract(archive: Path, destination: Path, *, target: str = "") -> list[str]:
     """Write the regular files and directories of ``python/``; return skipped links."""
 
+    windows = is_windows_target(target)
     links: list[str] = []
     with tarfile.open(archive, mode="r:gz") as source:
         members = source.getmembers()
@@ -218,21 +247,22 @@ def extract(archive: Path, destination: Path) -> list[str]:
             _require(member.isfile() or member.isdir() or member.issym() or member.islnk(), f"unsupported member type {name}")
         for member in members:
             relative = "/".join(PurePosixPath(member.name).parts[1:])
-            if not relative or _pruned(relative):
+            if not relative or _pruned(relative, windows=windows):
                 continue
             if member.issym() or member.islnk():
                 links.append(relative)
                 continue
-            target = destination / relative
+            target_path = destination / relative
             if member.isdir():
-                target.mkdir(parents=True, exist_ok=True)
+                target_path.mkdir(parents=True, exist_ok=True)
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True)
+            target_path.parent.mkdir(parents=True, exist_ok=True)
             stream = source.extractfile(member)
             _require(stream is not None, f"unreadable member {member.name}")
-            with stream, target.open("wb") as sink:
+            with stream, target_path.open("wb") as sink:
                 shutil.copyfileobj(stream, sink)
-            target.chmod(0o755 if member.mode & 0o111 else 0o644)
+            if os.name != "nt":
+                target_path.chmod(0o755 if member.mode & 0o111 else 0o644)
     return sorted(links)
 
 
@@ -286,6 +316,7 @@ def install(site: Path, requirements: Path, wheel: Path, lock: dict[str, Any], e
     _run(["uv", "pip", "install", *common, "--require-hashes", "-r", str(requirements)])
     _run(["uv", "pip", "install", *common, "--no-deps", str(wheel)])
     shutil.rmtree(site / "bin", ignore_errors=True)
+    shutil.rmtree(site / "Scripts", ignore_errors=True)
     for info in site.glob("*.dist-info"):
         for name in INSTALLER_METADATA:
             (info / name).unlink(missing_ok=True)
@@ -296,16 +327,16 @@ def install(site: Path, requirements: Path, wheel: Path, lock: dict[str, Any], e
             record.write_text("".join(kept), encoding="utf-8")
 
 
-def compile_command(root: Path, python: str | None = None) -> list[str]:
+def compile_command(root: Path, python: str | None = None, lib_dir: str = "lib") -> list[str]:
     """The one ``compileall`` command line used for the staged tree."""
 
     return [
         python or sys.executable, "-s", "-m", "compileall", "-q", "-j", "1",
-        "--invalidation-mode", "unchecked-hash", "-s", str(root), str(root / "lib"),
+        "--invalidation-mode", "unchecked-hash", "-s", str(root), str(root / lib_dir),
     ]
 
 
-def compile_bytecode(root: Path) -> None:
+def compile_bytecode(root: Path, *, lib_dir: str = "lib") -> None:
     """Deterministic, never-revalidated bytecode for every module in the tree.
 
     Compilation is single-process: with ``-j 0`` the marshal reference flags
@@ -317,7 +348,7 @@ def compile_bytecode(root: Path) -> None:
 
     env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
     env["PYTHONHASHSEED"] = "0"
-    result = subprocess.run(compile_command(root), env=env, capture_output=True, text=True, check=False)
+    result = subprocess.run(compile_command(root, lib_dir=lib_dir), env=env, capture_output=True, text=True, check=False)
     if result.returncode != 0:
         failed = sorted({name.replace(str(root) + os.sep, "") for name in re.findall(r"\*\*\* Error compiling '([^']+)'", result.stdout + result.stderr)})
         detail = f"modules that do not compile: {failed[:20]}" if failed else (result.stdout + result.stderr)[-2000:]
@@ -329,7 +360,9 @@ def normalise(root: Path) -> None:
         mode = path.lstat().st_mode
         _require(not stat.S_ISLNK(mode), f"symlink in staged tree: {path.relative_to(root)}")
         _require(stat.S_ISREG(mode) or stat.S_ISDIR(mode), f"special file in staged tree: {path.relative_to(root)}")
-        if stat.S_ISDIR(mode):
+        if os.name == "nt":
+            path.chmod(0o755 if stat.S_ISDIR(mode) else 0o666)
+        elif stat.S_ISDIR(mode):
             path.chmod(0o755)
         else:
             path.chmod(0o755 if mode & 0o111 else 0o644)
@@ -390,19 +423,29 @@ def stage(*, target: str, wheel: Path, out: Path = DEFAULT_OUT, lock_path: Path 
     try:
         tree = staging / "tree"
         tree.mkdir()
-        extract(Path(archive), tree)
-        interpreter = tree / INTERPRETER
-        _require(interpreter.is_file() and not interpreter.is_symlink(), f"archive has no regular {INTERPRETER}")
-        site = tree / SITE_PACKAGES
+        extract(Path(archive), tree, target=target)
+        interp_rel = interpreter_relpath(target)
+        interpreter = tree / interp_rel
+        _require(interpreter.is_file() and not interpreter.is_symlink(), f"archive has no regular {interp_rel}")
+        site = tree / site_packages_relpath(target)
         site.mkdir(parents=True, exist_ok=True)
         install(site, requirements or export_requirements(work), wheel, lock, entry, offline=offline)
-        compile_bytecode(tree)
+        compile_bytecode(tree, lib_dir=lib_root_relpath(target))
         normalise(tree)
-        leaks = _leaks(tree, [str(staging).encode(), str(wheel.parent).encode(), str(work).encode()])
+        needles = list({
+            str(staging).encode(),
+            staging.as_posix().encode(),
+            str(wheel.parent).encode(),
+            wheel.parent.as_posix().encode(),
+            str(work).encode(),
+            work.as_posix().encode(),
+        })
+        leaks = _leaks(tree, needles)
         _require(not leaks, f"build paths baked into {leaks[:5]}")
         manifest = build_manifest(tree, lock, target, facts)
         (tree / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-        (tree / MANIFEST_NAME).chmod(0o644)
+        if os.name != "nt":
+            (tree / MANIFEST_NAME).chmod(0o644)
         if out.exists():
             shutil.rmtree(out)
         tree.replace(out)

@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import typer
 
 from mobe.cli.commands.common.services import get_services
-from collections.abc import Mapping
 from mobe.cli.commands.common.support import JsonObject
-from mobe.cli.output import CliResult, progress
-from mobe.cli.commands.org.member.render import join_progress
+from mobe.cli.commands.org.member.render import join_progress, request_progress
+from mobe.cli.output import CliResult
+from mobe.error import codes
 
 
 def _validated_org(value: str) -> str:
@@ -25,65 +26,52 @@ def _read_link_argument(link: str) -> str:
     return org_commands._read_link_argument(link)
 
 
+def _read_address_argument(address: str) -> str:
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._read_address_argument(address)
+
+
 def org_invite(
     org: str = typer.Argument(..., help="Organization name."),
-    user: str = typer.Option(
-        ..., "--user", help="Username to invite (directory rw, ACL ro)."
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Invite one user and print the invite link (§5.1).
+    """Create a recipient-free org invite link and print it (§5.1).
 
-    The link is a secret; the human output prefers the /j short link and
-    keeps the long link below it.  ``--json`` passes the daemon fields
-    through and adds ``short`` (null when minting degrades).
+    The link is a secret; ``--json`` passes the daemon fields through.
     """
     services = get_services()
     def render(result: Mapping[str, Any]) -> str:
         command = result.get("command")
-        short = result.get("short")
         link = result["link"]
-        lines = [short if isinstance(short, str) and short else link]
-        if isinstance(short, str) and short:
-            lines.append(f"长链：{link}")
+        lines = [link]
         if isinstance(command, str) and command:
             lines.append(f"或在终端执行：{command}")
         lines.append("（私发，勿贴群）")
         return "\n".join(lines)
 
     def operation() -> CliResult:
-        from mobe.core.app.invites.shortlink import (
-            ShortLinkUnavailable,
-            shorten_invite_link,
-        )
-
         services = get_services()
         result = services.runtime.request(
-            "org.invite", {"org": _validated_org(org), "user": user}
+            "org.invite",
+            {"org": _validated_org(org)},
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
-                "INVALID_RESPONSE", "org.invite must return the https invite link"
+                "INVALID_RESPONSE", "org.invite must return the invite link"
             )
-        short: str | None = None
-        try:
-            short = shorten_invite_link(result["link"])
-        except ShortLinkUnavailable as error:
-            if error.notify:
-                progress(
-                    "org.invite.short_link_unavailable",
-                    f"短链不可用：{error}",
-                    json_output=json_output,
-                    reason=str(error),
-                )
-        return CliResult({"ok": True, **result, "short": short}, render=render)
+        return CliResult({"ok": True, **result}, render=render)
 
     services.runtime.execute(operation, json_output=json_output)
 
-def _org_join_via_ipc(method: str, link: str, *, json_output: bool) -> None:
-    """Body of ``org join``: every link form — https URL, ``mobe://``
-    deep link, bare token, bare ``v1.`` — is passed through untouched;
-    decoding is the daemon's job (§5.1)."""
+def _org_join_via_ipc(
+    method: str,
+    build_params: Callable[[], JsonObject],
+    *,
+    json_output: bool,
+    announce: Callable[[float], None] | None = None,
+) -> None:
+    """Shared daemon join path for ``org join`` and one-step ``org request``."""
     services = get_services()
 
     def operation() -> JsonObject:
@@ -93,15 +81,13 @@ def _org_join_via_ipc(method: str, link: str, *, json_output: bool) -> None:
         result = request_join(
             services.runtime,
             method,
-            {"link": _read_link_argument(link)},
-            announce=join_progress(json_output=json_output),
+            build_params(),
+            announce=announce or join_progress(json_output=json_output),
         )
         if not isinstance(result, dict):
             raise services.CliError(
                 "INVALID_RESPONSE", f"{method} must return an object"
             )
-        # ``org`` rides in the daemon result; Desktop's deep-link patch
-        # depends on it, so keep the passthrough verbatim.
         return {"ok": True, **result}
 
     services.runtime.execute(operation, json_output=json_output)
@@ -110,30 +96,130 @@ def org_join(
     link: str = typer.Argument(
         ...,
         help=(
-            "The invite link — https URL, mobe:// deep link, bare token "
-            "or 'v1.<payload>' — or '-' to read it from stdin (keeps the "
+            "The invite link — mobe:// deep link, bare token "
+            "or 'v3.<payload>' — or '-' to read it from stdin (keeps the "
             "secret out of the shell history)."
         ),
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Join an org from any invite-link form (§5.1/§5.2 path 1)."""
-    _org_join_via_ipc("org.join", link, json_output=json_output)
+    _org_join_via_ipc(
+        "org.join",
+        lambda: {"link": _read_link_argument(link)},
+        json_output=json_output,
+    )
 
-def org_leave(
+
+def org_address(
     org: str = typer.Argument(..., help="Organization name."),
-    yes: bool = typer.Option(False, '--yes', help='Confirm device cutoff.'),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Leave an org: remove this device and file a leave request."""
+    """Show the shareable organization address for one-step join requests."""
+    services = get_services()
+
+    def render(result: Mapping[str, Any]) -> str:
+        return result["address"]
+
+    def operation() -> CliResult:
+        services = get_services()
+        result = services.runtime.request(
+            "org.address",
+            {"org": _validated_org(org)},
+        )
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("address"), str)
+            or not result["address"]
+        ):
+            raise services.CliError(
+                "INVALID_RESPONSE",
+                "org.address must return the organization address",
+            )
+        return CliResult({"ok": True, **result}, render=render)
+
+    services.runtime.execute(operation, json_output=json_output)
+
+
+def org_request(
+    address: str = typer.Argument(
+        ...,
+        help=(
+            "Shareable organization address returned by 'mobe org address', "
+            "or '-' to read it from stdin."
+        ),
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Request and join an organization in one step using its shareable address."""
+    _org_join_via_ipc(
+        "org.request",
+        lambda: {"address": _read_address_argument(address)},
+        json_output=json_output,
+        announce=request_progress(json_output=json_output),
+    )
+
+
+def org_request_policy_set(
+    org: str = typer.Argument(..., help="Organization name."),
+    accept: bool = typer.Option(
+        False,
+        "--accept",
+        help="Accept one-step join requests sent to this organization's address.",
+    ),
+    closed: bool = typer.Option(
+        False,
+        "--closed",
+        help="Close join requests so only explicit invite links can join.",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Open or close one-step join requests for an organization (owner/admin)."""
     services = get_services()
 
     def operation() -> JsonObject:
         services = get_services()
-        from ..removal import confirmed_removal
-        result = confirmed_removal(
-            services, 'org.leave', {'org': _validated_org(org)}, yes=yes
+        if accept == closed:
+            raise services.CliError(
+                codes.INVALID_ARGUMENT,
+                "pass exactly one of --accept or --closed",
+            )
+        result = services.runtime.request(
+            "org.request_policy.set",
+            {"org": _validated_org(org), "accept": accept},
         )
+        if not isinstance(result, dict):
+            raise services.CliError(
+                "INVALID_RESPONSE",
+                "org.request_policy.set must return an object",
+            )
+        return {"ok": True, **result}
+
+    services.runtime.execute(operation, json_output=json_output)
+
+def org_leave(
+    org: str = typer.Argument(..., help="Organization name."),
+    yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Leave an org on this machine and remove its local replicas."""
+    services = get_services()
+
+    def operation() -> JsonObject:
+        services = get_services()
+        from ..removal import ConfirmationPrompt, confirmed_removal
+
+        name = _validated_org(org)
+        prompt = ConfirmationPrompt(
+            question=f"Leave {name!r} on this machine?",
+            unconfirmed=("CONFIRMATION_REQUIRED", "Re-run with --yes to confirm this local departure."),
+            describe=lambda _: (
+                f"Leave {name!r} on this machine and remove its local directory and ACL replicas. "
+                "An administrator can remove the remote membership separately."
+            ),
+            incomplete=("INVALID_RESPONSE", "The daemon did not confirm completion of the local departure."),
+        )
+        result = confirmed_removal(services, "org.leave", {"org": name}, yes=yes, prompt=prompt)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.leave must return an object")
         return {"ok": True, **result}

@@ -12,11 +12,11 @@ from ..support import NOW_MS, actor as actor, inbound_message, make_adapter
 from .test_outage_backfill import restart
 
 
-def frozen_backlog(tmp_path, actor, count, *, history=True, tied=False):
+def frozen_backlog(tmp_path, actor, count, *, history=True, tied=False, actor_host):
     before = NOW_MS - 59 * 60_000
     adapter, lark, harness, routes = make_adapter(
         tmp_path, actor, utcnow=lambda: datetime.fromtimestamp(before / 1000, UTC)
-    )
+    , actor_host=actor_host)
     adapter.handle_inbound(inbound_message("before", chat_type="p2p", create_time=str(before)))
     original = harness.send_request
 
@@ -42,15 +42,15 @@ def frozen_backlog(tmp_path, actor, count, *, history=True, tied=False):
     harness.send_request = original
     lark.history["oc_dm"] = tuple(messages) if history else ()
     logger = Logger(tmp_path / "logs", component="test", name="pending")
-    adapter = restart(adapter, lark, harness, routes, NOW_MS, logger)
+    adapter = restart(adapter, lark, harness, routes, NOW_MS, logger, actor_host=actor_host)
     return adapter, lark, harness, routes, frozen
 
 
 @pytest.mark.parametrize("count,history,tied", [(17, True, False), (41, True, False), (41, False, False), (17, False, True)])
-def test_pending_pages_make_bounded_chronological_progress(tmp_path, actor, count, history, tied):
+def test_pending_pages_make_bounded_chronological_progress(tmp_path, actor, count, history, tied, actor_host):
     adapter, _lark, harness, _routes, frozen = frozen_backlog(
         tmp_path, actor, count, history=history, tied=tied
-    )
+    , actor_host=actor_host)
     try:
         for _ in range((count + 15) // 16):
             report = adapter.reconcile_recent(now_ms=NOW_MS)
@@ -71,8 +71,8 @@ def test_pending_pages_make_bounded_chronological_progress(tmp_path, actor, coun
         adapter.close()
 
 
-def test_chat_scoped_live_gate_ignores_other_chats_backlog(tmp_path, actor):
-    adapter, _lark, harness, _routes, _frozen = frozen_backlog(tmp_path, actor, 17)
+def test_chat_scoped_live_gate_ignores_other_chats_backlog(tmp_path, actor, actor_host):
+    adapter, _lark, harness, _routes, _frozen = frozen_backlog(tmp_path, actor, 17, actor_host=actor_host)
     adapter._state.observe_chat("oc_other", NOW_MS - 59 * 60_000)
     _routes.bindings["lark:oc_other:oc_other"] = actor
     try:
@@ -87,8 +87,8 @@ def test_chat_scoped_live_gate_ignores_other_chats_backlog(tmp_path, actor):
 
 
 @pytest.mark.parametrize("error_type", [RuntimeError, HarnessSubmissionRejected])
-def test_poison_is_durably_dead_lettered_and_chat_ungates(tmp_path, actor, error_type):
-    adapter, lark, harness, routes, frozen = frozen_backlog(tmp_path, actor, 17)
+def test_poison_is_durably_dead_lettered_and_chat_ungates(tmp_path, actor, error_type, actor_host):
+    adapter, lark, harness, routes, frozen = frozen_backlog(tmp_path, actor, 17, actor_host=actor_host)
     original = harness.send_request
     attempts = []
 
@@ -105,7 +105,7 @@ def test_poison_is_durably_dead_lettered_and_chat_ungates(tmp_path, actor, error
             assert report.forwarded or report.retryable_errors or report.dead_lettered
             if index < 2:
                 assert report.retryable_errors
-                adapter = restart(adapter, lark, harness, routes, NOW_MS, adapter._logger)
+                adapter = restart(adapter, lark, harness, routes, NOW_MS, adapter._logger, actor_host=actor_host)
             if adapter._state.pending_inbound_submission_count() == 0:
                 break
         assert adapter._state.pending_inbound_submission_count() == 0
@@ -121,7 +121,7 @@ def test_poison_is_durably_dead_lettered_and_chat_ungates(tmp_path, actor, error
         assert terminal[0]["attempts"] == 3
         assert "oc_dm" not in json.dumps(terminal)
         assert "isolated persistent" not in json.dumps(terminal)
-        adapter = restart(adapter, lark, harness, routes, NOW_MS, adapter._logger)
+        adapter = restart(adapter, lark, harness, routes, NOW_MS, adapter._logger, actor_host=actor_host)
         assert adapter.reconcile_recent(now_ms=NOW_MS).forwarded == 0
         assert len(attempts) == 3
         assert adapter.handle_inbound(inbound_message("live", chat_type="p2p", create_time=str(NOW_MS))).status == "forwarded"
@@ -133,8 +133,8 @@ def test_poison_is_durably_dead_lettered_and_chat_ungates(tmp_path, actor, error
         adapter.close()
 
 
-def test_terminal_custody_and_dead_letter_commit_atomically(tmp_path, actor):
-    adapter, _lark, _harness, _routes, frozen = frozen_backlog(tmp_path, actor, 1)
+def test_terminal_custody_and_dead_letter_commit_atomically(tmp_path, actor, actor_host):
+    adapter, _lark, _harness, _routes, frozen = frozen_backlog(tmp_path, actor, 1, actor_host=actor_host)
     state = adapter._state
     pending = state.pending_inbound_submission_record("a00")
     try:

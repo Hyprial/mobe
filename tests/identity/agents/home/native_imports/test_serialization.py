@@ -8,7 +8,7 @@ import pytest
 from mobe.core.runtime.agent.home import native_credential as native
 
 
-@pytest.mark.parametrize("action", ["inspect", "remove", "install", "read"])
+@pytest.mark.parametrize("action", ["install", "read"])
 def test_concurrent_native_access_waits_for_the_whole_install(tmp_path, monkeypatch, action):
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
@@ -25,10 +25,6 @@ def test_concurrent_native_access_waits_for_the_whole_install(tmp_path, monkeypa
 
     def other():
         attempted.set()
-        if action == "inspect":
-            return native.inspect_native_credentials(home, "pi")
-        if action == "remove":
-            return native.remove_native_credentials(home, "pi")
         if action == "read":
             return native.read_native_credential_set(home, "pi")
         return native.install_native_credential_set(home, "pi", documents)
@@ -45,9 +41,5 @@ def test_concurrent_native_access_waits_for_the_whole_install(tmp_path, monkeypa
             release.set()
         importing.result(timeout=3)
         result = following.result(timeout=3)
-    if action == "inspect":
-        assert result["state"] == "stored"
     if action == "read":
         assert result == documents
-    if action == "remove":
-        assert native.inspect_native_credentials(home, "pi")["state"] == "absent"

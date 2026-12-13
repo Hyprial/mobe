@@ -1,0 +1,13 @@
+node_modules/
+.venv/
+__pycache__/
+.python-version
+output/
+trial*/
+take*/
+*.webm
+*.mp4
+*.png
+*.jpg
+phase1-review.json
+capture-authorization.json

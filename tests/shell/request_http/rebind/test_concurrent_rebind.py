@@ -13,7 +13,7 @@ from __future__ import annotations
 import threading
 import time
 
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 from .support import OTHER, OWNER, Gate, PhaseDaemon, get, gui_config, list_result, with_owner, write_home
 

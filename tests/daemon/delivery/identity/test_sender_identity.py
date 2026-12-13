@@ -70,8 +70,8 @@ LEGACY_SENDER = {
 }
 
 
-def _deliver(tmp_path: Path, actor: ActorTarget, **event: object):  # type: ignore[no-untyped-def]
-    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor)
+def _deliver(tmp_path: Path, actor: ActorTarget, actor_host, **event: object):  # type: ignore[no-untyped-def]
+    adapter, _lark, harness, routes, _events = make_adapter(tmp_path, actor, actor_host=actor_host)
     _pin_group(routes, actor, "oc_group")
     try:
         sdk_event(
@@ -89,9 +89,9 @@ def _deliver(tmp_path: Path, actor: ActorTarget, **event: object):  # type: igno
 
 
 def test_the_lark_adapter_sends_only_platform_facts_for_a_dm(
-    tmp_path: Path, actor: ActorTarget  # noqa: F811 - the imported fixture
+    tmp_path: Path, actor: ActorTarget, actor_host  # noqa: F811 - the imported fixture
 ) -> None:
-    metadata = _deliver(tmp_path, actor)
+    metadata = _deliver(tmp_path, actor, actor_host=actor_host)
 
     assert metadata["sender"] == {
         "kind": "user", "platformId": "ou_sender", "displayName": None,
@@ -102,30 +102,30 @@ def test_the_lark_adapter_sends_only_platform_facts_for_a_dm(
 
 
 def test_the_lark_adapter_reports_a_group_as_a_group(
-    tmp_path: Path, actor: ActorTarget  # noqa: F811 - the imported fixture
+    tmp_path: Path, actor: ActorTarget, actor_host  # noqa: F811 - the imported fixture
 ) -> None:
     metadata = _deliver(
         tmp_path, actor, chat_type="group", chat_id="oc_group", mention_open_id=BOT_OPEN_ID,
-    )
+    actor_host=actor_host)
 
     assert metadata["chatKind"] == "group"
     assert set(metadata["sender"]) == SENDER_KEYS
 
 
 def test_the_display_name_comes_from_the_adapters_own_observation_row(
-    tmp_path: Path, actor: ActorTarget  # noqa: F811 - the imported fixture
+    tmp_path: Path, actor: ActorTarget, actor_host  # noqa: F811 - the imported fixture
 ) -> None:
     state = LarkStateStore(tmp_path / "lark-state.sqlite3")
     state.observe_identity("user", "ou_sender", display_name="王蒴", source="chat-members:oc_g")
     state.close()
 
-    assert _deliver(tmp_path, actor)["sender"] == {
+    assert _deliver(tmp_path, actor, actor_host=actor_host)["sender"] == {
         "kind": "user", "platformId": "ou_sender", "displayName": "王蒴",
     }
 
 
 def test_a_verified_row_with_an_owner_names_nobody_as_owner(
-    tmp_path: Path, actor: ActorTarget  # noqa: F811 - the imported fixture
+    tmp_path: Path, actor: ActorTarget, actor_host  # noqa: F811 - the imported fixture
 ) -> None:
     """A historical verified row, here or under another adapter sharing the
     union id, is not a judgement the inbound path makes any more."""
@@ -144,7 +144,7 @@ def test_a_verified_row_with_an_owner_names_nobody_as_owner(
     finally:
         historical.close()
 
-    sender = _deliver(tmp_path, actor)["sender"]
+    sender = _deliver(tmp_path, actor, actor_host=actor_host)["sender"]
 
     assert sender == {"kind": "user", "platformId": "ou_sender", "displayName": None}
     assert not REMOVED_SENDER_KEYS & set(sender)

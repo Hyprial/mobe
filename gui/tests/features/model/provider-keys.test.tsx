@@ -1,0 +1,425 @@
+/**
+ * Decision record (GUI rework P4 layer A, 2026-12-09): the Key page is driven through its controller and view the
+ * way the route mounts them. A read failure is never drawn as an empty list; an unknown write outcome latches the
+ * add button until a list read succeeds; a port the catalog does not admit draws no control, and a call refused
+ * at runtime keeps the control and says so on use (§4.7).
+ */
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { connectContractMock } from '../../../src/dev/contract-mock/index.ts';
+import {
+  createProviderAccountsApi,
+  ProviderKeysView,
+  ProviderRequestError,
+  useProviderKeysController,
+  type ProviderAccountsApi,
+  type ProviderEntry,
+} from '../../../src/features/model';
+import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+
+function Page({ api }: { readonly api: ProviderAccountsApi }) {
+  const { model, actions } = useProviderKeysController(api);
+  return <ProviderKeysView model={model} actions={actions} />;
+}
+
+const openai: ProviderEntry = {
+  provider: 'openai',
+  enabled: true,
+  accounts: [{ accountId: 'acct-1', enabled: true }],
+  keys: [{ keyId: 'key-1', enabled: true }],
+};
+
+function fakeApi(entries: ProviderEntry[] = [openai], overrides: Partial<ProviderAccountsApi> = {}) {
+  return {
+    list: vi.fn(async () => entries),
+    importKey: vi.fn(async () => undefined),
+    beginLogin: vi.fn(async () => ({ operationId: 'op', state: 'waiting' as const, userCode: 'AB-CD', verificationUrl: 'https://example.test/device' })),
+    loginStatus: vi.fn(async () => ({ operationId: 'op', state: 'waiting' as const, userCode: 'AB-CD', verificationUrl: 'https://example.test/device' })),
+    submitCallback: vi.fn(async () => ({ operationId: 'op', state: 'done' as const, userCode: null, verificationUrl: null })),
+    cancelLogin: vi.fn(async () => undefined),
+    removeCredential: vi.fn(async () => undefined),
+    ...overrides,
+  } satisfies ProviderAccountsApi;
+}
+
+const failure = (code: string, action: ProviderRequestError['action'], dispatch: ProviderRequestError['dispatch'] = 'dispatched') =>
+  new ProviderRequestError(code, action, dispatch);
+
+async function openAddDialog() {
+  const add = await screen.findByRole('button', { name: '添加' });
+  await waitFor(() => expect(add).toBeEnabled());
+  fireEvent.click(add);
+  return screen.findByRole('dialog', { name: '添加 provider' });
+}
+
+function typeKey(dialog: HTMLElement, provider: string, secret: string) {
+  fireEvent.change(within(dialog).getByLabelText('Provider 名'), { target: { value: provider } });
+  fireEvent.change(within(dialog).getByLabelText('Key'), { target: { value: secret } });
+}
+
+describe('provider list', () => {
+  it('shows what the Contract Mock lists and expands a provider to its credentials', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const api = createProviderAccountsApi({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess })!;
+    renderWithNotifications(<Page api={api} />);
+    expect(await screen.findByText(/所有 Agent 共用下面的账号和 Key/)).toBeInTheDocument();
+    const row = await screen.findByRole('button', { name: /example/ });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    expect(row).toHaveTextContent('0 个订阅账号 · 1 把 Key');
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('sample-key-id')).toBeInTheDocument();
+  });
+
+  it('says the list is empty only when the read succeeded with no provider', async () => {
+    renderWithNotifications(<Page api={fakeApi([])} />);
+    expect(await screen.findByText('还没有 provider。添加一个订阅账号或 API Key，Agent 就能调用模型。')).toBeInTheDocument();
+  });
+
+  it('draws a read failure as unknown, never as empty, and reads again on request', async () => {
+    const api = fakeApi([openai], { list: vi.fn().mockRejectedValueOnce(failure('DAEMON_ERROR', 'list')).mockResolvedValue([openai]) });
+    renderWithNotifications(<Page api={api} />);
+    expect(await screen.findByText('读取失败，列表状态未知')).toBeInTheDocument();
+    expect(screen.queryByText(/还没有 provider/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByRole('button', { name: /openai/ })).toBeInTheDocument();
+  });
+
+  it('names a silent model service and a caller who may not manage providers', async () => {
+    const { unmount } = renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('SERVICE_UNAVAILABLE', 'list'); }) })} />);
+    expect(await screen.findByText(/模型账号服务没有响应/)).toBeInTheDocument();
+    unmount();
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('CALLER_NOT_AUTHORIZED', 'list'); }) })} />);
+    expect(await screen.findByText('当前身份不能管理 provider。')).toBeInTheDocument();
+  });
+});
+
+describe('adding a key', () => {
+  it('hands the key to the gateway with create-only intent for a new provider, toasts, refreshes and expands that provider', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValueOnce([]).mockResolvedValue([{ ...openai, accounts: [] }]);
+    const api = fakeApi([], { list });
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    typeKey(dialog, 'openai', 'sk-test-0001');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sk-test-0001', createOnly: true }));
+    expect(await screen.findByText('Key 已交给本机网关保存')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull());
+    expect(await screen.findByRole('button', { name: /openai/ })).toHaveAttribute('aria-expanded', 'true');
+  });
+
+  it('keeps the dialog open with the revised conflict advice and renders no checkbox', async () => {
+    const api = fakeApi([], { importKey: vi.fn().mockRejectedValueOnce(failure('MODEL_CONFIGURATION_CONFLICT', 'import-key')) });
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    typeKey(dialog, 'openai', 'sk-test-0002');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    expect(await within(dialog).findByText('这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/勾选/)).toBeNull();
+  });
+
+  it('handles a manually typed existing provider id explicitly as append without surprise', async () => {
+    const api = fakeApi([openai]);
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    const nameInput = within(dialog).getByLabelText('Provider 名');
+    fireEvent.change(nameInput, { target: { value: 'openai' } });
+    expect(within(dialog).getByText(/列表中已有这个 provider/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/原有 Key/)).toBeInTheDocument();
+    fireEvent.change(nameInput, { target: { value: 'anthropic' } });
+    expect(within(dialog).getByText(/将新建这个 provider/)).toBeInTheDocument();
+    fireEvent.change(nameInput, { target: { value: 'openai' } });
+    fireEvent.change(within(dialog).getByLabelText('Key'), { target: { value: 'sk-test-0003' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sk-test-0003', createOnly: false }));
+  });
+
+  it('sends createOnly:true for explicit new:true preset intent even if the provider is already listed', async () => {
+    const api = fakeApi([openai]);
+    function WithNewPreset() {
+      const { model, actions } = useProviderKeysController(api);
+      return (
+        <>
+          <button type="button" onClick={() => actions.onOpenAdd?.({ provider: 'openai', method: 'api-key', new: true })}>
+            新建预设
+          </button>
+          <ProviderKeysView model={model} actions={actions} />
+        </>
+      );
+    }
+    renderWithNotifications(<WithNewPreset />);
+    expect(await screen.findByRole('button', { name: /openai/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '新建预设' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    expect(within(dialog).getByLabelText('Provider 名')).toHaveValue('openai');
+    expect(within(dialog).getByText(/将新建这个 provider/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Key'), { target: { value: 'sk-test-new' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sk-test-new', createOnly: true }));
+  });
+
+  it('omits new on the wire when appending from an existing row and sends new:true for new preset intent', async () => {
+    const login = Object.assign(vi.fn(async (_params: Record<string, unknown>) => ({ provider: 'openai', state: 'ready' })), {
+      status: vi.fn(async () => ({ operationId: 'op', state: 'waiting' as const })),
+      callback: vi.fn(async () => ({ operationId: 'op', state: 'done' as const })),
+      cancel: vi.fn(async () => ({ accepted: true as const, operationId: 'op' })),
+    });
+    const client = {
+      user: {
+        provider: {
+          list: vi.fn(async () => ({ providers: [openai] })),
+          login,
+          logout: vi.fn(async () => ({ provider: 'openai', state: 'removed' as const })),
+        },
+      },
+    };
+    const api = createProviderAccountsApi({ client: client as never })!;
+    function WithPreset() {
+      const { model, actions } = useProviderKeysController(api);
+      return (
+        <>
+          <button type="button" onClick={() => actions.onOpenAdd?.({ provider: 'anthropic', method: 'api-key', new: true })}>
+            新建预设
+          </button>
+          <ProviderKeysView model={model} actions={actions} />
+        </>
+      );
+    }
+    renderWithNotifications(<WithPreset />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '再添加一把 Key' }));
+    const appendDialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    fireEvent.change(within(appendDialog).getByLabelText('Key'), { target: { value: 'sk-append-1' } });
+    fireEvent.click(within(appendDialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(login).toHaveBeenCalledTimes(1));
+    const firstPayload = login.mock.calls[0]?.[0];
+    expect(firstPayload).toEqual({ provider: 'openai', kind: 'api-key', secret: 'sk-append-1' });
+    expect(firstPayload && 'new' in firstPayload).toBe(false);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: '新建预设' }));
+    const newDialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    fireEvent.change(within(newDialog).getByLabelText('Key'), { target: { value: 'sk-create-1' } });
+    fireEvent.click(within(newDialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(login).toHaveBeenCalledTimes(2));
+    expect(login.mock.calls[1]?.[0]).toEqual({ provider: 'anthropic', kind: 'api-key', secret: 'sk-create-1', new: true });
+  });
+
+  it('refuses a provider name outside the contract pattern before sending', async () => {
+    const api = fakeApi([]);
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'has space', 'sk-test-0004');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    expect(await within(dialog).findByText(/Provider 名只能/)).toBeInTheDocument();
+    expect(api.importKey).not.toHaveBeenCalled();
+  });
+
+  it('latches after an unknown outcome until a list read succeeds', async () => {
+    const api = fakeApi([openai], { importKey: vi.fn(async () => { throw failure('NETWORK_ERROR', 'import-key', 'unknown'); }) });
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0005');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    expect(await screen.findByText('操作结果未知，已暂停重复提交。请刷新列表核对。')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '添加 provider' })).toBeNull();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '刷新列表' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '添加' })).toBeEnabled());
+    expect(screen.queryByText('操作结果未知，已暂停重复提交。请刷新列表核对。')).toBeNull();
+  });
+});
+
+describe('removing a credential', () => {
+  it('states the impact, removes on confirm and refreshes', async () => {
+    const api = fakeApi();
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除 Key' });
+    expect(dialog).toHaveTextContent('使用 openai 的 Agent 会改用其余 1 个已启用的账号或 Key。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除 Key' }));
+    await waitFor(() => expect(api.removeCredential).toHaveBeenCalledWith('openai', { kind: 'key', id: 'key-1' }));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('dialog', { name: '删除 Key' })).toBeNull();
+  });
+
+  it('keeps the dialog open on the last-key conflict and refreshes when the target is gone', async () => {
+    const api = fakeApi([openai], {
+      removeCredential: vi.fn()
+        .mockRejectedValueOnce(failure('MODEL_CONFIGURATION_CONFLICT', 'remove'))
+        .mockRejectedValueOnce(failure('TARGET_NOT_FOUND', 'remove')),
+    });
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '订阅账号 acct-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '订阅账号 acct-1 操作菜单' })).getByRole('menuitem', { name: '退出账号' }));
+    const dialog = await screen.findByRole('dialog', { name: '退出账号' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '退出账号' }));
+    expect(await within(dialog).findByText('这是正在使用的最后一把 Key。请先启用另一把，再删除它。')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '退出账号' }));
+    expect(await screen.findByText('这个账号或 Key 已经不存在，列表已刷新。')).toBeInTheDocument();
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('writes that answer after the page went away', () => {
+  it('reads nothing after a key save that answers once the page is gone', async () => {
+    let answer!: () => void;
+    const api = fakeApi([openai], { importKey: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const { unmount } = renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0007');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => { answer(); });
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing after a removal that answers once the page is gone', async () => {
+    let answer!: () => void;
+    const api = fakeApi([openai], { removeCredential: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const { unmount } = renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '删除 Key' })).getByRole('button', { name: '删除 Key' }));
+    await waitFor(() => expect(api.removeCredential).toHaveBeenCalledTimes(1));
+    unmount();
+    await act(async () => { answer(); });
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read the old connection after a key save that answers once the connection changed', async () => {
+    let answer!: () => void;
+    const first = fakeApi([openai], { importKey: vi.fn(() => new Promise<undefined>((resolve) => { answer = () => resolve(undefined); })) });
+    const second = fakeApi([{ ...openai, provider: 'other' }]);
+    function Switchable() {
+      const [api, setApi] = useState<ProviderAccountsApi>(first);
+      return (
+        <>
+          <button type="button" onClick={() => setApi(second)}>换连接</button>
+          <Page api={api} />
+        </>
+      );
+    }
+    renderWithNotifications(<Switchable />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0008');
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(first.importKey).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: '换连接' }));
+    expect(await screen.findByRole('button', { name: /other/ })).toBeInTheDocument();
+    await act(async () => { answer(); });
+    expect(first.list).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Key 已交给本机网关保存')).toBeNull();
+  });
+});
+
+describe('a gateway that is not running', () => {
+  it.each([
+    ['SERVICE_UNAVAILABLE', '模型账号服务没有响应'],
+    ['CALLER_NOT_AUTHORIZED', '没有管理 provider 的权限'],
+    ['DAEMON_ERROR', '读取失败，列表状态未知'],
+  ])('disables adding and drops the running sentence after %s', async (code, title) => {
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure(code, 'list'); }) })} />);
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(screen.queryByText(/所有 Agent 共用下面的账号和 Key/)).toBeNull();
+  });
+
+  it('keeps the failed-read title for a failed read only', async () => {
+    const { unmount } = renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('SERVICE_UNAVAILABLE', 'list'); }) })} />);
+    expect(await screen.findByText(/模型网关可能没有安装或没有运行/)).toBeInTheDocument();
+    expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
+    unmount();
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(async () => { throw failure('CALLER_NOT_AUTHORIZED', 'list'); }) })} />);
+    expect(await screen.findByText('当前身份不能管理 provider。')).toBeInTheDocument();
+    expect(screen.queryByText('读取失败，列表状态未知')).toBeNull();
+  });
+
+  it('disables adding while the first read is pending', async () => {
+    renderWithNotifications(<Page api={fakeApi([], { list: vi.fn(() => new Promise<ProviderEntry[]>(() => undefined)) })} />);
+    expect(await screen.findByRole('button', { name: '添加' })).toBeDisabled();
+  });
+});
+
+describe('a provider row', () => {
+  it('says whether the provider is enabled and folds disabled providers until expanded', async () => {
+    renderWithNotifications(<Page api={fakeApi([openai, { ...openai, provider: 'zeta', enabled: false }])} />);
+    expect(await screen.findByRole('button', { name: /openai/ })).toHaveTextContent('已启用');
+    expect(screen.queryByRole('button', { name: /zeta/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /已停用（1）/ }));
+    expect(screen.getByRole('button', { name: /zeta/ })).toHaveTextContent('已停用');
+  });
+
+  it('offers another key for the same provider with pinned name, honest append note and no checkbox', async () => {
+    const api = fakeApi();
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '再添加一把 Key' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    const nameInput = within(dialog).getByLabelText('Provider 名');
+    expect(nameInput).toHaveValue('openai');
+    expect(nameInput).toHaveAttribute('readonly');
+    fireEvent.change(nameInput, { target: { value: 'other' } });
+    expect(nameInput).toHaveValue('openai');
+    expect(within(dialog).getByRole('tab', { name: 'API Key' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(dialog).queryByRole('checkbox')).toBeNull();
+    expect(within(dialog).getByText(/原有 Key 会保留/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/重复 Key 不会新增条目/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText('Key'), { target: { value: 'sk-extra-1' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' }));
+    await waitFor(() => expect(api.importKey).toHaveBeenCalledWith({ provider: 'openai', secret: 'sk-extra-1', createOnly: false }));
+  });
+
+  it('offers another subscription login for the same provider', async () => {
+    renderWithNotifications(<Page api={fakeApi()} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
+    const dialog = await screen.findByRole('dialog', { name: '添加 provider' });
+    expect(within(dialog).getByLabelText('Provider 名')).toHaveValue('openai');
+    expect(within(dialog).getByRole('tab', { name: '订阅账号' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('keeps row add entries reachable and notifies unavailable when a write port is absent', async () => {
+    const { beginLogin: _b, ...rest } = fakeApi();
+    renderWithNotifications(<Page api={rest} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    expect(screen.getByRole('button', { name: '再添加一把 Key' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '再登录一个账号' }));
+    expectUnavailableToast('订阅账号登录暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('ports the catalog does not admit', () => {
+  it('keeps add and remove controls reachable and notifies unavailable without opening dialogs when those ports are absent', async () => {
+    const { importKey: _i, beginLogin: _b, removeCredential: _r, ...rest } = fakeApi();
+    renderWithNotifications(<Page api={rest} />);
+    fireEvent.click(await screen.findByRole('button', { name: /openai/ }));
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expectUnavailableToast('添加模型服务商暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    for (const close of screen.queryAllByRole('button', { name: '关闭提示' })) fireEvent.click(close);
+    fireEvent.click(screen.getByRole('button', { name: 'Key key-1 操作菜单' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: 'Key key-1 操作菜单' })).getByRole('menuitem', { name: '删除 Key' }));
+    expectUnavailableToast('删除账号或 Key暂不可用。');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the control and notifies on use when the call is refused at runtime', async () => {
+    const refused = Object.assign(failure('METHOD_NOT_FOUND', 'import-key', 'not-dispatched'), { method: 'user.provider.login' });
+    const api = fakeApi([], { importKey: vi.fn(async () => { throw refused; }) });
+    renderWithNotifications(<Page api={api} />);
+    const dialog = await openAddDialog();
+    typeKey(dialog, 'openai', 'sk-test-0006');
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '保存 Key' })); });
+    await waitFor(() => expectUnavailableToast('添加 Key暂不可用。'));
+    expect(screen.getByRole('button', { name: '添加' })).toBeInTheDocument();
+  });
+});

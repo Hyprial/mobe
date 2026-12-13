@@ -24,11 +24,11 @@ def test_daemon_import_surface_never_imports_tryx_native_package() -> None:
 
 
 def test_default_worker_command_is_child_only_and_contains_no_token_or_state_secret(tmp_path: Path) -> None:
-    from mobe.core.edge.adapters.platform.whatsapp import whatsapp_worker_command
+    from mobe.core.app.composition.platform_workers.whatsapp import WHATSAPP_WORKER_COMMAND
 
-    command = whatsapp_worker_command()
+    command = WHATSAPP_WORKER_COMMAND
     assert command[:2] == (sys.executable, "-m")
-    assert command[-1] == "mobe.core.edge.adapters.platform.whatsapp.worker.tryx_driver"
+    assert command[-1] == "mobe.core.app.composition.platform_workers.whatsapp"
     joined = " ".join(command)
     assert "token" not in joined.lower()
     assert str(tmp_path) not in joined

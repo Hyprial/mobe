@@ -5,7 +5,7 @@ import asyncio
 import httpx
 import pytest
 
-from mobe.core.edge.adapters.platform.common.transport import HttpEffectState
+from mobe.core.runtime.ports import HttpEffectState
 from mobe.core.edge.adapters.platform.telegram import TelegramCredentials
 from mobe.core.edge.adapters.platform.telegram.errors import (
     TelegramPollRetry,
@@ -14,6 +14,7 @@ from mobe.core.edge.adapters.platform.telegram.errors import (
 from mobe.core.edge.adapters.platform.telegram.transport import (
     HttpxTelegramTransport,
 )
+from mobe.core.edge.adapters.platform.common.transport import HttpxTransportEffects
 
 from .support import LocalHttpServer, Request, json_response
 
@@ -39,7 +40,10 @@ def test_bot_api_requests_are_exact_and_long_poll_timeouts_are_safe(
             return json_response(200, {"ok": True, "result": {"id": 123456}})
 
         async with LocalHttpServer(handler) as server:
-            transport = HttpxTelegramTransport(api_base_url=server.base_url)
+            transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url=server.base_url,
+            )
             await transport.get_me(CREDENTIALS)
             await transport.get_webhook_info(CREDENTIALS)
             result = await transport.get_updates(CREDENTIALS, offset=99, limit=7)
@@ -68,6 +72,7 @@ def test_bot_api_requests_are_exact_and_long_poll_timeouts_are_safe(
 
         async with LocalHttpServer(slow_handler) as server:
             transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
                 api_base_url=server.base_url, read_timeout_seconds=0.03
             )
             with pytest.raises(TelegramPollRetry, match="long-poll-timeout"):
@@ -103,6 +108,7 @@ def test_effecting_send_phase_and_telegram_settlement_are_not_replayed() -> None
 
         async with LocalHttpServer(handler) as server:
             transport = HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
                 api_base_url=server.base_url, read_timeout_seconds=0.03
             )
             request = {"chat_id": "-1001", "text": "hello"}
@@ -138,7 +144,7 @@ def test_official_endpoint_is_fixed_and_overrides_are_loopback_only() -> None:
             trust_env=False,
             follow_redirects=False,
         )
-        transport = HttpxTelegramTransport(client=client)
+        transport = HttpxTelegramTransport(client=client, effects=HttpxTransportEffects())
         await transport.get_me(CREDENTIALS)
         assert str(captured[0].url) == f"https://api.telegram.org/bot{TOKEN}/getMe"
         await transport.aclose(1000)
@@ -146,7 +152,10 @@ def test_official_endpoint_is_fixed_and_overrides_are_loopback_only() -> None:
         await client.aclose()
 
         with pytest.raises(TelegramProtocolError, match="endpoint") as caught:
-            HttpxTelegramTransport(api_base_url="https://evil.example/api")
+            HttpxTelegramTransport(
+                effects=HttpxTransportEffects(),
+                api_base_url="https://evil.example/api",
+            )
         assert TOKEN not in str(caught.value)
 
         async def refuse(request: httpx.Request) -> httpx.Response:
@@ -157,7 +166,7 @@ def test_official_endpoint_is_fixed_and_overrides_are_loopback_only() -> None:
             trust_env=False,
             follow_redirects=False,
         )
-        failing = HttpxTelegramTransport(client=failing_client)
+        failing = HttpxTelegramTransport(client=failing_client, effects=HttpxTransportEffects())
         outcome = await failing.send_message(
             CREDENTIALS, {"chat_id": "-1001", "text": "hello"}
         )

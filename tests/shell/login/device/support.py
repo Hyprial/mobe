@@ -14,11 +14,11 @@ from mobe.core.app.configuration.network_profile import (
     DEFAULT_PROFILE,
     NetworkProfile,
 )
-from mobe.core.app.login.flow import (
+from mobe.identity import (
     CREDENTIAL_VERSION,
-    LoginCredential,
-    _write_credential,
-    credential_path,
+    IdentityCredential,
+    identity_credential_path,
+    write_identity_credential,
 )
 
 _SRC_ROOT = Path(__file__).resolve().parents[4] / 'src'
@@ -76,9 +76,9 @@ def _seed_credential(
     refresh_token: str = "fake-refresh-token-1",
     identity_generation: int = 1,
 ) -> Path:
-    target = credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
-    _write_credential(
-        LoginCredential(
+    target = identity_credential_path({"MOBE_HOME": str(home)}, mobe_home=home)
+    write_identity_credential(
+        IdentityCredential(
             version=CREDENTIAL_VERSION,
             issuer=issuer,
             refresh_token=refresh_token,

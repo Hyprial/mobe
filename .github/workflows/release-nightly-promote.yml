@@ -1,0 +1,156 @@
+# Decisions (Gap 1, owner plan D4-D8/D13; rules in docs/guides/release-rules.md):
+# - Nightly promotion stays a manual dispatch on dev (D7); dry_run is the
+#   default and only runs admit.  Four evidence items must PASS before the
+#   tag moves: nightly-full on the candidate, the latest completed dev-push
+#   gate (green, with the candidate an ancestor of its head), E2E-004 and the
+#   macOS isolated E2E titled for the exact candidate.  No time window (D13).
+#   Missing evidence is reported as NOT-READY; the promoter never dispatches
+#   nightly-full itself, and until Gap 2 lands the macOS item is MISSING, so
+#   only dry runs can be ready=false; that fail-closed shape is intended (D8).
+# - Three jobs, one writer.  admit reads evidence (actions: read) and outputs
+#   ready.  promote runs only when ready and not a dry run; it holds no
+#   elevated job permissions — the tag write uses the release App token
+#   minted in one step, exactly as internal-track.yml does, so its if may
+#   carry the needs condition.  publish dispatches the unchanged
+#   wheel-release twice (stage, then publish with the staged binding) and
+#   needs actions: write; its if is exactly the policy guard string, so the
+#   "no target, no publication" rule lives in its first step instead.
+# - The publish gate is the read-back nightly output, never promoted:
+#   Tracks.nightly may advance the tag to the stable floor instead of the
+#   candidate, and a previous run that moved the tag but failed to publish
+#   leaves promoted empty on the retry.  Gating on promoted would skip that
+#   recovery forever.  When promote is skipped, publish is skipped by needs
+#   (no always(), which would also break the guard string).
+# - Evidence is read once, in admit (Q1-1); promote does not re-read it and
+#   does not repeat the dev-history check.  The candidate reaches scripts
+#   through env, never by interpolating an expression into run:.  All three
+#   jobs run the workflow and scripts on dev; the candidate's own code is
+#   what the four evidence runs tested, not what runs here.
+# - Checkouts are full-history (ancestor checks, Tracks' own unshallow) and
+#   keep no credentials.  One promotion at a time (group nightly-promote,
+#   cancel-in-progress: false, queue: max): a queued older candidate cannot
+#   move the track back because Tracks.nightly only fast-forwards.
+# - Actions are pinned to the same commit SHAs as internal-track.yml.
+# - Not measured before merge, UNKNOWN until the first real dry run (which
+#   itself needs t1rd's approval): the evidence API answers, and the App
+#   token's push past the track-tags ruleset for refs/tags/nightly.
+name: release-nightly-promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character dev commit SHA to promote
+        required: true
+        type: string
+      dry_run:
+        description: Read evidence only; never move the tag or dispatch wheel-release
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-promote
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  admit:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      ready: ${{ steps.admit.outputs.ready }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: admit
+        name: Verify dev history and read the four evidence items
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/nightly_promote.py admit "$CANDIDATE_SHA"
+
+  promote:
+    needs: [admit]
+    if: github.ref == 'refs/heads/dev' && needs.admit.outputs.ready == 'true' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      nightly: ${{ steps.promote.outputs.nightly }}
+      promoted: ${{ steps.promote.outputs.promoted }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - id: promote
+        name: Move nightly to the candidate and read the tag back
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          CANDIDATE_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          uv run --no-project --python 3.12 python scripts/ci/nightly_promote.py promote "$CANDIDATE_SHA"
+
+  publish:
+    needs: [promote]
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - id: gate
+        name: Stop when the promote job produced no nightly target
+        env:
+          NIGHTLY_SHA: ${{ needs.promote.outputs.nightly }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NIGHTLY_SHA}" ]; then
+            echo "promote produced no nightly target; nothing to publish"
+            echo "target=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          echo "target=${NIGHTLY_SHA}" >> "${GITHUB_OUTPUT}"
+      - if: steps.gate.outputs.target != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: steps.gate.outputs.target != ''
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - if: steps.gate.outputs.target != ''
+        name: Stage and publish the nightly wheels at the read-back SHA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_SHA: ${{ needs.promote.outputs.nightly }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/nightly_promote.py publish "$NIGHTLY_SHA"

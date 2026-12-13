@@ -1,7 +1,7 @@
 # Decision record (contract freeze r3 §8.7; HQ ruling F-6)
 # - The frozen contract names the switch `provider_keys.authority`; that is its logical
 #   name. It is persisted in H/settings.json as section `providerKeys`, key `authority`
-#   (camelCase, like the other settings sections such as workerProxy), read on every
+#   (camelCase, like the other settings sections such as forwarding), read on every
 #   use and never cached, like forwarding.mode.
 # - A settings file that spells the logical name literally (top-level `provider_keys`,
 #   or a dotted `provider_keys.authority` / `providerKeys.authority` key) fails closed

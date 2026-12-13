@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from mobe.core.engine.policies import PROCESS_LIFECYCLE as PROCESS_LIFECYCLE
     from mobe.core.engine.policies import STATE_AUTHORITY as STATE_AUTHORITY
     from mobe.core.engine.policies import SupervisionPolicy as SupervisionPolicy
+    from mobe.core.engine.off_turn_release import release_off_turn as release_off_turn
 
 _EXPORTS = {
     'ActorAdmissionError': ('mobe.core.engine.contracts', 'ActorAdmissionError'),
@@ -37,6 +38,7 @@ _EXPORTS = {
     'PROCESS_LIFECYCLE': ('mobe.core.engine.policies', 'PROCESS_LIFECYCLE'),
     'STATE_AUTHORITY': ('mobe.core.engine.policies', 'STATE_AUTHORITY'),
     'SupervisionPolicy': ('mobe.core.engine.policies', 'SupervisionPolicy'),
+    'release_off_turn': ('mobe.core.engine.off_turn_release', 'release_off_turn'),
 }
 
 __all__ = [
@@ -56,6 +58,7 @@ __all__ = [
     "DrainReport",
     "ExpectedActorError",
     "SupervisionPolicy",
+    "release_off_turn",
 ]
 
 

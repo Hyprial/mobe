@@ -301,7 +301,7 @@ def test_an_embedded_daemon_does_not_arm_a_process_wide_watchdog() -> None:
         startup_mod.arm_shutdown_stall_dump = original  # type: ignore[assignment]
 
 
-@pytest.mark.parametrize("close_stage", ["generic", "harness-drain", "session-drain"])
+@pytest.mark.parametrize("close_stage", ["generic", "harness-drain", "agent-drain"])
 def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
     """Real run/finally and default stop/close budgets survive a stuck join.
 
@@ -309,6 +309,11 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
     Their injected inner joins ignore the supplied budget. The backstop fires
     after six seconds, beyond the five-second default, instead of parking the
     process forever. No signature-inspection compatibility shim is involved.
+
+    S9 layer F, 2026-12-09: the SessionActor is deleted, so
+    ``AgentSessionDomains.close`` gives the agent drain the whole default
+    five seconds instead of 60% to session drain first; the domain stage
+    now blocks the agent drain and pins that budget.
     """
     program = textwrap.dedent(
         """
@@ -329,9 +334,7 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
             if stage == "harness-drain":
                 assert 0 < timeout <= 5.0, timeout
             else:
-                # AgentSessionDomains.close allocates 60% of its default 5s
-                # to session drain, reserving the rest for agent drain.
-                assert timeout == 3.0, timeout
+                assert timeout == 5.0, timeout
             print("DEFAULT_BUDGET_REACHED_JOIN", file=sys.stderr, flush=True)
             threading.Event().wait()
 
@@ -348,12 +351,12 @@ def test_run_arms_backstop_before_a_blocked_close(close_stage: str) -> None:
             facade._request = request
             harnesses = object.__new__(ManagedHarnessRuntime)
             harnesses._facade = facade
-        elif stage == "session-drain":
+        elif stage == "agent-drain":
             domains = object.__new__(AgentSessionDomains)
             domains._close_lock = threading.Lock()
             domains._domains_closed = False
             domains.cells = SimpleNamespace(close=lambda: None)
-            domains.session = SimpleNamespace(drain=blocked_join)
+            domains.agent = SimpleNamespace(drain=blocked_join)
 
         class Stub(_StartupMixin, _ShutdownMixin):
             _owns_process_exit = True

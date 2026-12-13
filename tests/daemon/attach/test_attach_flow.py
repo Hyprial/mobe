@@ -17,7 +17,7 @@ from typing import Any
 
 from tests.daemon.acceptance.acceptance_support import boot_like_services, send
 from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach, operator
-from tests.support.golden.app import ORG, OWNER_USER, golden_daemon as golden_daemon
+from tests.support.golden.app import ORG, OWNER_TARGET, golden_daemon as golden_daemon
 
 
 def _pending(app: Any, actor: str) -> list[str]:
@@ -39,7 +39,7 @@ def _document(app: Any, cell_id: str) -> str | None:
 
 def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
     daemon, _recorder = boot_like_services(
-        golden_daemon(bypass=False, links=False), monkeypatch
+        golden_daemon(bypass=False, links=False, bound_owner=True), monkeypatch
     )
     app = daemon.app
 
@@ -67,7 +67,7 @@ def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
     assert again["agentId"] == attached["agentId"]
     assert runtime.lookup(agent.cell_id).revision == cell.revision
 
-    sent = send(app, OWNER_USER, agent.uri, "to-ext")
+    sent = send(app, OWNER_TARGET, agent.uri, "to-ext")
     [delivery] = sent["deliveries"]
     assert delivery["accepted"] is True, sent
     request = str(sent["messageId"])
@@ -81,7 +81,7 @@ def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
     assert reply["ok"] is True and reply["replyMessageId"]
     assert _pending(app, agent.uri) == []
 
-    second = str(send(app, OWNER_USER, agent.uri, "ack-me")["messageId"])
+    second = str(send(app, OWNER_TARGET, agent.uri, "ack-me")["messageId"])
     assert _pending(app, agent.uri) == [second]
     acked = app.handle("message.ack", {**operator(agent.uri), "messageId": second})
     assert acked["ok"] is True and _pending(app, agent.uri) == []
@@ -100,7 +100,7 @@ def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
     assert detach(app, "ext")["changed"] is False
     assert detach(app, agent.uri)["changed"] is False
 
-    queued = send(app, OWNER_USER, agent.uri, "while-detached")
+    queued = send(app, OWNER_TARGET, agent.uri, "while-detached")
     assert queued["deliveries"][0]["accepted"] is True
     assert _pending(app, agent.uri) == [str(queued["messageId"])]
 

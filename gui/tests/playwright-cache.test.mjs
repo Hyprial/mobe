@@ -1,6 +1,6 @@
 // gui/tests/playwright-cache.test.mjs — scripts/ci/ci-playwright-cache.sh 的契约测试。
 // 决策记录：
-// - 范围：本文件只新增测试；runtime 实现（ci/gui-cache-runtime）与 workflow 接线
+// - 范围：本文件维护脚本契约测试；runtime 实现（ci/gui-cache-runtime）与 workflow 接线
 //   （ci/gui-cache-workflow）由兄弟工作包提供，实现缺失时本套测试必须 RED
 //   （RED 基线 ci/gui-cache-acceleration 6fd998f57，证据见 PR 正文）。
 // - 被测接口：bash scripts/ci/ci-playwright-cache.sh <fallback-dir>，cwd=repo 根。
@@ -55,6 +55,10 @@
 //   代理值时零 proxy flags。baseEnv 剥离真实代理变量，fixture 用无效代理值。
 // - 安装失败用例补 .invalid- quarantine 目录断言；codename 切换用例锁定 cache key
 //   含 VERSION_CODENAME 的隔离行为。
+// - 2026-12-09：gate-gui.yml 已随 gate.yml 合并退场。本文件只保留 ci-playwright-cache.sh
+//   的运行时契约；旧 gate-gui 的静态契约由 gui-unit CI 的 PR 在 gate.yml 上重写。
+//   脚本依赖 Linux 的 flock/dpkg，运行时用例只在 Linux 执行；macOS 跳过并写明原因，
+//   不把 skip 当成 PASS。
 // - 持久/易失 fixture（ci/gui-cache-volatile，修 #2651 CI 失败）：持久 fixture 的
 //   mount 行使用非易失 fs（/dev/sdb1 ... ext4），不用 tmpfs 冒充持久卷；非持久
 //   fixture 把 SUITE_TMP 本身写成 tmpfs 祖先 mount，测试临时根因此在任何环境都
@@ -73,7 +77,6 @@ import { fileURLToPath } from "node:url";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = path.join(REPO_ROOT, "scripts", "ci", "ci-playwright-cache.sh");
-const WORKFLOW = path.join(REPO_ROOT, ".github", "workflows", "gate-gui.yml");
 const GUI_DIR = path.join(REPO_ROOT, "gui");
 const TMP_ROOT = process.env.GUI_CACHE_TEST_TMP_ROOT || os.tmpdir();
 const REAL_LIBS = "/tmp/wp6-browser-libs/usr/lib/x86_64-linux-gnu";
@@ -594,28 +597,15 @@ function makeFixtureRepo(id, version) {
   return { dir, script: path.join(dir, "scripts", "ci", "ci-playwright-cache.sh") };
 }
 
-function jobBlock(text, job) {
-  const lines = text.split("\n");
-  const start = lines.findIndex((l) => new RegExp(`^  ${job}:\\s*$`).test(l));
-  if (start === -1) return null;
-  let end = lines.length;
-  for (let i = start + 1; i < lines.length; i++) {
-    if (/^ {2}[A-Za-z][A-Za-z0-9_-]*:\s*(#.*)?$/.test(lines[i])) {
-      end = i;
-      break;
-    }
-  }
-  return lines.slice(start, end).join("\n");
-}
-
 afterAll(() => {
   fs.rmSync(SUITE_TMP, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
 }, 120000);
 
-describe("ci-playwright-cache.sh", () => {
-  it("exists at scripts/ci/ci-playwright-cache.sh", () => {
-    expect(fs.existsSync(SCRIPT), `${SCRIPT} missing`).toBe(true);
-  });
+it("exists at scripts/ci/ci-playwright-cache.sh", () => {
+  expect(fs.existsSync(SCRIPT), `${SCRIPT} missing`).toBe(true);
+});
+
+describe.skipIf(process.platform !== "linux")("ci-playwright-cache.sh (Linux CI only)", () => {
 
   it("provisions once into the persistent cache, then a valid cache skips npx entirely", () => {
     const c = writeFakes(newCase("provision"), { npxMode: "good", mounts: "mounted" });
@@ -907,7 +897,7 @@ describe("ci-playwright-cache.sh", () => {
 
 });
 
-const realEnabled = process.env.GUI_CACHE_REAL_CHROMIUM === "1";
+const realEnabled = process.platform === "linux" && process.env.GUI_CACHE_REAL_CHROMIUM === "1";
 const realCase = realEnabled ? it : it.skip;
 realCase(
   "real chromium: cache hit skips install and launches a real browser [NOT_RUN unless GUI_CACHE_REAL_CHROMIUM=1]",
@@ -961,37 +951,3 @@ realCase(
     }
   },
 );
-
-describe("gate-gui.yml static contract", () => {
-  const workflowText = () => fs.readFileSync(WORKFLOW, "utf8");
-
-  it("keeps Provision pinned Chromium on ci-playwright-cache.sh with a job-local fallback and no direct npx install", () => {
-    const text = workflowText();
-    expect(text).toContain("Provision pinned Chromium");
-    expect(text).toMatch(/bash\s+scripts\/ci\/ci-playwright-cache\.sh\s+"?\$\{RUNNER_TEMP/);
-    expect(text, "workflow must not run npx playwright install directly").not.toMatch(/npx[^\n]*playwright[^\n]*\binstall\b/);
-  });
-
-  it("gui-unit persists $CI_CACHE_ROOT/npm before npm ci", () => {
-    const block = jobBlock(workflowText(), "gui-unit");
-    expect(block, "gui-unit job not found").toBeTruthy();
-    expect(block).toContain("Persist the npm cache");
-    expect(block).toContain("CI_CACHE_ROOT/npm");
-    const persistIdx = block.indexOf("Persist the npm cache");
-    const ciIdx = block.search(/npm\s+--prefix\s+gui\s+ci\b/);
-    expect(ciIdx, "npm ci step missing in gui-unit").toBeGreaterThanOrEqual(0);
-    expect(persistIdx, "npm cache persist must run before npm ci").toBeLessThan(ciIdx);
-    expect(block).toMatch(/ci-playwright-cache\.sh\s+"?\$\{RUNNER_TEMP/);
-  });
-
-  it("release-package persists $CI_CACHE_ROOT/npm before npm ci", () => {
-    const block = jobBlock(workflowText(), "release-package");
-    expect(block, "release-package job not found").toBeTruthy();
-    expect(block).toContain("Persist the npm cache");
-    expect(block).toContain("CI_CACHE_ROOT/npm");
-    const persistIdx = block.indexOf("Persist the npm cache");
-    const ciIdx = block.search(/npm\s+--prefix\s+gui\s+ci\b/);
-    expect(ciIdx, "npm ci step missing in release-package").toBeGreaterThanOrEqual(0);
-    expect(persistIdx, "npm cache persist must run before npm ci").toBeLessThan(ciIdx);
-  });
-});

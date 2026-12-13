@@ -48,11 +48,8 @@ PHASE_A_REQUIRED = frozenset(
     {
         "message.send", "message.reply", "message.query",
         "message.pending.list", "message.pending.batch", "message.pending.wait",
-        "message.status", "message.ack", "message.read_body", "message.history",
+        "message.status", "message.ack", "message.read_body",
         "message.send.lookup", "message.settle_hint",
-        "session.register", "session.register_guarded", "session.heartbeat",
-        "session.refresh", "session.unregister", "session.turn.started",
-        "session.turn.ended", "session.turn.refresh",
         "routine.add", "routine.list", "routine.status", "routine.audit",
         "routine.remove", "routine.set", "routine.pause", "routine.resume",
         "workflow.plan", "workflow.start",

@@ -33,7 +33,6 @@ from mobe.cli.commands.doctor.checks.org_metadata import (
 )
 from mobe.cli.commands.doctor.checks.start_failures import start_failures_doctor_checks
 from mobe.cli.commands.doctor.checks.redemption import redemption_doctor_check
-from mobe.cli.commands.doctor.checks.user_agent import user_agent_doctor_check
 from mobe.cli.commands.doctor.zenoh import _zenoh_doctor_check
 from mobe.cli.commands.doctor.upgrade_steps import _upgrade_steps_doctor_check
 
@@ -198,9 +197,6 @@ def _doctor_result(*, fix: bool = False) -> JsonObject:
             duplicate_check = _duplicate_instance_doctor_check(result)
             if duplicate_check is not None:
                 checks.append(duplicate_check)
-            user_agent_check = user_agent_doctor_check(result)
-            if user_agent_check is not None:
-                checks.append(user_agent_check)
             maintenance_check = _maintenance_doctor_check(result)
             if maintenance_check is not None:
                 checks.append(maintenance_check)

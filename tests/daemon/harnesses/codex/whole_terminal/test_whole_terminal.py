@@ -5,6 +5,10 @@ delivery is observed in-turn then idle, one native turn gets one observation
 identity, carrier-injected turns keep their delivery receipt, and a session
 without a producer never claims idle. Nothing here kills a turn or changes
 delivery.
+
+Decisions (S9): the carrier runs in member mode only, so the carrier tests here
+read its turn reports and coverage from ``MemberReports`` (the private
+agent.member.turn.* reports) instead of session.turn.* and session.refresh.
 """
 from __future__ import annotations
 
@@ -12,7 +16,6 @@ import threading
 import time
 
 from mobe.core.edge.adapters.harness.codex import CodexInteractiveAppServer
-from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier
 from mobe.core.edge.adapters.harness.codex.observation.whole_session import (
     WholeTerminalTurns,
 )
@@ -22,8 +25,10 @@ from .support import (
     ACTOR,
     THREAD_ID,
     FakeAppServer,
+    MemberReports,
     RecordingDaemon,
     carrier_app_server,
+    member_carrier,
 )
 
 
@@ -387,17 +392,14 @@ def test_a_long_native_turn_is_never_closed_by_elapsed_time():
 
 
 def test_carrier_reports_a_tui_turn_without_any_inbox_delivery(socket_root, tmp_path):
-    server = FakeAppServer(socket_root / "app-server.sock")
+    server = FakeAppServer(socket_root / "app-server.sock", cwd=tmp_path)
     server.start()
     try:
-        app_server = carrier_app_server(server.socket_path, cwd=tmp_path)
-        daemon = RecordingDaemon()
-        carrier = CodexInteractiveCarrier(
+        app_server = carrier_app_server(server.socket_path, cwd=tmp_path, external=True)
+        daemon, reports = RecordingDaemon(), MemberReports()
+        carrier = member_carrier(
             app_server,
-            actor=ACTOR,
-            session_ref=THREAD_ID,
-            cwd=tmp_path,
-            command=["codex", "--remote"],
+            reports=reports,
             daemon_request=daemon.request,
             state_path=tmp_path / "carrier.sqlite3",
             poll_seconds=0.02,
@@ -407,67 +409,58 @@ def test_carrier_reports_a_tui_turn_without_any_inbox_delivery(socket_root, tmp_
         try:
             assert daemon.wait_for(
                 lambda: any(
-                    params.get("turnCoverage") == "whole-session"
-                    for params in daemon.of("session.refresh")
+                    params["capabilities"]["wholeSessionTurns"]
+                    for params in reports.of("refresh")
                 )
-            ), daemon.of("session.refresh")
+            ), reports.of("refresh")
 
             server.begin_tui_turn("turn-typed-by-user")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportId") == "turn-typed-by-user"
-                    for params in daemon.of("session.turn.started")
+                    for params in reports.of("started")
                 )
-            ), daemon.calls
+            ), reports.calls
             started = [
                 params
-                for params in daemon.of("session.turn.started")
+                for params in reports.of("started")
                 if params.get("reportId") == "turn-typed-by-user"
             ]
-            assert started == [
-                {"actor": ACTOR, "sessionRef": THREAD_ID, "reportId": "turn-typed-by-user"}
+            assert [(p["actor"], p["sessionRef"], p.get("deliveryId")) for p in started] == [
+                (ACTOR, THREAD_ID, None)
             ], started
 
             server.end_turn("turn-typed-by-user", "completed")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportIds") == ["turn-typed-by-user"]
-                    for params in daemon.of("session.turn.ended")
+                    for params in reports.of("ended")
                 )
-            ), daemon.calls
+            ), reports.calls
             ended = [
                 params
-                for params in daemon.of("session.turn.ended")
+                for params in reports.of("ended")
                 if params.get("reportIds") == ["turn-typed-by-user"]
             ]
-            assert ended == [
-                {
-                    "actor": ACTOR,
-                    "sessionRef": THREAD_ID,
-                    "reportIds": ["turn-typed-by-user"],
-                    "status": "completed",
-                }
+            assert [(p["sessionRef"], p["status"], p.get("deliveryId")) for p in ended] == [
+                (THREAD_ID, "completed", None)
             ], ended
         finally:
-            carrier.stop()
-            app_server.stop()
+            carrier.stop(disconnect=app_server.disconnect)
     finally:
         server.stop()
 
 
 def test_interleaved_injected_delivery_keeps_both_identities(tmp_path, socket_root):
-    server = FakeAppServer(socket_root / "app-server.sock")
+    server = FakeAppServer(socket_root / "app-server.sock", cwd=tmp_path)
     server.emit_native_events = True
     server.start()
     try:
-        app_server = carrier_app_server(server.socket_path, cwd=tmp_path)
-        daemon = RecordingDaemon()
-        carrier = CodexInteractiveCarrier(
+        app_server = carrier_app_server(server.socket_path, cwd=tmp_path, external=True)
+        daemon, reports = RecordingDaemon(), MemberReports()
+        carrier = member_carrier(
             app_server,
-            actor=ACTOR,
-            session_ref=THREAD_ID,
-            cwd=tmp_path,
-            command=["codex", "--remote"],
+            reports=reports,
             daemon_request=daemon.request,
             state_path=tmp_path / "carrier.sqlite3",
             poll_seconds=0.02,
@@ -477,25 +470,25 @@ def test_interleaved_injected_delivery_keeps_both_identities(tmp_path, socket_ro
         try:
             assert daemon.wait_for(
                 lambda: any(
-                    params.get("turnCoverage") == "whole-session"
-                    for params in daemon.of("session.refresh")
+                    params["capabilities"]["wholeSessionTurns"]
+                    for params in reports.of("refresh")
                 )
-            ), daemon.of("session.refresh")
+            ), reports.of("refresh")
 
             server.begin_tui_turn("turn-typed-1")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportId") == "turn-typed-1"
-                    for params in daemon.of("session.turn.started")
+                    for params in reports.of("started")
                 )
-            ), daemon.calls
+            ), reports.calls
             server.end_turn("turn-typed-1", "completed")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportIds") == ["turn-typed-1"]
-                    for params in daemon.of("session.turn.ended")
+                    for params in reports.of("ended")
                 )
-            ), daemon.calls
+            ), reports.calls
 
             daemon.add_pending(
                 {
@@ -509,12 +502,12 @@ def test_interleaved_injected_delivery_keeps_both_identities(tmp_path, socket_ro
             assert daemon.wait_for(
                 lambda: any(
                     params.get("deliveryId") == "delivery-1"
-                    for params in daemon.of("session.turn.started")
+                    for params in reports.of("started")
                 )
-            ), daemon.calls
+            ), reports.calls
             injected = [
                 params
-                for params in daemon.of("session.turn.started")
+                for params in reports.of("started")
                 if params.get("deliveryId") == "delivery-1"
             ]
             assert len(injected) == 1, injected
@@ -522,32 +515,31 @@ def test_interleaved_injected_delivery_keeps_both_identities(tmp_path, socket_ro
             assert injected_turn.startswith("turn-native-"), injected_turn
             assert [
                 params
-                for params in daemon.of("session.turn.started")
+                for params in reports.of("started")
                 if params.get("reportId") == injected_turn
-            ] == injected, daemon.of("session.turn.started")
+            ] == injected, reports.of("started")
 
             server.end_turn(injected_turn, "completed")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportIds") == [injected_turn]
-                    for params in daemon.of("session.turn.ended")
+                    for params in reports.of("ended")
                 )
-            ), daemon.calls
+            ), reports.calls
 
             server.begin_tui_turn("turn-typed-2")
             assert daemon.wait_for(
                 lambda: any(
                     params.get("reportId") == "turn-typed-2"
-                    for params in daemon.of("session.turn.started")
+                    for params in reports.of("started")
                 )
-            ), daemon.calls
+            ), reports.calls
             started_ids = [
-                str(params["reportId"]) for params in daemon.of("session.turn.started")
+                str(params["reportId"]) for params in reports.of("started")
             ]
             assert started_ids == ["turn-typed-1", injected_turn, "turn-typed-2"]
         finally:
-            carrier.stop()
-            app_server.stop()
+            carrier.stop(disconnect=app_server.disconnect)
     finally:
         server.stop()
 

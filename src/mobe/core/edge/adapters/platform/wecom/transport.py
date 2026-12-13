@@ -7,7 +7,7 @@ import time
 from collections.abc import Mapping
 from typing import Protocol
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AuthorizedByteStream,
     CapabilityFactV1,

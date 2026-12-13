@@ -88,6 +88,7 @@ def test_pac_default_missing_and_resident_native():
         for path in (node.state / "logs").rglob("*.jsonl"):
             result.extend(json.loads(line) for line in path.read_text().splitlines() if line)
         return result
+    node.pin_harness("claude", [uv, "run", "--no-project", "--python", sys.executable, "python", str(fake)])
     try:
         node.start_daemon(command=[uv, "run", "--no-project", "--python", sys.executable,
                                    "python", str(bootstrap), "daemon", "run"])
@@ -134,8 +135,7 @@ def test_pac_default_missing_and_resident_native():
         assert node.ipc("agent.secret.list", {"actor": native_actor})["grants"] == []
         node.ipc("agent.provider.default", {"clear": True})
         assert not (native / ".credentials.json").exists()
-        node.ipc("lifecycle.start", {"provider": "claude", "name": "resident", "headless": True,
-                                    "cwd": str(work), "command": [uv, "run", "--no-project", "--python", sys.executable, "python", str(fake)]})
+        node.ipc("agent.start", {"name": "resident", "harness": "claude", "cwd": str(work)})
         assert node.ipc("agent.secret.list", {"actor": "resident"})["grants"] == []
         assert not (root / "host-bait-accessed").exists()
         events = log_events()

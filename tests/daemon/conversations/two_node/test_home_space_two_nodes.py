@@ -136,7 +136,7 @@ def test_an_explicit_join_needs_no_invite_and_converges_reads_and_writes(tmp_pat
         eventually(lambda: expect_message_ids(a, CELL, ["m-a", "m-b"]))
         eventually(lambda: expect_message_ids(b, CELL, ["m-a", "m-b"]))
 
-        record(b, CELL, [_line("m-b2", 3)], seq=0)
+        record(b, CELL, [_line("m-b2", 3)])
         eventually(lambda: expect_message_ids(a, CELL, ["m-a", "m-b", "m-b2"]))
     finally:
         close(b, a)
@@ -153,7 +153,7 @@ def test_a_write_made_while_the_holder_was_offline_is_pulled_on_its_online_edge(
         assert read_message_ids(b, CELL) == ["m1"]
         close(b)
 
-        record(a, CELL, [_line("m2", 2)], seq=0)
+        record(a, CELL, [_line("m2", 2)])
         restarted = start_node(bus, tmp_path, NODE_B, NODE_A)
         assert home in restarted.held_spaces()
         assert read_message_ids(restarted, CELL) == ["m1"]
@@ -175,7 +175,7 @@ def test_a_live_update_lost_while_both_online_is_pulled_by_the_next_dependent_up
         assert read_message_ids(b, CELL) == ["m1"]
 
         bus.drop_updates = True
-        record(a, CELL, [_line("m2", 2)], seq=0)
+        record(a, CELL, [_line("m2", 2)])
         eventually(lambda: updates_dropped(bus, 1))
         bus.drop_updates = False
         assert read_message_ids(b, CELL) == ["m1"]

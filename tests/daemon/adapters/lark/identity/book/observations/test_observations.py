@@ -169,8 +169,8 @@ def test_find_by_name_substring_and_exact_id(tmp_path: Path) -> None:
     assert store.find_identities(name="%") == ()
 
 
-def test_inbound_messages_record_their_sender_identity(tmp_path: Path) -> None:
-    adapter, state = _minimal_adapter(tmp_path)
+def test_inbound_messages_record_their_sender_identity(tmp_path: Path, actor_host) -> None:
+    adapter, state = _minimal_adapter(tmp_path, actor_host=actor_host)
 
     adapter.handle_inbound(inbound("om_1"))
 
@@ -181,8 +181,8 @@ def test_inbound_messages_record_their_sender_identity(tmp_path: Path) -> None:
     assert row.source == "event-sender:oc_group"
 
 
-def test_app_senders_are_recorded_as_bots_not_users(tmp_path: Path) -> None:
-    adapter, state = _minimal_adapter(tmp_path)
+def test_app_senders_are_recorded_as_bots_not_users(tmp_path: Path, actor_host) -> None:
+    adapter, state = _minimal_adapter(tmp_path, actor_host=actor_host)
 
     adapter.handle_inbound(
         inbound(
@@ -198,9 +198,9 @@ def test_app_senders_are_recorded_as_bots_not_users(tmp_path: Path) -> None:
 
 
 def test_identity_bookkeeping_failure_never_breaks_inbound(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host
 ) -> None:
-    adapter, state = _minimal_adapter(tmp_path)
+    adapter, state = _minimal_adapter(tmp_path, actor_host=actor_host)
     monkeypatch.setattr(
         state,
         "observe_identity",

@@ -1,6 +1,6 @@
 """Public model operations select an owned incarnation before reading credentials.
 
-Saving configuration does not start a process or send a model request. Runtime
+Saving a Jev binding verifies the selected model with one gateway request. Runtime
 authorization is rechecked by the common launch authority on every launch.
 """
 
@@ -35,6 +35,10 @@ def target(app, params):
     if member == agent.actor:
         member = agent.uri
     return agent, text(member)
+
+
+def launchable(harness, mode):
+    return harness in ("pi", "claude", "codex") or (harness, mode) == ("jev", "headless")
 
 
 def gateway_binding(app, params, *, supports):
@@ -128,17 +132,32 @@ def report(coordinator, operation_id=None, result=None):
 
 
 def handle(app, method, params):
+    from mobe.core.runtime.agent.interface import LogicalConfiguration
+
     try:
         agent, member = target(app, params)
         coordinator = Coordinator(app, agent, member, authorize=lambda c: authorize(app, agent, c))
         operation_id = params.get("operationId")
         if operation_id is not None:
             text(operation_id)
+        selection = params.get("configuration", {})
+        logical = method == "configure" and "authKind" not in selection
+        if method in ("status", "cancel"):
+            state = coordinator.read_status()
+            logical = (state.binding is not None and isinstance(state.binding.configuration, LogicalConfiguration)
+                       or any(isinstance(op.candidate, LogicalConfiguration) for op in state.operations))
+        if logical:
+            coordinator, _ = gateway_binding(app, params, supports=launchable)
         if method == "status":
             return report(coordinator, operation_id)
         expected = integer(params["expectedBindingRevision"])
         if method == "cancel":
             result = coordinator.cancel(operation_id, expected)
+        elif logical:
+            result = coordinator.configure_selection(
+                operation_id, expected, integer(params["expectedCellRevision"]), selection,
+                operation_limit=operation_limit(app.mobe_home),
+            )
         else:
             config = configuration(params["configuration"], member)
             result = coordinator.configure(

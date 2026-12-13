@@ -80,7 +80,6 @@ _CONSUMER_METHODS = frozenset(
         "conversations.history",
         "conversations.list",
         "message.ack",
-        "message.history",
         "message.pending.batch",
         "message.pending.list",
         "message.pending.wait",
@@ -361,8 +360,8 @@ class _VisibilityMixin:
     ) -> _MessageCaller:
         """Bind a message principal to its daemon-owned session.
 
-        The private local socket admits the exact operator identity. Consumer
-        methods also accept the UID currently bound to this home.
+        The private local socket admits the exact operator identity or the UID
+        currently bound to this home.
         Agent names are claims until the existing
         session fence proves that the same actor owns the presented opaque
         reference.  Adapter/channel identities retain their existing local
@@ -400,12 +399,16 @@ class _VisibilityMixin:
             return _MessageCaller(actor, actor, "session")
 
         normalized = normalize_agent_recipient(raw)
-        operator = normalized == canonical_user_uri(self.owner)
         subject = parse_user_uri(normalized)
-        if method in _CONSUMER_METHODS and is_user_id_segment(subject or ""):
+        operator = subject is not None and subject == self.owner
+        if is_user_id_segment(subject or ""):
             operator = subject == self._bound_inbox_uid()
             if not operator and method == "message.ack":
                 raise self._sender_not_authenticated(normalized)
+        elif operator and method not in _CONSUMER_METHODS:
+            bound_uid = self._bound_inbox_uid()
+            if bound_uid is not None:
+                normalized = canonical_user_uri(bound_uid)
         if operator:
             on_behalf = (
                 self._resolve_on_behalf_actor(on_behalf_raw)
@@ -588,11 +591,9 @@ class _VisibilityMixin:
     def _canonical_interactive_actor(self, actor: str) -> str:
         """Normalize one local MCP/Channel actor at the daemon boundary.
 
-        CLI normalization is convenience only: older channel children and raw
-        MCP clients can still call ``session.register`` directly.  The daemon
-        is the authority that prevents those callers from creating a second,
-        bare network registration beside the managed-harness four-segment
-        form.  An already-canonical URI remains byte-for-byte unchanged for
+        CLI normalization is convenience only: the daemon is the authority
+        that prevents a caller from creating a second, bare network
+        registration beside the managed-harness four-segment form.  An already-canonical URI remains byte-for-byte unchanged for
         compatibility with callers that supply the complete identity, except
         that a name-form URI of a registered local agent whose record is
         minted under its ``a.`` id resolves to that official id address, so
@@ -625,55 +626,6 @@ class _VisibilityMixin:
                 return official
         return actor
 
-    def _relocated_session_actor(self, actor: str, session_ref: object) -> str:
-        """The id address an owner migration moved this name-form session to.
-
-        An owner migration rewrites a session's stored address to the new
-        owner, and a carrier launched before it keeps announcing the old
-        owner's name-form URI.  Before id-form minting the session layer
-        accepted that as the same session because the two URIs differed only
-        in the owner segment.  Once the stored address is an ``a.`` id URI
-        the name segment differs too, so the same session is recognised
-        here, at the boundary: ``session_ref`` holds a session on this node
-        stored at a live record's id URI, under another owner, whose record
-        name is the name ``actor`` carries.  Anything else is returned
-        unchanged and stays a supersede or a stale session.  With minting off
-        no stored address is an id URI and this is the identity.
-        """
-
-        parsed = parse_agent_uri(actor)
-        if (
-            not isinstance(session_ref, str)
-            or parsed is None
-            or parsed[0] == self.owner
-            or parsed[1] != self.node_id
-            or is_agent_id_segment(parsed[2])
-        ):
-            return actor
-        try:
-            sessions = self._agent_session_domains.session.read_sessions()
-        except Exception:  # noqa: BLE001 - the session fence answers this caller
-            return actor
-        stored = next(
-            (item.actor for item in sessions if item.session_ref == session_ref),
-            None,
-        )
-        located = None if stored is None else parse_agent_uri(stored)
-        if (
-            located is None
-            or located[1] != parsed[1]
-            or located[0] == parsed[0]
-            or not is_agent_id_segment(located[2])
-        ):
-            return actor
-        try:
-            agent = self.agents.get(stored)
-        except Exception:  # noqa: BLE001 - an unreadable record is no proof
-            return actor
-        if agent is None or agent.uri != stored or agent.actor != parsed[2]:
-            return actor
-        return stored
-
     def _mcp_actor(self, params: JsonObject) -> str:
         """Canonicalize only actors carried by fenced MCP/session requests.
 
@@ -681,16 +633,13 @@ class _VisibilityMixin:
         ``mobe message ack --from <node>``.  Those actors address durable inbox rows
         verbatim and must not be rewritten as interactive-agent URIs.  This
         is the one canonicalization every session-fenced call goes through:
-        the boundary name-to-address mapping, then an owner migration's
-        relocation of the same session (``_relocated_session_actor``).
+        the boundary name-to-address mapping.
         """
 
         actor = _actor(params)
         if "sessionRef" not in params:
             return actor
-        return self._relocated_session_actor(
-            self._canonical_interactive_actor(actor), params.get("sessionRef")
-        )
+        return self._canonical_interactive_actor(actor)
 
     def _visibility_identity(self, actor: str) -> CallerIdentity:
         """Wrap one identity this daemon has already verified.

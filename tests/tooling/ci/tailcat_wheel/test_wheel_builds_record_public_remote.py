@@ -22,10 +22,13 @@ The wheel-release matrix records the public remote on each build entry,
 including the manylinux wrapper which runs the build inside a container.
 
 The macOS package script ``package-macos-shell.sh`` still counts as a build
-step, so a workflow that called it would have to be declared here. Owner
-decision 2026-11-20: no workflow does (packaging is not done in CI). The
-operator sets the variable by hand; the commands in
-``packaging/clients/README.md`` "Package by hand" are pinned here to
+step, so a workflow that calls it must be declared here. Owner decision
+2026-12-09 supersedes the 2026-11-20 ban on CI packaging for candidate builds:
+``package-clients.yml`` builds the native wheel and invokes
+``package-macos-shell.sh`` (candidate ad-hoc only) to publish candidate
+prereleases, so it is declared ``publish`` and every build step in it must set
+``MOBE_BUILD_SOURCE_REMOTE``. The manual commands in
+``packaging/clients/README.md`` "Package by hand" stay pinned here to
 ``PUBLIC_SOURCE_REMOTE``, so that literal cannot drift.
 """
 
@@ -54,6 +57,7 @@ DECLARED = {
     "windows-smoke.yml": "candidate",
     "pypi-publish.yml": "placeholder",
     "wheel-release.yml": "publish",
+    "package-clients.yml": "publish",
 }
 PLACEHOLDER_BUILD = re.compile(r"^uv build(?: --[a-z-]+ \S+)* packaging/pypi-placeholder$")
 MANUAL_PACKAGING = ROOT / "packaging" / "clients" / "README.md"

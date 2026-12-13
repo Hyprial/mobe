@@ -279,13 +279,12 @@ async def test_a_queued_send_is_a_successful_single_call_result() -> None:
     assert len(factory.calls) == 1
 
 
-def test_the_worker_and_claude_allowlists_include_the_body_tool() -> None:
+def test_the_worker_allowlist_and_member_rules_include_the_body_tool() -> None:
     from mobe.core.runtime.harness.turn_delivery.channel.worker_channel import (
         WORKER_HARNESS_TOOLS,
-    )
-    from mobe.cli.commands.agent.runtime.claude import (
-        _CLAUDE_HARNESS_TOOLS,
+        load_worker_channel_template,
     )
 
+    allow, _deny = load_worker_channel_template("managed-worker").member_rules()
     assert "harness_read_body" in WORKER_HARNESS_TOOLS
-    assert "harness_read_body" in _CLAUDE_HARNESS_TOOLS
+    assert "mcp__mobe__harness_read_body" in allow

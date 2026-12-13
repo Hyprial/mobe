@@ -49,7 +49,7 @@ it('uses declared message read methods and keeps an unknown send unresolved', as
   expect(await api.lookup({ target: 'agent:owner:node:worker', text: 'hello', conversationId: 'conv-1', idempotencyKey: 'key-1' }))
     .toEqual({ status: 'unknown', reason: 'not-found' });
   expect(await api.history('c.cell')).toEqual({ entries: [], nextCursor: null });
-  expect(await api.conversations('cursor')).toEqual({ entries: [
+  expect(await api.conversations('cursor')).toEqual({ participant: 'user:owner', entries: [
     { documentId: 'c.cell', conversationId: 'conv-1', peer: 'agent:owner:node:worker', lastMessageAtMs: 5 },
   ], nextCursor: 'next' });
   expect(await api.query('outbox')).toEqual([]);
@@ -160,6 +160,7 @@ it('separates group heads from direct heads when kinds includes group and valida
   const read = createMessageReadApiFromClient(client);
   const listed = await read.conversations(undefined, ['direct', 'group']);
   expect(listed).toEqual({
+    participant: 'user:alice',
     entries: [{ documentId: 'c.cell', conversationId: 'conv-1', peer: 'agent:alice:node:worker', lastMessageAtMs: 10 }],
     groups: [{ conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu', title: 'release', memberCount: 3, lastMessageAtMs: 20 }],
     nextCursor: null,
@@ -224,4 +225,69 @@ it('refuses group history before dispatch when method access rejects it', async 
     dispatch: 'not-dispatched',
   });
   expect(calls).toEqual([]);
+});
+
+it('accepts typed recap blocks in conversations.history and rejects malformed recap metadata', async () => {
+  const client = createGeneratedClient({ invoke: async <T>(): Promise<T> => ({
+    ok: true,
+    conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu',
+    nextCursor: null,
+    entries: [
+      {
+        kind: 'recap',
+        messageId: 'b.recap1',
+        blockId: 'b.recap1',
+        conversationId: 'g.5nwm5tv7i6fkxiryphjufinzvu',
+        from: 'a.worker',
+        author: 'a.worker',
+        to: 'g.5nwm5tv7i6fkxiryphjufinzvu',
+        intent: 'reply',
+        createdAtMs: 100,
+        editedAtMs: 200,
+        message: '本轮已完成方案对比',
+        tags: ['架构', '发布'],
+        published: true,
+        publishedBy: 'user:alice',
+        publishedAtMs: 250,
+        origin: {},
+      },
+    ],
+  }) as T });
+  const page = await createGroupChatReadApiFromClient(client).history('g.5nwm5tv7i6fkxiryphjufinzvu');
+  expect(page.entries).toHaveLength(1);
+  expect(page.entries[0]).toMatchObject({
+    kind: 'recap',
+    messageId: 'b.recap1',
+    blockId: 'b.recap1',
+    author: 'a.worker',
+    tags: ['架构', '发布'],
+    editedAtMs: 200,
+    published: true,
+    publishedBy: 'user:alice',
+    publishedAtMs: 250,
+  });
+
+  const badTags = createGeneratedClient({ invoke: async <T>(): Promise<T> => ({
+    ok: true,
+    conversationId: 'g.one',
+    nextCursor: null,
+    entries: [{
+      kind: 'recap', messageId: 'b.1', blockId: 'b.1', conversationId: 'g.one',
+      from: 'a.worker', to: 'g.one', intent: 'reply', createdAtMs: 1, message: 'x', origin: {},
+      tags: ['#bad'],
+    }],
+  }) as T });
+  await expect(createGroupChatReadApiFromClient(badTags).history('g.one')).rejects.toThrow('历史消息格式不正确');
+
+  const badPublished = createGeneratedClient({ invoke: async <T>(): Promise<T> => ({
+    ok: true,
+    conversationId: 'g.one',
+    nextCursor: null,
+    entries: [{
+      kind: 'recap', messageId: 'b.1', blockId: 'b.1', conversationId: 'g.one',
+      from: 'a.worker', to: 'g.one', intent: 'reply', createdAtMs: 1, message: 'x', origin: {},
+      published: 'yes',
+    }],
+  }) as T });
+  await expect(createGroupChatReadApiFromClient(badPublished).history('g.one')).rejects.toThrow('历史消息格式不正确');
 });

@@ -1,0 +1,190 @@
+# Decisions (owner 2026-12-10):
+# - The installer receipt ($XDG_CONFIG_HOME/mobe/install.json, default
+#   ~/.config/mobe/install.json) is the single source of truth for the update
+#   track.  Track belongs to the installation (one uv tool environment per
+#   user), not to a mobe home: one machine may run several homes.
+# - Location and schema are exactly what install.sh / install.ps1 write; a
+#   successful upgrade rewrites the whole receipt in that schema, atomically, so
+#   it always describes the active install.  `mobe config set updateTrack`
+#   rewrites only the track.
+# - Schema 1 optionally records the absolute uv tool root for native launchers.
+#   Legacy receipts omit it. Both readers use the schema-1 format documented
+#   in contract/cli/README.md. Track rewrites preserve the complete original receipt.
+"""The installer receipt: track and the wheel the active script install came from."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, TypeGuard
+
+TRACKS = ("stable", "nightly", "internal")
+
+
+RECEIPT_FILENAME = "install.json"
+_MAX_RECEIPT_BYTES = 64 * 1024
+_MAX_FIELD_CHARS = 1024
+_WHEEL_FIELD = re.compile(r"[a-zA-Z0-9.!+_-]{1,1024}")
+_DIGEST = re.compile(r"[a-fA-F0-9]{64}")
+
+
+def _valid_tool_dir(value: object) -> TypeGuard[str]:
+    if not isinstance(value, str) or not 0 < len(value) <= _MAX_FIELD_CHARS or "\0" in value:
+        return False
+    path = Path(value)
+    return path.is_absolute() and ".." not in path.parts
+
+
+def _matches(value: object, pattern: re.Pattern[str]) -> TypeGuard[str]:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+@dataclass(frozen=True, slots=True)
+class InstallReceipt:
+    """The fields of a schema 1 installer receipt that upgrades rely on."""
+
+    path: Path
+    track: str
+    wheel_asset_name: str
+    wheel_sha256: str
+    installed_version: str
+    record: dict[str, Any]
+    tool_dir: str | None = None
+
+
+def receipt_path(environ: Mapping[str, str] | None = None) -> Path:
+    """Where the installers write the receipt on every platform."""
+
+    env = os.environ if environ is None else environ
+    config = env.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(config) / "mobe" / RECEIPT_FILENAME
+
+
+def read_install_receipt(
+    environ: Mapping[str, str] | None = None,
+) -> InstallReceipt | None:
+    """Return the receipt, or None when it is missing or not a valid schema 1 wheel receipt."""
+
+    path = receipt_path(environ)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_RECEIPT_BYTES + 1)
+        if len(raw) > _MAX_RECEIPT_BYTES:
+            return None
+        record = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or type(record.get("schema")) is not int or record["schema"] != 1:
+        return None
+    install = record.get("install")
+    if not isinstance(install, dict) or install.get("method") != "wheel":
+        return None
+    track = install.get("track")
+    name = install.get("wheel_asset_name")
+    digest = install.get("wheel_sha256")
+    version = install.get("installed_version")
+    if (
+        not isinstance(track, str) or track not in TRACKS
+        or not _matches(version, _WHEEL_FIELD)
+        or not _matches(name, _WHEEL_FIELD)
+        or not _matches(digest, _DIGEST)
+    ):
+        return None
+    tool_dir = install.get("tool_dir")
+    if "tool_dir" in install and not _valid_tool_dir(tool_dir):
+        return None
+    return InstallReceipt(
+        path=path,
+        track=track,
+        wheel_asset_name=name,
+        wheel_sha256=digest.lower(),
+        installed_version=version,
+        record=record,
+        tool_dir=tool_dir,
+    )
+
+
+def _replace_atomically(path: Path, record: Mapping[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=".install.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(record, separators=(",", ":")) + "\n")
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+    return path
+
+
+def write_install_receipt(
+    *,
+    track: str,
+    wheel_asset_name: str,
+    wheel_sha256: str,
+    installed_version: str,
+    tool_dir: str | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """Write the receipt for a verified wheel install, in the installers' schema."""
+
+    if track not in TRACKS:
+        raise ValueError(f"track must be one of {', '.join(TRACKS)}; got {track!r}")
+    if tool_dir is not None and not _valid_tool_dir(tool_dir):
+        raise ValueError("tool_dir must be a clean absolute path")
+    if (
+        not _matches(installed_version, _WHEEL_FIELD)
+        or not _matches(wheel_asset_name, _WHEEL_FIELD)
+        or not _matches(wheel_sha256, _DIGEST)
+    ):
+        raise ValueError("invalid wheel version, asset name or SHA-256 in install receipt")
+    digest = wheel_sha256.lower()
+    install = {
+        "track": track,
+        "method": "wheel",
+        "installed_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "selected_version": installed_version,
+        "installed_version": installed_version,
+        "wheel_version": installed_version,
+        "wheel_asset_name": wheel_asset_name,
+        "wheel_sha256": digest,
+        "wheel_sha256_index": digest,
+        "wheel_sha256_match": "true",
+        "digest_verification": "pass",
+        "degraded": "false",
+    }
+    if tool_dir is not None:
+        install["tool_dir"] = tool_dir
+    return _replace_atomically(receipt_path(environ), {"schema": 1, "install": install})
+
+
+def write_receipt_track(
+    track: str, environ: Mapping[str, str] | None = None
+) -> InstallReceipt:
+    """Change only the track of an existing receipt."""
+
+    if track not in TRACKS:
+        raise ValueError(f"updateTrack must be one of {', '.join(TRACKS)}; got {track!r}")
+    receipt = read_install_receipt(environ)
+    if receipt is None:
+        raise ValueError(
+            f"no installer receipt at {receipt_path(environ)}; only a script "
+            "install (install.sh / install.ps1) has an update track"
+        )
+    record = dict(receipt.record)
+    install = dict(record["install"])
+    install["track"] = track
+    record["install"] = install
+    _replace_atomically(receipt.path, record)
+    updated = read_install_receipt(environ)
+    assert updated is not None
+    return updated

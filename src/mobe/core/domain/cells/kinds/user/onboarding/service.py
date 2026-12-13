@@ -11,16 +11,11 @@
 # - mint_org_join_proof takes the home's IdentityTransactionLock itself; its
 #   timeout bounds the lock wait and the issuer requests, and a busy lock
 #   refuses with IssuerUnavailable before anything is sent.
-# - refresh_access_token serves the CLI refresh wrapper only (the caller holds
-#   the lock); it is not on IdentityCredentialPort, and its name stays in the
-#   T11 resident scan, so daemon code cannot obtain an access token.
-# Decision record (step 4 OIDC client merge, t1rd 2026-12-08):
-# - The CLI refresh takes a required ``transport`` instead of injected
-#   discovery/token functions and runs OidcClient(transport) with the refresh
-#   flight, as mint does.  The caller's client_id is kept (it is not the mint
-#   audience).  No default transport is built here and the environment is not
-#   read: the proxy is chosen at the caller's assembly point.
-# - Both delegate to the single refresh flight in credentials/refresh.py.
+# - No method hands out an access token: the refresh flight in
+#   credentials/refresh.py is reached only through the org-join mint, and the
+#   name refresh_access_token stays in the T11 resident scan so no such method
+#   is rebuilt (the CLI refresh wrapper was deleted in step 5 L2, t1rd ruling
+#   (B) 2026-12-08; the hosted invite short link was retired 2026-12-09).
 # Decision record (logout revocation, t1rd and t257 rulings 2026-12-08):
 # - revoke_refresh_token spends the stored refresh token on the issuer's RFC
 #   7009 endpoint once, through credentials/refresh.py, under the home's
@@ -33,12 +28,24 @@
 # - Nothing is sent and the answer is ``skipped`` when the lock is busy, the
 #   lock_held check fails or the home is missing.  The method never raises; an
 #   unexpected failure is ``unreachable`` because a POST may have left.
-# Decision record (invite short link, step 5 L1, t1rd 2026-12-08 ruling (B)):
-# - mint_invite_short_link has the shape of mint_org_join_proof: it takes the
-#   home's IdentityTransactionLock itself (the wait is capped by the refresh
-#   budget) and delegates to credentials/mint.py, which spends the refresh
-#   token, posts the invite link and returns only the short link or a fixed
-#   code.  The port still offers no access token.
+# - ``with_access_token`` is the only access-token consumption path: it refreshes
+#   once, gives the action a bearer JSON POST and a public JSON GET, and never
+#   returns or logs the token.
+# Decision record (logout revocation budget, owner ruling 2026-12-10):
+# - The revocation's ``timeout`` is the same issuer deadline the login side
+#   grants one issuer round trip (``_MINT_TIMEOUT_SECONDS``: the budget of
+#   ``with_access_token`` and ``mint_org_join_proof``, which bounds the lock
+#   wait and all the issuer requests together), not a constant of its own.
+# - Why: a staging acceptance measured, from one machine through its egress
+#   proxy, discovery at 1.66 s and the RFC 7009 POST at 2.26 s and 3.52 s.
+#   Both requests share the deadline, so the former 3 s ran out on that path
+#   and the acceptance's logout answered ``unreachable`` (the receipt keeps
+#   no reason, so for that logout the cause is inferred); the refresh token
+#   then stayed alive at the issuer until it expired (30 days).
+# - Nothing else changes: the deadline still covers the lock wait and both
+#   requests, ``skipped``/``refused``/``unreachable`` keep their meaning, and
+#   logout still completes whatever the answer is.  A caller may pass a shorter
+#   ``timeout``.
 """In-process identity-credential service behind the public onboarding port."""
 
 from __future__ import annotations
@@ -50,6 +57,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any, Callable, Literal, Mapping
+from urllib.parse import urlsplit
 
 from .ports import (
     AuthProfile,
@@ -63,7 +71,7 @@ from .ports import (
 )
 
 _MINT_TIMEOUT_SECONDS = 30.0
-_REVOKE_TIMEOUT_SECONDS = 3.0
+_REVOKE_TIMEOUT_SECONDS = _MINT_TIMEOUT_SECONDS
 _REVOKE_MIN_WAIT_SECONDS = 0.05
 
 _OperationState = Literal["pending", "committed", "cancelled", "failed"]
@@ -325,39 +333,131 @@ class IdentityCredentialService(IdentityCredentialPort):
             timeout=timeout,
         )
 
-    def mint_invite_short_link(
+    def create_org_request_mailbox(
         self,
         home: Path,
-        link: str,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+    ) -> Any:
+        """Build a credential-owned ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.mailbox import OrgRequestMailboxService
+
+        target = Path(home)
+        return OrgRequestMailboxService(
+            target,
+            resolve_principal=resolve_principal,
+            transport=transport,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            wire_contract=wire_contract,
+        )
+
+    def with_access_token(
+        self,
+        home: Path,
         *,
         issuer: str,
         client_id: str,
         transport: HttpTransport,
-        endpoint: str,
-        display_timeout: float = 3.0,
-        refresh_timeout: float = 30.0,
+        action: Callable[
+            [Callable[[str, Mapping[str, object]], tuple[int, Any]], Callable[[str], Any]],
+            Any,
+        ],
+        timeout: float = _MINT_TIMEOUT_SECONDS,
+        lock_held: bool = False,
     ) -> Any:
-        """Shorten ``link`` with this home's login; answer ``short`` or a fixed ``reason``."""
+        """Refresh once and run an action with a token-bearing JSON POST."""
+
+        from datetime import UTC
 
         from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
 
-        from .credentials.mint import mint_invite_short_link
+        from .credentials.credential_store import write_login_credential
+        from .credentials.oidc import OidcClient
+        from .credentials.refresh import refresh_locked
 
         target = Path(home)
-        return mint_invite_short_link(
-            target,
-            link,
-            issuer=issuer,
-            client_id=client_id,
-            transport=transport,
-            endpoint=endpoint,
-            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
-                target, timeout=refresh_timeout if wait is None else wait
-            ),
-            busy=IdentityTransactionBusy,
-            display_timeout=display_timeout,
-            refresh_timeout=refresh_timeout,
-        )
+        if not target.is_dir():
+            raise IdentityWorkerError("HOME_UNAVAILABLE", "home is not a directory")
+        parsed_issuer = urlsplit(issuer)
+        if (parsed_issuer.scheme not in {"http", "https"}
+                or not parsed_issuer.hostname
+                or parsed_issuer.username is not None
+                or parsed_issuer.password is not None
+                or parsed_issuer.fragment):
+            raise IdentityError("ISSUER_UNREACHABLE", "issuer is not an absolute origin")
+        issuer_port = parsed_issuer.port or (443 if parsed_issuer.scheme == "https" else 80)
+        issuer_origin = (parsed_issuer.scheme, parsed_issuer.hostname.lower(), issuer_port)
+        deadline = time.monotonic() + timeout
+
+        def remaining() -> float:
+            return max(0.05, deadline - time.monotonic())
+
+        def run() -> Any:
+            client = OidcClient(transport)
+            profile = AuthProfile(issuer=issuer, client_id=client_id)
+            tokens = refresh_locked(
+                target,
+                issuer=issuer,
+                client_id=client_id,
+                fetch_endpoints=lambda wait: client.fetch_endpoints(profile, timeout=wait),
+                post_token=lambda url, data, wait: client.request_json(
+                    url, data=data, timeout=wait
+                ),
+                write_credential=write_login_credential,
+                now=lambda: datetime.now(UTC),
+                remaining=remaining,
+            )
+
+            def post_json(url: str, document: Mapping[str, object]) -> tuple[int, Any]:
+                parsed = urlsplit(url)
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                if ((parsed.scheme, (parsed.hostname or "").lower(), port) != issuer_origin
+                        or parsed.username is not None or parsed.password is not None
+                        or parsed.fragment):
+                    raise IdentityError(
+                        "ISSUER_UNREACHABLE",
+                        "refusing a bearer POST to another origin",
+                    )
+                return client.request_json_body(
+                    url,
+                    document=document,
+                    headers={"Authorization": f"Bearer {tokens.access_token}"},
+                    timeout=remaining(),
+                )
+
+            def get_json(url: str) -> Any:
+                status, payload = client.request_json(url, timeout=remaining())
+                if not 200 <= status < 300:
+                    raise IdentityError(
+                        "ISSUER_UNREACHABLE",
+                        f"issuer answered HTTP {status} for a public document",
+                    )
+                return payload
+
+            return action(post_json, get_json)
+
+        if lock_held:
+            if not IdentityTransactionLock.is_held_in_process(target):
+                raise IdentityWorkerError(
+                    "IDENTITY_LOCK_REQUIRED", "identity transaction lock is not held"
+                )
+            return run()
+        try:
+            lock = IdentityTransactionLock.acquire(target, timeout=timeout)
+        except IdentityTransactionBusy as error:
+            raise IdentityWorkerError(
+                "IDENTITY_LOCK_REQUIRED", "identity transaction is busy"
+            ) from error
+        with lock:
+            return run()
 
     def revoke_refresh_token(
         self,
@@ -415,45 +515,6 @@ class IdentityCredentialService(IdentityCredentialPort):
             )
         except Exception:
             return "unreachable"
-
-    def refresh_access_token(
-        self,
-        home: Path,
-        *,
-        issuer: str,
-        client_id: str,
-        transport: HttpTransport,
-        write_credential: Callable[[Any, Path], None],
-        now: Callable[[], datetime],
-        remaining: Callable[[], float | None],
-    ) -> Any:
-        """Run the shared refresh flight through ``OidcClient(transport)``; the caller holds the identity lock."""
-
-        from mobe.identity import IdentityTransactionLock
-
-        target = Path(home)
-        if not IdentityTransactionLock.is_held_in_process(target):
-            raise IdentityWorkerError(
-                "IDENTITY_LOCK_REQUIRED",
-                "identity transaction lock is not held in-process for home",
-            )
-        from .credentials.oidc import OidcClient
-        from .credentials.refresh import refresh_locked
-
-        client = OidcClient(transport)
-        profile = AuthProfile(issuer=issuer, client_id=client_id)
-        return refresh_locked(
-            target,
-            issuer=issuer,
-            client_id=client_id,
-            fetch_endpoints=lambda timeout: client.fetch_endpoints(profile, timeout=timeout),
-            post_token=lambda url, data, timeout: client.request_json(
-                url, data=data, timeout=timeout
-            ),
-            write_credential=write_credential,
-            now=now,
-            remaining=remaining,
-        )
 
     def stderr_text(self) -> str:
         """Retained for diagnostic call-site compatibility; in-process runs emit none."""

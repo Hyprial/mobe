@@ -65,7 +65,7 @@
       "backend": "pac",
       "name": "golden-flow",
       "state": "running",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "createdAtMs": 1800000000000,
       "closedAtMs": null,
       "onFailure": "terminate",
@@ -96,7 +96,7 @@
       "backend": "pac",
       "name": "golden-flow",
       "state": "running",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "createdAtMs": 1800000000000,
       "closedAtMs": null,
       "onFailure": "terminate",
@@ -138,7 +138,7 @@
     "name": "golden-flow",
     "state": "running",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": null,
     "nodes": [
@@ -237,7 +237,7 @@
      "deliveryState": "accepted",
      "messageId": "workflow-c96350cd-506c-5e6c-b662-ba988cee1772"
     },
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "owner": "agent:op:node-1:beta",
     "tracking": {
      "nodeId": "work",
@@ -325,7 +325,7 @@
       "messageId": "workflow-c96350cd-506c-5e6c-b662-ba988cee1772",
       "deliveryId": "workflow-c96350cd-506c-5e6c-b662-ba988cee1772",
       "conversationId": "pac-wf-<uuid4#1>",
-      "from": "user:op",
+      "from": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "to": "agent:op:node-1:beta",
       "intent": "request",
       "kind": "message",
@@ -352,7 +352,7 @@
     "ok": true,
     "messageId": "workflow-c96350cd-506c-5e6c-b662-ba988cee1772",
     "conversationId": "pac-wf-<uuid4#1>",
-    "from": "user:op",
+    "from": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "to": "agent:op:node-1:beta",
     "intent": "request",
     "summary": "轮到你:work workflow:wf-<uuid4#1>#work (event workflow-request:<uuid4#2>)",
@@ -383,7 +383,7 @@
     "replyMessageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
     "replied": true,
     "acknowledged": true,
-    "queued": true
+    "queued": false
    }
   },
   {
@@ -404,7 +404,7 @@
     "replyMessageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
     "replied": true,
     "acknowledged": true,
-    "queued": true
+    "queued": false
    }
   },
   {
@@ -423,7 +423,7 @@
     "records": [
      {
       "messageId": "workflow-c96350cd-506c-5e6c-b662-ba988cee1772",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "recipient": "agent:op:node-1:beta",
       "state": "fetched",
       "holder": "node-1",
@@ -468,9 +468,21 @@
    "result": {
     "ok": true,
     "from": "agent:op:node-1:beta",
-    "records": [],
+    "records": [
+     {
+      "messageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
+      "sender": "agent:op:node-1:beta",
+      "recipient": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
+      "state": "fetched",
+      "holder": "node-1",
+      "reason": "ACK_RECEIVED",
+      "recordedAtMs": 1800000000000,
+      "conversationId": "pac-wf-<uuid4#1>",
+      "idempotencyKey": "reply:workflow-c96350cd-506c-5e6c-b662-ba988cee1772"
+     }
+    ],
     "diagnostics": {
-     "localRecords": 0,
+     "localRecords": 1,
      "meshReplies": 0,
      "meshRecords": 0,
      "meshHolders": [],
@@ -479,15 +491,16 @@
      "undecodableHolders": [],
      "replyErrors": 0,
      "meshError": null,
-     "holders": [],
+     "holders": [
+      "node-1"
+     ],
      "missingRecipientHolders": [],
      "conflictingMessageIds": [],
      "duplicateHolderRecords": [],
      "noKnownLoss": true
     },
     "messageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
-    "state": "pending",
-    "holdExpiresAtMs": 1800043200000
+    "state": "fetched"
    }
   },
   {
@@ -503,35 +516,13 @@
     "ok": true,
     "actor": "agent:op:node-1:beta",
     "view": "outbox",
-    "entries": [
-     {
-      "messageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
-      "conversationId": "pac-wf-<uuid4#1>",
-      "sender": "agent:op:node-1:beta",
-      "recipient": "user:op",
-      "intent": "reply",
-      "createdAtMs": 1800000000000,
-      "attempts": 0,
-      "failedAttempts": 0,
-      "nextAttemptMs": 1800000060000,
-      "expiresAtMs": 1800043200000,
-      "undeliverableScheme": false
-     }
-    ]
+    "entries": []
    }
   },
   {
    "step": 19,
    "observe": "outbox-row-keys",
-   "value": [
-    {
-     "messageId": "4403120d-babe-5ba5-a56a-b6e3b7eebd8d",
-     "sender": "agent:op:node-1:beta",
-     "recipient": "user:op",
-     "intent": "reply",
-     "idempotencyKey": "reply:workflow-c96350cd-506c-5e6c-b662-ba988cee1772"
-    }
-   ]
+   "value": []
   },
   {
    "step": 20,
@@ -656,7 +647,7 @@
     "name": "golden-flow",
     "state": "completed",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -715,7 +706,7 @@
     "name": "golden-flow",
     "state": "completed",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -792,7 +783,7 @@
     "name": "golden-flow",
     "state": "running",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": null,
     "nodes": [
@@ -850,7 +841,7 @@
     "name": "golden-flow",
     "state": "failed",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -907,7 +898,7 @@
     "name": "golden-flow",
     "state": "failed",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -995,7 +986,7 @@
     "name": "golden-flow",
     "state": "cancelled",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -1051,7 +1042,7 @@
     "name": "golden-flow",
     "state": "cancelled",
     "onFailure": "terminate",
-    "sender": "user:op",
+    "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
     "createdAtMs": 1800000000000,
     "closedAtMs": 1800000000000,
     "nodes": [
@@ -1107,7 +1098,7 @@
       "backend": "pac",
       "name": "golden-flow",
       "state": "failed",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "createdAtMs": 1800000000000,
       "closedAtMs": 1800000000000,
       "onFailure": "terminate",
@@ -1121,7 +1112,7 @@
       "backend": "pac",
       "name": "golden-flow",
       "state": "completed",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "createdAtMs": 1800000000000,
       "closedAtMs": 1800000000000,
       "onFailure": "terminate",
@@ -1135,7 +1126,7 @@
       "backend": "pac",
       "name": "golden-flow",
       "state": "cancelled",
-      "sender": "user:op",
+      "sender": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "createdAtMs": 1800000000000,
       "closedAtMs": 1800000000000,
       "onFailure": "terminate",
@@ -1188,7 +1179,7 @@
       "messageId": "workflow-505c15f5-ab74-5a82-8e5a-6926ec4c462a",
       "deliveryId": "workflow-505c15f5-ab74-5a82-8e5a-6926ec4c462a",
       "conversationId": "pac-wf-<uuid4#5>",
-      "from": "user:op",
+      "from": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "to": "agent:op:node-1:beta",
       "intent": "request",
       "kind": "message",
@@ -1202,7 +1193,7 @@
       "messageId": "workflow-b7a602b9-d5da-595e-bf50-4a222d76baa0",
       "deliveryId": "workflow-b7a602b9-d5da-595e-bf50-4a222d76baa0",
       "conversationId": "pac-wf-<uuid4#7>",
-      "from": "user:op",
+      "from": "user:u.ou_d8014146b1045608e4abc21ddb1b2165",
       "to": "agent:op:node-1:beta",
       "intent": "request",
       "kind": "message",

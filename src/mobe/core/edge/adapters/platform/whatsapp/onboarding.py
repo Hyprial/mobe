@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     CapabilityFactV1,
     CapabilitySnapshot,

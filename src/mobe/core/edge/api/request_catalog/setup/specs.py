@@ -5,8 +5,6 @@ from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodErr
 
 from ..agent import _SECRET_GRANT_ROW
 
-SECRET_PROVIDER_WRITE = "agent.secret.provider-write"
-
 SECRET_GRANT = "agent.secret.grant"
 
 SECRET_REVOKE = "agent.secret.revoke"
@@ -65,16 +63,6 @@ def _spec(name: str, properties: dict, required: list[str], result: dict,
         idempotency=IdempotencySpec(mode="never", scope="agent-secret-write"),
     )
 
-SECRET_PROVIDER_WRITE_SPEC = _spec(
-    SECRET_PROVIDER_WRITE,
-    {"entryId": _STRING, "fieldName": _STRING,
-     "value": {"type": "string", "minLength": 1, "not": {"type": "string", "pattern": "[\\r\\n]"}, "writeOnly": True}},
-    ["entryId", "fieldName", "value"],
-    {"type": "object", "properties": {"ok": {"const": True}, "entryId": _STRING,
-     "fieldNames": {"type": "array", "items": _STRING, "minItems": 1}},
-     "required": ["ok", "entryId", "fieldNames"], "additionalProperties": False},
-)
-
 SECRET_GRANT_SPEC = _spec(
     SECRET_GRANT,
     {"actor": _STRING, "grantId": _STRING,
@@ -125,25 +113,6 @@ _EXAMPLE_GRANT = {
 }
 
 SECRET_WRITE_EXAMPLES = (
-    MethodExampleSet(
-        method=SECRET_PROVIDER_WRITE,
-        empty_not_applicable="A write always acknowledges its non-secret entry and field names.",
-        cases=(
-            MethodExample(name="saved", kind="success", description="Synthetic input, not a real credential.",
-                          params={"entryId": "example-model", "fieldName": "key", "value": "example-not-a-credential"},
-                          result={"ok": True, "entryId": "example-model", "fieldNames": ["key"]}),
-            MethodExample(name="non-object-params", kind="invalid-params",
-                          description="The registry rejects non-object params before legacy admission.",
-                          params=[],
-                          error=MethodExampleError(
-                              ipc_errors.INVALID_ARGUMENT,
-                              f"{SECRET_PROVIDER_WRITE} params must be an object",
-                          )),
-            MethodExample(name="unsafe-entry", kind="domain-error", description="Path traversal is refused by the secret authority.",
-                          params={"entryId": "../invalid", "fieldName": "key", "value": "example-not-a-credential"},
-                          error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "Invalid secret entry.")),
-        ),
-    ),
     MethodExampleSet(
         method=SECRET_PROVIDER_LIST,
         cases=(

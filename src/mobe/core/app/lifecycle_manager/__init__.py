@@ -13,7 +13,6 @@ from .vocabulary import (  # noqa: F401
     LifecycleState,
     LifecycleStepFailed,
     LifecycleStepUnresolved,
-    SessionLifecycleSpec,
     _Step,
 )
 from .store import (  # noqa: F401

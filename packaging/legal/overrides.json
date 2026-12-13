@@ -1,0 +1,36 @@
+{
+  "schema": "mobe.notice-overrides/v1",
+  "comment": "Crates whose published .crate file carries no license text. cargo-about and the registry copy find nothing, so the generator fetches the upstream repository's own license files at the pinned commit recorded here. Reviewed 2026-12-11; do not add entries by copying text by hand.",
+  "crates": {
+    "libappindicator-sys@0.9.0": {
+      "license": "Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/tauri-apps/libappindicator-rs/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-APACHE",
+          "path": "third-party/cargo/libappindicator-sys/LICENSE-APACHE"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/tauri-apps/libappindicator-rs/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-MIT",
+          "path": "third-party/cargo/libappindicator-sys/LICENSE-MIT"
+        }
+      ]
+    },
+    "objc2-io-surface@0.3.2": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7ae07cf7fd238026137ace8e62f94a43cab4870a/LICENSE-APACHE.txt",
+          "path": "third-party/cargo/objc2-io-surface/LICENSE-APACHE.txt"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7ae07cf7fd238026137ace8e62f94a43cab4870a/LICENSE-MIT.txt",
+          "path": "third-party/cargo/objc2-io-surface/LICENSE-MIT.txt"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7ae07cf7fd238026137ace8e62f94a43cab4870a/LICENSE-ZLIB.txt",
+          "path": "third-party/cargo/objc2-io-surface/LICENSE-ZLIB.txt"
+        }
+      ]
+    }
+  }
+}

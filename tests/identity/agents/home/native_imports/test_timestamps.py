@@ -1,9 +1,7 @@
 """Invalid import or response clocks never establish native Auth provenance."""
 
 import pytest
-from jsonschema import Draft202012Validator
 
-from mobe.core.edge.api.request_catalog.agent.provider_auth import SPEC
 from tests.daemon.harnesses.providers.test_daemon_provider_login import (
     ACTOR, provider_app as provider_app,
 )
@@ -43,7 +41,7 @@ def test_invalid_carrier_clock_leaves_confirmation_unknown(provider_app, at_ms):
 
 @pytest.mark.parametrize("field", ["imported_at_ms", "confirmed_at_ms"])
 @pytest.mark.parametrize("at_ms", [0, -1, 1.5, "invalid"])
-def test_inventory_does_not_publish_invalid_stored_proof(provider_app, field, at_ms):
+def test_launch_cannot_confirm_invalid_stored_proof(provider_app, field, at_ms):
     app = provider_app
     _login(app, "codex", ["auth.json"])
     proof = capture(app)
@@ -53,16 +51,7 @@ def test_inventory_does_not_publish_invalid_stored_proof(provider_app, field, at
     with database:
         database.execute(f"UPDATE native_auth_imports SET {field}=?", (at_ms,))
     row = _record(app, "codex")
-    assert row["state"] == "stored"
     assert row["startupConfirmedAt"] is None
     if field == "imported_at_ms":
         assert row["importedAt"] is None
         assert capture(app) is None
-
-
-@pytest.mark.parametrize("field", ["importedAt", "startupConfirmedAt"])
-@pytest.mark.parametrize("value", [0, -1, True, False, 1.5, "1", None, 1, 2000])
-def test_auth_inventory_contract_requires_positive_integer_or_null(field, value):
-    schema = SPEC.result_schema["properties"]["records"]["items"]["properties"][field]
-    valid = value is None or (type(value) is int and value > 0)
-    assert Draft202012Validator(schema).is_valid(value) is valid

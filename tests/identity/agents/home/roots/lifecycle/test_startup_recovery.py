@@ -111,7 +111,7 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
     assert hosted.entity_token == "stable-token"
     assert hosted.hosted_by == "transfer-receive"
     resolver = SecretResolver(tmp_path / "home", registry)
-    resolver.write_user_provider("shared", {"key": "sentinel"})
+    resolver.create_user_provider("shared", {"key": "sentinel"})
     with pytest.raises(SecretResolutionError) as stale:
         resolver.resolve("worker", "shared")
     assert stale.value.category == "grant-stale"

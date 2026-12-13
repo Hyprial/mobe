@@ -18,9 +18,7 @@ Decision record (S2, 2026-11-21):
   ``device_uid`` is used because ``read_onboarding_subject`` requires a non-null
   issuer, userId, and deviceUid, while ``write_settings_identity`` rejects
   ``local-usage`` when an issuer is provided.
-- First-run state is intentionally NOT written here: callers send a real
-  ``onboarding.firstRun.skip`` (or run the first-run flow) over IPC/HTTP after
-  starting the daemon.
+- First-run state is intentionally NOT written here.
 - Real HOME protection (fail closed, err on over-rejection):
   Pytest's autouse ``_isolated_mobe_home`` fixture rewrites ``HOME`` in
   ``os.environ`` to a temporary ``operating-home`` directory. Checking only
@@ -47,6 +45,7 @@ from mobe.core.app.onboarding.operations import OperationService, journal
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import (
     DeviceRecord,
+    HomeBinding,
     device_key_path,
     device_record_path,
     settings_path,
@@ -297,6 +296,10 @@ def prepare_ready_home(
         issuer=issuer,
         user_id=resolved_user_id,
         username=owner_value,
+        home_account=(
+            HomeBinding(issuer=issuer, user_id=resolved_user_id, owner=owner_value)
+            if user_id is not None else None
+        ),
         environ={},
         mobe_home=resolved_home,
     )

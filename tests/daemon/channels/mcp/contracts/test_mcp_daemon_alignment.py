@@ -7,6 +7,13 @@ forwarded ``to`` as a bare string (daemon rejects with INVALID_ARGUMENT: to
 must be a non-empty array). These tests run every affected tool through the
 real ``DaemonApplication.handle`` so any future drift fails here instead of in
 production.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): alice is put
+online as a daemon-launched member (``bring_member_online`` with ``live=True``)
+instead of through ``session.register``.  The first daemon request is now
+``agent.create``.  ``identity.whoami`` reports the channel-generation fields only
+for a legacy ``interactive_sessions`` row; a member has none, so the exact
+answer pins their absence (the same answer the base daemon gives a member).
 """
 
 from __future__ import annotations
@@ -33,6 +40,7 @@ from tests.daemon.path_authz.test_send_gate import (
     SESSION,
     gated as gated,
 )
+from tests.support.members import bring_member_online
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 
@@ -134,17 +142,7 @@ def daemon(tmp_path: Path, inbox: FakeInbox, own_daemon_application) -> DaemonAp
     app._inbox = inbox
     app._harnesses = object()  # type: ignore[assignment]
     app._presence = FakePresence()  # type: ignore[assignment]
-    app.handle(
-        "session.register",
-        {
-            "actor": "alice",
-            "sessionRef": "session-1",
-            "cwd": "/work/alice",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
+    bring_member_online(app, "alice", "session-1", cwd="/work/alice", live=True)
     return app
 
 
@@ -164,7 +162,7 @@ def test_factory_owns_app_before_initial_registration_can_fail(
         return own_daemon_application(app)
 
     def fail_registration(self, method, params):
-        assert method == "session.register"
+        assert method == "agent.create"
         raise RuntimeError("injected registration failure")
 
     monkeypatch.setattr(DaemonApplication, "handle", fail_registration)
@@ -307,8 +305,6 @@ def test_identity_whoami_is_a_registered_daemon_method(tmp_path: Path, own_daemo
         "sessionRef": "session-1",
         "nodeId": "node-1",
         "sessionRegistered": True,
-        "channelCurrentThisGeneration": True,
-        "channelCurrentEpoch": app_daemon.epoch,
         "daemonEpoch": app_daemon.epoch,
     }
 

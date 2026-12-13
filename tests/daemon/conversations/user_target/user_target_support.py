@@ -20,6 +20,7 @@ __all__ = [
     "BOUND_TARGET",
     "boot_with_bound_owner",
     "boot_with_user_agent",
+    "conversation_entries",
     "pin_owner",
     "operator_send",
     "record_ends",
@@ -39,14 +40,28 @@ def pin_owner(app: Any, monkeypatch: pytest.MonkeyPatch, owner: str = OWNER) -> 
     return settings
 
 
-def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
-    return boot(partial(golden_daemon, bound_owner=True), monkeypatch)
+def boot_with_bound_owner(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, *, user_agent: bool = False) -> Booted:
+    return boot(partial(golden_daemon, bound_owner=True), monkeypatch, user_agent=user_agent)
 
 
 def boot_with_user_agent(golden_daemon: Any, monkeypatch: pytest.MonkeyPatch) -> Booted:
     """``bypass_support.boot`` with the owner's user agent on this node."""
 
     return boot(golden_daemon, monkeypatch, user_agent=True)
+
+
+def send_bound_ipc(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    return app.handle("message.send", {**params, "to": [BOUND_TARGET]}, _trusted_message_origin="ipc")
+
+
+def _send_bound_local(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    return app._send_local_user_message(BOUND_TARGET, params)
+
+
+@pytest.fixture(params=[_send_bound_local, send_bound_ipc], ids=["internal", "ipc"])
+def bound_sender(request):
+    """Exercise each supported entry point for the bound recipient with the same assertions."""
+    return request.param
 
 
 def user_agent_id_address(app: Any, machine: str | None = None) -> str:
@@ -89,3 +104,30 @@ def record_ends(app: Any, message_id: str) -> set[tuple[str, str, str]]:
         for line in recorded(app)
         if line.get("messageId") == message_id
     }
+
+
+def conversation_entries(
+    app: Any, participant: str, legacy: str, *, origin: str | None = "ipc"
+) -> list[dict[str, Any]]:
+    """Every entry of *participant*'s conversations under the send-side id *legacy*.
+
+    ``message.history`` (retired 2026-12-10) read one send-side conversation
+    whole; ``conversations.history`` reads one cell per pair of ends, so this
+    reads each listed cell of that id and merges them in page order.
+    """
+
+    caller = {"from": participant}
+    heads = app.handle(
+        "conversations.list", caller, _trusted_message_origin=origin
+    )["conversations"]
+    entries = [
+        entry
+        for head in heads
+        if head["legacyConversationId"] == legacy
+        for entry in app.handle(
+            "conversations.history",
+            {**caller, "conversationId": head["conversationId"], "limit": 200},
+            _trusted_message_origin=origin,
+        )["entries"]
+    ]
+    return sorted(entries, key=lambda entry: (entry["createdAtMs"], entry["messageId"]))

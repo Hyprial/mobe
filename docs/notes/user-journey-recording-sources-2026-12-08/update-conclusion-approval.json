@@ -1,0 +1,212 @@
+{
+  "verdict": "通过",
+  "prototype_sha256": "1ffaa7a13229073af1357f8b4158d2ab6fde7bee538508bcb32f58c498575fbf",
+  "recording_allowed": true,
+  "prototype_path": "/tmp/mobe-next-films.1M1VaI/final-prototype/mobe-原型.html",
+  "reviewer": "独立 Reviewer（本会话）",
+  "date": "2026-12-08",
+  "scope": "第 4 支录制前验收：D03、D04、X01–X03、X05–X08。",
+  "checks": [
+    {
+      "name": "双角色真实评论同步",
+      "status": "PASS",
+      "messageId": "message:zhou:9b206ba4-2829-4267-9436-397c532c26b5",
+      "author": "zhou"
+    },
+    {
+      "name": "X01 已有小周回复后普通评论仍引用原小结",
+      "status": "PASS"
+    },
+    {
+      "name": "X02 定向回复真实小周评论，两端同一消息",
+      "status": "PASS"
+    },
+    {
+      "name": "X03 两类引用正确，定向引用定位实际消息",
+      "status": "PASS"
+    },
+    {
+      "name": "X07 重整新卡不自动发布，原帖及已分享卡保留",
+      "status": "PASS"
+    },
+    {
+      "name": "X08 手动发布独立接续帖，旧回复与收藏留原帖",
+      "status": "PASS"
+    },
+    {
+      "name": "P2 显式接续入口定位 P1",
+      "status": "PASS"
+    },
+    {
+      "name": "旧分享链接仍打开 P1",
+      "status": "PASS"
+    },
+    {
+      "name": "刷新保留评论、收藏和前后帖关系",
+      "status": "PASS"
+    },
+    {
+      "name": "X05/X06 成功后旧未发布卡失效，其他小结不变",
+      "status": "PASS"
+    },
+    {
+      "name": "同源多次修订仅最新卡可发布",
+      "status": "PASS"
+    }
+  ],
+  "objects": {
+    "R1": "seed:design:11",
+    "P1": "p1796715907933",
+    "M2": "message:zhou:9b206ba4-2829-4267-9436-397c532c26b5",
+    "M3": "message:alice:1aab5e0c-4223-48f2-b43e-3af51dc6b0f6",
+    "M4": "message:alice:3476d92c-69b9-4001-b043-3b671692b832",
+    "K2": "recap-revise:mxee9hnf:1",
+    "P2": "p1796715911784"
+  },
+  "supplemental_runs": [
+    {
+      "script": "/tmp/mobe-next-films.1M1VaI/review-film4/sync-test.cjs",
+      "widths": [
+        1440,
+        390
+      ],
+      "verdict": "通过",
+      "checks": "双角色评论、定向引用、刷新去重、组织隔离。"
+    },
+    {
+      "script": "/tmp/mobe-next-films.1M1VaI/review-film4/revise-test.cjs",
+      "widths": [
+        1440,
+        390
+      ],
+      "verdict": "通过",
+      "evidence": "/tmp/mobe-next-films.1M1VaI/review-film4/revise.json",
+      "runs": [
+        {
+          "width": 1440,
+          "P1": "p1796715974503",
+          "P2": "p1796715975687",
+          "request": "message:alice:13ec15cc-5e57-41d5-8df2-6a988fe3b84a",
+          "K2": "recap-revise:mxeeavg5:1",
+          "checks": [
+            "M3 quotes R1",
+            "Research new factual conclusion",
+            "manual P2",
+            "clickable P1 continuation",
+            "P1 body/tags/bookmark/reply retained",
+            "refresh"
+          ],
+          "errors": []
+        },
+        {
+          "width": 390,
+          "P1": "p1796715976921",
+          "P2": "p1796715978103",
+          "request": "message:alice:5e8a30ed-395a-4a0f-91ae-b2fc1f98a650",
+          "K2": "recap-revise:mxeeaxb9:1",
+          "checks": [
+            "M3 quotes R1",
+            "Research new factual conclusion",
+            "manual P2",
+            "clickable P1 continuation",
+            "P1 body/tags/bookmark/reply retained",
+            "refresh"
+          ],
+          "errors": []
+        }
+      ]
+    },
+    {
+      "script": "/tmp/mobe-next-films.1M1VaI/review-film4/p6-boundary.cjs",
+      "evidence": "/tmp/mobe-next-films.1M1VaI/review-film4/p6-boundary.json",
+      "runs": [
+        {
+          "width": 1440,
+          "status": "PASS",
+          "post": "p6",
+          "source": "seed:design:3",
+          "aliceMessage": "message:alice:d863fa0a-f8b6-4c46-afcb-389f59994e2d",
+          "zhouReply": "message:zhou:4419d84c-4cf5-40ec-9a01-32aa0bbec2ba",
+          "checks": [
+            "same-organization seeded post comments",
+            "directed reply identity and quote",
+            "other-organization isolation",
+            "duplicate replay",
+            "reject unpublished or mismatched target",
+            "refresh"
+          ],
+          "injection": [
+            "message:zhou:4419d84c-4cf5-40ec-9a01-32aa0bbec2ba",
+            "message:zhou:4419d84c-4cf5-40ec-9a01-32aa0bbec2ba",
+            "negative:0",
+            "negative:1",
+            "negative:2",
+            "negative:3",
+            "negative:4"
+          ]
+        },
+        {
+          "width": 390,
+          "status": "PASS",
+          "post": "p6",
+          "source": "seed:design:3",
+          "aliceMessage": "message:alice:1db46168-0fbc-4fab-a247-664d92a4e3ac",
+          "zhouReply": "message:zhou:da6330a6-6972-4218-968a-8a2d3780c428",
+          "checks": [
+            "same-organization seeded post comments",
+            "directed reply identity and quote",
+            "other-organization isolation",
+            "duplicate replay",
+            "reject unpublished or mismatched target",
+            "refresh"
+          ],
+          "injection": [
+            "message:zhou:da6330a6-6972-4218-968a-8a2d3780c428",
+            "message:zhou:da6330a6-6972-4218-968a-8a2d3780c428",
+            "negative:0",
+            "negative:1",
+            "negative:2",
+            "negative:3",
+            "negative:4"
+          ]
+        },
+        {
+          "status": "PASS",
+          "checks": [
+            "personal account isolation"
+          ]
+        }
+      ]
+    }
+  ],
+  "visual_review": {
+    "verdict": "通过",
+    "images": [
+      "/tmp/mobe-next-films.1M1VaI/review-film4/01-comments.png",
+      "/tmp/mobe-next-films.1M1VaI/review-film4/03-continuation.png",
+      "/tmp/mobe-next-films.1M1VaI/review-film4/04-unpublished-superseded.png",
+      "/tmp/mobe-next-films.1M1VaI/review-film4/p6-390.png"
+    ],
+    "findings": [
+      "小周原话与 Alice 定向回复可辨认。",
+      "P2 显示可点击的接续动态入口。",
+      "未发布旧卡灰显并标已更新。",
+      "手机评论和定向引用可阅读。"
+    ]
+  },
+  "errors": [],
+  "blocking_findings": [],
+  "limitations": [
+    "审查时阻断外部字体请求，使用浏览器备用字体。",
+    "Research 重整属于本地原型示例。",
+    "本结论允许录制第 4 支，不包含成片验收。"
+  ],
+  "recording_guidance": [
+    "使用小周窗口实际评论，再让 Alice 定向回复。",
+    "保留新卡生成后、手动发布前的停顿。",
+    "从 P2 点击接续动态，返回 P1。",
+    "展示 P1 的旧回复和收藏。",
+    "分享弹窗使用关闭分享按钮退出。"
+  ],
+  "stc_review": "JSON 双引号属于语法。报告文字已逐句检查。"
+}

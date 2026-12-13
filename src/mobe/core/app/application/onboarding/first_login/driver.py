@@ -59,6 +59,11 @@
 #   or a failure message.  A failure is a code and a fixed message authored per
 #   code in ``completion.py``; exception text (OS errors, paths, sidecar output)
 #   is never copied, and the log names the code and the exception class only.
+# - Auth failures returned via state (2026-12-11).  When ``poll_authentication``
+#   records a terminal ``failed`` operation with an authored error code, the
+#   driver stops the run with that code (populating ``completion.failure``) and
+#   emits ``first login stopped: <code> (auth operation)`` so the daemon log
+#   names the failure without leaking claims or issuer text.
 # - Login code never names an adapter.
 """The daemon-owned driver of a login that runs until the daemon serves."""
 
@@ -74,14 +79,14 @@ from typing import Any
 from uuid import uuid4
 
 from mobe.identity import IdentityBegin, read_device_record, read_identity_snapshot
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
 from mobe.core.app.onboarding.runtime import BootstrapRuntime
 from mobe.core.edge.api.request_catalog.onboarding import CallContext
 from mobe.core.edge.api.request_catalog.onboarding.specs import DEVICE_ENSURE_FAILED
 
 from ..account_lifecycle import _DEFAULT_INTERVAL_SECONDS, _auth_operation
-from ..errors import OnboardingGatewayError
+from ..user_key_wire import user_key_block
 from .completion import RETRY_SERVING_START, FirstLoginRun, authored_error
 
 _LOG = logging.getLogger("mobe.daemon.onboarding.first_login")
@@ -268,6 +273,7 @@ class FirstLogin:
                     return True
                 if not self._in_flight(run, phase):
                     self._freeze(run)
+                    self._stop_on_operation_error(run)
                     return False
                 if time.monotonic() >= deadline:
                     self._runtime.cancel_authentication(self._context, run.operation_id)
@@ -275,6 +281,7 @@ class FirstLogin:
                         self._publish(run)
                         return True
                     self._freeze(run)
+                    self._stop_on_operation_error(run)
                     return False
                 self._runtime.poll_authentication(surface=surface)
                 phase = self._runtime.phase
@@ -283,6 +290,7 @@ class FirstLogin:
                     return True
                 if not self._in_flight(run, phase):
                     self._freeze(run)
+                    self._stop_on_operation_error(run)
                     return False
             driven.wake.wait(timeout=float(interval))
             driven.wake.clear()
@@ -399,6 +407,20 @@ class FirstLogin:
         if operation is not None:
             run.freeze(operation)
 
+    def _stop_on_operation_error(self, run: FirstLoginRun) -> None:
+        operation = run.operation()
+        if operation.get("state") != "failed":
+            return
+        error = operation.get("error")
+        if not isinstance(error, Mapping):
+            return
+        raw_code = error.get("code")
+        if not isinstance(raw_code, str) or not raw_code:
+            return
+        code = authored_error(raw_code)["code"]
+        _LOG.warning("first login stopped: %s (auth operation)", code)
+        run.stop(code)
+
     def _abort(self, driven: _Driven, error: Exception) -> None:
         run = driven.run
         code = getattr(error, "code", None)
@@ -441,7 +463,4 @@ def _device_block(
 
 
 def _user_key(state: Mapping[str, Any] | None) -> dict[str, Any]:
-    if state is None:
-        return {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
-    code = state.get("code")
-    return {"state": str(state.get("state")), "code": code if isinstance(code, str) else None}
+    return user_key_block(state)

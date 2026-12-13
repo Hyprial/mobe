@@ -17,9 +17,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..common.transport import HttpEffectState, ResourceCloseState
+from mobe.core.runtime.ports import HttpEffectState, ResourceCloseState
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,
@@ -35,6 +35,7 @@ from ..contracts import (
     NativeCheckpoint,
     NativeSubmissionOutcome,
     NativeTargetResolution,
+    PlatformTransportEffects,
     OnboardingAttempt,
     OnboardingPreflight,
     OperationNode,
@@ -78,6 +79,7 @@ class SlackComponents:
 
 def build_default_components(
     *,
+    effects: PlatformTransportEffects,
     checkpoints: SlackCheckpointLedger,
     credentials: SlackCredentialResolver,
     receiver_ref: str,
@@ -102,6 +104,7 @@ def build_default_components(
         transport=http_transport,
     )
     transport = HttpxSlackTransport(
+        effects=effects,
         client=client,
         owns_client=True,
         api_base_url=api_base_url,
@@ -113,6 +116,7 @@ def build_default_components(
         client,
         credentials,
         receiver_ref,
+        effects=effects,
         authority=media_authority,
         scope_resolver=media_scope_resolver,
         api_base_url=api_base_url,

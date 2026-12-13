@@ -33,6 +33,15 @@ any daemon or login starts and reports BLOCKED on a mismatch.  This is a
 runner precondition, not product behaviour; KP-272 stays "not fixed".
 Production issuers are refused.
 
+Before starting ``mobe login``, ``_staging_login`` sets
+``MOBE_FORWARDING=off`` and assigns a device-shaped ``MOBE_NODE_ID``
+(``"d." + 32 hex chars``) synced to ``daemon.node_id``: the login-time
+daemon inherits the runner's loopback TCP listener (where default ``auto``
+forwarding fails serving start with ``FORWARDING_TARGET_INVALID``), and a
+minted-form id matches production devices.
+Post-login ``_configure_tailcat`` restores forwarding on with a private
+Unix listener.
+
 When ``org invite`` or ``org join`` fails, the tail of that command's
 stderr (at most 2000 characters, the invite link replaced by
 ``<invite-link>``) goes to the runner's own stderr.  The RESULT line and
@@ -44,6 +53,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import secrets
 import select
 import signal
 import subprocess
@@ -62,7 +72,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _daemon_runner import (  # noqa: E402
     IsolatedDaemon,
+    E2E_TEST_ISSUER,
     artifacts_root,
+    paired_user_id,
     free_tcp_endpoint,
     mobe_executable,
     scenario_tempdir,
@@ -187,6 +199,8 @@ def _staging_login(
     write_profile(profile, mobe_home=home)
     daemon.env.pop("MOBE_OWNER", None)
     daemon.env.pop("MOBE_USER_ID", None)
+    login_node_id = "d." + secrets.token_hex(16)
+    daemon.node_id = login_node_id
     daemon.env.update(
         HOME=str(daemon.root),
         XDG_CONFIG_HOME=str(daemon.root / "config"),
@@ -194,6 +208,8 @@ def _staging_login(
         XDG_STATE_HOME=str(daemon.root / "local-state"),
         MOBE_TAILCAT_BINARY=binary,
         MOBE_INIT_READY_TIMEOUT="90",
+        MOBE_FORWARDING="off",
+        MOBE_NODE_ID=login_node_id,
     )
     argv = [str(daemon.executable), "login", "--no-open", "--json"]
     with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
@@ -423,10 +439,13 @@ def _configure_tailcat(
     listen: str,
     binary: str,
     derp: dict[str, Any],
+    loopback_identity: bool = False,
+    staging_issuer: str | None = None,
 ) -> None:
     """Provision a device and private Unix backend before the v7 control startup."""
 
     from mobe.daemon import ensure_device_key
+    from mobe.identity import HomeBinding, write_settings_identity
 
     home = daemon.root / "home"
     home.mkdir(parents=True, exist_ok=True)
@@ -454,6 +473,34 @@ def _configure_tailcat(
             "MOBE_INIT_READY_TIMEOUT": "90",
         }
     )
+
+    if loopback_identity:
+        user_id = paired_user_id(owner)
+        write_settings_identity(owner, mode="oidc", issuer=E2E_TEST_ISSUER, user_id=user_id,
+                                home_account=HomeBinding(E2E_TEST_ISSUER, user_id, owner), environ={}, mobe_home=home)
+        daemon.use_committed_tailcat_identity(owner, user_id, E2E_TEST_ISSUER)
+    elif staging_issuer is not None:
+        daemon.use_committed_tailcat_identity(owner, daemon.env["MOBE_USER_ID"], staging_issuer)
+
+
+def _verify_consumed_on_another_device(root, executable, binary, derp, link):
+    listen = free_tcp_endpoint()
+    other = IsolatedDaemon(executable, root / "other", "other", listen=listen, tailcat_forwarding=True)
+    _configure_tailcat(other, owner="carol", listen=listen, binary=binary, derp=derp, loopback_identity=True)
+    try:
+        other.start()
+        _wait("third sidecar address", lambda: _read_address(other), lambda value: isinstance(value, str),
+              timeout=ADDRESS_WAIT_SECONDS)
+        try:
+            daemon_request_once("org.join", {"link": link}, socket_path=other.root / "state" / "daemon.sock", timeout=30)
+        except RequestPortError as error:
+            if error.code == "INVITE_CONSUMED":
+                return error.code
+            raise ScenarioFailure(f"third device join: {_failure_label('org.join', error.code)}") from None
+        raise ScenarioFailure("another device redeemed the consumed invitation")
+    finally:
+        other.stop()
+        other.wait_stopped()
 
 
 def _seed_org_context(daemon: IsolatedDaemon) -> dict[str, Any]:
@@ -527,10 +574,12 @@ def _run(
                     owner_a = _staging_login(daemon_a, profile, binary, terminal)
                     owner_b = _staging_login(daemon_b, profile, binary, terminal)
                 _configure_tailcat(
-                    daemon_a, owner=owner_a, listen=a_listen, binary=binary, derp=derp
+                    daemon_a, owner=owner_a, listen=a_listen, binary=binary, derp=derp,
+                    loopback_identity=staging is None, staging_issuer=profile.issuer if staging else None,
                 )
                 _configure_tailcat(
-                    daemon_b, owner=owner_b, listen=b_listen, binary=binary, derp=derp
+                    daemon_b, owner=owner_b, listen=b_listen, binary=binary, derp=derp,
+                    loopback_identity=staging is None, staging_issuer=profile.issuer if staging else None,
                 )
                 daemon_a.start()
                 daemon_b.start()
@@ -566,10 +615,15 @@ def _run(
                 if device is None or not device.client_public or not device.server_public:
                     raise ScenarioFailure("invitee device public keys are unavailable")
 
-                invited = _invite_command(daemon_a, "invite", ORG, "--user", owner_b)
+                spaces = (space_id, acl_space_id)
+                before = {space: _org_request(daemon_a, "orgfs.members", {"spaceId": space}) for space in spaces}
+                invited = _invite_command(daemon_a, "invite", ORG)
+                if any(_org_request(daemon_a, "orgfs.members", {"spaceId": space}) != before[space] for space in spaces):
+                    raise ScenarioFailure("issuing an invitation changed space membership")
+                evidence["membershipUnchangedAtIssue"] = True
                 link = invited.get("link")
-                if not isinstance(link, str) or not link.startswith("https://"):
-                    raise ScenarioFailure("org invite returned no HTTPS link")
+                if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
+                    raise ScenarioFailure("org invite returned no mobe://join link")
 
                 joined = _invite_command(daemon_b, "join", "-", link=link)
                 if joined.get("org") != ORG or joined.get("spaceId") != space_id:
@@ -584,6 +638,11 @@ def _run(
                 if steps[2].get("detail") != "registered this device in the org directory":
                     raise ScenarioFailure("org join skipped local device registration")
                 evidence["joinSteps"] = [{"kind": kind, "ok": True} for kind in expected_steps]
+
+                if staging is None:
+                    evidence["secondRedemption"] = _verify_consumed_on_another_device(
+                        root, executable, binary, derp, link,
+                    )
 
                 for role, bound_space, mode in (
                     ("directory", space_id, "rw"), ("ACL", acl_space_id, "ro"),

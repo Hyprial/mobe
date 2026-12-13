@@ -7,7 +7,6 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.org.network.ipc import directory_peers_for_app as directory_peers_for_app
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create as ipc_org_create
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_delete as ipc_org_delete
-    from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_execute as ipc_org_execute
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_invite as ipc_org_invite
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join as ipc_org_join
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_leave as ipc_org_leave
@@ -25,7 +24,6 @@ _EXPORTS = {
     'directory_peers_for_app': ('mobe.core.domain.cells.kinds.org.network.ipc', 'directory_peers_for_app'),
     'ipc_org_create': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_create'),
     'ipc_org_delete': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_delete'),
-    'ipc_org_execute': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_execute'),
     'ipc_org_invite': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_invite'),
     'ipc_org_join': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_join'),
     'ipc_org_leave': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_leave'),
@@ -47,7 +45,6 @@ __all__ = [
     "directory_peers_for_app",
     "ipc_org_create",
     "ipc_org_delete",
-    "ipc_org_execute",
     "ipc_org_invite",
     "ipc_org_join",
     "ipc_org_leave",

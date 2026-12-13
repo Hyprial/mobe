@@ -1,4 +1,9 @@
-"""One-process-per-gateway Lark adapter worker."""
+"""One-process-per-gateway Lark adapter worker.
+
+Decision block (boundary slice B2, 2026-12-08): ``_Harness`` takes the inbox summary
+function from the process root instead of importing the domain implementation, so the
+worker shares the one ``summary_from_text`` without copying it.
+"""
 
 from __future__ import annotations
 
@@ -14,8 +19,6 @@ from mobe.kernel import Logger
 from mobe.kernel import connect_local_ipc
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
-
-from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 
 from mobe.core.edge.adapters.platform.lark.contracts.wire import (
     MAX_RUNTIME_TARGET_ITEM_BYTES,
@@ -87,8 +90,15 @@ def _ipc(
 
 
 class _Harness:
-    def __init__(self, socket_path: Path, *, logger: Logger | None = None) -> None:
+    def __init__(
+        self,
+        socket_path: Path,
+        *,
+        summarize: Callable[[str], str],
+        logger: Logger | None = None,
+    ) -> None:
         self.socket_path = socket_path
+        self._summarize = summarize
         self._logger = logger
 
     def send_request(
@@ -102,7 +112,7 @@ class _Harness:
                 "actor": request.from_actor_id,
                 "to": [request.to.actor_id],
                 "message": request.text,
-                "summary": summary_from_text(request.text),
+                "summary": self._summarize(request.text),
                 "conversationId": request.conversation_id,
                 "providerMetadata": dict(request.provider_metadata),
                 "idempotencyKey": operation_id,

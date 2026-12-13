@@ -60,7 +60,8 @@ def test_public_index_install_checks_manual_and_scheduled_upgrade(tmp_path, monk
         calls.append(argv[1:])
         if argv[1] == "version":
             return json.dumps({"ok": True, "packageVersion": "0.5.5.5"})
-        return json.dumps({"ok": True, "upgraded": False, "skipped": True, "skipReason": "uv tool upgrade mobe"})
+        return json.dumps({"ok": True, "upgraded": False, "skipped": True, "installKind": "developer-index",
+                           "skipReason": "developer install from a package index: upgrade it yourself (uv tool upgrade mobe)"})
 
     monkeypatch.setattr(smoke.subprocess, "check_output", command)
     smoke.check_install(tmp_path, "0.5.5.5", None, "pypi")

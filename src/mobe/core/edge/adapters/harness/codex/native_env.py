@@ -11,6 +11,10 @@
 #   and taught _verify_codex_native_inventory to validate the sessions reparse
 #   point without traversing into session_root or admitting unauthorized
 #   junctions.
+# - 2026-12-09: codex-cli 0.171 writes session_index.jsonl (thread id, title
+#   and update time) plus its .lock at the native root after the first turn.
+#   Both are runtime state like history.jsonl, so they are admitted by exact
+#   name; without them every relaunch after one turn was refused.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
@@ -91,6 +95,8 @@ _CODEX_MUTABLE_FILES = frozenset(
         # Codex refreshes this account/version-scoped model catalog after boot.
         # It is codex runtime state, not an agent-authored personality item.
         "models_cache.json",
+        "session_index.jsonl",
+        "session_index.jsonl.lock",
         "version.json",
     }
 )

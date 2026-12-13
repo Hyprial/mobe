@@ -2,7 +2,8 @@
 
 The reserved schema marker cannot be a legacy field name. A configured record
 is read and replaced under one process lock; no second file can disagree with
-the value. Grant route_required is checked separately at each resolution.
+the value. Writes change values only and keep saved routes and connections.
+Grant route_required is checked separately at each resolution.
 """
 
 from __future__ import annotations
@@ -13,12 +14,8 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from uuid import uuid4
 
-from .connections import (
-    ConnectionConflict, InvalidConnection as InvalidConnection, ModelConnection, configuration, integer,
-    validate_endpoint, validate_key,
-)
+from .connections import ModelConnection, validate_endpoint, validate_key
 
 from mobe.kernel import ProcessFileLock, read_private_file, write_private_file_atomic
 
@@ -99,16 +96,9 @@ def read(path: Path) -> ModelSecretRecord:
     return decode(json.loads(data))
 
 
-def write(path: Path, values: Mapping[str, str], *, route_field: str | None = None,
-          route: ModelServiceRoute | None = None, create_only: bool = False,
-          connection: Mapping[str, object] | None = None, expected_revision: int | None = None,
+def write(path: Path, values: Mapping[str, str], *, create_only: bool = False,
           before_publish: Callable[[os.stat_result], None] | None = None) -> None:
     updates = validate_values(values)
-    if connection is not None:
-        connection = configuration(connection)
-        expected_revision = integer(expected_revision)
-        if route is not None:
-            raise ValueError("invalid model connection revision")
     with ProcessFileLock(path.parent / ".write.lock") as lock:
         lock.acquire(timeout=5.0)
         try:
@@ -118,32 +108,9 @@ def write(path: Path, values: Mapping[str, str], *, route_field: str | None = No
         else:
             if create_only:
                 raise FileExistsError(path)
-        configured = previous.configured or route is not None or connection is not None
-        schema = previous.schema
-        merged = {**previous.values, **updates} if configured else updates
-        routes = dict(previous.routes)
-        if connection is not None:
-            validate_key(merged.get(route_field))
-            old = routes.get(route_field)
-            revision = old.config_revision if isinstance(old, ModelConnection) else 0
-            if expected_revision != revision:
-                raise ConnectionConflict("model connection revision mismatch")
-            unchanged = isinstance(old, ModelConnection) and old.configuration() == connection
-            routes[route_field] = ModelConnection(
-                connection["endpoint"], connection["protocol"], connection["profile"],
-                old.connection_ref if isinstance(old, ModelConnection) else uuid4().hex,
-                revision if unchanged else revision + 1,
-                connection["preset"]["id"], connection["preset"]["version"],
-            )
-            schema = CONNECTION_SCHEMA
-        if route is not None:
-            if isinstance(routes.get(route_field), ModelConnection):
-                raise ConnectionConflict("model connection cannot be downgraded")
-            if route_field not in merged or not merged[route_field]:
-                raise ValueError("model service route requires a saved field")
-            routes[route_field] = route
-        for name, saved_route in routes.items():
-            if isinstance(saved_route, ModelConnection) and (name in updates or name == route_field):
+        merged = {**previous.values, **updates} if previous.configured else updates
+        for name, saved_route in previous.routes.items():
+            if isinstance(saved_route, ModelConnection) and name in updates:
                 validate_key(merged.get(name))
-        record = ModelSecretRecord(merged, routes, configured, schema)
+        record = ModelSecretRecord(merged, dict(previous.routes), previous.configured, previous.schema)
         write_private_file_atomic(path, record.encode(), exclusive=create_only, before_publish=before_publish)

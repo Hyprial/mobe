@@ -15,7 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
+from mobe.kernel import OnboardingGatewayError
 from mobe.core.app.application.onboarding.account_lifecycle import (
     ServingOnboardingGateway,
 )

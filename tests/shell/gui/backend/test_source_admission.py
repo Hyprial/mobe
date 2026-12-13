@@ -170,7 +170,7 @@ def test_corrected_home_can_be_admitted_and_save_its_first_key(tmp_path: Path) -
         _environment(home), request_once=_request_once(ping, _catalog()),
     )
     assert admitted.phase == "bootstrap"
-    path = SecretResolver(admitted.home, None).write_user_provider(
+    path = SecretResolver(admitted.home, None).create_user_provider(
         "first-key", {"DEEPSEEK_API_KEY": "synthetic-test-value"},
     )
     assert path.stat().st_mode & 0o777 == 0o600

@@ -38,18 +38,21 @@
  *   retry falls through to the login action itself (unavailable sources then
  *   surface their refusal); a failed read projects the explicit unavailable
  *   status instead of returning silently.
+ * - The account actions port moved into this feature (GUI rework F-d1,
+ *   2026-12-08) together with the result types it returns; the first-run wizard
+ *   that used to host them is retired, so the port carries no setup, model-key
+ *   or reply-confirmation actions.
  */
 import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
 import { unavailableNotice, useNotify, type Notify } from '../../../components/notifications';
-import type { AccountSnapshot, AccountProgress, AccountLogoutResult, FirstRunActions } from '../../onboarding';
-import { safeAuthorizationUrl } from '../../onboarding';
+import type { AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot } from './account-types';
+import { safeAuthorizationUrl } from './authorization-url';
 
 const unknown: AccountSnapshot = {
   account: { status: 'unknown', message: '暂时无法读取账号信息，请刷新重试。' },
   device: { status: 'unknown', message: '设备状态尚未确认。' },
 };
-/** Settings uses the same domain actions as onboarding, without wizard side effects. */
 interface AccountSession {
   snapshot: AccountSnapshot;
   busy: 'read' | 'login' | 'device' | 'logout' | null;
@@ -72,7 +75,7 @@ interface RawSession extends Omit<AccountSession, 'run' | 'logout' | 'cancel' | 
   cancel: () => Promise<{ confirmed: boolean; refusal: Refusal | null }>;
   retry: () => Promise<Refusal | null>;
 }
-const AccountSessionContext = createContext<{ actions: FirstRunActions; session: RawSession } | null>(null);
+const AccountSessionContext = createContext<{ actions: AccountActions; session: RawSession } | null>(null);
 
 function statusRefusal(snapshot: AccountSnapshot): MethodRefusal | null {
   return snapshot.account.status === 'unavailable' ? snapshot.account.refusal ?? null : null;
@@ -81,12 +84,12 @@ function resultRefusal(result: { readonly status: string; readonly refusal?: Met
   return result.status === 'unavailable' ? result.refusal ?? null : null;
 }
 
-export function AccountSessionProvider({ actions, children }: { readonly actions: FirstRunActions; readonly children: ReactNode }) {
+export function AccountSessionProvider({ actions, children }: { readonly actions: AccountActions; readonly children: ReactNode }) {
   const session = useLocalAccountSettings(actions, null);
   return createElement(AccountSessionContext.Provider, { value: { actions, session } }, children);
 }
 
-export function useAccountSettings(actions: FirstRunActions, notifier?: Notify): AccountSession {
+export function useAccountSettings(actions: AccountActions, notifier?: Notify): AccountSession {
   const shared = useContext(AccountSessionContext);
   const raw = useLocalAccountSettings(actions, shared?.actions === actions ? shared.session : null);
   const providerNotify = useNotify();
@@ -111,7 +114,7 @@ export function useAccountSettings(actions: FirstRunActions, notifier?: Notify):
   };
 }
 
-function useLocalAccountSettings(actions: FirstRunActions, shared: RawSession | null): RawSession {
+function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null): RawSession {
   const [snapshot, setSnapshot] = useState(unknown);
   const source = useRef(actions);
   const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>(null);

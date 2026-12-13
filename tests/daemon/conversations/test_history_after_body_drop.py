@@ -4,7 +4,7 @@ A real golden daemon (custody facade, link service, send/reply/ack paths)
 records each delivered row (INTERACTION and, since plan slice S1, SYSTEM)
 into its conversation cell in an isolated LocalOrgFs owner-home space.  After ack and the retention window
 the sweep drops the bodies from ``inbox.sqlite3``; ``message.read_body`` and
-``message.history`` then answer byte-identically through
+``conversations.history`` then answer byte-identically through
 ``ConversationBodies``.  With OrgFS down the messages still flow and the
 records catch up once it returns.
 """
@@ -24,7 +24,12 @@ from mobe.core.app.composition.conversations import (
     close_conversation_recorder,
     compose_conversation_recorder,
 )
-from mobe.core.domain.messaging.conversations import RECORDS_DATABASE, ConversationBodies
+from mobe.core.domain.messaging.conversations import (
+    RECORDS_DATABASE,
+    ConversationBodies,
+    conversation_cell_id,
+)
+from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.delivery import DEFAULT_BODY_RETENTION_MS
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
@@ -41,6 +46,7 @@ from tests.support.golden.app import (
 )
 
 DAY_MS = 86_400_000
+_CELL = conversation_cell_id(OWNER_PRINCIPAL, direct_key(ALPHA, BETA).id, "conv-e2e")
 HOUR_MS = 3_600_000
 
 
@@ -81,16 +87,19 @@ def _converse(app: Any) -> tuple[str, str]:
 
 
 def _reads(app: Any, request: str, reply_id: str) -> dict[str, Any]:
-    return {
+    reads = {
         "request": app.handle("message.read_body", {**_session(BETA), "messageId": request}),
         "reply": app.handle("message.read_body", {**_session(ALPHA), "messageId": reply_id}),
         "history-alpha": app.handle(
-            "message.history", {**_session(ALPHA), "conversationId": "conv-e2e"}
+            "conversations.history", {**_session(ALPHA), "conversationId": _CELL}
         ),
         "history-beta": app.handle(
-            "message.history", {**_session(BETA), "conversationId": "conv-e2e"}
+            "conversations.history", {**_session(BETA), "conversationId": _CELL}
         ),
     }
+    for key in ("history-alpha", "history-beta"):
+        assert [entry["messageId"] for entry in reads[key]["entries"]] == [request, reply_id]
+    return reads
 
 
 def _dropped(app: Any) -> dict[str, list[str]]:

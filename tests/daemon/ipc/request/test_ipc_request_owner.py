@@ -1,3 +1,10 @@
+"""IPC request custody owner.
+
+Decisions:
+- The method name passed to ``IpcRequestOwner.start`` is an opaque label; the
+  tests name live daemon methods so no deleted method name lingers here (S9-A).
+"""
+
 from __future__ import annotations
 
 import time
@@ -20,7 +27,7 @@ def test_request_remains_in_custody_after_lost_accepted_completion(actor_host, m
 
     monkeypatch.setattr(ActorCell, "tell", tell)
     owner = IpcRequestOwner(capacity=2, actor_host=actor_host)
-    request = owner.start("session.heartbeat")
+    request = owner.start("message.send")
     assert request is not None
     assert owner.complete(request, None) is AdmissionResult.ACCEPTED
     assert owner.close(2)

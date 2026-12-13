@@ -8,6 +8,13 @@ stamp already decides.  Unset keeps the checkout remote (so an internal
 developer's wheel still drives ``mobe gui dev``) and prints a notice that
 the wheel is for local use only.  The fixture origin uses a reserved
 ``.invalid`` host.
+
+The retired ``scripts/ci/github_publish.py`` writer was the third definition
+of that remote pinned here until 2026-12-11; it left no replacement assertion
+because the snapshot stamp's reader does not compare the stamp's remote with
+``PUBLIC_SOURCE_REMOTE`` — ``validate_gui_source_remote`` only refuses remotes
+carrying credentials or query data.  The byte-for-byte comparison lives in
+``validate_build_source_remote`` and covers ``MOBE_BUILD_SOURCE_REMOTE`` only.
 """
 
 from __future__ import annotations
@@ -36,7 +43,6 @@ from .test_gui_build_hook_source_guard import (
 ENV = "MOBE_BUILD_SOURCE_REMOTE"
 INTERNAL_REMOTE = "ssh://git@git.internal.invalid/org/repo.git"
 RESOURCES = REPO / "src/mobe/gui/install/resources.py"
-PUBLISH_SCRIPT = REPO / "scripts/ci/github_publish.py"
 
 
 def _internal_repo(tmp_path: Path) -> Path:
@@ -52,13 +58,11 @@ def _manifest(build_data: dict) -> dict:
     )
 
 
-def test_the_public_remote_is_one_definition_shared_with_the_snapshot_stamp() -> None:
+def test_the_public_remote_is_one_definition() -> None:
     resources = runpy.run_path(str(RESOURCES))
     assert resources["PUBLIC_SOURCE_REMOTE"] == PUBLISH_REMOTE
     assert module.PUBLIC_SOURCE_REMOTE == PUBLISH_REMOTE
     assert ENV == module.SOURCE_REMOTE_ENV
-    source = PUBLISH_SCRIPT.read_text(encoding="utf-8")
-    assert f'DEFAULT_TARGET_REMOTE = "{resources["PUBLIC_SOURCE_REMOTE"]}"' in source
 
 
 def test_unset_records_the_checkout_remote_and_prints_the_local_use_notice(

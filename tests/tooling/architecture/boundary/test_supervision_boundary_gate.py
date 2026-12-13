@@ -288,9 +288,12 @@ def test_retry_backoff_is_reported_separately_and_never_manifested() -> None:
     assert not (tier_two & manifested), "tier two must not be manifested"
 
 
-def test_update_probe_retry_is_registered_as_non_supervision_retry() -> None:
-    tier_two = {finding.key for finding in scan_retry_backoff(SRC)}
-    assert ("src/mobe/core/app/updates/installation.py", "LS_REMOTE_RETRY_COUNT") in tier_two
+def test_update_probe_retry_is_registered_as_non_supervision_retry(tmp_path: Path) -> None:
+    relative = "core/app/updates/probe.py"
+    _write(tmp_path, relative, "MANIFEST_RETRY_COUNT = 2\n")
+    key = (f"src/mobe/{relative}", "MANIFEST_RETRY_COUNT")
+    assert key in {finding.key for finding in scan_retry_backoff(tmp_path)}
+    assert key not in owned_symbols(tmp_path)
 
 
 def test_core_defines_the_capabilities_and_is_therefore_exempt(tmp_path: Path) -> None:

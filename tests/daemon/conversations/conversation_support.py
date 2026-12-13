@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -97,19 +96,15 @@ def inbox_bodies(database: Path, table: str = "inbox") -> dict[str, dict[str, An
 
 
 def record_lines(fs: Any, space_id: str, cell_id: str) -> list[dict[str, Any]]:
-    """Every record line written for *cell_id* in *space_id*, in file order."""
+    """The distinct delivery source records of the conversation blocks."""
 
-    base = f"cells/conversation/{cell_id}"
-    found: list[dict[str, Any]] = []
-    for writer in sorted(fs.listdir(space_id, base), key=lambda node: node.name):
-        if writer.kind != "dir":
-            continue
-        for segment in sorted(
-            fs.listdir(space_id, f"{base}/{writer.name}"), key=lambda node: node.name
-        ):
-            content, _ = fs.read_text(space_id, f"{base}/{writer.name}/{segment.name}")
-            found.extend(json.loads(line) for line in content.splitlines() if line)
-    return found
+    from mobe.core.domain.messaging.conversations.record.blocks import parse_records
+
+    content, _ = fs.read_text(space_id, f"conversations/{cell_id}.blocks")
+    return sorted(
+        (record.to_json() for record in parse_records(content).values()),
+        key=lambda entry: (entry["position"], entry["messageId"]),
+    )
 
 
 def home_space(fs: Any) -> str | None:

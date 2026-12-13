@@ -11,8 +11,12 @@ alone is not a full roundtrip.
 > Current runner output uses stable digest labels for chat/open-user identity;
 > raw native identity values remain only in local configuration and live API
 > calls.
+>
+> Note (2026-12-08): the App name recorded here carried a personal handle
+> and is written as the neutral `<e2e-test-app>`; the test App is now
+> `mobe-e2e` (id in `contract/e2e/feishu/settings.py`).
 
-On 2026-08-07, the approved `allenwoods-h2b-e2e` test App established an
+On 2026-08-07, the approved test App established an
 official `lark-oapi==1.7.2` WebSocket connection and received a real
 user-originated `im.message.receive_v1` event from a verified p2p chat.
 
@@ -30,7 +34,7 @@ leg.
   },
   "harness": {
     "messageId": "om_x100b686a5e30e8acb2be1bf1e6acf89",
-    "from": "channel:e2e:lark:allenwoods-h2b-e2e",
+    "from": "channel:e2e:lark:<e2e-test-app>",
     "to": "agent:e2e:codex:lark-live",
     "conversationId": "lark:oc_<p2p-dm-redacted>:oc_<p2p-dm-redacted>",
     "textDigest": "8a2c17401f26",

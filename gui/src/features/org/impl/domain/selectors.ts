@@ -43,6 +43,70 @@ export function findOrg(
   return snapshot.orgs.find((org) => org.id === orgId) ?? null;
 }
 
+/** 组织树的一行：`depth` 为相对已加入的最上层祖先的层级。 */
+export interface OrgTreeRow {
+  readonly org: OrgSummary;
+  readonly depth: number;
+}
+
+/**
+ * 按 org.list 顺序排成树：子组织紧跟在上级之后并缩进；上级不在列表中（未加入）的行
+ * 当作根。parentId 成环时每行仍只出现一次。
+ */
+export function orgTree(orgs: readonly OrgSummary[]): readonly OrgTreeRow[] {
+  const listed = new Set(orgs.map((org) => org.id));
+  const rows: OrgTreeRow[] = [];
+  const placed = new Set<string>();
+  const visit = (org: OrgSummary, depth: number): void => {
+    if (placed.has(org.id)) return;
+    placed.add(org.id);
+    rows.push({ org, depth });
+    for (const child of orgs) {
+      if (child.parentId === org.id) visit(child, depth + 1);
+    }
+  };
+  for (const org of orgs) {
+    if (org.parentId === null || !listed.has(org.parentId)) visit(org, 0);
+  }
+  for (const org of orgs) visit(org, 0);
+  return rows;
+}
+
+/** 直接子组织（只含本机已加入的），保持 org.list 顺序。 */
+export function childOrgs(orgs: readonly OrgSummary[], orgId: string): readonly OrgSummary[] {
+  return orgs.filter((org) => org.parentId === orgId);
+}
+
+/** 沿 parentId 向上找到已加入的最上层组织；orgId 不在列表中时为 null。 */
+export function rootOf(orgs: readonly OrgSummary[], orgId: string): OrgSummary | null {
+  const byId = new Map(orgs.map((org) => [org.id, org]));
+  let current = byId.get(orgId) ?? null;
+  const seen = new Set<string>();
+  while (current !== null && current.parentId !== null && !seen.has(current.id)) {
+    seen.add(current.id);
+    const parent = byId.get(current.parentId);
+    if (parent === undefined) break;
+    current = parent;
+  }
+  return current;
+}
+
+/**
+ * 生效的“当前查看的组织”：外壳的选择在列表中时用它；否则用 daemon 当前组织
+ * （snapshot.currentOrgId），它也不在列表中时取第一行；没有组织时为 null。
+ */
+export function resolveViewedOrgId(
+  shellCurrentOrgId: string | null,
+  snapshot: OrgDomainSnapshot,
+): string | null {
+  const orgs = snapshot.orgs ?? [];
+  const listed = (id: string | null): id is string =>
+    id !== null && orgs.some((org) => org.id === id);
+  if (listed(shellCurrentOrgId)) return shellCurrentOrgId;
+  if (listed(snapshot.currentOrgId)) return snapshot.currentOrgId;
+  return orgs[0]?.id ?? null;
+}
+
 export function orgDetail(
   snapshot: OrgDomainSnapshot,
   orgId: string | null | undefined,

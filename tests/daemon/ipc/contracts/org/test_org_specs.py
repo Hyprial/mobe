@@ -35,7 +35,7 @@ from mobe.core.edge.api.request_catalog.registry import (
     MethodRegistry,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors
-from mobe.core.edge.api.request_http.catalog import build_view
+from mobe.gui.request.request_http.catalog import build_view
 
 PING = {
     "version": "test",
@@ -146,9 +146,9 @@ def test_the_two_org_read_methods_are_declared_and_bound_one_to_one() -> None:
         "org.acl.grant",
         "org.acl.ls",
         "org.acl.revoke",
+        "org.address",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",
@@ -158,6 +158,8 @@ def test_the_two_org_read_methods_are_declared_and_bound_one_to_one() -> None:
         "org.publish",
         "org.remove",
         "org.repair",
+        "org.request",
+        "org.request_policy.set",
         "org.resolve",
         "org.use",
         "orgfs.checkout",
@@ -417,7 +419,6 @@ def test_the_legacy_router_does_not_shadow_the_declared_org_methods() -> None:
         Path(__file__).resolve().parents[5]
         / "src/mobe/core/edge/api/ipc/router.py"
     ).read_text(encoding="utf-8")
-    assert 'if method == "routine.add":' in router
     assert '"org.list": "ipc_org_list"' not in router
     assert 'if method == "org.fetch"' not in router
     for name in ("org.create", "org.invite", "org.join"):

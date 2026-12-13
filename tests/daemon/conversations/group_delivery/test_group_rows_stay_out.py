@@ -2,9 +2,9 @@
 
 A delivered group row carries the group id as its conversation id.  It
 must not appear as a direct conversation in ``conversations.list`` (nor
-its threads), must not be recorded into a 1:1 conversation document, and
-``message.history`` refuses a group id.  Direct traffic of a daemon that
-delivers group rows answers the same bytes as one without groups.
+its threads) and must not be recorded into a 1:1 conversation document.
+Direct traffic of a daemon that delivers group rows answers the same bytes
+as one without groups.
 """
 
 from __future__ import annotations
@@ -12,9 +12,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pytest
-
-from mobe.core.app.application import DaemonRequestError
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from tests.daemon.conversations.conversation_support import cell_runtime_for
 from tests.daemon.conversations.group_delivery.delivery_support import (
@@ -27,6 +24,7 @@ from tests.daemon.conversations.group_delivery.delivery_support import (
     send,
 )
 from tests.daemon.conversations.group_messages.group_message_support import deliver_row
+from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET, pin_owner
 from tests.support.golden.app import SESSIONS, golden_daemon as golden_daemon
 
 
@@ -74,20 +72,10 @@ def test_group_rows_are_not_recorded_into_a_direct_document(
     assert len(group_rows(booted, "beta", group)) == 1
 
 
-def test_message_history_refuses_a_group_id(golden_daemon, monkeypatch) -> None:
-    booted = group_daemon(golden_daemon, monkeypatch)
-    group = _delivered(booted)
-
-    for who in (OWNER, "beta"):
-        with pytest.raises(DaemonRequestError) as raised:
-            handle(booted, "message.history", who, conversationId=group)
-        assert raised.value.code == "INVALID_ARGUMENT", who
-        assert "conversations.history" in str(raised.value)
-
-
-def _direct_script(booted: GroupDaemon) -> list[dict[str, Any]]:
+def _direct_script(booted: GroupDaemon, monkeypatch) -> list[dict[str, Any]]:
+    pin_owner(booted.app, monkeypatch)
     answers: list[dict[str, Any]] = []
-    sent = handle(booted, "message.send", to=[booted.address("alpha")],
+    sent = handle(booted, "message.send", BOUND_TARGET, to=[booted.address("alpha")],
                   message="hello alpha", summary="hello alpha", idempotencyKey="direct-1")
     answers.append(sent)
     booted.advance()
@@ -100,16 +88,19 @@ def _direct_script(booted: GroupDaemon) -> list[dict[str, Any]]:
         _trusted_message_origin="ipc",
     ))
     booted.advance()
-    answers.append(handle(booted, "message.history", conversationId=sent["conversationId"]))
-    answers.append(handle(booted, "conversations.list"))
+    listed = handle(booted, "conversations.list", BOUND_TARGET)
+    [cell] = [head["conversationId"] for head in listed["conversations"]
+              if head["legacyConversationId"] == sent["conversationId"]]
+    answers.append(handle(booted, "conversations.history", BOUND_TARGET, conversationId=cell))
+    answers.append(listed)
     return answers
 
 
 def test_direct_answers_are_the_same_bytes_with_group_rows(golden_daemon, monkeypatch) -> None:
-    without = _direct_script(group_daemon(golden_daemon, monkeypatch))
+    without = _direct_script(group_daemon(golden_daemon, monkeypatch), monkeypatch)
     grouped = group_daemon(golden_daemon, monkeypatch)
     _delivered(grouped)
-    with_rows = _direct_script(grouped)
+    with_rows = _direct_script(grouped, monkeypatch)
 
     assert len(with_rows) == len(without)
     for step, (left, right) in enumerate(zip(with_rows, without, strict=True)):

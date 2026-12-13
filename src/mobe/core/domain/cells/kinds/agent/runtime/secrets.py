@@ -359,35 +359,15 @@ class SecretResolver:
             guidance += f" Then update the legacy field binding: {shlex.join(regrant)}."
         return guidance
 
-    def write_user_provider(
-        self, entry_id: str, values: Mapping[str, str]
-    ) -> Path:
-        """Operator-side writer for a user-owned provider entry."""
-
-        _validate_entry(entry_id)
-        if any(
-            not isinstance(name, str) or not isinstance(value, str)
-            for name, value in values.items()
-        ):
-            raise TypeError("provider secret fields and values must be strings")
-        directory = self.mobe_home / "secrets" / "providers"
-        self._ensure_private_directory(directory)
-        path = directory / f"{entry_id}.json"
-        try:
-            model_records.write(path, values)
-        except (OSError, PrivateAccessUnsupported, ValueError):
-            raise SecretResolutionError("unavailable", entry_id, "write") from None
-        return path
-
     def create_user_provider(
         self, entry_id: str, values: Mapping[str, str], *,
         before_publish: Callable[[os.stat_result], None] | None = None,
     ) -> Path:
         """Create a new user-owned provider entry; never merge into or replace one that exists.
 
-        The create-only counterpart of :meth:`write_user_provider`, for a
-        writer that must not own a name the user already has. It takes the
-        same lock and performs the same validation; under the lock it either
+        For a writer that must not own a name the user already has. It
+        validates the entry id and the field strings and takes the record's
+        write lock; under the lock it either
         finds no entry file at the path and creates it, or raises
         :class:`SecretResolutionError` with category ``"exists"`` and writes
         nothing. A symlink or a directory at the path counts as "exists".
@@ -411,81 +391,6 @@ class SecretResolver:
         except (OSError, PrivateAccessUnsupported, ValueError):
             raise SecretResolutionError("unavailable", entry_id, "create") from None
         return path
-
-    def configure_model_service(
-        self, entry_id: str, *, field_name: str, endpoint: str, protocol: str,
-        vendor_id: str, value: str | None = None, create_only: bool = False,
-    ) -> Path:
-        """Explicitly bind one saved field to an owner-selected model service."""
-        _validate_entry(entry_id)
-        _validate_entry(field_name)
-        if type(create_only) is not bool:
-            raise ValueError("create_only must be boolean")
-        if value is not None and (not isinstance(value, str) or not value):
-            raise ValueError("model secret value must be a nonempty string")
-        route = model_records.ModelServiceRoute(endpoint, protocol, vendor_id)
-        directory = self.mobe_home / "secrets" / "providers"
-        self._ensure_private_directory(directory)
-        path = directory / f"{entry_id}.json"
-        try:
-            model_records.write(path, {} if value is None else {field_name: value},
-                                route_field=field_name, route=route, create_only=create_only)
-        except FileExistsError:
-            raise SecretResolutionError("exists", entry_id, "configure") from None
-        except (OSError, PrivateAccessUnsupported, ValueError):
-            raise SecretResolutionError("unavailable", entry_id, "configure") from None
-        return path
-
-    def configure_model_connection(
-        self, entry_id: str, *, field_name: str, connection: Mapping[str, object],
-        expected_revision: int, value: str | None = None, create_only: bool = False,
-    ) -> Path:
-        """Persist explicit connection metadata and its key in one existing Secret record."""
-        _validate_entry(entry_id)
-        _validate_entry(field_name)
-        model_records.configuration(connection)
-        expected_revision = model_records.integer(expected_revision)
-        if type(create_only) is not bool:
-            raise ValueError("invalid model connection revision")
-        if value is not None and (not isinstance(value, str) or not value):
-            raise ValueError("model secret value must be a nonempty string")
-        directory = self.mobe_home / "secrets" / "providers"
-        self._ensure_private_directory(directory)
-        path = directory / f"{entry_id}.json"
-        try:
-            model_records.write(path, {} if value is None else {field_name: value},
-                                route_field=field_name, connection=connection,
-                                expected_revision=expected_revision, create_only=create_only)
-        except model_records.ConnectionConflict:
-            raise SecretResolutionError("revision-mismatch", entry_id, "configure") from None
-        except model_records.InvalidConnection:
-            raise ValueError("invalid model connection credential") from None
-        except FileExistsError:
-            raise SecretResolutionError("exists", entry_id, "configure") from None
-        except (OSError, PrivateAccessUnsupported, ValueError):
-            raise SecretResolutionError("unavailable", entry_id, "configure") from None
-        return path
-
-    def model_connection_probe_input(
-        self, entry_id: str, *, field_name: str, connection_ref: str, config_revision: int,
-    ) -> dict[str, object]:
-        """Resolve one operator-selected connection from one private atomic read."""
-        _validate_entry(entry_id)
-        _validate_entry(field_name)
-        path = self.mobe_home / "secrets" / "providers" / f"{entry_id}.json"
-        try:
-            self._validate_ancestors(path, entry_id)
-            record = model_records.read(path)
-        except FileNotFoundError:
-            raise SecretResolutionError("missing", entry_id, "probe") from None
-        except (OSError, PrivateAccessUnsupported, ValueError):
-            raise SecretResolutionError("unavailable", entry_id, "probe") from None
-        route = record.routes.get(field_name)
-        if (not isinstance(route, model_records.ModelConnection)
-                or route.connection_ref != connection_ref or route.config_revision != config_revision):
-            raise SecretResolutionError("revision-mismatch", entry_id, "probe")
-        return {"provider": "custom", "endpoint": route.endpoint, "protocol": route.protocol,
-                "secret": record.values[field_name]}
 
     def model_route_required(self, entry_id: str, field_name: str | None) -> bool:
         """Derive grant metadata from saved state, never from a caller's flag."""
@@ -865,7 +770,7 @@ def create_user_provider(
 def delete_user_provider(mobe_home: Path, entry_id: str) -> bool:
     """Delete one user-provider entry file; ``False`` when it is already absent.
 
-    The counterpart of :meth:`SecretResolver.write_user_provider` for an
+    The deleting side of :meth:`SecretResolver.create_user_provider` for an
     owner-side daemon operation. It removes exactly ``secrets/providers/
     <entry_id>.json`` under the resolver's ancestor checks, inside the
     record's write lock, and only when the path is a plain file (never a

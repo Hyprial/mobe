@@ -57,7 +57,8 @@ def test_org_group_invite_aliases_org_invite() -> None:
         return set(re.findall(r"--[a-z][a-z0-9-]*", text))
 
     assert _options(direct.stdout) == _options(alias.stdout)
-    assert "--user" in _options(alias.stdout)
+    assert "--json" in _options(alias.stdout)
+    assert "--user" not in _options(alias.stdout)
 
 
 def _login_next_steps(monkeypatch, tmp_path: Path, org_list_effect):
@@ -80,9 +81,11 @@ def _login_next_steps(monkeypatch, tmp_path: Path, org_list_effect):
 def test_login_next_steps_when_no_organization(monkeypatch, tmp_path: Path) -> None:
     """Empty list is the ONLY state that earns a hint, and the first item is fixed."""
     steps = _login_next_steps(monkeypatch, tmp_path, {"orgs": []})
-    assert steps is not None
-    assert steps[0] == "mobe org create <name>"
-    assert all(isinstance(step, str) and step for step in steps)
+    assert steps == [
+        "mobe org create <name>",
+        "ask an organization owner to run: mobe org invite <org>",
+    ]
+    assert "--user" not in steps[1]
 
 
 def test_login_next_steps_silent_when_organizations_exist(

@@ -7,7 +7,10 @@ import inspect
 from dataclasses import dataclass
 from typing import Any
 
-from .types import ResourceCloseOutcome, ResourceCloseState
+from mobe.core.runtime.ports import (
+    ResourceCloseOutcome,
+    ResourceCloseState,
+)
 
 
 @dataclass(slots=True)

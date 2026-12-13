@@ -202,12 +202,15 @@ class HostedPiScenario(base.Scenario):
             self.cli("agent", "grant", "worker", "--capability", "isolation", "--scope", "directory")
             self.cli("agent", "grant", "worker", "--capability", "send-to",
                      "--scope", json.dumps([driver]))
-            request(self.socket, "agent.secret.provider-write", {
-                "entryId": "at03-loopback", "fieldName": "apiKey", "value": LOOPBACK_KEY,
-            })
+            subprocess.run(
+                [self.python, "-m", "mobe.cli", "agent", "secret", "set", "--agent", "worker",
+                 "--service", "at03-loopback", "--field", "DEEPSEEK_API_KEY", "--no-validate", "--json"],
+                cwd=ROOT, env=self.env, input=LOOPBACK_KEY + "\n", text=True,
+                check=True, capture_output=True, timeout=base.CLI_BUDGET,
+            )
             request(self.socket, "agent.secret.grant", {
-                "actor": "worker", "grantId": "at03-loopback", "source": "user-provider",
-                "entryId": "at03-loopback", "fieldName": "apiKey",
+                "actor": "worker", "grantId": "at03-loopback", "source": "agent-private",
+                "entryId": "at03-loopback", "fieldName": "DEEPSEEK_API_KEY",
                 "environmentNames": ["DEEPSEEK_API_KEY"], "revision": 1,
             })
             # An explicit L0 record is an audit fact, not enforced isolation.

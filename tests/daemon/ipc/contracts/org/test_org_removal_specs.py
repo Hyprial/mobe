@@ -1,6 +1,6 @@
-"""Batch 1: org.execute / leave / remove / delete declarations.
+"""Batch 1: org.leave / org.remove / org.delete declarations.
 
-These four names are the member-lifecycle half of the remaining org methods.
+These three methods handle member and organization removal.
 Every handler forwards to the real IPC entry; ``org.delete`` is the OC7
 two-step deletion (preview, then confirmation of its ``operationId``) and
 declares the authority, journal and reachable sidecar codes without data.
@@ -23,9 +23,9 @@ _EXPECTED = (
     "org.acl.grant",
     "org.acl.ls",
     "org.acl.revoke",
+    "org.address",
     "org.create",
     "org.delete",
-    "org.execute",
     "org.fetch",
     "org.invite",
     "org.join",
@@ -35,6 +35,8 @@ _EXPECTED = (
     "org.publish",
     "org.remove",
     "org.repair",
+    "org.request",
+    "org.request_policy.set",
     "org.resolve",
     "org.use",
     "orgfs.checkout",
@@ -64,7 +66,6 @@ _EXPECTED = (
 )
 
 _RESULTS = {
-    "org.execute": {"org": "group-x", "spaceId": "space-x", "steps": []},
     "org.leave": {"org": "group-x", "spaceId": "space-x"},
     "org.remove": {"org": "group-x", "spaceId": "space-x"},
     "org.delete": {
@@ -84,14 +85,12 @@ _RESULTS = {
 }
 
 _PARAMS = {
-    "org.execute": {"link": "v2.payload"},
     "org.leave": {"org": "group-x"},
     "org.remove": {"org": "group-x", "user": "user:bob"},
     "org.delete": {"org": "group-x"},
 }
 
 _ENTRYPOINTS = {
-    "org.execute": "ipc_org_execute",
     "org.leave": "ipc_org_leave",
     "org.remove": "ipc_org_remove",
     "org.delete": "ipc_org_delete",
@@ -234,7 +233,7 @@ def test_revision_refresh_and_audit_accept_the_real_journal_shape() -> None:
     assert error is None, error.message if error is not None else ""
 
 
-def test_execute_keeps_no_holder_and_not_a_member_data(
+def test_join_keeps_no_holder_and_not_a_member_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -247,15 +246,16 @@ def test_execute_keeps_no_holder_and_not_a_member_data(
             app: Any,
             params: dict[str, Any],
             *,
+            declared_errors,
             code: str = code,
             data: dict[str, Any] = data,
         ) -> dict[str, Any]:
             raise DaemonRequestError(code, "real producer", data)
 
-        monkeypatch.setattr(org_ipc, "ipc_org_execute", failing)
+        monkeypatch.setattr(org_ipc, "ipc_org_join", failing)
         with pytest.raises(DaemonRequestError) as raised:
             MethodRegistry.from_bindings(ORG_BINDINGS).invoke(
-                object(), "org.execute", {"link": "v2.payload"}
+                object(), "org.join", {"link": "v2.payload"}
             )
         assert raised.value.code == code
         assert raised.value.data == data

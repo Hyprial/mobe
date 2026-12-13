@@ -31,10 +31,19 @@
 #   pr-hygiene from the rulesets. At any moment this file is on dev, the
 #   rulesets require pr-hygiene.
 # - Changing a pull request's base branch is an edited event, so it reruns
-#   only this check, not gate. A pull request retargeted onto dev or main
-#   (a stacked pull request whose base was merged) needs one push, or a close
-#   and reopen, before gate reports.
+#   only this check, not gate. A pull request whose base is changed onto dev
+#   or main after it was opened needs one push, or a close and reopen, before
+#   gate reports. Decide the base before opening: a node pull request
+#   intg/<line> -> dev has base dev from the start.
 # - Actions are pinned to the same commit SHAs as gate.yml.
+# - Owner ruling 2026-12-08: the architecture review checks a PR against the
+#   architecture rules, not its size. A second step of the same job requires a
+#   `## Architecture` section in the body exactly when architecture_review would
+#   hand the PR to the model (src/mobe/, generated outputs or their registry, a
+#   replay declaration). It reads the body and the changed-file list from the
+#   API (the file count must equal the pull's changed_files), so editing the
+#   body reruns only pr-hygiene, never gate. Reading pull files needs no scope
+#   beyond pull-requests: read.
 name: pr-hygiene
 
 on:
@@ -78,3 +87,21 @@ jobs:
           uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_hygiene.py \
             submitted-by --body-file "${RUNNER_TEMP}/pr-body.txt" \
             --pr-number "${PR_NUMBER}" --created-at "${created_at}"
+      - name: Require the Architecture section when the review reads the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" > "${RUNNER_TEMP}/arch-pr.json"
+          jq -j '.body // ""' "${RUNNER_TEMP}/arch-pr.json" > "${RUNNER_TEMP}/arch-body.txt"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files?per_page=100" \
+            | jq -s 'add // []' > "${RUNNER_TEMP}/arch-files.json"
+          expected="$(jq -er '.changed_files' "${RUNNER_TEMP}/arch-pr.json")"
+          listed="$(jq -er 'length' "${RUNNER_TEMP}/arch-files.json")"
+          if [ "${listed}" != "${expected}" ]; then
+            echo "PR 文件列表不完整：API 返回 ${listed} 个文件，changed_files 为 ${expected}" >&2
+            exit 1
+          fi
+          uv run --no-project --python "${PYTHON_VERSION}" python scripts/ci/check_pr_hygiene.py architecture-section \
+            --body-file "${RUNNER_TEMP}/arch-body.txt" --files-file "${RUNNER_TEMP}/arch-files.json"

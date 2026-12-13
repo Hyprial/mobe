@@ -172,7 +172,6 @@ class _ResumeSupportMixin:
             (domain, journal.forward_resource_token(start_id, ensure))
             for domain, ensure in (
                 ("route", "route.managed.ensure"),
-                ("session", "session.register"),
                 ("agent", "agent.bind"),
             )
             if ensure in owned

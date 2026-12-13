@@ -20,12 +20,8 @@ from mobe.core.engine.transfer.landing.registry import (
     LandingError,
     RegistryLandingAuthority,
 )
-from mobe.core.domain.cells.user_agent import (
-    CREATED,
-    USER_AGENT_NAME,
-    local_user_agent,
-    run_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.storage.support import FakeFacade
 from tests.identity.agents.registry.entity.support import (
@@ -41,7 +37,7 @@ REMOTE_ID_FORM = f"agent:{OWNER}:node-2:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
-    assert run_user_agent_ensure(app) == CREATED
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     return app, agent

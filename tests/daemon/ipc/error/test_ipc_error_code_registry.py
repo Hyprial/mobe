@@ -27,6 +27,22 @@ CLAUDE_CREDENTIAL_MISSING and PI_P2_LAUNCH_UNTRUSTED were never in this registry
 
 负责人 2026-12-05 批准：ORG_ACTOR_TIMEOUT joins the frozen set because the
 caller can receive it after the organization actor admits a command.
+
+Decision (S9 layer H, owner 2026-12-09): INTERACTIVE_CARRIER_STOP_FAILED is
+retired.  Its only producer was the in-place interactive-to-headless switch
+(``replaceInteractive``) deleted with ``lifecycle.start`` in S9 layer C+E; the
+owner approved deleting codes that nothing produces any more.
+
+owner 2026-12-08 批准（经 t1rd 转达，KP-223 gap B）：MODEL_GATEWAY_PROXY_UNSUPPORTED
+joins the frozen set; ``network.expose`` refuses a model-gateway exposure that
+would send a PROXY v2 preface, because Magpie answers such a connection with 400.
+
+Decision (feed/recap #746 Slice 3, 2026-12-13): BLOCK_NOT_FOUND and
+BLOCK_NOT_PUBLISHABLE join the frozen set as ``conversations.block.edit`` and
+``feed.blocks.publish`` become live daemon handlers.
+
+Decision (feed/recap #746 Slice 4c, 2026-12-13): FEED_REF_INVALID joins the
+frozen set as ``feed.blocks.ref.resolve`` becomes a live daemon handler.
 """
 
 from __future__ import annotations
@@ -46,6 +62,7 @@ FROZEN_CODES = frozenset(
     {
         "MODEL_CONFIGURATION_INVALID",
         "MODEL_CONFIGURATION_CONFLICT",
+        "PROXY_REVISION_CONFLICT",
         "MODEL_CONFIGURATION_INCOMPLETE",
         "MODEL_OPERATION_CAPACITY_EXCEEDED",
         "MODEL_SESSION_BUSY",
@@ -97,6 +114,9 @@ FROZEN_CODES = frozenset(
         "USER_AGENT_IMMUTABLE",
         "CONVERSATION_NOT_FOUND",
         "CONVERSATION_NOT_MEMBER",
+        "BLOCK_NOT_FOUND",
+        "BLOCK_NOT_PUBLISHABLE",
+        "FEED_REF_INVALID",
         "AGENT_NOT_FOUND",
         "INVALID_AGENT_NAME",
         "AGENT_SECRET_RESOLUTION_FAILED",
@@ -145,7 +165,6 @@ FROZEN_CODES = frozenset(
         "IDENTITY_OVERRIDE_FORBIDDEN",
         "IDENTITY_SOURCE_UNAVAILABLE",
         "IDENTITY_UNBOUND",
-        "INTERACTIVE_CARRIER_STOP_FAILED",
         "INVALID_AGENT_NAME",
         "INVALID_ARGUMENT",
         "INVALID_CHANNEL_LEASE",
@@ -175,6 +194,7 @@ FROZEN_CODES = frozenset(
         # offending path and carries the same grow-only contract as the rest.
         "ORGFS_INVALID_SPACE_DIRECTORY",
         "ORGFS_LAYOUT_UNSUPPORTED",
+        "ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG",
         "ORG_ACL_GRANT_FORBIDDEN",
         "ORG_ACL_GRANT_NOT_OWNED",
         "ORG_ACL_WRITE_DENIED",
@@ -286,6 +306,12 @@ FROZEN_CODES = frozenset(
         "cross-space-uri",
         "invalid-uri",
         "ORG_ACTOR_TIMEOUT",
+        "MODEL_GATEWAY_PROXY_UNSUPPORTED",
+        "REQUEST_PENDING",
+        "REQUEST_EXPIRED",
+        "ORG_REQUESTS_CLOSED",
+        "ORG_REQUEST_OWNER_UNSUPPORTED",
+        "ORG_REQUEST_AUTHORITY_CHANGED",
     }
 )
 
@@ -442,3 +468,15 @@ def test_every_ipc_errors_attribute_used_in_src_exists() -> None:
             ):
                 missing.append(f"{path.relative_to(SRC)}:{node.lineno}: ipc_errors.{node.attr}")
     assert missing == []
+
+
+def test_the_interactive_carrier_stop_code_is_gone_from_the_registry() -> None:
+    from mobe.error import codes
+    from mobe.kernel.impl.contracts.daemon import ipc_errors as kernel_ipc_errors
+
+    name = "INTERACTIVE_CARRIER_STOP_FAILED"
+    assert not hasattr(codes, name)
+    assert not hasattr(ipc_errors, name)
+    assert not hasattr(kernel_ipc_errors, name)
+    assert name not in ipc_errors.ALL_CODES
+    assert name not in FROZEN_CODES

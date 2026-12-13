@@ -12,9 +12,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.application.onboarding.errors import (
-    OnboardingGatewayError,
-)
 from mobe.core.edge.api.request_catalog.onboarding import (
     CallContext,
     Surface,
@@ -27,11 +24,6 @@ from mobe.core.edge.api.request_catalog.onboarding.handlers import (
     auth_operation_get,
     auth_relogin,
     onboarding_device_ensure,
-    onboarding_first_run_begin,
-    onboarding_first_run_bind,
-    onboarding_first_run_cancel,
-    onboarding_first_run_confirm,
-    onboarding_first_run_skip,
     onboarding_initialize,
     onboarding_status,
 )
@@ -40,7 +32,7 @@ from mobe.core.edge.api.request_catalog.onboarding.specs import (
     ONBOARDING_SPECS,
     REGISTRATION_UNAVAILABLE,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, OnboardingGatewayError, ipc_errors
 
 SURFACE = Surface("home-binding", "host-control", "view", "generation-1")
 CONTEXT = CallContext(
@@ -144,11 +136,6 @@ def test_bindings_cover_all_declared_specs_in_declaration_order():
         "onboarding.initialize": onboarding_initialize,
         "auth.logout": auth_logout,
         "auth.relogin": auth_relogin,
-        "onboarding.firstRun.begin": onboarding_first_run_begin,
-        "onboarding.firstRun.bind": onboarding_first_run_bind,
-        "onboarding.firstRun.confirm": onboarding_first_run_confirm,
-        "onboarding.firstRun.cancel": onboarding_first_run_cancel,
-        "onboarding.firstRun.skip": onboarding_first_run_skip,
     }
 
 

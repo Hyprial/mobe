@@ -803,7 +803,14 @@ def main() -> int:
         for row in report["violations"]:
             print(mrules.describe(row) or f"{row['kind']}: {row.get('path', '-')}:{row.get('line', 0)} {row.get('detail', '')}".rstrip(), file=sys.stderr)
         return int(report["status"] != "PASS")
+    import check_cell_permission_boundary as cell_boundary
+
     report = scan(args.root, args.base_ref, sync_baseline_targets=args.sync_baseline_targets)
+    boundary_findings, boundary_problems = cell_boundary.scan_tree(args.root.resolve())
+    for detail in cell_boundary.run_negative_controls() + boundary_problems + [f.render() for f in boundary_findings]:
+        report["violations"].append({"kind": "cell-permission-boundary", "detail": detail})
+        print(detail, file=sys.stderr)
+        report["status"] = "FAIL"
     text = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     for row in (*report["violations"], *report["mDiagnostics"]):
         if (line := mrules.describe(row)):

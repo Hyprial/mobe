@@ -178,6 +178,32 @@ def test_received_tty_has_cloexec(pty, monkeypatch, atomic):
         assert not initially_inheritable
 
 
+def test_tty_viewer_limit_honours_environment_override(monkeypatch) -> None:
+    from mobe.kernel.impl.ipc import client
+
+    monkeypatch.delenv("MOBE_TTY_VIEWER_MAX_SECONDS", raising=False)
+    assert client._tty_viewer_max_seconds() == client._TTY_VIEWER_MAX_SECONDS
+    monkeypatch.setenv("MOBE_TTY_VIEWER_MAX_SECONDS", "7200")
+    assert client._tty_viewer_max_seconds() == 7200.0
+    monkeypatch.setenv("MOBE_TTY_VIEWER_MAX_SECONDS", "0")
+    assert client._tty_viewer_max_seconds() == 0.0
+    for invalid in ("-1", "not-a-number", "inf", "nan"):
+        monkeypatch.setenv("MOBE_TTY_VIEWER_MAX_SECONDS", invalid)
+        assert client._tty_viewer_max_seconds() == client._TTY_VIEWER_MAX_SECONDS
+
+
+def test_zero_viewer_limit_keeps_the_attachment_until_it_ends(ipc_root, pty, monkeypatch) -> None:
+    monkeypatch.setenv("MOBE_TTY_VIEWER_MAX_SECONDS", "0")
+    host = Host("attach")
+    host.program = "import time; time.sleep(0.6)"
+    with serving(ipc_root / "s", host):
+        result = daemon_request(
+            "agent.tui.attach", socket_path=ipc_root / "s", tty_fd=pty[1], timeout=3
+        )
+    assert result == {"state": "attach", "terminal": "member-ref"}
+    assert host.viewer.wait(timeout=3) == 0
+
+
 def test_started_viewer_timeout_releases_connection(ipc_root, pty, monkeypatch):
     from mobe.kernel.impl.ipc import client
 

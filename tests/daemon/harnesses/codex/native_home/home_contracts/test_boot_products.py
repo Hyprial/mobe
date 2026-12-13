@@ -92,6 +92,68 @@ def test_boot_products_pass_on_the_second_prepare(tmp_path: Path) -> None:
     _prepare(projection, native, sessions, codex)
 
 
+CODEX_0171_AFTER_ONE_TURN = (
+    ".sandbox_migration",
+    ".sqlite-maintenance.lock",
+    "app-server-control/app-server-startup.lock",
+    "goals_1.sqlite",
+    "goals_1.sqlite-shm",
+    "goals_1.sqlite-wal",
+    "installation_id",
+    "logs_2.sqlite",
+    "logs_2.sqlite-shm",
+    "logs_2.sqlite-wal",
+    "memories_1.sqlite",
+    "memories_1.sqlite-shm",
+    "memories_1.sqlite-wal",
+    "queue_1.sqlite",
+    "queue_1.sqlite-shm",
+    "queue_1.sqlite-wal",
+    "session_index.jsonl.lock",
+    "state_5.sqlite",
+    "state_5.sqlite-shm",
+    "state_5.sqlite-wal",
+    "thread_history_1.sqlite",
+    "thread_history_1.sqlite-shm",
+    "thread_history_1.sqlite-wal",
+    "thread-writer-locks/.coordination.lock",
+    "thread-writer-locks/01a2594b-5477-7e11-bc38-7d0df185478a.lock",
+)
+
+
+def test_codex_0171_layout_after_one_turn_passes_the_relaunch_prepare(tmp_path: Path) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    _prepare(projection, native, sessions, codex)
+    for relative in CODEX_0171_AFTER_ONE_TURN:
+        item = native / relative
+        item.parent.mkdir(parents=True, exist_ok=True)
+        item.touch(mode=0o600)
+    (native / "session_index.jsonl").write_text(
+        '{"id":"01a2594b-5477-7e11-bc38-7d0df185478a","thread_name":"inbox batch",'
+        '"updated_at":"2026-12-09T05:34:31.936780871Z"}\n',
+        encoding="utf-8",
+    )
+    marker = native / "tui-thread-reference-capabilities" / "01a2594b-5477-7e11-bc38-7d0df185478a"
+    marker.parent.mkdir()
+    marker.touch()
+    _prepare(projection, native, sessions, codex)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["session_index.jsonl.bak", "session_index.json", "archive/session_index.jsonl"],
+)
+def test_session_index_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
+    projection, native, sessions = _roots(tmp_path)
+    codex = _codex_bin(tmp_path)
+    candidate = native / relative
+    candidate.parent.mkdir(parents=True, exist_ok=True)
+    candidate.touch()
+    with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
+        _prepare(projection, native, sessions, codex)
+
+
 @pytest.mark.parametrize(('body', 'admitted'), [
     (b'[tui]\nscreen_reader_detection_done = true\n', True),
     (b'[tui]\nscreen_reader_detection_done = false\n', False),

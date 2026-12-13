@@ -8,7 +8,8 @@ import sys
 import pytest
 
 from mobe.core.app.onboarding.lifecycle.admission import BootstrapAdmission
-from mobe.core.app.configuration.ownership import DaemonOwnershipBusy, DaemonStateOwnershipFence
+from mobe.core.app.configuration.ownership import DaemonStateOwnershipFence
+from mobe.kernel import DaemonOwnershipBusy
 from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock, IdentityRecordError
 from mobe.kernel import process_birth_identity
 

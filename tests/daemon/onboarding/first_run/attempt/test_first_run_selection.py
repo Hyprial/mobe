@@ -34,8 +34,7 @@ def _registry(tmp_path: Path) -> tuple[AgentRegistry, SecretResolver]:
     return registry, SecretResolver(home, registry)
 
 
-def _grant(resolver: SecretResolver, registry: AgentRegistry, actor: str, revision: int) -> None:
-    resolver.write_user_provider("deepseek", {"apiKey": "sentinel"})
+def _grant(registry: AgentRegistry, actor: str, revision: int) -> None:
     registry.grant_secret(
         actor,
         grant_id="model-deepseek",
@@ -56,7 +55,8 @@ def test_the_selection_reads_agent_incarnation_config_and_grant(tmp_path):
             provider="deepseek",
             model="deepseek-flash",
         )
-        _grant(resolver, registry, agent.actor, 1)
+        resolver.create_user_provider("deepseek", {"apiKey": "sentinel"})
+        _grant(registry, agent.actor, 1)
         uri = registry.uri_for(agent.actor)
 
         selection = agent_selection_reader(registry)(uri)
@@ -71,7 +71,7 @@ def test_the_selection_reads_agent_incarnation_config_and_grant(tmp_path):
         assert selection.credential.entity_token == agent.entity_token
         assert selection.credential.revision == 1
 
-        _grant(resolver, registry, agent.actor, 2)
+        _grant(registry, agent.actor, 2)
         changed = agent_selection_reader(registry)(uri)
         assert changed is not None
         assert changed.credential.revision == 2
@@ -87,7 +87,8 @@ def test_no_credential_foreign_uri_or_ambiguous_grant_is_not_current(tmp_path):
         reader = agent_selection_reader(registry)
         assert reader(registry.uri_for(agent.actor)) is None
         assert reader("agent:someone@elsewhere:x:y") is None
-        _grant(resolver, registry, agent.actor, 1)
+        resolver.create_user_provider("deepseek", {"apiKey": "sentinel"})
+        _grant(registry, agent.actor, 1)
         registry.grant_secret(
             agent.actor,
             grant_id="second-grant",

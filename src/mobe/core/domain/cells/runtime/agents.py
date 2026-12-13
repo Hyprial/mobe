@@ -38,7 +38,7 @@ Decision notes (phase B, S8 attach):
 - custody=external is enforced, not only described (S8 review):
   ``refuse_external_launch`` is called by every daemon path that would
   launch or bind a daemon-supervised harness (harness-bound ``agent.create``,
-  ``agent.start.preflight``, the ``lifecycle.start`` funnel), and
+  and the daemon's internal start funnel), and
   ``refuse_reserved_capabilities`` keeps ``agent.create`` from writing the
   ``custody`` fact, so only ``agent.attach`` creates an external agent.
   Both refuse with the existing ``INVALID_ARGUMENT`` code.
@@ -265,7 +265,7 @@ def refuse_custody_launch(
     *,
     owner: str | None = None,
 ) -> None:
-    """The S8 custody guards of ``agent.create`` and ``agent.start.preflight``.
+    """The S8 custody guards of ``agent.create``.
 
     *agent* is the record already registered under the requested name, or
     None.  A new agent may not carry the reserved ``custody`` capability; an
@@ -283,9 +283,7 @@ def refuse_custody_launch(
         refuse_foreign_owner_launch(agent, owner)
     harness = params.get("harness")
     bound = isinstance(harness, str) and bool(harness)
-    if method == "agent.start.preflight" or (
-        method == "agent.create" and params.get("existing") == "reuse" and bound
-    ):
+    if method == "agent.create" and params.get("existing") == "reuse" and bound:
         refuse_external_launch(agent)
 
 

@@ -42,7 +42,7 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   The tag must equal `v` + `VERSION`; the exact `## [<version>]` section must
   contain a non-empty bullet. Empty headings, examples in code blocks, and
   prefix matches do not count. `release-tag` checks the target SHA before tag
-  creation; `github-publish` checks before building/publishing a formal release.
+  creation; `wheel-release.yml` checks before building/publishing a formal release.
   The track-only wheel lane still rejects `v*` and has a defensive pre-build
   check. Movable `internal`/`nightly`/`stable` tracks are unchanged.
 - [ ] Set the release base version in the root `VERSION` file. The current
@@ -61,10 +61,13 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   not already exist. Existing release tags are immutable and must not move.
   The only movable tag refs are `internal`, `nightly`, and `stable`.
   Do not move them by hand. `internal` follows dev without a separate version
-  bump. The formal v* path in `github-publish.yml::publish` is the sole stable
+  bump. The formal v* path in `release-tag.yml::tags` is the sole stable
   writer, after CHANGELOG/VERSION and publication gates. It also applies the
-  nightly stable floor; nightly-promote retains its same-SHA, fresh double-green
-  checks and applies the same floor even without a green candidate.
+  nightly stable floor; release-nightly-promote.yml promotes a maintainer-dispatched dev
+  candidate only after four evidence items PASS (nightly-full on the
+  candidate, the latest completed green dev-push gate with the candidate an
+  ancestor of its head, E2E-004 and macOS isolated E2E on the same SHA) and
+  applies the same floor even without a green candidate.
   Neither path may roll a newer nightly back. See Allen's 2026-10-26 ruling in
   `docs/guides/upgrade-tracks.md`.
 - [ ] Confirm the diff contains no unrelated release-time cleanup or

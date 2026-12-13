@@ -37,7 +37,7 @@ func joinGrantMesh(t *testing.T) *grantMesh {
 	mesh := &grantMesh{a: start(t, "grant-a", derp), b: start(t, "grant-b", derp), c: start(t, "grant-c", derp), accepted: &atomic.Int64{}}
 	initNode(t, mesh.a, mesh.a, "tn", []membership.Member{mesh.a.row})
 	for _, member := range []*node{mesh.b, mesh.c} {
-		invite := issue(t, mesh.a, member, "invite-"+member.row.DeviceID)
+		invite := issue(t, mesh.a, "invite-"+member.row.DeviceID)
 		call(t, member, "invite-redeem", membership.RedeemParams{OperationID: "join-" + member.row.DeviceID, Invite: invite})
 	}
 	for _, n := range []*node{mesh.b, mesh.c, mesh.a} {

@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
-import time
 
 from mobe.daemon import ensure_device_key
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
@@ -19,7 +18,7 @@ from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.identity import address_path, device_key_path
+from mobe.identity import address_path, device_key_path, read_device_record
 
 ORG = 'group-device-smoke'
 OWNER = 'owner@example'
@@ -62,21 +61,24 @@ def run(binary, relay_binary):
                 ups.append(up)
             runtime = OrgFsRuntime(root / 'orgfs', node_id='a1', author='user:' + OWNER)
 
+            existing_roster = {}
+            for home in homes:
+                record = read_device_record(home)
+                assert record is not None
+                entry = existing_roster.setdefault(record.owner, {'username': record.owner, 'devices': []})
+                entry['devices'].append({'deviceUid': record.device_id, 'masterPublic': record.client_public,
+                                         'serverPublic': record.server_public, 'address': address_path(home).read_text().strip()})
+
             def service():
                 return OrgNetworkService(fs=runtime.facade, home=homes[0], node_id='a1', owner=OWNER,
-                                         invalid_devices=InvalidDeviceQuarantine(),
+                                         invalid_devices=InvalidDeviceQuarantine(), owner_cell_roster=lambda _org: existing_roster,
                                          membership_request=controllers[0].membership_request,
                                          read_own_address=lambda: address_path(homes[0]).read_text().strip())
 
             created = service().create(ORG)
             space = created['spaceId']
-            service().invite(ORG, USER)
-            for index, device in enumerate(('b1', 'b2'), start=1):
-                invite = controllers[0].membership_request('invite-create', {
-                    'operationId': 'invite-' + device, 'tailnetId': space, 'owner': 'bob@example',
-                    'expiresAtMs': int(time.time() * 1000) + 600000})['invite']
-                controllers[index].membership_request('invite-redeem', {
-                    'operationId': 'redeem-' + device, 'invite': invite})
+            runtime.facade.invite(space, USER, 'rw')
+            runtime.facade.invite(created['aclSpaceId'], USER, 'ro')
 
             def read():
                 table = controllers[0].membership_request('membership-status', {'tailnetId': space})['tailnets'][0]

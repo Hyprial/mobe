@@ -229,9 +229,11 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     root = get_command(_cli_root_app)
     daemon = root.commands["daemon"]
     assert hasattr(daemon, "commands")
-    assert {"status", "start", "run", "stop", "restart", "upgrade", "service"} == set(
+    assert {"status", "start", "run", "stop", "restart", "upgrade", "service", "proxy"} == set(
         daemon.commands
     )
+    assert set(daemon.commands["proxy"].commands) == {"show", "set", "reset", "test"}
+    assert set(daemon.commands["proxy"].commands["set"].commands) == {"auto", "off", "custom"}
     service_group = daemon.commands["service"]
     assert hasattr(service_group, "commands")
     assert {"install", "uninstall", "status"} == set(service_group.commands)
@@ -244,7 +246,14 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     assert "set" in routine.commands
     user = root.commands["user"]
     assert hasattr(user, "commands")
-    assert {"add", "key", "list", "provider", "show"} == set(user.commands)
+    assert {"add", "device", "key", "list", "show"} == set(user.commands)
+    device = user.commands["device"]
+    assert set(device.commands) == {"approve", "pairing", "receiver", "register-local", "status"}
+    assert set(device.commands["receiver"].commands) == {"vote", "select"}
+    assert set(device.commands["pairing"].commands) == {"propose", "confirm", "join"}
+    provider = root.commands["provider"]
+    assert hasattr(provider, "commands")
+    assert {"list", "login", "logout"} == set(provider.commands)
     key = user.commands["key"]
     assert hasattr(key, "commands")
     assert set(key.commands) == {"renew", "revoke", "rotate", "status"}
@@ -490,19 +499,20 @@ def test_mutually_exclusive_batch_cursors_fail_before_any_daemon_request() -> No
         message_batch(source="probe", cursor="before", after_cursor="after", json_output=True)
 
 
-def test_upgrade_help_hides_one_shot_source_options() -> None:
-    """R5 hides the internal one-shot source flags from help; they stay usable."""
+def test_upgrade_removes_git_source_options() -> None:
+    """The script track replaces all one-shot Git source options."""
 
     result = CliRunner().invoke(_cli_root_app, ["daemon", "upgrade", "--help"])
 
     assert result.exit_code == 0
     assert "--source" not in result.output
     assert "--ref" not in result.output
-    # Hiding is a help change, not a deletion: the option objects still parse.
+    assert "--tag" not in result.output
     upgrade_group = get_command(_cli_root_app).commands["daemon"].commands["upgrade"]
     option_names = {
         option
         for param in upgrade_group.params
         for option in getattr(param, "opts", ())
     }
-    assert {"--source", "--ref"} <= option_names
+    assert {"--source", "--ref", "--tag"}.isdisjoint(option_names)
+    assert "--allow-downgrade" in option_names

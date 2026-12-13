@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from typing import Any
 import pytest
 import mobe.core.edge.adapters.platform.lark.worker.entry as lark_worker
+from mobe.core.app.composition.platform_workers import lark as lark_root
 from mobe.core.edge.adapters.platform.lark import HarnessDelivery, ReconcileReport
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.edge.adapters.platform.lark.worker.bridge import _serve_reply_bridge
@@ -85,7 +86,7 @@ def test_worker_persists_reply_reaction_intent_before_control_receipt() -> None:
 
 
 def test_running_worker_stream_staleness_is_visible_in_runtime_status(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     script = _write(
         tmp_path,
@@ -110,11 +111,11 @@ def test_running_worker_stream_staleness_is_visible_in_runtime_status(
             time.sleep(0.05)
         """,
     )
-    launcher = _launcher(tmp_path, script)
+    launcher = _launcher(tmp_path, script, actor_host=actor_host)
     supervisor = AdapterRuntime(
         launcher,
         ChannelConfiguration(gateways=(_gateway(),)),
-    )
+    actor_host=actor_host)
     try:
         assert supervisor.start("lark-test") is True
         deadline = time.monotonic() + 3.0
@@ -142,7 +143,7 @@ def test_running_worker_stream_staleness_is_visible_in_runtime_status(
 
 
 def test_running_worker_pin_query_failure_reaches_daemon_event_stream(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     script = _write(
         tmp_path,
@@ -167,9 +168,9 @@ def test_running_worker_pin_query_failure_reaches_daemon_event_stream(
         """,
     )
     supervisor = AdapterRuntime(
-        _launcher(tmp_path, script),
+        _launcher(tmp_path, script, actor_host=actor_host),
         ChannelConfiguration(gateways=(_gateway(),)),
-    )
+    actor_host=actor_host)
     try:
         assert supervisor.start("lark-test") is True
         deadline = time.monotonic() + 3.0
@@ -192,7 +193,7 @@ def test_running_worker_pin_query_failure_reaches_daemon_event_stream(
 
 
 def test_running_worker_history_check_is_explicit_and_not_online(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     script = _write(
         tmp_path,
@@ -211,9 +212,9 @@ def test_running_worker_history_check_is_explicit_and_not_online(
         """,
     )
     supervisor = AdapterRuntime(
-        _launcher(tmp_path, script),
+        _launcher(tmp_path, script, actor_host=actor_host),
         ChannelConfiguration(gateways=(_gateway(),)),
-    )
+    actor_host=actor_host)
     try:
         assert supervisor.start("lark-test") is True
         deadline = time.monotonic() + 3.0
@@ -307,7 +308,7 @@ def test_worker_stale_rebuild_uses_documented_numeric_exit_code() -> None:
 
 
 def test_ready_wait_exposes_health_from_the_same_buffer(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     class Process:
         stdout = None
@@ -332,7 +333,7 @@ def test_ready_wait_exposes_health_from_the_same_buffer(
         name="lark-test",
         ready_fd=ready_read,
         startup_timeout=1.0,
-    )
+    actor_host=actor_host)
     try:
         os.write(
             ready_write,
@@ -358,7 +359,7 @@ def test_ready_wait_exposes_health_from_the_same_buffer(
         assert not worker._ready_thread.is_alive()
 
 
-def test_exit_75_worker_is_restarted_with_supervisor_backoff(tmp_path: Path) -> None:
+def test_exit_75_worker_is_restarted_with_supervisor_backoff(tmp_path: Path, actor_host) -> None:
     spawn_log = tmp_path / "spawns.log"
     script = _write(
         tmp_path,
@@ -383,7 +384,7 @@ def test_exit_75_worker_is_restarted_with_supervisor_backoff(tmp_path: Path) -> 
         raise SystemExit(75)
         """,
     )
-    launcher = _launcher(tmp_path, script)
+    launcher = _launcher(tmp_path, script, actor_host=actor_host)
     launcher.env["SPAWN_LOG"] = str(spawn_log)
     # The back-off is DRIVEN, ⛔ not waited for.  This test needs three
     # different answers to "has the retry delay elapsed" in one run -- yes,
@@ -397,7 +398,7 @@ def test_exit_75_worker_is_restarted_with_supervisor_backoff(tmp_path: Path) -> 
         ChannelConfiguration(gateways=(_gateway(),)),
         retry_interval=0.25,
         clock=lambda: now[0],
-    )
+    actor_host=actor_host)
     try:
         assert supervisor.start("lark-test") is True
         first = supervisor._processes["lark-test"]
@@ -572,7 +573,7 @@ def test_worker_main_identity_lookup_failure_leaves_a_telemetry_trace(
         lambda: (900.0, 3600.0, 0.02, 0.02),
     )
 
-    assert lark_worker.main(["lark-test"]) == 0
+    assert lark_root.main(["lark-test"]) == 0
     assert len(resolvers) == 1
 
     capsys.readouterr()  # drop startup telemetry (online/health lines)
@@ -647,9 +648,9 @@ def test_worker_main_ready_runs_one_reconcile_then_becomes_healthy(
 
 
 def test_reload_gateways_adds_new_adapter_without_touching_running_workers(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
-    supervisor = _online_supervisor(tmp_path)
+    supervisor = _online_supervisor(tmp_path, actor_host=actor_host)
     try:
         before = supervisor._processes["lark-test"]
         assert before.running
@@ -685,9 +686,9 @@ def test_reload_gateways_adds_new_adapter_without_touching_running_workers(
 
 
 def test_reload_gateways_removes_config_but_keeps_the_worker_running(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
-    supervisor = _online_supervisor(tmp_path)
+    supervisor = _online_supervisor(tmp_path, actor_host=actor_host)
     try:
         summary = supervisor.reload_gateways(ChannelConfiguration(gateways=()))
 
@@ -703,7 +704,7 @@ def test_reload_gateways_removes_config_but_keeps_the_worker_running(
 
 
 def test_removed_but_running_worker_stays_visible_in_status(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     """No ghost window: a worker outliving its config must stay reportable.
 
@@ -711,7 +712,7 @@ def test_removed_but_running_worker_stays_visible_in_status(
     running worker from every view and this test goes red.
     """
 
-    supervisor = _online_supervisor(tmp_path)
+    supervisor = _online_supervisor(tmp_path, actor_host=actor_host)
     try:
         supervisor.reload_gateways(ChannelConfiguration(gateways=()))
 
@@ -731,8 +732,8 @@ def test_removed_but_running_worker_stays_visible_in_status(
     assert supervisor.status() == ()
 
 
-def test_reload_gateways_reports_changed_entries(tmp_path: Path) -> None:
-    supervisor = _online_supervisor(tmp_path)
+def test_reload_gateways_reports_changed_entries(tmp_path: Path, actor_host) -> None:
+    supervisor = _online_supervisor(tmp_path, actor_host=actor_host)
     try:
         summary = supervisor.reload_gateways(
             ChannelConfiguration(

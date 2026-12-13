@@ -1,0 +1,49 @@
+/*
+ * Decision record (GUI rework P2 layer 7, 2026-12-09; P2-plan §1.9):
+ * - Layout of the avatar page body only; spacing, type and colour come from --ui-* tokens. The page frame and its back
+ *   control are F's ShellPage. The file input is visually hidden and opened by its button.
+ */
+.avatar-page,
+.avatar-page__section,
+.avatar-page__upload {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.avatar-page__preview,
+.avatar-page__row,
+.avatar-page__choices {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.avatar-page__current,
+.avatar-page__note {
+  margin: 0;
+  font-size: var(--ui-text-sm);
+  color: var(--ui-ink-3);
+}
+
+.avatar-page__heading {
+  margin: 0;
+  font-size: var(--ui-text-md);
+  font-weight: var(--ui-weight-semibold);
+  color: var(--ui-ink-1);
+}
+
+.avatar-page__file {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.avatar-page__footer {
+  display: flex;
+  justify-content: flex-end;
+}

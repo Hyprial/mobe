@@ -1,18 +1,15 @@
 import { render, screen } from '@testing-library/react';
+import { openRail } from './org-render';
 import userEvent from '@testing-library/user-event';
 import {
   DomainError,
   EnvelopeError,
-  HttpError,
-  TransportError,
   type DispatchState,
   type RequestDiagnostics,
 } from '../../../src/client';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
-import { createBackendConnection } from '../../../src/app/backend';
 import type { OrgStore } from '../../../src/features/org/impl/domain/context';
 import { OrgDomainProvider, UNWIRED_SOURCE } from '../../../src/features/org/impl/domain/context';
-import { createOrgLiveSource } from '../../../src/features/org/impl/domain/live-source';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
 import {
@@ -64,7 +61,6 @@ const DETAIL_METHODS = [
   'orgfs.members',
   'orgfs.status',
   'orgfs.ls',
-  'orgfs.trash',
 ];
 
 const LIST_RESULT = {
@@ -130,49 +126,6 @@ describe('org request adapter', () => {
 });
 
 describe('org live source', () => {
-  it('dispatches a cataloged org.fetch once while retaining org.list reads', async () => {
-    const fetched = {
-      requestedSources: [],
-      responseCount: 0,
-      receivedCount: 0,
-      rejectedCount: 0,
-      candidates: [],
-    };
-    const port = fakePort((method) => method === 'org.fetch' ? fetched : LIST_RESULT);
-    const connection = createBackendConnection({
-      async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
-        return await port.request(method, params as Record<string, unknown>) as TResult;
-      },
-    }, {
-      interfaceVersion: 1,
-      driver: 'daemon',
-      phase: 'ready',
-      generation: 'org-fetch-gate',
-      catalogDigest: 'sha256:org-fetch-gate',
-      methods: [
-        { name: 'org.list', callable: true, state: 'available', mutates: false },
-        { name: 'org.fetch', callable: true, state: 'available', mutates: true },
-        { name: 'org.network', callable: true, state: 'available', mutates: false },
-        { name: 'hosts', callable: true, state: 'available', mutates: false },
-        { name: 'orgfs.spaces', callable: true, state: 'available', mutates: false },
-        { name: 'orgfs.status', callable: true, state: 'available', mutates: false },
-        { name: 'orgfs.ls', callable: true, state: 'available', mutates: false },
-        { name: 'orgfs.trash', callable: true, state: 'available', mutates: false },
-      ],
-    });
-    const source = createOrgLiveSource(connection.client);
-    const store = memoryStore(source.initial);
-    const gateway = source.createGateway(store);
-    await expect(gateway.syncContext()).resolves.toMatchObject({
-      kind: 'ok',
-      value: fetched,
-    });
-    expect(port.calls.filter((call) => call.method === 'org.fetch')).toEqual([{
-      method: 'org.fetch', params: { timeoutSeconds: 2, requestMode: 'neighbors' },
-    }]);
-    await expect(gateway.refresh(null)).resolves.toMatchObject({ kind: 'ok' });
-    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(1);
-  });
 
   it('does not call org.fetch on mount; refresh is the only automatic read', async () => {
     const port = fakePort(() => LIST_RESULT);
@@ -192,7 +145,6 @@ describe('org live source', () => {
       { method: 'orgfs.members', params: { spaceId: 'space-team' } },
       { method: 'orgfs.status', params: { spaceId: 'space-team' } },
       { method: 'orgfs.ls', params: { spaceId: 'space-team', recursive: true } },
-      { method: 'orgfs.trash', params: { spaceId: 'space-team' } },
     ]);
   });
 
@@ -298,19 +250,6 @@ describe('org live source', () => {
     expect(port.calls.filter((call) => call.method === 'orgfs.members')).toEqual([
       { method: 'orgfs.members', params: { spaceId: 'space-team' } },
     ]);
-
-    const user = userEvent.setup();
-    render(
-      <OrgDomainProvider source={{ ...source, initial: store.get(), autoload: false }}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
-      </OrgDomainProvider>,
-    );
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    await user.click(screen.getByRole('tab', { name: '成员' }));
-    await user.click(screen.getByRole('button', { name: /查看成员.*bob/ }));
-    const association = screen.getByText('在本组织的 Agent').parentElement;
-    expect(association).toHaveTextContent(ORG_COPY.unknown);
-    expect(association).not.toHaveTextContent('没有 Agent');
   });
 
   it('keeps people unknown when orgfs.members fails', async () => {
@@ -490,14 +429,15 @@ describe('org live source', () => {
     expect(store.get().orgs).toBeNull();
   });
 
-  it('keeps the previous current org while it is still listed', async () => {
-    const source = createOrgLiveSourceForPort(fakePort(() => LIST_RESULT));
+  it('falls back to the first org when the daemon marks no current org', async () => {
+    const rows = { ...LIST_RESULT, orgs: LIST_RESULT.orgs.map((org) => ({ ...org, current: false })) };
+    const source = createOrgLiveSourceForPort(fakePort(() => rows));
     const store = memoryStore({ ...source.initial, currentOrgId: 'group-acme-lab' });
     await source.createGateway(store).refresh(null);
-    expect(store.get().currentOrgId).toBe('group-acme-lab');
+    expect(store.get().currentOrgId).toBe(rows.orgs[0].org);
   });
 
-  it('uses daemon current only for the initial browser selection', async () => {
+  it('keeps daemon current when refreshing a different viewed org', async () => {
     const rows = {
       orgs: [
         { org: 'group-team', spaceId: 'space-team', role: 'member', devices: 2, state: 'active', kind: 'work', current: false },
@@ -511,9 +451,12 @@ describe('org live source', () => {
     expect(store.get().orgs?.map((org) => org.kind)).toEqual(['work', 'work']);
     expect(store.get().currentOrgId).toBe('group-acme');
 
-    store.update((snapshot) => ({ ...snapshot, currentOrgId: 'group-team' }));
-    await source.createGateway(store).refresh(null);
-    expect(store.get().currentOrgId).toBe('group-team');
+    const gateway = source.createGateway(store);
+    await gateway.refresh('group-team');
+    expect(store.get().details['group-team']).toBeDefined();
+    expect(store.get().currentOrgId).toBe('group-acme');
+    await gateway.refresh(null);
+    expect(store.get().currentOrgId).toBe('group-acme');
   });
 
   it('loads shared Agent organization visibility from targets', async () => {
@@ -654,150 +597,6 @@ describe('org live source', () => {
       readError: ORG_COPY.responseUnreadable,
     });
   });
-
-  it('syncContext calls org.fetch once and returns counts and candidates', async () => {
-    const port = fakePort(() => ({
-      requestedSources: ['node-2', 'node-3'],
-      responseCount: 2,
-      receivedCount: 1,
-      rejectedCount: 1,
-      candidates: [
-        {
-          path: '/tmp/example/pending.json',
-          version: 7,
-          publisher: 'user:lin',
-          receivedAt: '2026-11-02T09:30:00Z',
-          source: 'node-2',
-        },
-      ],
-    }));
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toMatchObject({
-      kind: 'ok',
-      value: { responseCount: 2, receivedCount: 1, rejectedCount: 1 },
-    });
-    expect(port.calls).toHaveLength(1);
-    expect(port.calls[0].method).toBe('org.fetch');
-  });
-
-  it('shows an unknown outcome on timeout and never retries', async () => {
-    const port = fakePort(() => {
-      throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', DIAGNOSTICS);
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toEqual({
-      kind: 'failed',
-      code: 'REQUEST_TIMEOUT',
-      message: ORG_COPY.syncConfigUnknown,
-      unknown: true,
-    });
-    expect(port.calls).toHaveLength(1);
-  });
-
-  it('retries org.fetch only on an explicit user call, never automatically', async () => {
-    let calls = 0;
-    const port = fakePort(() => {
-      calls += 1;
-      if (calls === 1) {
-        throw new TransportError('timeout', 'REQUEST_TIMEOUT', 'timeout', DIAGNOSTICS);
-      }
-      return {
-        requestedSources: ['node-2'],
-        responseCount: 1,
-        receivedCount: 1,
-        rejectedCount: 0,
-        candidates: [],
-      };
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const gateway = source.createGateway(memoryStore(source.initial));
-    await expect(gateway.syncContext()).resolves.toMatchObject({
-      kind: 'failed',
-      code: 'REQUEST_TIMEOUT',
-    });
-    expect(port.calls).toHaveLength(1);
-    await expect(gateway.syncContext()).resolves.toMatchObject({ kind: 'ok' });
-    expect(port.calls).toHaveLength(2);
-  });
-
-  it('reports an unknown result with ENVELOPE_NOT_JSON after a dispatched fetch', async () => {
-    const port = fakePort(() => {
-      throw new EnvelopeError(
-        'ENVELOPE_NOT_JSON',
-        'response body is not JSON; dispatch cannot be determined',
-        diagnostics('unknown'),
-      );
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toEqual({
-      kind: 'failed',
-      code: 'ENVELOPE_NOT_JSON',
-      message: ORG_COPY.syncConfigUnknown,
-      unknown: true,
-    });
-    expect(port.calls).toHaveLength(1);
-  });
-
-  it('reports an unknown result with the HTTP code after a dispatched fetch', async () => {
-    const port = fakePort(() => {
-      throw new HttpError(
-        'HTTP_UNAUTHORIZED',
-        'the request entry refused the bearer credential',
-        401,
-        diagnostics('unknown'),
-      );
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toEqual({
-      kind: 'failed',
-      code: 'HTTP_UNAUTHORIZED',
-      message: ORG_COPY.syncConfigUnknown,
-      unknown: true,
-    });
-    expect(port.calls).toHaveLength(1);
-  });
-
-  it('keeps a not-dispatched failure as a plain failure with its code', async () => {
-    const port = fakePort(() => {
-      throw new DomainError(
-        'ORG_SOURCE_UNREACHABLE',
-        'not online',
-        { availableSources: ['node-2'] },
-        diagnostics('not-dispatched'),
-      );
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toEqual({
-      kind: 'failed',
-      code: 'ORG_SOURCE_UNREACHABLE',
-      message: ORG_COPY.syncConfigFailed('选定的来源不可达。'),
-    });
-    expect(result).not.toMatchObject({ message: ORG_COPY.syncConfigUnknown });
-    expect(port.calls).toHaveLength(1);
-  });
-
-  it('preserves the declared domain code on a not-dispatched fetch rejection', async () => {
-    const port = fakePort(() => {
-      throw new DomainError(
-        'ORG_SOURCE_UNREACHABLE',
-        'not online',
-        { availableSources: ['node-2'] },
-        diagnostics('not-dispatched'),
-      );
-    });
-    const source = createOrgLiveSourceForPort(port);
-    const result = await source.createGateway(memoryStore(source.initial)).syncContext();
-    expect(result).toMatchObject({
-      kind: 'failed',
-      code: 'ORG_SOURCE_UNREACHABLE',
-      message: ORG_COPY.syncConfigFailed('选定的来源不可达。'),
-    });
-  });
 });
 
 describe('org page first read failure', () => {
@@ -814,15 +613,15 @@ describe('org page first read failure', () => {
     const user = userEvent.setup();
     render(
       <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        <FixtureApp dataMode="fixture" />
       </OrgDomainProvider>,
     );
 
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
+    await openRail(user, '组织');
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
     expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
     expect(
       await screen.findByRole('heading', { name: 'mobe-dev' }),
     ).toBeTruthy();
@@ -834,7 +633,7 @@ describe('org page first read failure', () => {
     expect(port.calls.some((call) => call.method === 'org.fetch')).toBe(false);
   });
 
-  it('clears the refresh failure notice after a later successful refresh', async () => {
+  it('keeps the failure on a failed retry and clears it after a later successful read', async () => {
     let attempt = 0;
     const port = fakePort(() => {
       attempt += 1;
@@ -847,30 +646,30 @@ describe('org page first read failure', () => {
     const user = userEvent.setup();
     render(
       <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" firstRunMode="complete" />
+        <FixtureApp dataMode="fixture" />
       </OrgDomainProvider>,
     );
 
-    await user.click(screen.getByRole('button', { name: '组织' }));
-    expect(await screen.findByText(ORG_COPY.readFailedTitle)).toBeTruthy();
+    await openRail(user, '组织');
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
 
-    const refreshNotice = ORG_COPY.refreshFailed('组织网络请求失败。');
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
-    expect(await screen.findByText(refreshNotice)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
+    expect(await screen.findByText('组织读取失败')).toBeTruthy();
+    expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: ORG_COPY.refresh }));
+    await user.click(screen.getByRole('button', { name: '重新读取' }));
     expect(await screen.findByRole('heading', { name: 'mobe-dev' })).toBeTruthy();
-    expect(screen.queryByText(refreshNotice)).toBeNull();
+    expect(screen.queryByText('组织读取失败')).toBeNull();
   });
 });
 
 describe('org page without a capability', () => {
   it('has no organization entry and never issues a request', async () => {
-    render(<FixtureApp dataMode="fixture" firstRunMode="complete" />);
+    render(<FixtureApp dataMode="fixture" />);
     expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
     expect(document.querySelector('[data-org-mode]')).toBeNull();
     await expect(
-      UNWIRED_SOURCE.createGateway({ get: () => UNWIRED_SOURCE.initial, update: () => undefined }).syncContext(),
+      UNWIRED_SOURCE.createGateway({ get: () => UNWIRED_SOURCE.initial, update: () => undefined }).refresh(null),
     ).resolves.toEqual({ kind: 'unavailable' });
   });
 });

@@ -44,9 +44,14 @@ prevent reimport after store loss. Old invitations require reissue as InviteV2.
 
 Removal freezes devices/revision/operation ID in a private journal. Confirmation
 precedes OrgFS changes, followed by `zenohDeny:not-implemented-0.5.5.1`, then
-explicit revoke. With zero frozen devices there is no tailnet mutation:
-the operation reports `tailnetUnchanged:true` and no forged Go revoke receipt
-(empty `member-revoke.deviceIds` is invalid). Outages remain pending.
+explicit revoke. With zero frozen devices on `org.remove` there is no tailnet
+mutation: the operation reports `tailnetUnchanged:true` and no forged Go revoke
+receipt (empty `member-revoke.deviceIds` is invalid). For `org.leave`,
+`tailnetUnchanged` is `false` when detaching an exclusive root tailnet (closing
+or rebuilding Zenoh and forgetting the tailnet with `left:true`, after which
+former peers are no longer admitted by this sidecar) and `true` for a sub-org,
+personal target, or a root tailnet still referenced by another joined org on
+this device. Outages remain pending.
 Non-authority detectors record pending-authority.
 
 `org.remove` and `org.leave` IPC confirmations require `confirmed:true`, the
@@ -145,14 +150,17 @@ addresses or derived keys. A member that applies a closed roster stores it as
 closed and drops its lease. `membership-status` rows carry a Boolean `closed`
 (`memberReady:false` when closed).
 
-`tailnet-forget` `{operationId, tailnetId, orgDeleted}` is local only (remote
-peers cannot reach it). It removes the local store entry and every receipt of
-that tailnet and keeps no receipt of its own, so a repeat returns
-`MEMBERSHIP_NOT_INITIALIZED`. A closed tailnet can always be forgotten. An open
-one can be forgotten only with the daemon's `orgDeleted:true` proof (the OrgFS
-`deleted` marker), otherwise `CONFIRMATION_REQUIRED`, and never by its
-authority: the authority of an open tailnet gets `LAST_AUTHORITY_REFUSED` and
-must shut it down first.
+`tailnet-forget` `{operationId, tailnetId, orgDeleted?, left?}` is local only
+(remote peers cannot reach it). It removes the local store entry, every receipt
+of that tailnet, and its in-memory lease and suspension state, keeping no
+receipt of its own so a repeat returns `MEMBERSHIP_NOT_INITIALIZED`. Once
+forgotten, the tailnet is no longer listed in `membership-status` and its former
+peers are no longer admitted by this sidecar. A closed tailnet can always be
+forgotten. An open one can be forgotten only by a non-authority member with
+either `orgDeleted:true` (the OrgFS `deleted` marker) or `left:true` (the member
+left the org); with neither flag set it returns `CONFIRMATION_REQUIRED`. The
+authority of an open tailnet cannot use `orgDeleted:true` or `left:true`: it
+always gets `LAST_AUTHORITY_REFUSED` and must shut the tailnet down first.
 
 The daemon's org deletion (`org.delete`) runs only on the authority, as the
 sidecar reports it (`role: "authority"`). It reads the unfiltered
@@ -164,7 +172,8 @@ with the preview before it writes the OrgFS tombstone, then calls
 closed roster stays fetchable (OrgFS sync rides tailnet admission); the owner
 removes it with `org.leave`, which calls `tailnet-forget`. Members call
 `tailnet-forget` with `orgDeleted:true` from `org.leave` once they observe the
-`deleted` marker or a closed roster.
+`deleted` marker or a closed roster, or with `left:true` when this device leaves
+its last org using that tailnet.
 
 Sidecar refusal codes surface through Python unchanged: the network service
 raises them as `OrgNetworkError(code)` and IPC returns that code as the daemon
@@ -178,8 +187,8 @@ sidecar), `FORWARD_PROTOCOL` (the sidecar exited) and
 without error data (the daemon drops sidecar diagnostics from `org.delete`
 errors so a declared code is never rewritten); `org.leave` declares
 `LAST_AUTHORITY_REFUSED`, which the daemon raises itself before calling the
-sidecar. The daemon always sends `confirmed:true` and `orgDeleted:true`, so
-`CONFIRMATION_REQUIRED` is not reachable through it. `org.invite` and
+sidecar. The daemon always sends `confirmed:true` and either `orgDeleted:true`
+or `left:true`, so `CONFIRMATION_REQUIRED` is not reachable through it. `org.invite` and
 `org.remove` refuse an org with the `deleted` marker (`ORG_ALREADY_DELETED`)
 before a closed tailnet could answer `MEMBER_REVOKED`; redeeming an invite of a
 closed tailnet fails as before with `INVITE_INVALID` (the invite is revoked) or
@@ -206,6 +215,18 @@ Python coverage: `tests/daemon/forwarding/membership/`, forwarding lifecycle and
 InviteV2 tests. Real lease/DERP/revoke/multi-node delivery requires separate
 integration evidence; mock or unit PASS is not real-network acceptance.
 
+## 固定 authority 取整空间准入描述
+
+本地 daemon 向 v7 边车发送 `{v:7, op:"org-admission-fetch", requestId, params:{tailnetId, spaceId}}`。成功事件为 `{v:7, event:"membership-result", requestId, op:"org-admission-fetch", data:{tailnetId, spaceId, authorityDeviceId, description}}`。`tailnetId` 和 `spaceId` 必须为非空 ID。`description` 是 JSON 对象，结果受成员控制帧的 1 MiB 上限约束。操作只读且无 `operationId`。远端交换复用 v1 成员控制协议的 `sender` 和请求关联，操作名及参数与本地相同。
+
+- 请求设备需要当前已初始化、有效的成员状态。它通过本地固定的 authority 地址和服务端公钥拨号。对端按已提交设备表核对请求所指的活跃设备、owner 和实际连接的派生客户端公钥。在 provider 返回后，服务端重核设备和 pin。请求端核对应答的 `tailnetId`、`spaceId`、`authorityDeviceId` 及本机 pin 和成员状态。
+- authority 边车经私有 stdio 发 `{v:7, event:"org-admission-read", requestId, data:{tailnetId, spaceId, requester}}`。`requester` 来自已核对设备行的 owner。daemon 回 `{v:7, op:"org-admission-description", requestId, description}`。两帧使用独立的回调请求关联，`description:null` 表示无可提供的描述，映射为 `AUTHORITY_UNREACHABLE`。活跃回调最多 16 个，共用控制连接的期限。回调只访问 authority daemon 已提交的 OrgFS 状态，边车不持久化描述。
+- daemon 校验目标是活跃的组织目录或目录元数据中绑定的 ACL 空间，按照已提交父目录 ID 链定位根 Tailnet，并核对 OrgFS owner 与本机 Tailnet pin 对应的活跃设备 owner。provider 只向目标空间当前已提交的有效成员提供与已提交名册修订一致的描述。
+- `description` 的封套为 `{schema:1, snapshot, digest}`，与 OrgFS 本地记录使用同一编码。成员 daemon 核对空间、owner、摘要、已提交名册修订、现行保护约束及严格增加的版本，通过本机 CAS 原子安装。比较值为取描述前观测的本机已装版本，空值要求此前无描述。读回版本和摘要可确认丢失的本机安装回执。`stale-write` 表示名册修订、候选版本或本机比较值冲突。边车失败在应用操作中以 `unavailable` 返回，保留可用的 `sidecarCode`。摘要或记录格式错误返回 `invalid-argument`。
+- 应用内调用为 `refresh_org_admission(directory_id, space_id)`，由完成名册同步的调用方使用。安装只提交该空间的本机策略。grant 文档的写者证据和本轮同步结果由各自的检查给出。
+
+隔离验收入口为 `contract/e2e/run-org-admission-description.py`。它使用临时设备和文件存储、loopback labrelay，以及隔离 OrgFS 同步夹具，覆盖实际 Tailcat 到普通成员副本的安装和拒绝。
+
 ## Operation budgets and reply-before-reconcile (0.5.5.3)
 
 The typed `mobe.kernel.MEMBERSHIP_BUDGETS` table is the timeout authority
@@ -214,7 +235,7 @@ for both request-path and background membership commands:
 | Operation | Seconds | Python-visible work |
 | --- | ---: | --- |
 | `invite-redeem` | 65 | Redeem plus roster fetch: two Go exchanges, each up to 30s |
-| `member-announce`, `roster-fetch`, `member-revoke` | 35 | One Go control exchange |
+| `member-announce`, `roster-fetch`, `member-revoke`, `org-admission-fetch` | 35 | One Go control exchange |
 | `membership-init`, `membership-status`, `invite-create`, `authority-repin`, `tailnet-shutdown`, `tailnet-forget` | 10 | Local command |
 | Join | 105 | Shared monotonic deadline across membership and bootstrap |
 | CLI join / pending autojoin / login autojoin | 120 | Outer IPC wait, including reply margin |
@@ -241,7 +262,7 @@ then announcing device and bootstrapping OrgFS. This is a plan, not fabricated
 live sidecar telemetry. JSON stdout remains one unchanged result/error object,
 except for the additional timeout error data.
 
-`org.invite` / `org.join` / `org.execute` / `org.remove` / `org.leave` /
+`org.invite` / `org.join` / `org.remove` / `org.leave` /
 `org.create` / `org.delete` reply once their OrgFS write is
 durable. The forwarding reconcile that follows (`membership-status` plus slot
 rebinding) runs on the daemon's `forwarding-reconcile` cadence, never on the
@@ -253,14 +274,14 @@ operation that no supervisor can reconcile logs `org.reconcile.unscheduled`.
 That cadence is the only reconcile owner. The maintenance tick submits to it
 too, and creates it if no supervisor existed when maintenance started. It never
 reconciles inline, so at most one forwarding reconcile runs at a time, whatever
-mix of ticks, org requests and join/execute bootstrap steps asks for one.
+mix of ticks, org requests and join bootstrap steps asks for one.
 Submits that arrive while a run is active coalesce into exactly one follow-up
 run. Ticks and requests take their observation times from one strictly
 increasing source. So a request recorded while a run is active is never
 settled by that run, even within the same millisecond. Only a run that started
 after the request settles it.
 
-The join/execute bootstrap steps `connect-inviter` and `connect-members` need
+The join bootstrap steps `connect-inviter` and `connect-members` need
 the redial finished before the next step. They submit an `org-join` request to
 the cadence and wait for the run that settles it, at most 10 seconds
 (`REQUEST_MEMBERSHIP_WAIT_SECONDS`). They never reconcile on the IPC thread.
@@ -283,7 +304,7 @@ including timeout and authority-unreachable errors. Invalid diagnostic objects
 are discarded; a local wait timeout never invents a byte count.
 
 The daemon IPC transport selects the typed `join-ipc` budget (110s) for
-`org.join` and `org.execute`, above the 105s shared join deadline and below the
+`org.join`, above the 105s shared join deadline and below the
 120s explicit CLI wait. Other methods retain their finite 90s transport bound.
 Explicit join, pending pickup and login pickup pass that 120s wait through the
 kernel client to the socket; the generic 15s `MOBE_IPC_ROUNDTRIP_SECONDS`
@@ -291,7 +312,7 @@ default (or its environment override) applies only when no timeout is supplied.
 A domain timeout at 105s therefore reaches the caller with its membership error
 data instead of being replaced by an earlier transport timeout.
 
-Join/execute use the remaining shared deadline for redial and slot-map actor
+Join uses the remaining shared deadline for redial and slot-map actor
 waits, as well as membership requests. Each of the two OrgFS joins receives the
 smaller of its 30s retry allowance and the remaining shared time; retries and
 sleeps do not restart the shared clock. Bootstrap checks the deadline before
@@ -317,7 +338,7 @@ Reconcile request events (log-only):
 
 | Domain / event | Level | Fields | Meaning |
 | --- | --- | --- | --- |
-| `org` / `org.<op>.reconcile` | info on success, warn on failure | `ok:bool`, `code:string\|null`, `durationMs:int`, `org`; `user` for invite/remove | The cadence run that covered this request finished. `<op>` is the IPC op without the `org-` prefix (`invite`, `join`, `execute`, `remove`, `leave`, `create`, `delete`). A run settles every request recorded at or before its observation time. Later requests wait for the next run. |
+| `org` / `org.<op>.reconcile` | info on success, warn on failure | `ok:bool`, `code:string\|null`, `durationMs:int`, `org`; `user` for invite/remove | The cadence run that covered this request finished. `<op>` is the IPC op without the `org-` prefix (`invite`, `join`, `remove`, `leave`, `create`, `delete`). A run settles every request recorded at or before its observation time. Later requests wait for the next run. |
 | `org` / `org.reconcile.unscheduled` | warn | `reason:"org-<op>"`, plus the same `org` / `user` fields | No forwarding supervisor exists. Nothing was recorded or scheduled. Every `org.*` handler reaches this through `_access_changed`. The reply is unaffected. |
 | `org` / `org.reconcile.requests_overflow` | warn | `capacity:int` (64), `dropped:{reason, org, user?}` | More than 64 requests were pending, so the oldest was evicted. Only its per-operation attribution is lost: it gets no `org.<op>.reconcile` event. The reconcile itself still runs on the next cadence run, and that run covers every state change up to that point. |
 | `daemon` / `forwarding.reconcile_request_deferred` | warn | `reason:"org-<op>"`, `admission:"overloaded"\|"closed"` | The cadence mailbox refused this request's tick (the `AdmissionResult` value). The request stays recorded. The maintenance tick resubmits within about one second, and that run settles the request. `closed` happens only while the daemon is stopping; in that case the request can remain unsettled. |
@@ -326,10 +347,12 @@ Reconcile request events (log-only):
 
 - Spaces that are not migration candidates are skipped, never fatal: an org whose
   `directory/org.json` has `state:"deleted"`, an org in `state/tailcat/left-orgs.json`, a space
-  the local owner is no longer a member of, and a space with zero accepted device rows. Each
+  the local owner is no longer a member of, a space with zero accepted device rows, and a
+  sub-org whose `directory/org.json` names a `parent`, a `parentSpaceId` and a `tailnetId` other
+  than its own space (it rides the parent's tailnet and is never a second migration). Each
   skipped space logs one `membership.migration.skipped {spaceId, org, reason}` event with
-  `reason` in `org-deleted | left | not-a-member | no-device-rows`. No receipt is written; the
-  space is reconsidered on the next start.
+  `reason` in `org-deleted | left | not-a-member | no-device-rows | inherited-tailnet`. No
+  receipt is written; the space is reconsidered on the next start.
 - Authority is a tailcat-layer local fact. Order: the settings pin
   `forwarding.tailnet.authorities[<tailnetId>]` is used as-is; else a single owner row with an
   address; else, with several owner rows, the local device only when

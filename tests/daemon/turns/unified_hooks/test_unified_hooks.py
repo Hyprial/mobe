@@ -182,10 +182,10 @@ def test_invalid_v2_entry_is_logged_disabled_and_daemon_lane_survives(
     try:
         _write_config(tmp_path / "agent/config/hooks.json", entry)
         _prime_configuration(service)
-        service.observe_turn(
+        TurnObserver(service)(
             _delivery(),
             HarnessResult("delivery-1", RECIPIENT, HarnessResultStatus.COMPLETED, output="ok"),
-            started_at_ms=10,
+            turn_id="test-turn", started_at_ms=10,
             ended_at_ms=20,
             tool_names=("reader",),
         )
@@ -215,10 +215,10 @@ def test_mtime_reload_switches_consumer_to_agent_handler_with_documented_payload
             },
         )
         _prime_configuration(service)
-        service.observe_turn(
+        TurnObserver(service)(
             _delivery(),
             HarnessResult("delivery-1", RECIPIENT, HarnessResultStatus.COMPLETED, output="token=secret"),
-            started_at_ms=10,
+            turn_id="test-turn", started_at_ms=10,
             ended_at_ms=20,
             tool_names=("reader",),
         )
@@ -231,7 +231,7 @@ def test_mtime_reload_switches_consumer_to_agent_handler_with_documented_payload
             {"events": ["turn.failed"], "handler": HANDLER, "timeoutMs": 50},
         )
         _prime_configuration(service, "turn.failed")
-        service.observe_turn(
+        TurnObserver(service)(
             _delivery(),
             HarnessResult(
                 "delivery-1",
@@ -240,7 +240,7 @@ def test_mtime_reload_switches_consumer_to_agent_handler_with_documented_payload
                 error="failed",
                 failure_code="PROVIDER_TRANSIENT_FAILURE",
             ),
-            started_at_ms=30,
+            turn_id="test-turn", started_at_ms=30,
             ended_at_ms=40,
             tool_names=("reader",),
         )
@@ -252,6 +252,7 @@ def test_mtime_reload_switches_consumer_to_agent_handler_with_documented_payload
         assert event["event"] == "turn.failed"
         assert event["schemaVersion"] == 2
         assert event["payload"] == {
+            "turnId": "test-turn",
             "deliveryId": "delivery-1",
             "sender": "agent:owner:node:sender",
             "conversation": "conversation-1",
@@ -303,7 +304,7 @@ def test_streaming_post_admission_bookkeeping_preserves_existing_tool_names(
         label="test",
         client_factory=lambda: held,
         thread_name="hooks-admission-bookkeeping",
-        on_turn_completed=lambda *_args, **_kwargs: None,
+        on_turn_completed=lambda *_args, turn_id, **_kwargs: None,
     )
     delivery = HarnessDelivery(
         "delivery-1", "conversation-1", "sender", RECIPIENT, "body"
@@ -337,27 +338,28 @@ def _combine(first, second):  # type: ignore[no-untyped-def]
             *,
             started_at_ms: int,
             ended_at_ms: int,
+            turn_id: str,
             tool_names: tuple[str, ...] = (),
         ) -> None:
             first(
                 delivery,
                 result,
-                started_at_ms=started_at_ms,
+                turn_id=turn_id, started_at_ms=started_at_ms,
                 ended_at_ms=ended_at_ms,
                 tool_names=tool_names,
             )
             second(
                 delivery,
                 result,
-                started_at_ms=started_at_ms,
+                turn_id=turn_id, started_at_ms=started_at_ms,
                 ended_at_ms=ended_at_ms,
                 tool_names=tool_names,
             )
 
-        def turn_started(self, delivery, *, started_at_ms: int) -> None:  # type: ignore[no-untyped-def]
+        def turn_started(self, delivery, *, started_at_ms: int, turn_id: str) -> None:
             started = getattr(second, "turn_started", None)
             if callable(started):
-                started(delivery, started_at_ms=started_at_ms)
+                started(delivery, turn_id=turn_id, started_at_ms=started_at_ms)
 
     return _Combined()
 
@@ -365,7 +367,7 @@ def _combine(first, second):  # type: ignore[no-untyped-def]
 def _run_turn(observer):  # type: ignore[no-untyped-def]
     records: list[dict[str, object]] = []
 
-    def legacy(delivery, result, **fields):  # type: ignore[no-untyped-def]
+    def legacy(delivery, result, *, turn_id, **fields):
         records.append(
             {
                 "delivery": delivery,
@@ -460,7 +462,7 @@ def test_no_hooks_config_preserves_turn_result_record_resolver_and_threads_exact
 
 
 def _observe_completed(service: DaemonHookService, delivery: HarnessDelivery) -> None:
-    service.observe_turn(
+    TurnObserver(service)(
         delivery,
         HarnessResult(
             delivery.delivery_id,
@@ -468,7 +470,7 @@ def _observe_completed(service: DaemonHookService, delivery: HarnessDelivery) ->
             HarnessResultStatus.COMPLETED,
             output="ok",
         ),
-        started_at_ms=10,
+        turn_id="test-turn", started_at_ms=10,
         ended_at_ms=20,
     )
 
@@ -825,7 +827,7 @@ def test_daemon_consumer_hears_turn_failed_without_any_hooks_json(
         "quota", consumer, ("turn.failed", "usage.refreshed")
     )
     try:
-        service.observe_turn(
+        TurnObserver(service)(
             _delivery(),
             HarnessResult(
                 "delivery-1",
@@ -834,7 +836,7 @@ def test_daemon_consumer_hears_turn_failed_without_any_hooks_json(
                 error="quota",
                 failure_code="PROVIDER_USAGE_LIMIT",
             ),
-            started_at_ms=10,
+            turn_id="test-turn", started_at_ms=10,
             ended_at_ms=20,
         )
         _wait_until(lambda: len(consumer.events) == 1)
@@ -846,7 +848,7 @@ def test_daemon_consumer_hears_turn_failed_without_any_hooks_json(
         # Started and completed turns stay per-agent gated: no hooks.json, no
         # daemon subscriber for them, nothing published (H1 acceptance).
         _observe_completed(service, _delivery())
-        service.observe_started(
+        TurnObserver(service).turn_started(
             SimpleNamespace(
                 delivery_id="delivery-1",
                 sender="agent:owner:node:sender",
@@ -855,7 +857,7 @@ def test_daemon_consumer_hears_turn_failed_without_any_hooks_json(
                 message="m",
                 hook_request=False,
             ),
-            started_at_ms=1,
+            turn_id="test-turn", started_at_ms=1,
         )
         time.sleep(0.05)
         assert len(consumer.events) == 1
@@ -909,7 +911,7 @@ def test_a_raising_daemon_consumer_never_breaks_the_turn(actor_host, tmp_path: P
         "quota", _Exploding(), ("turn.failed", "usage.refreshed")
     )
     try:
-        service.observe_turn(
+        TurnObserver(service)(
             _delivery(),
             HarnessResult(
                 "delivery-1",
@@ -918,7 +920,7 @@ def test_a_raising_daemon_consumer_never_breaks_the_turn(actor_host, tmp_path: P
                 error="quota",
                 failure_code="PROVIDER_USAGE_LIMIT",
             ),
-            started_at_ms=10,
+            turn_id="test-turn", started_at_ms=10,
             ended_at_ms=20,
         )
         _wait_until(

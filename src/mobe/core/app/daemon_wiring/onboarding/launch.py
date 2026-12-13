@@ -25,7 +25,8 @@ from mobe.daemon import (
     launch_daemon_lifecycle,
     leave_interpreter_after_loop as _leave_interpreter_after_loop,
 )
-from mobe.identity import node_owner_or_none, read_identity_snapshot
+from mobe.identity import read_identity_snapshot
+from mobe.kernel import node_owner_or_none
 
 __all__ = [
     "BootstrapLaunchError",

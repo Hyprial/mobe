@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import CustodyReceipt, frozen_json_digest_v1
+from mobe.core.runtime.ports.platform import CustodyReceipt, frozen_json_digest_v1
 from mobe.core.edge.adapters.platform.qq.errors import (
     QQFatalGatewayClose,
     QQGatewayClosedClean,

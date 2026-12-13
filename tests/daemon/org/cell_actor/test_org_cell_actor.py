@@ -36,18 +36,23 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
     process_leave_requests_for_app,
     publish_self_for_app,
 )
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
-from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
 from mobe.kernel import ActorCell, AdmissionResult, DaemonRequestError, atomic_json_write, keyed_cell_id
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
-from tests.daemon.org.cell_actor.replica_support import link_replicas
+from tests.daemon.org.cell_actor.replica_support import (
+    link_replicas,
+    seat_orgfs_member,
+)
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
+    make_tailnet_service,
     confirm_ipc_removal,
     key,
 )
@@ -62,6 +67,9 @@ BOB_DEVICE_UID = "b" * 12 + "4" + "b" * 3 + "8" + "b" * 15
 
 class _OrgApp:
     """Isolated daemon-shaped application fixture with ActorHostRegistry and CellRuntime."""
+
+    _org_leave_authority_pin = _ForwardingOpsMixin._org_leave_authority_pin
+    _org_leave_clear_redemption = _ForwardingOpsMixin._org_leave_clear_redemption
 
     def __init__(
         self,
@@ -92,7 +100,14 @@ class _OrgApp:
         self._forwarding_supervisor = sidecar or FakeMembershipSidecar(
             owner=owner, device_id=node_id, now_ms=None
         )
+        self._tailnet_service = make_tailnet_service(
+            self.mobe_home,
+            get_supervisor=lambda: self._forwarding_supervisor,
+            logger=self._log,
+        )
         self._forwarding_supervisor.endpoints = lambda: None
+        if isinstance(self._forwarding_supervisor, FakeMembershipSidecar):
+            self._forwarding_supervisor.set_member_admission_source(self._admit_member_request)
         self._actor_hosts = ActorHostRegistry()
         self.agents = SimpleNamespace(list=lambda: ())
         self.events: list[tuple[str, str, dict[str, Any]]] = []
@@ -110,6 +125,12 @@ class _OrgApp:
         address_path(self.mobe_home).write_text(
             f"tcp://127.0.0.1:{7447 if node_id == 'node-a' else 7448}#psk-{node_id}",
             encoding="utf-8",
+        )
+
+    def _admit_member_request(self, request: dict[str, Any]) -> str:
+        return _ForwardingOpsMixin._admit_org_member(
+            self, request["tailnetId"], request["spaceId"], request["inviteId"],
+            request["owner"], request["deviceId"], request["peer"],
         )
 
     def _require_orgfs_runtime(self) -> Any:
@@ -191,7 +212,12 @@ def test_owner_org_cell_actor_writes_and_updates_org_cell_roster(tmp_path: Path)
         assert roster.source == "org-cell"
         assert {member.username for member in roster.members} == {ALICE_OWNER}
 
-        ipc_org_invite(app, {"org": "group-acme", "user": f"user:{BOB_OWNER}"})
+        seat_orgfs_member(
+            app._require_orgfs_runtime().facade,
+            space_id,
+            created["aclSpaceId"],
+            f"user:{BOB_OWNER}",
+        )
         assert {member.username for member in actor.roster().members} == {ALICE_OWNER, BOB_OWNER}
         removed = confirm_ipc_removal(
             ipc_org_remove,
@@ -237,7 +263,9 @@ def test_owner_roster_keys_survive_reopen_and_n1_seed(tmp_path: Path) -> None:
         entry = cell.param("org.members")[f"u.{BOB_UID}"]["devices"][0]
         assert entry["masterPublic"] == master
         assert entry["serverPublic"] == server
-        seeded = TailnetLifecycle._seed_members(
+        from mobe.core.edge.services.tailnet import seed_members
+
+        seeded = seed_members(
             {f"u.{BOB_UID}": {"username": BOB_OWNER, "devices": [entry]}},
             SimpleNamespace(owner=ALICE_OWNER, device_id="node-a", client_public=key("client-a"), server_public=key("server-a")),
             "tcp://127.0.0.1:7447",
@@ -258,7 +286,11 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
         node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
-    bob_runtime = SimpleNamespace(facade=LocalOrgFs(author=f"user:{BOB_OWNER}"))
+    discarded: list[str] = []
+    bob_runtime = SimpleNamespace(
+        facade=LocalOrgFs(author=f"user:{BOB_OWNER}"),
+        discard_member_replicas=lambda org, *args, **kwargs: discarded.append(org),
+    )
     bob_app = _OrgApp(
         tmp_path,
         owner=BOB_OWNER,
@@ -270,7 +302,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
     )
     try:
         space_id = ipc_org_create(alice_app, {"org": "group-acme"})["spaceId"]
-        invited = ipc_org_invite(alice_app, {"org": "group-acme", "user": f"user:{BOB_OWNER}"})
+        invited = ipc_org_invite(alice_app, {"org": "group-acme"})
 
         link_replicas(alice_app, bob_app)
 
@@ -329,6 +361,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
 
         left = confirm_ipc_removal(ipc_org_leave, bob_app, {"org": "group-acme"})
         assert left["phase"] == "complete"
+        assert discarded == ["group-acme"]
         assert "group-acme" not in bob_actors.snapshots()
         assert bob_app._actor_hosts.host_for("org-cell").find("org-cell", "group-acme") is None
         assert [row["org"] for row in ipc_org_list(bob_app, {})["orgs"]] == []
@@ -343,20 +376,22 @@ def joined_org(tmp_path: Path):
         tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
+    runtime = OrgFsRuntime(tmp_path / "home-node-b" / "state", node_id="node-b", author=f"user:{BOB_OWNER}")
     bob_app = _OrgApp(
         tmp_path, owner=BOB_OWNER, user_id=BOB_UID, node_id="node-b",
-        device_uid=BOB_DEVICE_UID,
+        device_uid=BOB_DEVICE_UID, runtime=runtime,
         sidecar=alice_app._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
         org = "group-acme"
         space_id = ipc_org_create(alice_app, {"org": org})["spaceId"]
-        link = ipc_org_invite(alice_app, {"org": org, "user": f"user:{BOB_OWNER}"})["link"]
+        link = ipc_org_invite(alice_app, {"org": org})["link"]
         link_replicas(alice_app, bob_app)
         ipc_org_join(bob_app, {"link": link})
         yield alice_app, bob_app, org, space_id
     finally:
         bob_app.close()
+        runtime.close()
         alice_app.close()
 
 
@@ -382,7 +417,7 @@ def test_confirmed_leave_waits_for_native_retirement(joined_org, monkeypatch, ou
     if deferred:
         monkeypatch.setattr(actor, "_stop_timeout_s", 0.15)
         monkeypatch.setattr(actor_registry, "DEFAULT_STOP_TIMEOUT_S", 0.2)
-        retry_link = ipc_org_invite(inviter, {"org": org, "user": BOB_OWNER})["link"]
+        retry_link = ipc_org_invite(inviter, {"org": org})["link"]
 
     class PausedCompletion(Event):
         def set(self):
@@ -398,7 +433,7 @@ def test_confirmed_leave_waits_for_native_retirement(joined_org, monkeypatch, ou
         return "done"
 
     def observe_tell(target, message):
-        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._op":
+        if target is cell and message.fn.__qualname__ == "OrgCellActor.org_leave.<locals>._complete":
             message.done = PausedCompletion()
         result = tell(target, message)
         if target is cell and message.fn is later_command:
@@ -823,7 +858,7 @@ class _Actor:
             self.release.wait(2)
             return self.service.repair("group-acme", apply=apply)
 
-    def org_invite(self, _user: str) -> dict[str, Any]:
+    def org_invite(self) -> dict[str, Any]:
         with self.lock:
             self.service.revision += 1
             self.service.calls.append(("invite:group-acme", self.service.revision))
@@ -871,7 +906,7 @@ def test_leave_maintenance_and_org_mutation_share_actor_barrier(
 
     def mutation() -> dict[str, Any]:
         start.wait()
-        actor.org_invite("user:bob@example")
+        actor.org_invite()
         return {"ok": True}
 
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -902,7 +937,10 @@ def test_bulk_repair_and_org_mutation_share_actor_barrier(
 
     def org_mutation() -> None:
         start.wait()
-        getattr(actor, mutation)("user:bob@example")
+        if mutation == "org_invite":
+            actor.org_invite()
+        else:
+            actor.org_remove("user:bob@example")
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         repair_future = pool.submit(repair)

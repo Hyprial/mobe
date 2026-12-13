@@ -19,7 +19,7 @@ from tests.identity.agents.home.roots.lifecycle.support import (
 
 
 @pytest.fixture
-def app(tmp_path):
+def app(tmp_path, actor_host):
     app = _application(tmp_path)
     registry_cell_runtime(app)
     app.handle("agent.create", {"name": "worker"})
@@ -30,7 +30,7 @@ def app(tmp_path):
     (secrets / "lark-app.json").write_text('{"appSecret":"synthetic-only"}')
     events = CorrelatedDomainEvents()
     runtime = AdapterRuntime(_Launcher(), config, event_sink=events,
-        configuration_source=lambda: ChannelConfiguration.from_json(json.loads((app.mobe_home / "channels.json").read_text())))
+        configuration_source=lambda: ChannelConfiguration.from_json(json.loads((app.mobe_home / "channels.json").read_text())), actor_host=actor_host)
     app._adapters = runtime
     app._lark_client = LarkPortClient(runtime, events)
     app._harnesses = Harnesses()

@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 import mobe.core.edge.adapters.platform.lark.worker.entry as lark_worker
+from mobe.core.app.composition.platform_workers import lark as lark_root
 from mobe.core.edge.adapters.platform.lark.runtime.health import (
     LarkStreamHealthMonitor,
 )
@@ -32,7 +33,7 @@ from mobe.kernel import ChannelConfiguration, LarkGatewayConfig, PersistentConfi
 
 
 
-def _launcher(tmp_path: Path, script: Path, *, startup_timeout: float = 5.0) -> LarkWorkerLauncher:
+def _launcher(tmp_path: Path, script: Path, *, startup_timeout: float = 5.0, actor_host) -> LarkWorkerLauncher:
     home = tmp_path / "home"
     secret = home / "secrets" / "lark-test.json"
     secret.parent.mkdir(parents=True, exist_ok=True)
@@ -45,7 +46,7 @@ def _launcher(tmp_path: Path, script: Path, *, startup_timeout: float = 5.0) -> 
         config_store=PersistentConfigStore(home, tmp_path / "state"),
         command=[sys.executable, str(script)],
         startup_timeout=startup_timeout,
-    )
+    actor_host=actor_host)
 
 
 def _gateway() -> LarkGatewayConfig:
@@ -260,7 +261,7 @@ def _worker_main_callback_seam(
         lambda reason: rebuilds.append(reason),
     )
 
-    assert lark_worker.main(["lark-test"]) == 0
+    assert lark_root.main(["lark-test"]) == 0
     assert Stream.instance is not None
     assert len(health_instances) == 1
     return _MainCallbackSeam(
@@ -322,11 +323,11 @@ while True:
 """
 
 
-def _online_supervisor(tmp_path: Path) -> AdapterRuntime:
+def _online_supervisor(tmp_path: Path, actor_host) -> AdapterRuntime:
     supervisor = AdapterRuntime(
-        _launcher(tmp_path, _write(tmp_path, _ONLINE_WORKER_SCRIPT)),
+        _launcher(tmp_path, _write(tmp_path, _ONLINE_WORKER_SCRIPT), actor_host=actor_host),
         ChannelConfiguration(gateways=(_gateway(),)),
-    )
+    actor_host=actor_host)
     assert supervisor.start("lark-test") is True
     return supervisor
 

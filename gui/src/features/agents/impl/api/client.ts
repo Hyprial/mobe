@@ -18,9 +18,11 @@ export type AgentsClient = Pick<GeneratedClient, 'agent' | 'org' | 'routine' | '
 export const AGENTS_CLIENT_METHODS = [
   'agent.destroy', 'agent.destroy.preview',
   'agent.list', 'agent.create', 'agent.start', 'agent.stop', 'agent.rename',
+  'agent.cell.get', 'agent.cell.update', 'agent.library.list',
+  'agent.model.status', 'agent.model.configure',
   'agent.secret.list', 'agent.provider.default',
   'agent.secret.grant', 'agent.secret.revoke',
-  'agent.provider.login', 'agent.provider.logout', 'agent.home-census',
+  'agent.provider.login', 'agent.home-census',
   'routine.list', 'routine.status', 'workflow.list',
 ] as const;
 
@@ -55,11 +57,12 @@ const HANDLER_OF: { readonly [K in keyof AgentsApi]-?: (client?: AgentsClient) =
   stop: (client) => client?.agent?.stop,
   start: (client) => client?.agent?.start,
   rename: (client) => client?.agent?.rename,
+  cellGet: (client) => client?.agent?.cell?.get,
+  cellUpdate: (client) => client?.agent?.cell?.update,
   providerStatus: (client) => client?.agent?.secret?.list,
   allowProvider: (client) => client?.agent?.secret?.grant,
   revokeProvider: (client) => client?.agent?.secret?.revoke,
   loginNative: (client) => client?.agent?.provider?.login,
-  logoutNative: (client) => client?.agent?.provider?.logout,
   listRoutines: (client) => client?.routine?.list,
   routineStatus: (client) => client?.routine?.status,
   listWorkflows: (client) => client?.workflow?.list,

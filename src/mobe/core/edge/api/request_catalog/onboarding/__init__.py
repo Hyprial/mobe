@@ -4,11 +4,6 @@ Decision: gui-m2-onboarding-contracts-20261105.  There is no production
 handler binding here.  The common line registers these declarations after the
 structural packages merge; until then the package is consumed by isolated
 contract tests and by the interface notes for the later runtime nodes.
-
-Decision: 2026-11-19 examples split.  ``ONBOARDING_EXAMPLES`` is assembled here,
-from ``examples`` (the account sets) and ``first_run_examples`` (the first-run
-confirmation sets), because ``first_run_examples`` imports helpers from
-``examples`` and so ``examples`` cannot import it back; the order is unchanged.
 """
 
 from __future__ import annotations
@@ -23,13 +18,6 @@ from .examples import (
     RELOGIN_EXAMPLES,
     STATUS_EXAMPLES,
 )
-from .first_run_examples import (
-    FIRST_RUN_BEGIN_EXAMPLES,
-    FIRST_RUN_BIND_EXAMPLES,
-    FIRST_RUN_CANCEL_EXAMPLES,
-    FIRST_RUN_CONFIRM_EXAMPLES,
-    FIRST_RUN_SKIP_EXAMPLES,
-)
 from .specs import (
     AUTH_LOGOUT_SPEC,
     AUTH_OPERATION_CANCEL_SPEC,
@@ -40,7 +28,6 @@ from .specs import (
     LOGIN_BEGIN_SPEC,
     ONBOARDING_SPECS,
     STATUS_SPEC,
-    FIRST_RUN_SKIP_SPEC,
 )
 from .state import (
     AUTH_OPERATION_CONFLICT as AUTH_OPERATION_CONFLICT,
@@ -70,11 +57,6 @@ ONBOARDING_EXAMPLES = (
     INITIALIZE_EXAMPLES,
     LOGOUT_EXAMPLES,
     RELOGIN_EXAMPLES,
-    FIRST_RUN_BEGIN_EXAMPLES,
-    FIRST_RUN_BIND_EXAMPLES,
-    FIRST_RUN_CONFIRM_EXAMPLES,
-    FIRST_RUN_CANCEL_EXAMPLES,
-    FIRST_RUN_SKIP_EXAMPLES,
 )
 
 __all__ = [
@@ -97,7 +79,6 @@ __all__ = [
     "OperationStore",
     "PromotionClaim",
     "STATUS_SPEC",
-    "FIRST_RUN_SKIP_SPEC",
     "StoreSnapshot",
     "Surface",
     "authorize_call",

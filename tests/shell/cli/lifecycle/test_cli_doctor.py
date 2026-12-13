@@ -493,6 +493,12 @@ def test_worker_cleanup_doctor_warning_names_the_failed_reclaim() -> None:
 # --------------------------------------------------------------------------
 
 
+def test_doctor_ignores_retired_hidden_agent_status(monkeypatch: Any) -> None:
+    ps = _running_ps({"listen": ["tcp/127.0.0.1:7447"], "connect": []})
+    ps["userAgent"] = {"state": "unavailable", "attempts": 6}
+    assert "user-agent" not in _checks(_doctor(monkeypatch, ps))
+
+
 def _ps_with_duplicate(info: object) -> dict[str, object]:
     ps = _running_ps({"listen": ["tcp/127.0.0.1:7447"], "connect": []})
     ps["duplicateInstance"] = info

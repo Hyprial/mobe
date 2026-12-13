@@ -368,7 +368,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         self._coordinator: CellReconcileCoordinator | None = None
         self._started_specs: dict[tuple[str, str], DesiredMemberSpec] = {}
         self._own_specs: dict[tuple[str, str], Any] = {}
-        self._own_launching: set[str] = set()
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
         self._ordinal_counter = 0

@@ -214,3 +214,174 @@ def test_a_bare_delivery_is_not_a_production_offer_payload() -> None:
     assert isinstance(envelope, CellDispatchEnvelope)
     assert envelope.stamp.origin_message_ids == ("bare",)
     assert envelope.message_ids == ()
+
+
+def test_acknowledge_drain_does_not_join_effect_lane_inside_turn() -> None:
+    from pathlib import Path
+    from mobe.core.engine import turn_observer
+    from mobe.core.engine.port.host import create_actor_host
+    from tests.support.turn_guard import TurnGuard
+
+    root = Path(__file__).resolve().parents[4]
+    previous_wrapper = turn_observer._wrapper
+    guard = TurnGuard(root, threshold=0.0)
+    guard.install()
+    host = create_actor_host()
+    owner = None
+    try:
+        owner = DispatchOfferCoordinator(
+            lambda _worker, _delivery: True,
+            workers=2,
+            actor_host=host,
+        )
+        for index in range(6):
+            worker = f"worker-{index}"
+            delivery, message = _offer(worker)
+            assert owner.offer_sync(
+                worker,
+                delivery,
+                original=message,
+                retry=False,
+                notice=False,
+                timeout_ms=2_000,
+            )
+        assert guard.turns.get("dispatch-offers", 0) >= 6
+        effect_close_hits = [
+            (key, entry[0], round(entry[2], 6))
+            for key, entry in guard.sites.items()
+            if key[0] == "dispatch-offers"
+            and key[2] == "EffectLane.close"
+            and key[3] == "Thread.join"
+        ]
+        assert effect_close_hits == [], f"in-turn EffectLane.close join recorded: {effect_close_hits}"
+    finally:
+        if owner is not None:
+            assert owner.close(2.0)
+        host.shutdown(2.0)
+        guard.uninstall()
+        if previous_wrapper is not None:
+            turn_observer.install(previous_wrapper)
+
+
+def test_close_joins_retired_worker_lanes(actor_host) -> None:
+    import time
+
+    owner = DispatchOfferCoordinator(
+        lambda _worker, _delivery: True,
+        workers=2,
+        actor_host=actor_host,
+    )
+    created_lanes = []
+    real_effect_lane = actor_host.effect_lane
+
+    def tracked_effect_lane(*args, **kwargs):
+        lane = real_effect_lane(*args, **kwargs)
+        lane.stopped = lambda: False
+        created_lanes.append(lane)
+        return lane
+
+    owner._effects._actor_host = type(
+        "_TrackedHost",
+        (),
+        {"effect_lane": staticmethod(tracked_effect_lane)},
+    )()
+    joined_lanes = []
+    try:
+        for index in range(3):
+            worker = f"worker-{index}"
+            delivery, message = _offer(worker)
+            assert owner.offer_sync(
+                worker,
+                delivery,
+                original=message,
+                retry=False,
+                notice=False,
+                timeout_ms=2_000,
+            )
+        assert owner._effects._lanes == {}
+        assert len(created_lanes) == 3
+        for lane in created_lanes:
+            real_close = lane.close
+
+            def wrap_close(timeout=1.0, _lane=lane, _real=real_close):
+                joined_lanes.append(_lane)
+                return _real(timeout)
+
+            lane.close = wrap_close
+        assert owner.close(2.0)
+        assert set(joined_lanes) == set(created_lanes)
+        deadline = time.monotonic() + 2.0
+        while any(
+            thread.is_alive()
+            for lane in created_lanes
+            for thread in lane._threads
+        ) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert [
+            thread.name
+            for lane in created_lanes
+            for thread in lane._threads
+            if thread.is_alive()
+        ] == []
+    finally:
+        owner.close(2.0)
+
+
+def test_retired_worker_lanes_are_pruned_and_bounded() -> None:
+    import time
+    from pathlib import Path
+    from mobe.core.engine import turn_observer
+    from mobe.core.engine.port.host import create_actor_host
+    from tests.support.turn_guard import TurnGuard
+
+    root = Path(__file__).resolve().parents[4]
+    previous_wrapper = turn_observer._wrapper
+    guard = TurnGuard(root, threshold=0.0)
+    guard.install()
+    host = create_actor_host()
+    owner = None
+    try:
+        owner = DispatchOfferCoordinator(
+            lambda _worker, _delivery: True,
+            workers=1,
+            actor_host=host,
+        )
+        rounds = 50
+        for index in range(rounds):
+            worker = f"worker-{index}"
+            delivery, message = _offer(worker)
+            assert owner.offer_sync(
+                worker,
+                delivery,
+                original=message,
+                retry=False,
+                notice=False,
+                timeout_ms=2_000,
+            )
+            retired = tuple(owner._effects._retired)
+            deadline = time.monotonic() + 2.0
+            while any(
+                thread.is_alive()
+                for lane in retired
+                for thread in lane._threads
+            ) and time.monotonic() < deadline:
+                time.sleep(0.002)
+        assert owner._effects._lanes == {}
+        assert len(owner._effects._retired) <= 1, (
+            f"_retired grew unboundedly: {len(owner._effects._retired)}"
+        )
+        effect_close_hits = [
+            (key, entry[0], round(entry[2], 6))
+            for key, entry in guard.sites.items()
+            if key[0] == "dispatch-offers"
+            and key[3] == "Thread.join"
+        ]
+        assert effect_close_hits == [], f"in-turn join recorded: {effect_close_hits}"
+    finally:
+        if owner is not None:
+            assert owner.close(2.0)
+        host.shutdown(2.0)
+        guard.uninstall()
+        if previous_wrapper is not None:
+            turn_observer.install(previous_wrapper)
+

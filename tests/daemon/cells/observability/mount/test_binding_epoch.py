@@ -1,9 +1,13 @@
-"""B-R1: a retained external source must not retain an old binding cursor."""
+"""B-R1: a retained external source must not retain an old binding cursor.
+
+S9 layer F, 2026-12-09: the SessionActor is deleted, so the first interactive
+binding is made through the AgentActor (``liveness.bind``) instead of a session
+registration, and the session-row equality and owner checks are retired with
+the row.  The cursor, custody, route and launcher invariants are unchanged.
+"""
 
 import pytest
 
-from mobe.core.app.operations.session_ports import RegisterSessionCommand, SessionMutationCompleted
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 from tests.daemon.cells.observability.mount.test_mount import composed as composed
 
 
@@ -13,22 +17,16 @@ def test_same_source_rebinding_invalidates_old_cursor(composed, mode, first_read
     app, launcher, *_ = composed
     actor = app.agents.create("terminal").uri
     domains = app._agent_session_domains
-    domains.call_session(RegisterSessionCommand(
-        "register-binding-epoch", actor, "/tmp", ("claude",), "claude-channel",
-        "external-session", channel_confirmed=True,
-        channel_protocol_version=CHANNEL_PROTOCOL_VERSION,
-        channel_lease_token="test-binding-lease-01234567890123456789",
-    ), SessionMutationCompleted)
+    domains.liveness.bind(actor, harness="claude", runtime="interactive",
+                          session_id="external-session")
     cells = domains.cells
     before = cells.snapshot(actor)
     opened = cells.open(actor)
-    session = domains.session.read_session(actor)
     routes = app._routes.owners(actor)
     assert cells.snapshot(actor) == before
     assert cells.observe(actor, epoch=before.lifecycle.epoch,
                          after_revision=before.lifecycle.revision).resync_required is False
 
-    # Keep the exact Session owner/source. Do NOT observe the released interval.
     domains.liveness.release(actor)
     binding = domains.liveness.bind(actor, harness="claude", runtime="interactive",
                                     session_id="external-session")
@@ -62,8 +60,6 @@ def test_same_source_rebinding_invalidates_old_cursor(composed, mode, first_read
                            after_revision=current.initial.cursor.revision)
     assert polled.status == "ok" and not polled.resync_required
     cells.cancel(current.observer_id)
-    assert domains.session.read_session(actor) == session
-    domains.session.assert_owner(actor, "external-session")
     assert domains.agent.read_binding(actor) == bound_projection
     assert app._routes.owners(actor) == routes
     assert launcher.starts == 0

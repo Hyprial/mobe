@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,6 +13,27 @@ import (
 
 	"tailscale.com/types/key"
 )
+
+func TestRetiredOrgLeaveNoticeIsRejected(t *testing.T) {
+	if IsOp("org-leave-notice") {
+		t.Fatal("org-leave-notice must be retired")
+	}
+	local := []byte(`{"v":7,"op":"org-leave-notice","requestId":"notice","params":{"tailnetId":"tn","spaceId":"tn"}}`)
+	if _, err := Parse(local, false); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("local parse code = %q, want BAD_REQUEST", Code(err))
+	}
+	sender := identity("b")
+	remote, _ := json.Marshal(Request{
+		V:         1,
+		Op:        "org-leave-notice",
+		RequestID: "notice",
+		Sender:    &sender,
+		Params:    marshal(map[string]string{"tailnetId": "tn", "spaceId": "tn"}),
+	})
+	if _, err := Parse(remote, true); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("remote parse code = %q, want BAD_REQUEST", Code(err))
+	}
+}
 
 func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 	for _, mode := range []string{"deadline-partial", "eof-partial", "eof-valid-json", "complete", "malformed-complete"} {
@@ -80,6 +102,47 @@ func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 				t.Fatal("fixture peer did not stop")
 			}
 		})
+	}
+}
+
+func TestInvitationDecisionConsumerStates(t *testing.T) {
+	issued := InviteDecision{TailnetID: "root", SpaceID: "child", InviteID: "i",
+		Generation: "g", State: InviteStateIssued, BoundSubject: "uid"}
+	consumer := identity("member")
+	redeemed, expired := issued, issued
+	redeemed.State, expired.State = InviteStateRedeemed, InviteStateExpired
+	redeemed.Owner, redeemed.DeviceID = consumer.Owner, consumer.DeviceID
+	redeemed.MasterPublic, redeemed.ServerPublic = consumer.MasterPublic, consumer.ServerPublic
+	redeemed.Peer = key.NewNode().Public().String()
+	for _, decision := range []InviteDecision{issued, redeemed, expired} {
+		if !validInviteDecision(decision) {
+			t.Fatalf("rejected complete %s decision", decision.State)
+		}
+		decision.State = InviteStateWithdrawn
+		if !validInviteDecision(decision) {
+			t.Fatal("withdrawal lost the original consumption state")
+		}
+		decision.Peer = decision.MasterPublic
+		decision.DeviceID = "incomplete"
+		if validInviteDecision(decision) {
+			t.Fatal("withdrawal accepted an incomplete or aliased consumer")
+		}
+	}
+	for name, change := range map[string]func(*InviteDecision){
+		"missing generation": func(d *InviteDecision) { d.Generation = "" },
+		"missing scope":      func(d *InviteDecision) { d.SpaceID = "" },
+		"prefixed subject":   func(d *InviteDecision) { d.BoundSubject = "user:uid" },
+		"issued with owner":  func(d *InviteDecision) { d.State = InviteStateIssued },
+		"expired with owner": func(d *InviteDecision) { d.State = InviteStateExpired },
+		"partial consumer":   func(d *InviteDecision) { d.Peer = "" },
+		"reused server key":  func(d *InviteDecision) { d.Peer = d.ServerPublic },
+		"retired state":      func(d *InviteDecision) { d.State = "claimed" },
+	} {
+		decision := redeemed
+		change(&decision)
+		if validInviteDecision(decision) {
+			t.Errorf("accepted %s", name)
+		}
 	}
 }
 
@@ -188,29 +251,23 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	if !authority.Admits(derived) {
 		t.Fatal("announced derived key denied")
 	}
+	authority.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	var created struct {
-		Invite InviteV2 `json:"invite"`
+		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{"invite", "tn", "owner-c", time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
+	json.Unmarshal(invoke(t, authority, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Hour - time.Second).UnixMilli()}), &created)
 	c := identity("c")
-	r := request("invite-redeem", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
-	authority.mu.Lock()
-	_, err = authority.localLocked(r, c, "wrong-peer", true)
-	authority.mu.Unlock()
-	if Code(err) != "MEMBER_CONFLICT" {
-		t.Fatal("wrong transport admitted", err)
+	wrongResp := sendControlRedeem(t, authority, c, "wrong-peer", RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
+	if wrongResp.Event != "error" || wrongResp.Code != "MEMBER_CONFLICT" {
+		t.Fatal("wrong transport admitted", wrongResp)
 	}
-	r.Params = marshal(RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: key.NewNode().Public().String()}})
-	var p RedeemParams
-	json.Unmarshal(r.Params, &p)
-	authority.mu.Lock()
-	data, err := authority.localLocked(r, c, p.ClientPublicByServer[a.ServerPublic], true)
-	authority.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	peerC := key.NewNode().Public().String()
+	okResp := sendControlRedeem(t, authority, c, peerC, RedeemParams{OperationID: "redeem", Invite: created.Invite, ClientPublicByServer: map[string]string{a.ServerPublic: peerC}})
+	if okResp.Event != "membership-result" {
+		t.Fatal(okResp)
 	}
 	var roster Roster
-	json.Unmarshal(data, &roster)
+	json.Unmarshal(okResp.Data, &roster)
 	if roster.DeviceID != "c" || len(roster.Members) != 3 {
 		t.Fatal("bad redemption")
 	}
@@ -218,25 +275,19 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
+	m.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	initStore(t, m, a, a)
 	var out struct {
-		Invite InviteV2 `json:"invite"`
+		Invite InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{"invite", "tn", b.Owner, time.Now().Add(time.Minute).UnixMilli()}), &out)
+	json.Unmarshal(invoke(t, m, "invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &out)
 	derived := key.NewNode().Public().String()
-	r := request("invite-redeem", RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}})
-	m.mu.Lock()
-	_, err := m.localLocked(r, b, derived, true)
-	m.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
+	if resp := sendControlRedeem(t, m, b, derived, RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}}); resp.Event != "membership-result" {
+		t.Fatal(resp)
 	}
 	invoke(t, m, "member-revoke", RevokeParams{"remove", "tn", []string{"b"}, 2, true, "test"})
-	m.mu.Lock()
-	_, err = m.localLocked(r, b, derived, true)
-	m.mu.Unlock()
-	if Code(err) != "MEMBER_REVOKED" {
-		t.Fatal("old invite renewed revoked member", err)
+	if resp := sendControlRedeem(t, m, b, derived, RedeemParams{"redeem", out.Invite, map[string]string{a.ServerPublic: derived}}); resp.Event != "error" || resp.Code != "MEMBER_REVOKED" {
+		t.Fatal("old invite renewed revoked member", resp)
 	}
 }
 
@@ -399,7 +450,7 @@ func TestTailnetShutdownIsConfirmedAuthorityTerminalAndRevokesMembers(t *testing
 	if _, err := m.Execute(ctx, request("member-announce", AnnounceParams{OperationID: "after", TailnetID: "tn", Address: a.Address, ClientPublicByServer: map[string]string{}})); Code(err) != "MEMBER_REVOKED" {
 		t.Fatal("announce survived shutdown", err)
 	}
-	if _, err := m.Execute(ctx, request("invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", Owner: b.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()})); Code(err) != "MEMBER_REVOKED" {
+	if _, err := m.Execute(ctx, request("invite-create", CreateParams{OperationID: "invite", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()})); Code(err) != "MEMBER_REVOKED" {
 		t.Fatal("invite creation survived shutdown", err)
 	}
 	fetched := invoke(t, m, "roster-fetch", FetchParams{TailnetID: "tn"})
@@ -493,6 +544,104 @@ func TestTailnetForgetRefusesTheAuthorityOfAnOpenTailnet(t *testing.T) {
 	}
 }
 
+func redeemIntoTailnet(t *testing.T) (*Manager, string) {
+	t.Helper()
+	a, b := identity("a"), identity("b")
+	auth := openTest(t, a)
+	initStore(t, auth, a, a)
+	auth.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
+	inv := createInviteV3(t, auth, "inv-left", "tn", "tn", time.Now().Add(time.Hour).UnixMilli())
+	memberPeer := key.NewNode().Public().String()
+	dial := func(context.Context, Authority) (net.Conn, error) {
+		client, server := net.Pipe()
+		go auth.ServeControl(server, memberPeer)
+		return client, nil
+	}
+	member, err := Open(filepath.Join(t.TempDir(), "state", "membership.json"), b, func(string) (string, error) { return memberPeer, nil }, dial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { member.Close() })
+	invoke(t, member, "invite-redeem", RedeemParams{OperationID: "redeem-left", Invite: inv})
+	authPeer := member.store.Tailnets["tn"].Members[a.DeviceID].ClientPublicByServer[b.ServerPublic]
+	if authPeer == "" || !member.Admits(authPeer) || member.leases["tn"].IsZero() {
+		t.Fatal("redeemed member is not admitting the authority")
+	}
+	return member, authPeer
+}
+
+func TestTailnetForgetLeftAllowsMemberToForgetOpenTailnet(t *testing.T) {
+	m, authPeer := redeemIntoTailnet(t)
+	data, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-left", "tailnetId": "tn", "left": true}))
+	if err != nil {
+		t.Fatalf("tailnet-forget left failed: %v", err)
+	}
+	var out struct {
+		TailnetID string `json:"tailnetId"`
+		Forgotten bool   `json:"forgotten"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil || out.TailnetID != "tn" || !out.Forgotten {
+		t.Fatalf("unexpected forget result: %s (%v)", data, err)
+	}
+	var status Status
+	json.Unmarshal(invoke(t, m, "membership-status", struct {
+		TailnetID string `json:"tailnetId,omitempty"`
+	}{}), &status)
+	if len(status.Tailnets) != 0 {
+		t.Fatalf("membership-status still lists tailnets: %+v", status.Tailnets)
+	}
+	if m.Admits(authPeer) {
+		t.Fatal("former authority peer is still admitted")
+	}
+	if _, ok := m.leases["tn"]; ok {
+		t.Fatal("lease for forgotten tailnet still exists")
+	}
+}
+
+func TestTailnetForgetLeftRefusesAuthorityOfOpenTailnet(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a, b)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-auth-left", "tailnetId": "tn", "left": true})); Code(err) != "LAST_AUTHORITY_REFUSED" {
+		t.Fatalf("authority forget with left=true = %v, want LAST_AUTHORITY_REFUSED", err)
+	}
+	if tn := m.store.Tailnets["tn"]; tn == nil || tn.Closed {
+		t.Fatal("refused forget changed the open tailnet")
+	}
+}
+
+func TestTailnetForgetWithoutProofRefusesOpenTailnet(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	if _, err := m.Execute(context.Background(), request("tailnet-forget", map[string]any{"operationId": "forget-none", "tailnetId": "tn", "orgDeleted": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("forget without flags = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if m.store.Tailnets["tn"] == nil {
+		t.Fatal("refused forget removed the tailnet")
+	}
+}
+
+func TestTailnetForgetLeftRepeatReturnsNotInitialized(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-1", "tailnetId": "tn", "left": true})); err != nil {
+		t.Fatalf("initial forget failed: %v", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-left-2", "tailnetId": "tn", "left": true})); Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("repeat forget = %v, want MEMBERSHIP_NOT_INITIALIZED", err)
+	}
+}
+
+func TestTailnetForgetValidationRejectsUnknownKeysAndBothFalse(t *testing.T) {
+	m, _ := redeemIntoTailnet(t)
+	ctx := context.Background()
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-both-false", "tailnetId": "tn", "orgDeleted": false, "left": false})); Code(err) != "CONFIRMATION_REQUIRED" {
+		t.Fatalf("both flags false = %v, want CONFIRMATION_REQUIRED", err)
+	}
+	if _, err := m.Execute(ctx, request("tailnet-forget", map[string]any{"operationId": "forget-extra", "tailnetId": "tn", "left": true, "extra": true})); Code(err) != "BAD_REQUEST" {
+		t.Fatalf("unknown key = %v, want BAD_REQUEST", err)
+	}
+}
+
 func TestMemberFetchesClosedRosterRemotelyAfterAuthorityRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	authority := openTest(t, a)
@@ -533,5 +682,318 @@ func TestMemberFetchesClosedRosterRemotelyAfterAuthorityRestart(t *testing.T) {
 	}
 	if tn := member.store.Tailnets["tn"]; tn == nil || !tn.Closed || member.Readiness().Member {
 		t.Fatal("member did not apply the closed roster")
+	}
+}
+
+func TestOrgAdmissionFetchRequiresMembership(t *testing.T) {
+	m := openTest(t, identity("unbound"))
+	_, err := m.Execute(context.Background(), request("org-admission-fetch", map[string]string{
+		"tailnetId": "tn", "spaceId": "sp",
+	}))
+	if Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+		t.Fatalf("unbound fetch: %v", err)
+	}
+}
+
+func TestOrgAdmissionFetchUsesPinnedAuthorityAndRegisteredPeer(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	server, member := openTest(t, a), openTest(t, b)
+	initStore(t, server, a, a, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	registeredPeer := key.NewNode().Public().String()
+	announce := request("member-announce", AnnounceParams{
+		OperationID: "announce", TailnetID: "tn", Address: b.Address,
+		ClientPublicByServer: map[string]string{a.ServerPublic: registeredPeer},
+	})
+	server.mu.Lock()
+	_, err := server.localLocked(announce, b, registeredPeer, true)
+	server.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := AdmissionFetchParams{TailnetID: "tn", SpaceID: "child"}
+	calls := make(chan Sender, 2)
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, got AdmissionFetchParams, sender Sender) (json.RawMessage, error) {
+		if got != params {
+			return nil, fail("BAD_REQUEST")
+		}
+		calls <- sender
+		return json.RawMessage(`{"schema":1}`), nil
+	})
+	before := string(marshal(server.store))
+	connect := func(transportPeer string) {
+		member.dial = func(_ context.Context, pin Authority) (net.Conn, error) {
+			if pin != authority(a) {
+				t.Fatalf("dial target = %+v", pin)
+			}
+			client, conn := net.Pipe()
+			go server.ServeControl(conn, transportPeer)
+			return client, nil
+		}
+	}
+	connect(key.NewNode().Public().String())
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_CONFLICT" || len(calls) != 0 {
+		t.Fatalf("unregistered peer: %v, provider calls: %d", err, len(calls))
+	}
+	connect(registeredPeer)
+	payload, err := member.Execute(context.Background(), request(admissionFetchOp, params))
+	if err != nil || len(calls) != 1 {
+		t.Fatalf("registered peer: %v, provider calls: %d", err, len(calls))
+	}
+	if got := <-calls; got != b {
+		t.Fatalf("provider sender = %+v, want %+v", got, b)
+	}
+	var result AdmissionFetchResult
+	if err := json.Unmarshal(payload, &result); err != nil || result.TailnetID != params.TailnetID ||
+		result.SpaceID != params.SpaceID || result.AuthorityDeviceID != a.DeviceID ||
+		string(result.Description) != `{"schema":1}` || before != string(marshal(server.store)) {
+		t.Fatalf("unexpected result or changed membership: %s, %v", payload, err)
+	}
+	invoke(t, server, "member-revoke", RevokeParams{
+		OperationID: "revoke", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
+		ExpectedRevision: server.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
+	})
+	_, err = member.Execute(context.Background(), request(admissionFetchOp, params))
+	if Code(err) != "MEMBER_REVOKED" || len(calls) != 0 {
+		t.Fatalf("revoked peer: %v, provider calls: %d", err, len(calls))
+	}
+}
+
+func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	member := openTest(t, b)
+	initStore(t, member, a)
+	if err := member.ApplyRoster(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []AdmissionFetchResult{
+		{"another-tailnet", "child", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "another-space", a.DeviceID, json.RawMessage(`{}`)},
+		{"tn", "child", b.DeviceID, json.RawMessage(`{}`)},
+	} {
+		member.dial = func(context.Context, Authority) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer server.Close()
+				var request Request
+				if json.NewDecoder(server).Decode(&request) == nil {
+					_ = json.NewEncoder(server).Encode(response(request, marshal(data), nil))
+				}
+			}()
+			return client, nil
+		}
+		_, err := member.Execute(context.Background(), request(admissionFetchOp, AdmissionFetchParams{"tn", "child"}))
+		if Code(err) != "AUTHORITY_PIN_MISMATCH" {
+			t.Fatalf("mismatched binding %+v: %v", data, err)
+		}
+	}
+}
+
+func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
+	a, b, c := identity("a"), identity("b"), identity("c")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	storePath := m.path
+	derive := m.derive
+
+	peerB := key.NewNode().Public().String()
+	peerC := key.NewNode().Public().String()
+
+	cases := []struct {
+		internalCode string
+		externalCode string
+	}{
+		{"NO_WRITE_MEMBER_CONFLICT", "MEMBER_CONFLICT"},
+		{"NO_WRITE_ORG_ACTION_NOT_AUTHORIZED", "ORG_ACTION_NOT_AUTHORIZED"},
+		{"NO_WRITE_INVITE_INVALID", "INVITE_INVALID"},
+		{"NO_WRITE_AUTHORITY_REQUIRED", "AUTHORITY_REQUIRED"},
+	}
+	inv := createInviteV3(t, m, "inv-zero-write", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	for i, tc := range cases {
+		m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+			return fail(tc.internalCode)
+		})
+		respB := sendControlRedeem(t, m, b, peerB, RedeemParams{
+			OperationID: "op-b-zw-" + tc.internalCode, Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+		})
+		if respB.Event != "error" || respB.Code != tc.externalCode {
+			t.Fatalf("case %d (%s): got %+v, want %s", i, tc.internalCode, respB, tc.externalCode)
+		}
+		got := m.store.Tailnets["tn"].Invites[inv.InviteID]
+		if got.State != "issued" || got.Owner != "" || got.DeviceID != "" || got.Peer != "" || got.MasterPublic != "" || got.ServerPublic != "" {
+			t.Fatalf("case %d (%s): did not release claim back to issued: %+v", i, tc.internalCode, got)
+		}
+	}
+
+	m.Close()
+	m2, err := Open(storePath, a, derive, nil)
+	if err != nil {
+		t.Fatalf("reopen after zero-write release: %v", err)
+	}
+	defer m2.Close()
+	if persisted := m2.store.Tailnets["tn"].Invites[inv.InviteID]; persisted.State != "issued" || persisted.Peer != "" {
+		t.Fatalf("released claim not persisted across restart: %+v", persisted)
+	}
+
+	m2.SetMemberAdmitProvider(func(_ context.Context, req MemberAdmitParams) error {
+		if req.Peer != peerC || req.Owner != c.Owner || req.DeviceID != c.DeviceID {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	})
+	respC := sendControlRedeem(t, m2, c, peerC, RedeemParams{
+		OperationID: "op-c-after-zw", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	})
+	if respC.Event != "membership-result" {
+		t.Fatalf("other peer failed after zero-write claim release: %+v", respC)
+	}
+	if _, ok := m2.store.Tailnets["tn"].Members[c.DeviceID]; !ok {
+		t.Fatal("other peer not admitted after zero-write release")
+	}
+
+	invUnknown := createInviteV3(t, m2, "inv-unknown-zw", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	d := identity("d")
+	peerD := key.NewNode().Public().String()
+	m2.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("NO_WRITE_UNKNOWN")
+	})
+	if resp := sendControlRedeem(t, m2, b, peerB, RedeemParams{
+		OperationID: "op-b-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); resp.Event != "error" || resp.Code != "NO_WRITE_UNKNOWN" {
+		t.Fatalf("unknown zero-write code = %+v, want NO_WRITE_UNKNOWN", resp)
+	}
+	if got := m2.store.Tailnets["tn"].Invites[invUnknown.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("unknown code released claim: %+v", got)
+	}
+	if resp := sendControlRedeem(t, m2, d, peerD, RedeemParams{
+		OperationID: "op-d-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after unknown code = %+v, want INVITE_CONSUMED", resp)
+	}
+}
+
+func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t *testing.T) {
+	a, b, c := identity("a"), identity("b"), identity("c")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+
+	peerB := key.NewNode().Public().String()
+	peerC := key.NewNode().Public().String()
+
+	invTimeout := createInviteV3(t, m, "inv-timeout", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	m.SetMemberAdmitProvider(func(ctx context.Context, _ MemberAdmitParams) error {
+		<-ctx.Done()
+		return fail("AUTHORITY_UNREACHABLE")
+	})
+	reqB := Request{
+		V:         1,
+		Op:        "invite-redeem",
+		RequestID: "req-timeout",
+		Params:    marshal(RedeemParams{OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB}}),
+		Sender:    &b,
+	}
+	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if _, err := m.serveInviteRedeem(shortCtx, reqB, peerB); Code(err) != "AUTHORITY_UNREACHABLE" {
+		t.Fatalf("timeout redeem = %v, want AUTHORITY_UNREACHABLE", err)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("timeout did not keep claim: %+v", got)
+	}
+	if respC := sendControlRedeem(t, m, c, peerC, RedeemParams{
+		OperationID: "op-c-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	}); respC.Event != "error" || respC.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after timeout = %+v, want INVITE_CONSUMED", respC)
+	}
+
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("NO_WRITE_MEMBER_CONFLICT")
+	})
+	if respBRetryZW := sendControlRedeem(t, m, b, peerB, RedeemParams{
+		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); respBRetryZW.Event != "error" || respBRetryZW.Code != "MEMBER_CONFLICT" {
+		t.Fatalf("retry with zero-write code after prior uncertain attempt = %+v, want MEMBER_CONFLICT", respBRetryZW)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
+		t.Fatalf("retry of already-claimed invite must NOT release claim: %+v", got)
+	}
+	if respC2 := sendControlRedeem(t, m, c, peerC, RedeemParams{
+		OperationID: "op-c-to-2", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
+	}); respC2.Event != "error" || respC2.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer stole claim after retry = %+v, want INVITE_CONSUMED", respC2)
+	}
+
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
+	if respBOK := sendControlRedeem(t, m, b, peerB, RedeemParams{
+		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
+	}); respBOK.Event != "membership-result" {
+		t.Fatalf("original peer retry after timeout failed: %+v", respBOK)
+	}
+
+	d, e := identity("d"), identity("e")
+	peerD := key.NewNode().Public().String()
+	peerE := key.NewNode().Public().String()
+	invOtherErr := createInviteV3(t, m, "inv-plain-err", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
+		return fail("MEMBER_CONFLICT")
+	})
+	if respD := sendControlRedeem(t, m, d, peerD, RedeemParams{
+		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); respD.Event != "error" || respD.Code != "MEMBER_CONFLICT" {
+		t.Fatalf("plain callback MEMBER_CONFLICT = %+v, want MEMBER_CONFLICT", respD)
+	}
+	if got := m.store.Tailnets["tn"].Invites[invOtherErr.InviteID]; got.State != "claimed" || got.Peer != peerD {
+		t.Fatalf("non-whitelisted callback error released claim: %+v", got)
+	}
+	if respE := sendControlRedeem(t, m, e, peerE, RedeemParams{
+		OperationID: "op-e-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerE},
+	}); respE.Event != "error" || respE.Code != "INVITE_CONSUMED" {
+		t.Fatalf("other peer after non-whitelisted error = %+v, want INVITE_CONSUMED", respE)
+	}
+	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
+	if respDOK := sendControlRedeem(t, m, d, peerD, RedeemParams{
+		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
+	}); respDOK.Event != "membership-result" {
+		t.Fatalf("original peer retry after non-whitelisted error failed: %+v", respDOK)
+	}
+}
+
+func TestInviteDecisionsResultValidation(t *testing.T) {
+	rows := make([]InviteDecision, 65)
+	for i := range rows {
+		id := fmt.Sprintf("i%02d", i)
+		rows[i] = InviteDecision{TailnetID: "tn", SpaceID: "sp", InviteID: id, Generation: "gen-" + id, State: InviteStateIssued}
+	}
+	a, b := rows[0], rows[1]
+	invalid, other := b, b
+	invalid.Generation = ""
+	other.TailnetID = "other"
+	for _, tc := range []struct {
+		name      string
+		decisions []InviteDecision
+		next      string
+		want      bool
+	}{
+		{"empty", rows[:0], "", true},
+		{"64 terminal", rows[:64], "", true},
+		{"64 continued", rows[:64], "i63", true},
+		{"short continued", rows[:2], b.InviteID, true},
+		{"nil", nil, "", false},
+		{"65 rows", rows, "", false},
+		{"invalid row", []InviteDecision{a, invalid}, "", false},
+		{"duplicate id", []InviteDecision{a, a}, "", false},
+		{"out of order", []InviteDecision{b, a}, "", false},
+		{"mixed tailnet", []InviteDecision{a, other}, "", false},
+		{"orphan cursor", rows[:0], a.InviteID, false},
+		{"non-last cursor", rows[:2], a.InviteID, false},
+		{"unknown cursor", rows[:2], "i99", false},
+	} {
+		if got := validInviteDecisionsResult(InviteDecisionsResult{Decisions: tc.decisions, Next: tc.next}); got != tc.want {
+			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		}
 	}
 }

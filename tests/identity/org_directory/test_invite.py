@@ -52,8 +52,8 @@ def _link(**overrides: str) -> InviteLink:
             fields["workflow_yaml"].encode("utf-8")
         ).hexdigest()
     fields['tailnet'] = {
-        'version': 2, 'tailnetId': fields['space_id'], 'inviteId': 'invite-1',
-        'token': 't' * 43, 'owner': 'invitee@example.org',
+        'version': 3, 'tailnetId': fields['space_id'], 'inviteId': 'invite-1',
+        'token': 't' * 43,
         'expiresAtMs': int(datetime.fromisoformat(fields['expires_at'].replace('Z', '+00:00')).timestamp() * 1000),
         'authority': {'owner': fields['inviter'], 'deviceId': fields['inviter_device'],
                       'masterPublic': 'nodekey:' + 'a' * 64, 'serverPublic': 'nodekey:' + 'b' * 64,
@@ -130,8 +130,7 @@ def test_expiry_at_exactly_now_is_refused() -> None:
     assert caught.value.code == INVITE_EXPIRED
 
 
-#: The landing page's own check (hyprial.ai/join app.js): RFC 3339 with ``Z``.
-_LANDING_EXPIRES = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$")
+_WIRE_EXPIRES = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$")
 
 
 def _wire_payload(encoded: str) -> dict[str, object]:
@@ -143,10 +142,10 @@ def _wire_payload(encoded: str) -> dict[str, object]:
     "expires",
     ["2030-01-01T00:00:00+00:00", "2030-01-01T00:00:00.123456+00:00", "2030-01-01T00:00:00Z"],
 )
-def test_the_wire_expiry_always_ends_in_z_for_the_landing_page(expires: str) -> None:
+def test_the_wire_expiry_always_ends_in_z(expires: str) -> None:
     payload = _wire_payload(encode_invite(_link(expires_at=expires)))
 
-    assert _LANDING_EXPIRES.fullmatch(str(payload["expiresAt"]))
+    assert _WIRE_EXPIRES.fullmatch(str(payload["expiresAt"]))
     assert decode_invite(encode_invite(_link(expires_at=expires))) is not None
 
 
@@ -260,13 +259,13 @@ def test_a_payload_with_missing_or_bad_fields_is_refused() -> None:
         assert caught.value.code == INVITE_MALFORMED
 
 
-def test_legacy_pending_payload_requires_reissue_even_when_wrapped_as_v2():
+def test_legacy_pending_payload_requires_reissue_even_when_wrapped_as_v3():
     body = encode_invite(_link())[len(INVITE_SCHEME):]
     payload = json.loads(base64.urlsafe_b64decode(body + '=' * (-len(body) % 4)))
     del payload['tailnet']
     old = base64.urlsafe_b64encode(json.dumps(payload).encode()).rstrip(b'=').decode()
     with pytest.raises(InviteError) as caught:
-        decode_invite('v2.' + old)
+        decode_invite('v3.' + old)
     assert caught.value.code == 'INVITE_VERSION_UNSUPPORTED'
 
 
@@ -292,30 +291,10 @@ def _payload_of(link: InviteLink) -> str:
     return encode_invite(link)[len(INVITE_SCHEME) :]
 
 
-def test_https_form_round_trips_and_matches_the_payload() -> None:
-    from mobe.core.domain.cells.kinds.org.org_directory.invite import invite_https_url
+def test_the_https_url_builder_is_gone() -> None:
+    from mobe.core.domain.cells.kinds.org.org_directory import invite
 
-    link = _link()
-    url = invite_https_url(link, "https://invite.example.org")
-    assert url == f"https://invite.example.org/join#v2.{_payload_of(link)}"
-    assert decode_invite(url) == link
-
-
-def test_https_form_tolerates_a_trailing_slash_in_the_base_url() -> None:
-    from mobe.core.domain.cells.kinds.org.org_directory.invite import invite_https_url
-
-    link = _link()
-    url = invite_https_url(link, "https://invite.example.org/")
-    assert url.startswith("https://invite.example.org/join#v2.")
-    assert decode_invite(url) == link
-
-
-def test_https_form_refuses_a_non_https_base_url() -> None:
-    from mobe.core.domain.cells.kinds.org.org_directory.invite import invite_https_url
-
-    with pytest.raises(InviteError) as caught:
-        invite_https_url(_link(), "http://invite.example.org")
-    assert caught.value.code == INVITE_MALFORMED
+    assert not hasattr(invite, "invite_https_url")
 
 
 def test_deep_link_form_round_trips() -> None:
@@ -323,29 +302,25 @@ def test_deep_link_form_round_trips() -> None:
 
     link = _link()
     deep = invite_deep_link(link)
-    assert deep == f"mobe://join#v2.{_payload_of(link)}"
+    assert deep == f"mobe://join#v3.{_payload_of(link)}"
     assert decode_invite(deep) == link
 
 
-def test_bare_v2_payload_decodes() -> None:
+def test_bare_v3_payload_decodes() -> None:
     link = _link()
-    assert decode_invite(f"v2.{_payload_of(link)}") == link
+    assert decode_invite(f"v3.{_payload_of(link)}") == link
 
 
-def test_all_four_forms_of_one_link_decode_equal() -> None:
-    from mobe.core.domain.cells.kinds.org.org_directory.invite import (
-        invite_deep_link,
-        invite_https_url,
-    )
+def test_all_three_forms_of_one_link_decode_equal() -> None:
+    from mobe.core.domain.cells.kinds.org.org_directory.invite import invite_deep_link
 
     link = _link()
     forms = [
         encode_invite(link),
-        invite_https_url(link, "https://invite.example.org"),
         invite_deep_link(link),
-        f"v2.{_payload_of(link)}",
+        f"v3.{_payload_of(link)}",
     ]
-    assert [decode_invite(form) for form in forms] == [link] * 4
+    assert [decode_invite(form) for form in forms] == [link] * 3
 
 
 def test_surrounding_whitespace_and_paired_quotes_are_stripped() -> None:
@@ -354,17 +329,23 @@ def test_surrounding_whitespace_and_paired_quotes_are_stripped() -> None:
     assert decode_invite(f"  {text}\n") == link
     assert decode_invite(f"'{text}'") == link
     assert decode_invite(f'\n"{text}" \t') == link
-    quoted_url = f"'https://invite.example.org/join#v2.{_payload_of(link)}'"
+    quoted_url = f"'mobe://join#v3.{_payload_of(link)}'"
     assert decode_invite(f" {quoted_url} ") == link
 
 
-def test_https_form_accepts_any_host_and_longer_join_paths() -> None:
-    # LAX(tailnet-cutover): no host whitelist this round; the path rule is
-    # "ends with /join".
+@pytest.mark.parametrize(
+    "base",
+    [
+        "https://invite.example.org/join",
+        "https://evil.example/join",
+        "https://a.example/some/sub/join",
+    ],
+)
+def test_the_retired_https_form_is_refused(base: str) -> None:
     link = _link()
-    payload = _payload_of(link)
-    assert decode_invite(f"https://evil.example/join#v2.{payload}") == link
-    assert decode_invite(f"https://a.example/some/sub/join#v2.{payload}") == link
+    with pytest.raises(InviteError) as caught:
+        decode_invite(f"{base}#v3.{_payload_of(link)}")
+    assert caught.value.code == INVITE_MALFORMED
 
 
 @pytest.mark.parametrize(
@@ -372,14 +353,14 @@ def test_https_form_accepts_any_host_and_longer_join_paths() -> None:
     [
         "https://invite.example.org/join",  # no fragment at all
         "https://invite.example.org/join#payload-without-marker",
-        "https://invite.example.org/#v2.abc",  # path does not end with /join
-        "https://invite.example.org/joinx#v2.abc",
-        "https://invite.example.org#v2.abc",  # no path
-        "http://invite.example.org/join#v2.abc",  # not https
-        "mobe://other#v2.abc",  # wrong deep-link authority
+        "https://invite.example.org/#v3.abc",
+        "https://invite.example.org/joinx#v3.abc",
+        "https://invite.example.org#v3.abc",
+        "http://invite.example.org/join#v3.abc",
+        "mobe://other#v3.abc",
         "mobe://join",  # no fragment
-        "mobe://join#v3.abc",  # wrong fragment version
-        "v3.abc",  # bare payload of another version
+        "mobe://join#v4.abc",
+        "v4.abc",
     ],
 )
 def test_malformed_url_forms_are_refused(text: str) -> None:
@@ -433,3 +414,11 @@ def test_sub_org_invite_rejects_self_parent_or_uninherited_tailnet() -> None:
     with pytest.raises(InviteError) as caught:
         encode_invite(same_parent)
     assert caught.value.code == INVITE_MALFORMED
+
+
+@pytest.mark.parametrize("old", ["mobe-invite:v2:payload", "mobe://join#v2.payload", "v2.payload"])
+def test_v2_invites_require_reissue(old: str) -> None:
+    with pytest.raises(InviteError) as caught:
+        decode_invite(old)
+    assert caught.value.code == "INVITE_INVALID"
+    assert "v3" in str(caught.value)

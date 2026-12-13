@@ -99,9 +99,9 @@ func TestMembershipProxyChild(t *testing.T) {
 	t.Log("creating membership")
 	initNode(t, a, a, "proxy-tn", []membership.Member{a.row})
 	var created struct {
-		Invite membership.InviteV2 `json:"invite"`
+		Invite membership.InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "proxy-invite", TailnetID: "proxy-tn", Owner: b.row.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &created)
+	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "proxy-invite", TailnetID: "proxy-tn", SpaceID: "proxy-tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &created)
 	started := time.Now()
 	_, err := run(b, "invite-redeem", membership.RedeemParams{OperationID: "proxy-redeem", Invite: created.Invite})
 	if status == "407" {

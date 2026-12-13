@@ -138,20 +138,19 @@ proxy variables; do not remove them from the daemon or worker environment.
 
 ## Interactive to headless switch
 
-An interactive connector blocks a headless start because two connectors may
-not speak for one agent. To move the same agent from an interactive session
-to a headless worker without killing the CLI parent, use the explicit switch:
+An interactive member blocks a headless start because two connectors may not
+speak for one agent. To move the same agent from an interactive session to a
+headless worker, stop the agent first, then start it headless on the same
+native session:
 
 ```sh
-mobe agent start pi --name worker --headless --resume <session-id> --replace-interactive
+mobe agent stop worker
+mobe agent start pi --name worker --headless --resume <session-id> --cwd <same-cwd>
 ```
 
-The daemon signals the interactive carrier process (PID plus birth identity),
-waits for it to exit with a timeout, then starts the worker with the exact
-`--resume` value. If the process does not exit, or has no PID/birth fence or an unknown
-process state, the switch is refused with `INTERACTIVE_CARRIER_STOP_FAILED`,
-not `STRICT_RESUME_FAILED`. Without `--replace-interactive` (and `--resume`),
-the start stays refused. The CLI never signals a process itself.
+The daemon has no in-place switch: `--replace-interactive` was removed, and the
+CLI rejects it with `INVALID_ARGUMENT`. A resume that does not continue the
+requested session still fails with `STRICT_RESUME_FAILED`.
 
 | Harness | Interactive | Headless |
 | --- | --- | --- |
@@ -159,7 +158,7 @@ the start stays refused. The CLI never signals a process itself.
 | Pi | Supported by exact native session lookup. | Supported by the RPC worker. |
 | Codex | Supported by exact `thread/resume` plus `thread/read`. | Supported by the app-server worker. |
 | DSH | No interactive TUI connector. | Not supported: each launch mints a fresh worker MCP identity that cannot attach an existing DSH session. |
-| Jev | No interactive runtime. | Not supported: requests are stateless and model selection is per request. |
+| Jev | No interactive runtime. | Not supported: requests are stateless and use the saved model unless overridden within its instance. |
 
 ## DeepSeek credential
 

@@ -116,6 +116,21 @@ def test_seed_version_or_host_mismatch_is_refused(tools: dict[str, str], part: s
     assert not Path(tools["GITHUB_ENV"]).exists()
 
 
+PADDING_LINES = 20000
+
+
+def test_seed_host_is_found_before_a_long_version_listing(tools: dict[str, str]) -> None:
+    seed = Path(tools["MOBE_E2E_RUST_SEED"])
+    executable(seed / "bin/rustc", (
+        f'#!/bin/sh\nprintf "rustc 1.93.1 (fixture)\\nhost: {HOST}\\n"\n'
+        f'yes "LLVM version: padding line after the host line" | head -n {PADDING_LINES}\n'
+    ))
+    result = run(tools)
+    assert "does not match" not in result.stderr, result.stderr[-2000:]
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert published_environment(tools)["RUSTUP_TOOLCHAIN"] == "1.93.1"
+
+
 def test_unknown_arguments_are_not_silently_accepted(tools: dict[str, str]) -> None:
     result = run(tools, "--skip-native")
     assert result.returncode != 0

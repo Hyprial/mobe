@@ -1,25 +1,18 @@
-//! Which program the shell starts as `mobe gui`.
+//! Which installed or bundled program the shell starts as `mobe gui`.
 //!
-//! Decisions (shell-6.md §B.3 step 3, OD-11):
-//! - `MOBE_SHELL_LAUNCHER`, when set and not empty, names the program and is
-//!   started with the fixed CLI arguments only (tests, development, and release
-//!   builds alike: same trust as the user's environment).
-//! - Otherwise the bundled runtime `<resources>/runtime/bin/python3.12` is
-//!   started as `python3.12 -I -m mobe.cli` followed by the fixed arguments.
-//! - Neither present is a typed error the shell shows on its status page; the
-//!   shell never falls back to a `python3.12` found on `PATH`.
-//! - Resolution is a pure function of its inputs (no environment reads), so
-//!   tests need no process-global state.
-//! - A command carries environment changes (`home::app_environment`) that the
-//!   spawn applies on top of the shell's own environment, whichever program
-//!   was resolved; the shell's process environment itself is never modified.
+//! The macOS bootstrap resolves the installed interpreter. Windows and Linux
+//! select the bundled interpreter here. Both launch the isolated CLI module,
+//! with an explicit launcher override available for development and tests.
 
 use crate::home::EnvChange;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+pub const RUNTIME_INTERPRETER: &str = "runtime\\python.exe";
+#[cfg(not(windows))]
 pub const RUNTIME_INTERPRETER: &str = "runtime/bin/python3.12";
-pub const RUNTIME_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];
+pub const INSTALLED_PREFIX: &[&str] = &["-I", "-m", "mobe.cli"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchCommand {
@@ -81,7 +74,7 @@ impl std::fmt::Display for NoRuntime {
 
 impl std::error::Error for NoRuntime {}
 
-pub fn resolve_command(
+pub fn resolve_bundled_command(
     launcher_override: Option<&OsStr>,
     resource_dir: Option<&Path>,
 ) -> Result<LaunchCommand, NoRuntime> {
@@ -92,7 +85,7 @@ pub fn resolve_command(
         .map(|dir| dir.join(RUNTIME_INTERPRETER))
         .filter(|path| path.is_file())
         .ok_or(NoRuntime)?;
-    Ok(LaunchCommand::new(interpreter).with_prefix(RUNTIME_PREFIX))
+    Ok(LaunchCommand::new(interpreter).with_prefix(INSTALLED_PREFIX))
 }
 
 #[cfg(test)]
@@ -102,12 +95,10 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn override_wins_and_has_no_prefix() {
+    fn bundled_override_wins_before_a_missing_runtime_and_has_no_prefix() {
         let dir = tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("runtime/bin")).unwrap();
-        fs::write(dir.path().join(RUNTIME_INTERPRETER), "").unwrap();
         let command =
-            resolve_command(Some(OsStr::new("/opt/fake-mobe")), Some(dir.path())).unwrap();
+            resolve_bundled_command(Some(OsStr::new("/opt/fake-mobe")), Some(dir.path())).unwrap();
         assert_eq!(command.program(), Path::new("/opt/fake-mobe"));
         assert!(command.prefix().is_empty());
     }
@@ -115,28 +106,32 @@ mod tests {
     #[test]
     fn bundled_runtime_runs_the_cli_module_isolated() {
         let dir = tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("runtime/bin")).unwrap();
-        fs::write(dir.path().join(RUNTIME_INTERPRETER), "").unwrap();
-        let command = resolve_command(None, Some(dir.path())).unwrap();
-        assert_eq!(command.program(), dir.path().join("runtime/bin/python3.12"));
+        let runtime_path = dir.path().join(RUNTIME_INTERPRETER);
+        fs::create_dir_all(runtime_path.parent().unwrap()).unwrap();
+        fs::write(&runtime_path, "").unwrap();
+        let command = resolve_bundled_command(None, Some(dir.path())).unwrap();
+        assert_eq!(command.program(), runtime_path);
         assert_eq!(command.prefix(), ["-I", "-m", "mobe.cli"]);
     }
 
     #[test]
-    fn empty_override_is_unset() {
+    fn empty_bundled_override_is_unset() {
         let dir = tempdir().unwrap();
         assert_eq!(
-            resolve_command(Some(OsStr::new("")), Some(dir.path())),
+            resolve_bundled_command(Some(OsStr::new("")), Some(dir.path())),
             Err(NoRuntime)
         );
     }
 
     #[test]
-    fn missing_runtime_is_a_clear_error_not_a_path_lookup() {
+    fn missing_bundled_runtime_is_a_clear_error_not_a_path_lookup() {
         let dir = tempdir().unwrap();
-        fs::create_dir_all(dir.path().join("runtime/bin/python3.12")).unwrap();
-        assert_eq!(resolve_command(None, Some(dir.path())), Err(NoRuntime));
-        assert_eq!(resolve_command(None, None), Err(NoRuntime));
+        fs::create_dir_all(dir.path().join(RUNTIME_INTERPRETER)).unwrap();
+        assert_eq!(
+            resolve_bundled_command(None, Some(dir.path())),
+            Err(NoRuntime)
+        );
+        assert_eq!(resolve_bundled_command(None, None), Err(NoRuntime));
         assert!(NoRuntime.to_string().contains("MOBE_SHELL_LAUNCHER"));
     }
 }

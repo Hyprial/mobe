@@ -28,7 +28,17 @@
 //!   signal mask and default SIGPIPE, as std does.
 //! - Elsewhere (Linux), std creates pipes with `pipe2(O_CLOEXEC)` and opens
 //!   files with `O_CLOEXEC`, so std's `Command` is used unchanged; its `Child`
-//!   is dropped without waiting and the pid is reaped by `try_wait`.
+//!   is dropped without waiting and the pid is reaped by `try_wait`. When
+//!   launching the bundled Python runtime (`!command.prefix().is_empty()`),
+//!   `PYTHONHOME`, `PYTHONPATH`, `PYTHONSTARTUP`, `PYTHONUSERBASE`, and
+//!   `LD_LIBRARY_PATH` are cleared on the child: Tauri AppImage's `AppRun`
+//!   exports `PYTHONHOME=$APPDIR/usr`, `PYTHONPATH`, and `LD_LIBRARY_PATH=$APPDIR/usr/lib:...`
+//!   before exec'ing `mobe-desktop`, and child Python processes spawned by
+//!   `mobe gui` (`mobe.gui.host` with `-P` and `mobe daemon run` without `-I`)
+//!   otherwise inherit `PYTHONHOME=$APPDIR/usr` and crash with
+//!   `ModuleNotFoundError: No module named 'encodings'` (run 48323493922).
+//!   `mobe-desktop` itself keeps `AppRun`'s loader variables for WebKitGTK,
+//!   and `MOBE_SHELL_LAUNCHER` overrides (empty prefix) remain untouched.
 //! - The child's environment is the shell's (`std::env::vars_os`, read under
 //!   std's environment lock) with the command's `EnvChange`s applied
 //!   (`home::apply_environment`); on macOS it is passed as an explicit envp.
@@ -40,6 +50,21 @@ use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_NEXT_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) fn fail_next_wait_for_test() {
+    FAIL_NEXT_WAIT.set(true);
+}
+
+#[cfg(test)]
+fn take_wait_fault() -> bool {
+    FAIL_NEXT_WAIT.replace(false)
+}
+
 pub struct Process {
     pid: libc::pid_t,
 }
@@ -50,6 +75,10 @@ impl Process {
     }
 
     pub fn try_wait(&self) -> io::Result<Option<ExitStatus>> {
+        #[cfg(test)]
+        if take_wait_fault() {
+            return Err(io::ErrorKind::Other.into());
+        }
         let mut raw = 0;
         let result = unsafe { libc::waitpid(self.pid, &mut raw, libc::WNOHANG) };
         match result {
@@ -85,10 +114,11 @@ impl Process {
 }
 
 #[cfg(target_os = "macos")]
-pub fn spawn_child(
+pub fn spawn_child<S: AsRef<std::ffi::OsStr>>(
     command: &LaunchCommand,
-    args: &[&str],
+    args: &[S],
     stderr: Option<File>,
+    capture_stderr: bool,
 ) -> io::Result<Spawned> {
     use std::ffi::CString;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -148,9 +178,19 @@ pub fn spawn_child(
 
     let (stdin_read, stdin_write) = pipe()?;
     let (stdout_read, stdout_write) = pipe()?;
-    let stderr: OwnedFd = match stderr {
-        Some(file) => file.into(),
-        None => File::options().write(true).open("/dev/null")?.into(),
+    let (stderr_read, stderr_write) = if capture_stderr {
+        let (read, write) = pipe()?;
+        (Some(read), Some(write))
+    } else {
+        (None, None)
+    };
+    if stderr.is_some() && stderr_write.is_some() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let stderr: OwnedFd = match (stderr, stderr_write) {
+        (Some(file), _) => file.into(),
+        (None, Some(write)) => write,
+        (None, None) => File::options().write(true).open("/dev/null")?.into(),
     };
     let child_stdin = above_stdio(stdin_read)?;
     let child_stdout = above_stdio(stdout_write)?;
@@ -162,7 +202,7 @@ pub fn spawn_child(
         argv_owned.push(c_string(value.as_bytes())?);
     }
     for value in args {
-        argv_owned.push(c_string(value.as_bytes())?);
+        argv_owned.push(c_string(value.as_ref().as_bytes())?);
     }
     let mut argv: Vec<*mut libc::c_char> = argv_owned
         .iter()
@@ -228,22 +268,31 @@ pub fn spawn_child(
         process: Process { pid },
         stdin: File::from(stdin_write),
         stdout: File::from(stdout_read),
+        stderr: stderr_read.map(File::from),
     })
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn spawn_child(
+pub fn spawn_child<S: AsRef<std::ffi::OsStr>>(
     command: &LaunchCommand,
-    args: &[&str],
+    args: &[S],
     stderr: Option<File>,
+    capture_stderr: bool,
 ) -> io::Result<Spawned> {
     use std::os::fd::OwnedFd;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
 
-    let stderr = match stderr {
-        Some(file) => Stdio::from(file),
-        None => Stdio::null(),
+    if stderr.is_some() && capture_stderr {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let stderr = if capture_stderr {
+        Stdio::piped()
+    } else {
+        match stderr {
+            Some(file) => Stdio::from(file),
+            None => Stdio::null(),
+        }
     };
     let mut process = Command::new(command.program());
     process
@@ -253,6 +302,17 @@ pub fn spawn_child(
         .stdout(Stdio::piped())
         .stderr(stderr)
         .process_group(0);
+    if !command.prefix().is_empty() {
+        for name in [
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "PYTHONSTARTUP",
+            "PYTHONUSERBASE",
+            "LD_LIBRARY_PATH",
+        ] {
+            process.env_remove(name);
+        }
+    }
     for change in command.environment() {
         match change {
             crate::home::EnvChange::Set(name, value) => process.env(name, value),
@@ -262,11 +322,19 @@ pub fn spawn_child(
     let mut child = process.spawn()?;
     let stdin = child.stdin.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let stdout = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+    let stderr = if capture_stderr {
+        Some(File::from(OwnedFd::from(
+            child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?,
+        )))
+    } else {
+        None
+    };
     let pid = child.id() as libc::pid_t;
     drop(child);
     Ok(Spawned {
         process: Process { pid },
         stdin: File::from(OwnedFd::from(stdin)),
         stdout: File::from(OwnedFd::from(stdout)),
+        stderr,
     })
 }

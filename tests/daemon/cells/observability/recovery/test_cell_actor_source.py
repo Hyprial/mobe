@@ -93,11 +93,7 @@ def test_actor_source_refresh_does_not_read_owner_observation_sources():
         read_observation_source=lambda *_args: (_ for _ in ()).throw(AssertionError("harness read")),
         lifecycle_observations=SimpleNamespace(),
     )
-    sessions = SimpleNamespace(
-        read_session=lambda _actor: (_ for _ in ()).throw(AssertionError("session read")),
-        lifecycle_observations=SimpleNamespace(),
-    )
-    view = CellObservationView(agents, sessions, "node")
+    view = CellObservationView(agents, "node")
     view.attach_harnesses(harnesses)
     try:
         cut = view._refresh(ACTOR, actor_source=True)

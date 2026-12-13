@@ -1,11 +1,12 @@
 """Lark adapter desired-state ownership.
 
-The adapter mutates desired state only through ``LarkDesiredStatePort``.  One
-non-Lark lifecycle compensation is reviewed and allowed:
-``_compensate_replace`` in ``core/app/application/actors/lifecycle_ops.py``
-removes the headless intent that a failed switch just created.
-``_ipc_lifecycle_start`` rejects Lark before either compensation call site.
-The allowlist admits one occurrence of the exact source fragment in that file.
+The adapter mutates desired state only through ``LarkDesiredStatePort``.
+``_ipc_lifecycle_start`` rejects Lark before it touches desired state.
+
+Decision (S9 layer C/E, 2026-12-09): the one reviewed non-Lark mutation was
+``_compensate_replace``, which removed the headless intent a failed
+``replaceInteractive`` switch had created.  The switch and its compensation
+are deleted, so the reviewed allowlist is empty and stays pinned empty.
 """
 
 from __future__ import annotations
@@ -27,11 +28,7 @@ SOURCE_ROOT = Path(__file__).resolve().parents[5] / 'src/mobe'
 APPLICATION = SOURCE_ROOT / 'core/app/application'
 
 
-_REVIEWED_NON_LARK_MUTATIONS: dict[str, tuple[str, ...]] = {
-    "core/app/application/actors/lifecycle_ops.py": (
-        "self.desired_state.remove_harness(spec.harness, spec.name, member=spec.member)",
-    ),
-}
+_REVIEWED_NON_LARK_MUTATIONS: dict[str, tuple[str, ...]] = {}
 
 
 def _application_desired_mutations(
@@ -71,14 +68,9 @@ def test_application_adapter_ipc_has_no_desired_state_second_writer() -> None:
     assert "desired_state=LarkDesiredStatePort(self.desired_state)" in runtime_source
 
 
-def test_reviewed_non_lark_allowlist_matches_exactly_one_line() -> None:
-    compensation = inspect.getsource(DaemonApplication._compensate_replace)
-    for relative, fragments in _REVIEWED_NON_LARK_MUTATIONS.items():
-        lines = (SOURCE_ROOT / relative).read_text(encoding="utf-8").splitlines()
-        for fragment in fragments:
-            assert sum(line.count(fragment) for line in lines) == 1, (relative, fragment)
-            assert fragment in compensation
-    assert _application_desired_mutations(compensation) == ("remove_harness",)
+def test_no_reviewed_non_lark_mutation_remains_and_the_funnel_refuses_lark() -> None:
+    assert _REVIEWED_NON_LARK_MUTATIONS == {}
+    assert not hasattr(DaemonApplication, "_compensate_replace")
 
     with pytest.raises(DaemonRequestError) as refused:
         DaemonApplication._ipc_lifecycle_start(object(), "lifecycle.start", {"provider": "lark"})

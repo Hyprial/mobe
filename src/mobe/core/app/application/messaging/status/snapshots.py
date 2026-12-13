@@ -58,7 +58,7 @@ class _WorkerSnapshotMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     @contextlib.contextmanager
-    def _worker_status_snapshot(self, *, sessions=None) -> Iterator[_WorkerStatusSnapshot]:
+    def _worker_status_snapshot(self) -> Iterator[_WorkerStatusSnapshot]:
         """Install one shared worker-status snapshot for the calling request.
 
         The liveness ``worker_running`` callback is injected once at
@@ -69,7 +69,7 @@ class _WorkerSnapshotMixin:
         request's verdicts.
         """
 
-        snapshot = self._build_worker_status_snapshot(sessions=sessions)
+        snapshot = self._build_worker_status_snapshot()
         previous = self._current_worker_snapshot()
         self._worker_snapshot_local.current = snapshot
         try:
@@ -77,12 +77,12 @@ class _WorkerSnapshotMixin:
         finally:
             self._worker_snapshot_local.current = previous
 
-    def _cell_run_state_rows(self, *, sessions=None, completed_stops=None):
+    def _cell_run_state_rows(self, *, completed_stops=None):
         domains = getattr(self, "_agent_session_domains", None)
         if domains is None:
             return {}
         actor_registry = getattr(self, "_cell_actor_registry", None)
-        return domains.cells.run_states(self._cell_interactive_facts(sessions=sessions), {},
+        return domains.cells.run_states({}, {},
                                         now_ms=time.time_ns() // 1_000_000,
                                         monotonic_ms=time.monotonic_ns() // 1_000_000,
                                         cell_actors=actor_registry, completed_stops=completed_stops)
@@ -114,7 +114,7 @@ class _WorkerSnapshotMixin:
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
 
-    def _build_worker_status_snapshot(self, *, sessions=None) -> _WorkerStatusSnapshot:
+    def _build_worker_status_snapshot(self) -> _WorkerStatusSnapshot:
         """One supervisor round trip + one desired-state load, as two tables.
 
         Kind lookup uses the same unambiguous worker resolver as individual
@@ -183,5 +183,5 @@ class _WorkerSnapshotMixin:
             running_by_actor=running_by_actor,
             session_ref_by_actor=session_ref_by_actor,
             desired=desired_loaded,
-            run_states=_WorkerSnapshotMixin._cell_run_state_rows(self, sessions=sessions, completed_stops=stops),
+            run_states=_WorkerSnapshotMixin._cell_run_state_rows(self, completed_stops=stops),
         )

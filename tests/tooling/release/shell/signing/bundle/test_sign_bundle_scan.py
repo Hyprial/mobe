@@ -7,8 +7,8 @@ signature; archives (zip family, found by magic, name or a readable central
 directory, so a ``.pyz`` or self-extracting file counts) are opened and every
 member holding Mach-O is reported, and tar, gzip, bzip2, xz, zstd, xar and
 static ``!<arch>`` libraries are reported as archives the tool will not sign
-around; the regenerated runtime manifest may differ from the old one only in
-the SHA-256 of the files that were signed, and at least one must have been;
+around; the thin fixture has no bundled Python runtime and carries bootstrap
+provenance beside the app;
 the home directory is written ``~`` in anything the tool prints or records.
 """
 
@@ -17,7 +17,6 @@ from __future__ import annotations
 import bz2
 import gzip
 import io
-import json
 import lzma
 import plistlib
 import struct
@@ -27,14 +26,14 @@ from pathlib import Path
 
 import pytest
 
-from tests.tooling.release.shell.signing.bundle.bundle_fakes import FAT, FAT64, JAVA_CLASS, MACHO, RUNTIME_MACHOS, make_app, write, write_zip
+from tests.tooling.release.shell.signing.bundle.bundle_fakes import FAT, FAT64, INNER_MACHOS, JAVA_CLASS, MACHO, make_app, write, write_zip
 from tests.tooling.release.shell.support import load
 
 sign_bundle = load("sign_bundle")
 
 
-def _runtime(app: Path) -> Path:
-    return app / "Contents" / "Resources" / "runtime"
+def _assets(app: Path) -> Path:
+    return app / "Contents" / "Resources" / "pkg"
 
 
 def test_a_fat_header_is_told_apart_from_a_java_class(tmp_path: Path) -> None:
@@ -58,8 +57,7 @@ def test_a_fat_header_is_told_apart_from_a_java_class(tmp_path: Path) -> None:
 def test_mach_o_files_are_found_by_magic_deepest_first_without_the_main_executable(tmp_path: Path) -> None:
     app = make_app(tmp_path)
     found = sign_bundle.signing_order(app)
-    runtime = _runtime(app)
-    assert {path.relative_to(runtime).as_posix() for path in found} == RUNTIME_MACHOS
+    assert {path.relative_to(app).as_posix() for path in found} == INNER_MACHOS
     assert app / "Contents" / "MacOS" / "mobe-desktop" not in found
     depths = [len(path.parts) for path in found]
     assert depths == sorted(depths, reverse=True)
@@ -91,31 +89,31 @@ def test_a_nested_bundle_is_signed_after_its_contents_and_its_executable_by_the_
 
 def test_archives_are_found_by_magic_and_mach_o_members_reported(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    site = _runtime(app) / "lib" / "python3.12" / "site-packages"
+    site = _assets(app)
     write_zip(site / "vendored" / "tool.whl", {"tool/_speed.so": MACHO + b"in wheel", "tool/__init__.py": b""})
     write_zip(site / "vendored" / "no_suffix_archive", {"bin/run": FAT + b"fat in zip"})
     write_zip(site / "vendored" / "clean.jar", {"A.class": JAVA_CLASS + b"java"})
     report = sign_bundle.scan_archives(app)
     archives = {entry["path"]: entry for entry in report["archives"]}
-    base = "Contents/Resources/runtime/lib/python3.12/site-packages"
-    assert set(archives) == {f"{base}/pkg/data.zip", f"{base}/vendored/tool.whl", f"{base}/vendored/no_suffix_archive", f"{base}/vendored/clean.jar"}
+    base = "Contents/Resources/pkg"
+    assert set(archives) == {f"{base}/data.zip", f"{base}/vendored/tool.whl", f"{base}/vendored/no_suffix_archive", f"{base}/vendored/clean.jar"}
     assert archives[f"{base}/vendored/tool.whl"]["macho"] == ["tool/_speed.so"]
     assert archives[f"{base}/vendored/no_suffix_archive"]["macho"] == ["bin/run"]
     assert archives[f"{base}/vendored/clean.jar"]["macho"] == []
-    assert archives[f"{base}/pkg/data.zip"]["macho"] == []
+    assert archives[f"{base}/data.zip"]["macho"] == []
     assert report["withMacho"] == sorted([f"{base}/vendored/tool.whl", f"{base}/vendored/no_suffix_archive"])
 
 
 def test_an_unreadable_archive_is_reported_not_ignored(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    write(_runtime(app) / "broken.zip", b"PK\x03\x04 not really a zip")
+    write(_assets(app) / "broken.zip", b"PK\x03\x04 not really a zip")
     report = sign_bundle.scan_archives(app)
-    assert report["unreadable"] == ["Contents/Resources/runtime/broken.zip"]
+    assert report["unreadable"] == ["Contents/Resources/pkg/broken.zip"]
 
 
 def test_a_zip_behind_a_prefix_is_an_archive_and_an_empty_central_directory_is_harmless(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    site = _runtime(app) / "lib" / "python3.12" / "site-packages"
+    site = _assets(app)
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
         archive.writestr("tool/_speed.so", MACHO + b"in pyz")
@@ -130,7 +128,7 @@ def test_a_zip_behind_a_prefix_is_an_archive_and_an_empty_central_directory_is_h
 
 def test_archives_the_tool_cannot_look_into_are_reported_by_kind(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    other = _runtime(app) / "other"
+    other = _assets(app) / "other"
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as archive:
         member = tarfile.TarInfo("x.so")
@@ -156,61 +154,9 @@ def test_home_paths_are_written_with_a_tilde(monkeypatch: pytest.MonkeyPatch) ->
     assert sign_bundle.scrub({"argv": [f"{home}/a"], "n": 1}) == {"argv": ["~/a"], "n": 1}
 
 
-def test_a_runtime_where_nothing_was_signed_is_refused(tmp_path: Path) -> None:
-    runtime = _runtime(make_app(tmp_path))
-    with pytest.raises(sign_bundle.SignError, match="nothing under the runtime was signed"):
-        sign_bundle.regenerate_manifest(runtime, set())
-
-
-def _sign_like_codesign(runtime: Path, names: set[str]) -> None:
-    for name in names:
-        with (runtime / name).open("ab") as stream:
-            stream.write(b"\x00signature")
-
-
-def test_the_regenerated_manifest_changes_only_the_hashes_of_signed_files(tmp_path: Path) -> None:
-    app = make_app(tmp_path)
-    runtime = _runtime(app)
-    before = json.loads((runtime / "runtime-manifest.json").read_text(encoding="utf-8"))
-    _sign_like_codesign(runtime, RUNTIME_MACHOS)
-    result = sign_bundle.regenerate_manifest(runtime, RUNTIME_MACHOS)
-    after = json.loads((runtime / "runtime-manifest.json").read_text(encoding="utf-8"))
-    assert {key: value for key, value in before.items() if key != "files"} == {key: value for key, value in after.items() if key != "files"}
-    assert set(before["files"]) == set(after["files"])
-    assert {name for name in before["files"] if before["files"][name] != after["files"][name]} == RUNTIME_MACHOS
-    assert all(before["files"][name]["mode"] == after["files"][name]["mode"] for name in before["files"])
-    assert result["changedFiles"] == len(RUNTIME_MACHOS)
-    assert (runtime / "runtime-manifest.json").read_text(encoding="utf-8") == json.dumps(after, indent=2, sort_keys=True) + "\n"
-    assert (runtime / "runtime-manifest.json").stat().st_mode & 0o777 == 0o644
-    assert sign_bundle.verify_runtime.check_manifest(runtime)[0] == []
-
-
-@pytest.mark.parametrize("damage", ["unsigned-file-changed", "mode-changed", "file-added", "file-removed", "signed-file-unchanged"])
-def test_any_other_difference_refuses_the_regenerated_manifest(tmp_path: Path, damage: str) -> None:
-    app = make_app(tmp_path)
-    runtime = _runtime(app)
-    site = runtime / "lib" / "python3.12" / "site-packages" / "pkg"
-    signed = set(RUNTIME_MACHOS)
-    _sign_like_codesign(runtime, signed)
-    if damage == "unsigned-file-changed":
-        (site / "__init__.py").write_text("VALUE = 2\n", encoding="utf-8")
-    elif damage == "mode-changed":
-        (site / "__init__.py").chmod(0o755)
-    elif damage == "file-added":
-        write(site / "new.py", b"")
-    elif damage == "file-removed":
-        (site / "fake.so").unlink()
-    else:
-        signed.add("lib/python3.12/site-packages/pkg/__init__.py")
-    original = (runtime / "runtime-manifest.json").read_bytes()
-    with pytest.raises(sign_bundle.SignError, match="manifest"):
-        sign_bundle.regenerate_manifest(runtime, signed)
-    assert (runtime / "runtime-manifest.json").read_bytes() == original
-
-
 def test_the_archive_magics_are_the_full_headers_so_text_is_not_taken_for_an_archive(tmp_path: Path) -> None:
     app = make_app(tmp_path)
-    other = _runtime(app) / "other"
+    other = _assets(app) / "other"
     posix = bytearray(512)
     posix[257:265] = b"ustar\x0000"
     gnu = bytearray(512)
@@ -236,7 +182,7 @@ def test_the_archive_scan_runs_on_its_own_for_the_ad_hoc_build(tmp_path: Path, c
     app = make_app(tmp_path)
     assert archives.main(["--app", str(app)]) == 0
     assert capsys.readouterr().out.startswith("archives: 1 zip-family, with Mach-O [], unreadable [], other kinds []")
-    write(_runtime(app) / "libx.a", b"!<arch>\n" + b"member")
+    write(_assets(app) / "libx.a", b"!<arch>\n" + b"member")
     assert archives.main(["--app", str(app)]) == 1
     printed = capsys.readouterr().out
     assert "'kind': 'ar'" in printed and "FAIL" in printed

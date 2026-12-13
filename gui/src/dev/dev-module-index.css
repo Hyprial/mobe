@@ -6,13 +6,23 @@
  *   footer) are removed with that chrome and must not return.
  * - The panel is non-modal, capped in width/height with internal scrolling,
  *   and adapts at 760px, 640px and 375px; 1440px stays on the base rules.
- *   At ≤640px the collapsed layer lifts above the PR-E fixed bottom nav
- *   (56px + safe area), so the default state intercepts no fixed product control; the product
- *   navigation is never hidden or moved to make room.
+ *   The collapsed layer must intercept no fixed product control, and the product is never hidden or
+ *   moved to make room for it. It used to lift above the fixed bottom navigation of the previous shell;
+ *   that bar is gone with the rail.
  * - The layer sits above every product layer, toasts included, because it
  *   is development-only UI that must stay reachable: its z-index is the toast
  *   token plus a margin, so raising the product tokens cannot bury it. The
  *   artifact gate keeps this file out of production builds.
+ * - GUI rework F (2026-12-08, D12): the tab strip, the preset row and the
+ *   preset buttons were rendered by the scenario chrome that F-d1 retired
+ *   with the first-run journey; no source names them any more, so their
+ *   rules are deleted here. `.dev-tools-presets` staying absent is asserted
+ *   by tests/dev-tools/mount-seam.test.tsx.
+ * - GUI rework F (2026-12-08): on a phone the product shows its popovers as sheets fixed to the
+ *   bottom edge, across the full width. While one is open the layer steps aside instead of covering
+ *   it; the sheet closes on a press outside, so the tools stay one step away. The selectors come
+ *   from the shell's stylesheet (`app-anchored__layer`). Where `:has()` is unsupported the layer
+ *   simply overlaps as before. Checked in a browser by the F evidence run, not by jsdom.
  */
 .dev-tools-layer {
   position: fixed;
@@ -77,29 +87,6 @@
   min-width: 0;
 }
 
-.dev-tools-tabs {
-  display: flex;
-  gap: var(--ui-space-1);
-  border-bottom: 1px solid var(--ui-border);
-}
-
-.dev-tools-tabs [role="tab"] {
-  flex: 1;
-  min-height: var(--ui-control-height-sm);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--ui-ink-2);
-  font: inherit;
-  font-size: var(--ui-text-xs);
-  cursor: pointer;
-}
-
-.dev-tools-tabs [aria-selected="true"] {
-  border-bottom-color: var(--ui-accent);
-  color: var(--ui-ink-1);
-}
-
 .dev-tools-archive-note {
   margin: 0;
   color: var(--ui-ink-3);
@@ -118,39 +105,8 @@
   text-decoration: none;
 }
 
-.dev-tools-tabs [role="tab"]:focus-visible,
 .dev-tools-archive-link:focus-visible {
   outline: var(--ui-focus-width) solid var(--ui-focus);
-  outline-offset: 2px;
-}
-
-.dev-tools-presets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dev-tools-scenario-preset {
-  padding: 4px 8px;
-  border: 1px solid rgb(120 113 108 / 32%);
-  border-radius: 8px;
-  background: #fff;
-  color: #292524;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.2;
-  cursor: pointer;
-}
-
-.dev-tools-scenario-preset[aria-pressed="true"] {
-  border-color: #6d28d9;
-  background: #f5f3ff;
-  color: #4c1d95;
-}
-
-.dev-tools-scenario-preset:focus-visible {
-  outline: 2px solid #6d28d9;
   outline-offset: 2px;
 }
 
@@ -284,15 +240,17 @@
   }
 }
 
-@media (max-width: 640px) {
-  .dev-tools-layer {
-    bottom: calc(56px + env(safe-area-inset-bottom, 0px) + 8px);
+@media (max-width: 820px) {
+  body:has(.app-anchored__layer) .dev-tools-layer {
+    display: none;
   }
+}
 
+@media (max-width: 640px) {
   .dev-tools-panel {
     max-height: min(
       66dvh,
-      calc(100dvh - 124px - env(safe-area-inset-bottom, 0px) - 16px - env(safe-area-inset-top, 0px))
+      calc(100dvh - 72px - env(safe-area-inset-bottom, 0px) - env(safe-area-inset-top, 0px))
     );
   }
 }

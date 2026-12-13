@@ -12,7 +12,6 @@ from mobe.identity import (
     RUNTIME_HEADLESS,
     RUNTIME_INTERACTIVE,
     Agent,
-    AgentAlreadyRunning,
     AgentError,
     AgentHomeError,
     HandoverNotice,
@@ -23,10 +22,8 @@ from mobe.kernel import DaemonRequestError, ipc_errors, member_actor_uri
 from .status_projection import actor_status_snapshot
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
-    InteractiveSession,
 )
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.app.composition import DomainCommandError
 from mobe.kernel import (
     canonical_agent_uri,
     is_agent_id_segment,
@@ -39,9 +36,6 @@ from mobe.core.app.identity.impl.alias_resolver import (
 )
 from mobe.core.app.application.actors.address_admission import (
     _AgentAddressAdmissionMixin,
-)
-from mobe.core.app.application.actors.sessions.registry import (
-    _session_harness,
 )
 from mobe.core.app.lifecycle.primitives import session_ref_for
 from mobe.core.edge.api.ipc.params import JsonObject
@@ -115,51 +109,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             return agent if agent is not None and agent.owner == wanted else None
 
         return official_agent_uri(name, owner=wanted, machine=self.node_id, read=read)
-
-    def _normalize_persisted_interactive_sessions(self) -> None:
-        """Upgrade legacy bare desired-state sessions before mesh restore.
-
-        A daemon restart must not briefly re-publish the old bare route while
-        its surviving Channel child reconnects.  If legacy state somehow
-        contains both spellings, the already-canonical record wins: it is the
-        only record whose identity satisfied the post-fix registration
-        contract, and restoring both would recreate the defect.
-
-        This is also the UUID-addressing migration of desired-state
-        interactive session actors (§2.4; the storage-migration lane does
-        not repeat it): each actor maps through ``_canonical_interactive_actor``
-        to the record's stored URI, which is the ``a.`` id URI once the
-        identity migration has run.  The ordering it relies on holds by
-        construction: the identity registry is opened (running that
-        migration) while ``DaemonApplication`` is constructed, and this
-        runs later, from ``_startup_prepare_state`` in ``_start_runtime``.
-        """
-
-        state = self.desired_state.load()
-        normalized: dict[str, InteractiveSession] = {}
-        rewrites: list[tuple[str, str | None, str]] = []
-        changed = False
-        for session in state.interactive_sessions:
-            actor = self._canonical_interactive_actor(session.actor)
-            if actor != session.actor:
-                rewrites.append((session.actor, session.session_ref, actor))
-            candidate = (
-                session
-                if actor == session.actor
-                else replace(session, actor=actor)
-            )
-            changed = changed or candidate is not session
-            existing = normalized.get(actor)
-            if existing is None or session.actor == actor:
-                normalized[actor] = candidate
-            else:
-                changed = True
-        sessions = tuple(normalized[actor] for actor in sorted(normalized))
-        if changed or sessions != state.interactive_sessions:
-            self.desired_state.normalize_interactive_sessions(
-                rewrites=tuple(rewrites)
-            )
-            self._agent_session_domains.session.reload_committed_sessions()
 
     def _local_agent_candidates(self, target: str) -> set[str]:
         """Return the exact local transport identities claimed by an alias.
@@ -316,8 +265,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """True when a queued target names THIS node but nothing claims it.
 
         This node is the authority for ``agent:<its owner>:<its node>:…``
-        URIs: if no streaming harness, interactive session (either
-        spelling), managed worker, or online actor carries the URI, the
+        URIs: if no streaming harness, managed worker, or online actor
+        carries the URI, the
         durable queue can never drain it — the silent-loss shape of the
         bare-name/canonical-pin mismatch.  Foreign-namespace URIs and bare
         node-actor names keep their quiet durable-queue semantics.
@@ -326,12 +275,11 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         parsed_target = parse_agent_uri(target)
         if parsed_target is None:
             return False
-        actor_segment = parsed_target[2]
         if parsed_target[0] != self.owner or parsed_target[1] != self.node_id:
             return False
         if self._registered_at(target):
             return False
-        return not self._claimed_without_record(target, (target, actor_segment))
+        return not self._claimed_without_record(target)
 
     def _managed_worker_running(
         self, actor: str, desired: DesiredState | None = None
@@ -418,11 +366,9 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         connector claim the same URI -- the exact collision A1 forbids.
         """
 
-        from mobe.identity import option_value
         from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
 
         state = self.desired_state.load()
-        self._agent_recovery_failures.clear()
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
             running = spec.status == "running"
@@ -441,77 +387,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             )
             if not spec.headless and spec.harness in {'claude', 'pi', 'codex'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
-        for session in state.interactive_sessions:
-            if self.agents.is_session_ref_retired(
-                session.actor, session.session_ref
-            ):
-                binding = self._agent_liveness.binding(session.actor)
-                if (
-                    binding is not None
-                    and binding.runtime == RUNTIME_INTERACTIVE
-                    and binding.session_id == session.session_ref
-                ):
-                    self._agent_liveness.release(session.actor)
-                self._log(
-                    "warn",
-                    "agents",
-                    "agent.session_binding.retired_skipped",
-                    actor=session.actor,
-                    sessionId=session.session_ref,
-                )
-                continue
-            agent = self.agents.get(session.actor)
-            self._ensure_agent(
-                session.actor, harness=_session_harness(session), interactive=True,
-                cwd=session.cwd,
-                provider=option_value(session.command, "--provider") or (agent.provider if agent else None),
-                model=option_value(session.command, "--model") or (agent.model if agent else None),
-            )
-            harness = _session_harness(session)
-            try:
-                self._agent_liveness.bind(
-                    session.actor,
-                    harness=harness,
-                    runtime=RUNTIME_INTERACTIVE,
-                    session_id=session.session_ref,
-                )
-            except DomainCommandError as error:
-                # This is the per-agent recovery boundary.  The preceding
-                # headless bind is deliberately left in place, so an old
-                # interactive-session row cannot evict or stop the running
-                # connector.  Other domain failures still abort actor-runtime:
-                # a closed/overloaded actor or corrupt global state is not one
-                # agent's connector conflict and must remain fail-loud.
-                if error.code != AgentAlreadyRunning.code:
-                    raise
-                failure: JsonObject = {
-                    "code": error.code,
-                    "errorType": type(error).__name__,
-                    "error": str(error),
-                    "source": session.source,
-                    "harness": harness,
-                    "runtime": session.runtime,
-                    "sessionId": session.session_ref,
-                }
-                self._agent_recovery_failures[session.actor] = failure
-                self._log(
-                    "warn",
-                    "agents",
-                    "agent.recovery.failed",
-                    actor=session.actor,
-                    source=session.source,
-                    harness=harness,
-                    runtime=session.runtime,
-                    sessionId=session.session_ref,
-                    errorCode=error.code,
-                    errorType=type(error).__name__,
-                    error=str(error)[:500],
-                    detail=(
-                        "interactive session recovery was isolated to this "
-                        "agent; its persistent record and the live connector "
-                        "were left unchanged for operator resolution"
-                    ),
-                )
 
     def _agent_name_for(self, actor: str) -> str | None:
         """The machine-local agent name behind an actor, when there is one.
@@ -677,12 +552,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         is then ``mobe agent stop`` followed by ``mobe agent start``, and A9 reports the
         previous harness and session id on the way back up.
 
-        ``refuse_runtimes`` narrows which incumbents object. ``lifecycle.start``
-        objects to any of them. ``session.register`` objects only to a headless
-        worker, because interactive-to-interactive is the existing
-        supersede-by-actor handoff (last writer wins, loser fenced off with
-        SESSION_SUPERSEDED) -- still one connector, and not a path a user's
-        ``mobe agent start`` reaches without passing the check above first.
+        ``refuse_runtimes`` narrows which incumbents object. The start funnel
+        behind ``agent.start`` objects to any of them.
         """
 
         name = self._agent_name_for(actor)
@@ -788,12 +659,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             and self._agent_liveness.binding(agent.actor) is not None
             else agent.uri
         )
-        recovery_failure = self._agent_recovery_failures.get(
-            agent.uri
-        ) or self._agent_recovery_failures.get(agent.actor)
-        recovery_cleanup = self._agent_recovery_cleanups.get(
-            agent.uri
-        ) or self._agent_recovery_cleanups.get(agent.actor)
         from mobe.core.domain.cells.user_agent.admin import user_agent_row_fields
         from mobe.identity import shared_credential_status
 
@@ -826,22 +691,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **(
                 {"sharedCredentials": credential_status}
                 if credential_status
-                else {}
-            ),
-            **(
-                {
-                    "recoveryStatus": "failed",
-                    "recoveryError": dict(recovery_failure),
-                }
-                if recovery_failure is not None
-                else {}
-            ),
-            **(
-                {
-                    "recoveryStatus": "cleaned",
-                    "recoveryCleanup": dict(recovery_cleanup),
-                }
-                if recovery_failure is None and recovery_cleanup is not None
                 else {}
             ),
             **user_agent_row_fields(agent),

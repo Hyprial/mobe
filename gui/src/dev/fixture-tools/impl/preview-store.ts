@@ -5,17 +5,18 @@
  *   fixture composition state. It moved out of DevPreviewApp unchanged so the
  *   floating tool layer no longer owns or imports it; the fixture composition
  *   root and the fixture tool contributions are its only consumers.
- * - The scenario URL mirror (`mobeScenario`, legacy `mobeFixture`
- *   removal), the two account/initialisation presets and the session reset
- *   on a preset change keep the behaviour introduced by #2727.
+ * - Retired dimensions (GUI rework F-d1, 2026-12-08): the first-run (j1),
+ *   organization (j5), machine (j6), topology (j7) and organization-data
+ *   dimensions were deleted with their pages and scenario modules. The two
+ *   account/initialisation presets previewed the deleted start page and are
+ *   gone with it. They were the only caller of the preset switch that reset
+ *   the linked session and mirrored the scenario id into the current URL
+ *   (#2727), so that function is deleted too: the scenario id is now only
+ *   encoded into the archive link and read back by the entries, and the
+ *   preview starts from the plain defaults.
  */
-import type { J1Scenario } from '../../DevScenarioSelector';
 import type { J3Scenario } from '../../chat-scenarios';
 import type { J2Scenario } from '../../j2-scenarios';
-import type { J5Scenario } from '../../org-scenarios';
-import type { J6Scenario } from '../../machine-scenarios';
-import type { J7Scenario } from '../../topology-scenarios';
-import type { OrgDevScenario } from '../../org/scenarios';
 import { createInitialSession } from '../../session/initial-session';
 import {
   applyJ10Scenario,
@@ -27,13 +28,8 @@ import { sessionReducer } from '../../session/session-reducer';
 import type { LinkedSession, SessionAction } from '../../session/session-types';
 
 export interface DevScenarioState {
-  readonly j1: J1Scenario;
   readonly j2: J2Scenario;
   readonly j3: J3Scenario;
-  readonly j5: J5Scenario;
-  readonly j6: J6Scenario;
-  readonly j7: J7Scenario;
-  readonly orgData: OrgDevScenario;
   readonly j4: J4Scenario;
   readonly j10: J10Scenario;
 }
@@ -48,92 +44,31 @@ export interface DevPreviewStore {
   subscribeSession(listener: () => void): () => void;
 }
 
-const PARITY_SCENARIO_PARAM = 'mobeScenario';
-const LEGACY_FIXTURE_PARAM = 'mobeFixture';
-
-const FIXTURE_DEFAULTS = {
-  j1: 'simulate',
+const ARCHIVED_DEFAULTS = {
   j2: 'baseline',
   j3: 'baseline',
-  j5: 'baseline',
-  j6: 'baseline',
-  j7: 'baseline',
-  orgData: 'off',
-} as const;
+} as const satisfies Partial<DevScenarioState>;
 
-export type DevAuthInitState = 'logged-out-init' | 'logged-in-init';
+type ArchivedScenarioKey = keyof typeof ARCHIVED_DEFAULTS;
 
-type AuthInitPatch = Pick<DevScenarioState, 'j1' | 'j2' | 'j3' | 'j5' | 'j6' | 'j7' | 'orgData'>;
-
-const AUTH_INIT_PATCHES: Readonly<Record<DevAuthInitState, AuthInitPatch>> = {
-  'logged-out-init': {
-    j1: 'logged-out-init',
-    j2: 'm05',
-    j3: 'baseline',
-    j5: 'baseline',
-    j6: 'baseline',
-    j7: 'baseline',
-    orgData: 'off',
-  },
-  'logged-in-init': {
-    j1: 'logged-in-init',
-    j2: 'm05',
-    j3: 'baseline',
-    j5: 'baseline',
-    j6: 'baseline',
-    j7: 'baseline',
-    orgData: 'off',
-  },
+const INITIAL_SCENARIO: DevScenarioState = {
+  ...ARCHIVED_DEFAULTS,
+  j4: 'ready',
+  j10: 'ready',
 };
-
-type FixtureScenarioKey = keyof typeof FIXTURE_DEFAULTS;
-
-export const FIXTURE_PRESETS: readonly {
-  readonly id: string;
-  readonly label: string;
-  readonly patch: Partial<Pick<DevScenarioState, FixtureScenarioKey>>;
-}[] = [
-  { id: 'logged-out-init', label: '未登录 · init', patch: AUTH_INIT_PATCHES['logged-out-init'] },
-  { id: 'logged-in-init', label: '已登录 · init', patch: AUTH_INIT_PATCHES['logged-in-init'] },
-];
-
-export function authInitState(scenario: DevScenarioState): DevAuthInitState | null {
-  return scenario.j1 === 'logged-in-init' || scenario.j1 === 'logged-out-init'
-    ? scenario.j1
-    : null;
-}
 
 export function encodeFixtureId(state: DevScenarioState): string {
   const pairs: string[] = [];
-  for (const key of Object.keys(FIXTURE_DEFAULTS) as FixtureScenarioKey[]) {
-    if (state[key] !== FIXTURE_DEFAULTS[key]) {
+  for (const key of Object.keys(ARCHIVED_DEFAULTS) as ArchivedScenarioKey[]) {
+    if (state[key] !== ARCHIVED_DEFAULTS[key]) {
       pairs.push(`${key}=${state[key]}`);
     }
   }
   return pairs.length === 0 ? 'default' : pairs.join(';');
 }
 
-function mirrorFixtureIdToUrl(state: DevScenarioState): void {
-  if (typeof window === 'undefined' || !window.history) {
-    return;
-  }
-  const url = new URL(window.location.href);
-  url.searchParams.set(PARITY_SCENARIO_PARAM, authInitState(state) ?? encodeFixtureId(state));
-  url.searchParams.delete(LEGACY_FIXTURE_PARAM);
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-}
-
-function scenarioStateFromHash(): DevScenarioState {
-  return {
-    ...AUTH_INIT_PATCHES['logged-out-init'],
-    orgData: 'off',
-    j4: 'ready',
-    j10: 'ready',
-  };
-}
-
 function createDevPreviewStore(): DevPreviewStore {
-  const initial = scenarioStateFromHash();
+  const initial: DevScenarioState = INITIAL_SCENARIO;
   let scenario = initial;
   const initialSession = () => applyJ4Scenario(
     applyJ10Scenario(createInitialSession(), initial.j10),
@@ -181,14 +116,4 @@ export function getDevPreviewStore(): DevPreviewStore {
 
 export function resetDevPreviewStore(): void {
   store = null;
-}
-
-export function applyFixtureScenario(patch: Partial<DevScenarioState>): void {
-  const devStore = getDevPreviewStore();
-  devStore.setScenario(patch);
-  devStore.resetSession();
-  if (patch.j1 === 'logged-in-init') {
-    devStore.dispatchSession({ type: 'first-run-complete' });
-  }
-  mirrorFixtureIdToUrl(devStore.getScenario());
 }

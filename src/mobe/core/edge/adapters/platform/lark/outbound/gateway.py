@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
-from mobe.core.app.actor_custody import ActorHostCustody
 from mobe.kernel import ActorSpec, AdmissionResult
+
+if TYPE_CHECKING:
+    from mobe.kernel import ActorHost
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +68,13 @@ class _Reply:
 
 class GatewayIoAuthority:
     def __init__(
-        self, gateway, *, capacity=32, timeout=65.0, dependents=(), actor_host=None
+        self,
+        gateway,
+        *,
+        capacity=32,
+        timeout=65.0,
+        dependents=(),
+        actor_host: ActorHost,
     ):
         self._gateway = gateway
         self._dependents = tuple(dependents)
@@ -77,8 +86,7 @@ class GatewayIoAuthority:
         self._closer: threading.Thread | None = None
         self._close_error: str | None = None
         self._pending = {}
-        self._hosts = ActorHostCustody(actor_host, owner="lark-outbound-gateway")
-        self._cell = self._hosts.host.spawn(
+        self._cell = actor_host.spawn(
             ActorSpec(
                 name="lark-outbound-gateway",
                 handler_factory=lambda: self._receive,
@@ -211,5 +219,4 @@ class GatewayIoAuthority:
         drain(lambda timeout: self._cell.drain(timeout).complete)
         for owner in self._dependents:
             drain(owner.close)
-        drain(lambda timeout: self._hosts.shutdown(timeout))
         self._drained.set()

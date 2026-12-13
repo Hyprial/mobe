@@ -12,6 +12,7 @@ Decisions recorded here instead of inline:
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from .support import (
@@ -62,3 +63,32 @@ def test_mint_does_not_judge_iat(tmp_path: Path) -> None:
         assert proof.principal.uid == UID
         assert issuer.received == [FIRST_REFRESH]
         assert local_refresh(home) == REFRESH_PREFIX + "1"
+
+
+def test_a_mint_in_flight_does_not_rewrite_a_logged_out_credential(tmp_path: Path) -> None:
+    from mobe.identity import remove_logout_artifacts
+
+    org = org_errors()
+    with MintingIssuer() as issuer:
+        home = seed_home(tmp_path, issuer.issuer)
+        issuer.state.token_delay = 0.5
+        outcome: dict[str, object] = {}
+
+        def body() -> None:
+            try:
+                outcome["result"] = mint(home, issuer=issuer.issuer, keys=issuer.keys())
+            except Exception as error:
+                outcome["result"] = error
+
+        worker = threading.Thread(target=body)
+        worker.start()
+        issuer.wait_for_requests(1)
+        assert "secrets/login.json" in remove_logout_artifacts(home)
+        worker.join(20)
+        assert not worker.is_alive()
+        assert issuer.received == [FIRST_REFRESH]
+        assert not (home / "secrets" / "login.json").exists()
+
+    result = outcome["result"]
+    assert isinstance(result, org.PrincipalMismatch), repr(result)
+    assert result.detail == "identity-changed"

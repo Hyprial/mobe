@@ -32,6 +32,7 @@ from .authority import (  # noqa: F401  (re-exported; the authority moved out)
     _UnexposeSidecar,
     _UnmapSidecarPeer,
 )
+from .mailbox import MailboxWireMixin
 from .membership import MembershipWireMixin
 from .membership.wire import CAPABILITIES, unique_object
 from .policy import (
@@ -68,7 +69,7 @@ _RESPONSE_BUFFER_CAPACITY = 128
 _RESPONSE_BUFFER_MAX_AGE_SECONDS = 60.0
 
 
-class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
+class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, MailboxWireMixin):
     """Own one candidate sidecar process and its closed v7 JSON-lines wire."""
 
     def __init__(
@@ -79,6 +80,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
         environ: Mapping[str, str] | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
+        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -104,6 +107,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
             raise ValueError("forwarding sidecar up request must name an addressFile")
         self._timeout = timeout
         self._on_exit = on_exit
+        self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
+        self._org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = org_member_admitter
+        self._member_admit_slots = threading.BoundedSemaphore(16)
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -169,6 +175,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
         environ: Mapping[str, str],
         *,
         on_exit: Callable[[int], None] | None = None,
+        admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -189,7 +197,14 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
             raise ForwardingSidecarError(
                 "forwarding sidecar up request must be a JSON object"
             )
-        return cls(command, up, environ=environ, on_exit=on_exit)
+        return cls(
+            command,
+            up,
+            environ=environ,
+            on_exit=on_exit,
+            admission_source=admission_source,
+            org_member_admitter=org_member_admitter,
+        )
 
     @property
     def pid(self) -> int:
@@ -203,7 +218,8 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                self._events.put(line)
+                if not self._reply_to_admission_read(line) and not self._reply_to_org_member_admit(line):
+                    self._events.put(line)
         finally:
             self._events.put(None)
 
@@ -602,9 +618,19 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin):
         keys = ("addr", "found", "key")
         return {key: event[key] for key in keys if key in event}
 
-    def derive_client_key(self, server_public: str) -> str:
+    def derive_client_key(
+        self,
+        server_public: str,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+    ) -> str:
         """Return this device's public client identity for one target server."""
 
+        if timeout is not None or cancel is not None:
+            return self.derive_client_key_correlated(
+                server_public, timeout=timeout, cancel=cancel
+            )
         if not self._client_key_derivation_capable:
             raise ForwardingSidecarError(
                 "SIDECAR_CLIENT_KEY_DERIVATION_UNSUPPORTED: forwarding sidecar "

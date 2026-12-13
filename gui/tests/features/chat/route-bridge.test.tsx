@@ -1,0 +1,246 @@
+/**
+ * Decision record (GUI rework P1, 2026-12-09; P1-plan §2.7):
+ * - These tests pin the first P1 layer: the route names the open conversation (document id, group id, a session's
+ *   send id, or a target URI the reducer still writes into `conversationId`), an in-page selection navigates once,
+ *   and the recent list and the chat page share one controller per connection.
+ * - (layer G, 2026-12-09) The old connected chat page is deleted; the route cases render `ChatView` through
+ *   `useChatController`. The new view has no in-page target list (a conversation is opened from the recent list or
+ *   the new-chat page), so the old 'navigates once when the user selects in the page' and 'routes a target without a
+ *   conversation to its URI' cases are not ported; the route change itself is still read once.
+ * - They are jsdom evidence with hand-written ports. They do not prove a real daemon, the Contract Mock world or a
+ *   browser; the phone route probe covers the shell in a browser.
+ */
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import {
+  ChatView,
+  ConnectedRecents,
+  recentRows,
+  recentTime,
+  recentsViewModel,
+  routeForTarget,
+  selectionForRoute,
+  useChatController,
+} from '../../../src/features/chat';
+import type { HistoryPage, MessageReadApi } from '../../../src/features/chat-channels';
+import type { GuiRoute } from '../../../src/state/routes';
+
+type ChatRouteRef = { readonly conversationId?: string; readonly targetUri?: string };
+
+function RecentsPage({ capabilities }: { readonly capabilities: GuiCapabilities }) {
+  return <ChatView {...useChatController({ capabilities, route: {}, navigate: vi.fn() })} />;
+}
+
+const OWNER = 'user:owner';
+const WORKER = 'agent:owner:node:worker';
+const HELPER = 'agent:owner:node:helper';
+const SEND_ID = 'dc.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const DOCUMENT = 'c.bbbbbbbbbbbbbbbbbbbbbbbbbb';
+const GROUP = 'g.cccccccccccccccccccccccccc';
+
+type Entry = HistoryPage['entries'][number];
+
+function message(id: string, text: string): Entry {
+  return {
+    kind: 'message', messageId: id, conversationId: SEND_ID, from: OWNER, to: WORKER, intent: 'request',
+    createdAtMs: 1000, message: text, origin: {}, messageClass: 'interaction',
+  };
+}
+
+function targetRow(uri: string) {
+  return { targetKind: 'agent', targetUri: uri, deliverable: true, actor: uri, status: 'online' };
+}
+
+function world() {
+  const calls = { conversations: 0, history: [] as string[] };
+  const read: MessageReadApi = {
+    query: async () => [],
+    conversations: async () => {
+      calls.conversations += 1;
+      return { entries: [{ documentId: DOCUMENT, conversationId: SEND_ID, peer: WORKER, lastMessageAtMs: 3000 }],
+        nextCursor: null, recordAvailable: true };
+    },
+    history: async (documentId) => {
+      calls.history.push(documentId);
+      return { entries: [message('m-1', '你好 worker')], nextCursor: null, recordAvailable: true };
+    },
+    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  };
+  const capabilities: GuiCapabilities = {
+    ...createWebGuiCapabilities(), messageRead: read,
+    chatTargets: async () => [targetRow(WORKER), targetRow(HELPER)],
+    chatSession: { actor: OWNER, generation: 'one' },
+  };
+  return { capabilities, calls };
+}
+
+describe('route resolution', () => {
+  const directory = {
+    targetIds: [WORKER, HELPER],
+    sessions: [{ documentId: DOCUMENT, conversationId: SEND_ID, peer: WORKER, lastMessageAtMs: 3000 }],
+    groupIds: [GROUP],
+  };
+
+  it('resolves each form a chat route can carry', () => {
+    expect(selectionForRoute({}, directory)).toEqual({ kind: 'none' });
+    expect(selectionForRoute({ conversationId: DOCUMENT }, directory))
+      .toEqual({ kind: 'session', peer: WORKER, legacyId: SEND_ID });
+    expect(selectionForRoute({ conversationId: SEND_ID }, directory))
+      .toEqual({ kind: 'session', peer: WORKER, legacyId: SEND_ID });
+    expect(selectionForRoute({ conversationId: GROUP }, directory)).toEqual({ kind: 'group', groupId: GROUP });
+    expect(selectionForRoute({ conversationId: HELPER }, directory)).toEqual({ kind: 'target', targetId: HELPER });
+    expect(selectionForRoute({ targetUri: HELPER }, directory)).toEqual({ kind: 'target', targetId: HELPER });
+  });
+
+  it('leaves a route the directory does not list unresolved instead of guessing', () => {
+    expect(selectionForRoute({ conversationId: 'c.unknown' }, directory)).toEqual({ kind: 'unresolved' });
+    expect(selectionForRoute({ conversationId: 'g.unknown' }, directory)).toEqual({ kind: 'unresolved' });
+    expect(selectionForRoute({ targetUri: 'agent:owner:node:gone' }, directory)).toEqual({ kind: 'unresolved' });
+  });
+
+  it('routes a target to its document id when one is known, else to its URI', () => {
+    expect(routeForTarget(WORKER, { conversationId: SEND_ID, documentId: null }, directory.sessions))
+      .toEqual({ page: 'chat', conversationId: DOCUMENT });
+    expect(routeForTarget(WORKER, { conversationId: null, documentId: 'c.fresh' }, []))
+      .toEqual({ page: 'chat', conversationId: 'c.fresh' });
+    expect(routeForTarget(HELPER, { conversationId: null }, directory.sessions))
+      .toEqual({ page: 'chat', targetUri: HELPER });
+    expect(routeForTarget(HELPER, undefined, directory.sessions)).toEqual({ page: 'chat', targetUri: HELPER });
+  });
+});
+
+describe('recent rows', () => {
+  it('lists every direct conversation and group newest first, named by the listed target', () => {
+    const rows = recentRows({
+      targets: [{ id: WORKER, agentId: 'worker-id', displayName: 'Worker', kind: 'agent' } as never],
+      sessions: [
+        { documentId: DOCUMENT, conversationId: SEND_ID, peer: WORKER, lastMessageAtMs: 3000 },
+        { documentId: 'c.person', conversationId: 'dc.person', peer: 'user:friend', lastMessageAtMs: 1000 },
+      ],
+      groups: [{ conversationId: GROUP, title: '项目群', memberCount: 3, lastMessageAtMs: 2000 }],
+    });
+    expect(rows.map(row => [row.conversationId, row.kind, row.title, row.avatar.kind])).toEqual([
+      [DOCUMENT, 'direct', 'Worker', 'agent'],
+      [GROUP, 'group', '项目群', 'group'],
+      ['c.person', 'direct', 'user:friend', 'person'],
+    ]);
+  });
+
+  it('keeps loading, error and empty apart and shows rows whenever there are some', () => {
+    const empty = { targets: [], sessions: [], groups: [] };
+    expect(recentsViewModel(null, null, 0).status).toBe('unavailable');
+    expect(recentsViewModel({ ...empty, status: 'loading' }, null, 0).status).toBe('loading');
+    expect(recentsViewModel({ ...empty, status: 'error', error: '拒绝' }, null, 0)).toMatchObject({ status: 'error', error: '拒绝' });
+    expect(recentsViewModel({ ...empty, status: 'ready' }, null, 0).status).toBe('empty');
+    expect(recentsViewModel({ ...empty, status: 'error', groups: [
+      { conversationId: GROUP, title: '群', memberCount: 1, lastMessageAtMs: 1 }] }, GROUP, 0))
+      .toMatchObject({ status: 'ready', selectedId: GROUP });
+  });
+
+  it('formats the time as clock today, 昨天, month/day this year and the full date before', () => {
+    const now = new Date(2026, 11, 9, 12, 0).getTime();
+    expect(recentTime(new Date(2026, 11, 9, 8, 5).getTime(), now)).toBe('08:05');
+    expect(recentTime(new Date(2026, 11, 8, 23, 0).getTime(), now)).toBe('昨天');
+    expect(recentTime(new Date(2026, 2, 3).getTime(), now)).toBe('3/3');
+    expect(recentTime(new Date(2025, 11, 3).getTime(), now)).toBe('2025/12/3');
+  });
+});
+
+describe('the chat page follows the route', () => {
+  function Page({ capabilities, route, navigate }: {
+    readonly capabilities: GuiCapabilities; readonly route: ChatRouteRef; readonly navigate: (route: GuiRoute) => void;
+  }) {
+    return <ChatView {...useChatController({ capabilities, route, navigate })} />;
+  }
+  function chat(capabilities: GuiCapabilities, route: ChatRouteRef, onNavigate = vi.fn()) {
+    const view = render(<Page capabilities={capabilities} route={route} navigate={onNavigate} />);
+    const rerender = (next: ChatRouteRef) => view.rerender(<Page capabilities={capabilities} route={next} navigate={onNavigate} />);
+    return { onNavigate, rerender, view };
+  }
+
+  it('opens the conversation the route names by document id, without navigating', async () => {
+    const { capabilities, calls } = world();
+    const { onNavigate } = chat(capabilities, { conversationId: DOCUMENT });
+    expect(await within(await screen.findByRole('list', { name: '消息' })).findByText('你好 worker')).toBeVisible();
+    expect(calls.history).toEqual([DOCUMENT]);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('selects nothing on the landing route', async () => {
+    const { capabilities, calls } = world();
+    chat(capabilities, {});
+    await waitFor(() => expect(calls.conversations).toBeGreaterThan(0));
+    expect(screen.queryByRole('list', { name: '消息' })).toBeNull();
+    expect(calls.history).toEqual([]);
+  });
+
+  it('follows a route change once, without navigating and without reading twice', async () => {
+    const { capabilities, calls } = world();
+    const { onNavigate, rerender } = chat(capabilities, {});
+    await waitFor(() => expect(calls.conversations).toBeGreaterThan(0));
+    rerender({ conversationId: DOCUMENT });
+    expect(await within(await screen.findByRole('list', { name: '消息' })).findByText('你好 worker')).toBeVisible();
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(calls.history).toEqual([DOCUMENT]);
+  });
+
+  it.each([
+    ['the targetUri 开始对话 writes', { targetUri: WORKER }],
+    ['a target id written into conversationId', { conversationId: WORKER }],
+  ] as const)('moves %s to the document id', async (_label, route) => {
+    const { capabilities, calls } = world();
+    const { onNavigate } = chat(capabilities, route);
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ page: 'chat', conversationId: DOCUMENT }));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(calls.history).toEqual([DOCUMENT]));
+  });
+
+  it('keeps a targetUri route for a target without a conversation', async () => {
+    const { capabilities, calls } = world();
+    const { onNavigate } = chat(capabilities, { targetUri: HELPER });
+    await screen.findByRole('heading', { name: /helper/ });
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(calls.history).toEqual([]);
+  });
+
+  it('closes the open conversation when the route returns to the landing', async () => {
+    const { capabilities } = world();
+    const { rerender } = chat(capabilities, { conversationId: DOCUMENT });
+    await screen.findByRole('list', { name: '消息' });
+    rerender({});
+    await waitFor(() => expect(screen.queryByRole('list', { name: '消息' })).toBeNull());
+  });
+});
+
+describe('the recent list', () => {
+  it('shares one directory read with the chat page and opens a row by its document id', async () => {
+    const { capabilities, calls } = world();
+    const onOpen = vi.fn();
+    render(<GuiCapabilitiesProvider value={capabilities}>
+      <ConnectedRecents capabilities={capabilities} selectedId={null} onOpen={onOpen} />
+      <RecentsPage capabilities={capabilities} />
+    </GuiCapabilitiesProvider>);
+    const list = await screen.findByRole('navigation', { name: '最近对话' });
+    fireEvent.click(within(list).getByRole('button', { name: /worker/ }));
+    expect(onOpen).toHaveBeenCalledWith(DOCUMENT);
+    expect(calls.conversations).toBe(1);
+  });
+
+  it('shows the empty state, and 新对话 only when the caller offers it', async () => {
+    const { capabilities } = world();
+    const empty: GuiCapabilities = { ...capabilities, messageRead: { ...capabilities.messageRead!,
+      conversations: async () => ({ entries: [], nextCursor: null, recordAvailable: true }) } };
+    const view = render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} />);
+    expect(await screen.findByText('还没有对话')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '新对话' })).toBeNull();
+    view.unmount();
+    render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} onNew={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: '新对话' })).toBeVisible();
+  });
+
+  it('renders nothing without the chat ports', () => {
+    const { container } = render(
+      <ConnectedRecents capabilities={createWebGuiCapabilities()} selectedId={null} onOpen={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});

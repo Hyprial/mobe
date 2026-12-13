@@ -139,7 +139,8 @@ CLI 和 GUI host 目前用到 kernel 的本机 IPC、`ProcessFileLock`、`Method
 | 现在 | 目标 | 置信 |
 |---|---|---|
 | `users`、`device`、`user_key`、`onboarding` | `domain/cells`（kind `user`） | 中 |
-| `org_directory`、`org_membership`、`authorization`、`adapter_contracts` | `domain/cells`（kind `org` 与能力授权） | 中 |
+| `org_directory`、`org_membership`、`authorization` | `domain/cells`（kind `org` 与能力授权） | 中 |
+| `adapter_contracts` | `runtime/ports`，经 `mobe.core.runtime.ports` 公共面导出（2026-12-11 按迁移 PR 读码确认：只依赖标准库与 `cryptography`，是 edge 平台适配器使用的不可变线路值，不持有状态；原目标 `domain/cells`，原置信「中」） | 高 |
 | `agents`（Agent 实体、配置、存活） | `domain/cells`（kind `agent`） | 高 |
 | `agents/home`（home、readiness、原生凭据） | `runtime/agent` 与 `edge/adapters/harness`；原生凭据随 Magpie 迁移删除 | 中 |
 | `provider_auth`、`provider_keys` | `edge/adapters/provider` | 高 |
@@ -182,7 +183,7 @@ CLI 和 GUI host 目前用到 kernel 的本机 IPC、`ProcessFileLock`、`Method
 |---|---|---|
 | `cli` | `cli` | 高 |
 | `gui` | `gui` | 高 |
-| `request_http`、`http_contract` | `edge/api`（HTTP 入口属于 System API） | 高 |
+| `request_http`、`http_contract` | `gui/request/`（GUI 会话 host 在进程内承载 HTTP 入口；Q2 已定，见 §9） | 高 |
 | `daemon_wiring`（routine 协调、hooks、usage、onboarding 启动） | `core/app` 与对应领域 | 中 |
 | `login`、`invites` | 协议与状态归 `core`（登录是 daemon 操作）；交互呈现留在 `cli` | 中 |
 | `packaging` | `cli` 或构建脚本，待确认 | 中 |
@@ -228,7 +229,7 @@ GLOSSARY 中对应条目在各自迁移 PR 中同步更新。
 | # | 问题 | 选项 | 定于 |
 |---|---|---|---|
 | Q1 | 交互端目录命名：仓库根已有 `gui/`（TypeScript 网页 UI），`src/mobe/gui/` 会同名 | `cli/` + `gui/`；`cli/` + `gui_host/`；`shell/{cli,gui}` | 第 8 步前（第 0 步的骨架暂不建交互端） |
-| Q2 | GUI 会话 host 目前在自己的进程内提供 `request_http`（#2822 单一 Python host）。按 M1，HTTP 入口属于 `core/edge/api`，GUI host 若继续在进程内承载它，就要 import `core` | HTTP 入口回到 daemon 进程，GUI host 只反向代理；或接受 GUI host 依赖 `core/edge/api` 公共面，迁出时一起带走 | 第 4 步前 |
+| Q2 | GUI 会话 host 目前在自己的进程内提供 `request_http`（#2822 单一 Python host）。按 M1，HTTP 入口属于 `core/edge/api`，GUI host 若继续在进程内承载它，就要 import `core` | **已定（负责人 2026-12-03）：`request_http` 迁入 `gui/`，不设 M1 例外**（裁定原文转述于 #431 正文）。`http_contract` 随它一起迁：产品侧只有 `request_http` 导入它。2026-12-11 落地为 `src/mobe/gui/request/{request_http,http_contract}`，账本 `mobe.gui` 的 7 条清零，见 [迁移计划](request-http-into-gui-plan-2026-12-11.md)。原选项（HTTP 入口回到 daemon 进程；或接受 GUI host 依赖 `core/edge/api` 公共面）不再采用 | 已定 |
 | Q3 | `biz/service`、各处 `hooks`、`packaging` 的归属 | 迁移到对应步骤时逐项确认 | 各自的迁移步骤 |
 
 ## 10. 证据状态

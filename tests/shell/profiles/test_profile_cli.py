@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 
 
 import mobe.core.app.configuration.network_profile as network_profile
-from mobe.core.app.configuration.network_profile import DEFAULT_INVITE_BASE_URL, PROFILE_FILENAME, NetworkProfile
+from mobe.core.app.configuration.network_profile import PROFILE_FILENAME, NetworkProfile
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.commands.profile.commands as _cli_owner_1
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
@@ -91,6 +91,17 @@ def test_t7_create_same_values_is_idempotent(
     assert second.exit_code == 0, second.output
     assert json.loads(second.stdout)["created"] is False
     assert record_path.read_bytes() == bytes_after_first
+
+
+def test_create_has_no_invite_base_url_option(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _scratch_home(monkeypatch, tmp_path)
+
+    result = _create("--invite-base-url", "https://invites.acme.io", "--json")
+
+    assert result.exit_code == 2, result.output
+    assert not (tmp_path / "scratch-home" / ".mobe" / "profiles" / "acme").exists()
 
 
 def test_t7_create_conflicting_values_is_refused_and_file_unchanged(
@@ -236,7 +247,6 @@ def test_t8_use_json_shape_and_no_tokenish(
         "org": "acme",
         "issuer": "https://auth.acme.io",
         "clientId": "test-client-id",
-        "inviteBaseUrl": DEFAULT_INVITE_BASE_URL,
     }
 
 

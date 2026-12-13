@@ -126,8 +126,8 @@ Restart=always
 RestartSec=5
 KillMode=control-group
 TimeoutStopSec=120
-StandardOutput=append:"{stdout_log}"
-StandardError=append:"{stderr_log}"
+StandardOutput=append:{stdout_log}
+StandardError=append:{stderr_log}
 
 [Install]
 WantedBy=default.target
