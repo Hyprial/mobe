@@ -1,76 +1,101 @@
+/**
+ * Decision record (conversation recap blocks #746, 2026-12-13):
+ * - Renders a live typed recap block directly inside the chat stream with its last-edited timestamp, tags,
+ *   author-only edit form (`conversations.block.edit`), publish/unpublish switch (`feed.publish`), and a link
+ *   to the live block on the feed page. Legacy draft/superseded/re-summarize/continuation controls are removed.
+ */
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Button, Chip, ConfirmDialog, Icon } from '../../../../components/primitives';
-import { publishedLine, type RecapActions, type RecapItemModel, type RecapShareTarget } from './recap-model';
+import { Button, Chip, Icon } from '../../../../components/primitives';
+import { parseRecapTags, publishedLine, type RecapActions, type RecapBlockModel } from './recap-model';
 
-export function RecapCard({ item, actions, shareTarget, children }: {
-  readonly item: RecapItemModel;
+export function RecapCard({ item, text, actions, children }: {
+  readonly item: RecapBlockModel;
+  readonly text: string;
   readonly actions: RecapActions;
-  readonly shareTarget: RecapShareTarget;
   readonly children: ReactNode;
 }) {
-  const { record } = item;
-  const [adding, setAdding] = useState(false);
-  const [tag, setTag] = useState('');
-  const [sharingTo, setSharingTo] = useState<RecapShareTarget | null>(null);
-  const draft = record.state === 'draft';
-  const busy = item.operation === 'tagging' || item.operation === 'sharing';
-  const unknown = item.operation === 'share-unknown';
-  const postId = record.state === 'shared' ? record.publishedPostId : null;
-  const share = draft && actions.onShare;
-  function declined(label: string, subject = label) {
-    return actions.onDeclined && !busy && !unknown
-      ? <Button size="sm" variant="text" onClick={() => actions.onDeclined?.(subject)}>{label}</Button>
-      : null;
-  }
-  const addTag = draft && actions.onAddTag;
+  const [editing, setEditing] = useState(false);
+  const [bodyDraft, setBodyDraft] = useState(text);
+  const [tagsDraft, setTagsDraft] = useState(item.tags.join(', '));
+  const busy = item.operation !== undefined;
+  const canEdit = item.canEdit && Boolean(actions.onEditRecap);
+  const canPublish = !item.published && item.canPublish && Boolean(actions.onPublishRecap);
+  const canUnpublish = item.published && item.canUnpublish && Boolean(actions.onUnpublishRecap);
 
-  async function submitTag(event: FormEvent<HTMLFormElement>) {
+  function startEdit() {
+    setBodyDraft(text);
+    setTagsDraft(item.tags.join(', '));
+    setEditing(true);
+  }
+
+  async function submitEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!addTag || !tag.trim() || busy || unknown) return;
-    if (await addTag(record.recapId, tag)) {
-      setTag('');
-      setAdding(false);
-    }
+    const trimmed = bodyDraft.trim();
+    if (!actions.onEditRecap || !trimmed || busy) return;
+    const ok = await actions.onEditRecap(item.blockId, {
+      message: trimmed,
+      tags: parseRecapTags(tagsDraft),
+    });
+    if (ok) setEditing(false);
   }
 
   return (
-    <article className={`chat-recap chat-recap--${record.state}`} aria-label="Recap">
+    <article className={`chat-recap${item.published ? ' chat-recap--shared' : ''}`} aria-label="Recap">
       <header className="chat-recap__head">
         <span><Icon name="sparkle" size="sm" /> 小结</span>
-        {record.state === 'superseded' && <span>已更新</span>}
-        {record.state === 'shared' && <span>{publishedLine(record)}</span>}
+        {item.editedLabel && <span className="chat-recap__edited">编辑于 {item.editedLabel}</span>}
+        {item.published && <span>{publishedLine(item)}</span>}
       </header>
-      <div className="chat-recap__summary">{children}</div>
-      {record.tags.length > 0 && <div className="chat-recap__tags">{record.tags.map(value => <Chip key={value} label={`#${value}`} />)}</div>}
-      {addTag && adding && (
-        <form className="chat-recap__tag-form" onSubmit={(event) => { void submitTag(event); }}>
-          <input className="ui-input" aria-label="新标签" placeholder="新标签" value={tag} disabled={busy || unknown}
-            onChange={(event) => setTag(event.target.value)} />
-          <Button type="submit" size="sm" loading={item.operation === 'tagging'} disabled={!tag.trim() || busy || unknown}>添加</Button>
+      {editing ? (
+        <form className="chat-recap__edit-form" onSubmit={(event) => { void submitEdit(event); }}>
+          <textarea
+            className="ui-input"
+            aria-label="小结正文"
+            rows={3}
+            value={bodyDraft}
+            disabled={busy}
+            onChange={(event) => setBodyDraft(event.target.value)}
+          />
+          <input
+            className="ui-input"
+            aria-label="标签"
+            placeholder="用逗号分隔标签"
+            value={tagsDraft}
+            disabled={busy}
+            onChange={(event) => setTagsDraft(event.target.value)}
+          />
+          <div className="chat-recap__actions">
+            <Button type="submit" size="sm" loading={item.operation === 'editing'} disabled={!bodyDraft.trim() || busy}>保存</Button>
+            <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>取消</Button>
+          </div>
         </form>
+      ) : (
+        <>
+          <div className="chat-recap__summary">{children}</div>
+          {item.tags.length > 0 && (
+            <div className="chat-recap__tags">
+              {item.tags.map(value => <Chip key={value} label={`#${value}`} />)}
+            </div>
+          )}
+        </>
       )}
       {item.notice && <p className="chat-recap__notice" role="status">{item.notice}</p>}
-      <div className="chat-recap__actions">
-        {draft && !addTag && declined('＋ 标签', '添加标签')}
-        {draft && !share && declined('分享到动态')}
-        {record.state !== 'superseded' && declined('重整小结')}
-        {postId && declined('发布接续动态')}
-        {postId && record.publishedBy?.self && declined('撤销发布')}
-        {addTag && !adding && <Button variant="text" size="sm" disabled={busy || unknown} onClick={() => setAdding(true)}>＋ 标签</Button>}
-        {draft && unknown && actions.onConfirmShare && <>
-          <span role="status">结果未知</span>
-          <Button size="sm" onClick={() => actions.onConfirmShare?.(record.recapId)}>重新确认</Button>
-        </>}
-        {share && !unknown && <Button size="sm" disabled={busy} loading={item.operation === 'sharing'}
-          onClick={() => { actions.onClearShareError?.(record.recapId); setSharingTo(shareTarget); }}>分享到动态</Button>}
-        {postId && actions.onViewPost && <Button size="sm" onClick={() => actions.onViewPost?.(postId)}>查看动态</Button>}
-      </div>
-      {share && sharingTo && <ConfirmDialog
-        open title="分享到动态" confirmLabel="分享" busy={busy} confirmDisabled={item.shareError !== undefined}
-        body={<><p>将分享到：{sharingTo.name}</p>{item.shareError && <p role="alert">{item.shareError}</p>}</>}
-        onCancel={() => { if (!busy) setSharingTo(null); }}
-        onConfirm={() => { void share(record.recapId, sharingTo.org).then(outcome => { if (outcome === 'close') setSharingTo(null); }); }}
-      />}
+      {!editing && (
+        <div className="chat-recap__actions">
+          {canEdit && <Button variant="text" size="sm" disabled={busy} onClick={startEdit}>编辑</Button>}
+          {canPublish && (
+            <Button size="sm" disabled={busy} loading={item.operation === 'publishing'}
+              onClick={() => actions.onPublishRecap?.(item.blockId)}>发布到动态</Button>
+          )}
+          {item.published && actions.onViewFeedBlock && (
+            <Button size="sm" onClick={() => actions.onViewFeedBlock?.(item.blockId)}>查看动态</Button>
+          )}
+          {canUnpublish && (
+            <Button variant="ghost" size="sm" disabled={busy} loading={item.operation === 'unpublishing'}
+              onClick={() => actions.onUnpublishRecap?.(item.blockId)}>下架</Button>
+          )}
+        </div>
+      )}
     </article>
   );
 }

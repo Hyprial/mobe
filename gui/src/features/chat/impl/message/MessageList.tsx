@@ -15,7 +15,7 @@ import { Button } from '../../../../components/primitives';
 import { firstTaskReply, type TaskHintProps } from '../assistant/TaskHint';
 import { MessageRow } from './MessageRow';
 import type { ChatItem } from './message-view-model';
-import type { RecapActions, RecapShareTarget } from './recap-model';
+import type { RecapActions } from './recap-model';
 
 const NEAR_BOTTOM_PX = 48;
 const NEAR_TOP_PX = 24;
@@ -34,7 +34,6 @@ export interface MessageListProps {
   readonly onQuote?: (messageId: string) => void;
   readonly focusMessageId?: string | null;
   readonly recapActions: RecapActions;
-  readonly shareTarget: RecapShareTarget;
 }
 
 function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undefined {
@@ -45,7 +44,7 @@ function rowOf(root: HTMLElement | null, messageId: string): HTMLElement | undef
 
 export function MessageList({
   items, canLoadOlder, loadingOlder, historyNotice, onLoadOlder, onLatestVisible, onOpenReference, onQuote,
-  focusMessageId, recapActions, shareTarget, assistantOwner, onCreateAssistant,
+  focusMessageId, recapActions, assistantOwner, onCreateAssistant,
 }: MessageListProps) {
   const hint = assistantOwner && onCreateAssistant ? firstTaskReply(items) : null;
   const scroller = useRef<HTMLDivElement>(null);
@@ -143,7 +142,7 @@ export function MessageList({
             <MessageRow key={item.id} item={item}
               hint={hint?.id === item.id && assistantOwner && onCreateAssistant
                 ? { owner: assistantOwner, create: onCreateAssistant, task: hint.task } : undefined} onOpenReference={onOpenReference} onQuote={onQuote}
-              onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} shareTarget={shareTarget} />
+              onLocate={locate} highlighted={highlight === item.id} recapActions={recapActions} />
           );
         })}
       </ol>
