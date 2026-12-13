@@ -47,6 +47,12 @@ from mobe.core.domain.messaging.conversations.groups import (
     SystemEvent,
 )
 
+from mobe.core.domain.messaging.interface import (
+    BlockOverlays,
+    apply_block_overlay,
+    recap_fields,
+)
+
 from ..history import history_answer
 from .members import member_id_of
 from .requests import _existing_read, _not_member, group_log
@@ -103,7 +109,9 @@ def _sentence(entry: GroupEntry, event: SystemEvent, names: dict[str, str]) -> s
     }.get(event.event, "")
 
 
-def _entry_json(row: _Row, *, names: dict[str, str]) -> dict[str, Any]:
+def _entry_json(
+    row: _Row, *, names: dict[str, str], overlays: BlockOverlays | None = None
+) -> dict[str, Any]:
     entry = row.entry
     document: dict[str, Any] = {
         "kind": "message",
@@ -122,8 +130,6 @@ def _entry_json(row: _Row, *, names: dict[str, str]) -> dict[str, Any]:
         document["system"] = {"event": entry.system.event, "memberId": entry.system.member_id}
         return document
     if entry.kind == "recap":
-        from mobe.core.domain.messaging.interface import recap_fields
-
         document.update(recap_fields(entry.entry_id, entry.sender, entry.tags))
     if entry.body_omitted is not None:
         document["bodyOmitted"] = entry.body_omitted
@@ -133,7 +139,12 @@ def _entry_json(row: _Row, *, names: dict[str, str]) -> dict[str, Any]:
         document["replyTo"] = entry.reply_to.to_json()
     if entry.mentions:
         document["mentions"] = list(entry.mentions)
-    return document
+    return apply_block_overlay(
+        document,
+        block_id=entry.entry_id,
+        kind=document["kind"],
+        overlays=overlays,
+    )
 
 
 def group_history(app: Any, method: str, params: dict[str, Any],
@@ -154,7 +165,7 @@ def group_history(app: Any, method: str, params: dict[str, Any],
         participant=caller.subject,
         conversation_id=group_id,
         classed=True,
-        project=partial(_entry_json, names=names),
+        project=partial(_entry_json, names=names, overlays=read.overlays),
     )
     return {
         **page,

@@ -53,3 +53,25 @@ def test_direct_recap_survives_recording_and_release(golden_daemon, monkeypatch)
     booted.settle()
     booted.forget(answer["messageId"])
     assert booted.history(BETA, cell)["entries"] == [block]
+
+
+def test_edit_identity_comes_from_the_authenticated_caller(golden_daemon, monkeypatch):
+    from inspect import signature
+
+    from mobe.core.app.application.messaging.inbox_surface import blocks
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    posted = send(booted, group, "original", "alpha", key="author", kind="recap")
+    params = {
+        **booted.caller("beta"), "conversationId": group, "blockId": posted["messageId"],
+        "message": "changed", "agent_uri": booted.address("alpha"),
+    }
+    with pytest.raises(DaemonRequestError) as denied:
+        blocks.edit_block(booted.app, params, trusted_origin="ipc")
+    assert denied.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert messages(booted, group)[0]["message"] == "original"
+    for name in blocks.__all__:
+        if name.startswith("edit"):
+            assert "agent_uri" not in signature(getattr(blocks, name)).parameters

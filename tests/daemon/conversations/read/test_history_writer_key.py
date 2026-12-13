@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from mobe.core.app.application.messaging.inbox_surface.history import (
-    _conversation_authority,
+    conversation_authority,
 )
 from mobe.core.domain.cells.runtime import CellRuntime
 from mobe.core.app.composition.conversations import OwnerHomePlacement
@@ -21,21 +21,21 @@ SRC = Path(__file__).resolve().parents[4] / "src" / "mobe"
 def test_the_history_key_is_the_composed_runtime_writer_never_the_uid() -> None:
     composed = SimpleNamespace(owner="alice", _cell_runtime=SimpleNamespace(
         identity=identity_for("user:alice")))
-    assert _conversation_authority(composed) == "user:alice"
-    assert _conversation_authority(composed) != ALICE
+    assert conversation_authority(composed) == "user:alice"
+    assert conversation_authority(composed) != ALICE
 
 
 def test_a_facade_author_other_than_the_owner_keeps_the_facade_key() -> None:
     composed = SimpleNamespace(owner="alice", _cell_runtime=SimpleNamespace(
         identity=identity_for("user:alice-device")))
-    assert _conversation_authority(composed) == "user:alice-device"
+    assert conversation_authority(composed) == "user:alice-device"
 
 
 def test_without_a_composed_runtime_the_history_key_is_the_owner() -> None:
-    assert _conversation_authority(SimpleNamespace(owner="alice", _cell_runtime=None)) == (
+    assert conversation_authority(SimpleNamespace(owner="alice", _cell_runtime=None)) == (
         "user:alice"
     )
-    assert _conversation_authority(SimpleNamespace(owner="user:alice")) == "user:alice"
+    assert conversation_authority(SimpleNamespace(owner="user:alice")) == "user:alice"
 
 
 def test_the_runtime_has_no_author_and_nothing_reads_one() -> None:
