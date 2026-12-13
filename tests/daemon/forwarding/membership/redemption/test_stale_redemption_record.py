@@ -13,10 +13,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.composition.tailnet.startup import build_tailnet_service, migrate_for_app
 from mobe.core.edge.services import tailnet
 from mobe.core.edge.services.tailnet import EXPIRED_REDEMPTION_TEXT, degraded_redemption_path
-from mobe.core.edge.services.forwarding.membership import migration
+from mobe.core.edge.services.tailnet.lifecycle import join as tailnet_join
 from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 
@@ -98,7 +99,7 @@ def test_stale_record_never_clobbers_a_retryable_one(home, monkeypatch, order):
     assert authority.calls == ['live', 'live', 'live']
     authority.reachable.add('live')
     due(home)
-    migration.retry_degraded_redemption(app)
+    _ForwardingOpsMixin._retry_degraded_redemption_throttled(app)
     record = tailnet.read_degraded_redemption(home)
     assert (record['tailnetId'], record['code'], record['retryable']) == ('stale', 'INVITE_EXPIRED', False)
     assert record['attempts'] == 1
@@ -140,9 +141,10 @@ def test_stale_record_costs_the_tick_no_disk_read(home, monkeypatch):
     migrate_for_app(app, plans=[])
     assert tailnet.read_degraded_redemption(home)['retryable'] is False
     reads = []
-    monkeypatch.setattr(tailnet, 'read_receipts', lambda home: reads.append(home) or {})
+    monkeypatch.setattr(tailnet_join, 'read_receipt', lambda home, tailnet_id: reads.append(tailnet_id) or None)
+    monkeypatch.setattr(tailnet_join, 'read_receipts', lambda home: reads.append(home) or {})
     for _ in range(100):
-        migration.retry_degraded_redemption(app)
+        _ForwardingOpsMixin._retry_degraded_redemption_throttled(app)
     assert reads == []
 
 

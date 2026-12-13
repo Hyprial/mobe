@@ -106,6 +106,32 @@ def test_runtime_ports_exports_join_contracts() -> None:
     assert hasattr(TailnetService, "join")
 
 
+def test_fresh_announcement_requires_a_completed_unannounced_receipt_and_time(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    calls = []
+
+    def rpc(op, params, *, timeout):
+        calls.append((op, params["tailnetId"], params["address"], timeout))
+        return {"revision": 3}
+
+    service = TailnetService(home=tmp_path, rpc=rpc)
+    target = service.bind(RootSpace("space-root"))
+    receipt = JoinReceipt(target, "redeem-one", "one", redeemed=True, revision=2)
+    for invalid, deadline, code in (
+        (replace(receipt, redeemed=False), 1.0, "BAD_REQUEST"),
+        (replace(receipt, announced=True), 1.0, "BAD_REQUEST"),
+        (receipt, 0.0, "MEMBERSHIP_SIDECAR_TIMEOUT"),
+    ):
+        with pytest.raises(TailnetError) as refused:
+            service.announce_join(invalid, address="addr-local", deadline=deadline)
+        assert refused.value.code == code
+    assert calls == []
+    result = service.announce_join(receipt, address="addr-local", deadline=1.5)
+    assert result == replace(receipt, announced=True, revision=3)
+    assert calls == [("member-announce", "space-root", "addr-local", 1.5)]
+
+
 def test_join_redeem_and_resume_announce_two_step_with_no_upward_callbacks(
     tmp_path: Path,
 ) -> None:

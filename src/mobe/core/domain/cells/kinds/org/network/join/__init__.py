@@ -112,7 +112,6 @@ def execute_join(service: OrgNetworkService, parsed: InviteLink) -> dict[str, An
                 parsed,
                 resuming=attempt.resuming,
                 on_redeemed=lambda: service._join_tokens.consume(attempt.path.stem),
-                before_announce=lambda: service._join_budget.remaining("member-announce"),
             )
             executed: list[dict[str, Any]] = []
             for step in steps:
