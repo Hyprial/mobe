@@ -248,6 +248,9 @@
 | KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待查（2026-12-13）。#790 的 pytest (4) 首次失败，干净 dev 上同文件 14 项通过 |
 | KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明 |
 | KP-444 | E2E-001 本地诊断用 `orgfs.invite` 向组织空间添加成员，准备阶段即被拒绝 | 待修夹具（2026-12-13）。保留组织成员管理边界 |
+| KP-447 | GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用 | 待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序 |
+| KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 待修（2026-12-13）。保留原有严格 XFAIL |
+| KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -1784,6 +1787,7 @@
 - 决定：接受（owner 2026-11-25：成员资格的变化在各节点得知之后才生效）。
 - 依据：设计 §3.1、§3.5；旧实现上的同场景对照测试。
 - 负责人：OrgFS 维护者。
+- 2026-12-13 复核。#823 和 #830 的 pytest (4) 报告均将 `test_writes_of_a_member_demoted_while_apart_do_not_change_the_owner[state]` 列为既有 XFAIL。原决定不变。
 
 ## KP-145 blob 拉取请求带自报的请求方，只能拦住未改动的软件
 
@@ -1901,6 +1905,7 @@
 - 决定：待加入与身份负责人决定：是否拆分该测试，一条钉住兑换规则，另一条以严格 xfail 钉住 OrgFS 的缺口。
 - 依据：加入身份测试的对照实验（去掉兑换规则后该测试变为 “DID NOT RAISE”）。
 - 负责人：org 加入与身份维护者。
+- 2026-12-13 复核。#823 和 #830 的 pytest (3) 报告均将 `test_another_identity_declaring_itself_the_invitee_is_refused` 列为既有 XFAIL。原决定不变。
 
 ## KP-158 GUI 回收站列表只显示默认上限内的条目
 
@@ -3951,3 +3956,22 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。2026-12-13 在 Linux 隔离环境合跑转发监督、成员和组织对账测试时，pytest 报 `PytestUnhandledThreadExceptionWarning`。定时器线程以 `TimeoutError: forwarding supervisor state closed` 退出。用例本身通过，尚未确认对正常运行的影响。
 - 依据。未改动的 dev `943591e959`（47 个文件，741 通过）和 `2043b0a0e7`（增加协议准备测试，48 个文件，753 通过）均出现相同堆栈。`scheduler.py` 的 `_fire` 调用 `forwarding/supervisor.py` 的 `_scheduled_relaunch`，后者在 `_state_owner.call` 收到 `closed`。两版的监督器代码相同。警告归属的当前测试会变化。
 - 规避与决定。保留线程警告，排查时核对定时器和监督器关闭堆栈，避免只按当时运行的测试定位。由转发监督器维护者另行验证关闭与已触发回调的顺序，协议准备阶段暂不改动重启或关闭逻辑。
+
+## KP-447 GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用
+
+- 现象与影响。#833 的 `061eee185b` 在运行 `49114005461` 的 pytest (1) 作业 `151080028880` 中有 382 项通过、1 项失败。`tests/shell/gui/host/local/test_local_daemon_driver.py::test_a_serving_session_is_relayed_in_process` 已收到成功的列表响应，第 66 行检查 `daemon.calls[-1]` 时却读到 `ping`，预期为带当前主体的 `conversations.list`。
+- 依据。测试替身在 `tests/shell/request_http/rebind/support.py:85` 记录所有调用。后台监测线程经 `src/mobe/gui/request/request_http/bootstrap/gui.py:198–199` 和 `src/mobe/kernel/impl/ipc/gui_host.py:311–330` 探测状态，可能在业务调用之后追加 ping。首次失败的线程顺序未捕获。
+- 复验。#833 原头整文件 12/12 通过。#834 合入后交替用独立 pytest 进程运行该用例，#823 父提交 `6404d001dd` 为 5/5，dev `39aaa7a2d2` 为 5/5。未复现只影响新版本的失败。
+- 规避与决定。待测。再现时记录探测与业务调用的先后，分别核对转发方法和主体。保留现有断言，本次不改产品。由 GUI 本地宿主维护者跟进。
+
+## KP-448 OrgFS 创建空间的通告丢失后，读者加入未能恢复
+
+- 现象与影响。`tests/daemon/orgfs/mesh/replication/presence/test_presence.py::test_join_recovers_when_create_time_announce_is_lost` 模拟读者晚订阅、错过创建通告。读者在测试时限内仍收到 `no-holder-online`，无法完成加入。
+- 依据。#823 运行 `49110301683`、#830 运行 `49112503677` 的 pytest (1) 报告均列为既有严格 XFAIL。#823 头本地也得到 XFAIL。该测试从本轮起点 `6404d001dd` 到 `39aaa7a2d2` 未变。
+- 规避与决定。待修。遇到该错误先核实持有者在线及通告是否抵达，保留严格标记，由 OrgFS 同步维护者验证漏收后的恢复路径。
+
+## KP-449 PAC 旧投递扫描可能漏掉排在共享表积压之后的有效投递
+
+- 现象与影响。`src/mobe/core/domain/pac/graphs/authority/__init__.py:894–920` 中的 `_scan_deliveries` 先按顺序截取 128 行，再排除由工作流处理的记录。若前面排满无效记录，多次扫描仍可能取不到后面的有效投递。
+- 依据。`tests/daemon/scaling/test_pac_process_cost_contracts.py::test_legacy_delivery_scan_returns_row_after_dead_prefix` 比较前置 40 行和 160 行的场景。#823 运行 `49110301683`、#830 运行 `49112503677` 的 pytest (4) 均记录原有严格 XFAIL。
+- 规避与决定。待修。排查积压时核对有效记录前面的共享行，保留原用例和扫描成本约束。由 PAC 投递维护者在卡片 `af23508b` 跟进。
