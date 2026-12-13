@@ -3945,3 +3945,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。2026-12-13 在 Linux 隔离环境运行 `uv run python -B contract/e2e/run-two-machine-roundtrip.py --local`，dev `730889392f` 和 `58e59180ce` 均在准备组织成员时返回 `ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG`，退出码 1。两次运行分别核对了 CLI 导入的源码目录。诊断没有进入消息往返阶段，不能据此判断消息投递或 Docker 跨网络场景的结果。
 - 依据。`contract/e2e/_two_machine/local.py` 建立组织后调用 `_runner_shared/org.py` 的 `invite_owner`，对组织目录执行 `org fs member invite`。[组织空间成员规则](../design/cell-permission-boundary-2026-12-09.md) 要求该调用被拒绝，并提示改用 `org.invite`。两版的夹具和拒绝逻辑相同。
 - 规避与决定。暂用 E2E-025 单独验证组织邀请、加入与 OrgFS 往返。E2E-001 本地诊断保留 FAIL，不能用 E2E-025 代替消息验收。由 E2E-001 夹具维护者另行调整组织准备流程，沿用组织层邀请和加入入口，保留产品拒绝规则与原消息断言。
+
+## KP-446 转发监督器关闭时，重启定时器可能向已关闭的状态单元提交请求
+
+- 现象与影响。2026-12-13 在 Linux 隔离环境合跑转发监督、成员和组织对账测试时，pytest 报 `PytestUnhandledThreadExceptionWarning`。定时器线程以 `TimeoutError: forwarding supervisor state closed` 退出。用例本身通过，尚未确认对正常运行的影响。
+- 依据。未改动的 dev `943591e959`（47 个文件，741 通过）和 `2043b0a0e7`（增加协议准备测试，48 个文件，753 通过）均出现相同堆栈。`scheduler.py` 的 `_fire` 调用 `forwarding/supervisor.py` 的 `_scheduled_relaunch`，后者在 `_state_owner.call` 收到 `closed`。两版的监督器代码相同。警告归属的当前测试会变化。
+- 规避与决定。保留线程警告，排查时核对定时器和监督器关闭堆栈，避免只按当时运行的测试定位。由转发监督器维护者另行验证关闭与已触发回调的顺序，协议准备阶段暂不改动重启或关闭逻辑。
