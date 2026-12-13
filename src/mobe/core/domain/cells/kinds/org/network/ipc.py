@@ -43,7 +43,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.runtime.ports import AllLocal
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, MethodError, ipc_errors
 from mobe.kernel import canonical_user_uri, parse_agent_uri
 from mobe.core.app.configuration.identity import normalize_agent_recipient
 from mobe.core.edge.api.ipc.params import (
@@ -321,9 +321,18 @@ def _org_from_link(link: str) -> str | None:
         return None
 
 
-def _translate(error: BaseException) -> DaemonRequestError:
+def _translate(
+    error: BaseException, *, declared_errors: tuple[MethodError, ...] = (),
+) -> DaemonRequestError:
     if isinstance(error, OrgFsError):
-        return DaemonRequestError(error.code, str(error), error.details)
+        declared = next((item for item in declared_errors if item.code == error.code), None)
+        data = error.details
+        if declared is not None:
+            if declared.data_schema is None:
+                return DaemonRequestError(error.code, str(error))
+            fields = declared.data_schema["properties"]
+            data = {key: value for key, value in data.items() if key in fields}
+        return DaemonRequestError(error.code, str(error), data)
     if isinstance(error, InviteError):
         return DaemonRequestError(error.code, str(error))
     if isinstance(error, OrgNetworkError) and error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
@@ -419,24 +428,16 @@ def _join_and_settle(app: Any, link: str) -> dict:
             actors.prune_if_unowned(org)
 
 
-def ipc_org_join(app: Any, params: JsonObject) -> dict:
+def ipc_org_join(
+    app: Any, params: JsonObject, *, declared_errors: tuple[MethodError, ...] = (),
+) -> dict:
     """``org.join``: all three link forms, over the service execute path (§5.1)."""
 
     link = _required_string(params.get("link"), "link")
     try:
         return _join_and_settle(app, link)
-    except OrgFsError as error:
-        if error.code in {"not-a-member", "no-holder-online"}:
-            fields = {"spaceId", "reason", "status", "missingStep", "inviteId"}
-            if error.code == "no-holder-online":
-                fields.update({"pages", "requestBytes", "responseBytes", "elapsedMs"})
-            data = {key: value for key, value in error.details.items() if key in fields}
-            raise DaemonRequestError(error.code, str(error), data) from error
-        raise _translate(error) from error
-    except ForwardingSidecarError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
+    except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:
+        raise _translate(error, declared_errors=declared_errors) from error
 
 
 def ipc_org_leave(app: Any, params: JsonObject) -> dict:
