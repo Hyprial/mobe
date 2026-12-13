@@ -793,40 +793,75 @@ func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
 	}
 }
 
-func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
-	a, b, c := identity("a"), identity("b"), identity("c")
+type claimPeer struct {
+	sender Sender
+	peer   string
+}
+
+func newClaimPeer(id string) claimPeer {
+	return claimPeer{identity(id), key.NewNode().Public().String()}
+}
+
+func openClaimAuthority(t *testing.T) (*Manager, Sender) {
+	t.Helper()
+	a := identity("a")
 	m := openTest(t, a)
 	initStore(t, m, a, a)
-	storePath := m.path
-	derive := m.derive
+	return m, a
+}
 
-	peerB := key.NewNode().Public().String()
-	peerC := key.NewNode().Public().String()
+func newClaimInvite(t *testing.T, m *Manager, op string) InviteV3 {
+	t.Helper()
+	return createInviteV3(t, m, op, "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+}
 
-	cases := []struct {
-		internalCode string
-		externalCode string
-	}{
+func setClaimAdmit(m *Manager, err error) {
+	m.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return err })
+}
+
+func assertClaimRedeem(t *testing.T, m *Manager, p claimPeer, op string, inv InviteV3, wantCode string) {
+	t.Helper()
+	resp := sendControlRedeem(t, m, p.sender, p.peer, redeemParams(op, inv, p.peer))
+	if wantCode == "" {
+		if resp.Event != "membership-result" {
+			t.Fatalf("%s: got %+v, want membership-result", op, resp)
+		}
+	} else if resp.Event != "error" || resp.Code != wantCode {
+		t.Fatalf("%s: got %+v, want %s", op, resp, wantCode)
+	}
+}
+
+func assertClaimReleased(t *testing.T, m *Manager, inv InviteV3) {
+	t.Helper()
+	got := m.store.Tailnets[inv.TailnetID].Invites[inv.InviteID]
+	if got.State != "issued" || got.Owner != "" || got.DeviceID != "" || got.Peer != "" || got.MasterPublic != "" || got.ServerPublic != "" {
+		t.Fatalf("invite %s not released to issued: %+v", inv.InviteID, got)
+	}
+}
+
+func assertClaimKept(t *testing.T, m *Manager, inv InviteV3, owner, rival claimPeer, rivalOp string) {
+	t.Helper()
+	if got := m.store.Tailnets[inv.TailnetID].Invites[inv.InviteID]; got.State != "claimed" || got.Peer != owner.peer {
+		t.Fatalf("invite %s did not keep claim for %s: %+v", inv.InviteID, owner.peer, got)
+	}
+	assertClaimRedeem(t, m, rival, rivalOp, inv, "INVITE_CONSUMED")
+}
+
+func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
+	m, a := openClaimAuthority(t)
+	b, c, d := newClaimPeer("b"), newClaimPeer("c"), newClaimPeer("d")
+	storePath, derive := m.path, m.derive
+
+	inv := newClaimInvite(t, m, "inv-zero-write")
+	for _, tc := range []struct{ internal, external string }{
 		{"NO_WRITE_MEMBER_CONFLICT", "MEMBER_CONFLICT"},
 		{"NO_WRITE_ORG_ACTION_NOT_AUTHORIZED", "ORG_ACTION_NOT_AUTHORIZED"},
 		{"NO_WRITE_INVITE_INVALID", "INVITE_INVALID"},
 		{"NO_WRITE_AUTHORITY_REQUIRED", "AUTHORITY_REQUIRED"},
-	}
-	inv := createInviteV3(t, m, "inv-zero-write", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
-	for i, tc := range cases {
-		m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
-			return fail(tc.internalCode)
-		})
-		respB := sendControlRedeem(t, m, b, peerB, RedeemParams{
-			OperationID: "op-b-zw-" + tc.internalCode, Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-		})
-		if respB.Event != "error" || respB.Code != tc.externalCode {
-			t.Fatalf("case %d (%s): got %+v, want %s", i, tc.internalCode, respB, tc.externalCode)
-		}
-		got := m.store.Tailnets["tn"].Invites[inv.InviteID]
-		if got.State != "issued" || got.Owner != "" || got.DeviceID != "" || got.Peer != "" || got.MasterPublic != "" || got.ServerPublic != "" {
-			t.Fatalf("case %d (%s): did not release claim back to issued: %+v", i, tc.internalCode, got)
-		}
+	} {
+		setClaimAdmit(m, fail(tc.internal))
+		assertClaimRedeem(t, m, b, "op-b-zw-"+tc.internal, inv, tc.external)
+		assertClaimReleased(t, m, inv)
 	}
 
 	m.Close()
@@ -835,56 +870,30 @@ func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
 		t.Fatalf("reopen after zero-write release: %v", err)
 	}
 	defer m2.Close()
-	if persisted := m2.store.Tailnets["tn"].Invites[inv.InviteID]; persisted.State != "issued" || persisted.Peer != "" {
-		t.Fatalf("released claim not persisted across restart: %+v", persisted)
-	}
+	assertClaimReleased(t, m2, inv)
 
 	m2.SetMemberAdmitProvider(func(_ context.Context, req MemberAdmitParams) error {
-		if req.Peer != peerC || req.Owner != c.Owner || req.DeviceID != c.DeviceID {
+		if req.Peer != c.peer || req.Owner != c.sender.Owner || req.DeviceID != c.sender.DeviceID {
 			return fail("BAD_REQUEST")
 		}
 		return nil
 	})
-	respC := sendControlRedeem(t, m2, c, peerC, RedeemParams{
-		OperationID: "op-c-after-zw", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	})
-	if respC.Event != "membership-result" {
-		t.Fatalf("other peer failed after zero-write claim release: %+v", respC)
-	}
-	if _, ok := m2.store.Tailnets["tn"].Members[c.DeviceID]; !ok {
+	assertClaimRedeem(t, m2, c, "op-c-after-zw", inv, "")
+	if _, ok := m2.store.Tailnets["tn"].Members[c.sender.DeviceID]; !ok {
 		t.Fatal("other peer not admitted after zero-write release")
 	}
 
-	invUnknown := createInviteV3(t, m2, "inv-unknown-zw", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
-	d := identity("d")
-	peerD := key.NewNode().Public().String()
-	m2.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
-		return fail("NO_WRITE_UNKNOWN")
-	})
-	if resp := sendControlRedeem(t, m2, b, peerB, RedeemParams{
-		OperationID: "op-b-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "NO_WRITE_UNKNOWN" {
-		t.Fatalf("unknown zero-write code = %+v, want NO_WRITE_UNKNOWN", resp)
-	}
-	if got := m2.store.Tailnets["tn"].Invites[invUnknown.InviteID]; got.State != "claimed" || got.Peer != peerB {
-		t.Fatalf("unknown code released claim: %+v", got)
-	}
-	if resp := sendControlRedeem(t, m2, d, peerD, RedeemParams{
-		OperationID: "op-d-unk-zw", Invite: invUnknown, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
-		t.Fatalf("other peer after unknown code = %+v, want INVITE_CONSUMED", resp)
-	}
+	invUnknown := newClaimInvite(t, m2, "inv-unknown-zw")
+	setClaimAdmit(m2, fail("NO_WRITE_UNKNOWN"))
+	assertClaimRedeem(t, m2, b, "op-b-unk-zw", invUnknown, "NO_WRITE_UNKNOWN")
+	assertClaimKept(t, m2, invUnknown, b, d, "op-d-unk-zw")
 }
 
 func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t *testing.T) {
-	a, b, c := identity("a"), identity("b"), identity("c")
-	m := openTest(t, a)
-	initStore(t, m, a, a)
+	m, _ := openClaimAuthority(t)
+	b, c, d, e := newClaimPeer("b"), newClaimPeer("c"), newClaimPeer("d"), newClaimPeer("e")
 
-	peerB := key.NewNode().Public().String()
-	peerC := key.NewNode().Public().String()
-
-	invTimeout := createInviteV3(t, m, "inv-timeout", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
+	invTimeout := newClaimInvite(t, m, "inv-timeout")
 	m.SetMemberAdmitProvider(func(ctx context.Context, _ MemberAdmitParams) error {
 		<-ctx.Done()
 		return fail("AUTHORITY_UNREACHABLE")
@@ -893,73 +902,30 @@ func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t
 		V:         1,
 		Op:        "invite-redeem",
 		RequestID: "req-timeout",
-		Params:    marshal(RedeemParams{OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB}}),
-		Sender:    &b,
+		Params:    marshal(redeemParams("op-b-to", invTimeout, b.peer)),
+		Sender:    &b.sender,
 	}
 	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer cancel()
-	if _, err := m.serveInviteRedeem(shortCtx, reqB, peerB); Code(err) != "AUTHORITY_UNREACHABLE" {
+	if _, err := m.serveInviteRedeem(shortCtx, reqB, b.peer); Code(err) != "AUTHORITY_UNREACHABLE" {
 		t.Fatalf("timeout redeem = %v, want AUTHORITY_UNREACHABLE", err)
 	}
-	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
-		t.Fatalf("timeout did not keep claim: %+v", got)
-	}
-	if respC := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID: "op-c-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	}); respC.Event != "error" || respC.Code != "INVITE_CONSUMED" {
-		t.Fatalf("other peer after timeout = %+v, want INVITE_CONSUMED", respC)
-	}
+	assertClaimKept(t, m, invTimeout, b, c, "op-c-to")
 
-	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
-		return fail("NO_WRITE_MEMBER_CONFLICT")
-	})
-	if respBRetryZW := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); respBRetryZW.Event != "error" || respBRetryZW.Code != "MEMBER_CONFLICT" {
-		t.Fatalf("retry with zero-write code after prior uncertain attempt = %+v, want MEMBER_CONFLICT", respBRetryZW)
-	}
-	if got := m.store.Tailnets["tn"].Invites[invTimeout.InviteID]; got.State != "claimed" || got.Peer != peerB {
-		t.Fatalf("retry of already-claimed invite must NOT release claim: %+v", got)
-	}
-	if respC2 := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID: "op-c-to-2", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	}); respC2.Event != "error" || respC2.Code != "INVITE_CONSUMED" {
-		t.Fatalf("other peer stole claim after retry = %+v, want INVITE_CONSUMED", respC2)
-	}
+	setClaimAdmit(m, fail("NO_WRITE_MEMBER_CONFLICT"))
+	assertClaimRedeem(t, m, b, "op-b-to", invTimeout, "MEMBER_CONFLICT")
+	assertClaimKept(t, m, invTimeout, b, c, "op-c-to-2")
 
-	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
-	if respBOK := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "op-b-to", Invite: invTimeout, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); respBOK.Event != "membership-result" {
-		t.Fatalf("original peer retry after timeout failed: %+v", respBOK)
-	}
+	setClaimAdmit(m, nil)
+	assertClaimRedeem(t, m, b, "op-b-to", invTimeout, "")
 
-	d, e := identity("d"), identity("e")
-	peerD := key.NewNode().Public().String()
-	peerE := key.NewNode().Public().String()
-	invOtherErr := createInviteV3(t, m, "inv-plain-err", "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
-	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error {
-		return fail("MEMBER_CONFLICT")
-	})
-	if respD := sendControlRedeem(t, m, d, peerD, RedeemParams{
-		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); respD.Event != "error" || respD.Code != "MEMBER_CONFLICT" {
-		t.Fatalf("plain callback MEMBER_CONFLICT = %+v, want MEMBER_CONFLICT", respD)
-	}
-	if got := m.store.Tailnets["tn"].Invites[invOtherErr.InviteID]; got.State != "claimed" || got.Peer != peerD {
-		t.Fatalf("non-whitelisted callback error released claim: %+v", got)
-	}
-	if respE := sendControlRedeem(t, m, e, peerE, RedeemParams{
-		OperationID: "op-e-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerE},
-	}); respE.Event != "error" || respE.Code != "INVITE_CONSUMED" {
-		t.Fatalf("other peer after non-whitelisted error = %+v, want INVITE_CONSUMED", respE)
-	}
-	m.SetMemberAdmitProvider(func(_ context.Context, _ MemberAdmitParams) error { return nil })
-	if respDOK := sendControlRedeem(t, m, d, peerD, RedeemParams{
-		OperationID: "op-d-err", Invite: invOtherErr, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); respDOK.Event != "membership-result" {
-		t.Fatalf("original peer retry after non-whitelisted error failed: %+v", respDOK)
-	}
+	invOtherErr := newClaimInvite(t, m, "inv-plain-err")
+	setClaimAdmit(m, fail("MEMBER_CONFLICT"))
+	assertClaimRedeem(t, m, d, "op-d-err", invOtherErr, "MEMBER_CONFLICT")
+	assertClaimKept(t, m, invOtherErr, d, e, "op-e-err")
+
+	setClaimAdmit(m, nil)
+	assertClaimRedeem(t, m, d, "op-d-err", invOtherErr, "")
 }
 
 func TestInviteDecisionsResultValidation(t *testing.T) {

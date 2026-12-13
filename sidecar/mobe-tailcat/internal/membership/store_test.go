@@ -162,6 +162,10 @@ func TestStrictWire(t *testing.T) {
 	}
 }
 
+func redeemParams(op string, inv InviteV3, peer string) RedeemParams {
+	return RedeemParams{OperationID: op, Invite: inv, ClientPublicByServer: map[string]string{inv.Authority.ServerPublic: peer}}
+}
+
 func sendControlRedeem(t *testing.T, server *Manager, sender Sender, peer string, params RedeemParams) Response {
 	t.Helper()
 	client, srv := net.Pipe()
@@ -271,11 +275,7 @@ func TestInviteV3CreateStrictValidationAndExpiry(t *testing.T) {
 	badVer.Version = 2
 	b := identity("b")
 	peerB := key.NewNode().Public().String()
-	resp := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID:          "bad-ver",
-		Invite:               badVer,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	resp := sendControlRedeem(t, m, b, peerB, redeemParams("bad-ver", badVer, peerB))
 	if resp.Event != "error" || resp.Code != "INVITE_VERSION_UNSUPPORTED" {
 		t.Fatalf("version=2 redeem = %+v, want INVITE_VERSION_UNSUPPORTED", resp)
 	}
@@ -304,11 +304,7 @@ func TestInviteV3FirstClaimCompetingPeerAndReplayAuth(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		respB = sendControlRedeem(t, m, b, peerB, RedeemParams{
-			OperationID:          "op-b",
-			Invite:               inv,
-			ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-		})
+		respB = sendControlRedeem(t, m, b, peerB, redeemParams("op-b", inv, peerB))
 	}()
 
 	gotReq := <-inCallback
@@ -317,11 +313,7 @@ func TestInviteV3FirstClaimCompetingPeerAndReplayAuth(t *testing.T) {
 		t.Fatalf("unexpected callback payload: %+v", gotReq)
 	}
 
-	respC := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID:          "op-c",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	})
+	respC := sendControlRedeem(t, m, c, peerC, redeemParams("op-c", inv, peerC))
 	if respC.Event != "error" || respC.Code != "INVITE_CONSUMED" {
 		t.Fatalf("competing peer during callback = %+v, want INVITE_CONSUMED", respC)
 	}
@@ -335,48 +327,28 @@ func TestInviteV3FirstClaimCompetingPeerAndReplayAuth(t *testing.T) {
 		t.Fatalf("admit calls = %d, want 1", admitCalls.Load())
 	}
 
-	respCAfter := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID:          "op-b",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	})
+	respCAfter := sendControlRedeem(t, m, c, peerC, redeemParams("op-b", inv, peerC))
 	if respCAfter.Event != "error" || respCAfter.Code != "INVITE_CONSUMED" {
 		t.Fatalf("different peer after commit = %+v, want INVITE_CONSUMED", respCAfter)
 	}
 
-	respSpoof := sendControlRedeem(t, m, b, peerC, RedeemParams{
-		OperationID:          "op-b",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respSpoof := sendControlRedeem(t, m, b, peerC, redeemParams("op-b", inv, peerB))
 	if respSpoof.Event != "error" || respSpoof.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("wrong transport peer replay = %+v, want MEMBER_CONFLICT", respSpoof)
 	}
 
 	badTok := inv
 	badTok.Token = "wrong-token"
-	respBadTok := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID:          "op-b",
-		Invite:               badTok,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respBadTok := sendControlRedeem(t, m, b, peerB, redeemParams("op-b", badTok, peerB))
 	if respBadTok.Event != "error" || respBadTok.Code != "INVITE_INVALID" {
 		t.Fatalf("wrong token replay = %+v, want INVITE_INVALID", respBadTok)
 	}
 
-	replaySame := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID:          "op-b",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	replaySame := sendControlRedeem(t, m, b, peerB, redeemParams("op-b", inv, peerB))
 	if replaySame.Event != "membership-result" || string(replaySame.Data) != string(respB.Data) {
 		t.Fatalf("same-op replay mismatch: %+v", replaySame)
 	}
-	replayNewOp := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID:          "op-b-retry",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	replayNewOp := sendControlRedeem(t, m, b, peerB, redeemParams("op-b-retry", inv, peerB))
 	if replayNewOp.Event != "membership-result" || string(replayNewOp.Data) != string(respB.Data) {
 		t.Fatalf("new-op replay mismatch: %+v", replayNewOp)
 	}
@@ -392,11 +364,7 @@ func TestInviteV3FirstClaimCompetingPeerAndReplayAuth(t *testing.T) {
 		Confirmed:        true,
 		Reason:           "test",
 	})
-	respRevoked := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID:          "op-b",
-		Invite:               inv,
-		ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respRevoked := sendControlRedeem(t, m, b, peerB, redeemParams("op-b", inv, peerB))
 	if respRevoked.Event != "error" || respRevoked.Code != "MEMBER_REVOKED" {
 		t.Fatalf("revoked replay = %+v, want MEMBER_REVOKED", respRevoked)
 	}
@@ -418,18 +386,14 @@ func TestInviteV3RootRejectsAlreadyPresentOwner(t *testing.T) {
 	a2 := identity("a2")
 	a2.Owner = a.Owner
 	peerA2 := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, a2, peerA2, RedeemParams{
-		OperationID: "a2-join", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerA2},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, a2, peerA2, redeemParams("a2-join", inv, peerA2)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("authority owner second device = %+v, want MEMBER_CONFLICT", resp)
 	}
 
 	b2 := identity("b2")
 	b2.Owner = b.Owner
 	peerB2 := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, b2, peerB2, RedeemParams{
-		OperationID: "b2-join", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB2},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, b2, peerB2, redeemParams("b2-join", inv, peerB2)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("existing active owner second device = %+v, want MEMBER_CONFLICT", resp)
 	}
 
@@ -437,9 +401,7 @@ func TestInviteV3RootRejectsAlreadyPresentOwner(t *testing.T) {
 		OperationID: "rev-b", TailnetID: "tn", DeviceIDs: []string{b.DeviceID},
 		ExpectedRevision: m.store.Tailnets["tn"].Revision, Confirmed: true, Reason: "test",
 	})
-	if resp := sendControlRedeem(t, m, b2, peerB2, RedeemParams{
-		OperationID: "b2-after-revoke", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB2},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, b2, peerB2, redeemParams("b2-after-revoke", inv, peerB2)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("tombstoned owner on root = %+v, want MEMBER_CONFLICT", resp)
 	}
 
@@ -451,9 +413,7 @@ func TestInviteV3RootRejectsAlreadyPresentOwner(t *testing.T) {
 	}
 
 	peerC := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID: "c-join", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	}); resp.Event != "membership-result" {
+	if resp := sendControlRedeem(t, m, c, peerC, redeemParams("c-join", inv, peerC)); resp.Event != "membership-result" {
 		t.Fatalf("fresh owner C failed: %+v", resp)
 	}
 	if calls.Load() != 1 {
@@ -507,48 +467,36 @@ func TestInviteV3SuborgRequiresActiveRootSameDeviceAndBoundPeer(t *testing.T) {
 
 	outsider := identity("outsider")
 	peerOut := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, outsider, peerOut, RedeemParams{
-		OperationID: "out-sub", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerOut},
-	}); resp.Event != "error" || resp.Code != "MEMBER_UNKNOWN" {
+	if resp := sendControlRedeem(t, m, outsider, peerOut, redeemParams("out-sub", subInv, peerOut)); resp.Event != "error" || resp.Code != "MEMBER_UNKNOWN" {
 		t.Fatalf("outsider on suborg = %+v, want MEMBER_UNKNOWN", resp)
 	}
 
 	b2 := identity("b2")
 	b2.Owner = b.Owner
 	peerB2 := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, b2, peerB2, RedeemParams{
-		OperationID: "b2-sub", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB2},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, b2, peerB2, redeemParams("b2-sub", subInv, peerB2)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("different device of root owner = %+v, want MEMBER_CONFLICT", resp)
 	}
 
 	bRotatedMaster := b
 	bRotatedMaster.MasterPublic = key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, bRotatedMaster, peerB, RedeemParams{
-		OperationID: "b-rot-master", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, bRotatedMaster, peerB, redeemParams("b-rot-master", subInv, peerB)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("same device with rotated master key = %+v, want MEMBER_CONFLICT", resp)
 	}
 
 	bRotatedServer := identity(b.DeviceID)
 	bRotatedServer.Owner = b.Owner
 	bRotatedServer.MasterPublic = b.MasterPublic
-	if resp := sendControlRedeem(t, m, bRotatedServer, peerB, RedeemParams{
-		OperationID: "b-rot-server", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, bRotatedServer, peerB, redeemParams("b-rot-server", subInv, peerB)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("same device with rotated server key = %+v, want MEMBER_CONFLICT", resp)
 	}
 
-	if resp := sendControlRedeem(t, m, d, peerD, RedeemParams{
-		OperationID: "d-sub", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); resp.Event != "error" || resp.Code != "MEMBER_REVOKED" {
+	if resp := sendControlRedeem(t, m, d, peerD, redeemParams("d-sub", subInv, peerD)); resp.Event != "error" || resp.Code != "MEMBER_REVOKED" {
 		t.Fatalf("revoked root member on suborg = %+v, want MEMBER_REVOKED", resp)
 	}
 
 	otherPeer := key.NewNode().Public().String()
-	if resp := sendControlRedeem(t, m, b, otherPeer, RedeemParams{
-		OperationID: "b-unbound", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: otherPeer},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, b, otherPeer, redeemParams("b-unbound", subInv, otherPeer)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("unbound peer on suborg = %+v, want MEMBER_CONFLICT", resp)
 	}
 
@@ -557,9 +505,7 @@ func TestInviteV3SuborgRequiresActiveRootSameDeviceAndBoundPeer(t *testing.T) {
 	}
 
 	admitErr = fail("MEMBER_CONFLICT")
-	if resp := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "b-sub-conflict", Invite: subInv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m, b, peerB, redeemParams("b-sub-conflict", subInv, peerB)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("daemon target conflict = %+v, want MEMBER_CONFLICT", resp)
 	}
 	if len(calls) != 1 || calls[0].SpaceID != "suborg-1" || calls[0].Peer != peerB {
@@ -568,21 +514,15 @@ func TestInviteV3SuborgRequiresActiveRootSameDeviceAndBoundPeer(t *testing.T) {
 
 	admitErr = nil
 	subInv2 := createInviteV3(t, m, "inv-sub-2", "tn", "suborg-2", time.Now().Add(30*time.Minute).UnixMilli())
-	respOK := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "b-sub-ok", Invite: subInv2, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respOK := sendControlRedeem(t, m, b, peerB, redeemParams("b-sub-ok", subInv2, peerB))
 	if respOK.Event != "membership-result" {
 		t.Fatalf("suborg redeem failed: %+v", respOK)
 	}
-	if respE := sendControlRedeem(t, m, e, peerE, RedeemParams{
-		OperationID: "e-sub", Invite: subInv2, ClientPublicByServer: map[string]string{a.ServerPublic: peerE},
-	}); respE.Event != "error" || respE.Code != "INVITE_CONSUMED" {
+	if respE := sendControlRedeem(t, m, e, peerE, redeemParams("e-sub", subInv2, peerE)); respE.Event != "error" || respE.Code != "INVITE_CONSUMED" {
 		t.Fatalf("competing active root peer on suborg = %+v, want INVITE_CONSUMED", respE)
 	}
 	beforeCalls := len(calls)
-	if replay := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "b-sub-ok", Invite: subInv2, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); replay.Event != "membership-result" || string(replay.Data) != string(respOK.Data) || len(calls) != beforeCalls {
+	if replay := sendControlRedeem(t, m, b, peerB, redeemParams("b-sub-ok", subInv2, peerB)); replay.Event != "membership-result" || string(replay.Data) != string(respOK.Data) || len(calls) != beforeCalls {
 		t.Fatalf("suborg replay failed or re-invoked daemon: %+v calls=%d/%d", replay, len(calls), beforeCalls)
 	}
 }
@@ -597,9 +537,7 @@ func TestInviteV3CallbackFailureRepeatableClaimAndRestartRecovery(t *testing.T) 
 	peerB := key.NewNode().Public().String()
 	peerC := key.NewNode().Public().String()
 
-	if resp := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "op-b-1", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "AUTHORITY_UNREACHABLE" {
+	if resp := sendControlRedeem(t, m, b, peerB, redeemParams("op-b-1", inv, peerB)); resp.Event != "error" || resp.Code != "AUTHORITY_UNREACHABLE" {
 		t.Fatalf("nil callback = %+v, want AUTHORITY_UNREACHABLE", resp)
 	}
 	if _, exists := m.store.Tailnets["tn"].Members[b.DeviceID]; exists {
@@ -609,9 +547,7 @@ func TestInviteV3CallbackFailureRepeatableClaimAndRestartRecovery(t *testing.T) 
 		t.Fatalf("claim not persisted: %+v", got)
 	}
 
-	if resp := sendControlRedeem(t, m, c, peerC, RedeemParams{
-		OperationID: "op-c-1", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	}); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
+	if resp := sendControlRedeem(t, m, c, peerC, redeemParams("op-c-1", inv, peerC)); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
 		t.Fatalf("competing peer during failed claim = %+v, want INVITE_CONSUMED", resp)
 	}
 
@@ -623,17 +559,13 @@ func TestInviteV3CallbackFailureRepeatableClaimAndRestartRecovery(t *testing.T) 
 	}
 	defer m2.Close()
 
-	if resp := sendControlRedeem(t, m2, c, peerC, RedeemParams{
-		OperationID: "op-c-2", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerC},
-	}); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
+	if resp := sendControlRedeem(t, m2, c, peerC, redeemParams("op-c-2", inv, peerC)); resp.Event != "error" || resp.Code != "INVITE_CONSUMED" {
 		t.Fatalf("competing peer after restart = %+v, want INVITE_CONSUMED", resp)
 	}
 
 	bWrongOwner := b
 	bWrongOwner.Owner = "owner-impostor"
-	if resp := sendControlRedeem(t, m2, bWrongOwner, peerB, RedeemParams{
-		OperationID: "op-b-mut", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+	if resp := sendControlRedeem(t, m2, bWrongOwner, peerB, redeemParams("op-b-mut", inv, peerB)); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("mutated owner on claimed invite = %+v, want MEMBER_CONFLICT", resp)
 	}
 
@@ -645,9 +577,7 @@ func TestInviteV3CallbackFailureRepeatableClaimAndRestartRecovery(t *testing.T) 
 		}
 		return nil
 	})
-	respOK := sendControlRedeem(t, m2, b, peerB, RedeemParams{
-		OperationID: "op-b-1", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respOK := sendControlRedeem(t, m2, b, peerB, redeemParams("op-b-1", inv, peerB))
 	if respOK.Event != "membership-result" || admitCount.Load() != 1 {
 		t.Fatalf("retry after restart failed: %+v calls=%d", respOK, admitCount.Load())
 	}
@@ -662,9 +592,7 @@ func TestInviteV3CallbackFailureRepeatableClaimAndRestartRecovery(t *testing.T) 
 		t.Fatal("callback must not run on redeemed replay after restart")
 		return nil
 	})
-	respReplay := sendControlRedeem(t, m3, b, peerB, RedeemParams{
-		OperationID: "op-b-1", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	respReplay := sendControlRedeem(t, m3, b, peerB, redeemParams("op-b-1", inv, peerB))
 	if respReplay.Event != "membership-result" || string(respReplay.Data) != string(respOK.Data) {
 		t.Fatalf("replay after second restart failed: %+v", respReplay)
 	}
@@ -685,9 +613,7 @@ func TestInviteV3ExpiredUnclaimedRejected(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 
 	peerB := key.NewNode().Public().String()
-	resp := sendControlRedeem(t, m, b, peerB, RedeemParams{
-		OperationID: "op-exp", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB},
-	})
+	resp := sendControlRedeem(t, m, b, peerB, redeemParams("op-exp", inv, peerB))
 	if resp.Event != "error" || resp.Code != "INVITE_EXPIRED" || called.Load() != 0 {
 		t.Fatalf("expired invite = %+v calls=%d, want INVITE_EXPIRED", resp, called.Load())
 	}
@@ -838,16 +764,12 @@ func TestLegacyStoreCompatibleReadPreservesMembershipAndRejectsV2Wire(t *testing
 		Token:       "old-token-1",
 		ExpiresAtMs: legacyExp,
 	}
-	if resp := sendControlRedeem(t, m, d, peerD, RedeemParams{
-		OperationID: "redeem-legacy", Invite: forgedLegacyV3, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); resp.Event != "error" || resp.Code != "INVITE_INVALID" {
+	if resp := sendControlRedeem(t, m, d, peerD, redeemParams("redeem-legacy", forgedLegacyV3, peerD)); resp.Event != "error" || resp.Code != "INVITE_INVALID" {
 		t.Fatalf("forged v3 redeem against legacy invite = %+v, want INVITE_INVALID", resp)
 	}
 
 	inv := createInviteV3(t, m, "v3-after-open", "tn", "tn", time.Now().Add(20*time.Minute).UnixMilli())
-	if resp := sendControlRedeem(t, m, d, peerD, RedeemParams{
-		OperationID: "redeem-d", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerD},
-	}); resp.Event != "membership-result" {
+	if resp := sendControlRedeem(t, m, d, peerD, redeemParams("redeem-d", inv, peerD)); resp.Event != "membership-result" {
 		t.Fatalf("v3 redeem on legacy store failed: %+v", resp)
 	}
 	m.Close()
