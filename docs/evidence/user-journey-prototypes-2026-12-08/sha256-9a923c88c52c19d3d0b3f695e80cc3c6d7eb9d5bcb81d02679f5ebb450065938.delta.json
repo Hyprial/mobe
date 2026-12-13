@@ -1,0 +1,359 @@
+{
+  "schema": 1,
+  "base_sha256": "cc5a4d3c5cf6cc7ab113684a79090dcf9c4aaad7b428827a8cbad994842dbcdf",
+  "target_sha256": "9a923c88c52c19d3d0b3f695e80cc3c6d7eb9d5bcb81d02679f5ebb450065938",
+  "target_bytes": 784821,
+  "operations": [
+    {
+      "copy": [
+        0,
+        69574
+      ]
+    },
+    {
+      "text": "      liked: {}, saved: {}, reposted: {}, replyOpen: null, replyDraft: '', replyDraftPost: null, replyTarget: null, chatQuotes: {}, hiReference: null, toast: '', seen: 0, orgSeg: '概览', settingsPage: null,\n"
+    },
+    {
+      "copy": [
+        69865,
+        119
+      ]
+    },
+    {
+      "text": "      this.dec8Init(props);\n"
+    },
+    {
+      "copy": [
+        70155,
+        228
+      ]
+    },
+    {
+      "text": "  componentWillUnmount() { this.dec8Unmount(); this.unmountFeedState(); window.removeEventListener('resize', this._rs); clearTimeout(this._t); clearTimeout(this._r); clearTimeout(this._referenceTimer); }\n"
+    },
+    {
+      "copy": [
+        70611,
+        10532
+      ]
+    },
+    {
+      "text": "      const matches = m => m.recap && m.recap.title === post.title && m.recap.summary === post.summary && (!m.postId || m.postId === post.id);\n      const exact = threads[g.id][post.mid], candidates = threads[g.id].map((m, i) => matches(m) ? i : -1).filter(i => i >= 0);\n      let mid = exact && matches(exact) ? post.mid : candidates.length === 1 ? candidates[0] : -1;\n      if (mid >= 0) { threads[g.id] = threads[g.id].map((m, i) => i === mid ? Object.assign({}, m, { postId: post.id }) : m); post.mid = mid; }\n      else post.mid = -1 - s.posts.length;\n"
+    },
+    {
+      "copy": [
+        81189,
+        7249
+      ]
+    },
+    {
+      "text": "  flash(t) { clearTimeout(this._t); this.setState({ toast: t }); this._t = setTimeout(() => this.setState({ toast: '' }), 2600); }\n"
+    },
+    {
+      "copy": [
+        89730,
+        55080
+      ]
+    },
+    {
+      "text": "    this.setState((st) => ({ posts: [post].concat(st.posts), threads: Object.assign({}, st.threads, { [id]: st.threads[id].map((x, i) => (i === idx ? Object.assign({}, x, { postId: pid }) : x)) }) }));\n    this.flash('已分享到动态');\n"
+    },
+    {
+      "copy": [
+        145486,
+        1354
+      ]
+    },
+    {
+      "copy": [
+        155237,
+        380
+      ]
+    },
+    {
+      "text": "    const sent = this.say(id, t, { quote });\n"
+    },
+    {
+      "copy": [
+        155867,
+        305
+      ]
+    },
+    {
+      "copy": [
+        163738,
+        205
+      ]
+    },
+    {
+      "text": "    const turn = (this._turns = this._turns || {})[id] = (this._turns[id] || 0) + 1;\n"
+    },
+    {
+      "copy": [
+        163943,
+        131
+      ]
+    },
+    {
+      "text": "      if (kind !== 'person' && turn % 2 === 0) this.push(id, { from, text: '', recap: { title: '对话小结', summary: '这几轮聊了「' + text.slice(0, 24) + '」，结论和待办已整理好。', tags: [(SHARE[id] || [])[2] || '未分类'] }, postId: null });\n"
+    },
+    {
+      "copy": [
+        164074,
+        2817
+      ]
+    },
+    {
+      "copy": [
+        166954,
+        767
+      ]
+    },
+    {
+      "copy": [
+        167786,
+        2427
+      ]
+    },
+    {
+      "text": "      const replyMessages = (s.threads[p.conv] || []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q, openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label=\"续写这段对话\"]'); if (el) el.focus(); }, 0); } }; });\n"
+    },
+    {
+      "copy": [
+        171078,
+        15
+      ]
+    },
+    {
+      "text": "        replyMessages, replyQuoteName: quote ? quote.name : '', replyQuoteText: quote ? quote.text : '',\n"
+    },
+    {
+      "copy": [
+        171274,
+        11380
+      ]
+    },
+    {
+      "copy": [
+        183320,
+        131
+      ]
+    },
+    {
+      "text": "      onDraft: (ev) => this.setState({ draft: ev.target.value }),\n      onDraftKey: (ev) => { if (enter(ev)) { ev.preventDefault(); if (s.draft.trim()) this.sendChat(); } },\n"
+    },
+    {
+      "copy": [
+        185439,
+        8715
+      ]
+    },
+    {
+      "copy": [
+        194521,
+        414682
+      ]
+    },
+    {
+      "copy": [
+        611012,
+        10555
+      ]
+    },
+    {
+      "text": "          <sc-if value=\"{{ msg.isMe }}\" hint-placeholder-val=\"{{ true }}\"><div style=\"align-self: flex-end; max-width: 78%; background: var(--side); padding: 10px 18px; border-radius: 22px\">{{ msg.text }}</div></sc-if>\n"
+    },
+    {
+      "copy": [
+        621924,
+        245
+      ]
+    },
+    {
+      "text": "              <div style=\"flex: 1; min-width: 0\"><sc-if value=\"{{ msg.showWho }}\" hint-placeholder-val=\"{{ false }}\"><div style=\"font-size: 12px; color: var(--muted)\">{{ msg.name }}</div></sc-if>{{ msg.text }}\n"
+    },
+    {
+      "copy": [
+        622517,
+        3388
+      ]
+    },
+    {
+      "copy": [
+        626605,
+        860
+      ]
+    },
+    {
+      "text": "        <input type=\"text\" aria-label=\"发消息\" placeholder=\"{{ cur.placeholder }}\" value=\"{{ draft }}\" onChange=\"{{ onDraft }}\" onKeyDown=\"{{ onDraftKey }}\" style=\"flex: 1; min-width: 0; height: 40px; border: 0; background: transparent; font-size: 15px; color: var(--fg)\">\n"
+    },
+    {
+      "copy": [
+        629267,
+        10724
+      ]
+    },
+    {
+      "text": "                  <div class=\"reply-preview\" onClick=\"{{ p.stop }}\" aria-label=\"续写引用\"><div style=\"flex:1;min-width:0\"><span>回复 {{ p.replyQuoteName }}</span><span class=\"message-quote-text\">{{ p.replyQuoteText }}</span></div><button type=\"button\" class=\"circ hv\" onClick=\"{{ p.cancelReplyQuote }}\" aria-label=\"取消回复\">×</button></div>\n"
+    },
+    {
+      "copy": [
+        640425,
+        28654
+      ]
+    },
+    {
+      "text": "  <div role=\"status\" style=\"position: absolute; left: 50%; bottom: 100px; transform: translateX(-50%); z-index: 40; padding: 10px 20px; border-radius: 999px; background: var(--inv); color: var(--on-inv); font-size: 14px; white-space: nowrap; box-shadow: 0 20px 40px rgba(15,15,15,.12)\">{{ toast }}</div>\n"
+    },
+    {
+      "copy": [
+        670037,
+        35372
+      ]
+    },
+    {
+      "text": "      liked: {}, saved: {}, reposted: {}, replyOpen: null, replyDraft: '', replyDraftPost: null, replyTarget: null, chatQuotes: {}, hiReference: null, toast: '', seen: 0, orgSeg: '概览', settingsPage: null,\n"
+    },
+    {
+      "copy": [
+        705700,
+        119
+      ]
+    },
+    {
+      "text": "      this.dec8Init(props);\n"
+    },
+    {
+      "copy": [
+        705990,
+        228
+      ]
+    },
+    {
+      "text": "  componentWillUnmount() { this.dec8Unmount(); this.unmountFeedState(); window.removeEventListener('resize', this._rs); clearTimeout(this._t); clearTimeout(this._r); clearTimeout(this._referenceTimer); }\n"
+    },
+    {
+      "copy": [
+        706446,
+        10532
+      ]
+    },
+    {
+      "text": "      const matches = m => m.recap && m.recap.title === post.title && m.recap.summary === post.summary && (!m.postId || m.postId === post.id);\n      const exact = threads[g.id][post.mid], candidates = threads[g.id].map((m, i) => matches(m) ? i : -1).filter(i => i >= 0);\n      let mid = exact && matches(exact) ? post.mid : candidates.length === 1 ? candidates[0] : -1;\n      if (mid >= 0) { threads[g.id] = threads[g.id].map((m, i) => i === mid ? Object.assign({}, m, { postId: post.id }) : m); post.mid = mid; }\n      else post.mid = -1 - s.posts.length;\n"
+    },
+    {
+      "copy": [
+        717024,
+        7249
+      ]
+    },
+    {
+      "text": "  flash(t) { clearTimeout(this._t); this.setState({ toast: t }); this._t = setTimeout(() => this.setState({ toast: '' }), 2600); }\n"
+    },
+    {
+      "copy": [
+        725565,
+        55080
+      ]
+    },
+    {
+      "text": "    this.setState((st) => ({ posts: [post].concat(st.posts), threads: Object.assign({}, st.threads, { [id]: st.threads[id].map((x, i) => (i === idx ? Object.assign({}, x, { postId: pid }) : x)) }) }));\n    this.flash('已分享到动态');\n"
+    },
+    {
+      "copy": [
+        781321,
+        1354
+      ]
+    },
+    {
+      "copy": [
+        791072,
+        380
+      ]
+    },
+    {
+      "text": "    const sent = this.say(id, t, { quote });\n"
+    },
+    {
+      "copy": [
+        791702,
+        305
+      ]
+    },
+    {
+      "copy": [
+        799573,
+        205
+      ]
+    },
+    {
+      "text": "    const turn = (this._turns = this._turns || {})[id] = (this._turns[id] || 0) + 1;\n"
+    },
+    {
+      "copy": [
+        799778,
+        131
+      ]
+    },
+    {
+      "text": "      if (kind !== 'person' && turn % 2 === 0) this.push(id, { from, text: '', recap: { title: '对话小结', summary: '这几轮聊了「' + text.slice(0, 24) + '」，结论和待办已整理好。', tags: [(SHARE[id] || [])[2] || '未分类'] }, postId: null });\n"
+    },
+    {
+      "copy": [
+        799909,
+        2817
+      ]
+    },
+    {
+      "copy": [
+        802789,
+        767
+      ]
+    },
+    {
+      "copy": [
+        803621,
+        2427
+      ]
+    },
+    {
+      "text": "      const replyMessages = (s.threads[p.conv] || []).filter((m) => m.replyPostId === p.id).map((m) => { const q = this.quoteInfo(m.quote); return { id: m.id, by: (E[m.from] || {}).name || m.from, who: who(m.from, 24, E), text: m.text, quoteId: m.quote ? m.quote.id : '', quoteText: q ? q.text : '', quoteName: q ? q.name : '', hasQuote: !!q, openQuote: (ev) => { if (ev) ev.stopPropagation(); this.openQuote(m.quote); }, reply: (ev) => { if (ev) ev.stopPropagation(); this.setState({ replyOpen: p.id, replyTarget: { postId: p.id, ref: { conv: p.conv, id: m.id } }, replyDraftPost: p.id, replyDraft: s.replyDraftPost === p.id ? s.replyDraft : '' }); setTimeout(() => { const el = document.querySelector('input[aria-label=\"续写这段对话\"]'); if (el) el.focus(); }, 0); } }; });\n"
+    },
+    {
+      "copy": [
+        806913,
+        15
+      ]
+    },
+    {
+      "text": "        replyMessages, replyQuoteName: quote ? quote.name : '', replyQuoteText: quote ? quote.text : '',\n"
+    },
+    {
+      "copy": [
+        807109,
+        11380
+      ]
+    },
+    {
+      "copy": [
+        819155,
+        131
+      ]
+    },
+    {
+      "text": "      onDraft: (ev) => this.setState({ draft: ev.target.value }),\n      onDraftKey: (ev) => { if (enter(ev)) { ev.preventDefault(); if (s.draft.trim()) this.sendChat(); } },\n"
+    },
+    {
+      "copy": [
+        821274,
+        8715
+      ]
+    },
+    {
+      "copy": [
+        830356,
+        81
+      ]
+    }
+  ]
+}
