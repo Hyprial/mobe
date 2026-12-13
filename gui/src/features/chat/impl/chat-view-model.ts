@@ -75,10 +75,15 @@ export interface ChatViewModel {
   readonly suggestions: readonly string[];
 }
 
+export interface ComposerSendOptions {
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
+}
+
 export interface ChatActions extends RecapActions {
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
-  readonly onSend?: (draft: string) => void;
+  readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onDraftChange: (draft: string) => void;
   readonly onLoadOlder?: () => void;
   readonly onLatestVisible?: () => void;

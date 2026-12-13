@@ -185,12 +185,18 @@ export class GroupSendController {
     });
   }
 
-  async send(groupId: string, text: string): Promise<void> {
+  async send(
+    groupId: string,
+    text: string,
+    options?: { readonly kind?: 'message' | 'recap'; readonly tags?: readonly string[] },
+  ): Promise<void> {
     if (!this.port.identity || !groupId || text.trim().length === 0) return;
     const current = this.snapshot.operations[groupId];
     if (current?.status === 'in-flight' || current?.status === 'unknown') return;
     const replyTarget = this.snapshot.replyTargets[groupId];
     const mentions = this.snapshot.mentions[groupId] ?? [];
+    const kind = options?.kind;
+    const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     this.update({
       operations: {
         ...this.snapshot.operations,
@@ -202,6 +208,8 @@ export class GroupSendController {
       message: text,
       ...(replyTarget ? { replyTo: replyTarget.messageId } : {}),
       ...(mentions.length > 0 ? { mentions: [...mentions] } : {}),
+      ...(kind ? { kind } : {}),
+      ...(tags ? { tags } : {}),
     });
     if (outcome.status === 'accepted') {
       const mentionNames = mentions.map(id => (this.port.resolveMemberName
@@ -211,9 +219,12 @@ export class GroupSendController {
         id: outcome.messageId,
         targetId: groupId,
         author: 'user',
+        authorId: this.port.identity,
         text,
         createdAt: new Date().toISOString(),
         delivery: 'sent',
+        ...(kind === 'recap' ? { blockKind: 'recap' as const } : {}),
+        ...(tags ? { tags } : {}),
         ...(replyTarget ? {
           replyTo: {
             messageId: replyTarget.messageId,
