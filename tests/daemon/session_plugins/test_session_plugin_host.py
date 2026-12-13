@@ -312,7 +312,7 @@ def test_confirmed_system_delivery_cannot_fall_back_to_hook_fields():
     from mobe.core.app.session_plugins import resolve_turn_bindings
 
     inbox = SimpleNamespace(harness_failure_original=lambda _: SimpleNamespace(intent="system"))
-    assert not resolve_turn_bindings(_turn_event(), inbox=inbox)
+    assert not resolve_turn_bindings(_turn_event(), inbox=inbox, is_private_conversation=lambda _: False)
 
 
 def test_close_cancels_queued_turn_without_holding_the_callback_lock(monkeypatch):

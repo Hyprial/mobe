@@ -24,16 +24,14 @@ def _canonical_agent(value: object) -> str | None:
 
 def _resolve_conv(
     *, agent_id: str, sender: str, legacy: str,
-    resolver: ResolveConversationId | None, is_private: Callable[[str], bool] | None,
+    resolver: ResolveConversationId | None, is_private: Callable[[str], bool | None],
 ) -> str | None:
-    if is_private is not None and is_private(legacy):
+    if is_private(legacy) is not False:
         return None
-    if resolver is None:
-        return legacy
-    resolved = _text(resolver(agent_id=agent_id, sender=sender, legacy_conversation_id=legacy))
-    if resolved is None or (is_private is not None and is_private(resolved)):
-        return None
-    return resolved
+    resolved = legacy if resolver is None else _text(
+        resolver(agent_id=agent_id, sender=sender, legacy_conversation_id=legacy)
+    )
+    return resolved if resolved and (resolved == legacy or is_private(resolved) is False) else None
 
 
 def _message_route(inbox: Any, message_id: str) -> tuple[str | None, str | None, bool]:
@@ -51,7 +49,7 @@ def _message_route(inbox: Any, message_id: str) -> tuple[str | None, str | None,
 
 def _resolve_headless(
     event: HookEvent, *, inbox: Any, resolver: ResolveConversationId | None,
-    is_private: Callable[[str], bool] | None,
+    is_private: Callable[[str], bool | None],
 ) -> tuple[TurnCompletion, ...]:
     payload = event.payload
     actor = _canonical_agent(event.actor)
@@ -88,7 +86,7 @@ def _resolve_headless(
 
 def _resolve_member(
     event: HookEvent, *, inbox: Any, resolver: ResolveConversationId | None,
-    is_private: Callable[[str], bool] | None,
+    is_private: Callable[[str], bool | None],
 ) -> tuple[TurnCompletion, ...]:
     payload = event.payload
     actor, delivery_id = _canonical_agent(event.actor), _text(payload.get("deliveryId"))
@@ -136,7 +134,7 @@ def _resolve_member(
 def resolve_turn_bindings(
     event: HookEvent, *, inbox: Any = None,
     resolve_conversation_id: ResolveConversationId | None = None,
-    is_private_conversation: Callable[[str], bool] | None = None,
+    is_private_conversation: Callable[[str], bool | None],
 ) -> tuple[TurnCompletion, ...]:
     if event.event != "turn.completed" or _text(event.payload.get("status")) != "completed":
         return ()
@@ -150,7 +148,7 @@ def resolve_turn_bindings(
 class TurnBindingResolver:
     def __init__(
         self, *, inbox: Any = None, resolve_conversation_id: ResolveConversationId | None = None,
-        is_private_conversation: Callable[[str], bool] | None = None,
+        is_private_conversation: Callable[[str], bool | None],
     ) -> None:
         self._inbox = inbox
         self._resolver = resolve_conversation_id

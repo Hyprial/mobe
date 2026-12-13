@@ -14,9 +14,6 @@ from .contracts import SessionPluginConfig
 SETTINGS_KEY = "sessionPlugins"
 DEFAULT_MAX_INPUT_MESSAGES = 40
 MAX_INPUT_MESSAGES_CAP = 200
-_KNOWN_FIELDS = frozenset(
-    {"enabled", "minTurns", "minMessages", "minIntervalSeconds", "model", "maxInputMessages"}
-)
 
 
 def _pos_int(value: object, default: int, *, upper: int | None = None) -> int:
@@ -35,16 +32,13 @@ def _non_neg_float(value: object, default: float) -> float:
 def _parse_plugin_config(raw: object) -> SessionPluginConfig:
     if not isinstance(raw, Mapping):
         return SessionPluginConfig()
-    enabled, model = raw.get("enabled"), raw.get("model")
-    extra = {k: v for k, v in raw.items() if isinstance(k, str) and k not in _KNOWN_FIELDS}
+    enabled = raw.get("enabled")
     return SessionPluginConfig(
         enabled=enabled if isinstance(enabled, bool) else True,
         min_turns=_pos_int(raw.get("minTurns"), 1),
         min_messages=_pos_int(raw.get("minMessages"), 1),
         min_interval_seconds=_non_neg_float(raw.get("minIntervalSeconds"), 0.0),
-        model=model.strip() if isinstance(model, str) and model.strip() else None,
         max_input_messages=_pos_int(raw.get("maxInputMessages"), DEFAULT_MAX_INPUT_MESSAGES, upper=MAX_INPUT_MESSAGES_CAP),
-        extra=MappingProxyType(extra),
     )
 
 

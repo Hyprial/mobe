@@ -212,10 +212,18 @@ class DecisionModelExecution(ModelExecution):
     gateway_key: str = field(repr=False)
 
 
+@dataclass(frozen=True, slots=True)
+class ChatCompletion:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class ModelProviderPort(Protocol):
     def complete_chat(
         self, model_id: str, messages: Sequence[Mapping[str, str]], *, temperature: float = 0.2,
-    ) -> dict[str, object]:
+    ) -> ChatCompletion:
         """Complete a chat using a logical model selected by the runtime."""
         ...
 
@@ -256,6 +264,7 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "ChatCompletion",
     "DecisionModelExecution",
     "binding_directory",
     "execution_directory",

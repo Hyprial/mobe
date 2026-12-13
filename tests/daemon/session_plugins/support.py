@@ -131,7 +131,7 @@ class InMemoryBlockStore:
             self._blocks[(conversation_id, bid)] = block
             self._idempotency[(agent_id, idempotency_key)] = block
             self._messages.setdefault(conversation_id, []).append(
-                VisibleMessage(bid, agent_id, body, self._clock, kind=kind, plugin_name=plugin_name)
+                VisibleMessage(bid, agent_id, body, self._clock, private=False, kind=kind, plugin_name=plugin_name)
             )
             self.calls.append(RecordedCall("write", agent_id, conversation_id, bid, body, tuple(tags), idempotency_key, covered_cursor, plugin_name))
             return block

@@ -9,6 +9,7 @@ from mobe.core.runtime.agent.desired_state.bindings.models import (
     record,
     text,
 )
+from mobe.core.runtime.ports import ChatCompletion
 from mobe.core.runtime.ports import ModelProviderError, ModelProviderPort
 
 from .coordinator import cell_fence, refuse
@@ -105,12 +106,13 @@ class GatewayModels:
                 refuse(codes.MODEL_CONFIGURATION_CONFLICT, "cell-intent-mismatch")
             return config
 
-    def complete_chat(self, coordinator, messages, *, model, temperature):
-        if model is not None:
-            return self.gateway.complete_chat(model, messages, temperature=temperature)
-        binding = coordinator.active_status().binding
+    def complete_chat(self, coordinator, messages, *, temperature) -> ChatCompletion | None:
+        state = coordinator.active_status()
+        if state.pending is not None:
+            refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "operation-in-progress")
+        binding = state.binding
         if binding is None:
-            refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "unbound")
+            return None
         revision = binding.binding_ref, binding.binding_revision
         config = self._selection(coordinator, *revision)
         self.check_mode(config)

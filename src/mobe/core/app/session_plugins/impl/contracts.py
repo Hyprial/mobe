@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
-from types import MappingProxyType
-from typing import Any, Protocol
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol
 
 from mobe.core.domain.messaging.interface import SessionBlock
 
@@ -28,9 +27,9 @@ class VisibleMessage:
     author: str
     body: str
     created_at_ms: int
+    private: bool | None
     kind: str = "message"
     cursor: str | None = None
-    private: bool = False
     plugin_name: str | None = None
 
     @property
@@ -59,9 +58,7 @@ class SessionPluginConfig:
     min_turns: int = 1
     min_messages: int = 1
     min_interval_seconds: float = 0.0
-    model: str | None = None
     max_input_messages: int = 40
-    extra: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,7 +83,7 @@ ReadOwnBlock = Callable[..., SessionBlock | None]
 WriteBlock = Callable[..., SessionBlock]
 EditOwnBlock = Callable[..., SessionBlock]
 ResolveConversationId = Callable[..., str | None]
-RecapGenerator = Callable[[RecapGenerationRequest], RecapDraft]
+RecapGenerator = Callable[[RecapGenerationRequest], RecapDraft | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,8 +94,12 @@ class ConversationBlockPort:
     read_own_block: ReadOwnBlock
     write_block: WriteBlock
     edit_own_block: EditOwnBlock
+    is_private_conversation: Callable[[str], bool | None]
     resolve_conversation_id: ResolveConversationId | None = None
-    is_private_conversation: Callable[[str], bool] | None = None
+
+    def __post_init__(self):
+        if not callable(self.is_private_conversation):
+            raise TypeError("conversation privacy predicate required")
 
 
 class SessionContext:
@@ -145,7 +146,7 @@ class SessionContext:
         )
         filtered = tuple(
             m for m in raw
-            if not m.private and m.plugin_name is None and m.kind == "message"
+            if m.private is False and m.plugin_name is None and m.kind == "message"
             and m.body and m.body.strip() and (after is None or m.effective_cursor > after)
         )
         if filtered:

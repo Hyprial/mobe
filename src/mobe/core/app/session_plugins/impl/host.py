@@ -235,7 +235,7 @@ class SessionPluginHost:
                 token = _ACTIVE_TURN.set(turn)
                 try:
                     config = self._read_config(plugin.name)
-                    if not config.enabled:
+                    if not config.enabled or port.is_private_conversation(turn.conversation_id) is not False:
                         return "done"
                     previous = port.read_own_block(binding=turn, kind=plugin.name)
                     if previous and (

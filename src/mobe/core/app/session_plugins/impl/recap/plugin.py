@@ -65,6 +65,8 @@ class RecapPlugin:
             config=ctx.config, member=turn.member,
         )
         draft = self._generator(request)
+        if draft is None:
+            return
         normalized = parse_recap_response(
             draft.body, fallback_tags=draft.tags or (existing.tags if existing is not None else ()),
         )

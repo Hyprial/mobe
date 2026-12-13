@@ -11,9 +11,7 @@ import pytest
 
 from mobe.core.app.composition import build_model_provider
 from mobe.core.app.session_plugins import (
-    GatewayRecapGenerator,
     RecapDraft,
-    RecapGenerationError,
     RecapGenerationRequest,
     RecapPlugin,
     SessionPluginConfig,
@@ -22,8 +20,6 @@ from mobe.core.app.session_plugins import (
     VisibleMessage,
     read_session_plugin_config,
 )
-from mobe.core.runtime.agent.interface import GatewayModels
-from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import HookEvent, turn_event_payload
 
 from .support import InMemoryBlockStore
@@ -67,7 +63,7 @@ def test_recap_filters_non_visible_entries_and_resumes_cursor_after_restart(tmp_
         assert host1.wait_idle(2.0) and seen == [["m-1"]]
         block = store.block_for(CONV, AGENT)
         assert block is not None and block.body == "sum:Visible one"
-        assert block.covered_cursor == VisibleMessage("m-1", SENDER, "Visible one", 5).effective_cursor
+        assert block.covered_cursor == VisibleMessage("m-1", SENDER, "Visible one", 5, private=False).effective_cursor
     finally:
         assert host1.close(2.0)
 
@@ -109,6 +105,8 @@ def test_recap_input_limit_does_not_acknowledge_unseen_messages(tmp_path: Path) 
 
 def test_runtime_config_cadence_enabled_turns_messages_and_interval(tmp_path: Path) -> None:
     assert read_session_plugin_config(tmp_path, "recap") == SessionPluginConfig()
+    _write_settings(tmp_path, {"recap": {"model": "ignored"}})
+    assert not hasattr(read_session_plugin_config(tmp_path, "recap"), "model")
     (tmp_path / "settings.json").write_text("{bad", encoding="utf-8")
     assert read_session_plugin_config(tmp_path, "recap") == SessionPluginConfig()
 
@@ -142,7 +140,7 @@ def test_runtime_config_cadence_enabled_turns_messages_and_interval(tmp_path: Pa
         assert host.close(2.0)
 
 
-def test_gateway_recap_generator_uses_existing_magpie_provider_and_wraps_errors(
+def test_magpie_port_normalizes_text_and_usage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     received: list[tuple[str, str, dict[str, object]]] = []
@@ -168,7 +166,10 @@ def test_gateway_recap_generator_uses_existing_magpie_provider_and_wraps_errors(
         def do_POST(self) -> None:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))).decode("utf-8"))
             received.append((self.path, self.headers.get("Authorization", ""), body))
-            self._send(200, {"choices": [{"message": {"content": json.dumps({"body": "Done.", "tags": ["design", "design"]})}}]})
+            self._send(200, {
+                "choices": [{"message": {"content": "Done."}}],
+                "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
+            })
 
         def log_message(self, format: str, *args: object) -> None:
             del format, args
@@ -177,34 +178,15 @@ def test_gateway_recap_generator_uses_existing_magpie_provider_and_wraps_errors(
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     monkeypatch.setenv("MAGPIE_ADDR", f"127.0.0.1:{server.server_address[1]}")
-    req = RecapGenerationRequest(AGENT, CONV, "Earlier", ("old",), (VisibleMessage("m1", SENDER, "Ship", 10),), SessionPluginConfig())
     try:
-        from dataclasses import replace
-
-        models = GatewayModels(build_model_provider(tmp_path), lambda *_: True)
-        gen = GatewayRecapGenerator(lambda *_: (None, models))
-        req = replace(req, config=SessionPluginConfig(model="provider/agent-model"))
-        assert gen(req) == RecapDraft(body="Done.", tags=("design",))
+        result = build_model_provider(tmp_path).complete_chat("provider/agent-model", [])
+        assert result.text == "Done."
+        assert (result.input_tokens, result.output_tokens, result.total_tokens) == (4, 2, 6)
         assert received[0][0] == "/v1/chat/completions" and received[0][1] == "Bearer magpie" and received[0][2]["model"] == "provider/agent-model"
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2.0)
-
-    class _Offline:
-        def complete_chat(self, *a, **kw): raise ModelProviderError("gateway_offline")
-
-    class _Empty:
-        def complete_chat(self, *a, **kw): return {"choices": [{"message": {"content": "  "}}]}
-
-    configured_req = RecapGenerationRequest(
-        AGENT, CONV, None, (), (VisibleMessage("m1", SENDER, "Ship", 10),),
-        SessionPluginConfig(model="provider/configured-model"),
-    )
-    with pytest.raises(RecapGenerationError, match="model completion failed"):
-        GatewayRecapGenerator(lambda *_: (None, GatewayModels(_Offline(), lambda *_: True)))(configured_req)
-    with pytest.raises(RecapGenerationError, match="no text content"):
-        GatewayRecapGenerator(lambda *_: (None, GatewayModels(_Empty(), lambda *_: True)))(configured_req)
 
 
 def test_private_block_coverage_fields_are_validated_by_messaging():
@@ -218,3 +200,27 @@ def test_private_block_coverage_fields_are_validated_by_messaging():
         assert BlockEdit.from_wire(json.dumps(raw | change), expected_block_id="b") is None
     del raw["pluginName"]
     assert BlockEdit.from_wire(json.dumps(raw), expected_block_id="b") is None
+
+
+def test_privacy_is_required_and_unknown_denies_input():
+    from dataclasses import replace
+    from mobe.core.app.session_plugins import ConversationBlockPort
+
+    store = InMemoryBlockStore()
+    port = store.as_port()
+    with pytest.raises(TypeError):
+        ConversationBlockPort(port.read_visible_messages, port.read_own_block, port.write_block, port.edit_own_block)
+    with pytest.raises(TypeError):
+        VisibleMessage("m", SENDER, "message", 1)
+    store.append_message(CONV, block_id="m1", author=SENDER, body="private", created_at_ms=1, private=None)
+    plugin = RecapPlugin(generator=lambda _: RecapDraft("leaked"))
+    host = SessionPluginHost(plugins=(plugin,), conversation_port=port)
+    try:
+        host.observe(_event("private"))
+        assert host.wait_idle(2) and not store.calls
+        store.append_message(CONV, block_id="m2", author=SENDER, body="speech", created_at_ms=2)
+        host.bind_conversation_port(replace(port, is_private_conversation=lambda _: None))
+        host.observe(_event("unknown"))
+        assert host.wait_idle(2) and not store.calls
+    finally:
+        host.close()
