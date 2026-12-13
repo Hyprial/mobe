@@ -5,17 +5,27 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from mobe.core.domain.messaging.interface import BlockEdit, edit_key, tags_for
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.domain.messaging.interface import (
+    BlockEdit,
+    BlockOverlays,
+    edit_key,
+    merge_overlays,
+    parse_block_overlays,
+    tags_for,
+)
+from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
+from ..groups import fold_group_values
 from .policy import (
     caller_principal,
     load_member_block,
+    mutate_overlay,
     not_authorized,
+    not_member,
     read_overlays,
     require_conversation_id,
     require_non_empty,
-    write_overlay,
+    require_overlay_size,
 )
 
 
@@ -52,23 +62,55 @@ def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     block = ctx.block
     if block.author_id != caller_id:
         raise not_authorized("only the original author may edit this block")
+    if block.redacted or block.body_omitted is not None:
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT, "redacted or body-omitted blocks cannot be edited"
+        )
     if has_tags and block.kind != "recap":
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "tags are only valid for recap blocks")
-    prev = ctx.overlays.edits.get(block_id)
-    now_ms = time.time_ns() // 1_000_000
-    edited_at_ms = max(now_ms, (prev.edited_at_ms + 1) if prev is not None else block.created_at_ms)
-    final_msg = message if message is not None else (prev.message if prev else block.base_message)
-    final_tags = (
-        (tags if tags is not None else (prev.tags if prev and prev.tags is not None else block.base_tags))
-        if block.kind == "recap"
-        else None
-    )
-    edit = BlockEdit(
-        block_id, str(caller_id), final_msg, edited_at_ms, final_tags,
-        prev.plugin_name if prev else None,
-        prev.plugin_cursor if prev else None,
-    )
-    write_overlay(app, conversation_id, edit_key(block_id), edit.to_wire())
+
+    is_group = is_group_id_segment(conversation_id)
+    chosen: list[BlockEdit | None] = [None]
+
+    def make_change(other_overlays: BlockOverlays):
+        def apply_edit(values: dict[str, str]) -> None:
+            chosen[0] = None
+            if is_group:
+                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries)
+                if live_state.member(str(caller_id)) is None:
+                    raise not_member(conversation_id)
+                live_entry = next(
+                    (e for e in live_entries if e.entry_id == block_id and e.system is None), None
+                )
+                if live_entry is not None and live_entry.body_omitted is not None:
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "redacted or body-omitted blocks cannot be edited"
+                    )
+            live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            prev = live_overlays.edits.get(block_id)
+            now_ms = time.time_ns() // 1_000_000
+            edited_at_ms = max(now_ms, (prev.edited_at_ms + 1) if prev is not None else block.created_at_ms)
+            final_msg = message if message is not None else (prev.message if prev else block.base_message)
+            final_tags = (
+                (tags if tags is not None else (prev.tags if prev and prev.tags is not None else block.base_tags))
+                if block.kind == "recap"
+                else None
+            )
+            edit = BlockEdit(
+                block_id, str(caller_id), final_msg, edited_at_ms, final_tags,
+                prev.plugin_name if prev else None,
+                prev.plugin_cursor if prev else None,
+            )
+            wire = edit.to_wire()
+            require_overlay_size(wire)
+            values[edit_key(block_id)] = wire
+            chosen[0] = edit
+
+        return apply_edit
+
+    mutate_overlay(app, conversation_id, make_change)
+    edit = chosen[0]
+    assert edit is not None
     result: dict[str, Any] = {
         "conversationId": conversation_id, "blockId": block_id,
         "kind": block.kind, "message": edit.message, "editedAtMs": edit.edited_at_ms,

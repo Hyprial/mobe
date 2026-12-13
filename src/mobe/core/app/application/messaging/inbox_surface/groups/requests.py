@@ -33,6 +33,7 @@ brief GC2):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import time
 import uuid
 from typing import Any
@@ -336,4 +337,18 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     return _members_json(group_id, fold_group(after.entries), entry_id, after.overlays)
 
 
-__all__ = ["add_member", "create_group", "get_group", "group_log", "read_group_for_blocks", "remove_member"]
+def fold_group_values(
+    group_id: str, values: Mapping[str, str], base_entries: tuple[GroupEntry, ...] = ()
+) -> tuple[tuple[GroupEntry, ...], GroupState]:
+    """Purely fold live group entries from a ``.blocks`` map and prior other-space entries."""
+
+    merged: dict[str, GroupEntry] = {entry.entry_id: entry for entry in base_entries}
+    for key, raw in values.items():
+        entry = GroupEntry.from_line(raw)
+        if entry is not None and entry.entry_id == key and entry.conversation_id == group_id:
+            merged[key] = entry
+    entries = tuple(merged.values())
+    return entries, fold_group(entries)
+
+
+__all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member"]

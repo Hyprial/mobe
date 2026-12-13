@@ -54,8 +54,8 @@ FEED = {
     "feed.replies.list",
     "feed.ref.resolve",
 }
+FEED_BLOCKS_LIVE = {"feed.blocks.publish"}
 FEED_BLOCKS = {
-    "feed.blocks.publish",
     "feed.blocks.list",
     "feed.blocks.get",
     "feed.blocks.like.set",
@@ -83,7 +83,7 @@ AVATAR = {
     "avatar.image.read",
 }
 LIBRARY = {"agent.library.list"}
-EXPECTED = RECAP | CONVERSATION_BLOCKS | CONVERSATION_SURFACE | FEED | FEED_BLOCKS | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
+EXPECTED = RECAP | CONVERSATION_SURFACE | FEED | FEED_BLOCKS | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
 PING = {
     "version": __version__,
     "nodeId": "node",
@@ -184,7 +184,7 @@ def test_feed_blocks_contracts_use_block_identity_without_legacy_post_id() -> No
     import json
 
     ops = _operations()
-    for method in sorted(FEED_BLOCKS):
+    for method in sorted(FEED_BLOCKS | FEED_BLOCKS_LIVE):
         text = json.dumps(ops[method], sort_keys=True)
         assert '"postId"' not in text, method
         assert '"recapId"' not in text, method
