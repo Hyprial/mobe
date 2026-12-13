@@ -6,7 +6,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
-from ..store import read_issuance_state
+from ..store import matches_invitation_issuance
 from ..policy import (
     execute_mailbox_close, execute_mailbox_create, notify_request_policy_enabled, org_address,
     policy_operation_lock,
@@ -96,17 +96,6 @@ def org_credential_issuer_for_app(app: Any):
     from ... import ipc
 
     return build_org_credential_issuer(app, service_factory=lambda: ipc._request_service(app))
-
-
-def matches_invitation_issuance(home: Path, row: dict[str, str]) -> bool:
-    saved = read_issuance_state(home, row["spaceId"], row["generation"])
-    if saved is None:
-        return "boundSubject" not in row
-    return (
-        saved.get("inviteStored") is True and saved.get("storedInviteId") == row["inviteId"]
-        and saved.get("tailnetId") == row["tailnetId"] and saved.get("sub") == row.get("boundSubject")
-        and saved.get("preferredUsername") == row["owner"] and saved.get("devicePublicKey") == row["peer"]
-    )
 
 
 __all__ = ["matches_invitation_issuance", "ipc_org_address", "ipc_org_request_policy_set", "join_approved_request", "org_credential_issuer_for_app"]

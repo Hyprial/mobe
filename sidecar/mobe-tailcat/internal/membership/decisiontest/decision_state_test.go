@@ -51,7 +51,7 @@ func makeV3(id, token string, exp int64) membership.InviteV3 {
 
 func mustDecisions(t *testing.T, rows membership.InvitationRecords, tailnetID, after string) (json.RawMessage, membership.InviteDecisionsResult) {
 	t.Helper()
-	raw, err := rows.Decisions(tailnetID, after)
+	raw, err := rows.Decisions(tailnetID, after, testNowMs)
 	if err != nil {
 		t.Fatalf("Decisions(%q, %q) failed: %v", tailnetID, after, err)
 	}
@@ -248,7 +248,7 @@ func TestInvalidRecordRefusedBeforeProjectionOrMutation(t *testing.T) {
 			change(&r)
 			rows := membership.InvitationRecords{"a": makeRecord("a", "gen-a", "scope", membership.InviteStateIssued), "b": r}
 			before := maps.Clone(rows)
-			data, err := rows.Decisions("tn-1", "")
+			data, err := rows.Decisions("tn-1", "", testNowMs)
 			requireCode(t, err, "MEMBERSHIP_STORE_INVALID")
 			if len(data) != 0 {
 				t.Fatal("returned a partial page")
@@ -307,6 +307,14 @@ func TestDecisionsOrderingCursorsScopesAndRedaction(t *testing.T) {
 	}
 	if out.Next != "" || !slices.Equal(out.Decisions, want) {
 		t.Fatalf("decisions mismatch: next=%q got=%+v want=%+v", out.Next, out.Decisions, want)
+	}
+	late, err := rows.Decisions("tn-1", "", rows["inv-10"].ExpiresAtMs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[0].State = "expired"
+	if page := assertDecisionsNoToken(t, late, "tok-inv-", boundOnlyKey); !slices.Equal(page.Decisions, want) || page.Next != "" {
+		t.Fatal("only the unconsumed issued decision should change at expiry")
 	}
 	if _, afterOut := mustDecisions(t, rows, "tn-1", "inv-2"); afterOut.Next != "" || len(afterOut.Decisions) != 2 ||
 		afterOut.Decisions[0].InviteID != "inv-B" || afterOut.Decisions[1].InviteID != "inv-a" {

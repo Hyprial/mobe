@@ -247,6 +247,7 @@
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈 |
 | KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待查（2026-12-13）。#790 的 pytest (4) 首次失败，干净 dev 上同文件 14 项通过 |
 | KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明 |
+| KP-444 | E2E-001 本地诊断用 `orgfs.invite` 向组织空间添加成员，准备阶段即被拒绝 | 待修夹具（2026-12-13）。保留组织成员管理边界 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3938,3 +3939,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 对照。CI 合并版本 `a8061badf5` 与其 dev 父版本 `2a09dd9638` 的收件箱、传输实现和该测试没有差异。两边原样单跑均通过。另用进程内测试夹具包裹 `DeliveryStatusEndpoint._answer`，只在返回已提交的 ACK 帧之前等待，并记录 `query_delivery_status` 的耗时及记录数。延迟 20 ms 时，两边分别耗时 25 ms 和 24 ms，各收到一条记录，用例通过。延迟 450 ms 时，分别耗时 268 ms 和 270 ms，均未收到记录，复现第 148 行失败。
 - 原因边界。测试为重启后的传输设置 250 ms 回执预算。`links/zenoh_link.py:147` 将它传给状态查询，`links/pull.py:731` 用它等待回复。超时可以产生相同现象。首次 CI 未记录该次查询的耗时和返回帧，实际触发原因仍为 UNKNOWN。
 - 规避与决定。待查。保留断言和原超时，先单跑该用例，再仅重跑失败作业一次。由消息投递与 Zenoh 收件箱维护者跟进，复现时记录查询就绪时间、回复帧和发送方重试时间线。
+
+## KP-444 E2E-001 本地诊断在组织空间邀请阶段被拒绝
+
+- 现象与影响。2026-12-13 在 Linux 隔离环境运行 `uv run python -B contract/e2e/run-two-machine-roundtrip.py --local`，dev `730889392f` 和 `58e59180ce` 均在准备组织成员时返回 `ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG`，退出码 1。两次运行分别核对了 CLI 导入的源码目录。诊断没有进入消息往返阶段，不能据此判断消息投递或 Docker 跨网络场景的结果。
+- 依据。`contract/e2e/_two_machine/local.py` 建立组织后调用 `_runner_shared/org.py` 的 `invite_owner`，对组织目录执行 `org fs member invite`。[组织空间成员规则](../design/cell-permission-boundary-2026-12-09.md) 要求该调用被拒绝，并提示改用 `org.invite`。两版的夹具和拒绝逻辑相同。
+- 规避与决定。暂用 E2E-025 单独验证组织邀请、加入与 OrgFS 往返。E2E-001 本地诊断保留 FAIL，不能用 E2E-025 代替消息验收。由 E2E-001 夹具维护者另行调整组织准备流程，沿用组织层邀请和加入入口，保留产品拒绝规则与原消息断言。

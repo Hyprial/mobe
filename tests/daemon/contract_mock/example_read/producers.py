@@ -15,7 +15,7 @@ invites bob; its space id and both member times are bound like the others.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 import re
 from uuid import UUID
@@ -32,6 +32,10 @@ SUB_SPACE = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 SUB_AT = "2026-11-03T09:05:00Z"
 SUB_JOINED_AT = "2026-11-03T09:06:00Z"
 SUB_ORG_CASE = ("orgfs.members", "sub-org-members")
+MOBE_DEV_SPACE = "space-mobe-dev"
+MOBE_DEV_AT = "2026-11-03T09:04:00Z"
+SPACES_CASE = ("orgfs.spaces", "producer-success")
+MOBE_DEV_MEMBERS_CASE = ("orgfs.members", "mobe-dev-members")
 VERSIONS = tuple(f"orgfs-version-{index}" for index in range(1, 9))
 HANDLERS = {spec.name: handler for spec, handler in BATCH3_ORGFS_BINDINGS}
 
@@ -66,14 +70,14 @@ class Observation:
         self.replacements = {}
 
     def bind(self, actual, fixed):
-        if fixed in (SPACE, SUB_SPACE):
+        if fixed in (SPACE, SUB_SPACE, MOBE_DEV_SPACE):
             assert str(UUID(actual)) == actual
         elif fixed == NODE:
             assert re.fullmatch(r"[0-9a-f]{32}", actual)
         elif fixed == DOC:
             assert actual.startswith("doc-")
             assert str(UUID(actual[4:])) == actual[4:]
-        elif fixed in (AT, SUB_AT, SUB_JOINED_AT):
+        elif fixed in (AT, SUB_AT, SUB_JOINED_AT, MOBE_DEV_AT):
             assert actual.endswith("Z")
         elif fixed in VERSIONS:
             assert isinstance(actual, str) and actual
@@ -120,11 +124,25 @@ class Observation:
 
 @contextmanager
 def observation(path: Path, method: str, case_name: str):
-    author = "user:alice" if (method, case_name) == SUB_ORG_CASE else "user:example"
+    case = (method, case_name)
+    generic_space = None
+    if case == SPACES_CASE:
+        with closing(OrgFsRuntime(path, node_id="node-example", author="user:example")) as seed:
+            generic_space = seed.facade.create_space("example-space")
+    author = "user:alice" if case in (SUB_ORG_CASE, SPACES_CASE, MOBE_DEV_MEMBERS_CASE) else "user:example"
     runtime = OrgFsRuntime(path, node_id="node-example", author=author)
     result = Observation(runtime, author)
     try:
-        if (method, case_name) == SUB_ORG_CASE:
+        if case in (SPACES_CASE, MOBE_DEV_MEMBERS_CASE):
+            if generic_space is not None:
+                result.bind(generic_space.space_id, SPACE)
+                result.bind(generic_space.created_at, AT)
+            space = runtime.facade.create_space("group-mobe-dev")
+            result.bind(space.space_id, MOBE_DEV_SPACE)
+            result.bind(space.created_at, MOBE_DEV_AT)
+            yield result
+            return
+        if case == SUB_ORG_CASE:
             space = runtime.facade.create_space("group-mobe-design")
             result.bind(space.space_id, SUB_SPACE)
             result.bind(space.created_at, SUB_AT)

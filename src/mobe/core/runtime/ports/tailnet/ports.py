@@ -95,6 +95,16 @@ class TailnetInvitePort(Protocol):
         op: Op,
     ) -> InviteReceipt: ...
 
+    def invitation_decisions(
+        self, tailnet_id: str, after: str = ""
+    ) -> tuple[list[dict[str, str]], str]: ...
+
+    def withdraw_invitation(self, tailnet_id: str, invite_id: str, generation: str) -> None: ...
+
+    def revoke_withdrawn_device(
+        self, tailnet_id: str, device_id: str, revision: int, op: Op
+    ) -> None: ...
+
 
 class TailnetJoinPort(Protocol):
     """Recipient-side invitation redemption and persisted receipt recovery."""
