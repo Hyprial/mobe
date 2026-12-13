@@ -1,0 +1,273 @@
+/**
+ * Decision record (GUI rework P5, 2026-12-09; conversation recap blocks #746, 2026-12-13):
+ * - Drives `useFeedBlocksController` over Contract Mock live-block examples: list, like/save, unpublish, share,
+ *   replies, source navigation and dwell-based unified `feed.read({ items })`.
+ */
+import { act, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FEED_COPY } from '../../../../../src/features/feed/impl/blocks/feed-blocks-outcomes';
+import type { FeedBlocksApi } from '../../../../../src/features/feed/impl/blocks/feed-blocks-api';
+import {
+  DIRECT_BLOCK,
+  DIRECT_KEY,
+  GROUP_ID,
+  RELEASE_BLOCK,
+  RELEASE_KEY,
+  RELEASE_REF,
+  holdBack,
+  renderFeed,
+} from './feed-blocks-harness';
+
+afterEach(() => vi.useRealTimers());
+
+describe('the feed list', () => {
+  it('shows the daemon’s live-block items and sends org only when an organisation is viewed', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    expect(view.current().model.status).toBe('ready');
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]);
+    expect(view.calls.find((call) => call.method === 'feed.blocks.list')?.params).toEqual({ list: 'all', limit: 20 });
+
+    view.rerender({ viewedOrg: 'group-mobe-dev' });
+    await waitFor(() => expect(view.calls.filter((call) => call.method === 'feed.blocks.list')).toHaveLength(2));
+    const params = view.calls.filter((call) => call.method === 'feed.blocks.list')[1].params as Record<string, unknown>;
+    expect(params).toEqual({ list: 'all', limit: 20, org: 'group-mobe-dev' });
+    expect(params).not.toHaveProperty('orgId');
+  });
+
+  it('says the organisation’s space is not ready, with no cards and no retry wording', async () => {
+    const view = await renderFeed({ selection: { scenario: 'error' } });
+    await view.settled();
+    expect(view.current().model).toMatchObject({ status: 'unavailable', errorText: FEED_COPY.notJoined, cards: [] });
+  });
+
+  it('reports a refused list once and sends nothing', async () => {
+    const view = await renderFeed({ without: ['feed.blocks.list'] });
+    await view.settled();
+    expect(view.current().model.status).toBe('unavailable');
+    expect(view.effects.notifyUnavailable).toHaveBeenCalledWith('动态', expect.objectContaining({ code: 'METHOD_NOT_FOUND' }));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.list')).toBe(false);
+  });
+
+  it('never draws the previous list’s cards under a newly chosen list', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    view.renders.length = 0;
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    const liked = view.renders.filter((model) => model.header.list === 'liked').map((model) => model.cards.map((card) => card.blockKey));
+    expect(liked.length).toBeGreaterThan(0);
+    for (const ids of liked) expect([[], [RELEASE_KEY]]).toContainEqual(ids);
+  });
+
+  it('offers no control and shows nothing loaded without a feed port', async () => {
+    const view = await renderFeed({}, { feed: undefined });
+    expect(view.current().model.status).toBe('unavailable');
+    expect(view.current().actions).toEqual({});
+  });
+});
+
+describe('like, save and unpublish', () => {
+  it('shows the daemon’s accepted like answer keyed by (conversationId, blockId)', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(DIRECT_KEY));
+    expect(view.current().model.cards.find((card) => card.blockKey === DIRECT_KEY)?.pending.like).toBe(true);
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.blockKey === DIRECT_KEY)?.liked).toBe(true));
+    expect(view.calls.find((call) => call.method === 'feed.blocks.like.set')?.params).toEqual({
+      conversationId: DIRECT_BLOCK.conversationId,
+      blockId: DIRECT_BLOCK.blockId,
+      liked: true,
+    });
+  });
+
+  it('reads the live block again after an unknown like answer and never resends', async () => {
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({ ...api, setLiked: async () => ({ status: 'unknown' }) }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(DIRECT_KEY));
+    await waitFor(() => expect(view.calls.some((call) => call.method === 'feed.blocks.get')).toBe(true));
+    expect(view.calls.some((call) => call.method === 'feed.blocks.like.set')).toBe(false);
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.writeFailed);
+  });
+
+  it('removes the unliked card from 我赞过的 and shows the filtered empty state once none is left', async () => {
+    const view = await renderFeed({}, { route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([RELEASE_KEY]);
+    act(() => view.current().actions.onToggleLike?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.status).toBe('empty'));
+    expect(view.current().model).toMatchObject({ cards: [], header: { filtered: true } });
+  });
+
+  it('unpublishes a live block via feed.publish(false) and removes the card immediately', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY]));
+    expect(view.calls.find((call) => call.method === 'feed.blocks.publish')?.params).toEqual({
+      conversationId: RELEASE_BLOCK.conversationId,
+      blockId: RELEASE_BLOCK.blockId,
+      published: false,
+    });
+    expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.unpublished);
+  });
+
+  it('keeps an item in 全部 when an unlike sent from 我赞过的 answers after switching back', async () => {
+    const held = holdBack();
+    const view = await renderFeed(
+      { wrap: (api): FeedBlocksApi => ({ ...api, setLiked: async (block, liked) => { await held.gate; return api.setLiked(block, liked); } }) },
+      { route: { filter: { kind: 'liked' } } },
+    );
+    await view.settled();
+    act(() => view.current().actions.onToggleLike?.(RELEASE_KEY));
+    view.rerender({ route: {} });
+    await waitFor(() => expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]));
+    await held.open();
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.liked).toBe(false));
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]);
+  });
+});
+
+describe('加载更多', () => {
+  const paged = (nextPage: (api: FeedBlocksApi) => ReturnType<FeedBlocksApi['list']>) => (api: FeedBlocksApi): FeedBlocksApi => ({
+    ...api,
+    list: async (params) => {
+      if (params.cursor !== undefined) return nextPage(api);
+      const outcome = await api.list(params);
+      return outcome.status === 'ok' && params.list === 'all' && params.tag === undefined
+        ? { ...outcome, value: { ...outcome.value, nextCursor: 'c.next' } }
+        : outcome;
+    },
+  });
+
+  it('drops a page answered after another list was chosen', async () => {
+    const held = holdBack();
+    const view = await renderFeed({ wrap: paged(async (api) => { await held.gate; return api.list({ list: 'all', limit: 20 }); }) });
+    await view.settled();
+    act(() => view.current().actions.onLoadMore?.());
+    view.rerender({ route: { filter: { kind: 'liked' } } });
+    await view.settled();
+    await held.open();
+    expect(view.current().model.cards.map((card) => card.blockKey)).toEqual([RELEASE_KEY]);
+    expect(view.current().model).toMatchObject({ status: 'ready', hasMore: false, loadingMore: false });
+  });
+
+  it('says loading failed when the next page fails', async () => {
+    const view = await renderFeed({ wrap: paged(async () => ({ status: 'error', code: 'DAEMON_UNAVAILABLE' })) });
+    await view.settled();
+    act(() => view.current().actions.onLoadMore?.());
+    await waitFor(() => expect(view.effects.toast).toHaveBeenCalledWith(FEED_COPY.loadFailed));
+    expect(view.current().model).toMatchObject({ status: 'ready', loadingMore: false, hasMore: true });
+  });
+});
+
+describe('sharing and source links', () => {
+  it('copies the live-block mobe://feed reference and opens dialog when clipboard refuses', async () => {
+    const writeText = vi.fn(async () => {});
+    const view = await renderFeed({}, { clipboard: { writeText } });
+    await view.settled();
+    act(() => view.current().actions.onShare?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.copiedBlockKey).toBe(RELEASE_KEY));
+    expect(writeText).toHaveBeenCalledWith(RELEASE_REF);
+
+    const denied = await renderFeed({}, { clipboard: { writeText: vi.fn(async () => { throw new Error('denied'); }) } });
+    await denied.settled();
+    act(() => denied.current().actions.onShare?.(RELEASE_KEY));
+    await waitFor(() => expect(denied.current().model.shareDialog).toEqual({ blockKey: RELEASE_KEY, link: RELEASE_REF }));
+  });
+
+  it('opens the source conversation directly at the live block', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => view.current().actions.onOpenSource?.(RELEASE_KEY));
+    expect(view.effects.navigate).toHaveBeenCalledWith({
+      page: 'chat',
+      conversationId: RELEASE_BLOCK.conversationId,
+      focusMessageId: RELEASE_BLOCK.blockId,
+    });
+  });
+
+  it('marks liked/saved cards as links and opens the live block in the full feed', async () => {
+    const view = await renderFeed({}, { route: { filter: { kind: 'saved' } } });
+    await view.settled();
+    expect(view.current().model.cards.every((card) => card.asLink)).toBe(true);
+    act(() => view.current().actions.onOpenBlock?.(DIRECT_KEY));
+    expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'feed', block: DIRECT_BLOCK });
+  });
+});
+
+describe('replies and unified read', () => {
+  it('opens replies by (conversationId, blockId) and posts a continuation quoting the live blockId', async () => {
+    const view = await renderFeed({ withReply: true });
+    await view.settled();
+    act(() => view.current().actions.onToggleReplies?.(RELEASE_KEY));
+    await waitFor(() => expect(view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.replies?.status).toBe('ready'));
+    const replies = () => view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.replies;
+    expect(replies()?.items.length).toBeGreaterThan(0);
+
+    act(() => view.current().actions.onDraftChange?.(RELEASE_KEY, '继续推进'));
+    act(() => view.current().actions.onSubmitReply?.(RELEASE_KEY));
+    await waitFor(() => expect(view.calls.some((call) => call.method === 'conversations.post')).toBe(true));
+    expect(view.calls.find((call) => call.method === 'conversations.post')?.params).toMatchObject({
+      conversationId: GROUP_ID,
+      message: '继续推进',
+      replyTo: RELEASE_BLOCK.blockId,
+    });
+  });
+
+  it('shows no composer for a direct source and not-member message when canReply is false', async () => {
+    const view = await renderFeed({
+      withReply: true,
+      wrap: (api): FeedBlocksApi => ({
+        ...api,
+        list: async (params) => {
+          const outcome = await api.list(params);
+          if (outcome.status !== 'ok') return outcome;
+          return { ...outcome, value: { ...outcome.value, items: outcome.value.items.map((item) => ({ ...item, canReply: false })) } };
+        },
+      }),
+    });
+    await view.settled();
+    act(() => view.current().actions.onToggleReplies?.(RELEASE_KEY));
+    act(() => view.current().actions.onToggleReplies?.(DIRECT_KEY));
+    expect(view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.replies?.composer).toEqual({ mode: 'not-member' });
+    expect(view.current().model.cards.find((card) => card.blockKey === DIRECT_KEY)?.replies?.composer).toBeNull();
+  });
+
+  it('clears an unread live block via unified feed.read({ items }) after 1200 ms focused dwell', async () => {
+    const view = await renderFeed();
+    await view.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => view.current().actions.onCardVisible?.(DIRECT_KEY, true));
+    act(() => { vi.advanceTimersByTime(1199); });
+    expect(view.calls.some((call) => call.method === 'feed.blocks.read')).toBe(false);
+    act(() => { vi.advanceTimersByTime(1); });
+    vi.useRealTimers();
+    await waitFor(() => expect(view.calls.find((call) => call.method === 'feed.blocks.read')?.params).toEqual({
+      items: [DIRECT_BLOCK],
+    }));
+  });
+
+  it('clears nothing while a popover is open or for an already read block', async () => {
+    const open = await renderFeed({}, { popoverOpen: true });
+    await open.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => open.current().actions.onCardVisible?.(DIRECT_KEY, true));
+    act(() => { vi.advanceTimersByTime(5000); });
+    vi.useRealTimers();
+    expect(open.calls.some((call) => call.method === 'feed.blocks.read')).toBe(false);
+
+    const read = await renderFeed();
+    await read.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    act(() => read.current().actions.onCardVisible?.(RELEASE_KEY, true));
+    act(() => { vi.advanceTimersByTime(5000); });
+    vi.useRealTimers();
+    expect(read.calls.some((call) => call.method === 'feed.blocks.read')).toBe(false);
+  });
+});
