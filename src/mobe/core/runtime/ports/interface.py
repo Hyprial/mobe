@@ -1,5 +1,7 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
+from collections.abc import Sequence
+from enum import StrEnum
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -211,7 +213,33 @@ class DecisionModelExecution(ModelExecution):
     gateway_key: str = field(repr=False)
 
 
+class ChatSpeaker(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatTurn:
+    speaker: ChatSpeaker
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatCompletion:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class ModelProviderPort(Protocol):
+    def complete_chat(
+        self, model_id: str, messages: Sequence[ChatTurn], *, temperature: float = 0.2,
+    ) -> ChatCompletion:
+        """Complete a chat using a logical model selected by the runtime."""
+        ...
+
     def list_models(self) -> tuple[str, ...]:
         """Read exact logical IDs without starting the gateway.
 
@@ -249,6 +277,9 @@ __all__ = [
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "ChatCompletion",
+    "ChatSpeaker",
+    "ChatTurn",
     "DecisionModelExecution",
     "binding_directory",
     "execution_directory",

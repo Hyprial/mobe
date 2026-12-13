@@ -141,7 +141,7 @@ def test_host_seeds_only_the_named_block_before_first_read(golden_daemon, monkey
     hooks = SimpleNamespace(register_consumer=lambda _, host, events: registered.append(host))
     for seq in range(2):
         wire_app_session_plugins(
-            app, daemon_hooks=hooks, inbox=app._inbox, conversation_port=conversation_port(app), plugins=(Writer(),),
+            app, daemon_hooks=hooks, inbox=app._inbox, conversation_port=conversation_port(app), recap_generator=None, plugins=(Writer(),),
         )
         try:
             assert registered[-1] is app._session_plugins
