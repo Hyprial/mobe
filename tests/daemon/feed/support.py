@@ -83,7 +83,6 @@ class ConversationFixture:
     member_names: dict[str, str]
     entries: list[dict[str, Any]]
     created_by: str = OWNER_ID
-    peer: str | None = None
 
 
 @dataclass
@@ -106,6 +105,9 @@ class FakeFeedApp:
             raise DaemonRequestError(code, f"{method} requires caller identity")
         return SimpleNamespace(subject=subject, sender=subject, via="operator")
 
+    def _authenticated_message_caller(self, params, *, method, trusted_origin):
+        return self._history_caller(method, params, trusted_origin)
+
     def _feed_org_joined(self, org: str) -> bool:
         return org in self.joined_orgs
 
@@ -127,28 +129,17 @@ class FakeFeedApp:
         self, method: str, params: dict[str, Any], _trusted_message_origin: str | None = None,
     ) -> dict[str, Any]:
         caller = self._history_caller(method, params, _trusted_message_origin)
-        kinds = set(params.get("kinds") or ["direct"])
-        heads = []
-        for conv in self.conversations.values():
-            if not self._is_member(conv, caller.subject):
-                continue
-            last_at = max((e["createdAtMs"] for e in conv.entries), default=BASE_MS)
-            last_id = conv.entries[-1]["messageId"] if conv.entries else "m-0"
-            if conv.kind == "group" and "group" in kinds:
-                heads.append({
-                    "kind": "group", "conversationId": conv.conversation_id,
-                    "legacyConversationId": conv.conversation_id, "title": conv.title or "",
-                    "memberCount": len(conv.members), "lastMessageAtMs": last_at,
-                    "lastMessageId": last_id, "messages": len(conv.entries), "messageClass": "interaction",
-                })
-            elif conv.kind == "direct" and "direct" in kinds:
-                heads.append({
-                    "conversationId": conv.conversation_id, "kind": "agent",
-                    "peer": conv.peer or WORKER_ID, "legacyConversationId": "conversation-1",
-                    "lastMessageAtMs": last_at, "lastMessageId": last_id,
-                    "messages": max(1, len(conv.entries)), "messageClass": "interaction",
-                })
-        return {"ok": True, "participant": caller.subject, "conversations": heads, "nextCursor": None, "recordAvailable": True}
+        heads = [
+            {
+                "conversationId": conv.conversation_id, "title": conv.title,
+                "memberCount": len(conv.members), "messages": len(conv.entries),
+                "lastMessageAtMs": max((e["createdAtMs"] for e in conv.entries), default=BASE_MS),
+                "lastMessageId": conv.entries[-1]["messageId"] if conv.entries else None,
+            }
+            for conv in self.conversations.values()
+            if conv.kind in params["kinds"] and self._is_member(conv, caller.subject)
+        ]
+        return {"conversations": heads, "nextCursor": None, "recordAvailable": True}
 
     def _feed_get_group(
         self, conversation_id: str, params: dict[str, Any], trusted_origin: str | None,
@@ -252,11 +243,16 @@ def build_demo_app() -> tuple[FakeFeedApp, LocalOrgFs, str]:
         ),
         DIRECT_ID: ConversationFixture(
             DIRECT_ID, "direct", None, None, [owner_m, worker_m],
-            {OWNER_ID: "alice", WORKER_ID: "worker"}, direct_entries, peer=WORKER_ID,
+            {OWNER_ID: "alice", WORKER_ID: "worker"}, direct_entries,
         ),
         HIDDEN_GROUP_ID: ConversationFixture(
             HIDDEN_GROUP_ID, "group", "bob-only", ORG_DEV, [bob_m],
             {OTHER_USER_ID: "bob"}, hidden_entries, created_by=OTHER_USER_ID,
         ),
     })
+    app._conversation_placement = SimpleNamespace(fs=lambda: fs, write_space=lambda _: space, closed=False)
     return app, fs, space
+
+
+def call(app, op: str, who: str = OWNER_ID, **params):
+    return app._ipc_feed_request(f"feed.blocks.{op}", {"from": who, **params})

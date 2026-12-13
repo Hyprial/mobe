@@ -96,6 +96,7 @@ class _ConversationView:
     org: str | None
     member_names: dict[str, str]
     member_kinds: dict[str, str]
+    can_reply: bool
     entries: tuple[dict[str, Any], ...]
     published_recaps: dict[str, dict[str, Any]]
 
@@ -103,13 +104,8 @@ class _ConversationView:
 def _version_fingerprint(
     head: dict[str, Any] | None, doc_version: str | None, org: str | None,
 ) -> str:
-    head_key = None if head is None else {
-        "lastMessageAtMs": head.get("lastMessageAtMs"),
-        "lastMessageId": head.get("lastMessageId"),
-        "messages": head.get("messages"),
-        "memberCount": head.get("memberCount"),
-        "title": head.get("title"),
-    }
+    fields = ("lastMessageAtMs", "lastMessageId", "messages", "memberCount", "title")
+    head_key = None if head is None else [head.get(k) for k in fields]
     payload = json.dumps(
         {"head": head_key, "docVersion": doc_version, "org": org},
         sort_keys=True, separators=(",", ":"), ensure_ascii=False,
@@ -182,7 +178,7 @@ class FeedService:
             raise _org_not_joined(org)
         try:
             orgs = CellSpaces(placement.read_fs()).org_spaces()
-        except Exception as error:  # noqa: BLE001
+        except StorageError as error:
             raise ipc_errors.DaemonUnavailableError("organisation spaces cannot be read now") from error
         if org not in orgs:
             raise _org_not_joined(org)
@@ -235,7 +231,7 @@ class FeedService:
     def _read_all_history_entries(
         self, conversation_id: str, identity: dict[str, Any], trusted_origin: str | None,
     ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        pages: list[list[dict[str, Any]]] = []
+        entries: dict[str, dict[str, Any]] = {}
         member_names: dict[str, str] = {}
         cursor: str | None = None
         seen: set[str] = set()
@@ -251,22 +247,14 @@ class FeedService:
             names = page.get("memberNames")
             if isinstance(names, dict):
                 member_names.update({str(k): str(v) for k, v in names.items()})
-            pages.append(list(page.get("entries") or ()))
+            for row in page["entries"]:
+                entries.setdefault(row["messageId"], row)
             nxt = page.get("nextCursor")
             if not nxt or nxt in seen:
                 break
             seen.add(nxt)
             cursor = str(nxt)
-        combined: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
-        for batch in pages:
-            for entry in batch:
-                mid = str(entry.get("messageId") or "")
-                if mid and mid not in seen_ids:
-                    seen_ids.add(mid)
-                    combined.append(entry)
-        combined.sort(key=lambda item: (int(item["createdAtMs"]), str(item["messageId"])))
-        return combined, member_names
+        return sorted(entries.values(), key=lambda row: (row["createdAtMs"], row["messageId"])), member_names
 
     def _read_group_detail(
         self, conversation_id: str, identity: dict[str, Any], trusted_origin: str | None,
@@ -323,32 +311,24 @@ class FeedService:
         published_recaps = {
             _block_id_of(e): e for e in entries if _is_published_recap(e) and _block_id_of(e)
         }
-        block_refs = tuple(
-            IndexedBlockRef(
-                conversation_id=conversation_id,
-                block_id=bid,
-                published_at_ms=int(entry.get("publishedAtMs") or entry["createdAtMs"]),
-                created_at_ms=int(entry["createdAtMs"]),
-            )
-            for bid, entry in published_recaps.items()
+        refs = tuple(
+            IndexedBlockRef(conversation_id, bid, int(e.get("publishedAtMs") or e["createdAtMs"]), int(e["createdAtMs"]))
+            for bid, e in published_recaps.items()
         )
-        self._index.put(IndexedConversation(
-            conversation_id=conversation_id,
-            org=org,
-            version_fingerprint=_version_fingerprint(head, doc_version, org),
-            blocks=block_refs,
-        ))
-        view = _ConversationView(
-            conversation_id=conversation_id,
-            kind="group" if is_group else "direct",
-            title=title,
-            org=org,
-            member_names=member_names,
-            member_kinds=member_kinds,
-            entries=tuple(entries),
-            published_recaps=published_recaps,
+        self._index.put(IndexedConversation(conversation_id, org, _version_fingerprint(head, doc_version, org), refs))
+        from mobe.core.app.application.messaging.inbox_surface import can_send_message
+
+        peer = None
+        if not is_group and entries:
+            row = entries[-1]
+            peer = row["to"] if self._canonical_id(row["from"]) == viewer else row["from"]
+        can_reply = bool(published_recaps) and can_send_message(
+            self._app, identity, trusted_origin, conversation_id, member_kinds, peer,
         )
-        return view, can_manage
+        return _ConversationView(
+            conversation_id, "group" if is_group else "direct", title, org, member_names, member_kinds,
+            can_reply, tuple(entries), published_recaps,
+        ), can_manage
 
     def _canonical_id(self, principal: str) -> str:
         from mobe.core.app.application.messaging.inbox_surface.blocks import principal_for_address
@@ -390,7 +370,7 @@ class FeedService:
             "conversationKind": indexed.kind,
             "conversationTitle": indexed.title,
             "org": indexed.org,
-            "canReply": True,
+            "canReply": indexed.can_reply,
             "author": self._party_for(indexed, author_id),
             "message": str(entry.get("message") or ""),
             "tags": list(entry.get("tags") or ()),
@@ -474,7 +454,7 @@ class FeedService:
         return indexed, entry, can_manage
 
     def list_feed(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.list",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         org = params.get("org")
@@ -515,7 +495,9 @@ class FeedService:
                 if (list_mode == "liked" and not item["liked"]) or (list_mode == "saved" and not item["saved"]):
                     continue
                 items.append(item)
-        sort_key = lambda it: (-int(it["publishedAtMs"]), str(it["conversationId"]), str(it["blockId"]))  # noqa: E731
+        def sort_key(it):
+            return -it["publishedAtMs"], it["conversationId"], it["blockId"]
+
         items.sort(key=sort_key)
         total = len(items)
         if after is not None:
@@ -533,7 +515,7 @@ class FeedService:
         return {"items": page, "total": total, "nextCursor": next_cursor}
 
     def get_item(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.get",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         cid, bid = str(params["conversationId"]), str(params["blockId"])
@@ -548,7 +530,7 @@ class FeedService:
         }
 
     def resolve_ref(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.ref.resolve",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         cid, bid = parse_feed_ref(str(params["ref"]))
@@ -558,7 +540,7 @@ class FeedService:
         return {"conversationId": cid, "blockId": bid, "org": indexed.org}
 
     def list_replies(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.replies.list",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         cid, bid = str(params["conversationId"]), str(params["blockId"])
@@ -600,22 +582,25 @@ class FeedService:
         return {"replies": projected, "nextCursor": next_cursor}
 
     def set_like(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.like.set",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         cid, bid, liked = str(params["conversationId"]), str(params["blockId"]), bool(params["liked"])
 
-        def authorize() -> None:
+        for attempt in range(3):
             self._require_published_block(cid, bid, viewer=viewer, identity=identity, trusted_origin=trusted_origin)
-
-        authorize()
-        likers = self._blocks.set_like(cid, bid, viewer, liked, _now_ms(), authorize=authorize)
+            try:
+                likers = self._blocks.set_like(cid, bid, viewer, liked, _now_ms())
+                break
+            except StorageError as error:
+                if error.code != "stale-write" or attempt == 2:
+                    raise
         if likers is None:
             raise _block_not_found(cid, bid)
         return {"conversationId": cid, "blockId": bid, "liked": viewer in likers, "likeCount": len(likers)}
 
     def set_save(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.save.set",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         cid, bid, saved = str(params["conversationId"]), str(params["blockId"]), bool(params["saved"])
@@ -629,41 +614,41 @@ class FeedService:
         return {"conversationId": cid, "blockId": bid, "saved": active}
 
     def mark_read(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.read",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
 
         def collect_eligible() -> list[tuple[str, str, int]]:
             self._authenticate(method, params, trusted_origin)
             eligible: list[tuple[str, str, int]] = []
-            by_conv: dict[str, _ConversationView] = {}
-            seen_pairs: set[tuple[str, str]] = set()
-            for ref in params["items"]:
-                cid, bid = str(ref["conversationId"]), str(ref["blockId"])
-                if (cid, bid) in seen_pairs:
-                    continue
-                seen_pairs.add((cid, bid))
-                indexed = by_conv.get(cid)
-                if indexed is None:
+            visible: dict[str, dict[str, int]] = {}
+            for cid, bid in dict.fromkeys((r["conversationId"], r["blockId"]) for r in params["items"]):
+                if cid not in visible:
                     try:
-                        indexed, _ = self._load_conversation(
+                        view, _ = self._load_conversation(
                             cid, viewer=viewer, identity=identity, trusted_origin=trusted_origin,
                         )
                     except DaemonRequestError as error:
-                        if error.code in (ipc_errors.CONVERSATION_NOT_FOUND, ipc_errors.CONVERSATION_NOT_MEMBER):
-                            continue
-                        raise
-                    by_conv[cid] = indexed
-                entry = next((e for e in indexed.entries if _block_id_of(e) == bid), None)
-                if entry is not None:
-                    eligible.append((cid, bid, int(entry["createdAtMs"])))
+                        if error.code not in (ipc_errors.CONVERSATION_NOT_FOUND, ipc_errors.CONVERSATION_NOT_MEMBER):
+                            raise
+                        visible[cid] = {}
+                    else:
+                        visible[cid] = {k: int(e["createdAtMs"]) for k, e in view.published_recaps.items()}
+                        for event in self._collect_related_events([(view, False)], viewer=viewer):
+                            visible[cid][event["messageId"]] = event["atMs"]
+                if bid not in visible[cid]:
+                    raise DaemonRequestError(
+                        ipc_errors.INVALID_ARGUMENT, "invalid feed read reference",
+                        {"field": "items", "reason": "expected a visible recap or related event"},
+                    )
+                eligible.append((cid, bid, visible[cid][bid]))
             return eligible
 
         cleared = self._personal.mark_read(viewer, collect_eligible)
         return {"cleared": [{"conversationId": cid, "blockId": bid} for cid, bid in cleared]}
 
     def _collect_related_events(
-        self, readable: list[tuple[_ConversationView, bool]], *, viewer: str, personal: ViewerState,
+        self, readable: list[tuple[_ConversationView, bool]], *, viewer: str, personal: ViewerState | None = None,
     ) -> list[dict[str, Any]]:
         events: list[dict[str, Any]] = []
         seen: set[tuple[str, str]] = set()
@@ -698,13 +683,13 @@ class FeedService:
                         "messageId": msg_id,
                         "excerpt": _excerpt(str(reply.get("message") or "")),
                         "atMs": at_ms,
-                        "unread": personal.unread(cid, msg_id, at_ms),
+                        "unread": personal is not None and personal.unread(cid, msg_id, at_ms),
                     })
         events.sort(key=lambda it: (-int(it["atMs"]), str(it["conversationId"]), str(it["messageId"])))
         return events
 
     def list_related(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.related.list",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         org = params.get("org")
@@ -730,7 +715,7 @@ class FeedService:
         return {"items": page, "nextCursor": next_cursor}
 
     def status(
-        self, params: dict[str, Any], *, trusted_origin: str | None = None, method: str = "feed.blocks.status",
+        self, params: dict[str, Any], *, trusted_origin: str | None, method: str,
     ) -> dict[str, Any]:
         viewer, identity = self._authenticate(method, params, trusted_origin)
         personal = self._personal.read(viewer)

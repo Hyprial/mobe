@@ -1,6 +1,6 @@
 """Cluster package for the inbox surface application surface."""
 
-from mobe.core.app.application.messaging.inbox_surface.send import _MessageSendMixin
+from mobe.core.app.application.messaging.inbox_surface.send import _MessageSendMixin, can_send_message as can_send_message
 from mobe.core.app.application.messaging.inbox_surface.reply import _MessageReplyMixin
 from mobe.core.app.application.messaging.inbox_surface.queries import _MessageQueriesMixin
 

@@ -381,7 +381,7 @@ EXAMPLES = (
                 "items is too short",
             ),
         ),
-        domain_errors_not_applicable="already-read or inaccessible block references are ignored rather than refused",
+        domain_errors_not_applicable="already-read items clear nothing and invalid feed references are rejected as invalid params",
     ),
     MethodExampleSet(
         method="feed.blocks.related.list",

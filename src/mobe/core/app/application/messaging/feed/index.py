@@ -59,8 +59,6 @@ def decode_cursor(token: str, *, scope: dict[str, Any]) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class IndexedBlockRef:
-    """Lightweight identity and sort key for one published recap block (no content/names)."""
-
     conversation_id: str
     block_id: str
     published_at_ms: int
@@ -69,8 +67,6 @@ class IndexedBlockRef:
 
 @dataclass(frozen=True, slots=True)
 class IndexedConversation:
-    """Lightweight per-conversation index entry: identity, org scope, version fingerprint, sort keys."""
-
     conversation_id: str
     org: str | None
     version_fingerprint: str
@@ -88,10 +84,9 @@ class FeedIndex:
         with self._lock:
             return self._by_conversation.get(conversation_id)
 
-    def put(self, indexed: IndexedConversation) -> IndexedConversation:
+    def put(self, indexed: IndexedConversation) -> None:
         with self._lock:
             self._by_conversation[indexed.conversation_id] = indexed
-            return indexed
 
 
 __all__ = [

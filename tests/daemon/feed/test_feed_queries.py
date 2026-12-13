@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from mobe.core.app.application.messaging.feed import FeedService
-from mobe.core.domain.messaging.interface import ConversationReactions, PersonalState
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .support import (
@@ -24,22 +22,9 @@ from .support import (
     RECAP_PUB_ID,
     REVIEWER_ID,
     WORKER_ID,
-    build_demo_app,
+    build_demo_app as _wired_app,
+    call as _call,
 )
-
-
-def _wired_app():
-    app, fs, space = build_demo_app()
-    app._feed_service = FeedService(
-        app,
-        blocks_port=ConversationReactions(lambda: (fs, space)),
-        personal_port=PersonalState(lambda: (fs, space)),
-    )
-    return app, fs, space
-
-
-def _call(app, op: str, who: str = OWNER_ID, **params):
-    return app._ipc_feed_request(f"feed.blocks.{op}", {"from": who, **params})
 
 
 def test_feed_list_returns_only_readable_published_recaps_sorted_with_pagination() -> None:
@@ -135,3 +120,40 @@ def test_acl_revocation_unpublish_edit_and_legacy_method_rejection() -> None:
 
     with pytest.raises(KeyError):
         app._ipc_feed_request("feed.list", {"from": OWNER_ID})
+
+
+def test_can_reply_uses_send_authorization_independently_of_publish(monkeypatch):
+    app, _, _ = _wired_app()
+    original = app._authenticated_message_caller
+
+    def authorize(params, *, method, trusted_origin):
+        caller = original(params, method=method, trusted_origin=trusted_origin)
+        if method == "message.send" and caller.sender == REVIEWER_ID:
+            raise DaemonRequestError(ipc_errors.SENDER_NOT_AUTHENTICATED, "send denied")
+        return caller
+
+    monkeypatch.setattr(app, "_authenticated_message_caller", authorize)
+    for who, allowed in ((REVIEWER_ID, False), (WORKER_ID, True)):
+        item = _call(app, "get", who, conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]
+        assert item["canReply"] is allowed
+
+
+def test_direct_reply_obeys_the_hosted_send_grant(monkeypatch):
+    app, _, _ = _wired_app()
+    original = app._authenticated_message_caller
+    checks = []
+
+    def session(*args, **kwargs):
+        caller = original(*args, **kwargs)
+        caller.via = "session"
+        return caller
+
+    def deny(caller, targets):
+        checks.append((caller, targets))
+        raise DaemonRequestError(ipc_errors.TARGET_NOT_AUTHORIZED, "send denied")
+
+    monkeypatch.setattr(app, "_authenticated_message_caller", session)
+    monkeypatch.setattr(app, "_visibility_identity", str, raising=False)
+    monkeypatch.setattr(app, "_enforce_send_to", deny, raising=False)
+    item = _call(app, "get", WORKER_ID, conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID)["item"]
+    assert not item["canReply"] and checks == [(WORKER_ID, (OWNER_ID,))]

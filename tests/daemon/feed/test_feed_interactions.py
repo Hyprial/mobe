@@ -25,22 +25,9 @@ from .support import (
     REPLY_2_ID,
     SELF_REPLY_ID,
     WORKER_ID,
-    build_demo_app,
+    build_demo_app as _wired_app,
+    call as _call,
 )
-
-
-def _wired_app():
-    app, fs, space = build_demo_app()
-    app._feed_service = FeedService(
-        app,
-        blocks_port=ConversationReactions(lambda: (fs, space)),
-        personal_port=PersonalState(lambda: (fs, space)),
-    )
-    return app, fs, space
-
-
-def _call(app, op: str, who: str = OWNER_ID, **params):
-    return app._ipc_feed_request(f"feed.blocks.{op}", {"from": who, **params})
 
 
 def test_like_writes_independent_reaction_key_in_conversation_blocks_and_never_creates_missing_file() -> None:
@@ -91,7 +78,6 @@ def test_save_and_read_use_viewer_private_personal_state_and_reconcile_status() 
     read1 = _call(app, "read", items=[
         {"conversationId": GROUP_ID, "blockId": RECAP_PUB_ID},
         {"conversationId": DIRECT_ID, "blockId": DIRECT_RECAP_ID},
-        {"conversationId": HIDDEN_GROUP_ID, "blockId": HIDDEN_RECAP_ID},
     ])
     assert read1["cleared"] == [
         {"conversationId": GROUP_ID, "blockId": RECAP_PUB_ID},
@@ -248,3 +234,41 @@ def test_stale_like_rechecks_publication_before_retry(monkeypatch):
         _call(app, "like.set", conversationId=GROUP_ID, blockId=RECAP_PUB_ID, liked=True)
     assert rejected.value.code == ipc_errors.BLOCK_NOT_FOUND
     assert not any(key.startswith("reaction:") for key in read_blocks(fs, space, GROUP_ID))
+
+
+def test_like_authorizes_before_the_snapshot_change(monkeypatch):
+    from mobe.core.domain.messaging.conversations.record import blocks
+
+    app, _, _ = _wired_app()
+    original = blocks.update_blocks
+    calls = []
+
+    def observe(fs, space, cid, change, **kwargs):
+        before = app.history_calls
+        assert before > 0
+        result = original(fs, space, cid, change, **kwargs)
+        calls.append(app.history_calls - before)
+        return result
+
+    monkeypatch.setattr(blocks, "update_blocks", observe)
+    _call(app, "like.set", conversationId=GROUP_ID, blockId=RECAP_PUB_ID, liked=True)
+    assert calls == [0]
+
+
+@pytest.mark.parametrize("cid,bid", [
+    (GROUP_ID, "late"), (GROUP_ID, "missing"), (GROUP_ID, SELF_REPLY_ID),
+    (HIDDEN_GROUP_ID, HIDDEN_RECAP_ID),
+])
+def test_invalid_feed_read_rejects_batch_without_moving_any_position(cid, bid):
+    app, fs, space = _wired_app()
+    rows = app.conversations[GROUP_ID].entries
+    rows.append({**rows[0], "messageId": "late", "blockId": "late", "createdAtMs": 1900000000000})
+    first = {"conversationId": GROUP_ID, "blockId": RECAP_PUB_ID}
+    _call(app, "read", items=[first])
+    path = "personal/block-state.blocks"
+    before = fs.read_text(space, path)[0]
+    items = [{"conversationId": DIRECT_ID, "blockId": DIRECT_RECAP_ID}, {"conversationId": cid, "blockId": bid}]
+    with pytest.raises(DaemonRequestError) as refused:
+        _call(app, "read", items=items)
+    assert refused.value.code == ipc_errors.INVALID_ARGUMENT
+    assert fs.read_text(space, path)[0] == before
