@@ -1,4 +1,6 @@
-# Sidecar-owned tailnet admission (stdio v7)
+# Sidecar-owned tailnet admission (historical stdio v7 contract)
+
+> **Historical v7 contract:** Active daemon and `mobe-tailcat` releases use matched stdio v8 and `tailnet-control-v2`. For active v8 invitation, withdrawal, decision paging, and peer control v2 rules, see [contract/sidecar-tailcat/README.md](../sidecar-tailcat/README.md); for v8 challenge-proof encoding and golden vectors, see [redeem-proof.md](redeem-proof.md) and [redeem-proof.json](redeem-proof.json); for coordinated v8 rollout and refusal behavior, see [docs/guides/migration-sidecar-protocol-v8.md](../../docs/guides/migration-sidecar-protocol-v8.md). The historical stdio v7 baseline text below is retained verbatim for reference.
 
 The frozen wire/control and store contract is
 [tailcat-cycle-fix](../../docs/design/tailcat-cycle-fix-contract-2026-10-27.md)

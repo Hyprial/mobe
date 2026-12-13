@@ -2,6 +2,8 @@
 
 管理员运行 `mobe org invite <org>`，把输出中的链接私下交给加入者。加入者运行 `mobe org join -`，从标准输入提供链接。签发时不会新增空间成员。首个成功兑换的设备取得目录空间的 `rw` 和 ACL 空间的 `ro` 成员资格，authority 将兑换记录绑定到该设备的派生公钥。链接最多有效一小时。
 
+在现行 stdio v8 与对端控制协议 v2 下，外层邀请链接仍为 v3，但兑换阶段只在 authority 本机存储中校验并原子提交绑定与名册结果，不再通过实时回调直接写入 OrgFS。随后由 authority 的组织维护任务读取已提交的 `invite-decisions` 并对账补齐目录空间的 `rw` 与 ACL 空间的 `ro` 席位；Tailcat 兑换成功仅表示网络阶段已提交，不代表 OrgFS 席位已立即可见。配套升级与拒绝行为见 [stdio v8 升级指南](migration-sidecar-protocol-v8.md)。
+
 ## 使用组织地址申请加入
 
 在组织的 authority 设备上，拥有邀请权限的管理员运行 `mobe org request-policy set <org> --accept`，然后用 `mobe org address <org>` 取得可公开分享的组织地址。申请方登录同一身份服务后运行 `mobe org request -`，从标准输入提供地址。成功时命令会返回加入步骤，设备取得成员资格。

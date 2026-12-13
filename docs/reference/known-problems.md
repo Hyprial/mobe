@@ -252,7 +252,7 @@
 | KP-448 | OrgFS 创建空间的通告丢失后，读者加入未能恢复 | 待修（2026-12-13）。保留原有严格 XFAIL |
 | KP-449 | PAC 旧投递扫描先截取 128 行，可能漏掉排在后面的有效投递 | 待修（2026-12-13）。由卡片 `af23508b` 跟踪 |
 | KP-450 | Tailnet 快速合入后，架构评审可能没有对应 PR 头的结论 | 按提交核对分片与评审，缺失结论保留 UNKNOWN |
-| KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 只保留草稿，重启演练前复查。对应 21 项在 v7 对照中通过 |
+| KP-451 | 归档的 v8 演练 #826 有 21 个 pytest 用例失败 | 已解决（#846 N10 激活与 #851 N11 退场后，原 21 项在精确 N10 与 N12 钉定 27 项焦点运行中全部通过；#846 运行时 actor-turn-waits 发现另案修复） |
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待查。核对当前连接的收发顺序和关闭观测的代次 |
 | KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | KP-443 的后续 CI 观测。两边 macOS 单跑均通过，Linux 分片触发原因待查 |
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 按完整头提交与 gate 完成时序复查，缺失结论保留 UNKNOWN |
@@ -4011,6 +4011,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 评审。运行 `49113636051` 的 `actor-turn-waits` 为 FAILURE，报告找不到与头提交和合并提交均匹配的已完成门禁运行。`architecture-review` 为 FAILURE，指向 `actor-turn-waits`。
 - 影响与对照。仅在未合入的演练中观察到上述失败。Linux 隔离环境按测试 ID 对照，v7 `aaed42de8a` 上前两片涉及的两个文件共 16 项通过，`15b83a68b2` 上后两片涉及的四个文件分别有 58 项和 32 项通过，覆盖全部 21 个失败用例。
 - 规避与决定。保留归档草稿，不合入。若重启 v8，由 Tailnet 维护者先核对 `tests/support/tailnet_membership.py` 读取的 `generation` 和夹具写入值，再复查其余错误并重跑上述六个文件及评审。
+- 状态更新（2026-12-13，N10 `#846` / N12 验收）。重开后的 v8 激活 `#846`（头 `827c1c452a5677d7d8cb25da47a6d9d4940457ad`，合入 `c18cdff4cf9f5d28cb2a45108108d717a19da1c3`）在 `FakeMembershipSidecar` 补齐默认 `generation` 并在 OrgFS ACL 写入失败用例中对齐 v8 的 `not-a-member` 预期。21 个历史失败测试 ID 连同 5 项 `#835` 激活测试与父级门控用例共 27 项，在精确 N10 头与 N12 钉定合入 `829a9209d6e46929fb6a75af0a150da46cd78896` 的隔离 Linux 焦点运行中全部通过（27 passed）。`#846` 在托管分片观测到的运行时 `actor-turn-waits` 发现与修复另案跟踪，不并入本条。
 
 ## KP-452 Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭
 
