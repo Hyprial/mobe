@@ -15,6 +15,7 @@ import tempfile
 from mobe.daemon import ensure_device_key
 from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
+from mobe.core.edge.services.tailnet import TailnetService
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -72,7 +73,7 @@ def run(binary, relay_binary):
             def service():
                 return OrgNetworkService(fs=runtime.facade, home=homes[0], node_id='a1', owner=OWNER,
                                          invalid_devices=InvalidDeviceQuarantine(), owner_cell_roster=lambda _org: existing_roster,
-                                         membership_request=controllers[0].membership_request,
+                                         tailnet=TailnetService(home=homes[0], rpc=controllers[0].membership_request),
                                          read_own_address=lambda: address_path(homes[0]).read_text().strip())
 
             created = service().create(ORG)
