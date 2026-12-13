@@ -1,9 +1,9 @@
 /**
  * Decision record (conversation recap blocks #746, 2026-12-13):
  * - Recaps are typed blocks (`kind: 'recap'`) returned inline by `conversations.history`, never separate anchored
- *   records. Legacy `conversations.recap.*` status/request/list/tags.add methods and superseded state are removed.
+ *   records.
  * - Editing body and tags goes through author-only `conversations.block.edit`; publish and unpublish go through
- *   the idempotent `feed.publish` boolean switch.
+ *   the idempotent `feed.blocks.publish` boolean switch.
  */
 import type { FeedWriteOutcome } from '../../../feed';
 

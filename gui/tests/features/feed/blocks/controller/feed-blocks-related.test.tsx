@@ -30,7 +30,7 @@ describe('与我有关', () => {
     expect(view.calls.some((call) => call.method === 'feed.blocks.read')).toBe(false);
   });
 
-  it('clears an unread related event via unified feed.read({ items: [{ conversationId, blockId: messageId }] })', async () => {
+  it('clears an unread related event via unified feed.blocks.read({ items: [{ conversationId, blockId: messageId }] })', async () => {
     const view = await renderFeed({}, { route: { filter: { kind: 'related' } } });
     await view.settled();
     const unreadEvent = view.current().model.related.find((item) => item.unread)!;

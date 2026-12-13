@@ -3,10 +3,10 @@
  * - The route is the only filter state. Every block is keyed by `(conversationId, blockId)` (`feedBlockKey`);
  *   no `postId` or separate feed post store exists.
  * - Like, save and unpublish show the daemon's accepted answer, never a guess. Unpublish calls
- *   `feed.publish({ conversationId, blockId, published: false })` and removes the card from the feed immediately
+ *   `feed.blocks.publish({ conversationId, blockId, published: false })` and removes the card from the feed immediately
  *   while leaving the original recap block in its conversation.
  * - Unread clears only after the dwell rule (1200 ms fully visible, window focused, no popover open) through
- *   unified `feed.read({ items: [{ conversationId, blockId }] })` (for related events `blockId = event.messageId`).
+ *   unified `feed.blocks.read({ items: [{ conversationId, blockId }] })` (for related events `blockId = event.messageId`).
  * - `route.shareLink` resolves `mobe://feed/<conversationId>/<blockId>` via `feed.blocks.ref.resolve` and lands on
  *   `{ page: 'feed', block: { conversationId, blockId } }`.
  */
@@ -15,7 +15,7 @@ import { useAvatars, type AvatarPorts } from '../../../avatar';
 import type { FeedBlockRef, FeedFilter, GuiRoute } from '../../../../state/routes';
 import type { FeedBlocksApi } from './feed-blocks-api';
 import { FEED_COPY, NOT_JOINED, isBlockGone, type FeedReadOutcome, type FeedWriteOutcome } from './feed-blocks-outcomes';
-import { feedBlockKey, feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedBlocksRoute, type FeedList } from './feed-blocks-filter';
+import { feedBlockKey, feedHeader, feedListOf, feedListParams, feedRoute, routeForList, type FeedList } from './feed-blocks-filter';
 import { isFeedRef } from './feed-blocks-ref';
 import { refreshFeedStatus } from './feed-blocks-store';
 import {
@@ -47,7 +47,7 @@ export interface FeedControllerInput {
   readonly route: { readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string };
   readonly viewedOrg: string | null;
   readonly popoverOpen: boolean;
-  readonly navigate: (route: GuiRoute | FeedBlocksRoute) => void;
+  readonly navigate: (route: GuiRoute) => void;
   readonly toast: (message: string) => void;
   readonly notifyUnavailable: (subject: string, detail: { readonly source?: string; readonly code?: string }) => void;
   readonly clipboard?: FeedClipboard | null;

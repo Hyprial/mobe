@@ -7,15 +7,8 @@
  * - A targeted feed item is identified by `(conversationId, blockId)` (`FeedBlockRef`), keyed locally as
  *   `${conversationId}/${blockId}`. No `postId` exists.
  */
-import type { FeedListParams } from '../../../../client/generated/types';
-import type { FeedBlockRef, FeedFilter } from '../../../../state/routes';
-
-export interface FeedBlocksRoute {
-  readonly page: 'feed';
-  readonly filter?: FeedFilter;
-  readonly block?: FeedBlockRef;
-  readonly shareLink?: string;
-}
+import type { FeedBlocksListParams } from '../../../../client/generated/types';
+import type { FeedBlockRef, FeedFilter, GuiRoute } from '../../../../state/routes';
 
 export type FeedList = 'all' | 'liked' | 'saved' | 'related';
 
@@ -50,7 +43,7 @@ export function feedListOf(filter: FeedFilter | undefined): FeedList {
 }
 
 /** `feed.blocks.list` parameters for a filter, or null for 「与我有关」 which reads `feed.blocks.related.list`. */
-export function feedListParams(filter: FeedFilter | undefined, org: string | null, cursor?: string | null): FeedListParams | null {
+export function feedListParams(filter: FeedFilter | undefined, org: string | null, cursor?: string | null): FeedBlocksListParams | null {
   if (filter?.kind === 'related') return null;
   const list = filter?.kind === 'liked' || filter?.kind === 'saved' ? filter.kind : 'all';
   return {
@@ -63,7 +56,7 @@ export function feedListParams(filter: FeedFilter | undefined, org: string | nul
   };
 }
 
-export function feedRoute(filter?: FeedFilter, block?: FeedBlockRef): FeedBlocksRoute {
+export function feedRoute(filter?: FeedFilter, block?: FeedBlockRef): GuiRoute {
   return {
     page: 'feed',
     ...(filter === undefined ? {} : { filter }),
@@ -71,7 +64,7 @@ export function feedRoute(filter?: FeedFilter, block?: FeedBlockRef): FeedBlocks
   };
 }
 
-export function routeForList(list: FeedList): FeedBlocksRoute {
+export function routeForList(list: FeedList): GuiRoute {
   return list === 'all' ? feedRoute() : feedRoute({ kind: list });
 }
 

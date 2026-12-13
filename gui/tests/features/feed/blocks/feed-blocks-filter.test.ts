@@ -8,7 +8,7 @@ import {
 } from '../../../../src/features/feed/impl/blocks/feed-blocks-filter';
 
 describe('feed filters', () => {
-  it('maps each filter to feed.list parameters with org, never orgId', () => {
+  it('maps each filter to feed.blocks.list parameters with org, never orgId', () => {
     expect(feedListParams(undefined, 'group-mobe-dev')).toEqual({ list: 'all', limit: 20, org: 'group-mobe-dev' });
     expect(feedListParams({ kind: 'tag', tag: 'design' }, null)).toEqual({ list: 'all', limit: 20, tag: 'design' });
     expect(feedListParams({ kind: 'conversation', conversationId: 'g.x' }, 'o')).toEqual({

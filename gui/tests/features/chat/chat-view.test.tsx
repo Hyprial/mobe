@@ -343,7 +343,7 @@ describe('Recap in the connected chat', () => {
     }));
     const viewBtn = await within(card).findByRole('button', { name: '查看动态' });
     fireEvent.click(viewBtn);
-    expect(navigate).toHaveBeenCalledWith({ page: 'feed', filter: { kind: 'conversation', conversationId: GROUP } });
+    expect(navigate).toHaveBeenCalledWith({ page: 'feed', block: { conversationId: GROUP, blockId: 'b.recap1' } });
     fireEvent.click(within(card).getByRole('button', { name: '下架' }));
     await waitFor(() => expect(setPublished).toHaveBeenCalledWith({
       conversationId: GROUP,
