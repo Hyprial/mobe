@@ -3934,7 +3934,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-443 Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列
 
-- 现象与影响。2026-12-13，#800 的 [gate 49060813033，pytest (4)](https://github.com/Hyprial/mobe/actions/runs/49060813033/job/150911710561) 出现 1 次失败，同一分片通过 10,619 项，跳过 21 项。`tests/daemon/transport/inbox/test_zenoh_inbox_integration.py` 中的 `test_ack_received_status_settles_restarted_sender_idempotently` 已确认接收方持久记录为 `ACK_RECEIVED`。发送方重启后，首次 `retry_due` 返回 `accepted=True`、`queued=True`，第 148 行要求 `queued=False`。目前只确认测试失败，未确认发生消息丢失或重复投递。
+- 现象与影响。2026-12-13，#800 的 gate 运行 `49060813033`、pytest (4) 作业 `150911710561` 出现 1 次失败，同一分片通过 10,619 项，跳过 21 项。`tests/daemon/transport/inbox/test_zenoh_inbox_integration.py` 中的 `test_ack_received_status_settles_restarted_sender_idempotently` 已确认接收方持久记录为 `ACK_RECEIVED`。发送方重启后，首次 `retry_due` 返回 `accepted=True`、`queued=True`，第 148 行要求 `queued=False`。目前只确认测试失败，未确认发生消息丢失或重复投递。
 - 对照。CI 合并版本 `a8061badf5` 与其 dev 父版本 `2a09dd9638` 的收件箱、传输实现和该测试没有差异。两边原样单跑均通过。另用进程内测试夹具包裹 `DeliveryStatusEndpoint._answer`，只在返回已提交的 ACK 帧之前等待，并记录 `query_delivery_status` 的耗时及记录数。延迟 20 ms 时，两边分别耗时 25 ms 和 24 ms，各收到一条记录，用例通过。延迟 450 ms 时，分别耗时 268 ms 和 270 ms，均未收到记录，复现第 148 行失败。
 - 原因边界。测试为重启后的传输设置 250 ms 回执预算。`links/zenoh_link.py:147` 将它传给状态查询，`links/pull.py:731` 用它等待回复。超时可以产生相同现象。首次 CI 未记录该次查询的耗时和返回帧，实际触发原因仍为 UNKNOWN。
 - 规避与决定。待查。保留断言和原超时，先单跑该用例，再仅重跑失败作业一次。由消息投递与 Zenoh 收件箱维护者跟进，复现时记录查询就绪时间、回复帧和发送方重试时间线。
