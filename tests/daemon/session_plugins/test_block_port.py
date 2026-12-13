@@ -194,3 +194,74 @@ def test_close_cancels_queued_turn_within_bound(golden_daemon, monkeypatch):
         release.set()
     assert host.wait_idle(3) and host.close(3)
     assert called == [groups[0]]
+
+
+@pytest.mark.parametrize("direct", [False, True], ids=["group", "direct"])
+def test_turn_repairs_coverage_after_send_without_posting_twice(golden_daemon, monkeypatch, direct):
+    from mobe.core.app.application.messaging import session_writes
+    from mobe.core.app.application.messaging.inbox_surface.blocks import read_block_edit
+    from mobe.core.app.session_plugins import SessionPluginConfig, SessionPluginHost
+    from mobe.core.domain.messaging.interface import stable_agent_block_id
+    from tests.daemon.conversations.document.document_support import ALPHA, BETA, cell_of, record_daemon
+
+    if direct:
+        boot = record_daemon(golden_daemon, monkeypatch)
+        actor, author = BETA, boot.app.agents.require("beta").agent_id
+        cid = cell_of(ALPHA, BETA, "design")
+    else:
+        boot = group_daemon(golden_daemon, monkeypatch)
+        actor, author = boot.address("alpha"), boot.agent_id("alpha")
+        cid = make_group(boot)
+    expected = stable_agent_block_id(cid, author, "recap")
+    calls = []
+    interrupted = []
+
+    def crash(**kwargs):
+        interrupted.append(kwargs["block_id"])
+        raise RuntimeError("interrupted after send")
+
+    class Writer:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            block = ctx.own_block("recap")
+            rows = ctx.new_visible_messages()[:ctx.config.max_input_messages]
+            cursor = rows[-1].effective_cursor
+            calls.append((block, cursor))
+            if block is None:
+                ctx.write_block(kind="recap", body="initial", covered_cursor=cursor)
+            else:
+                ctx.edit_own_block(block_id=block.block_id, body="repaired", covered_cursor=cursor)
+
+    for turn_index in range(2):
+        did = f"turn-{turn_index}"
+        if direct:
+            did = boot.send(ALPHA, BETA, "design", did)
+            boot.settle()
+        else:
+            speech = send(boot, cid, did, key=did)
+            deliver_row(boot, cid, speech["messageId"], "alpha", row_id=did)
+        with monkeypatch.context() as patch:
+            if not turn_index:
+                patch.setattr(session_writes, "mark_session_block", lambda app, **kwargs: crash(**kwargs))
+            host = SessionPluginHost(
+                plugins=(Writer(),), conversation_port=session_writes.conversation_port(boot.app),
+                inbox=boot.app._inbox, max_retries=0, config_reader=lambda _: SessionPluginConfig(max_input_messages=1),
+            )
+            try:
+                host.observe(event(actor, did, cid))
+                assert host.wait_idle()
+            finally:
+                assert host.close()
+        if direct:
+            boot.settle()
+            entries = boot.history(ALPHA, cid)["entries"]
+        else:
+            entries = messages(boot, cid)
+        [recap] = [row for row in entries if row["kind"] == "recap"]
+        assert recap["blockId"] == expected
+        assert interrupted == [expected]
+        assert recap["message"] == ("repaired" if turn_index else "initial")
+    assert calls[0][0] is None and calls[1][0].covered_cursor is None
+    edit = read_block_edit(boot.app, conversation_id=cid, block_id=expected)
+    assert edit.plugin_name == "recap" and edit.covered_cursor == calls[0][1] == calls[1][1]

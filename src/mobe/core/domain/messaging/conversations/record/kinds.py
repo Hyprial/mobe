@@ -177,7 +177,9 @@ class BlockEdit:
     @classmethod
     def from_wire(cls, raw: str, *, expected_block_id: str) -> BlockEdit | None:
         doc = _load_wire(raw, BLOCK_EDIT_FORMAT)
-        if doc is None:
+        if doc is None or doc.keys() - {
+            "format", "blockId", "author", "message", "editedAtMs", "tags", "pluginName", "coveredCursor",
+        }:
             return None
         bid, author, msg, at_ms = _non_empty(doc.get("blockId")), _non_empty(doc.get("author")), doc.get("message"), _non_neg_int(doc.get("editedAtMs"))
         if bid is None or bid != expected_block_id or author is None or not isinstance(msg, str) or at_ms is None:

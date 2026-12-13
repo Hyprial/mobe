@@ -109,6 +109,7 @@ class _SessionWrites:
         return messages
 
     def read_own_block(self, binding: TurnCompletion, plugin_name: str) -> SessionBlock | None:
+        """A confirmed post can predate its coverage write. Revisit it from the start."""
         require_active_turn(binding)
         actor, cid = binding.agent_id, binding.conversation_id
         author = self._principal(actor)
@@ -117,12 +118,14 @@ class _SessionWrites:
         if item is None:
             return None
         coverage = read_overlays(self.app, cid).coverage(bid, author)
-        if (item.get("author") not in (author, actor) or not coverage
-                or coverage.plugin_name != plugin_name or item.get("bodyOmitted")):
+        if item.get("author") not in (author, actor) or item.get("bodyOmitted"):
             raise SessionBlockPermissionError("not this plugin's authored block")
+        if coverage is not None and coverage.plugin_name != plugin_name:
+            raise SessionBlockPermissionError("block belongs to another plugin")
+        cursor = coverage.covered_cursor if coverage else None
         return SessionBlock(
             bid, cid, item["kind"], actor, item["message"], tuple(item.get("tags", ())),
-            item["createdAtMs"], item.get("editedAtMs"), coverage.covered_cursor, plugin_name,
+            item["createdAtMs"], item.get("editedAtMs"), cursor, plugin_name,
         )
 
     def write(self, *, binding: TurnCompletion, kind: str, body: str,
