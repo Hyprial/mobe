@@ -1,11 +1,4 @@
-"""Author-only block editing for direct and group conversations (Slice 3).
-
-Pins external ``conversations.block.edit`` and the internal plugin own-edit
-port ``edit_own_block_as_agent`` on both direct (``c.``) and group (``g.``)
-conversations, verifying author-only checks, history projection updates,
-optional internal plugin metadata isolation, and preservation of immutable
-direct body release digests.
-"""
+"""Author-only block edits, history projections and immutable delivery digests."""
 
 from __future__ import annotations
 
@@ -15,11 +8,6 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.application.messaging.inbox_surface.blocks import (
-    edit_own_block_as_agent,
-    read_block_edit,
-    read_block_edits,
-)
 from mobe.core.domain.messaging.conversations import (
     BlockStore,
     ConversationBodies,
@@ -153,37 +141,3 @@ def test_direct_block_edit_preserves_body_release_digest(
     assert resolved is not None
     assert hashlib.sha256(resolved).hexdigest() == original_sha
     assert json.loads(resolved)["message"] == "original direct recap"
-
-
-def test_internal_plugin_own_edit_port_stores_private_cursor_metadata(
-    golden_daemon, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    booted = group_daemon(golden_daemon, monkeypatch)
-    group = make_group(booted)
-    agent_uri = booted.app.agents.require("alpha").uri
-    recap = send(booted, group, "turn 1 recap", "alpha", key="plugin-recap-1", kind="recap", tags=["auto"])
-    owner_recap = send(booted, group, "owner recap", OWNER, key="plugin-owner-recap", kind="recap", tags=["human"])
-
-    edited = edit_own_block_as_agent(
-        booted.app, agent_uri=agent_uri, conversation_id=group, block_id=recap["messageId"],
-        message="turn 2 recap", tags=["auto", "updated"], plugin_name="recap", plugin_cursor="1700000002000:msg-2",
-    )
-    assert edited["message"] == "turn 2 recap" and edited["tags"] == ["auto", "updated"]
-    assert "pluginName" not in edited and "pluginCursor" not in edited
-
-    stored_edit = read_block_edit(booted.app, conversation_id=group, block_id=recap["messageId"])
-    assert stored_edit is not None
-    assert stored_edit.plugin_name == "recap" and stored_edit.plugin_cursor == "1700000002000:msg-2"
-    assert read_block_edits(booted.app, conversation_id=group) == {recap["messageId"]: stored_edit}
-
-    projected = {e["messageId"]: e for e in messages(booted, group)}[recap["messageId"]]
-    assert projected["message"] == "turn 2 recap" and projected["tags"] == ["auto", "updated"]
-    assert projected["editedAtMs"] == edited["editedAtMs"]
-    assert "pluginName" not in projected and "pluginCursor" not in projected
-
-    with pytest.raises(DaemonRequestError) as wrong_author:
-        edit_own_block_as_agent(
-            booted.app, agent_uri=agent_uri, conversation_id=group, block_id=owner_recap["messageId"],
-            message="cannot edit owner", plugin_name="recap", plugin_cursor="cursor-x",
-        )
-    assert wrong_author.value.code == ipc_errors.CALLER_NOT_AUTHORIZED

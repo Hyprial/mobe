@@ -1,14 +1,4 @@
-"""Author-only block editing for external IPC and internal session plugins.
-
-Decision notes (feed/recap Slice 3, #746 §2 & §3, 2026-12-13):
-- ``conversations.block.edit`` and internal ``edit_own_block_as_agent`` share
-  the same membership, existence, author-only and recap-tag validation path.
-- Only the original block author may edit; even the conversation owner is
-  refused with ``CALLER_NOT_AUTHORIZED`` when editing another member's block.
-- Optional ``plugin_name`` / ``plugin_cursor`` metadata is accepted only by
-  ``edit_own_block_as_agent`` and stored on ``edit:<blockId>``; external API
-  responses and history projections never accept or expose those fields.
-"""
+"""Author-only edits. The daemon resolves the caller from the authenticated request."""
 
 from __future__ import annotations
 
@@ -23,7 +13,7 @@ from mobe.core.domain.messaging.interface import (
     parse_block_overlays,
     tags_for,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment, parse_agent_uri
+from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
 from ..groups.requests import fold_group_values
 from .policy import (
@@ -32,7 +22,6 @@ from .policy import (
     mutate_overlay,
     not_authorized,
     not_member,
-    principal_for_address,
     read_overlays,
     require_conversation_id,
     require_non_empty,
@@ -55,19 +44,16 @@ def _validate_tags(value: object) -> tuple[str, ...]:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from None
 
 
-def _validate_plugin_field(value: object, field: str) -> str | None:
-    if value is None:
-        return None
-    if not isinstance(value, str) or not value.strip():
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, f"{field} must be a non-empty string")
-    return value
+def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
+    """Edit an existing block as the authenticated posting principal."""
 
-
-def _perform_edit(
-    app: Any, *, caller_subject: str, caller_id: str | None, conversation_id: str, block_id: str,
-    has_message: bool, raw_message: object, has_tags: bool, raw_tags: object,
-    plugin_name: str | None = None, plugin_cursor: str | None = None,
-) -> dict[str, Any]:
+    caller_subject, caller_id = caller_principal(app, "conversations.block.edit", params, trusted_origin)
+    conversation_id = require_conversation_id(params.get("conversationId"))
+    block_id = require_non_empty(params.get("blockId"), "blockId")
+    raw_message = params.get("message")
+    raw_tags = params.get("tags")
+    has_message = raw_message is not None
+    has_tags = raw_tags is not None
     if not has_message and not has_tags:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "at least one of message or tags is required")
     message = _validate_message(raw_message) if has_message else None
@@ -112,8 +98,8 @@ def _perform_edit(
             )
             edit = BlockEdit(
                 block_id, str(caller_id), final_msg, edited_at_ms, final_tags,
-                plugin_name if plugin_name is not None else (prev.plugin_name if prev else None),
-                plugin_cursor if plugin_cursor is not None else (prev.plugin_cursor if prev else None),
+                prev.plugin_name if prev else None,
+                prev.plugin_cursor if prev else None,
             )
             wire = edit.to_wire()
             require_overlay_size(wire)
@@ -134,39 +120,6 @@ def _perform_edit(
     return result
 
 
-def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
-    """``conversations.block.edit``: author-only edit of an ordinary message or recap block."""
-
-    caller_subject, caller_id = caller_principal(app, "conversations.block.edit", params, trusted_origin)
-    return _perform_edit(
-        app, caller_subject=caller_subject, caller_id=caller_id,
-        conversation_id=require_conversation_id(params.get("conversationId")),
-        block_id=require_non_empty(params.get("blockId"), "blockId"),
-        has_message="message" in params and params["message"] is not None, raw_message=params.get("message"),
-        has_tags="tags" in params and params["tags"] is not None, raw_tags=params.get("tags"),
-    )
-
-
-def edit_own_block_as_agent(
-    app: Any, *, agent_uri: str, conversation_id: str, block_id: str,
-    message: str | None = None, tags: list[str] | tuple[str, ...] | None = None,
-    plugin_name: str | None = None, plugin_cursor: str | None = None,
-) -> dict[str, Any]:
-    """Internal own-block edit port for session plugins acting as an authenticated agent."""
-
-    if not isinstance(agent_uri, str) or parse_agent_uri(agent_uri) is None:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "agent_uri must be a canonical agent URI")
-    return _perform_edit(
-        app, caller_subject=agent_uri, caller_id=principal_for_address(app, agent_uri),
-        conversation_id=require_conversation_id(conversation_id),
-        block_id=require_non_empty(block_id, "blockId"),
-        has_message=message is not None, raw_message=message,
-        has_tags=tags is not None, raw_tags=tags,
-        plugin_name=_validate_plugin_field(plugin_name, "plugin_name"),
-        plugin_cursor=_validate_plugin_field(plugin_cursor, "plugin_cursor"),
-    )
-
-
 def read_block_edits(app: Any, *, conversation_id: str) -> dict[str, BlockEdit]:
     """Read all stored ``BlockEdit`` overlays for *conversation_id*."""
 
@@ -179,4 +132,4 @@ def read_block_edit(app: Any, *, conversation_id: str, block_id: str) -> BlockEd
     return read_block_edits(app, conversation_id=conversation_id).get(require_non_empty(block_id, "blockId"))
 
 
-__all__ = ["edit_block", "edit_own_block_as_agent", "read_block_edit", "read_block_edits"]
+__all__ = ["edit_block", "read_block_edit", "read_block_edits"]
