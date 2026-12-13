@@ -12,8 +12,8 @@ from __future__ import annotations
 from mobe.kernel import MethodExampleSet, ipc_errors
 
 from ...daemon.declared import empty, invalid_case, refused, success
+from ..blocks.examples import DIRECT_ID
 from ..group_examples import GROUP_ID, REVIEWER_ID, WORKER_ID
-from ..recap.examples import DIRECT_ID
 
 DEFAULT_ID = "c.defaultconversationaaaaaaa"
 UNKNOWN_GROUP = "g.unknowngroupaaaaaaaaaaaaaa"

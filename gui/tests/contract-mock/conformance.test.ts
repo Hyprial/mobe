@@ -514,13 +514,13 @@ describe('the comparator and the selection rule can fail', () => {
   }
 
   it('selects the example that names the one key a request supplies', () => {
-    const feed = table.methods['feed.list'];
-    const tag = exampleParams('feed.list', 'by-tag').tag;
-    const conversationId = exampleParams('feed.list', 'by-conversation').conversationId;
+    const feed = table.methods['feed.blocks.list'];
+    const tag = exampleParams('feed.blocks.list', 'by-tag').tag;
+    const conversationId = exampleParams('feed.blocks.list', 'by-conversation').conversationId;
     expect(selectCase(feed, 'success', undefined, { tag })?.name).toBe('by-tag');
     expect(selectCase(feed, 'success', undefined, { conversationId })?.name).toBe('by-conversation');
     expect(selectCase(feed, 'success', undefined, { list: 'liked' })?.name).toBe('liked');
-    expect(selectCase(feed, 'success', undefined, {})?.name).toBe('all-posts');
+    expect(selectCase(feed, 'success', undefined, {})?.name).toBe('all-items');
   });
 
   it('answers a batch read with any subject list from its fixed example', () => {

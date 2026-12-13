@@ -14,8 +14,7 @@ Decision notes (feed/recap #746 §4 & §5, 2026-12-13):
   remaining nine query and interaction methods (``list``, ``get``, ``like.set``,
   ``save.set``, ``read``, ``related.list``, ``status``, ``replies.list``,
   ``ref.resolve``) are bound to ``mobe.core.app.application.messaging.feed``
-  via ``app._ipc_feed_request`` (Slice 4c).  Legacy ``feed.*`` stays untouched
-  and ``DeclaredOnly`` in ``request_catalog/feed/__init__.py``.
+  via ``app._ipc_feed_request``. The old post-based methods have been removed.
 """
 
 from __future__ import annotations

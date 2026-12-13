@@ -22,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 165;
-const APPROVED_METHOD_COUNT = 271;
+const APPROVED_HTTP_COUNT = 151;
+const APPROVED_METHOD_COUNT = 257;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -123,10 +123,6 @@ describe('daemon request HTTP projection gap', () => {
       'conversations.find',
       'conversations.members.publish.set',
       'conversations.read.mark',
-      'conversations.recap.request',
-      'conversations.recap.status',
-      'conversations.recap.tags.add',
-      'conversations.recaps.list',
       'conversations.title.set',
       'conversations.unread.list',
       'daemon.proxy.get',
@@ -144,16 +140,6 @@ describe('daemon request HTTP projection gap', () => {
       'feed.blocks.replies.list',
       'feed.blocks.save.set',
       'feed.blocks.status',
-      'feed.get',
-      'feed.like.set',
-      'feed.list',
-      'feed.publish',
-      'feed.read',
-      'feed.ref.resolve',
-      'feed.related.list',
-      'feed.replies.list',
-      'feed.save.set',
-      'feed.status',
       'notifications.list',
       'notifications.seen',
       'notifications.status',
@@ -215,6 +201,25 @@ describe('daemon request HTTP projection gap', () => {
   it('exposes the cell-model conversation reads, keeping attach IPC-only and retiring link/threads', () => {
     for (const method of ['conversations.list', 'conversations.history']) {
       expect(ids.has(method), method).toBe(true);
+    }
+    for (const method of [
+      'conversations.recap.request',
+      'conversations.recap.status',
+      'conversations.recap.tags.add',
+      'conversations.recaps.list',
+      'feed.get',
+      'feed.like.set',
+      'feed.list',
+      'feed.publish',
+      'feed.read',
+      'feed.ref.resolve',
+      'feed.related.list',
+      'feed.replies.list',
+      'feed.save.set',
+      'feed.status',
+    ]) {
+      expect(declared.has(method), method).toBe(false);
+      expect(ids.has(method), method).toBe(false);
     }
     for (const method of ['threads.get', 'threads.list', 'link.list', 'link.stats', 'link.add', 'link.drop']) {
       expect(ids.has(method), method).toBe(false);
