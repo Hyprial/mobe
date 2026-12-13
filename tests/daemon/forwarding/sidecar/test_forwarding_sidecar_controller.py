@@ -14,6 +14,7 @@ from mobe.core.edge.services.forwarding import (
 )
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 from tests.support.windows_suite.host import pid_alive
 
 
@@ -315,7 +316,7 @@ def test_daemon_starts_the_configured_candidate_sidecar_and_dials_the_slot_set(
 ) -> None:
     from mobe.core.edge.services.forwarding.slots import slot_endpoints
 
-    home = tmp_path / "home"
+    home = direct_sidecar_home(tmp_path)
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
@@ -353,7 +354,7 @@ def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
 ) -> None:
     from mobe.core.edge.services.forwarding.slots import slot_endpoints
 
-    home = tmp_path / "home"
+    home = direct_sidecar_home(tmp_path)
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", '["/missing/candidate","forward"]')
     monkeypatch.setenv("MOBE_FORWARDING_UP", json.dumps(_up(tmp_path)))
@@ -386,6 +387,7 @@ def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
     # (the relaunch timer is cancelled by _close; how many of its attempts
     # landed before that is timing and not asserted here).
     assert names[0] == "zenoh.forwarding.start_failed"
+    assert events[0][1]["errorType"] == "FileNotFoundError"
     assert "zenoh.forwarding.restarting" in names
     restarting = [
         fields for event, fields in events if event == "zenoh.forwarding.restarting"
