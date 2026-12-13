@@ -32,3 +32,4 @@
 {"v":7,"op":"tailnet-shutdown","requestId":"tailnet-shutdown-1","params":{"operationId":"delete-org-1","tailnetId":"org-space","expectedRevision":3,"confirmed":true,"reason":"org-delete"}}
 {"v":7,"op":"tailnet-forget","requestId":"tailnet-forget-1","params":{"operationId":"forget-delete-org-1","tailnetId":"org-space","orgDeleted":true}}
 {"v":7,"op":"tailnet-forget","requestId":"tailnet-forget-left-1","params":{"operationId":"forget-leave-org-1","tailnetId":"org-space","left":true}}
+{"v":7,"op":"invite-withdraw","requestId":"withdraw","params":{"operationId":"withdraw-1","tailnetId":"org-space","inviteId":"issued-1","generation":"invite-1"}}

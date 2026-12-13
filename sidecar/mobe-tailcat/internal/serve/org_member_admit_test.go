@@ -120,10 +120,18 @@ func TestMemberAdmitBrokerCorrelatedReplies(t *testing.T) {
 		}{
 			{"wrong version", func(id string) string { return `{"v":6,"op":"org-member-admitted","requestId":"` + id + `","code":""}` }},
 			{"missing code", func(id string) string { return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `"}` }},
-			{"null code", func(id string) string { return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":null}` }},
-			{"extra field", func(id string) string { return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"","extra":1}` }},
-			{"duplicate key", func(id string) string { return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"BAD","code":""}` }},
-			{"unsafe code", func(id string) string { return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"bad code with spaces"}` }},
+			{"null code", func(id string) string {
+				return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":null}`
+			}},
+			{"extra field", func(id string) string {
+				return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"","extra":1}`
+			}},
+			{"duplicate key", func(id string) string {
+				return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"BAD","code":""}`
+			}},
+			{"unsafe code", func(id string) string {
+				return `{"v":7,"op":"org-member-admitted","requestId":"` + id + `","code":"bad code with spaces"}`
+			}},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -260,6 +268,40 @@ func TestInviteV3RedeemCallbackEndToEndThroughServe(t *testing.T) {
 	initRes := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "init-1" })
 	if initRes.Event != "membership-result" {
 		t.Fatalf("init failed: %+v", initRes)
+	}
+
+	sendMap(t, auth, map[string]any{
+		"v": 7, "op": "invite-create", "requestId": "cancel-create",
+		"params": membership.CreateParams{OperationID: "grant", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()},
+	})
+	grant := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "cancel-create" })
+	var unused struct {
+		Invite membership.InviteV3 `json:"invite"`
+	}
+	if grant.Event != "membership-result" || json.Unmarshal(grant.Data, &unused) != nil || unused.Invite.InviteID == "" {
+		t.Fatalf("issue before withdrawal: %s", grant.Code)
+	}
+	cancel := map[string]any{
+		"v": 7, "op": "invite-withdraw", "requestId": "cancel",
+		"params": membership.WithdrawParams{OperationID: "withdraw", TailnetID: "tn-root", InviteID: unused.Invite.InviteID, Generation: "grant"},
+	}
+	sendMap(t, joiner, cancel)
+	denied := waitEvent(t, joiner, func(e proto.Event) bool { return e.RequestID == "cancel" })
+	if denied.Event != "error" || denied.Code != "AUTHORITY_REQUIRED" {
+		t.Fatalf("non-issuer withdrawal: %s %s", denied.Event, denied.Code)
+	}
+	sendMap(t, auth, cancel)
+	withdrawn := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "cancel" })
+	if withdrawn.Event != "membership-result" || withdrawn.Op != "invite-withdraw" || membership.ValidateResult(withdrawn.Op, withdrawn.Data) != nil {
+		t.Fatalf("issuer withdrawal: %s %s", withdrawn.Event, withdrawn.Code)
+	}
+	sendMap(t, joiner, map[string]any{
+		"v": 7, "op": "invite-redeem", "requestId": "after-cancel",
+		"params": membership.RedeemParams{OperationID: "use-cancelled", Invite: unused.Invite},
+	})
+	refused := waitEvent(t, joiner, func(e proto.Event) bool { return e.RequestID == "after-cancel" })
+	if refused.Event != "error" || refused.Code != "INVITE_INVALID" {
+		t.Fatalf("redeem after withdrawal: %s %s", refused.Event, refused.Code)
 	}
 
 	sendMap(t, auth, map[string]any{

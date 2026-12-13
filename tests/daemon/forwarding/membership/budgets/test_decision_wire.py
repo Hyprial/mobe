@@ -1,4 +1,4 @@
-"""Exercise the next membership wire through injected tables, keeping serving v7 closed."""
+"""Exercise the next membership wire through injected tables, keeping decision paging staged."""
 
 from types import SimpleNamespace
 
@@ -17,18 +17,17 @@ DECISIONS = {"invite-decisions", "invite-withdraw"}
 def test_serving_membership_stays_on_v7():
     assert policy.FORWARD_PROTOCOL_VERSION == 7
     assert wire.CAPABILITIES == {"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"}
-    assert DECISIONS.isdisjoint(policy.MEMBERSHIP_BUDGETS)
-    assert DECISIONS.isdisjoint(wire.OPERATIONS)
+    assert DECISIONS.intersection(policy.MEMBERSHIP_BUDGETS) == {"invite-withdraw"}
+    assert DECISIONS.intersection(wire.OPERATIONS) == {"invite-withdraw"}
     client = object.__new__(controller.ForwardingSidecarController)
-    for op in DECISIONS:
-        with pytest.raises(policy.ForwardingSidecarError) as caught:
-            client.membership_request(op, {})
-        assert caught.value.code == "BAD_REQUEST"
+    with pytest.raises(policy.ForwardingSidecarError) as caught:
+        client.membership_request("invite-decisions", {})
+    assert caught.value.code == "BAD_REQUEST"
 
 
 def test_decision_wire_and_budgets_agree():
     budgets = forwarding.DECISION_MEMBERSHIP_BUDGETS
-    assert budgets.keys() - policy.MEMBERSHIP_BUDGETS.keys() == DECISIONS
+    assert budgets.keys() - policy.MEMBERSHIP_BUDGETS.keys() == {"invite-decisions"}
     for op, budget in policy.MEMBERSHIP_BUDGETS.items():
         assert budgets[op] == budget
     assert wire.DECISION_OPERATIONS == wire.OPERATIONS | DECISIONS
@@ -40,12 +39,13 @@ def test_decision_wire_and_budgets_agree():
         budgets["invite-create"] = None
 
 
-@pytest.mark.parametrize("op", sorted(DECISIONS))
+@pytest.mark.parametrize("version,op", [(7, "invite-withdraw"), (8, "invite-withdraw"), (8, "invite-decisions")])
 @pytest.mark.parametrize("limit,expected", [(None, 10), (15, 10), (1, 1)])
-def test_decision_exchange_uses_existing_correlation_and_deadline(monkeypatch, op, limit, expected):
-    monkeypatch.setattr(wire, "FORWARD_PROTOCOL_VERSION", 8)
-    monkeypatch.setattr(wire, "OPERATIONS", wire.DECISION_OPERATIONS)
-    monkeypatch.setattr(policy, "MEMBERSHIP_BUDGETS", forwarding.DECISION_MEMBERSHIP_BUDGETS)
+def test_decision_exchange_uses_existing_correlation_and_deadline(monkeypatch, version, op, limit, expected):
+    if version == 8:
+        monkeypatch.setattr(wire, "FORWARD_PROTOCOL_VERSION", 8)
+        monkeypatch.setattr(wire, "OPERATIONS", wire.DECISION_OPERATIONS)
+        monkeypatch.setattr(policy, "MEMBERSHIP_BUDGETS", forwarding.DECISION_MEMBERSHIP_BUDGETS)
     client = fake_wire(monkeypatch, [])
     sent = []
     client._send = sent.append
@@ -57,10 +57,10 @@ def test_decision_exchange_uses_existing_correlation_and_deadline(monkeypatch, o
         assert deadline == 100 + expected
         request, = sent
         assert request["requestId"] and request == {
-            "v": 8, "op": op, "requestId": request["requestId"], "params": params,
+            "v": version, "op": op, "requestId": request["requestId"], "params": params,
         }
         assert not match({"requestId": "unrelated"})
-        event = {"v": 8, "event": "membership-result", "op": op, "requestId": request["requestId"], "data": {}}
+        event = {"v": version, "event": "membership-result", "op": op, "requestId": request["requestId"], "data": {}}
         assert match(event)
         return event
 
