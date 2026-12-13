@@ -563,6 +563,39 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
     assert ("info", "org.org.invite") in app.events
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "code"),
+    [
+        ("tailnetId", "different-root", "INVITE_INVALID"),
+        ("version", 2, "BAD_REQUEST"),
+        ("token", "invalid-shape", "INVITE_MALFORMED"),
+    ],
+)
+def test_ipc_org_invite_rejects_an_inconsistent_sidecar_reply_before_registration(
+    app: _FakeApp, monkeypatch: pytest.MonkeyPatch, field: str, value: object, code: str,
+) -> None:
+    from mobe.identity import INVITES_DIR
+
+    params = {"org": "group-acme"}
+    space_id = ipc_org_create(app, params)["spaceId"]
+    ipc_org_invite(app, params)
+    fs = app._runtime.facade
+    before = {entry.name for entry in fs.listdir(space_id, INVITES_DIR)}
+    assert len(before) == 1
+    sidecar = app._forwarding_supervisor
+    create = sidecar._invite_create
+
+    def inconsistent(request):
+        result = create(request)
+        return {"invite": {**result["invite"], field: value}}
+
+    monkeypatch.setattr(sidecar, "_invite_create", inconsistent)
+    with pytest.raises(DaemonRequestError) as refused:
+        ipc_org_invite(app, params)
+    assert {entry.name for entry in fs.listdir(space_id, INVITES_DIR)} == before
+    assert refused.value.code == code
+
+
 def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp) -> None:
     """Request-path membership calls are bounded (<=10s) and their code survives.
 
