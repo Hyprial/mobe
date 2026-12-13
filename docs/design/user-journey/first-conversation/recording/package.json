@@ -1,0 +1,37 @@
+{
+  "name": "mobe-first-conversation-film",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "record": "node record.cjs --record",
+    "rehearse": "node record.cjs --trial",
+    "render": "node render.cjs",
+    "verify": "node verify.cjs",
+    "typecheck": "tsc --noEmit",
+    "studio": "remotion studio src/index.tsx --props=timeline.json",
+    "branch:rehearse": "node branch-record.cjs --trial",
+    "branch:record": "node branch-record.cjs --record",
+    "branch:render": "node branch-render.cjs",
+    "branch:verify": "node branch-verify.cjs"
+  },
+  "dependencies": {
+    "@fontsource/noto-sans-sc": "5.3.2",
+    "@remotion/cli": "4.0.549",
+    "@remotion/media": "4.0.549",
+    "playwright": "1.64.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "remotion": "4.0.549"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

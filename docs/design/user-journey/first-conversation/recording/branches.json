@@ -1,0 +1,4 @@
+{
+  "B08": {"id":"BranchB08","title":"已有群再添加助手","asset":"branch-b08.webm","timeline":"branch-b08.json","output":"branch-b08.mp4","scenes":["B08.1","B08.2","B08.3","B08.4"]},
+  "B07": {"id":"BranchB07","title":"先选助手再建组织","asset":"branch-b07.webm","timeline":"branch-b07.json","output":"branch-b07.mp4","scenes":["B07.1","B07.2","B07.3"]}
+}

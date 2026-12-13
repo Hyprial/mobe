@@ -1,0 +1,10 @@
+{
+  "id": "FirstConversation",
+  "approvedPrototypeSha256": "274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861",
+  "journey": "../journey.yaml",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "audio": false,
+  "scenes": ["F01","F02","F03","F04","F05","F06","F07","F08","F09","F10","F11","F12","F13","F14"]
+}

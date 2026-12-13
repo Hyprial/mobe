@@ -1,0 +1,1380 @@
+{
+  "id": "FirstConversation",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 2982,
+  "cues": [
+    {
+      "id": "F01",
+      "sceneId": "F01",
+      "startFrame": 1,
+      "endFrame": 135,
+      "text": "原型演示 · 本机模拟\n从第一条对话开始。",
+      "position": "bottom"
+    },
+    {
+      "id": "F02",
+      "sceneId": "F02",
+      "startFrame": 135,
+      "endFrame": 238,
+      "text": "Alice 登录示例账号，\n准备当前设备。",
+      "position": "bottom"
+    },
+    {
+      "id": "F03",
+      "sceneId": "F03",
+      "startFrame": 239,
+      "endFrame": 373,
+      "text": "没有引擎时，\n先看 Pi 的准备步骤。",
+      "position": "bottom"
+    },
+    {
+      "id": "F04",
+      "sceneId": "F04",
+      "startFrame": 419,
+      "endFrame": 555,
+      "text": "这里使用示例凭据，\n不会连接真实模型。",
+      "position": "bottom"
+    },
+    {
+      "id": "F05",
+      "sceneId": "F05",
+      "startFrame": 555,
+      "endFrame": 655,
+      "text": "先把周末要做的事\n交给 mobe。",
+      "position": "bottom"
+    },
+    {
+      "id": "F06",
+      "sceneId": "F06",
+      "startFrame": 800,
+      "endFrame": 900,
+      "text": "接着追问，\n仍结合刚才的任务。",
+      "position": "bottom"
+    },
+    {
+      "id": "F07",
+      "sceneId": "F07",
+      "startFrame": 973,
+      "endFrame": 1073,
+      "text": "这类任务要常做，\n可以创建专门的助手。",
+      "position": "bottom"
+    },
+    {
+      "id": "F08",
+      "sceneId": "F08",
+      "startFrame": 1233,
+      "endFrame": 1333,
+      "text": "换成自己的两件事，\n直接得到待办清单。",
+      "position": "bottom"
+    },
+    {
+      "id": "F09",
+      "sceneId": "F09",
+      "startFrame": 1393,
+      "endFrame": 1500,
+      "text": "接下来创建组织，\n让成员一起使用助手。",
+      "position": "bottom"
+    },
+    {
+      "id": "F10",
+      "sceneId": "F10",
+      "startFrame": 1500,
+      "endFrame": 1593,
+      "text": "Alice 发出本机邀请，\n让小周加入 Acme。",
+      "position": "bottom"
+    },
+    {
+      "id": "F11",
+      "sceneId": "F11",
+      "startFrame": 1593,
+      "endFrame": 1825,
+      "text": "小周打开邀请，\n先完成自己的首次设置。",
+      "position": "bottom"
+    },
+    {
+      "id": "F11-join",
+      "sceneId": "F11",
+      "startFrame": 1876,
+      "endFrame": 1985,
+      "text": "小周确认加入 Acme，\n组织与群成员分别确认。",
+      "position": "bottom"
+    },
+    {
+      "id": "F11-arrival",
+      "sceneId": "F11",
+      "startFrame": 1985,
+      "endFrame": 2095,
+      "text": "Alice 看见小周\n已加入 Acme。",
+      "position": "bottom"
+    },
+    {
+      "id": "F12",
+      "sceneId": "F12",
+      "startFrame": 2095,
+      "endFrame": 2283,
+      "text": "Alice 把小周和助手\n选进同一个群。",
+      "position": "bottom"
+    },
+    {
+      "id": "F13",
+      "sceneId": "F13",
+      "startFrame": 2359,
+      "endFrame": 2459,
+      "text": "小周直接点名\nAlice 创建的助手。",
+      "position": "bottom"
+    },
+    {
+      "id": "F14",
+      "sceneId": "F14",
+      "startFrame": 2631,
+      "endFrame": 2857,
+      "text": "刷新后，私聊和群聊\n都能接着使用。",
+      "position": "bottom"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "F01",
+      "from": 0,
+      "to": 135,
+      "title": "从空白入口开始",
+      "actor": "Alice"
+    },
+    {
+      "id": "F02",
+      "from": 135,
+      "to": 239,
+      "title": "登录并准备设备",
+      "actor": "Alice"
+    },
+    {
+      "id": "F03",
+      "from": 239,
+      "to": 419,
+      "title": "从 Pi 指引返回配置",
+      "actor": "Alice"
+    },
+    {
+      "id": "F04",
+      "from": 419,
+      "to": 555,
+      "title": "用示例凭据进入聊天",
+      "actor": "Alice"
+    },
+    {
+      "id": "F05",
+      "from": 555,
+      "to": 800,
+      "title": "发送第一个实际任务",
+      "actor": "Alice"
+    },
+    {
+      "id": "F06",
+      "from": 800,
+      "to": 973,
+      "title": "继续原任务",
+      "actor": "Alice"
+    },
+    {
+      "id": "F07",
+      "from": 973,
+      "to": 1233,
+      "title": "从回复创建个人助手",
+      "actor": "Alice"
+    },
+    {
+      "id": "F08",
+      "from": 1233,
+      "to": 1393,
+      "title": "用自己的材料试聊",
+      "actor": "Alice"
+    },
+    {
+      "id": "F09",
+      "from": 1393,
+      "to": 1500,
+      "title": "创建组织",
+      "actor": "Alice"
+    },
+    {
+      "id": "F10",
+      "from": 1500,
+      "to": 1593,
+      "title": "邀请小周加入组织",
+      "actor": "Alice"
+    },
+    {
+      "id": "F11",
+      "from": 1593,
+      "to": 2095,
+      "title": "小周接受组织邀请",
+      "actor": "小周"
+    },
+    {
+      "id": "F12",
+      "from": 2095,
+      "to": 2359,
+      "title": "选择成员和助手建群",
+      "actor": "Alice"
+    },
+    {
+      "id": "F13",
+      "from": 2359,
+      "to": 2631,
+      "title": "成员在群里使用自建助手",
+      "actor": "小周"
+    },
+    {
+      "id": "F14",
+      "from": 2631,
+      "to": 2982,
+      "title": "刷新后接着使用",
+      "actor": "Alice"
+    }
+  ],
+  "events": [
+    {
+      "event": "F01.begin",
+      "sceneId": "F01",
+      "actor": "Alice",
+      "t": 0.03526496887207031,
+      "frame": 1,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "setup.begin",
+      "sceneId": "F01",
+      "actor": "Alice",
+      "t": 3.3344650268554688,
+      "frame": 84,
+      "selector": "getByRole('button', { name: '立即加入', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 648.046875,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 85
+    },
+    {
+      "event": "F02.begin",
+      "sceneId": "F02",
+      "actor": "Alice",
+      "t": 5.383865118026733,
+      "frame": 135,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "account.login",
+      "sceneId": "F02",
+      "actor": "Alice",
+      "t": 5.668265104293823,
+      "frame": 142,
+      "selector": "getByRole('button', { name: '使用示例账号登录', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 535.59375,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 143
+    },
+    {
+      "event": "device.preparing",
+      "sceneId": "F02",
+      "actor": "Alice",
+      "t": 5.733765125274658,
+      "frame": 144,
+      "selector": "getByRole('heading', { name: '正在准备当前设备' })",
+      "box": {
+        "x": 778,
+        "y": 543.1875,
+        "width": 364,
+        "height": 35.09375
+      }
+    },
+    {
+      "event": "F03.begin",
+      "sceneId": "F03",
+      "actor": "Alice",
+      "t": 9.520365238189697,
+      "frame": 239,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "pi.guide.open",
+      "sceneId": "F03",
+      "actor": "Alice",
+      "t": 9.801265001296997,
+      "frame": 246,
+      "selector": "getByRole('button', { name: '我还没有这些引擎', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 799.59375,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 247
+    },
+    {
+      "event": "pi.guide.visible",
+      "sceneId": "F03",
+      "actor": "Alice",
+      "t": 9.891265153884888,
+      "frame": 248,
+      "selector": "getByRole('dialog', { name: '准备 Pi', exact: true })",
+      "box": {
+        "x": 765,
+        "y": 404.375,
+        "width": 390,
+        "height": 271.25
+      }
+    },
+    {
+      "event": "pi.guide.use",
+      "sceneId": "F03",
+      "actor": "Alice",
+      "t": 15.18456506729126,
+      "frame": 380,
+      "selector": "getByRole('button', { name: '使用 Pi', exact: true })",
+      "box": {
+        "x": 790,
+        "y": 605.375,
+        "width": 340,
+        "height": 45.25
+      },
+      "endFrame": 381
+    },
+    {
+      "event": "F04.begin",
+      "sceneId": "F04",
+      "actor": "Alice",
+      "t": 16.7237651348114,
+      "frame": 419,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "key.sample",
+      "sceneId": "F04",
+      "actor": "Alice",
+      "t": 17.000964879989624,
+      "frame": 426,
+      "selector": "getByRole('button', { name: '使用示例密钥', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 709.75,
+        "width": 72,
+        "height": 26.59375
+      },
+      "endFrame": 426
+    },
+    {
+      "event": "engine.connect",
+      "sceneId": "F04",
+      "actor": "Alice",
+      "t": 18.817965030670166,
+      "frame": 471,
+      "selector": "getByRole('button', { name: '连接', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 745.34375,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 472
+    },
+    {
+      "event": "engine.connecting",
+      "sceneId": "F04",
+      "actor": "Alice",
+      "t": 18.886065006256104,
+      "frame": 473,
+      "selector": "getByRole('heading', { name: '正在连接 Pi' })",
+      "box": {
+        "x": 778,
+        "y": 543.1875,
+        "width": 364,
+        "height": 35.09375
+      }
+    },
+    {
+      "event": "F05.begin",
+      "sceneId": "F05",
+      "actor": "Alice",
+      "t": 22.182165145874023,
+      "frame": 555,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "starter.todo.select",
+      "sceneId": "F05",
+      "actor": "Alice",
+      "t": 22.469865083694458,
+      "frame": 562,
+      "selector": "getByRole('button', { name: '安排周末待办', exact: true })",
+      "box": {
+        "x": 1052,
+        "y": 379.59375,
+        "width": 116,
+        "height": 40
+      },
+      "endFrame": 566
+    },
+    {
+      "event": "task.send",
+      "sceneId": "F05",
+      "actor": "Alice",
+      "t": 25.64006519317627,
+      "frame": 642,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。"
+    },
+    {
+      "event": "task.result.visible",
+      "sceneId": "F05",
+      "actor": "Alice",
+      "t": 26.47216510772705,
+      "frame": 662,
+      "selector": "locator('.chat-msg').filter({ hasText: '先去还书' })",
+      "box": {
+        "x": 750,
+        "y": 172,
+        "width": 720,
+        "height": 171.59375
+      }
+    },
+    {
+      "event": "F06.begin",
+      "sceneId": "F06",
+      "actor": "Alice",
+      "t": 31.97716522216797,
+      "frame": 800,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "task.followup.focus",
+      "sceneId": "F06",
+      "actor": "Alice",
+      "t": 32.25116515159607,
+      "frame": 807,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 808
+    },
+    {
+      "event": "task.followup.begin",
+      "sceneId": "F06",
+      "actor": "Alice",
+      "t": 32.292365074157715,
+      "frame": 808,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "只有半小时，先做哪一件？"
+    },
+    {
+      "event": "task.followup.complete",
+      "sceneId": "F06",
+      "actor": "Alice",
+      "t": 33.123165130615234,
+      "frame": 829,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "只有半小时，先做哪一件？"
+    },
+    {
+      "event": "task.followup.send",
+      "sceneId": "F06",
+      "actor": "Alice",
+      "t": 33.12566518783569,
+      "frame": 829,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      }
+    },
+    {
+      "event": "F07.begin",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 38.914265155792236,
+      "frame": 973,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "agent.draft.open",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 39.200464963912964,
+      "frame": 981,
+      "selector": "getByRole('button', { name: '创建待办助手', exact: true })",
+      "box": {
+        "x": 764,
+        "y": 288.796875,
+        "width": 106,
+        "height": 36.796875
+      },
+      "endFrame": 982
+    },
+    {
+      "event": "agent.name.focus",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 41.534465074539185,
+      "frame": 1039,
+      "selector": "getByLabel('Agent 名称', { exact: true })",
+      "box": {
+        "x": 848.578125,
+        "y": 85.5,
+        "width": 603.421875,
+        "height": 40
+      },
+      "endFrame": 1040
+    },
+    {
+      "event": "agent.name.begin",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 41.572964906692505,
+      "frame": 1040,
+      "selector": "getByLabel('Agent 名称', { exact: true })",
+      "box": {
+        "x": 848.578125,
+        "y": 85.5,
+        "width": 603.421875,
+        "height": 40
+      },
+      "text": "周末小帮手"
+    },
+    {
+      "event": "agent.name.complete",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 41.91316509246826,
+      "frame": 1048,
+      "selector": "getByLabel('Agent 名称', { exact: true })",
+      "box": {
+        "x": 848.578125,
+        "y": 85.5,
+        "width": 603.421875,
+        "height": 40
+      },
+      "text": "周末小帮手"
+    },
+    {
+      "event": "agent.role.focus",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 42.2002649307251,
+      "frame": 1056,
+      "selector": "getByLabel('职责', { exact: true })",
+      "box": {
+        "x": 807.6875,
+        "y": 131.5,
+        "width": 644.3125,
+        "height": 40
+      },
+      "endFrame": 1056
+    },
+    {
+      "event": "agent.role.begin",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 42.23786520957947,
+      "frame": 1056,
+      "selector": "getByLabel('职责', { exact: true })",
+      "box": {
+        "x": 807.6875,
+        "y": 131.5,
+        "width": 644.3125,
+        "height": 40
+      },
+      "text": "整理待办并安排先后顺序"
+    },
+    {
+      "event": "agent.role.complete",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 42.983065128326416,
+      "frame": 1075,
+      "selector": "getByLabel('职责', { exact: true })",
+      "box": {
+        "x": 807.6875,
+        "y": 131.5,
+        "width": 644.3125,
+        "height": 40
+      },
+      "text": "整理待办并安排先后顺序"
+    },
+    {
+      "event": "agent.create",
+      "sceneId": "F07",
+      "actor": "Alice",
+      "t": 47.2665650844574,
+      "frame": 1182,
+      "selector": "getByRole('button', { name: '创建并试聊', exact: true })",
+      "box": {
+        "x": 750,
+        "y": 365.796875,
+        "width": 110,
+        "height": 44
+      },
+      "endFrame": 1183
+    },
+    {
+      "event": "F08.begin",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 49.309065103530884,
+      "frame": 1233,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "agent.trial.focus",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 49.6366651058197,
+      "frame": 1241,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 1244
+    },
+    {
+      "event": "agent.trial.begin",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 49.74606513977051,
+      "frame": 1244,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "今天订会议室，周五整理材料"
+    },
+    {
+      "event": "agent.trial.complete",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 50.63366508483887,
+      "frame": 1266,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "今天订会议室，周五整理材料"
+    },
+    {
+      "event": "agent.trial.send",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 50.63936519622803,
+      "frame": 1266,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      }
+    },
+    {
+      "event": "agent.trial.result",
+      "sceneId": "F08",
+      "actor": "Alice",
+      "t": 50.690065145492554,
+      "frame": 1268,
+      "selector": "locator('.chat-msg').filter({ hasText: '1. 今天订会议室' })",
+      "box": {
+        "x": 750,
+        "y": 258,
+        "width": 720,
+        "height": 66
+      }
+    },
+    {
+      "event": "F09.begin",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 55.69756507873535,
+      "frame": 1393,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "guide.action.加入或创建组织",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 55.999165296554565,
+      "frame": 1400,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: '加入或创建组织', exact: true })",
+      "box": {
+        "x": 31,
+        "y": 949,
+        "width": 124,
+        "height": 38
+      },
+      "endFrame": 1402
+    },
+    {
+      "event": "organization.name.focus",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 56.315765142440796,
+      "frame": 1408,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 1409
+    },
+    {
+      "event": "organization.name.begin",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 56.35416507720947,
+      "frame": 1409,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "text": "Acme"
+    },
+    {
+      "event": "organization.name.complete",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 56.62866520881653,
+      "frame": 1416,
+      "selector": "getByPlaceholder('例如 Acme')",
+      "box": {
+        "x": 752,
+        "y": 335.578125,
+        "width": 416,
+        "height": 44
+      },
+      "text": "Acme"
+    },
+    {
+      "event": "organization.create",
+      "sceneId": "F09",
+      "actor": "Alice",
+      "t": 56.91666507720947,
+      "frame": 1423,
+      "selector": "getByRole('button', { name: '创建组织', exact: true })",
+      "box": {
+        "x": 752,
+        "y": 395.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 1425
+    },
+    {
+      "event": "F10.begin",
+      "sceneId": "F10",
+      "actor": "Alice",
+      "t": 59.96426510810852,
+      "frame": 1500,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "guide.action.邀请成员",
+      "sceneId": "F10",
+      "actor": "Alice",
+      "t": 60.251365184783936,
+      "frame": 1507,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: '邀请成员', exact: true })",
+      "box": {
+        "x": 31,
+        "y": 949,
+        "width": 124,
+        "height": 38
+      },
+      "endFrame": 1508
+    },
+    {
+      "event": "organization.invite.open",
+      "sceneId": "F10",
+      "actor": "Alice",
+      "t": 63.5828652381897,
+      "frame": 1590,
+      "selector": "getByRole('button', { name: '打开小周邀请', exact: true })",
+      "box": {
+        "x": 750,
+        "y": 181.796875,
+        "width": 124,
+        "height": 44
+      },
+      "endFrame": 1591
+    },
+    {
+      "event": "F11.begin",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 63.68496489524841,
+      "frame": 1593,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "zhou.setup.begin",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 65.9551649093628,
+      "frame": 1649,
+      "selector": "getByRole('button', { name: '立即加入', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 648.046875,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 1650
+    },
+    {
+      "event": "zhou.login",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 67.2552649974823,
+      "frame": 1682,
+      "selector": "getByRole('button', { name: '使用示例账号登录', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 535.59375,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 1683
+    },
+    {
+      "event": "zhou.engine.Pi",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 70.08456516265869,
+      "frame": 1753,
+      "selector": "getByLabel('AI 引擎', { exact: true })",
+      "box": {
+        "x": 778,
+        "y": 468.625,
+        "width": 364,
+        "height": 41
+      }
+    },
+    {
+      "event": "zhou.key.sample",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 70.3562650680542,
+      "frame": 1759,
+      "selector": "getByRole('button', { name: '使用示例密钥', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 709.75,
+        "width": 72,
+        "height": 26.59375
+      },
+      "endFrame": 1760
+    },
+    {
+      "event": "zhou.connect",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 71.65526509284973,
+      "frame": 1792,
+      "selector": "getByRole('button', { name: '连接', exact: true })",
+      "box": {
+        "x": 778,
+        "y": 745.34375,
+        "width": 364,
+        "height": 45.25
+      },
+      "endFrame": 1793
+    },
+    {
+      "event": "organization.join.ready",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 75.02796506881714,
+      "frame": 1876,
+      "selector": "getByRole('button', { name: '加入 Acme', exact: true })",
+      "box": {
+        "x": 752,
+        "y": 361.578125,
+        "width": 416,
+        "height": 44
+      }
+    },
+    {
+      "event": "organization.join",
+      "sceneId": "F11",
+      "actor": "小周",
+      "t": 77.30486512184143,
+      "frame": 1933,
+      "selector": "getByRole('button', { name: '加入 Acme', exact: true })",
+      "box": {
+        "x": 752,
+        "y": 361.578125,
+        "width": 416,
+        "height": 44
+      },
+      "endFrame": 1934
+    },
+    {
+      "event": "alice.return",
+      "sceneId": "F11",
+      "actor": "Alice",
+      "t": 79.39466524124146,
+      "frame": 1985,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "invite.close",
+      "sceneId": "F11",
+      "actor": "Alice",
+      "t": 79.69956517219543,
+      "frame": 1993,
+      "selector": "getByRole('button', { name: '返回对话', exact: true })",
+      "box": {
+        "x": 750,
+        "y": 12,
+        "width": 40,
+        "height": 40
+      },
+      "endFrame": 1994
+    },
+    {
+      "event": "organization.arrival.visible",
+      "sceneId": "F11",
+      "actor": "Alice",
+      "t": 79.78736519813538,
+      "frame": 1995,
+      "selector": "locator('.side').getByText('已加入 Acme', { exact: true })",
+      "box": {
+        "x": 72,
+        "y": 293.53125,
+        "width": 76.671875,
+        "height": 16
+      }
+    },
+    {
+      "event": "F12.begin",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 83.79226493835449,
+      "frame": 2095,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "guide.action.创建群聊",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 84.08236503601074,
+      "frame": 2103,
+      "selector": "getByRole('region', { name: '协作引导' }).getByRole('button', { name: '创建群聊', exact: true })",
+      "box": {
+        "x": 31,
+        "y": 949,
+        "width": 124,
+        "height": 38
+      },
+      "endFrame": 2104
+    },
+    {
+      "event": "group.name.focus",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 84.39946508407593,
+      "frame": 2110,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "endFrame": 2111
+    },
+    {
+      "event": "group.name.begin",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 84.44086503982544,
+      "frame": 2112,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "text": "周末协作"
+    },
+    {
+      "event": "group.name.complete",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 84.71486520767212,
+      "frame": 2118,
+      "selector": "getByLabel('群聊名称', { exact: true })",
+      "box": {
+        "x": 821.375,
+        "y": 83,
+        "width": 648.625,
+        "height": 48.390625
+      },
+      "text": "周末协作"
+    },
+    {
+      "event": "group.search.zhou.focus",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 84.99826502799988,
+      "frame": 2125,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "endFrame": 2126
+    },
+    {
+      "event": "group.search.zhou.begin",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 85.03706502914429,
+      "frame": 2126,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "小周"
+    },
+    {
+      "event": "group.search.zhou.complete",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 85.18246507644653,
+      "frame": 2130,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "小周"
+    },
+    {
+      "event": "group.select.zhou",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 85.46546506881714,
+      "frame": 2137,
+      "selector": "getByRole('checkbox', { name: '小周', exact: true })",
+      "box": {
+        "x": 1124.75,
+        "y": 254.890625,
+        "width": 18,
+        "height": 18
+      },
+      "endFrame": 2138
+    },
+    {
+      "event": "group.search.agent.focus",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 87.28196501731873,
+      "frame": 2183,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "endFrame": 2183
+    },
+    {
+      "event": "group.search.agent.begin",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 87.32376503944397,
+      "frame": 2184,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "周末小帮手"
+    },
+    {
+      "event": "group.search.agent.complete",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 87.66896510124207,
+      "frame": 2192,
+      "selector": "getByLabel('搜索联系人或 Agent', { exact: true })",
+      "box": {
+        "x": 766,
+        "y": 167.390625,
+        "width": 379.75,
+        "height": 50
+      },
+      "text": "周末小帮手"
+    },
+    {
+      "event": "group.select.agent",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 87.9485650062561,
+      "frame": 2199,
+      "selector": "getByRole('checkbox', { name: '周末小帮手 · Alice 的 Agent', exact: true })",
+      "box": {
+        "x": 1124.75,
+        "y": 254.890625,
+        "width": 18,
+        "height": 18
+      },
+      "endFrame": 2200
+    },
+    {
+      "event": "group.create",
+      "sceneId": "F12",
+      "actor": "Alice",
+      "t": 91.26386523246765,
+      "frame": 2282,
+      "selector": "getByRole('region', { name: '选择群成员' }).getByRole('button', { name: '创建群聊', exact: true })",
+      "box": {
+        "x": 1370,
+        "y": 409.390625,
+        "width": 100,
+        "height": 46.390625
+      },
+      "endFrame": 2283
+    },
+    {
+      "event": "F13.begin",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 94.32976508140564,
+      "frame": 2359,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "group.agent.request.focus",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 94.60486507415771,
+      "frame": 2366,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "endFrame": 2367
+    },
+    {
+      "event": "group.agent.request.begin",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 94.64576506614685,
+      "frame": 2367,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@周末小帮手 今天预约会议室，周五复核材料。"
+    },
+    {
+      "event": "group.agent.request.complete",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 96.14546489715576,
+      "frame": 2404,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      },
+      "text": "@周末小帮手 今天预约会议室，周五复核材料。"
+    },
+    {
+      "event": "group.agent.send",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 96.14826512336731,
+      "frame": 2404,
+      "selector": "getByLabel('发消息', { exact: true })",
+      "box": {
+        "x": 786,
+        "y": 1014,
+        "width": 600,
+        "height": 40
+      }
+    },
+    {
+      "event": "group.agent.result",
+      "sceneId": "F13",
+      "actor": "小周",
+      "t": 96.19006514549255,
+      "frame": 2405,
+      "selector": "locator('.chat-msg').filter({ hasText: '1. 今天预约会议室' })",
+      "box": {
+        "x": 750,
+        "y": 172,
+        "width": 720,
+        "height": 75.1875
+      }
+    },
+    {
+      "event": "F14.begin",
+      "sceneId": "F14",
+      "actor": "Alice",
+      "t": 105.22556519508362,
+      "frame": 2631,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "alice.reload",
+      "sceneId": "F14",
+      "actor": "Alice",
+      "t": 105.22596502304077,
+      "frame": 2631,
+      "selector": null,
+      "box": null
+    },
+    {
+      "event": "history.mobe.open",
+      "sceneId": "F14",
+      "actor": "Alice",
+      "t": 107.59126496315002,
+      "frame": 2690,
+      "selector": "locator('.side').getByText('mobe', { exact: true })",
+      "box": {
+        "x": 129.828125,
+        "y": 152,
+        "width": 40.34375,
+        "height": 24
+      },
+      "endFrame": 2691
+    },
+    {
+      "event": "history.agent.open",
+      "sceneId": "F14",
+      "actor": "Alice",
+      "t": 110.90766525268555,
+      "frame": 2773,
+      "selector": "locator('.side').getByText('周末小帮手', { exact: true })",
+      "box": {
+        "x": 72,
+        "y": 402.28125,
+        "width": 75,
+        "height": 18
+      },
+      "endFrame": 2774
+    },
+    {
+      "event": "history.group.open",
+      "sceneId": "F14",
+      "actor": "Alice",
+      "t": 114.2237651348114,
+      "frame": 2856,
+      "selector": "locator('.side').getByText('周末协作', { exact: true })",
+      "box": {
+        "x": 72,
+        "y": 338.28125,
+        "width": 60,
+        "height": 18
+      },
+      "endFrame": 2857
+    }
+  ],
+  "observedIds": {
+    "agentId": "first-agent-4b1cc479-b5e2-4fbe-bf53-7fcedfdbdffa",
+    "groupId": "group-55622f25-658e-43f0-94a9-32cc54a9cfc3",
+    "requestId": "msg-fa0aa37e-13f6-4285-9a14-dfd6c794b355",
+    "replyId": "msg-527efa52-b9e9-45da-9d88-175f1c71a0ff"
+  },
+  "pageErrors": [],
+  "source": {
+    "prototype": "recorded-preview.html",
+    "prototypeSha256": "274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861",
+    "recordingScriptSha256": "2960bc286e41b340a011e9b5798f725ff7362413bb58c42e628e0faff20ca48f",
+    "planSha256": "2f15c1d87ce0b957b2d3303b6629252f55e3a4a425c4553dd4af2f529a0e6756",
+    "mode": "real CDP capture",
+    "assetSha256": "a881b6ded619d2fe049b684b41c23761a86f987c77191e828787bd20528d7243"
+  },
+  "captionRevision": {
+    "reason": "字幕至少停留4秒，邻接段以实际下一字幕为界。",
+    "captureEventsUnchanged": true
+  }
+}

@@ -1,0 +1,470 @@
+version: 1
+id: first-mobe-conversation
+title: 首次设置、个人助手与群聊协作
+entry: ./preview.html
+sources:
+  - ./walkthrough.cjs
+  - ./guide-cards.md
+purpose: 供交互走查和后续拍摄使用。
+status: 已录制首次使用主片和两支分支短片。
+calibration:
+  prototype_sha256: 274855366268d16439c7174c507902703304fd6f753595642b10439b8014a861
+  walkthrough_sha256: d6d499b76e1bf297944cc706cc545a95196c99a5c65d2f18a6800a528a01b54a
+  guide_review:
+    id: mobe-522-swipe-review
+    prototype_sha256: b95ebee317ffc09f9851a2efc7813b6632b21f0bacd239b58bdc728ef660646e
+    scope: 左右滑动、分页点、关闭恢复和单卡。
+    verdict: 通过
+scope:
+  - 首次设置使用示例账号与示例凭据。
+  - 引擎连接和助手回复均为本机模拟。
+  - Pi 安装与真实模型授权由外部程序完成。
+  - 组织邀请在同一浏览器的两个页面体验。
+  - 自建助手入群只共享公开资料，不带入私聊。
+preparation:
+  - 使用独立浏览器环境打开 preview.html。
+  - 保持 Alice 和小周页面位于同一浏览器环境。
+  - 保持两个页面的文件路径一致。
+  - 在已有体验中点击“重置体验”可从头开始。
+  - 在确认框点击取消会保留本次体验。
+  - 确认重置会清除两位身份的设置和私聊。
+  - 确认重置也会清除组织、群聊、建群草稿与提示状态。
+roles:
+  alice: 首次使用者，创建组织并管理群成员。
+  zhou: 受邀成员，加入组织后再由 Alice 添加到群。
+  assistant: Alice 在任务回复下创建的待办助手。
+capture:
+  state: 主片覆盖 F01–F14。已录制 B08、B07。
+  branch_plan:
+    script: ./recording/BRANCHES.md
+    compositions: ./recording/branches.json
+    filming_order: [B08, B07]
+    reserve: [B06]
+    verify_only: [B01, B02, B03, B04, B05, B09, B10]
+  project: ./recording/
+  script: ./recording/SCRIPT.md
+  timing_file: ./recording/timeline.json
+  viewport: 全屏展示实际应用，不裁掉当前操作。
+  desktop: {width: 1920, height: 1080}
+  mobile: {width: 390, height: 844}
+  audio: 无声
+  timing: 按实际动作和阅读时间定帧，本文不预设成片秒数。
+  captions:
+    - 片头标明“原型演示 · 本机模拟”。
+    - 切换身份时标明 Alice 或小周。
+    - 字幕避开输入框、提示卡和确认按钮。
+    - 回复可读时不叠加重复正文的字幕。
+  controls:
+    composer: 'input[aria-label="发消息"]'
+    message: '.chat-msg[data-message-id]'
+    guide: 'section[aria-label="协作引导"]'
+    guide_page: '.first-guide-dot'
+    guide_close: 'button[aria-label="关闭引导"]'
+    agent_hint: '[aria-label="创建任务 Agent 提示"]'
+    member_picker: '[aria-label="选择群成员"]'
+  continuity:
+    - 捕获实际生成的 agentId、groupId、requestId 和 replyId。
+    - 群内的助手必须与 Alice 创建的助手为同一个 agentId。
+    - 两页必须显示同一个 groupId、requestId 和 replyId。
+    - 拍摄主线不插入重置、测试数据或另一组群聊。
+main:
+  - id: F01
+    title: 从空白入口开始
+    actor: alice
+    given: 独立浏览器中尚无本次体验记录。
+    steps:
+      - 打开 preview.html。
+      - 点击“立即加入”。
+    expected:
+      - 首屏显示“你好，我是 mobe”和挥手形象。
+      - 点击后显示“登录 mobe 账号”。
+      - 登录页显示首次设置进度。
+    shot: 拍到首屏和登录入口的实际切换。
+    walkthrough: 首屏、立即加入、首次设置进度。
+  - id: F02
+    title: 登录并准备设备
+    actor: alice
+    given: 当前位于账号登录页。
+    steps:
+      - 点击“使用示例账号登录”。
+      - 等待设备准备结束。
+    expected:
+      - 先显示“正在准备当前设备”。
+      - 随后显示“为 mobe 配置 AI 引擎”。
+      - 进度中的账号登录与设备准备显示已完成。
+    shot: 保留设备准备中的反馈，再显示引擎配置页。
+    walkthrough: 示例登录、设备准备、进度状态。
+  - id: F03
+    title: 从 Pi 指引返回配置
+    actor: alice
+    given: 当前位于 AI 引擎配置页。
+    steps:
+      - 点击“我还没有这些引擎”。
+      - 阅读“准备 Pi”的安装和试聊步骤。
+      - 点击“使用 Pi”。
+    expected:
+      - 弹窗显示 3 个步骤。
+      - 弹窗提供“Pi 官网”和“安装指南”链接。
+      - 指引要求在 Pi 中登录并收到回复后返回。
+      - 返回后 AI 引擎选中 Pi。
+      - 点击“使用 Pi”不会证明电脑已安装 Pi。
+    shot: 展示弹窗全貌与返回后选中的 Pi。
+    walkthrough: Pi 弹窗、链接数量、使用 Pi。
+  - id: F04
+    title: 用示例凭据进入聊天
+    actor: alice
+    given: AI 引擎为 Pi。
+    steps:
+      - 选择授权方式“API key”。
+      - 点击“使用示例密钥”。
+      - 点击“连接”。
+      - 等待进入聊天。
+    expected:
+      - 空凭据时连接按钮不可用。
+      - 填入示例后连接按钮可用。
+      - 先显示“正在连接 Pi”。
+      - 进入聊天时显示“已连接 Pi”。
+      - mobe 对话尚无已发送消息。
+    shot: 拍到可用按钮、连接反馈和空白聊天。
+    walkthrough: 引擎授权矩阵、连接后示例入口。
+  - id: F05
+    title: 发送第一个实际任务
+    actor: alice
+    given: 已进入 mobe 私聊。
+    steps:
+      - 点击“安排周末待办”。
+      - 查看输入框中的完整材料。
+      - 按 Enter 发送。
+      - 等待 mobe 回复。
+    input: 周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。
+    expected:
+      - 点击示例只填入草稿，不自动发送。
+      - 发送后先显示 Alice 消息与思考状态。
+      - mobe 回复先还书，再买菜，最后洗衣服。
+      - 创建待办助手入口出现在这条回复下。
+    shot: 展示真实输入、发送和可读的任务结果。
+    walkthrough: 6 个示例只填草稿、周末任务回复。
+  - id: F06
+    title: 继续原任务
+    actor: alice
+    given: mobe 已回复周末待办。
+    steps:
+      - 输入“只有半小时，先做哪一件？”。
+      - 按 Enter 发送。
+    expected:
+      - 回复结合图书馆中午关门的前文。
+      - 回复明确半小时先去还书。
+      - 创建入口仍只在首次合适回复下出现一次。
+    shot: 留出时间阅读追问和有上下文的回复。
+    walkthrough: 追问、刷新后历史保留。
+  - id: F07
+    title: 从回复创建个人助手
+    actor: alice
+    given: 首条任务回复下仍有创建入口。
+    steps:
+      - 点击“创建待办助手”。
+      - 将 Agent 名称改为“周末小帮手”。
+      - 将职责改为“整理待办并安排先后顺序”。
+      - 点击“创建并试聊”。
+    expected:
+      - 创建页允许编辑名称和职责。
+      - AI 引擎显示沿用 mobe · Pi。
+      - 资料显示“不带入与 mobe 的私聊”。
+      - 运行方式显示“本机规则模拟”。
+      - 创建后打开周末小帮手私聊。
+      - 试聊示例留在输入框中，尚未发送。
+    shot: 拍到名称职责、资料范围和创建后的独立聊天。
+    walkthrough: 创建待办助手、创建并试聊。
+  - id: F08
+    title: 用自己的材料试聊
+    actor: alice
+    given: 当前位于周末小帮手私聊。
+    steps:
+      - 将草稿改为“今天订会议室，周五整理材料”。
+      - 按 Enter 发送。
+    expected:
+      - 回复列出“今天订会议室”。
+      - 回复列出“周五整理材料”。
+      - 助手不要求重新提供已经给出的任务。
+      - 刷新后助手和这次试聊仍在。
+    shot: 展示输入与包含日期的两项清单。
+    walkthrough: 自写材料试聊。
+  - id: F09
+    title: 创建组织
+    actor: alice
+    given: Alice 尚未加入组织。
+    steps:
+      - 在手机上点击“返回”显示侧栏。
+      - 在协作引导中切到组织提示。
+      - 点击“加入或创建组织”。
+      - 填写组织名“Acme”。
+      - 点击“创建组织”。
+    expected:
+      - 桌面侧栏可直接看到协作引导。
+      - 创建成功后组织显示 Acme。
+      - 组织提示退出可用卡片集合。
+      - 邀请成员与创建群聊提示按当前条件显示。
+    shot: 桌面拍组织卡及完成后卡面变化；手机单独补拍返回入口。
+    walkthrough: 桌面从组织卡创建组织。
+  - id: F10
+    title: 邀请小周加入组织
+    actor: alice
+    given: Alice 已创建 Acme，小周尚未接受邀请。
+    steps:
+      - 在手机上点击“返回”显示侧栏。
+      - 切到邀请提示。
+      - 点击“邀请成员”。
+      - 点击“打开小周邀请”。
+    expected:
+      - 邀请页说明同一浏览器的本机体验范围。
+      - 实际打开带小周身份和邀请参数的新页面。
+      - 仅发出邀请时，小周尚未成为组织成员。
+    shot: 展示真实邀请入口，切换前标明小周身份。
+    walkthrough: 补充双页群聊走查；基础 walkthrough 未覆盖。
+  - id: F11
+    title: 小周接受组织邀请
+    actor: zhou
+    given: 小周打开 Alice 刚生成的有效邀请。
+    steps:
+      - 完成本身份的示例登录与引擎配置。
+      - 查看邀请中预填的邀请码。
+      - 点击“加入 Acme”。
+    expected:
+      - 邀请码确实与 Alice 发出的邀请匹配。
+      - 小周加入组织，不自动加入尚未创建的群。
+      - Alice 页面出现小周已加入 Acme 的会话摘要。
+      - 小周页面没有 Alice 的 mobe 私聊和助手私聊。
+    shot: 拍到接受按钮，再回 Alice 展示组织加入结果。
+    walkthrough: 补充双页群聊走查；基础 walkthrough 未覆盖。
+  - id: F12
+    title: 选择成员和助手建群
+    actor: alice
+    given: 小周已入组织，Alice 已有周末小帮手。
+    steps:
+      - 在手机上点击“返回”显示侧栏。
+      - 切到“创建群聊”提示。
+      - 点击“创建群聊”。
+      - 填写群聊名称“周末协作”。
+      - 搜索并勾选“小周”。
+      - 搜索并勾选“周末小帮手”。
+      - 点击选择器内的“创建群聊”。
+    expected:
+      - 默认没有预选联系人或助手。
+      - 跨搜索保留已经勾选的成员。
+      - 已选名单显示小周和 Alice 的助手。
+      - 确认前没有群成员变更。
+      - 确认后两位身份可以打开同一个周末协作群。
+    shot: 拍到头像行、已选人数和真实创建按钮。
+    walkthrough: 补充双页群聊走查；基础 walkthrough 未覆盖。
+  - id: F13
+    title: 成员在群里使用自建助手
+    actor: zhou
+    given: 小周与周末小帮手已在周末协作群。
+    steps:
+      - 打开周末协作群。
+      - 输入“@周末小帮手 今天预约会议室，周五复核材料。”。
+      - 按 Enter 发送。
+      - 在 Alice 页面打开同一个群。
+    expected:
+      - 群里显示小周的请求。
+      - 助手回复今天预约会议室、周五复核材料。
+      - 两页显示同一条请求和同一条回复。
+      - 助手公开资料显示 Alice 的 Agent。
+      - 群聊中没有 Alice 的私人任务和私聊正文。
+    shot: 先读小周的群内结果，再短切 Alice 核对同一回复。
+    walkthrough: 补充双页群聊走查；基础 walkthrough 未覆盖。
+  - id: F14
+    title: 刷新后接着使用
+    actor: alice
+    given: 已完成群内助手试用。
+    steps:
+      - 刷新 Alice 页面。
+      - 打开 mobe 私聊。
+      - 打开周末小帮手私聊。
+      - 打开周末协作群。
+    expected:
+      - mobe 的周末任务和追问保留。
+      - 个人助手的试聊保留。
+      - 群成员和群内请求回复保留。
+      - 各会话内容不串入其他会话。
+    shot: 以可继续工作的原群结束主线。
+    walkthrough: 历史刷新；补充双页群聊走查。
+branches:
+  - id: B01
+    title: 注册、返回和设备未就绪
+    from: F02
+    given: 使用独立环境重复首次设置。
+    steps:
+      - 点击“注册示例账号”。
+      - 点击“注册并授权”。
+      - 在设备准备阶段点击“返回上一步”。
+      - 在登录页点击“重新开始”。
+    expected:
+      - 注册后进入同一个设备准备流程。
+      - 返回后显示账号登录页。
+      - 重新开始回到无步骤条的欢迎页。
+      - 断网时显示设备准备未完成和“重试”。
+      - 恢复连接后可点击重试继续。
+    shot: 仅验收注册、返回和断线重试。
+  - id: B02
+    title: 切换引擎及授权方式
+    from: F04
+    given: 当前位于引擎配置页。
+    steps:
+      - 分别选择 Codex、Claude Code、Pi、Antigravity。
+      - 为每个引擎分别选择 API key 和账号登录。
+      - 使用示例密钥或示例文件连接。
+    expected:
+      - 每种组合都进入对应引擎的连接反馈。
+      - 登录文件要求随引擎切换。
+      - 文件名不匹配时连接不可用。
+      - 输入真实凭据不是本机演示的前提。
+    files:
+      Codex: [auth.json]
+      Claude Code: [.credentials.json]
+      Pi: [auth.json, models-store.json]
+      Antigravity: [antigravity-oauth-token]
+    shot: 仅验收引擎切换、示例登录文件及密钥授权组合。
+  - id: B03
+    title: 关闭 Pi 指引保留当前输入
+    from: F03
+    given: 引擎配置页已有未提交的示例密钥。
+    steps:
+      - 点击“我还没有这些引擎”。
+      - 点击“关闭”或按 Escape。
+    expected:
+      - 返回原表单时输入仍在。
+      - 关闭不会自动连接或切换到聊天。
+    shot: 仅验收关闭指引后保留输入。
+  - id: B04
+    title: 使用其他首问示例
+    from: F05
+    given: 当前位于空白 mobe 私聊。
+    steps:
+      - 依次点击首问示例。
+      - 查看草稿后自行发送所选示例。
+    choices:
+      - 想想晚饭吃什么
+      - 写一条请假消息
+      - 列一份行李清单
+      - 解释一个词
+      - 翻译一句话
+      - 安排周末待办
+    expected:
+      - 每个示例都只填入输入框。
+      - 普通问候不触发创建助手提示。
+      - 行李任务显示“创建行李助手”。
+      - 待办任务显示“创建待办助手”。
+    shot: 仅验收各示例的草稿和对应创建入口。
+  - id: B05
+    title: 跳过或暂存个人助手
+    from: F07
+    given: 任务回复下有创建入口。
+    steps:
+      - 在独立分支点击“暂不创建”。
+      - 刷新页面。
+      - 在另一独立分支编辑 Agent 名称和职责。
+      - 点击“取消”。
+      - 重新打开创建页。
+    expected:
+      - 暂不创建后刷新不再出现提示。
+      - 后续任务不重复出现第二个提示。
+      - 创建草稿取消后仍可继续编辑。
+      - 名称或职责为空时不能创建。
+      - 侧栏“新建”中的“创建 Agent”仍可创建。
+    shot: 仅验证；不打断主线创建。
+  - id: B06
+    title: 提示卡翻页、关闭与恢复
+    implementation_status: 已接通左右滑动、分页点与关闭恢复，尚未录制。
+    from: F09
+    given: 侧栏至少有 2 张当前可用的协作提示。
+    steps:
+      - 鼠标停在卡片上，向下滚动查看下一张，向上滚动返回上一张。
+      - 点击未选中的分页点。
+      - 在卡片正文上向左滑动。
+      - 在卡片正文上向右滑动。
+      - 点击“关闭引导”。
+      - 刷新页面。
+      - 点击原位置的“显示使用提示”。
+    expected:
+      - 普通鼠标滚轮、分页点与左右滑动都能切换可用卡片。
+      - 切换卡面不会触发卡片主按钮。
+      - 关闭后卡片消失。
+      - 原位置保留低调的恢复入口。
+      - 刷新后仍保持关闭。
+      - 恢复后重新显示当前条件下可用的提示。
+      - 仅有 1 张卡时不出现无效翻页。
+    shot: 备选帮助短片，本轮暂缓。
+  - id: B07
+    title: 先选成员再设置组织
+    from: F12
+    given: Alice 尚无组织和群聊。
+    steps:
+      - 从群聊提示或“新建”打开新建群聊。
+      - 填写群名并勾选自己的助手。
+      - 点击“先创建组织”。
+      - 填写组织名并创建组织。
+      - 返回选择器确认创建群聊。
+    expected:
+      - 组织完成后回到成员选择器。
+      - 群名和已选助手保留。
+      - 刷新也保留未提交建群草稿。
+      - 明确点击建群页“取消”会丢弃本次草稿。
+      - 再次新开无草稿时已选人数为 0。
+    shot: 独立短片。建组织前和返回后分别展示群名与已选助手，最后确认建群。
+  - id: B08
+    title: 已有群再添加助手或成员
+    from: F12
+    given: Alice 已有群，自己的助手尚未入群。
+    steps:
+      - 点击提示卡的“添加到群聊”。
+      - 搜索并勾选尚未入群的助手。
+      - 点击“确定”。
+    expected:
+      - 打开当前群的成员选择器。
+      - 已在群的成员不可重复勾选。
+      - 未加入组织的小周不可添加。
+      - Code 明确需要小周申请和 Alice 批准。
+      - 确定前选择不会入群。
+      - 确定后保留原群和原消息。
+      - 群内“打开对象面板”→“成员”→“＋ 添加成员”也能进入。
+    shot: 独立短片。从已有消息的群开始，拍到添加助手、确认入群、小周提问及助手在同一群的回复。
+  - id: B09
+    title: 成员权限和身份隔离
+    from: F11
+    given: 小周已加入组织，尚未加入群。
+    steps:
+      - 查看小周会话列表。
+      - 尝试使用无效组织邀请码。
+      - 在有效接受后刷新两个页面。
+    expected:
+      - 小周看不到 Alice 的 mobe 和助手私聊。
+      - 邀请码无效时不写入组织成员。
+      - 接受组织邀请不等于加入群。
+      - 重复接受不会产生重复成员或虚假未读。
+      - 仅 Alice 管理群成员。
+    shot: 仅验收，优先检查群权限与私聊隔离。
+  - id: B10
+    title: 旧记录继续使用
+    from: F07
+    given: 旧 Alice 记录已含待办或行李回复，但没有创建提示记录。
+    steps:
+      - 在原文件路径打开旧体验。
+      - 查看首条合适回复。
+      - 创建助手后刷新页面。
+    expected:
+      - 旧消息保留。
+      - 首条合适回复可出现一次任务对应入口。
+      - 已暂不创建或已创建的入口不会重新弹出。
+      - 助手和私聊刷新后保留。
+    shot: 仅验证迁移。
+verification:
+  parse: 使用 YAML 解析器读取整份文件。
+  consistency:
+    - 每段都有唯一 id、前置条件、步骤、预期和镜头说明。
+    - 每个分支的 from 都能定位到主线步骤。
+    - 控件名称逐项对照 preview.html。
+    - 主线内容逐项对照 walkthrough.cjs。
+    - walkthrough 未覆盖的双页流程须另行实页核对。
+    - 尚未接通的行为不得写成已验证。
+  review: 由项目既有独立 Reviewer 检查对应摘要的 YAML 与页面。
