@@ -1,3 +1,15 @@
+# Decision record (2026-12-13, off-turn abandon_join):
+# - Temporary join abandonment runs owner drain, EffectLane.close, ActorCell.stop,
+#   store close and store discard on a lazily created off-turn EffectLane
+#   ("orgfs-abandon-join-work") whose completions route to the existing facade
+#   effect cell ("orgfs-post-commit-effects"), avoiding a second dedicated actor.
+# - Pending abandons are reserved atomically under self._lock before removing
+#   _spaces/_joining (including the ownerless discard path) and remain tracked
+#   until the owner stops and the temporary store is discarded (or fails discard
+#   after owner stop). Deferred abandons are bounded by _FACADE_EFFECT_CAPACITY.
+#   Timed-out abandons reschedule automatically once the abandoned owner drains
+#   its last work, and close_effects drains any remaining retiring owners within
+#   the shutdown budget without returning fake success.
 from __future__ import annotations
 
 
@@ -28,7 +40,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
     OrgFsError)
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _FACADE_EFFECT_CAPACITY, _FACADE_NETWORK_EFFECT_CAPACITY, _FacadeEffectBatch, _FacadeEffectResult, _MetaWatchNotification, _WatchNotification
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _AbandonedJoin, _FACADE_EFFECT_CAPACITY, _FACADE_NETWORK_EFFECT_CAPACITY, _FacadeEffectBatch, _FacadeEffectResult, _MetaWatchNotification, _WatchNotification
 
 class FacadeEffects:
     """Responsibility methods on the sole LocalOrgFs state host.
@@ -62,17 +74,35 @@ class FacadeEffects:
             self._ensure_effect_lane_locked()
 
 
-    def _ensure_effect_lane_locked(self) -> None:
-        if self._effect_closed:
-            raise OrgFsError("unavailable", {"message": "orgfs is closing"})
-        if self._effect_lane is not None:
-            return
+    def _ensure_effect_cell_locked(self) -> object:
+        if self._effect_cell is not None:
+            return self._effect_cell
         owner_ref = weakref.ref(self)
 
         def handle_completion(command: object) -> None:
             owner = owner_ref()
             if owner is not None:
                 owner._on_effect_completion(command)
+
+        host = self._actor_hosts.host
+        cell = host.spawn(
+            ActorSpec(
+                "orgfs-post-commit-effects",
+                lambda: handle_completion,
+                mailbox_capacity=_FACADE_EFFECT_CAPACITY,
+                supervision_profile="state_authority",
+            )
+        )
+        self._effect_cell = cell
+        return cell
+
+
+    def _ensure_effect_lane_locked(self) -> None:
+        if self._effect_closed:
+            raise OrgFsError("unavailable", {"message": "orgfs is closing"})
+        if self._effect_lane is not None:
+            return
+        owner_ref = weakref.ref(self)
 
         def execute_batch(batch: _FacadeEffectBatch) -> _FacadeEffectResult:
             owner = owner_ref()
@@ -91,15 +121,7 @@ class FacadeEffects:
             )
 
         host = self._actor_hosts.host
-        cell = host.spawn(
-            ActorSpec(
-                "orgfs-post-commit-effects",
-                lambda: handle_completion,
-                mailbox_capacity=_FACADE_EFFECT_CAPACITY,
-                supervision_profile="state_authority",
-            )
-        )
-        self._effect_cell = cell
+        cell = self._ensure_effect_cell_locked()
         self._effect_lane = host.effect_lane(
             name="orgfs-post-commit-callbacks",
             execute=execute_batch,
@@ -276,6 +298,27 @@ class FacadeEffects:
         if not isinstance(command, EffectCompleted):
             raise TypeError("orgfs effect owner received an invalid completion")
         with self._lock:
+            is_abandon = command.operation_id in self._abandon_operations
+            if is_abandon:
+                self._abandon_operations.discard(command.operation_id)
+                abandon_lane = self._abandon_lane
+                self._retiring_abandons = [
+                    item
+                    for item in self._retiring_abandons
+                    if not (
+                        item.stopped
+                        and item.done.is_set()
+                        and self._pending_abandons.get(item.space_id) is not item
+                    )
+                ]
+            else:
+                abandon_lane = None
+        if is_abandon:
+            if abandon_lane is not None:
+                abandon_lane.acknowledge(command.operation_id, command.generation)
+            self._pump_abandon_deferred()
+            return
+        with self._lock:
             space_id = self._network_effect_spaces.get(command.operation_id)
             can_retry = (
                 space_id is not None
@@ -327,6 +370,14 @@ class FacadeEffects:
             self._detached_spaces.add(space_id)
             self._network_due_spaces.discard(space_id)
             owner = self._space_state_owners.get(space_id)
+            pending_abandon = self._pending_abandons.get(space_id)
+        if pending_abandon is not None:
+            if not pending_abandon.done.wait(max(0.0, deadline - time.monotonic())):
+                return False
+            if not pending_abandon.stopped and not self._execute_abandon_cleanup(
+                pending_abandon, deadline_override=deadline
+            ):
+                return False
         if owner is not None:
             while time.monotonic() < deadline:
                 snapshot = owner.runtime.snapshot()
@@ -368,6 +419,298 @@ class FacadeEffects:
         return True
 
 
+    def _ensure_abandon_lane_locked(self) -> object:
+        if self._abandon_lane is not None:
+            return self._abandon_lane
+        owner_ref = weakref.ref(self)
+
+        def execute_abandon(abandon: _AbandonedJoin) -> bool:
+            owner = owner_ref()
+            if owner is None:
+                return False
+            return owner._execute_abandon_cleanup(abandon)
+
+        host = self._actor_hosts.host
+        cell = self._ensure_effect_cell_locked()
+        lane = host.effect_lane(
+            name="orgfs-abandon-join-work",
+            execute=execute_abandon,
+            complete=lambda completion: cell.tell(completion),
+            capacity=_FACADE_EFFECT_CAPACITY,
+            workers=2,
+        )
+        self._abandon_lane = lane
+        return lane
+
+
+    def _abandon_owner_settled_locked(self, abandon: _AbandonedJoin) -> bool:
+        owner = abandon.owner
+        if owner is None:
+            return True
+        if owner.commands or owner.deferred:
+            return False
+        return owner.effects.snapshot().outstanding == 0
+
+
+    def _abandon_eligible_for_submit_locked(self, abandon: _AbandonedJoin) -> bool:
+        if abandon.stopped or abandon.scheduled:
+            return False
+        if not abandon.done.is_set():
+            return True
+        return self._abandon_owner_settled_locked(abandon)
+
+
+    def _submit_abandon_request(
+        self, abandon: _AbandonedJoin, *, operation_id: str | None = None
+    ) -> bool:
+        op_id = abandon.operation_id if operation_id is None else operation_id
+        with self._lock:
+            if self._space_state_closing or abandon.stopped or abandon.scheduled:
+                return False
+            abandon.scheduled = True
+            lane = self._ensure_abandon_lane_locked()
+            self._abandon_operations.add(op_id)
+        admission = lane.submit(EffectRequest(op_id, 1, abandon))
+        if admission is AdmissionResult.ACCEPTED:
+            return True
+        with self._lock:
+            self._abandon_operations.discard(op_id)
+            abandon.scheduled = False
+            if (
+                admission is AdmissionResult.OVERLOADED
+                and not abandon.stopped
+                and not self._space_state_closing
+                and len(self._abandon_deferred) < _FACADE_EFFECT_CAPACITY
+                and all(
+                    item.operation_id != abandon.operation_id
+                    for item in self._abandon_deferred
+                )
+            ):
+                self._abandon_deferred.append(abandon)
+                return True
+        return False
+
+
+    def _nudge_pending_abandon(self, space_id: str) -> None:
+        with self._lock:
+            if self._space_state_closing:
+                return
+            pending = self._pending_abandons.get(space_id)
+            if (
+                pending is None
+                or not self._abandon_eligible_for_submit_locked(pending)
+                or any(
+                    item.operation_id == pending.operation_id
+                    for item in self._abandon_deferred
+                )
+            ):
+                return
+            pending.deadline = max(pending.deadline, time.monotonic() + 5.0)
+        self._submit_abandon_request(pending, operation_id=uuid.uuid4().hex)
+
+
+    def _pump_abandon_deferred(self) -> None:
+        while True:
+            with self._lock:
+                lane = self._abandon_lane
+                if lane is None or self._space_state_closing:
+                    return
+                abandon: _AbandonedJoin | None = None
+                from_deferred = False
+                while self._abandon_deferred:
+                    candidate = self._abandon_deferred.pop(0)
+                    if getattr(candidate, "stopped", False) or getattr(
+                        candidate, "scheduled", False
+                    ):
+                        continue
+                    abandon = candidate
+                    from_deferred = True
+                    break
+                if abandon is None:
+                    abandon = next(
+                        (
+                            item
+                            for item in self._pending_abandons.values()
+                            if self._abandon_eligible_for_submit_locked(item)
+                        ),
+                        None,
+                    )
+                    if abandon is None:
+                        return
+                if abandon.done.is_set():
+                    abandon.deadline = max(abandon.deadline, time.monotonic() + 5.0)
+                abandon.scheduled = True
+                op_id = uuid.uuid4().hex
+                self._abandon_operations.add(op_id)
+            admission = lane.submit(EffectRequest(op_id, 1, abandon))
+            if admission is AdmissionResult.ACCEPTED:
+                continue
+            with self._lock:
+                self._abandon_operations.discard(op_id)
+                abandon.scheduled = False
+                if (
+                    from_deferred
+                    and admission is AdmissionResult.OVERLOADED
+                    and not abandon.stopped
+                    and not self._space_state_closing
+                    and len(self._abandon_deferred) < _FACADE_EFFECT_CAPACITY
+                    and all(
+                        item.operation_id != abandon.operation_id
+                        for item in self._abandon_deferred
+                    )
+                ):
+                    self._abandon_deferred.insert(0, abandon)
+            return
+
+
+    def _maybe_reschedule_settled_abandon(self, space_id: str, owner: object) -> None:
+        if owner.effects.snapshot().outstanding != 0:
+            return
+        with self._lock:
+            if self._space_state_closing or owner.commands or owner.deferred:
+                return
+            pending = self._pending_abandons.get(space_id)
+            if (
+                pending is None
+                or pending.owner is not owner
+                or pending.stopped
+                or pending.scheduled
+                or any(
+                    item.operation_id == pending.operation_id
+                    for item in self._abandon_deferred
+                )
+            ):
+                return
+            pending.deadline = max(pending.deadline, time.monotonic() + 5.0)
+        self._submit_abandon_request(pending, operation_id=uuid.uuid4().hex)
+
+
+    def _record_completed_abandon_locked(self, abandon: _AbandonedJoin) -> None:
+        self._completed_abandons[(abandon.space_id, abandon.generation)] = abandon
+        while len(self._completed_abandons) > _FACADE_EFFECT_CAPACITY:
+            oldest = next(iter(self._completed_abandons))
+            self._completed_abandons.pop(oldest, None)
+
+
+    def _execute_abandon_cleanup(
+        self, abandon: _AbandonedJoin, *, deadline_override: float | None = None
+    ) -> bool:
+        with abandon.lock:
+            deadline = abandon.deadline if deadline_override is None else deadline_override
+            owner = abandon.owner
+            if owner is None:
+                stopped = True
+            elif not abandon.stopped:
+                effects_stopped = owner.effects.close(max(0.0, deadline - time.monotonic()))
+                drained = False
+                runtime_stopped = False
+                if effects_stopped:
+                    while True:
+                        with self._lock:
+                            has_deferred = bool(owner.deferred)
+                        snapshot = owner.runtime.snapshot()
+                        if (
+                            snapshot.queued == 0
+                            and snapshot.in_flight == 0
+                            and not has_deferred
+                        ):
+                            drained = True
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(0.005, remaining))
+                    if drained:
+                        runtime_stopped = owner.runtime.stop(
+                            timeout=max(0.0, deadline - time.monotonic())
+                        )
+                stopped = effects_stopped and runtime_stopped
+            else:
+                stopped = True
+            if not stopped:
+                with self._lock:
+                    if deadline_override is None:
+                        abandon.scheduled = False
+                    abandon.done.set()
+                return False
+            with self._lock:
+                abandon.stopped = True
+            registry = abandon.registry
+            if registry is not None:
+                abandon.registry = None
+                try:
+                    registry.store.close()
+                except Exception:
+                    pass
+            with self._lock:
+                can_discard = (
+                    not abandon.discarded
+                    and not abandon.superseded
+                    and self._pending_abandons.get(abandon.space_id) is abandon
+                    and self._space_generations.get(abandon.space_id, 0) == abandon.generation
+                    and abandon.space_id not in self._spaces
+                    and abandon.space_id not in self._beginning_joins
+                )
+            if can_discard:
+                if self._store_discard is not None:
+                    try:
+                        self._store_discard(abandon.space_id)
+                        abandon.discarded = True
+                    except Exception as exc:
+                        abandon.error = exc
+                        try:
+                            self._logger(
+                                "warn",
+                                "orgfs.join.discard-failed",
+                                spaceId=abandon.space_id,
+                                step="store-discard",
+                                detail=str(exc),
+                            )
+                        except Exception:
+                            pass
+                else:
+                    abandon.discarded = True
+                with self._lock:
+                    self._record_completed_abandon_locked(abandon)
+                    if self._pending_abandons.get(abandon.space_id) is abandon:
+                        self._pending_abandons.pop(abandon.space_id, None)
+            with self._lock:
+                abandon.scheduled = False
+                abandon.done.set()
+            return True
+
+
+    def _has_pending_abandon(self, space_id: str) -> bool:
+        with self._lock:
+            return space_id in self._pending_abandons
+
+
+    def _has_active_abandon_owner(self, space_id: str) -> bool:
+        with self._lock:
+            pending = self._pending_abandons.get(space_id)
+            return pending is not None and pending.owner is not None and not pending.stopped
+
+
+    def _await_abandon_join(
+        self, space_id: str, *, generation: int | None = None, timeout: float = 5.0
+    ) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        self._nudge_pending_abandon(space_id)
+        with self._lock:
+            pending = self._pending_abandons.get(space_id)
+            if pending is None and generation is not None:
+                pending = self._completed_abandons.get((space_id, generation))
+        if pending is None:
+            return True
+        if not pending.done.wait(max(0.0, deadline - time.monotonic())):
+            return False
+        if not pending.stopped:
+            self._execute_abandon_cleanup(pending, deadline_override=deadline)
+        if pending.error is not None:
+            raise pending.error
+        return pending.stopped
+
+
     def close_effects(self, timeout: float = 5.0) -> bool:
         with self._lock:
             self._space_state_closing = True
@@ -375,6 +718,8 @@ class FacadeEffects:
             lane = self._effect_lane
             network_lane = self._network_effect_lane
             cell = self._effect_cell
+            abandon_lane = self._abandon_lane
+            self._abandon_deferred.clear()
         deadline = time.monotonic() + timeout
         for _space_id, owner in state_owners:
             while time.monotonic() < deadline:
@@ -394,26 +739,50 @@ class FacadeEffects:
                 timeout=max(0.0, deadline - time.monotonic())
             ):
                 return False
+        if abandon_lane is not None:
+            if not abandon_lane.close(max(0.0, deadline - time.monotonic())):
+                return False
         with self._lock:
+            retiring_abandons = tuple(self._retiring_abandons)
+        for abandon in retiring_abandons:
+            needs_cleanup = (
+                not abandon.stopped
+                or (
+                    not abandon.discarded
+                    and abandon.error is None
+                    and self._pending_abandons.get(abandon.space_id) is abandon
+                )
+            )
+            if needs_cleanup and not self._execute_abandon_cleanup(
+                abandon, deadline_override=deadline
+            ):
+                return False
+        with self._lock:
+            self._abandon_lane = None
+            self._abandon_operations.clear()
+            self._retiring_abandons = [
+                item
+                for item in self._retiring_abandons
+                if not item.stopped
+            ]
+            self._completed_abandons.clear()
             self._effect_closed = True
         self._network_effect_stop.set()
         if lane is not None:
             if not lane.close(max(0.0, deadline - time.monotonic())):
                 return False
-            if network_lane is not None and not network_lane.close(
-                max(0.0, deadline - time.monotonic())
-            ):
+        if network_lane is not None:
+            if not network_lane.close(max(0.0, deadline - time.monotonic())):
                 return False
-            with self._lock:
-                self._effect_generation += 1
-            if cell is not None:
-                if not cell.stop(timeout=max(0.0, deadline - time.monotonic())):
-                    return False
-            with self._lock:
-                self._effect_lane = None
-                self._network_effect_lane = None
-                self._effect_cell = None
         with self._lock:
+            self._effect_generation += 1
+        if cell is not None:
+            if not cell.stop(timeout=max(0.0, deadline - time.monotonic())):
+                return False
+        with self._lock:
+            self._effect_lane = None
+            self._network_effect_lane = None
+            self._effect_cell = None
             self._space_state_owners.clear()
         return self._actor_hosts.shutdown(max(0.0, deadline - time.monotonic()))
 

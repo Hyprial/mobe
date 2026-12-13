@@ -5,6 +5,15 @@
 # rather than ``str(error)``, which already starts with ``code: ``; the waiter
 # re-raises with that message, so each hop through the command loop no longer
 # adds another code prefix.
+# Decision record (2026-12-13, off-turn abandon_join):
+# - Each space-state actor closure binds its own ``_SpaceStateOwner`` instance
+#   via a local box instead of looking up ``_space_state_owners[space_id]`` on
+#   every turn, so a detached/abandoned owner never crashes with ``KeyError``
+#   or touches a replacement owner for the same ``space_id``.
+# - ``EffectCompleted`` acknowledges ``owner.effects`` before setting the
+#   caller's ``waiter.done`` so callers returning from ``apply_remote`` do not
+#   race ahead of custody settlement; an abandoned owner fails queued/deferred
+#   commands immediately without submitting new effect work.
 from __future__ import annotations
 
 
@@ -110,16 +119,17 @@ class FacadeSpaceState:
             if existing is not None:
                 return existing
             owner_ref = weakref.ref(self)
+            state_owner_box: list[_SpaceStateOwner] = []
 
             def actor_event(event: ActorEvent) -> None:
                 owner = owner_ref()
-                if owner is not None:
-                    owner._on_space_state_event(space_id, event)
+                if owner is not None and state_owner_box:
+                    owner._on_space_state_event(space_id, event, owner=state_owner_box[0])
 
             def handle(command: object) -> None:
                 owner = owner_ref()
-                if owner is not None:
-                    owner._on_space_state_command(space_id, command)
+                if owner is not None and state_owner_box:
+                    owner._on_space_state_command(space_id, command, owner=state_owner_box[0])
 
             def execute(command: _SpaceStateCommand) -> _SpaceStateOutcome:
                 owner = owner_ref()
@@ -127,6 +137,13 @@ class FacadeSpaceState:
                     return _SpaceStateOutcome(
                         error=_SpaceStateFailure(
                             "OrgFsError", "unavailable", "orgfs is closed", ()
+                        )
+                    )
+                if state_owner_box and state_owner_box[0].abandoned:
+                    owner._cancel_command_effect(command)
+                    return _SpaceStateOutcome(
+                        error=_SpaceStateFailure(
+                            "OrgFsError", "unavailable", "orgspace is closing", ()
                         )
                     )
                 return owner._execute_space_state(space_id, command)
@@ -158,6 +175,7 @@ class FacadeSpaceState:
                 workers=1,
             )
             created = _SpaceStateOwner(cell, effects)
+            state_owner_box.append(created)
             self._space_state_owners[space_id] = created
             return created
 
@@ -247,17 +265,51 @@ class FacadeSpaceState:
             self._space_state_context.running = False
 
 
-    def _on_space_state_command(self, space_id: str, command: object) -> None:
-        owner = self._space_state_owners[space_id]
+    def _cancel_command_effect(self, command: _SpaceStateCommand) -> None:
+        effect_id = command.effect_operation_id
+        if effect_id is None:
+            return
+        with self._lock:
+            lane = self._effect_lane
+            waiter = self._effect_waiters.pop(effect_id, None)
+        if lane is not None:
+            lane.cancel_reservation(effect_id, command.effect_generation)
+        if waiter is not None:
+            waiter.set()
+
+
+    def _on_space_state_command(
+        self, space_id: str, command: object, *, owner: _SpaceStateOwner | None = None
+    ) -> None:
+        target_owner = owner if owner is not None else self._space_state_owners.get(space_id)
+        if target_owner is None:
+            return
         if isinstance(command, EffectCompleted):
+            deferred_items: list[tuple[_SpaceStateCommand, _SpaceStateWaiter | None]] = []
             with self._lock:
-                state_command = owner.commands.get(command.operation_id)
+                state_command = target_owner.commands.get(command.operation_id)
                 if state_command is None or state_command.generation != command.generation:
                     waiter = None
                 else:
-                    owner.commands.pop(command.operation_id, None)
-                    owner.submitted.discard(command.operation_id)
-                    waiter = owner.waiters.pop(command.operation_id, None)
+                    target_owner.commands.pop(command.operation_id, None)
+                    target_owner.submitted.discard(command.operation_id)
+                    waiter = target_owner.waiters.pop(command.operation_id, None)
+                if target_owner.abandoned and target_owner.deferred:
+                    for item in target_owner.deferred:
+                        target_owner.commands.pop(item.operation_id, None)
+                        pending_waiter = target_owner.waiters.pop(item.operation_id, None)
+                        deferred_items.append((item, pending_waiter))
+                    target_owner.deferred.clear()
+            target_owner.effects.acknowledge(command.operation_id, command.generation)
+            if not target_owner.abandoned:
+                self._pump_space_state(target_owner)
+            for item, pending_waiter in deferred_items:
+                self._cancel_command_effect(item)
+                if pending_waiter is not None:
+                    pending_waiter.error = _SpaceStateFailure(
+                        "OrgFsError", "unavailable", "orgspace is closing", ()
+                    )
+                    pending_waiter.done.set()
             if waiter is not None:
                 outcome = command.result
                 if isinstance(outcome, _SpaceStateOutcome):
@@ -268,45 +320,51 @@ class FacadeSpaceState:
                         "RuntimeError", "internal", "invalid orgspace completion", ()
                     )
                 waiter.done.set()
-            owner.effects.acknowledge(command.operation_id, command.generation)
-            self._pump_space_state(owner)
+            if target_owner.abandoned:
+                self._maybe_reschedule_settled_abandon(space_id, target_owner)
             return
         if not isinstance(command, _SpaceStateCommand):
             raise TypeError("orgspace actor received an invalid command")
         with self._lock:
-            if command.generation != owner.generation:
+            if target_owner.abandoned:
+                waiter = target_owner.waiters.pop(command.operation_id, None)
+                target_owner.commands.pop(command.operation_id, None)
+            elif command.generation != target_owner.generation:
                 return
-            admission = owner.effects.submit(
-                EffectRequest(command.operation_id, command.generation, command)
-            )
-            if admission is AdmissionResult.ACCEPTED:
-                owner.deferred = [
-                    item
-                    for item in owner.deferred
-                    if item.operation_id != command.operation_id
-                ]
-                owner.submitted.add(command.operation_id)
-                return
-            if admission is AdmissionResult.OVERLOADED:
-                if all(
-                    item.operation_id != command.operation_id
-                    for item in owner.deferred
-                ):
-                    owner.deferred.append(command)
-                return
-        with self._lock:
-            waiter = owner.waiters.pop(command.operation_id, None)
-            owner.commands.pop(command.operation_id, None)
+            else:
+                admission = target_owner.effects.submit(
+                    EffectRequest(command.operation_id, command.generation, command)
+                )
+                if admission is AdmissionResult.ACCEPTED:
+                    target_owner.deferred = [
+                        item
+                        for item in target_owner.deferred
+                        if item.operation_id != command.operation_id
+                    ]
+                    target_owner.submitted.add(command.operation_id)
+                    return
+                if admission is AdmissionResult.OVERLOADED:
+                    if all(
+                        item.operation_id != command.operation_id
+                        for item in target_owner.deferred
+                    ):
+                        target_owner.deferred.append(command)
+                    return
+                waiter = target_owner.waiters.pop(command.operation_id, None)
+                target_owner.commands.pop(command.operation_id, None)
+        self._cancel_command_effect(command)
         if waiter is not None:
             waiter.error = _SpaceStateFailure(
                 "OrgFsError", "unavailable", "orgspace is closing", ()
             )
             waiter.done.set()
+        if target_owner.abandoned:
+            self._maybe_reschedule_settled_abandon(space_id, target_owner)
 
 
     def _pump_space_state(self, owner: _SpaceStateOwner) -> None:
         with self._lock:
-            if not owner.deferred:
+            if owner.abandoned or not owner.deferred:
                 return
             command = owner.deferred[0]
             admission = owner.effects.submit(
@@ -317,44 +375,48 @@ class FacadeSpaceState:
                 owner.submitted.add(command.operation_id)
 
 
-    def _on_space_state_event(self, space_id: str, event: ActorEvent) -> None:
+    def _on_space_state_event(
+        self, space_id: str, event: ActorEvent, *, owner: _SpaceStateOwner | None = None
+    ) -> None:
         if event.kind is not ActorEventKind.CHILD_RESTARTED:
             return
         with self._lock:
-            owner = self._space_state_owners.get(space_id)
-            if owner is None or event.generation <= owner.generation:
+            target_owner = owner if owner is not None else self._space_state_owners.get(space_id)
+            if target_owner is None or target_owner.abandoned or event.generation <= target_owner.generation:
                 return
-            owner.generation = event.generation
-            deferred_ids = {command.operation_id for command in owner.deferred}
+            target_owner.generation = event.generation
+            deferred_ids = {command.operation_id for command in target_owner.deferred}
             replay = tuple(
                 _SpaceStateCommand(
                     command.operation_id, event.generation, command.operation,
                     command.effect_operation_id, command.effect_generation,
                 )
-                for operation_id, command in owner.commands.items()
-                if operation_id not in owner.submitted
+                for operation_id, command in target_owner.commands.items()
+                if operation_id not in target_owner.submitted
             )
             for command in replay:
-                owner.commands[command.operation_id] = command
+                target_owner.commands[command.operation_id] = command
             replacements = {command.operation_id: command for command in replay}
-            owner.deferred = [
+            target_owner.deferred = [
                 replacements[command.operation_id]
-                for command in owner.deferred
+                for command in target_owner.deferred
                 if command.operation_id in replacements
             ]
-        self._pump_space_state(owner)
+        self._pump_space_state(target_owner)
         for command in replay:
             if command.operation_id in deferred_ids:
                 continue
-            admission = owner.runtime.tell(command)
+            admission = target_owner.runtime.tell(command)
             if admission is not AdmissionResult.ACCEPTED:
                 with self._lock:
+                    if target_owner.abandoned:
+                        return
                     if all(
                         item.operation_id != command.operation_id
-                        for item in owner.deferred
+                        for item in target_owner.deferred
                     ):
-                        owner.deferred.append(command)
-                self._pump_space_state(owner)
+                        target_owner.deferred.append(command)
+                self._pump_space_state(target_owner)
 
 
     def _submit_space_state(
