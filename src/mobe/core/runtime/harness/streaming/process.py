@@ -114,6 +114,7 @@ class SequentialTurnProcess(
             self._on_turn_completed = on_turn_completed
             self._turn_deliveries: dict[str, HarnessDelivery] = {}
             self._turn_started_ms: dict[str, int] = {}
+            self._turn_ids: dict[str, str] = {}
             self._turn_tool_names: dict[str, list[str]] = {}
             # Every turn failure is reported to this observer with the verbatim
             # failure text; classification (terminal/auth/entitlement/transient)
@@ -328,6 +329,7 @@ class SequentialTurnProcess(
                     started_at_ms = self._turn_started_ms.pop(
                         result.delivery_id, ended_at_ms
                     )
+                    turn_id = self._turn_ids.pop(result.delivery_id, None)
                     tool_names = tuple(
                         self._turn_tool_names.pop(result.delivery_id, ())
                     )
@@ -340,12 +342,10 @@ class SequentialTurnProcess(
                 )
                 try:
                     for member_delivery, member_result in observed:
-                        observer(
-                            member_delivery,
-                            member_result,
-                            started_at_ms=started_at_ms,
-                            ended_at_ms=ended_at_ms,
-                            tool_names=tool_names,
+                        self._notify_turn_completed(
+                            observer, member_delivery, member_result,
+                            started_at_ms=started_at_ms, ended_at_ms=ended_at_ms,
+                            tool_names=tool_names, turn_id=turn_id,
                         )
                 except Exception:
                     # Turn settlement is authoritative; an observer is advisory.
@@ -624,6 +624,9 @@ class SequentialTurnProcess(
                                 with self._lock:
                                     self._turn_started_ms[current.delivery_id] = (
                                         time.time_ns() // 1_000_000
+                                    )
+                                    self._turn_ids.setdefault(
+                                        current.delivery_id, f"turn:{uuid4().hex}"
                                     )
                             turn_started = True
                             query_delivery = getattr(client, "query_delivery", None)

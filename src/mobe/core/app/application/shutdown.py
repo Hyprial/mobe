@@ -677,28 +677,30 @@ class _ShutdownMixin:
 
             attempt(close_delivery_hooks, "delivery-hooks")
         if self._hook_bus is not None:
-            hook_bus = self._hook_bus
-            self._hook_bus = None
-            self._daemon_hooks = None
+            hook_bus, self._hook_bus, self._daemon_hooks = self._hook_bus, None, None
 
             def close_hook_bus() -> None:
-                timeout = dict(_CLOSE_STEP_BUDGETS)["hook-bus"]
-                if not hook_bus.close(timeout):
+                if not hook_bus.close(dict(_CLOSE_STEP_BUDGETS)["hook-bus"]):
                     raise RuntimeError("hook bus did not drain")
 
             attempt(close_hook_bus, "hook-bus")
-        if self._hook_consumers is not None:
-            hook_consumers = self._hook_consumers
+        session_host = self._session_plugins
+        if self._hook_consumers is not None or session_host is not None:
+            hook_consumers = self._hook_consumers or {}
             self._hook_consumers = None
+            self._session_plugins = None
 
             def close_hook_consumers() -> None:
-                for name in sorted(hook_consumers):
-                    consumer = hook_consumers[name]
-                    close = getattr(consumer, "close", None)
-                    if not callable(close):
-                        continue
-                    if not close(_TURN_HOOK_CLOSE_TIMEOUT):
-                        raise RuntimeError(f"hook consumer {name!r} did not drain")
+                from mobe.core.app.session_plugins import close_app_session_plugins
+
+                try:
+                    if session_host is not None:
+                        close_app_session_plugins(session_host, timeout=_TURN_HOOK_CLOSE_TIMEOUT)
+                finally:
+                    for name in sorted(hook_consumers):
+                        close = getattr(hook_consumers[name], "close", None)
+                        if callable(close) and not close(_TURN_HOOK_CLOSE_TIMEOUT):
+                            raise RuntimeError(f"hook consumer {name!r} did not drain")
 
             attempt(close_hook_consumers, "hooks-consumers")
         attempt(self._close_adapter_operations, "adapter-operations")

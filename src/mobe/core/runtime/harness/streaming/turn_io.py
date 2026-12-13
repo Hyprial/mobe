@@ -5,6 +5,7 @@ carries the turn input/output submission cluster.
 """
 
 import asyncio
+import inspect
 import queue
 import threading
 import time
@@ -413,19 +414,67 @@ class _SequentialTurnIoMixin:
                     pass
             callback()
 
+        @staticmethod
+        def _accepts_turn_id(callback: object) -> bool:
+            try:
+                parameters = inspect.signature(callback).parameters.values()
+            except (TypeError, ValueError):
+                return False
+            return any(param.name == "turn_id" for param in parameters)
+
+        def _notify_turn_completed(
+            self,
+            observer: object,
+            delivery: HarnessDelivery,
+            result: HarnessResult,
+            *,
+            started_at_ms: int,
+            ended_at_ms: int,
+            tool_names: tuple[str, ...],
+            turn_id: str | None,
+        ) -> None:
+            if turn_id is not None and self._accepts_turn_id(observer):
+                observer(  # type: ignore[operator]
+                    delivery,
+                    result,
+                    started_at_ms=started_at_ms,
+                    ended_at_ms=ended_at_ms,
+                    tool_names=tool_names,
+                    turn_id=turn_id,
+                )
+                return
+            observer(  # type: ignore[operator]
+                delivery,
+                result,
+                started_at_ms=started_at_ms,
+                ended_at_ms=ended_at_ms,
+                tool_names=tool_names,
+            )
+
         def _on_turn_event(self, event: object) -> None:
             if isinstance(event, TurnStarted):
                 observer = self._on_turn_completed
                 started = getattr(observer, "turn_started", None)
                 if callable(started):
+                    with self._lock:
+                        turn_id = self._turn_ids.setdefault(
+                            event.delivery.delivery_id, f"turn:{uuid4().hex}"
+                        )
+                    accepts = self._accepts_turn_id(started)
                     try:
                         for delivery in self._member_deliveries(event.delivery):
-                            started(
-                                delivery,
-                                started_at_ms=event.emitted_at_ms,
-                            )
+                            if accepts:
+                                started(
+                                    delivery,
+                                    started_at_ms=event.emitted_at_ms,
+                                    turn_id=turn_id,
+                                )
+                            else:
+                                started(
+                                    delivery,
+                                    started_at_ms=event.emitted_at_ms,
+                                )
                     except Exception:
-                        # Turn admission is authoritative; hooks are advisory.
                         pass
                 return
             if isinstance(event, PortCommandRejected):

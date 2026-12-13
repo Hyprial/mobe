@@ -162,9 +162,6 @@ class DeliveryHookService:
             conversation=context.conversation,
             startedAtMs=context.dispatched_at_ms,
         )
-        self._hooks.observe_started(
-            context.delivery, started_at_ms=context.dispatched_at_ms
-        )
         self._hooks.observe_delivery(
             event="delivery.dispatched",
             actor=context.recipient,
@@ -206,15 +203,6 @@ class DeliveryHookService:
                     else {}
                 ),
             )
-            try:
-                self._hooks.observe_turn(
-                    context.delivery,
-                    result,
-                    started_at_ms=started_at_ms,
-                    ended_at_ms=ended_at_ms,
-                )
-            except Exception:  # noqa: BLE001 - the bus never owns settlement
-                pass
         self._hooks.observe_delivery(
             event="delivery.settled",
             actor=result.recipient,
