@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.application.onboarding import current_onboarding_context
 from mobe.core.app.application.onboarding.bootstrap import dispatcher as dispatcher_module
 from mobe.core.app.application.onboarding.bootstrap import wire as wire_module
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
@@ -302,11 +303,13 @@ def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
 ) -> None:
     observed_preauth: list[tuple[str, str | None, int | None]] = []
     observed_handlers: list[tuple[str, str | None, int | None]] = []
+    contexts = []
     _install_seam_registry(
         monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
+        extra_callable=frozenset(),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
+        handler_hook=lambda *_: contexts.append(current_onboarding_context()),
     )
     monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, expected_home = _open_seam_host(tmp_path, monkeypatch)
@@ -320,6 +323,8 @@ def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
         }
         assert observed_preauth == [(method, "ipc", OPERATOR_PID)]
         assert observed_handlers == [(method, "ipc", OPERATOR_PID)]
+        assert contexts == [None if method == "daemon.proxy.test" else host.dispatcher.context]
+        assert current_onboarding_context() is None
         assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
     finally:
         host.close()

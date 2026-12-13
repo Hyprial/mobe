@@ -127,7 +127,7 @@ from mobe.kernel import (
 )
 
 from .. import _OnboardingAssemblyMixin
-from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, WIRE_POLICY, BootstrapDispatcher
+from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
 from .peer import own_uid
 
 STOP = "stop"
@@ -588,7 +588,7 @@ class BootstrapWireHost:
                 result = self._shutdown(params)
                 frame = self._encode({"version": 1, "id": request_id, "result": result})
                 return _Reply(frame, self.request_stop)
-            if method in LOCAL_OPERATOR_IPC_METHODS:
+            if method == PROXY_TEST_METHOD:
                 result = self._dispatcher.call(
                     method, params,
                     trusted_message_origin="ipc" if peer is not None else None,
@@ -612,7 +612,15 @@ class BootstrapWireHost:
                         "the bootstrap daemon is stopping; initialize was not accepted"
                     )
                 try:
-                    result = self._dispatcher.call(method, params)
+                    if peer is not None and method in LOCAL_OPERATOR_IPC_METHODS:
+                        result = self._dispatcher.call(
+                            method,
+                            params,
+                            trusted_message_origin="ipc",
+                            peer_pid=peer.pid,
+                        )
+                    else:
+                        result = self._dispatcher.call(method, params)
                 finally:
                     armed = self._dispatcher.take_post_reply()
             frame = self._encode({"version": 1, "id": request_id, "result": result})
