@@ -232,7 +232,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.request_policy.set",
         "hosts",
         "autoupdate.status",
-        "daemon.proxy.get", "daemon.proxy.set",
+        "daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test",
         "daemon.status",
         "identity.users.list",
         "log.page",

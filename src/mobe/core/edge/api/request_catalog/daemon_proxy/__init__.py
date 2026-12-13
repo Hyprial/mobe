@@ -1,7 +1,9 @@
-# Decision record (N2 daemon proxy request catalog, 2026-12-12):
-# - Expose exactly daemon.proxy.get and daemon.proxy.set as closed unary
-#   local-operator methods with HTTP IdentityBinding("none"). The link test
-#   remains deferred to a later slice.
+# Decision record (N2/N7 daemon proxy request catalog, 2026-12-12):
+# - Expose daemon.proxy.get, daemon.proxy.set, and daemon.proxy.test as closed
+#   unary local-operator methods with HTTP IdentityBinding("none").
+# - Treat daemon.proxy.test as an effect with write protections (mutates=True,
+#   retry="never"), accepting only expectedRevision and enforcing closed leg
+#   and verdict invariants in its result schema.
 # - Preauthorize via app._is_local_operator(params, trusted_message_origin)
 #   before parameter schema validation and fail closed when the origin is not
 #   ipc or the operator check is absent, returns false, or raises.
@@ -109,6 +111,112 @@ REVISION_CONFLICT_DATA = {
     "additionalProperties": False,
 }
 
+_TEST_ROUTE = {"type": "string", "enum": ["direct", "proxy"]}
+_TEST_VERDICT = {"type": "string", "enum": ["direct", "working", "same_exit", "bypassed", "failed"]}
+_FAILED_LEG_STATUS = {
+    "type": "string",
+    "enum": ["timeout", "tls_error", "http_error", "invalid_response", "network_error"],
+}
+_LEG_STATUS = {"type": "string", "enum": ["ok", *_FAILED_LEG_STATUS["enum"]]}
+_ELAPSED_MS = {"type": "integer", "minimum": 0, "maximum": 5000}
+_EXIT_ADDRESS = {
+    "type": "string",
+    "minLength": 3,
+    "maxLength": 45,
+    "pattern": (
+        "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}"
+        "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|"
+        "[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$"
+    ),
+}
+_LOCATION = {"type": "string", "pattern": "^[A-Z]{2}$"}
+
+
+def _leg_schema(*, allow_proxy: bool) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "status": _LEG_STATUS,
+            "elapsedMs": _ELAPSED_MS,
+            "usedProxy": {"type": "boolean"} if allow_proxy else {"type": "boolean", "const": False},
+            "exitAddress": _EXIT_ADDRESS,
+            "location": _LOCATION,
+        },
+        "required": ["status", "elapsedMs", "usedProxy"],
+        "additionalProperties": False,
+        "if": {"type": "object", "properties": {"status": _FAILED_LEG_STATUS}},
+        "then": {
+            "allOf": [
+                {"type": "object", "not": {"type": "object", "required": ["exitAddress"]}},
+                {"type": "object", "not": {"type": "object", "required": ["location"]}},
+            ]
+        },
+    }
+
+
+def _direct_branch(verdict: str, status: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {
+            "route": {"const": "direct"},
+            "verdict": {"const": verdict},
+            "direct": {"type": "object", "properties": {"status": status}},
+        },
+        "not": {"type": "object", "required": ["through"]},
+    }
+
+
+def _proxy_branch(
+    verdict: str,
+    through_props: dict[str, Any],
+    *,
+    direct_status: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    props: dict[str, Any] = {
+        "route": {"const": "proxy"},
+        "verdict": {"const": verdict},
+        "through": {"type": "object", "properties": through_props},
+    }
+    if direct_status is not None:
+        props["direct"] = {"type": "object", "properties": {"status": direct_status}}
+    return {"type": "object", "properties": props, "required": ["through"]}
+
+
+_DIRECT_LEG = _leg_schema(allow_proxy=False)
+_THROUGH_LEG = _leg_schema(allow_proxy=True)
+
+TEST_PARAMS = {
+    "type": "object",
+    "properties": {"expectedRevision": _REVISION},
+    "required": ["expectedRevision"],
+    "additionalProperties": False,
+}
+
+TEST_RESULT = {
+    "type": "object",
+    "properties": {
+        "revision": _REVISION,
+        "route": _TEST_ROUTE,
+        "direct": _DIRECT_LEG,
+        "through": _THROUGH_LEG,
+        "verdict": _TEST_VERDICT,
+    },
+    "required": ["revision", "route", "direct", "verdict"],
+    "additionalProperties": False,
+    "oneOf": [
+        _direct_branch("direct", {"const": "ok"}),
+        _direct_branch("failed", _FAILED_LEG_STATUS),
+        _proxy_branch("failed", {"status": _FAILED_LEG_STATUS}),
+        _proxy_branch("bypassed", {"status": {"const": "ok"}, "usedProxy": {"const": False}}),
+        _proxy_branch("working", {"status": {"const": "ok"}, "usedProxy": {"const": True}}),
+        _proxy_branch(
+            "same_exit",
+            {"status": {"const": "ok"}, "usedProxy": {"const": True}},
+            direct_status={"const": "ok"},
+        ),
+    ],
+}
+
 GET_SPEC = MethodSpec(
     name="daemon.proxy.get",
     owner="daemon.proxy",
@@ -184,6 +292,46 @@ SET_SPEC = MethodSpec(
     idempotency=IdempotencySpec(mode="never", scope="daemon-proxy-revision"),
 )
 
+TEST_SPEC = MethodSpec(
+    name="daemon.proxy.test",
+    owner="daemon.proxy",
+    params_schema=TEST_PARAMS,
+    result_schema=TEST_RESULT,
+    errors=(
+        MethodError(
+            ipc_errors.CALLER_NOT_AUTHORIZED,
+            description="Only an admitted local operator may test daemon proxy settings.",
+        ),
+        MethodError(
+            ipc_errors.INVALID_ARGUMENT,
+            description="Request parameters do not match the declared schema.",
+        ),
+        MethodError(
+            ipc_errors.PROXY_REVISION_CONFLICT,
+            data_schema=REVISION_CONFLICT_DATA,
+            description="Daemon proxy settings changed since the expected revision.",
+        ),
+        MethodError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            description=(
+                "Daemon proxy test is unavailable or another test is already running for this home."
+            ),
+        ),
+        MethodError(
+            ipc_errors.DAEMON_ERROR,
+            description="Daemon proxy operation failed.",
+        ),
+    ),
+    mode="unary",
+    mutates=True,
+    retry="never",
+    audience=("local-operator",),
+    http_exposed=True,
+    http_binding=HttpBinding(IdentityBinding("none")),
+    confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="daemon-proxy-test"),
+)
+
 
 def preauthorize(
     app: Any,
@@ -257,9 +405,33 @@ def handle_set(
     raise DaemonRequestError(ipc_errors.DAEMON_ERROR, "Daemon proxy operation failed.")
 
 
+def handle_test(
+    app: Any,
+    params: Mapping[str, Any],
+    *,
+    trusted_message_origin: str | None = None,
+) -> dict[str, Any]:
+    """Run a bounded link test against the saved daemon proxy revision."""
+    del trusted_message_origin
+    if app.network_isolated:
+        raise DaemonRequestError(
+            ipc_errors.SERVICE_UNAVAILABLE,
+            "Public link tests are disabled in network isolation.",
+        )
+    test_fn = _port_method(app, "test")
+    try:
+        return test_fn(expected_revision=params["expectedRevision"])
+    except DaemonRequestError:
+        raise
+    except Exception:
+        pass
+    raise DaemonRequestError(ipc_errors.DAEMON_ERROR, "Daemon proxy operation failed.")
+
+
 BINDINGS = (
     (GET_SPEC, handle_get),
     (SET_SPEC, handle_set),
+    (TEST_SPEC, handle_test),
 )
 
 __all__ = [
@@ -270,7 +442,11 @@ __all__ = [
     "REVISION_CONFLICT_DATA",
     "SET_PARAMS",
     "SET_SPEC",
+    "TEST_PARAMS",
+    "TEST_RESULT",
+    "TEST_SPEC",
     "handle_get",
     "handle_set",
+    "handle_test",
     "preauthorize",
 ]

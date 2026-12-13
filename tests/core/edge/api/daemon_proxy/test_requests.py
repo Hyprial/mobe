@@ -72,9 +72,10 @@ def _wrapped_proxy(
 
 
 def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
-    assert {"daemon.proxy.get", "daemon.proxy.set"} <= MIGRATED_METHODS
-    assert {"daemon.proxy.get", "daemon.proxy.set"}.isdisjoint(WORKER_CHANNEL_METHODS)
-    assert "daemon.proxy.test" not in METHOD_REGISTRY
+    proxy_methods = {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}
+    assert proxy_methods <= MIGRATED_METHODS
+    assert proxy_methods.isdisjoint(WORKER_CHANNEL_METHODS)
+    assert "daemon.proxy.test" in METHOD_REGISTRY
     assert set(METHOD_REGISTRY.names) == MIGRATED_METHODS
 
     get_binding = METHOD_REGISTRY.get("daemon.proxy.get")
@@ -129,7 +130,7 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
         item.method: item
         for item in validate_method_example_sets(METHOD_REGISTRY.specs, DAEMON_PROXY_EXAMPLES)
     }
-    assert set(validated) == {"daemon.proxy.get", "daemon.proxy.set"}
+    assert set(validated) == {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}
     assert {"success", "unconfigured", "invalid-params", "domain-error"} <= {
         case.kind for case in validated["daemon.proxy.get"].cases
     }
@@ -140,10 +141,10 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
     paths = daemon_openapi()["paths"]
     assert "/daemon/request/daemon.proxy.get" in paths
     assert "/daemon/request/daemon.proxy.set" in paths
-    assert "/daemon/request/daemon.proxy.test" not in paths
+    assert "/daemon/request/daemon.proxy.test" in paths
 
 
-@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set"])
+@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
 def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
     method: str,
 ) -> None:
