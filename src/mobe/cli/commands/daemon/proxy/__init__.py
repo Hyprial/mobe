@@ -167,16 +167,27 @@ def _get_proxy_state(services: Any) -> dict[str, Any]:
 
 
 def _set_proxy_state(services: Any, params: dict[str, Any]) -> dict[str, Any]:
-    result = services.runtime.request("daemon.proxy.set", params)
-    return _validate_proxy_result(services, result)
-
-
-def _resolve_expected_revision(
-    services: Any, expected_revision: int | None
-) -> int:
-    if expected_revision is not None:
-        return expected_revision
-    return int(_get_proxy_state(services)["revision"])
+    previous = None
+    if params["expectedRevision"] is None:
+        previous = _get_proxy_state(services)
+        params["expectedRevision"] = previous["revision"]
+    expected = params["expectedRevision"]
+    reply = services.runtime.request("daemon.proxy.set", params)
+    saved = _validate_proxy_result(services, reply)
+    if (
+        saved["mode"] != params["mode"]
+        or saved["revision"] not in (expected, expected + 1)
+        or (not params["noProxy"] and saved["noProxy"])
+        or (
+            previous is not None and saved["revision"] == expected
+            and any(previous.get(k) != saved.get(k) for k in ("mode", "endpoint", "noProxy"))
+        )
+    ):
+        raise services.CliError(
+            codes.SUBMIT_OUTCOME_UNKNOWN,
+            "Could not confirm the saved settings. Run mobe daemon proxy show before retrying.",
+        )
+    return saved
 
 
 def _run_proxy_set(
@@ -199,9 +210,8 @@ def _run_proxy_set(
         )
         if any("@" in entry for entry in no_proxy or []):
             raise services.CliError(codes.INVALID_ARGUMENT, "Exclusions cannot contain credentials.")
-        revision = _resolve_expected_revision(services, expected_revision)
         params: dict[str, Any] = {
-            "expectedRevision": revision,
+            "expectedRevision": expected_revision,
             "mode": mode,
             "noProxy": list(no_proxy) if no_proxy else [],
         }
@@ -484,7 +494,9 @@ def daemon_proxy_test(
         require_operator_shell(services, "daemon proxy")
         _validate_expected_revision(services, expected_revision)
         try:
-            revision = _resolve_expected_revision(services, expected_revision)
+            revision = expected_revision
+            if revision is None:
+                revision = _get_proxy_state(services)["revision"]
             outcome = _test_proxy_link(services, revision)
         except Exception as error:
             raise _sanitize_link_error(services, error) from None

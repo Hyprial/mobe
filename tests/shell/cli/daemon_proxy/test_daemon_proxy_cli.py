@@ -337,6 +337,31 @@ def test_stale_revision_conflict_stops_with_single_dispatch(daemon: FakeDaemon) 
     ]
 
 
+@pytest.mark.parametrize("result", [
+    proxy_state(revision=2),
+    proxy_state(revision=3),
+    proxy_state(revision=4, mode="off"),
+    proxy_state(revision=4, noProxy=["unexpected.example"]),
+    proxy_state(revision=5),
+])
+def test_mismatched_reset_reply_cannot_confirm_a_write(daemon: FakeDaemon, result) -> None:
+    daemon.answers["daemon.proxy.get"] = proxy_state(revision=3, mode="off")
+    daemon.answers["daemon.proxy.set"] = result
+    response = invoke(["daemon", "proxy", "reset", "--json"])
+    assert response.exit_code == 1
+    assert json.loads(response.stdout)["code"] == codes.SUBMIT_OUTCOME_UNKNOWN
+    assert "unexpected.example" not in response.output
+    assert [name for name, _ in daemon.calls] == ["daemon.proxy.get", "daemon.proxy.set"]
+
+
+def test_unchanged_reset_can_refresh_the_effective_source(daemon: FakeDaemon) -> None:
+    daemon.answers["daemon.proxy.get"] = proxy_state(revision=3, source="environment")
+    daemon.answers["daemon.proxy.set"] = proxy_state(revision=3, source="system")
+    response = invoke(["daemon", "proxy", "reset", "--json"])
+    assert response.exit_code == 0
+    assert json.loads(response.stdout) == {"ok": True, **proxy_state(revision=3, source="system")}
+
+
 def test_submit_outcome_unknown_stops_with_single_dispatch(daemon: FakeDaemon) -> None:
     daemon.answers["daemon.proxy.set"] = get_services().CliError(
         codes.SUBMIT_OUTCOME_UNKNOWN,
