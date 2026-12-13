@@ -6,6 +6,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from mobe.core.domain.cells.kinds.org.interface import AdmissionSeats
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
     matches_invitation_issuance,
 )
@@ -13,12 +14,12 @@ from mobe.core.runtime.ports import AllLocal, Op, RootSpace, TailnetPort
 from mobe.kernel import canonical_user_uri
 
 from ..org_admission import (
-    _hash_key,
-    _read_redemption_record,
-    _resolve_facade,
-    _serialized_redemption,
-    _write_redemption_record,
+    admission_facade,
     admit_org_member,
+    read_redemption_record,
+    redemption_key,
+    serialized_redemption,
+    write_redemption_record,
 )
 
 
@@ -74,11 +75,21 @@ def _matches_consumer(record, row, principal):
     )
 
 
+def _seats(record) -> AdmissionSeats:
+    return AdmissionSeats(
+        principal=record["uid"],
+        directory_id=record["spaceId"],
+        directory_added_at=record["dirAddedAt"],
+        acl_id=record["aclSpaceId"],
+        acl_added_at=record["aclAddedAt"],
+    )
+
+
 def _withdraw_seats(app, row) -> bool:
     principal = canonical_user_uri(row["owner"])
     space, invite = row["spaceId"], row["inviteId"]
-    with _serialized_redemption(Path(app.mobe_home), space, invite, principal) as path:
-        record = _read_redemption_record(
+    with serialized_redemption(Path(app.mobe_home), space, invite, principal) as path:
+        record = read_redemption_record(
             path, space_id=space, invite_id=invite, decision=True
         )
         if record is None:
@@ -87,73 +98,45 @@ def _withdraw_seats(app, row) -> bool:
             return False
         if record["state"] == "withdrawn":
             return True
-        fs = _resolve_facade(app)
-        for target, mode, timestamp in (
-            (record["aclSpaceId"], "ro", record["aclAddedAt"]),
-            (space, "rw", record["dirAddedAt"]),
-        ):
-            snapshot = fs.read_space_members(target)
-            for current in snapshot.rows:
-                if (
-                    current.principal == principal
-                    and current.removed_at is None
-                    and current.mode == mode
-                    and current.added_at == timestamp
-                    and current.added_by == snapshot.owner
-                ):
-                    fs.remove_member(target, principal, expected=current)
-        _write_redemption_record(path, {**record, "state": "withdrawn"})
+        _seats(record).withdraw(admission_facade(app))
+        write_redemption_record(path, {**record, "state": "withdrawn"})
         return True
 
 
 def _removed_seat(app, row) -> bool:
     principal = canonical_user_uri(row["owner"])
     space, invite = row["spaceId"], row["inviteId"]
-    with _serialized_redemption(Path(app.mobe_home), space, invite, principal) as path:
-        record = _read_redemption_record(
+    with serialized_redemption(Path(app.mobe_home), space, invite, principal) as path:
+        record = read_redemption_record(
             path, space_id=space, invite_id=invite, decision=True
         )
         if not record or not _matches_consumer(record, row, principal):
             return False
-        fs = _resolve_facade(app)
-        for target, timestamp in (
-            (space, record["dirAddedAt"]),
-            (record["aclSpaceId"], record["aclAddedAt"]),
-        ):
-            snapshot = fs.read_space_members(target)
-            for current in snapshot.rows:
-                if current.principal != principal:
-                    continue
-                if current.added_at == timestamp and current.added_by == snapshot.owner:
-                    if current.removed_at is not None:
-                        return True
-                elif record["state"] == "completed":
-                    return True
-        return False
+        return _seats(record).was_removed(
+            admission_facade(app), completed=record["state"] == "completed"
+        )
 
 
-def _apply(app, service: TailnetPort, table, row):
+def _apply(app, service: TailnetPort, table, row) -> bool:
+    """Return whether the scan can pass this decision, including ineligible rows."""
     member = _current_member(table, row)
     if member is None or not matches_invitation_issuance(Path(app.mobe_home), row):
-        return
+        return True
     root = row["spaceId"] == table.tailnet_id
     if row["state"] == "withdrawn" or (member.state == "tombstone" and root):
-        if (
-            _withdraw_seats(app, row)
-            and root
-            and member.state == "active"
-            and table.revision is not None
-        ):
-            operation = _hash_key(row["generation"], row["inviteId"])
+        if not _withdraw_seats(app, row):
+            return False
+        if root and member.state == "active" and table.revision is not None:
+            operation = redemption_key(row["generation"], row["inviteId"])
             service.revoke_withdrawn_device(
                 table.tailnet_id,
                 member.device_id,
                 table.revision,
                 Op(f"withdraw-{operation}-{table.revision}", deadline=1.0),
             )
-        return
+        return True
     if member.state != "active":
-        return
+        return True
     result = admit_org_member(
         app,
         tailnet_id=table.tailnet_id,
@@ -175,6 +158,32 @@ def _apply(app, service: TailnetPort, table, row):
         )
     elif result:
         app._log("warn", "org", "org.invite_reconciliation_deferred", code=result)
+        return False
+    return True
+
+
+def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str:
+    network = initial.tailnet_id
+    rows, cursor = service.invitation_decisions(network, after)
+    table = None
+    for row in rows:
+        if row["state"] != "issued" and row["deviceId"]:
+            if table is None:
+                target = service.bind(RootSpace(space_id=network))
+                current = service.status(target, deadline=1.0).tailnets
+                if len(current) != 1 or current[0].tailnet_id != network:
+                    return ""
+                table = current[0]
+                if _authority(table) != authority or table.revision < initial.revision:
+                    return ""
+            try:
+                if not _apply(app, service, table, row):
+                    return after
+            except Exception:
+                app._log("warn", "org", "org.invite_reconciliation_failed")
+                return after
+        after = row["inviteId"]
+    return cursor
 
 
 def reconcile_invitations(app: Any) -> None:
@@ -196,23 +205,9 @@ def reconcile_invitations(app: Any) -> None:
         if authority is None or counts[network] != 1:
             continue
         try:
-            rows, cursor = service.invitation_decisions(
-                network, cursors.get(network, "")
+            cursor = _scan_page(
+                app, service, initial, authority, cursors.get(network, "")
             )
-            work = [r for r in rows if r["state"] != "issued" and r["deviceId"]]
-            if work:
-                target = service.bind(RootSpace(space_id=network))
-                current = service.status(target, deadline=1.0).tailnets
-                if len(current) != 1 or current[0].tailnet_id != network:
-                    continue
-                table = current[0]
-                if _authority(table) != authority or table.revision < initial.revision:
-                    continue
-                for row in work:
-                    try:
-                        _apply(app, service, table, row)
-                    except Exception:
-                        app._log("warn", "org", "org.invite_reconciliation_failed")
             if cursor:
                 app._invitation_cursors[network] = cursor
         except Exception:

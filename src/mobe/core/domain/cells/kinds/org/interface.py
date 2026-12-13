@@ -19,6 +19,7 @@ Decisions recorded here instead of inline:
   edge adapters behind it.
 """
 
+from .impl import AdmissionSeats
 from .network.join.proof import (
     CLIENT_AUDIENCE,
     IAT_CLOCK_SKEW_S,
@@ -76,6 +77,7 @@ from .network.request.requester import (
 
 
 __all__ = [
+    "AdmissionSeats",
     "CallBudget",
     "MailboxRequester",
     "call_budget_seconds",

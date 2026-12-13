@@ -384,6 +384,82 @@ def test_authority_rechecked_after_page_before_writes(authority, field):
         assert "user:bob" not in _active_modes(fs, space)
 
 
+@pytest.mark.parametrize("failure", ["exception", "deferred"])
+@pytest.mark.parametrize("prefix", [False, True])
+def test_failed_decision_retries_before_later_rows_without_restart(
+    authority, monkeypatch, failure, prefix
+):
+    from mobe.core.app.application.netendpoints import reconciliation
+
+    app, fs, root, acl, decision = authority
+    sidecar = app._forwarding_supervisor
+    request = sidecar.membership_request
+    admit = reconciliation.admit_org_member
+    invite = fs.invite_if_member_row
+    app._invitation_cursors = {root: "000"}
+    cursors, attempts = [], []
+    earlier = dict(
+        decision,
+        inviteId="aaa",
+        state="issued",
+        owner="",
+        deviceId="",
+        peer="",
+        masterPublic="",
+        serverPublic="",
+    )
+    other = member("charlie", "other-dev")
+    other["clientPublicByServer"][sidecar.local["serverPublic"]] = key("other-peer")
+    sidecar.tailnets[root]["members"][other["deviceId"]] = other
+    later = dict(
+        decision, inviteId="zzz", generation="ordinary", peer=key("other-peer")
+    )
+    later.pop("boundSubject")
+    later.update(
+        {k: other[k] for k in ("owner", "deviceId", "masterPublic", "serverPublic")}
+    )
+    rows = ([earlier] if prefix else []) + [decision, later]
+
+    def paged(op, params, *, timeout):
+        if op != "invite-decisions":
+            return request(op, params, timeout=timeout)
+        cursors.append(params.get("after"))
+        page = [row for row in rows if row["inviteId"] > params.get("after", "")]
+        return {"decisions": page, "next": "zzz" if page else ""}
+
+    def attempt(app, **kwargs):
+        attempts.append(kwargs["invite_id"])
+        if failure == "exception" and len(attempts) == 1:
+            raise OSError("unavailable")
+        return admit(app, **kwargs)
+
+    def write(space, *args, **kwargs):
+        if failure == "deferred" and space == acl and len(attempts) == 1:
+            raise OrgFsError("unavailable", {})
+        return invite(space, *args, **kwargs)
+
+    sidecar.membership_request = paged
+    monkeypatch.setattr(reconciliation, "admit_org_member", attempt)
+    monkeypatch.setattr(fs, "invite_if_member_row", write)
+    reconcile(app)
+    retry_after = "aaa" if prefix else "000"
+    assert attempts == ["abc"]
+    assert _row(fs, root, "user:charlie") is None
+    assert app._invitation_cursors == {root: retry_after}
+    assert _row(fs, acl, "user:bob") is None
+    first = _row(fs, root, "user:bob")
+    assert (first is not None) == (failure == "deferred")
+    reconcile(app)
+    assert cursors == ["000", retry_after]
+    assert attempts == ["abc", "abc", "zzz"]
+    assert app._invitation_cursors == {root: "zzz"}
+    for user in ("user:bob", "user:charlie"):
+        assert _active_modes(fs, root)[user] == "rw"
+        assert _active_modes(fs, acl)[user] == "ro"
+    if first:
+        assert _row(fs, root, "user:bob") == first
+
+
 def test_interrupted_acl_write_restarts_from_first_page(
     tmp_path, authority, monkeypatch
 ):
@@ -397,6 +473,19 @@ def test_interrupted_acl_write_restarts_from_first_page(
         result = request(op, params, timeout=timeout)
         if op == "invite-decisions":
             cursors.append(params.get("after"))
+            result["decisions"].insert(
+                0,
+                dict(
+                    decision,
+                    inviteId="aaa",
+                    state="issued",
+                    owner="",
+                    deviceId="",
+                    peer="",
+                    masterPublic="",
+                    serverPublic="",
+                ),
+            )
             result["next"] = decision["inviteId"]
         return result
 
@@ -411,7 +500,7 @@ def test_interrupted_acl_write_restarts_from_first_page(
     first = _row(fs, root, "user:bob")
     assert first and first.mode == "rw" and _row(fs, acl, "user:bob") is None
     assert decision["state"] == "redeemed"
-    assert app._invitation_cursors == {root: decision["inviteId"]}
+    assert app._invitation_cursors == {root: "aaa"}
     _close_app(app)
     app._closed_for_restart = True
     restarted = _make_app(tmp_path, store_dir=tmp_path / "orgfs-store")

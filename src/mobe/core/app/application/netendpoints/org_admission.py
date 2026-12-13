@@ -315,7 +315,7 @@ def _valid_field(value: object) -> str:
     return text
 
 
-def _hash_key(first: str, second: str) -> str:
+def redemption_key(first: str, second: str) -> str:
     return hashlib.sha256(f"{first}\0{second}".encode("utf-8")).hexdigest()
 
 
@@ -347,12 +347,12 @@ def _in_process_lock(
 
 
 @contextmanager
-def _serialized_redemption(
+def serialized_redemption(
     home: Path, space_id: str, invite_id: str, principal: str
 ) -> Iterator[Path]:
     """Acquire invite then member locks in strict total order and yield the record path."""
-    invite_key = _hash_key(space_id, invite_id)
-    member_key = _hash_key(space_id, principal)
+    invite_key = redemption_key(space_id, invite_id)
+    member_key = redemption_key(space_id, principal)
     root = home / "state" / "org" / "member-admit"
     invites_dir, locks_dir = root / "invites", root / "locks"
     try:
@@ -429,7 +429,7 @@ def _deserialize_member(value: object) -> SpaceMember | None:
     return SpaceMember(principal, mode, added_by, added_at, removed_at)
 
 
-def _read_redemption_record(
+def read_redemption_record(
     path: Path, *, space_id: str, invite_id: str, decision: bool = False
 ) -> dict[str, Any] | None:
     if not path.exists():
@@ -468,7 +468,7 @@ def _read_redemption_record(
     return dict(raw)
 
 
-def _write_redemption_record(path: Path, record: Mapping[str, Any]) -> None:
+def write_redemption_record(path: Path, record: Mapping[str, Any]) -> None:
     try:
         atomic_json_write(path, dict(record))
         fsync_directory(path.parent)
@@ -489,7 +489,7 @@ def _read_left_orgs_strict(home: Path) -> set[str]:
     return set(raw)
 
 
-def _resolve_facade(app: Any) -> Any:
+def admission_facade(app: Any) -> Any:
     runtime = getattr(app, "_orgfs_runtime", None)
     if runtime is None:
         require = getattr(app, "_require_orgfs_runtime", None)
@@ -797,7 +797,7 @@ def _apply_redemption_writes(
         _cas_invite(fs, space_id, principal, mode, expected=expected, added_at=added_at)
 
     if record["state"] != "completed":
-        _write_redemption_record(record_path, {**record, "state": "completed"})
+        write_redemption_record(record_path, {**record, "state": "completed"})
 
 
 def _inspect_target_membership(
@@ -862,7 +862,7 @@ def precheck_org_member_admission(
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
             raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        home, fs = Path(home_raw), _resolve_facade(app)
+        home, fs = Path(home_raw), admission_facade(app)
         target, acl_space, target_cell = _verify_scope_and_parent_chain(
             app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=owner,
         )
@@ -901,10 +901,10 @@ def admit_org_member(
         home_raw = getattr(app, "mobe_home", None)
         if not home_raw:
             raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        home, fs = Path(home_raw), _resolve_facade(app)
+        home, fs = Path(home_raw), admission_facade(app)
 
-        with _serialized_redemption(home, space_id, invite_id, principal) as record_path:
-            existing = _read_redemption_record(
+        with serialized_redemption(home, space_id, invite_id, principal) as record_path:
+            existing = read_redemption_record(
                 record_path, space_id=space_id, invite_id=invite_id, decision=decision,
             )
             claim_releasable = existing is None
@@ -944,7 +944,7 @@ def admit_org_member(
                 if decision:
                     record.update(version=_DECISION_VERSION, generation=generation, boundSubject=bound_subject)
                 claim_releasable = False
-                _write_redemption_record(record_path, record)
+                write_redemption_record(record_path, record)
             else:
                 identity_matches = (
                     existing["state"] != "withdrawn"
@@ -989,3 +989,10 @@ def admit_org_member(
         return failure.code
     except Exception:  # noqa: BLE001
         return "AUTHORITY_UNREACHABLE"
+
+
+__all__ = [
+    "admission_facade", "admit_org_member", "precheck_org_member_admission",
+    "read_redemption_record", "redemption_key", "refresh_org_admission",
+    "serialized_redemption", "serve_org_admission", "write_redemption_record",
+]
