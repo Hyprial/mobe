@@ -6,16 +6,17 @@ Each mobe home owns one private preference in `$MOBE_HOME/daemon-proxy.json`. On
 | --- | --- | --- |
 | `daemon.proxy.get` | Empty object | Current saved settings and the source of the effective route |
 | `daemon.proxy.set` | Full replacement with `expectedRevision`, `mode`, `noProxy` and, for Custom only, `endpoint` | Committed settings and source |
+| `daemon.proxy.test` | Only `expectedRevision` | Bounded link test comparing direct control and, when proxied, the proxy leg |
 
 ## Admission
 
-Both methods require the local operator audience over admitted IPC. The HTTP projection uses `IdentityBinding("none")`. The GUI host retains its session, origin and CSRF checks. The bootstrap wire passes the admitted peer identity for these methods before first login. Serving uses the same operator check. The caller cannot supply an IPC origin, peer identity or home.
+All three methods require the local operator audience over admitted IPC. The HTTP projection uses `IdentityBinding("none")`. The GUI host retains its session, origin and CSRF checks. The bootstrap wire passes the admitted peer identity for admitted proxy methods before first login. Serving uses the same operator check. The caller cannot supply an IPC origin, peer identity or home.
 
 The registry runs preauthorization before parameter validation. Worker, relay, managed, delegated and identity-bearing calls are denied. A missing origin, missing peer or unavailable operator check also gives `CALLER_NOT_AUTHORIZED`. The daemon does not read the settings for a denied call.
 
 ## Fields
 
-Requests and results are closed objects. Both results require `revision`, `mode`, `source` and `noProxy`. Only Custom includes `endpoint`.
+Requests and results are closed objects. The settings results from `get` and `set` require `revision`, `mode`, `source` and `noProxy`. Only Custom includes `endpoint`.
 
 | Field | Meaning |
 | --- | --- |
@@ -31,16 +32,44 @@ The projection omits the storage version, inherited addresses, process variables
 
 The private version-1 record contains the revision and normalized settings. The daemon checks the expected revision while holding a per-home writer lock. An unchanged preference keeps its revision. A change increments it once. Reset sends Auto with an empty exclusion list. Both save and reset use atomic replacement, and neither removes the revision counter.
 
-Only the read is safe to retry. A write has `retry=never`. After a lost reply, read current settings before offering another explicit save.
+Only `daemon.proxy.get` is safe to retry. Both `daemon.proxy.set` and `daemon.proxy.test` declare `mutates=true` and `retry=never` so explicit writes and network probes are never replayed automatically. After a lost write reply, read current settings before offering another explicit save.
 
 | Code | HTTP | Recovery |
 | --- | --- | --- |
 | `INVALID_ARGUMENT` | 400 | Correct the rejected fields. Error text omits input. |
 | `CALLER_NOT_AUTHORIZED` | 403 | Use the local operator entry. |
-| `PROXY_REVISION_CONFLICT` | 409 | Only `data.currentRevision` is supplied. Reload and reconcile the draft. |
-| `SERVICE_UNAVAILABLE` | 500 | The service or private store is unavailable. Preserve corrupt or newer state for repair. |
-| `SUBMIT_OUTCOME_UNKNOWN` | 500 | Verify the saved result with a new read. |
+| `PROXY_REVISION_CONFLICT` | 409 | Only `data.currentRevision` is supplied. Reload and reconcile before saving or testing again. |
+| `SERVICE_UNAVAILABLE` | 500 | The service, private store, effective proxy policy, or per-home test slot is unavailable. Preserve corrupt or newer state for repair. |
+| `SUBMIT_OUTCOME_UNKNOWN` | 500 | Verify the saved result with a new read (`daemon.proxy.set` only). |
 | `DAEMON_ERROR` | 500 | The request failed unexpectedly. Inspect only sanitized diagnostics. |
+
+## Link test
+
+The operator explicitly requests a check of the saved revision. The command
+does not save drafts. It contacts only the [Cloudflare trace endpoint](https://www.cloudflare.com/cdn-cgi/trace)
+over verified HTTPS. It sends no credentials, follows no redirects and never
+retries. The diagnostic says nothing about model providers or other sites.
+
+The direct control and the selected proxy route start independently. Direct
+mode runs only the control. Both share a five-second deadline. A blocked
+system resolver may finish later. The daemon keeps the home busy until the
+workers finish. Network work holds neither a settings lock nor the bootstrap
+promotion lock. Network isolation disables the public test while leaving
+settings available.
+
+The result contains the saved revision, route, direct control and verdict.
+Only a proxy route includes the through leg. Each leg reports status, elapsed
+milliseconds, observed proxy use and, when available on success, the public
+exit address and two-letter location. Observations are returned only to the
+requesting operator. Never log or persist them or raw trace responses.
+
+| Verdict | Observation |
+| --- | --- |
+| `direct` | The direct-only check succeeded. |
+| `working` | A proxy tunnel succeeded. A separate control failure remains visible. |
+| `same_exit` | Both checks succeeded with the same public address and a verified tunnel. |
+| `bypassed` | The selected leg succeeded without using a proxy. |
+| `failed` | The selected leg failed, even if the direct control succeeded. |
 
 See [the generated contract](openapi.json) for validated synthetic examples.
 

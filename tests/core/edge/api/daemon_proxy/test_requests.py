@@ -1,17 +1,20 @@
-"""Tests for daemon.proxy.get and daemon.proxy.set request catalog and adapter."""
+"""Tests for daemon proxy settings and link diagnostics through the request catalog."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from mobe.core.app.configuration.daemon_proxy import (
     DaemonProxy,
     OutcomeUnknown,
+    ProxyUnavailableError,
     RevisionConflict,
     StoreUnavailable,
 )
@@ -28,6 +31,7 @@ from mobe.kernel import (
     DaemonRequestError,
     HttpBinding,
     IdentityBinding,
+    IdempotencySpec,
     ipc_errors,
     validate_method_example_sets,
     validate_method_specs,
@@ -67,14 +71,15 @@ def _wrapped_proxy(
     env_copy = {} if environ is None else dict(environ)
     sys_copy = {} if system_map is None else dict(system_map)
     return DaemonProxyRequests(
-        DaemonProxy(home, environ=env_copy, system=lambda: dict(sys_copy))
+        DaemonProxy(home, environ=env_copy, system=lambda: dict(sys_copy)),
+        network_isolated=lambda: False,
     )
 
 
 def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
-    assert {"daemon.proxy.get", "daemon.proxy.set"} <= MIGRATED_METHODS
-    assert {"daemon.proxy.get", "daemon.proxy.set"}.isdisjoint(WORKER_CHANNEL_METHODS)
-    assert "daemon.proxy.test" not in METHOD_REGISTRY
+    proxy_methods = {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}
+    assert proxy_methods <= MIGRATED_METHODS
+    assert proxy_methods.isdisjoint(WORKER_CHANNEL_METHODS)
     assert set(METHOD_REGISTRY.names) == MIGRATED_METHODS
 
     get_binding = METHOD_REGISTRY.get("daemon.proxy.get")
@@ -83,9 +88,18 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
     assert get_binding.preauthorize is not None and set_binding.preauthorize is not None
 
     get_spec, set_spec = get_binding.spec, set_binding.spec
-    validate_method_specs((get_spec, set_spec), metaschema=True)
+    probe = METHOD_REGISTRY.get("daemon.proxy.test")
+    assert probe is not None and probe.preauthorize is not None
+    test_spec = probe.spec
+    validate_method_specs((get_spec, set_spec, test_spec), metaschema=True)
+    assert test_spec.owner == "daemon.proxy" and test_spec.confirmation == "none"
+    assert test_spec.idempotency == IdempotencySpec(mode="never", scope="daemon-proxy-test")
+    assert {err.code for err in test_spec.errors} == {
+        ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.INVALID_ARGUMENT,
+        ipc_errors.PROXY_REVISION_CONFLICT, ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.DAEMON_ERROR,
+    }
 
-    for spec, mutates, retry in ((get_spec, False, "safe"), (set_spec, True, "never")):
+    for spec, mutates, retry in ((get_spec, False, "safe"), (set_spec, True, "never"), (test_spec, True, "never")):
         assert spec.mode == "unary"
         assert spec.mutates is mutates
         assert spec.retry == retry
@@ -129,7 +143,7 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
         item.method: item
         for item in validate_method_example_sets(METHOD_REGISTRY.specs, DAEMON_PROXY_EXAMPLES)
     }
-    assert set(validated) == {"daemon.proxy.get", "daemon.proxy.set"}
+    assert set(validated) == {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}
     assert {"success", "unconfigured", "invalid-params", "domain-error"} <= {
         case.kind for case in validated["daemon.proxy.get"].cases
     }
@@ -137,13 +151,23 @@ def test_specs_migration_error_codes_http_mappings_and_examples() -> None:
         case.kind for case in validated["daemon.proxy.set"].cases
     }
 
+    results = [c.result for c in validated["daemon.proxy.test"].cases if c.kind == "success"]
+    assert {r["verdict"] for r in results} == {"direct", "working", "same_exit", "bypassed", "failed"}
+    custom = next(c.result for c in validated["daemon.proxy.get"].cases if c.name == "custom-configured")
+    assert any(
+        r["revision"] == custom["revision"] == 3 and r["verdict"] == "working" and r["through"]["usedProxy"]
+        for r in results
+    )
+    assert any(r["verdict"] == "failed" and r["direct"]["status"] == "ok" for r in results)
+    assert all("exitAddress" not in r["direct"] and "exitAddress" not in r.get("through", {}) for r in results)
+
     paths = daemon_openapi()["paths"]
     assert "/daemon/request/daemon.proxy.get" in paths
     assert "/daemon/request/daemon.proxy.set" in paths
-    assert "/daemon/request/daemon.proxy.test" not in paths
+    assert "/daemon/request/daemon.proxy.test" in paths
 
 
-@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set"])
+@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
 def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
     method: str,
 ) -> None:
@@ -151,6 +175,7 @@ def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
     port = SimpleNamespace(
         get=lambda: port_calls.append("get"),
         set=lambda **kwargs: port_calls.append("set"),
+        test=lambda **kwargs: port_calls.append("test"),
     )
     bad_params = {"unexpected": True, "actor": "agent:demo"}
 
@@ -185,6 +210,10 @@ def test_preauthorize_rejects_unauthorized_and_fails_closed_before_schema(
     "method,params",
     [
         ("daemon.proxy.get", {"extra": True}),
+        ("daemon.proxy.test", {}),
+        *(("daemon.proxy.test", {"expectedRevision": rev}) for rev in (-1, True, 1.5, "0", 2**53)),
+        ("daemon.proxy.test", {"expectedRevision": 0, "url": "https://example.test"}),
+        ("daemon.proxy.test", {"expectedRevision": 0, "extra": 1}),
         ("daemon.proxy.set", {"mode": "auto", "noProxy": []}),
         ("daemon.proxy.set", {"expectedRevision": -1, "mode": "auto", "noProxy": []}),
         ("daemon.proxy.set", {"expectedRevision": True, "mode": "auto", "noProxy": []}),
@@ -224,6 +253,7 @@ def test_schema_rejects_invalid_params_without_calling_port(method: str, params:
     port = SimpleNamespace(
         get=lambda: port_calls.append("get"),
         set=lambda **kwargs: port_calls.append("set"),
+        test=lambda **kwargs: port_calls.append("test"),
     )
     app = _operator_app(port)
     with pytest.raises(DaemonRequestError) as caught:
@@ -429,7 +459,7 @@ def test_adapter_typed_exception_mapping_and_missing_port() -> None:
         (OutcomeUnknown("commit failed at /private/secret"), ipc_errors.SUBMIT_OUTCOME_UNKNOWN, None),
         (RuntimeError("sensitive-internal-detail"), ipc_errors.DAEMON_ERROR, None),
     ):
-        adapter = DaemonProxyRequests(SimpleNamespace(set=_raise(exc)))
+        adapter = DaemonProxyRequests(SimpleNamespace(set=_raise(exc)), network_isolated=lambda: False)
         app = _operator_app(adapter)
         with pytest.raises(DaemonRequestError) as caught:
             METHOD_REGISTRY.invoke(
@@ -446,7 +476,11 @@ def test_adapter_typed_exception_mapping_and_missing_port() -> None:
         assert "secret-token" not in str(caught.value)
 
 
-def test_unrelated_revision_conflict_class_name_produces_no_conflict_data() -> None:
+@pytest.mark.parametrize(("method", "params"), [
+    ("daemon.proxy.set", {"expectedRevision": 0, "mode": "off", "noProxy": []}),
+    ("daemon.proxy.test", {"expectedRevision": 0}),
+])
+def test_unrelated_revision_conflict_class_name_produces_no_conflict_data(method, params) -> None:
     class RevisionConflict(RuntimeError):
         def __init__(self, current_revision: int) -> None:
             self.current_revision = current_revision
@@ -455,18 +489,10 @@ def test_unrelated_revision_conflict_class_name_produces_no_conflict_data() -> N
     def raise_fake(**_kwargs):
         raise RevisionConflict(99)
 
-    for port in (
-        DaemonProxyRequests(SimpleNamespace(set=raise_fake)),
-        SimpleNamespace(set=raise_fake),
-    ):
-        app = _operator_app(port)
+    stub = SimpleNamespace(set=raise_fake, test=raise_fake)
+    for port in (DaemonProxyRequests(stub, network_isolated=lambda: False), stub):
         with pytest.raises(DaemonRequestError) as caught:
-            METHOD_REGISTRY.invoke(
-                app,
-                "daemon.proxy.set",
-                {"expectedRevision": 0, "mode": "off", "noProxy": []},
-                trusted_message_origin="ipc",
-            )
+            METHOD_REGISTRY.invoke(_operator_app(port), method, params, trusted_message_origin="ipc")
         assert caught.value.code == ipc_errors.DAEMON_ERROR
         assert caught.value.data is None
         assert caught.value.__cause__ is None and caught.value.__context__ is None
@@ -493,3 +519,132 @@ def test_result_schema_rejects_internal_or_inconsistent_fields(bad_result: dict)
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(app, "daemon.proxy.get", {}, trusted_message_origin="ipc")
     assert caught.value.code == ipc_errors.DAEMON_ERROR
+
+
+_SYNTHETIC_IPV4 = str(ipaddress.IPv4Address((203 << 24) | (113 << 8) | 10))
+_SYNTHETIC_IPV6 = str(ipaddress.IPv6Address((0x2001 << 112) | (0x0DB8 << 96) | 1))
+
+
+def _leg(status: str = "ok", ms: int = 20, proxy: bool = False, **extra: Any) -> dict[str, Any]:
+    return {"status": status, "elapsedMs": ms, "usedProxy": proxy, **extra}
+
+
+def _res(
+    route: str,
+    verdict: str,
+    direct: dict[str, Any],
+    *,
+    revision: int = 1,
+    through: dict[str, Any] | None = None,
+    **extra: Any,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "revision": revision,
+        "route": route,
+        "direct": direct,
+        "verdict": verdict,
+        **extra,
+    }
+    if through is not None:
+        body["through"] = through
+    return body
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _res("direct", "direct", _leg("ok", 0, False, exitAddress=_SYNTHETIC_IPV4, location="US"), revision=0),
+        _res("direct", "direct", _leg("ok", 5000, False, exitAddress=_SYNTHETIC_IPV6), revision=9007199254740991),
+        _res("direct", "failed", _leg("timeout", 5000, False), revision=1),
+        _res("proxy", "failed", _leg("ok", 40, False, location="US"), revision=2, through=_leg("tls_error", 120, True)),
+        _res("proxy", "bypassed", _leg("http_error", 60, False), revision=2, through=_leg("ok", 70, False, location="US")),
+        _res("proxy", "working", _leg("invalid_response", 90, False), revision=2, through=_leg("ok", 150, True, location="SG")),
+        _res("proxy", "same_exit", _leg("ok", 45, False, location="US"), revision=2, through=_leg("ok", 95, True, location="US")),
+    ],
+)
+def test_valid_results_pass_through_registry_and_adapter(
+    result: dict[str, Any]
+) -> None:
+    seen: list[int] = []
+
+    def stub_test(*, expected_revision: int) -> dict[str, Any]:
+        seen.append(expected_revision)
+        return result
+
+    app = _operator_app(DaemonProxyRequests(SimpleNamespace(test=stub_test), network_isolated=lambda: False))
+    actual = METHOD_REGISTRY.invoke(
+        app, "daemon.proxy.test", {"expectedRevision": result["revision"]}, trusted_message_origin="ipc"
+    )
+    assert actual == result
+    assert seen == [result["revision"]]
+
+
+@pytest.mark.parametrize(
+    "bad_result",
+    [
+        _res("direct", "direct", _leg(), through=_leg(proxy=True)),
+        _res("proxy", "working", _leg()),
+        _res("direct", "direct", _leg(proxy=True)),
+        _res("direct", "failed", _leg()),
+        _res("direct", "direct", _leg("network_error")),
+        _res("direct", "working", _leg()),
+        _res("proxy", "working", _leg(), through=_leg("timeout", 5000, True)),
+        _res("proxy", "working", _leg(), through=_leg("ok", 30, False)),
+        _res("proxy", "bypassed", _leg(), through=_leg("ok", 30, True)),
+        _res("proxy", "same_exit", _leg("timeout", 5000), through=_leg("ok", 30, True)),
+        _res("proxy", "direct", _leg(), through=_leg("ok", 30, True)),
+        _res("direct", "direct", _leg("ok", 5001)),
+        _res("direct", "direct", _leg("ok", -1)),
+        _res("direct", "failed", _leg("timeout", 5000, exitAddress=_SYNTHETIC_IPV4)),
+        _res("direct", "failed", _leg("http_error", 100, location="US")),
+        _res("direct", "direct", _leg("ok", 20, exitAddress="not-an-ip")),
+        _res("direct", "direct", _leg("ok", 20, location="us")),
+        _res("direct", "direct", _leg("ok", 20, raw="trace")),
+        _res("direct", "direct", _leg(), endpoint="http://proxy.example.test:8080"),
+    ],
+)
+def test_result_schema_rejects_inconsistent_or_unbounded_payloads(
+    bad_result: dict[str, Any]
+) -> None:
+    app = _operator_app(SimpleNamespace(test=lambda *, expected_revision: bad_result))
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app, "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+        )
+    assert caught.value.code == ipc_errors.DAEMON_ERROR
+
+
+def test_diagnostic_error_mapping_and_missing_port() -> None:
+    for missing in (None, SimpleNamespace()):
+        with pytest.raises(DaemonRequestError) as caught:
+            METHOD_REGISTRY.invoke(
+                _operator_app(missing), "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+            )
+        assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
+
+    def _raise(exc: BaseException):
+        def _fn(*, expected_revision: int) -> dict[str, Any]:
+            del expected_revision
+            raise exc
+
+        return _fn
+
+    for exc, expected_code, expected_data in (
+        (RevisionConflict(4), ipc_errors.PROXY_REVISION_CONFLICT, {"currentRevision": 4}),
+        (RevisionConflict(-1), ipc_errors.DAEMON_ERROR, None),
+        (ProxyUnavailableError("concurrent test busy for /private/secret"), ipc_errors.SERVICE_UNAVAILABLE, None),
+        (StoreUnavailable("corrupt store at /private/secret"), ipc_errors.SERVICE_UNAVAILABLE, None),
+        (ValueError("internal-secret-value"), ipc_errors.DAEMON_ERROR, None),
+        (RuntimeError("sensitive-internal-detail"), ipc_errors.DAEMON_ERROR, None),
+    ):
+        app = _operator_app(DaemonProxyRequests(SimpleNamespace(test=_raise(exc)), network_isolated=lambda: False))
+        with pytest.raises(DaemonRequestError) as caught:
+            METHOD_REGISTRY.invoke(
+                app, "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+            )
+        assert caught.value.code == expected_code
+        assert caught.value.data == expected_data
+        assert caught.value.__cause__ is None and caught.value.__context__ is None
+        assert "sensitive-internal-detail" not in str(caught.value)
+        assert "/private/secret" not in str(caught.value)
+        assert "internal-secret-value" not in str(caught.value)

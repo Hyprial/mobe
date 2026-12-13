@@ -136,6 +136,7 @@ def test_catalog_shares_the_ping_epoch_and_lists_admitted_bootstrap_methods(open
     assert callable_names == {
         "daemon.proxy.get",
         "daemon.proxy.set",
+        "daemon.proxy.test",
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",

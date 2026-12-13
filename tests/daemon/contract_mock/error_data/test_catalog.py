@@ -89,7 +89,7 @@ def test_invalid_examples_preserve_error_and_data_omission(method, case):
     app = _handler_app(method) if needs_handler else object()
     if method in {"agent.destroy", "agent.destroy.preview"}:
         app = _DestroyApp()
-    if method in {"daemon.proxy.get", "daemon.proxy.set"}:
+    if method in {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}:
         app = _DaemonProxyApp()
     with pytest.raises(DaemonRequestError) as raised:
         METHOD_REGISTRY.invoke(app, method, case["params"], trusted_message_origin="ipc")
