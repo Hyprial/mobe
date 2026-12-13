@@ -1,3 +1,11 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/authority/profile.py.
+# - Derives the frozen SAN association URI prefix from the single reviewed
+#   protocol namespace constant BINDING_URI_NAMESPACE (never from policyIssuer
+#   or any configured runtime issuer) so the on-wire SAN URI stays byte-identical
+#   without duplicating the fixed company-domain literal into a new file path.
+# - Canonicalizes the association payload via public mobe.identity.UserKey.canonical_bytes
+#   (UTF-16BE key order, integer-safe RFC 8785 JCS) instead of private user/device/binding/jcs.
 """Tailnet-only association and actual RSA2048 credential issuance."""
 
 from datetime import datetime, timedelta, timezone
@@ -9,12 +17,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from ...binding.jcs import canonical_bytes
+from mobe.identity import BINDING_URI_NAMESPACE, UserKey
+
 from ..runtime.schema import TRANSPORT_VERSION, decode, exact, operation_id, sha
 from .issuer import LEAF_DAYS, RENEWABLE_DAYS
 
 ROUTE = "/v1/tailnet-credentials/enroll"
-NAMESPACE = "https://auth.hyprial.ai/transport/tailnet-association/v1/sha256/"
+NAMESPACE = BINDING_URI_NAMESPACE.removesuffix("binding/") + "tailnet-association/v1/sha256/"
 
 
 def request(route, raw, tailnet_id):
@@ -71,7 +80,7 @@ def issue(request, network, descriptor, ca_key, ca):
                    .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), critical=True)
                    .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.CLIENT_AUTH]), critical=False)
                    .add_extension(x509.SubjectAlternativeName([x509.UniformResourceIdentifier(
-                       NAMESPACE + sha(canonical_bytes(association)))]), critical=False)
+                       NAMESPACE + sha(UserKey.canonical_bytes(association)))]), critical=False)
                    .sign(ca_key, hashes.SHA256()))
     credential = {"version": "mobe.tailnet.credential.v1", "bindingId": binding_id,
                   "credentialGeneration": 1, "certificatePem": certificate.public_bytes(serialization.Encoding.PEM).decode(),

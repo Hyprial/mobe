@@ -1,3 +1,9 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/workflow.py to
+#   core/edge/services/tailnet/credentials/workflow.py.
+# - Consumes public transport credential and client primitives through mobe.identity.
+# - Delegates may propagate an interrupt after writing a request; only a definitive
+#   typed NOT_SENT outcome may restore a previously unsent operation.
 """Process-local transport orchestration; caller owns home lock and journal."""
 
 from __future__ import annotations
@@ -7,16 +13,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from ..client import DeviceTransportClient, TransportClientError
-from ..transport_credential import (
+from mobe.identity import (
+    DeviceTransportClient,
+    TransportClientError,
     commit_transport_credential,
     read_transport_credential,
     stage_transport_credential,
     transport_credential_status,
     validate_enrollment_response,
 )
-from ..transport_storage import _read_safe_optional_file_beneath
-from .staging import discard
+
 from .guards import (
     association,
     fail,
@@ -25,6 +31,7 @@ from .guards import (
     require_association,
     require_ready_tls,
 )
+from .staging import discard, read_safe_optional_file_beneath
 
 
 class TailnetCredentialOperation:
@@ -127,7 +134,7 @@ class TailnetCredentialWorkflow:
             require_ready_tls(self._home, binding, phase="stage")
         else:
             fail("TAILNET_OPERATION_INVALID", "stage")
-        existing = _read_safe_optional_file_beneath(
+        existing = read_safe_optional_file_beneath(
             self._home / "state/transport/enrollment.json", root=self._home, mode=0o600
         )
         staged = stage_transport_credential(
@@ -192,8 +199,6 @@ class TailnetCredentialWorkflow:
                     phase="send",
                 )
         previous_outcome = op.outcome
-        # A delegate can propagate an interrupt after writing the request.
-        # Only a definitive typed NOT_SENT can restore a previously unsent op.
         op.outcome = "UNKNOWN"
         try:
             if kind == "retire":

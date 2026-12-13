@@ -1,3 +1,7 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/authority/store.py.
+# - Never creates disk-side SQLite journals; any surviving journal/wal/shm file
+#   or marker without image refuses reset as UNSAFE_AUTHORITY_STATE.
 """Bounded SQLite images, never a path-based SQLite filesystem connection.
 
 The caller holds the slot OS lock from safe image load through atomic fsync
@@ -31,7 +35,6 @@ class Store:
             except FileNotFoundError:
                 continue
             self.slot._file_safe(target, metadata, 0o600)
-            # This implementation never creates disk-side SQLite journals.
             if name != DATABASE:
                 fail("UNSAFE_AUTHORITY_STATE", "authority")
 
@@ -47,7 +50,6 @@ class Store:
         if marker_raw is None:
             if image is not None:
                 fail("UNSAFE_AUTHORITY_STATE", "authority")
-            # If init crashes after this marker but before an image, refuse reset.
             self.slot.write(marker_path, encode(marker), exclusive=True)
         else:
             try:

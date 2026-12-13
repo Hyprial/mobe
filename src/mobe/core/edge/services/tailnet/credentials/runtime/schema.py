@@ -1,3 +1,7 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/runtime/schema.py.
+# - Descriptor CA PEM parsing accepts precisely one PEM certificate with no
+#   alternate certificate or trailing suffix.
 """Strict codecs for the new protocol; no v1 field reinterpretation."""
 
 from dataclasses import asdict
@@ -107,7 +111,6 @@ def _parse_descriptor(value):
     if type(value["caCertificatePem"]) is not str:
         raise ValueError("invalid CA PEM type")
     pem = value["caCertificatePem"].encode("ascii")
-    # Accept precisely one PEM certificate, no alternate certificate or suffix.
     certificates = x509.load_pem_x509_certificates(pem)
     if len(certificates) != 1 or certificates[0].public_bytes(serialization.Encoding.PEM).strip() != pem.strip():
         raise ValueError("invalid CA certificate count")

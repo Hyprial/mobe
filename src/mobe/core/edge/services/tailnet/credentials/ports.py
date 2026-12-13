@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..client import DeviceAuthorityConfig
+from mobe.identity import DeviceAuthorityConfig
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,3 +1,8 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/authority/service.py.
+# - deviceUid is self-reported credential metadata, not part of authenticated
+#   network identity; request body decoding precedes checking a stored
+#   operation's route.
 """Private local-authority handler. Remote connection authentication is not implemented."""
 
 import sqlite3
@@ -42,7 +47,6 @@ def local(runtime, route, raw, frozen_descriptor):
     if observation.role != "authority" or observation.authority_pin != frozen_descriptor.target.authority:
         fail("TAILNET_AUTHORITY_MISMATCH", "authority")
     original_network = device_record(record)
-    # UID is self-reported credential metadata, not part of authenticated network identity.
     network = {key: original_network[key] for key in ("owner", "deviceId", "masterPublic", "serverPublic")}
 
     def verify_capability():
@@ -57,7 +61,6 @@ def local(runtime, route, raw, frozen_descriptor):
     if descriptor != frozen_descriptor:
         fail("TAILNET_AUTHORITY_DESCRIPTOR_CONFLICT", "authority")
     try:
-        # Decode the supported body before checking a stored operation's route.
         value = request(ROUTE, raw, runtime._slot.tailnet_id)
     except (ValueError, TypeError, UnicodeError, RecursionError):
         return _response(None, route, raw, code="BAD_REQUEST")

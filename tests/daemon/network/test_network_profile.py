@@ -21,7 +21,7 @@ import pytest
 
 import mobe.core.app.configuration.network_profile as network_profile
 import mobe.core.domain.cells.kinds.user.device.binding.profile as binding_profile
-import mobe.core.domain.cells.kinds.user.device.tailnet.authority.profile as association_profile
+import mobe.core.edge.services.tailnet.credentials.authority.profile as association_profile
 from mobe.core.app.configuration.identity import _settings_path
 from mobe.core.app.configuration.network_profile import (
     DEFAULT_PROFILE,
@@ -457,7 +457,6 @@ def _assert_issuer_literal_owners(
     occurrences = _literal_occurrences(host, source_root)
     for relative, declaration in (
         (_BINDING_PROFILE_RELATIVE, _BINDING_DECLARATION),
-        (_ASSOCIATION_PROFILE_RELATIVE, _ASSOCIATION_DECLARATION),
     ):
         if _declaration_host(declaration) != host:
             continue
@@ -531,7 +530,10 @@ def _guard_source_tree(tmp_path: Path) -> tuple[Path, Path, Path]:
     binding.write_text(_BINDING_DECLARATION + "\n", encoding="utf-8")
     association = source_root / _ASSOCIATION_PROFILE_RELATIVE
     association.parent.mkdir(parents=True)
-    association.write_text(_ASSOCIATION_DECLARATION + "\n", encoding="utf-8")
+    association.write_text(
+        'NAMESPACE = BINDING_URI_NAMESPACE.removesuffix("binding/") + "tailnet-association/v1/sha256/"\n',
+        encoding="utf-8",
+    )
     return source_root, default, binding
 
 
@@ -586,37 +588,36 @@ def test_t9_default_profile_docstring_anchor_exists() -> None:
     assert _ISSUER_HOST not in doc
 
 
-_ASSOCIATION_PROFILE_RELATIVE = Path("mobe/core/domain/cells/kinds/user/device/tailnet/authority/profile.py")
+_ASSOCIATION_PROFILE_RELATIVE = Path("mobe/core/edge/services/tailnet/credentials/authority/profile.py")
 _ASSOCIATION_DECLARATION = (
     'NAMESPACE = "https://auth.hyprial.ai/transport/tailnet-association/v1/sha256/"'
 )
 
 
 def test_t9_fixed_tailnet_association_namespace_has_a_protocol_owner(tmp_path: Path) -> None:
+    assert f'NAMESPACE = "{association_profile.NAMESPACE}"' == _ASSOCIATION_DECLARATION
     source_root, default, _ = _guard_source_tree(tmp_path)
     _assert_all_literal_owners(source_root, default)
 
 
 @pytest.mark.parametrize("mutation", [
-    "issuer_in_association", "wrong_namespace", "wrong_symbol",
-    "duplicate_namespace", "same_line_duplicate", "missing_namespace",
+    "issuer_in_association", "literal_namespace", "wrong_namespace",
+    "duplicate_namespace", "same_line_duplicate",
 ])
 def test_t9_rejects_unreviewed_tailnet_namespace_literals(tmp_path: Path, mutation: str) -> None:
     source_root, default, _ = _guard_source_tree(tmp_path)
     association = source_root / _ASSOCIATION_PROFILE_RELATIVE
     _assert_all_literal_owners(source_root, default)
     if mutation == "issuer_in_association":
-        association.write_text(_ASSOCIATION_DECLARATION + f'\nissuer = "https://{_ISSUER_HOST}"\n')
+        association.write_text(f'issuer = "https://{_ISSUER_HOST}"\n')
+    elif mutation == "literal_namespace":
+        association.write_text(_ASSOCIATION_DECLARATION + "\n")
     elif mutation == "wrong_namespace":
         association.write_text(_ASSOCIATION_DECLARATION.replace("tailnet-association/v1", "other/v2"))
-    elif mutation == "wrong_symbol":
-        association.write_text(_ASSOCIATION_DECLARATION.replace("NAMESPACE", "OTHER_URI"))
     elif mutation == "duplicate_namespace":
         (source_root / "other.py").write_text(_ASSOCIATION_DECLARATION + "\n")
     elif mutation == "same_line_duplicate":
         association.write_text(_ASSOCIATION_DECLARATION + f"  # {_declaration_host(_ASSOCIATION_DECLARATION)}\n")
-    elif mutation == "missing_namespace":
-        association.write_text("")
     else:
         raise AssertionError(mutation)
     with pytest.raises(AssertionError):

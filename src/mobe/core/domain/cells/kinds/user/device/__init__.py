@@ -58,29 +58,7 @@ from mobe.core.domain.cells.kinds.user.device.transport_credential import (
     validate_enrollment_response,
 )
 
-from .tailnet import (
-    TailnetAuthorityBinding,
-    TailnetAuthorityPin,
-    TailnetCredentialAssociation,
-    TailnetCredentialContext,
-    TailnetCredentialError,
-    TailnetMember,
-    TailnetMembership,
-    TailnetCredentialOperation,
-    TailnetCredentialWorkflow,
-)
-
 __all__ = [
-    "TailnetAuthorityBinding",
-    "TailnetAuthorityPin",
-    "TailnetCredentialAssociation",
-    "TailnetCredentialContext",
-    "TailnetCredentialError",
-    "TailnetMember",
-    "TailnetMembership",
-    "TailnetCredentialOperation",
-    "TailnetCredentialWorkflow",
-
     "ADDRESS_RELPATH",
     "BINDING_URI_NAMESPACE",
     "BINDING_URI_PREFIX",

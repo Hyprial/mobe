@@ -1,4 +1,4 @@
-"""Strict tailnet credential workflow public types."""
+"""Strict tailnet credential workflow and runtime public types."""
 
 from .ports import (
     TailnetAuthorityBinding,
@@ -9,6 +9,7 @@ from .ports import (
     TailnetMember,
     TailnetMembership,
 )
+from .runtime import TailnetCredentials
 from .workflow import TailnetCredentialOperation, TailnetCredentialWorkflow
 
 __all__ = [
@@ -17,8 +18,9 @@ __all__ = [
     "TailnetCredentialAssociation",
     "TailnetCredentialContext",
     "TailnetCredentialError",
-    "TailnetMember",
-    "TailnetMembership",
     "TailnetCredentialOperation",
     "TailnetCredentialWorkflow",
+    "TailnetCredentials",
+    "TailnetMember",
+    "TailnetMembership",
 ]
