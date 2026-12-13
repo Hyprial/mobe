@@ -6,11 +6,9 @@ the send branch and delivery come in later slices.
 
 from mobe.core.domain.messaging.conversations.groups.log import (
     GROUPS_ROOT,
-    WRITER_PREFIX,
     GroupLog,
     GroupPlacement,
     GroupRead,
-    parse_log,
 )
 from mobe.core.domain.messaging.conversations.groups.model import (
     CLASS_INTERACTION,
@@ -46,7 +44,6 @@ __all__ = [
     "MEMBER_AGENT",
     "MEMBER_USER",
     "SYSTEM_EVENTS",
-    "WRITER_PREFIX",
     "GroupEntry",
     "GroupLog",
     "GroupMember",
@@ -58,6 +55,5 @@ __all__ = [
     "fold_group",
     "member_id_for",
     "ordered",
-    "parse_log",
     "wake_members",
 ]

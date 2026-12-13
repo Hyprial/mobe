@@ -79,6 +79,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mobe.core.domain.messaging.conversations.record.kinds import direct_metadata
 from mobe.core.domain.messaging.delivery.ports import (
     BODY_REF_MAX_CHARS,
     BodyGrant,
@@ -270,7 +271,7 @@ class RecordEntry:
         return dataclasses.replace(self, body=b"", redacted=True, body_omitted=reason)
 
     def to_json(self) -> dict[str, Any]:
-        document: dict[str, Any] = {"format": RECORD_FORMAT}
+        document: dict[str, Any] = {"format": RECORD_FORMAT, "kind": "message", **direct_metadata(self.body)}
         for attribute, name in (*_TEXT_FIELDS, *_INT_FIELDS):
             document[name] = getattr(self, attribute)
         if self.body_omitted is None:

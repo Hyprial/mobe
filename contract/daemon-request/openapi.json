@@ -34411,6 +34411,13 @@
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   }
                 },
+                "group-page-with-recap": {
+                  "description": "the release group with worker's published recap block and a newer draft recap block",
+                  "summary": "group-page-with-recap",
+                  "value": {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  }
+                },
                 "one-message": {
                   "description": "one page of the owner's conversation cell",
                   "summary": "one-message",
@@ -34447,6 +34454,9 @@
                   },
                   {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   },
                   {
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
@@ -34692,6 +34702,156 @@
                       "ok": true,
                       "pageCompleteness": "complete",
                       "recordAvailable": true
+                    },
+                    {
+                      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                      "entries": [
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice created the group \"release\"",
+                          "messageClass": "system",
+                          "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                          "origin": {},
+                          "system": {
+                            "event": "created",
+                            "memberId": "user:alice"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120001,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice added worker",
+                          "messageClass": "system",
+                          "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                          "origin": {},
+                          "system": {
+                            "event": "member-added",
+                            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120002,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice added reviewer",
+                          "messageClass": "system",
+                          "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                          "origin": {},
+                          "system": {
+                            "event": "member-added",
+                            "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000180000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "please cut the release",
+                          "messageClass": "interaction",
+                          "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                          "origin": {},
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000240000,
+                          "from": "user:alice",
+                          "intent": "reply",
+                          "kind": "message",
+                          "mentions": [
+                            "a.workeraaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          "message": "please tag the release",
+                          "messageClass": "interaction",
+                          "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                          "origin": {},
+                          "replyTo": {
+                            "excerpt": "please cut the release",
+                            "from": "user:alice",
+                            "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000300000,
+                          "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "intent": "reply",
+                          "kind": "message",
+                          "message": "tag is pushed",
+                          "messageClass": "interaction",
+                          "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                          "origin": {},
+                          "replyTo": {
+                            "excerpt": "please tag the release",
+                            "from": "user:alice",
+                            "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000360000,
+                          "editedAtMs": 1790000362000,
+                          "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "intent": "request",
+                          "kind": "recap",
+                          "message": "worker cut the release branch and is tagging it at alice's request.",
+                          "messageClass": "interaction",
+                          "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "origin": {},
+                          "published": true,
+                          "publishedAtMs": 1790000365000,
+                          "publishedBy": "user:alice",
+                          "tags": [
+                            "release",
+                            "tagging"
+                          ],
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "author": "user:alice",
+                          "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000480000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "recap",
+                          "message": "reviewer was removed and added back to the release group.",
+                          "messageClass": "interaction",
+                          "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                          "origin": {},
+                          "published": false,
+                          "tags": [],
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        }
+                      ],
+                      "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                      "memberNames": {
+                        "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+                        "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+                        "user:alice": "alice"
+                      },
+                      "nextCursor": null,
+                      "ok": true,
+                      "pageCompleteness": "complete",
+                      "recordAvailable": true
                     }
                   ],
                   "properties": {
@@ -34704,6 +34864,16 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "author": {
+                            "description": "Stable principal id (user:<owner> or a.<id>) of the block author.",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "blockId": {
+                            "description": "Block identity in the conversation document; equals messageId.",
+                            "minLength": 1,
+                            "type": "string"
+                          },
                           "bodyOmitted": {
                             "description": "Present only when the conversation record holds this message without its body and the local queue no longer holds the body: message is then empty and this names why the body was not recorded (redacted, redaction-invalid, too-large; other devices may write other reasons).",
                             "minLength": 1,
@@ -34716,6 +34886,11 @@
                           "createdAtMs": {
                             "type": "integer"
                           },
+                          "editedAtMs": {
+                            "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "from": {
                             "type": "string"
                           },
@@ -34726,7 +34901,10 @@
                             ]
                           },
                           "kind": {
-                            "const": "message"
+                            "enum": [
+                              "message",
+                              "recap"
+                            ]
                           },
                           "mentions": {
                             "description": "Group entries only: the member ids this message names.",
@@ -34761,6 +34939,20 @@
                               ]
                             },
                             "type": "object"
+                          },
+                          "published": {
+                            "description": "Whether this recap block is currently published to the feed.",
+                            "type": "boolean"
+                          },
+                          "publishedAtMs": {
+                            "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "publishedBy": {
+                            "description": "Stable principal id that published this recap block.",
+                            "minLength": 1,
+                            "type": "string"
                           },
                           "replyTo": {
                             "additionalProperties": false,
@@ -34809,6 +35001,17 @@
                               "memberId"
                             ],
                             "type": "object"
+                          },
+                          "tags": {
+                            "description": "Normalized tags attached to a recap block.",
+                            "items": {
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "pattern": "^[^#\\s]+$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "type": "array"
                           },
                           "to": {
                             "type": "string"
@@ -35461,6 +35664,164 @@
                     "from": "user:alice",
                     "messageId": "177b169b-10bc-5b64-b466-385489614053"
                   },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                }
+              ],
+              "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "memberNames": {
+                "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+                "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+                "user:alice": "alice"
+              },
+              "nextCursor": null,
+              "ok": true,
+              "pageCompleteness": "complete",
+              "recordAvailable": true
+            }
+          },
+          {
+            "description": "the release group with worker's published recap block and a newer draft recap block",
+            "kind": "success",
+            "name": "group-page-with-recap",
+            "params": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "result": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "entries": [
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice created the group \"release\"",
+                  "messageClass": "system",
+                  "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                  "origin": {},
+                  "system": {
+                    "event": "created",
+                    "memberId": "user:alice"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120001,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice added worker",
+                  "messageClass": "system",
+                  "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                  "origin": {},
+                  "system": {
+                    "event": "member-added",
+                    "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120002,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice added reviewer",
+                  "messageClass": "system",
+                  "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                  "origin": {},
+                  "system": {
+                    "event": "member-added",
+                    "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000180000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "please cut the release",
+                  "messageClass": "interaction",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                  "origin": {},
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000240000,
+                  "from": "user:alice",
+                  "intent": "reply",
+                  "kind": "message",
+                  "mentions": [
+                    "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  "message": "please tag the release",
+                  "messageClass": "interaction",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                  "origin": {},
+                  "replyTo": {
+                    "excerpt": "please cut the release",
+                    "from": "user:alice",
+                    "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000300000,
+                  "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "intent": "reply",
+                  "kind": "message",
+                  "message": "tag is pushed",
+                  "messageClass": "interaction",
+                  "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                  "origin": {},
+                  "replyTo": {
+                    "excerpt": "please tag the release",
+                    "from": "user:alice",
+                    "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000360000,
+                  "editedAtMs": 1790000362000,
+                  "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "intent": "request",
+                  "kind": "recap",
+                  "message": "worker cut the release branch and is tagging it at alice's request.",
+                  "messageClass": "interaction",
+                  "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "origin": {},
+                  "published": true,
+                  "publishedAtMs": 1790000365000,
+                  "publishedBy": "user:alice",
+                  "tags": [
+                    "release",
+                    "tagging"
+                  ],
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "author": "user:alice",
+                  "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000480000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "recap",
+                  "message": "reviewer was removed and added back to the release group.",
+                  "messageClass": "interaction",
+                  "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                  "origin": {},
+                  "published": false,
+                  "tags": [],
                   "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
                 }
               ],
@@ -37835,6 +38196,13 @@
                     "pattern": "^[A-Za-z0-9_-]+$",
                     "type": "string"
                   },
+                  "kind": {
+                    "description": "Block kind written to the conversation; omitted means message.",
+                    "enum": [
+                      "message",
+                      "recap"
+                    ]
+                  },
                   "mentions": {
                     "items": {
                       "description": "A current member's id as conversations.get names it.",
@@ -37857,6 +38225,17 @@
                     "minLength": 1,
                     "pattern": "\\S",
                     "type": "string"
+                  },
+                  "tags": {
+                    "description": "Normalized tags attached when posting a recap block.",
+                    "items": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "pattern": "^[^#\\s]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -52968,6 +53347,26 @@
                       }
                     ]
                   },
+                  "kind": {
+                    "allOf": [
+                      {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      },
+                      {
+                        "enum": [
+                          "message",
+                          "recap"
+                        ]
+                      }
+                    ]
+                  },
                   "message": {
                     "allOf": [
                       {
@@ -53002,6 +53401,30 @@
                         "minLength": 1,
                         "pattern": "\\S",
                         "type": "string"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "allOf": [
+                      {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      },
+                      {
+                        "items": {
+                          "maxLength": 32,
+                          "minLength": 1,
+                          "pattern": "^[^#\\s]+$",
+                          "type": "string"
+                        },
+                        "maxItems": 8,
+                        "type": "array"
                       }
                     ]
                   },
@@ -54601,6 +55024,12 @@
                 "pattern": "^[A-Za-z0-9_-]+$",
                 "type": "string"
               },
+              "kind": {
+                "enum": [
+                  "message",
+                  "recap"
+                ]
+              },
               "message": {
                 "minLength": 1,
                 "type": "string"
@@ -54609,6 +55038,16 @@
                 "minLength": 1,
                 "pattern": "\\S",
                 "type": "string"
+              },
+              "tags": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "pattern": "^[^#\\s]+$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
               },
               "to": {
                 "items": {
@@ -130572,6 +131011,16 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "author": {
+                  "description": "Stable principal id (user:<owner> or a.<id>) of the block author.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "blockId": {
+                  "description": "Block identity in the conversation document; equals messageId.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "bodyOmitted": {
                   "description": "Present only when the conversation record holds this message without its body and the local queue no longer holds the body: message is then empty and this names why the body was not recorded (redacted, redaction-invalid, too-large; other devices may write other reasons).",
                   "minLength": 1,
@@ -130584,6 +131033,11 @@
                 "createdAtMs": {
                   "type": "integer"
                 },
+                "editedAtMs": {
+                  "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "from": {
                   "type": "string"
                 },
@@ -130594,7 +131048,10 @@
                   ]
                 },
                 "kind": {
-                  "const": "message"
+                  "enum": [
+                    "message",
+                    "recap"
+                  ]
                 },
                 "mentions": {
                   "description": "Group entries only: the member ids this message names.",
@@ -130629,6 +131086,20 @@
                     ]
                   },
                   "type": "object"
+                },
+                "published": {
+                  "description": "Whether this recap block is currently published to the feed.",
+                  "type": "boolean"
+                },
+                "publishedAtMs": {
+                  "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "publishedBy": {
+                  "description": "Stable principal id that published this recap block.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "replyTo": {
                   "additionalProperties": false,
@@ -130677,6 +131148,17 @@
                     "memberId"
                   ],
                   "type": "object"
+                },
+                "tags": {
+                  "description": "Normalized tags attached to a recap block.",
+                  "items": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "pattern": "^[^#\\s]+$",
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
                 },
                 "to": {
                   "type": "string"
@@ -131001,6 +131483,164 @@
                   "from": "user:alice",
                   "messageId": "177b169b-10bc-5b64-b466-385489614053"
                 },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ],
+            "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberNames": {
+              "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+              "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+              "user:alice": "alice"
+            },
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
+          }
+        },
+        {
+          "description": "the release group with worker's published recap block and a newer draft recap block",
+          "kind": "success",
+          "name": "group-page-with-recap",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "entries": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice created the group \"release\"",
+                "messageClass": "system",
+                "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                "origin": {},
+                "system": {
+                  "event": "created",
+                  "memberId": "user:alice"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120001,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added worker",
+                "messageClass": "system",
+                "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120002,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added reviewer",
+                "messageClass": "system",
+                "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000180000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "please cut the release",
+                "messageClass": "interaction",
+                "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                "origin": {},
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000240000,
+                "from": "user:alice",
+                "intent": "reply",
+                "kind": "message",
+                "mentions": [
+                  "a.workeraaaaaaaaaaaaaaaaaaaa"
+                ],
+                "message": "please tag the release",
+                "messageClass": "interaction",
+                "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please cut the release",
+                  "from": "user:alice",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000300000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "reply",
+                "kind": "message",
+                "message": "tag is pushed",
+                "messageClass": "interaction",
+                "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please tag the release",
+                  "from": "user:alice",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "recap",
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "messageClass": "interaction",
+                "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "origin": {},
+                "published": true,
+                "publishedAtMs": 1790000365000,
+                "publishedBy": "user:alice",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "user:alice",
+                "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "recap",
+                "message": "reviewer was removed and added back to the release group.",
+                "messageClass": "interaction",
+                "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "origin": {},
+                "published": false,
+                "tags": [],
                 "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
               }
             ],
@@ -132673,6 +133313,13 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "kind": {
+            "description": "Block kind written to the conversation; omitted means message.",
+            "enum": [
+              "message",
+              "recap"
+            ]
+          },
           "mentions": {
             "items": {
               "description": "A current member's id as conversations.get names it.",
@@ -132705,6 +133352,17 @@
             "minLength": 1,
             "pattern": "\\S",
             "type": "string"
+          },
+          "tags": {
+            "description": "Normalized tags attached when posting a recap block.",
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[^#\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -146074,6 +146732,12 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
+            "kind": {
+              "enum": [
+                "message",
+                "recap"
+              ]
+            },
             "message": {
               "minLength": 1,
               "type": "string"
@@ -146082,6 +146746,16 @@
               "minLength": 1,
               "pattern": "\\S",
               "type": "string"
+            },
+            "tags": {
+              "items": {
+                "maxLength": 32,
+                "minLength": 1,
+                "pattern": "^[^#\\s]+$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
             },
             "to": {
               "items": {
@@ -146181,6 +146855,16 @@
               "null"
             ]
           },
+          "kind": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ]
+          },
           "mentions": {
             "type": [
               "string",
@@ -146269,6 +146953,16 @@
             "x-mobe-http-forbidden": true
           },
           "summary": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ]
+          },
+          "tags": {
             "type": [
               "string",
               "number",

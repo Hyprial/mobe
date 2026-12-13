@@ -68,7 +68,7 @@ def group_log(app: Any) -> GroupLog:
     if homes is None:
         raise _unavailable()
     placement = OwnerHomeGroupPlacement(homes, _conversation_authority(app))
-    return GroupLog(placement=placement, writer=_writer(app))
+    return GroupLog(placement=placement)
 
 
 def _writer(app: Any) -> str:

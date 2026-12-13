@@ -6,6 +6,19 @@ import json
 from typing import Literal
 
 
+class StorageError(Exception):
+    """A stable, wire-compatible orgfs error."""
+
+    code: str
+    details: dict[str, object]
+
+    def __init__(self, code: str, details: dict[str, object] | None = None) -> None:
+        self.code = code
+        self.details = dict(details or {})
+        self.message = str(self.details.pop("message", None) or code)
+        super().__init__(code if self.message == code else f"{code}: {self.message}")
+
+
 AccessMode = Literal["ro", "rw"]
 
 
