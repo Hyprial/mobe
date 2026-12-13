@@ -256,6 +256,7 @@
 | KP-452 | Discord gateway 旧连接代次关闭用例中，当前 WebSocket 提前关闭 | 待查。核对当前连接的收发顺序和关闭观测的代次 |
 | KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | KP-443 的后续 CI 观测。两边 macOS 单跑均通过，Linux 分片触发原因待查 |
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 按完整头提交与 gate 完成时序复查，缺失结论保留 UNKNOWN |
+| KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待查。GUI launcher 维护者在同 CI runner 对照复跑 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -4039,4 +4040,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 | [#845](https://github.com/Hyprial/mobe/pull/845) `4a900ce44f7886f36659b7aeb955544eae6e4e99` | `45f5767d51f5ef3b46ad58356dfe6ab9e53d668c` | 16:57:03 / 17:17:41 | 四片通过 | [49139493682](https://github.com/Hyprial/mobe/actions/runs/49139493682)，无开放 PR |
 
 - #843 被替换的头 `9234999da5c02bce157701c0af1e3841a8915a05` 的 pytest 作业随修订推送取消，该头未收到架构结论。表中四片通过对应的是实际合入的修订头。[旧头 gate](https://github.com/Hyprial/mobe/actions/runs/49134840169)
+- 后续观察（2026-12-13 17:28 UTC）。#847 合入 `58fcf1e009f8f52cdb5a06d78316978bb0cb8f71`，pytest 1、4 通过，2 失败（KP-455），3 进行中。#848 合入 `818037bbc28ff34c2f4b89876a4e7d8161271b01`，pytest 1、2、4 通过，3 进行中。两个精确头的 `actor-turn-audit` 均通过，`architecture-review` 和 `actor-turn-waits` 均未上报，记 UNKNOWN。[#847 gate](https://github.com/Hyprial/mobe/actions/runs/49138464781) · [#848 gate](https://github.com/Hyprial/mobe/actions/runs/49138987458)
 - 规避与决定。由架构维护者按完整的 PR 头和合入提交核对 `gate` 结束、架构工作流启动与状态上报的时序。缺失状态按 UNKNOWN 记录，保留每个 pytest 作业的独立结果。
+
+## KP-455 GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出
+
+- 现象与影响。2026-12-13，#847 最终头 `121010c499ae62975b90d22739b89482da0e6674` 的 pytest (2) 有 1 项失败、9,663 项通过、14 项跳过、2 项 XFAIL、1 项 XPASS。`tests/shell/gui/lifecycle/test_gui_signals.py::test_cli_signal_before_startup_json_exits_143_or_130[2-130]` 在发出 SIGINT 后等待子进程退出，20 秒超时，未取得预期退出码 130。实际产品影响 UNKNOWN。[PR #847](https://github.com/Hyprial/mobe/pull/847) · [pytest (2)](https://github.com/Hyprial/mobe/actions/runs/49138464781/job/151157606175)
+- 依据与对照。作业日志确认超时。#847 的合入差异仅删去一个 daemon 私有迁移回调，GUI launcher 和该用例均无改动。同 runner 尚无独立复现记录，触发条件及与 #847 的因果为 UNKNOWN。
+- 规避与决定。待查。由 GUI launcher 维护者在同一 CI runner 上对照复跑 #847 精确头与其 dev 父提交，先单跑该参数用例，再复跑失败分片。保留现有断言，记录启动标记、SIGINT 投递与子进程退出时序。
