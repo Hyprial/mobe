@@ -31,6 +31,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     org_create_intent,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
+from mobe.core.runtime.ports import AllLocal, SubSpace
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
 from mobe.kernel import canonical_user_uri, ipc_errors
 
@@ -728,42 +729,43 @@ def verify_inherited_tailnet_ready(
 ) -> None:
     """Confirm parent tailnet already exists on this device with active local authority."""
 
-    if getattr(service, "_network_isolated", False):
-        return
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 
-    status = service._tailnet_call("membership-status", {})
-    tailnets = status.get("tailnets", ()) if isinstance(status, Mapping) else ()
-    if existing_space_id is not None and any(
-        isinstance(item, Mapping) and item.get("tailnetId") == existing_space_id
-        for item in tailnets
-    ):
+    if existing_space_id is not None and getattr(service, "_tailnet", None) is not None:
+        try:
+            service._bind_scope(
+                SubSpace(space_id=existing_space_id, root_space_id=tailnet_id)
+            )
+        except ValueError as error:
+            raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
+    if getattr(service, "_network_isolated", False):
+        return
+    snapshot = service._tailnet_status(AllLocal())
+    if snapshot.source == "unavailable":
+        raise OrgNetworkError(
+            "MEMBERSHIP_NOT_INITIALIZED",
+            f"inherited parent tailnet {tailnet_id!r} is not initialized on this machine",
+        )
+    if existing_space_id is not None and snapshot.tailnet(existing_space_id) is not None:
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org space {existing_space_id!r} already has its own initialized tailnet and cannot be reparented",
         )
-    matched = next(
-        (
-            item
-            for item in tailnets
-            if isinstance(item, Mapping) and item.get("tailnetId") == tailnet_id
-        ),
-        None,
-    )
+    matched = snapshot.tailnet(tailnet_id)
     if matched is None:
         raise OrgNetworkError(
             "MEMBERSHIP_NOT_INITIALIZED",
             f"inherited parent tailnet {tailnet_id!r} is not initialized on this machine",
         )
     local_node_id = getattr(service, "_node_id", None)
-    authority_device_id = matched.get("authorityDeviceId")
+    authority_device_id = matched.authority_device_id
     if (
         not isinstance(local_node_id, str)
         or not local_node_id
-        or matched.get("role") != "authority"
+        or matched.role != "authority"
         or not isinstance(authority_device_id, str)
         or authority_device_id != local_node_id
-        or matched.get("memberReady") is False
+        or matched.member_ready is False
     ):
         raise OrgNetworkError(
             "AUTHORITY_REQUIRED",

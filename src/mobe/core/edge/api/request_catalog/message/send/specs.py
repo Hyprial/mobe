@@ -112,6 +112,11 @@ Decision (2026-11-21, Contract Mock key echo): ``message.send`` declares
 ``message.send.key_lookup`` declares ``mock_echo={"operationKey": "commandId"}``
 so the Contract Mock echoes caller-minted keys on success examples without
 hardcoding method names in the engine.
+
+Decision (feed/recap slice 4a commit 1b, #746, 2026-12-13): ``message.send``
+accepts optional ``kind`` (``message`` | ``recap``) and ``tags`` (normalized
+recap tags) over IPC and HTTP so direct and group senders write recap blocks
+through the single send path without changing existing required fields.
 """
 
 from __future__ import annotations
@@ -130,6 +135,7 @@ from mobe.kernel import (
 )
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR, TARGET_UNRESOLVED_ERROR
+from ...conversations.group_schema import TAGS
 
 _STRING = {"type": "string"}
 _NONEMPTY_STRING = {"type": "string", "minLength": 1}
@@ -201,6 +207,8 @@ _PARAMS = {
         "summary": _JSON_VALUE,
         "conversationId": _JSON_VALUE,
         "idempotencyKey": _JSON_VALUE,
+        "kind": _JSON_VALUE,
+        "tags": _JSON_VALUE,
         "replyTo": _FORBIDDEN_VALUE,
         "topic": _FORBIDDEN_VALUE,
         "resourcePaths": _FORBIDDEN_VALUE,
@@ -341,6 +349,8 @@ MESSAGE_SEND_SPEC = MethodSpec(
                     "type": "string", "minLength": 22, "maxLength": 128,
                     "pattern": r"^[A-Za-z0-9_-]+$",
                 },
+                "kind": {"enum": ["message", "recap"]},
+                "tags": TAGS,
             },
             "required": ["to", "message", "summary", "idempotencyKey"],
         },

@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 import os
 from pathlib import Path
 import socket
+import ssl
 from typing import Any
 
 from mobe.kernel import manysys
@@ -23,12 +24,20 @@ __all__ = [
     "ProxyUnavailableError",
     "RevisionConflict",
     "StoreUnavailable",
+    "handler_for_snapshot",
 ]
 
 
 def _local_addresses(host: str) -> tuple[str, ...]:
     answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     return tuple(dict.fromkeys(address[0] for *_, address in answers))
+
+
+def handler_for_snapshot(
+    snapshot: ProxySnapshot, *, context: ssl.SSLContext | None = None
+) -> DaemonProxyHandler:
+    """Apply the same local-address checks to saved and projected snapshots."""
+    return proxy_handler(snapshot, resolver=_local_addresses, context=context)
 
 
 class DaemonProxy:
@@ -53,10 +62,12 @@ class DaemonProxy:
             system=manysys.system_proxy_settings,
         )
 
-    def handler(self, *, expected_revision: int | None = None) -> DaemonProxyHandler:
+    def handler(
+        self, *, expected_revision: int | None = None, context: ssl.SSLContext | None = None
+    ) -> DaemonProxyHandler:
         """Pin one effective route for the lifetime of an HTTP opener."""
-        return proxy_handler(
-            self.snapshot(expected_revision=expected_revision), resolver=_local_addresses
+        return handler_for_snapshot(
+            self.snapshot(expected_revision=expected_revision), context=context
         )
 
     def _resolve(self, record: dict[str, Any]) -> ProxySnapshot:
@@ -79,9 +90,9 @@ class DaemonProxy:
             result["endpoint"] = record["endpoint"]
         return result
 
-    def get(self) -> dict[str, Any]:
+    def read_settings(self) -> dict[str, Any]:
         """Read saved settings with only the selected source of the effective proxy."""
-        return self._project(self._store.get())
+        return self._project(self._store.read())
 
     def set(
         self, *, expected_revision: int, mode: str, no_proxy: list[str], endpoint: str | None = None
@@ -94,7 +105,7 @@ class DaemonProxy:
 
     def snapshot(self, *, expected_revision: int | None = None) -> ProxySnapshot:
         """Resolve the saved policy once for a new operation or child launch."""
-        settings = self._store.get()
+        settings = self._store.read()
         if expected_revision is not None and settings["revision"] != expected_revision:
             raise RevisionConflict(settings["revision"])
         return self._resolve(settings)

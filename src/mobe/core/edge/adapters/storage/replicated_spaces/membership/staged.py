@@ -32,6 +32,8 @@ from typing import Any, Literal, Mapping
 
 from pycrdt import Array, Doc, Map, Text
 
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
+
 DocKind = Literal["meta", "tree", "content"]
 ORGFS_ROOT = "__orgfs__"
 CLOCK_KEY = "c"
@@ -340,6 +342,8 @@ def _content_value(doc: Doc) -> ContentValue:
         text = doc.get(TEXT_ROOT, type=Text).to_py() or ""
     except (TypeError, ValueError):
         text = ""
+    if block_map.ROOT in doc.keys():
+        text = block_map.materialize(doc)
     orgfs = _root_dict(doc, ORGFS_ROOT)
     raw_authors = _root_dict(doc, AUTHORS_ROOT)
     authors = frozenset(str(key) for key, flag in raw_authors.items() if flag is True)

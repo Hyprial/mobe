@@ -5,6 +5,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 
+from tests.support.tailnet_membership import make_tailnet_service
+
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
@@ -31,7 +33,7 @@ def example(method, name):
     )
 
 
-def test_network_example_matches_real_three_pane_producer():
+def test_network_example_matches_real_three_pane_producer(tmp_path):
     case = example("org.network", "configured-network")
     org = case.params["org"]
     device = DirectoryDevice(
@@ -72,6 +74,7 @@ def test_network_example_matches_real_three_pane_producer():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=backend,
         _forwarding_effective=("tcp/127.0.0.1:41002",),
         _forwarding_dialed=(),
@@ -147,7 +150,7 @@ def test_leave_example_matches_real_local_departure(tmp_path, monkeypatch):
     assert example_to_json(case)["result"] == actual
 
 
-def test_network_empty_example_matches_real_forwarding_off_projection():
+def test_network_empty_example_matches_real_forwarding_off_projection(tmp_path):
     from mobe.core.app.application.netendpoints.forwarding import (
         _ForwardingOpsMixin,
     )
@@ -157,6 +160,7 @@ def test_network_empty_example_matches_real_forwarding_off_projection():
             to_json=lambda: {"mode": "auto", "source": "default"}
         ),
         _forwarding_supervisor=None,
+        _require_tailnet_service=lambda: make_tailnet_service(tmp_path),
         _forwarding_discovery=None,
         _forwarding_unavailable=None,
         _forwarding_diagnostic_counters=lambda: {},
@@ -250,7 +254,10 @@ def _removal_service(home, local, table):
     service._require_space = lambda org: SimpleNamespace(space_id=table["tailnetId"])
     service._org_state = lambda org: "active"
     service._org_cell_bound = None
-    service._tailnet_raw_call = lambda op, params: {"tailnets": [table]}
+    service._tailnet = make_tailnet_service(home, rpc=lambda op, params: {"tailnets": [table]})
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
     return service
 
 

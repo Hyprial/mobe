@@ -22,8 +22,10 @@ from pathlib import Path
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 
@@ -39,7 +41,7 @@ def _slot_set(tmp_path: Path) -> tuple[str, ...]:
 
 def _up(tmp_path: Path) -> dict[str, object]:
     return {
-        "v": 7, "requestId": "up-fixture",
+        "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(tmp_path / "device-key.json"),
         "membershipStore": str(tmp_path / 'membership.json'),
@@ -105,6 +107,7 @@ def _env(
     # assertable; the forwarding half is the slot set (no per-peer ports).
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     if forwarding_env:
+        direct_sidecar_home(tmp_path)
         monkeypatch.setenv(
             "MOBE_FORWARDING_COMMAND", json.dumps([sys.executable, str(FIXTURE)])
         )
@@ -182,6 +185,7 @@ def test_union_is_forwarding_first_discovery_after_no_duplicates(
     _pin_directory(app, monkeypatch)
     try:
         assert app._discover_peer_endpoints() == slots + ("tcp/127.0.0.1:7801",)
+        assert app._forwarding_status_json()["state"] == "running"
     finally:
         app._close()
 
@@ -307,6 +311,7 @@ def test_exclusive_switch_with_dead_sidecar_still_dials_the_fixed_slot_set(
 
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", '["/missing/candidate","fwd"]')
+    direct_sidecar_home(tmp_path)
     monkeypatch.setenv("MOBE_FORWARDING_UP", json.dumps(_up(tmp_path)))
     monkeypatch.setenv("MOBE_FORWARDING_EXCLUSIVE", "1")
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "1")

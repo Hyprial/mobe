@@ -5,8 +5,7 @@ import threading
 
 import pytest
 
-from mobe.core.edge.api.ipc import router
-from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog import METHOD_REGISTRY, MIGRATED_METHODS
 from mobe.kernel import DaemonRequestError, RequestPortError, daemon_request_once, ipc_errors
 from tests.kernel.actors.identity.support import PI_WORKER, application
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -18,7 +17,7 @@ def test_registered_contract_preserves_handler_validation():
     assert binding.spec.ipc_param_validation == "handler"
     assert binding.spec.http_exposed is False
     assert binding.spec.mutates is False
-    assert "agent.resolve" in router.MIGRATED_METHODS
+    assert "agent.resolve" in MIGRATED_METHODS
 
 
 def test_real_handler_preserves_resolution_and_ambiguity(tmp_path):
