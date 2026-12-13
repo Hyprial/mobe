@@ -30,3 +30,11 @@ export {
   type FeedControllerInput,
 } from './impl/use-feed-controller';
 export type { FeedReplyIntent, FeedReplyOutcome, FeedReplyPort } from './impl/use-feed-reply';
+export {
+  createFeedBlocksApiFromClient,
+  type FeedBlocksApi,
+  type FeedBlocksApiOptions,
+  type FeedPublishAnswer,
+  type FeedPublishRequest,
+} from './impl/blocks/feed-blocks-api';
+export { feedBlockKey } from './impl/blocks/feed-blocks-filter';
