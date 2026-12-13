@@ -245,6 +245,7 @@
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过 |
 | KP-439 | 开发工具浮动球在 760 和 800 px 宽时遮挡聊天页的「设备」按钮 | 已登记（2026-12-13）。仅影响启用开发工具的界面，普通发布入口不挂载该浮动球 |
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈 |
+| KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待查（2026-12-13）。#790 的 pytest (4) 首次失败，干净 dev 上同文件 14 项通过 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -271,6 +272,7 @@
 | KP-372 | 退出最后一个组织并重启后，本机 Go roster 仍在、`memberReady=true`，原已登记对端仍获准入，远端设备仍为 `active` | 已修复（#631：退组断开本机网络，authority 按 leave 记录撤销设备；staging 运行 `48870691560` 在 dev `d7bfdfb4c5` 上的 E2E-034 N1b、N2 PASS） |
 | KP-373 | 退组时没有在线对端，leave 记录发不出，远端设备仍为 `active` | 不修，按设计接受；规避：authority 执行 `org.remove` |
 | KP-374 | 本人退组的撤销遇 revision 冲突后，离开者在下一轮 sweep 之前新登记的设备不在原目标内，sweep 完成后仍为 `active` | 不修，按设计接受；规避：owner 对该成员执行 `org.remove` |
+| KP-375 | OrgFS 汇总日志测试过早恢复广播，显式拉取导入数偶发为零 | #717 已在 `intg/org-cell-next` 修复测试夹具，待合入 dev |
 | KP-380 | Python 会话 host `--port 0` 可能分到 Fetch 规范的 bad port（6665–6669、6697、10080 等），浏览器拒连，GUI 打不开 | 已修复（#618，2026-12-11 合入）：host 命中 bad port 时保留该监听并重新绑定 0，上限 8 次，超限报 `GUI_BIND_FAILED`；bad-port 表与 Contract Mock 同源，测试钉住 |
 | KP-309 | Codex 交互成员终端被杀、成员代数变化后，旧载体零间隔重复 `inbox-watch` register（实测 36 s 约 3.8 万行）；随后 stop 报 `HARNESS_IO_FAILED`、start 报 `TERMINAL_STILL_FINISHING`，成员无法重启 | a、b 已随 #518 合入 dev；c 已定位到 `keep` 保留的终端，修复覆盖新启动的 Codex 成员 |
 | KP-310 | codex-cli 0.171 一轮后在 native 根写 `session_index.jsonl` 与 `.lock`，不在允许清单，Codex 成员再次启动被拒 `AGENT_HOME_ACCESS_FAILED` | 已修复（#516，2026-12-09 合入 dev） |
@@ -1039,6 +1041,9 @@
 - 决定：待修。E2E-006 的脚本 `contract/e2e/run-resident-providers.py` 仍调用已不存在的 `start` 子命令，可独立更新；其余三项需 macOS runner 复现，根因 UNKNOWN。
 - 依据：[dev 红色基线 2026-11-15](dev-red-baseline-2026-11-15.md) 3.S：CI job 153167、153752。只有 1 个样本，未复现。
 - 后续验收：专用凭据工作流 `48320979491` 在 dev `3667ece2e0` 上的 E2E-004 PASS 16/16（见 KP-420–422）。本次未重跑旧定时 lane 或本条列出的其他场景，不据此关单。
+- 2026-12-12 Linux 隔离复测 E2E-024。按 [12 月 9 日组织空间成员规则](../design/cell-permission-boundary-2026-12-09.md) 改为启动前准备既有成员，保留原计时起点和 38 秒上限。`run-peer-restart-relearn.py` 在 dev `220cd046dc` 和集成版本 `e85940ef4a` 均为 FAIL。按吞关闭零延迟、黑洞零延迟、吞关闭延迟 2 秒、吞关闭延迟 10 秒的顺序，dev 分别为 39.457、39.459、39.470、39.470 秒，集成版本为 39.436、39.446、39.440、39.430 秒。合入邀请修复后的 `16e5548724` 按相同顺序为 39.435、39.432、39.432、39.428 秒，四项仍为 FAIL。三版共 12 次双向消息均送达，重新学习均超时。接收端旧会话最后一次 `put` 到 `delete` 用时 38.863–38.950 秒，随后到新会话 `put` 用时 0.522–0.526 秒。事件间隔仅用于定位，验收仍从槽位池扩容触发时计时。转发线需排查计时与重连过程，与原 macOS 结果是否同因仍为 UNKNOWN。
+- 拆分后的 v7 夹具 `9d9900c38f` 在 Linux 隔离环境中按上述顺序用时 39.496、39.489、39.473、39.484 秒。四次双向消息均送达，仍全部超过 38 秒，E2E-024 为 FAIL。同轮 E2E-021 六项通过，E2E-028 消息送达且未重拨、改映射或重配。
+- 2026-12-13 在合入 #781 的 dev `6aefe2e605` 上用 v7 夹具 `0e1743d1ab` 复测（Linux 隔离环境）：吞关闭零延迟 39.451 秒、黑洞零延迟 39.444 秒、吞关闭延迟 2 秒 39.504 秒、吞关闭延迟 10 秒 39.505 秒。四项双向消息均送达，但重新学习用时均超过 38 秒，E2E-024 仍为 FAIL。同轮 E2E-021 六项通过，E2E-028 消息送达且未重拨、改映射或重配。
 - 负责人：升级线、转发线、E2E 脚本维护者（待具体指派）。
 
 ## KP-075 `npm run verify` 链上的浏览器旅程脚本与当前界面不一致
@@ -3546,6 +3551,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据：`tests/daemon/org/network/records/test_leave_request_sweep.py::test_self_leave_revision_conflict_advances_on_next_sweep` 钉住这一结果：第二轮 sweep 只撤销原设备，新登记的设备保持 `active` 并出现在 `unselectedDeviceIds`。契约 `contract/org-network/README.md` 的 `org.remove` 一段写明 self-leave 只撤销仍为 active 的原目标。
 - 负责人：org-cell 维护线（2026-12-11）。
 
+## KP-375 OrgFS 汇总日志测试过早恢复广播，显式拉取导入数偶发为零
+
+- 现象：#657 的 gate `48964797212`，分片 3 作业 `150602018101` 在 `tests/daemon/orgfs/presence/test_orgfs_rebuild_catchup.py::test_successful_sync_logs_one_summary_line` 原第 881 行得到 `assert 0 > 0`。失败发生在检查第二次汇总日志之前。
+- 影响：该测试可能误报，随后分片内的 actor turn guard 被跳过，架构评审也随之失败。未观察到产品丢日志。测试直接构造两个 `OrgFsRuntime`，使用内存总线及固定设备归属映射。两版的测试文件、复制存储和传输适配器完全相同。
+- 原因：`replicated_spaces/document/coordinator/commit.py:345–393` 将写入后的广播排队，工作线程稍后才调用 `sync.publish`。原测试在 `write_text` 返回后立即关闭 `drop_updates`。若广播随后到达并先被读端处理，显式拉取就没有待导入的更新。`replicated_spaces/sync/pull.py:134–148` 用同一计数决定日志级别和返回值。
+- 依据（2026-12-12）：对 #657 `5e34e50d82` 和其 dev 基线 `6108446fac` 交替串行运行上述 pytest 节点，每次使用独立进程、临时目录和 home，启用 `MOBE_TURN_GUARD=observe`。自然运行两版各 25 次均通过，合计失败 **0/50**，无跳过，逐份核对 JUnit。另做调度对照，未改两版源码。让工作线程在丢包开关关闭后再发送，并给读端时间处理，**两版各失败 1/1**，均丢弃 0 条，显式拉取记录 1 条 `debug`、`importedCount=0`。在开关关闭前完成发送，两版各通过 1/1，均丢弃 2 条，显式拉取记录 1 条 `info`、`importedCount=1`。受控结果不计入自然失败率，CI 当次线程顺序未采集。
+- 规避与修复：先用 `flush_broadcasts` 等待此前的广播完成。开启丢包后执行写入，再用同一接口等待该空间已排队的广播完成，核对确实发生丢包后再恢复投递。保留显式拉取导入数、汇总条数、级别和字段的全部断言。
+- 决定（2026-12-12）：仅修复测试夹具。#717 已合入 `intg/org-cell-next`，待合入 dev。控制工作线程在写入返回后延迟发送，修复前在集成基线 `1e99f32ccc` 失败 1/1，修复后通过 3/3，每次均丢弃 2 条、导入 1 项并记录 1 条 `info` 汇总。整个测试文件 21 项通过，无跳过。
+- 负责人：org-cell 维护线（2026-12-12）。
+
 ## KP-400 Codex 载体在途投递测试未在 2 秒内开始回合
 
 - 现象与依据：dev `979f7a44bc` 的 gate run `48264205421`、pytest (1) job `148165363188` 中，`tests/daemon/harnesses/codex/test_codex_carrier_inbox_watch.py::test_inflight_delivery_never_holds_before_settlement` 第 360 行 `server.started.wait(2.0)` 返回 `False`。该提交早于 #518。日志未记录这两秒内的请求序列。
@@ -3908,3 +3923,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与范围。2026-12-13，#787 的 gate 49046520997、作业 150865137016（pytest 2，gw1）中，`tests/integration/service_connect/test_service_connect_lifecycle.py::test_present_access_record_activates_service_connect_at_startup` 的调度线程数断言通过，第 89 行检测到新增 `threading.Timer`，该分片仅此项失败。
 - 依据。用例在启动前后对整个进程的线程取差集。基线 `ca1f8f7eb1` 与头 `a398dff616` 的测试和服务启动实现相同，原生后端分别单跑该文件均为 7/7。隔离实验在两次快照之间由另一线程启动无关计时器，复现了第 89 行的失败。原 CI 日志没有计时器的创建栈，来源尚未确认。与 KP-341 检查关闭后残留调度线程的情形不同。
 - 规避与决定。待测。保留断言，同一提交单跑该文件并重跑失败作业。若再次出现，采集新增计时器的创建栈和前序用例，核实归属。由 Service Connect 测试维护者跟进。
+
+## KP-441 回复超时与重启重试测试收到 SQLite 锁错误
+
+- 现象与影响。#790 `893e95a10e223763f01c2c46b0ec69b6b9b3cbb9` 的 CI 运行 `49049197237` 首次执行 pytest (4) 作业 `150873886377` 时，`tests/daemon/delivery/custody/coordinator/completion/test_completion.py::test_reply_timeout_restart_retry_joins_receipt_without_duplicate_io` 第 616 行期望 `InboxAuthorityTimeout`，实际收到 `OperationalError('database is locked')`，导致分片失败。
+- 清理现场。断言中断后未执行第 621 行的 `client.release.set()` 和第 636 行的 `_close`。`tests/conftest.py:621` 随后报告 `inbox.sqlite3`、`inbox.sqlite3-wal` 和 `inbox.sqlite3-shm` 各有一个文件描述符仍打开。尚未确定锁竞争的触发条件、是否存在独立的资源泄漏或实际产品影响。
+- 对照。2026-12-13 在干净 dev `e3f1b6f9b2657133123ba34b47cfbbe0206b5c3d` 上使用隔离的 Linux home 和临时目录，以 `umask 0022` 运行 `uv run pytest tests/daemon/delivery/custody/coordinator/completion/test_completion.py`，14 项全部通过，JUnit 包含上述用例。该文件和 `tests/conftest.py` 与 #790 一致。单文件运行未复现 CI 分片的并发环境。
+- 规避与决定。保留原超时、断言和文件描述符检查。出现相同失败时保存首次作业日志，单跑上述文件核对，再重跑失败作业一次。由消息投递托管模块负责人跟进重启时的数据库访问和异常路径清理，本次仅登记。

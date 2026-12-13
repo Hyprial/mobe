@@ -470,20 +470,10 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		}
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
-		now := time.Now().UnixMilli()
-		if !ID(p.SpaceID, 1024) || p.ExpiresAtMs <= now || p.ExpiresAtMs > now+3600000 || !validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic) {
+		if !p.validGrant(time.Now().UnixMilli()) {
 			return nil, fail("BAD_REQUEST")
 		}
-		invite := Invite{
-			InviteID:          randomToken(),
-			Token:             randomToken(),
-			SpaceID:           p.SpaceID,
-			BoundOwner:        p.BoundOwner,
-			BoundSubject:      p.BoundSubject,
-			BoundClientPublic: p.BoundClientPublic,
-			ExpiresAtMs:       p.ExpiresAtMs,
-			State:             "issued",
-		}
+		invite := p.newInvite()
 		current.Invites[invite.InviteID] = invite
 		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
 	case "invite-redeem":
@@ -606,9 +596,85 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	return data, nil
 }
+
+func (p CreateParams) validGrant(nowMs int64) bool {
+	return ID(p.SpaceID, 1024) && p.ExpiresAtMs > nowMs && p.ExpiresAtMs <= nowMs+3_600_000 &&
+		validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic)
+}
+
+func (p CreateParams) newInvite() Invite {
+	return Invite{
+		InviteID: randomToken(), Token: randomToken(), SpaceID: p.SpaceID,
+		BoundOwner: p.BoundOwner, BoundSubject: p.BoundSubject, BoundClientPublic: p.BoundClientPublic,
+		ExpiresAtMs: p.ExpiresAtMs, State: InviteStateIssued,
+	}
+}
+
+func (rows InvitationRecords) Create(p CreateParams, nowMs int64) (InvitationRecord, error) {
+	if !ID(p.OperationID, 128) || !ID(p.TailnetID, 1024) || !p.validGrant(nowMs) || p.ExpiresAtMs <= 0 || p.ExpiresAtMs > MaxNumber {
+		return InvitationRecord{}, fail("BAD_REQUEST")
+	}
+	if rows == nil {
+		return InvitationRecord{}, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	for _, existing := range rows {
+		if existing.Generation != p.OperationID {
+			continue
+		}
+		if existing.State == InviteStateWithdrawn {
+			return InvitationRecord{}, fail("INVITE_WITHDRAWN")
+		}
+		return InvitationRecord{}, fail("OPERATION_CONFLICT")
+	}
+	record := InvitationRecord{Invite: p.newInvite(), Generation: p.OperationID}
+	if _, exists := rows[record.InviteID]; exists {
+		return InvitationRecord{}, fail("OPERATION_CONFLICT")
+	}
+	rows[record.InviteID] = record
+	return record, nil
+}
+
+func (rows InvitationRecords) CheckCreateReplay(generation string, invite InviteV3) error {
+	record, ok := rows[invite.InviteID]
+	if !ok || record.Generation != generation || record.State == InviteStateWithdrawn {
+		return fail("INVITE_WITHDRAWN")
+	}
+	if invite.Version != 3 || record.Token != invite.Token || record.ExpiresAtMs != invite.ExpiresAtMs {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	_, err := record.decision(invite.TailnetID, invite.InviteID)
+	return err
+}
+
+func (rows InvitationRecords) Withdraw(tailnetID, inviteID, generation string) (WithdrawResult, error) {
+	if !ID(tailnetID, 1024) || !ID(inviteID, 128) || !ID(generation, 128) {
+		return WithdrawResult{}, fail("BAD_REQUEST")
+	}
+	record, ok := rows[inviteID]
+	if !ok {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if record.Generation != generation {
+		return WithdrawResult{}, fail("INVITE_GENERATION_MISMATCH")
+	}
+	if _, err := record.decision(tailnetID, inviteID); err != nil {
+		return WithdrawResult{}, err
+	}
+	record.State = InviteStateWithdrawn
+	rows[inviteID] = record
+	return WithdrawResult{
+		TailnetID: tailnetID, SpaceID: record.SpaceID, InviteID: inviteID, Generation: generation,
+		State: record.State, Withdrawn: true, Consumed: record.DeviceID != "",
+		Owner: record.Owner, DeviceID: record.DeviceID, Peer: record.Peer,
+		MasterPublic: record.MasterPublic, ServerPublic: record.ServerPublic,
+	}, nil
+}
+
+const maxResultBytes = MaxFrame - 1024
+
 func bounded(v any) (json.RawMessage, error) {
 	b := marshal(v)
-	if len(b) > MaxFrame-1024 {
+	if len(b) > maxResultBytes {
 		return nil, fail("MEMBERSHIP_LIMIT_EXCEEDED")
 	}
 	return b, nil

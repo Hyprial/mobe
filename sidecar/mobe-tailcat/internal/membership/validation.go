@@ -175,6 +175,31 @@ func validInviteDecision(d InviteDecision) bool {
 	}
 }
 
+func validWithdrawResult(out WithdrawResult) bool {
+	if !ID(out.TailnetID, 1024) || !ID(out.SpaceID, 1024) || !ID(out.InviteID, 128) || !ID(out.Generation, 128) ||
+		out.State != InviteStateWithdrawn || !out.Withdrawn {
+		return false
+	}
+	if out.Consumed {
+		return validConsumedFields(out.Owner, out.DeviceID, out.Peer, out.MasterPublic, out.ServerPublic)
+	}
+	return out.Owner == "" && out.DeviceID == "" && out.Peer == "" && out.MasterPublic == "" && out.ServerPublic == ""
+}
+
+func validInviteDecisionsResult(out InviteDecisionsResult) bool {
+	if out.Decisions == nil || len(out.Decisions) > MaxDecisionsPage {
+		return false
+	}
+	var lastID string
+	for _, row := range out.Decisions {
+		if !validInviteDecision(row) || row.InviteID <= lastID || row.TailnetID != out.Decisions[0].TailnetID {
+			return false
+		}
+		lastID = row.InviteID
+	}
+	return out.Next == "" || out.Next == lastID
+}
+
 func public(s string) bool {
 	p, err := key.ParseNodePublicUntyped(mem.S(strings.TrimPrefix(s, "nodekey:")))
 	return err == nil && !p.IsZero() && p.String() == s
