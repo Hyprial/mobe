@@ -661,7 +661,10 @@ class StateLifecycle:
         created = not (self._spaces_root / space_id).exists()
         begun = False
         try:
-            self.facade.begin_join(space_id)
+            if self._is_off_turn_lifecycle():
+                self.facade.begin_join(space_id, abandon_wait_timeout=JOIN_DISCARD_WAIT_SECONDS)
+            else:
+                self.facade.begin_join(space_id)
             begun = True
             self._write_join_marker(space_id)
             info, holder = self._fill_joined_space(space_id, holders)

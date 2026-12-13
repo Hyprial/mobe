@@ -592,6 +592,13 @@ class FacadeEffects:
             self._completed_abandons.pop(oldest, None)
 
 
+    def _retire_pending_abandon_locked(self, abandon: _AbandonedJoin) -> None:
+        self._record_completed_abandon_locked(abandon)
+        if self._pending_abandons.get(abandon.space_id) is abandon:
+            self._pending_abandons.pop(abandon.space_id, None)
+        abandon.retired.set()
+
+
     def _execute_abandon_cleanup(
         self, abandon: _AbandonedJoin, *, deadline_override: float | None = None
     ) -> bool:
@@ -671,9 +678,7 @@ class FacadeEffects:
                 else:
                     abandon.discarded = True
                 with self._lock:
-                    self._record_completed_abandon_locked(abandon)
-                    if self._pending_abandons.get(abandon.space_id) is abandon:
-                        self._pending_abandons.pop(abandon.space_id, None)
+                    self._retire_pending_abandon_locked(abandon)
             with self._lock:
                 abandon.scheduled = False
                 abandon.done.set()
@@ -706,6 +711,8 @@ class FacadeEffects:
             return False
         if not pending.stopped:
             self._execute_abandon_cleanup(pending, deadline_override=deadline)
+        if not pending.retired.wait(max(0.0, deadline - time.monotonic())):
+            return False
         if pending.error is not None:
             raise pending.error
         return pending.stopped

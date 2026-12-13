@@ -297,8 +297,8 @@ def test_a_failed_join_leaves_no_sync_registered(peers: Peers) -> None:
 
     original = member.fs.begin_join
 
-    def begin_join(space: str) -> None:
-        original(space)
+    def begin_join(space: str, **kwargs: Any) -> None:
+        original(space, **kwargs)
         with runtime._resource_lock:  # noqa: SLF001
             runtime._meshes[space] = Stray()  # noqa: SLF001
 
@@ -328,8 +328,8 @@ def test_a_failed_join_waits_for_a_sync_creation_in_flight(peers: Peers) -> None
     original = member.fs.begin_join
     finishers: list[threading.Thread] = []
 
-    def begin_join(space: str) -> None:
-        original(space)
+    def begin_join(space: str, **kwargs: Any) -> None:
+        original(space, **kwargs)
         creation = _MeshCreation()
         with runtime._resource_lock:  # noqa: SLF001
             runtime._mesh_creations[space] = creation  # noqa: SLF001
