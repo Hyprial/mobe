@@ -70,10 +70,10 @@ docs/design/cell-thread-conversation-model-2026-11-03.md（11-03 的原始设计
 | agent | 由一个或多个 harness 组成的 cell，有持久身份（`a.` id）/配置/存活 | 不等于 harness 进程（进程可重启，身份长存）；今天实现为单成员 | src/mobe/core/domain/cells/kinds/agent/ |
 | 组织 Agent 目录 | 当前组织成员各设备发布的 Agent 最小清单，`org.member-agents.list` 从已同步 OrgFS 文档汇总，供组织视图展示 | 清单可见性不等于 Agent 已显式加入组织，也不授予组织级操作权限；缺少成员清单时状态为 `partial` | src/mobe/core/domain/cells/kinds/org/network/member_agents/、docs/design/org-member-agent-directory-2026-11-18.md |
 | Recap（对话小结） | 成员请求后由对话中的 agent 生成、以卡片发进 conversation 的新消息摘要；属 conversation；可加标签，分享后标签固定；同一 recap 只有最新一张可分享（`conversations.recap.*`，目前只声明） | 不是 biz 的 turn recap（`biz_hooks/recap`，每个 agent home 的 `state/recaps.jsonl` 回合记录） | src/mobe/core/edge/api/request_catalog/conversations/recap/ |
-| 动态（feed） | 人把 recap 分享到组织后形成的帖子，存放在组织 OrgFS 空间，组织成员可见；记录来源对话与卡片位置（`feed.*`，目前只声明） | 发布者是人；不是通知 | src/mobe/core/edge/api/request_catalog/feed/ |
+| 动态（feed） | 已发布小结块的实时视图。读者只能看见自己有权读取的源对话中的已发布小结。编辑原块会更新动态，下架后原块仍在对话中 | 动态不另存副本。组织筛选只能缩小可见范围。系统通知归铃铛 | docs/design/conversation-recap-blocks-2026-12-13.md（§4 / §5）、src/mobe/core/edge/api/request_catalog/feed/blocks/ |
 | 新进展 | 动态入口上的小点：有未读的新动态（`feed.status.hasUnreadPosts`） | 不计数 | 同上 |
 | 与我有关 | 回复我的动态或评论、@ 我的事件；按事件 × 接收人计数（`feed.related.list`、`feed.status.relatedUnread`） | 喜欢不计，自己的动作不计 | 同上 |
-| 动态引用（`mobe://`） | `mobe://<spaceId>/feed/<postId>`，指向动态在组织 OrgFS 空间中的位置，由本人 daemon 按权限解析（`feed.ref.resolve`） | 组织段是稳定的 `spaceId`，不是可变的组织名；与 GUI 端口、主机无关 | 同上 |
+| 动态引用（`mobe://`） | `mobe://feed/<conversationId>/<blockId>` 定位源对话中的小结块。读者的 daemon 解析引用时复核对话读权和原块的发布状态（`feed.blocks.ref.resolve`） | 引用本身不授予读取权限。编辑后沿用同一引用，与组织名、主机和 GUI 端口无关 | docs/design/conversation-recap-blocks-2026-12-13.md（§4 / §5）、src/mobe/core/edge/api/request_catalog/feed/blocks/ |
 | 通知 | daemon 发给本人的系统事件，出现在铃铛；首批三种：平台重新授权、设备离线、成员加入（`notifications.*`，目前只声明） | 不含对话投递状态，不含动态；文案由 daemon 给出 | src/mobe/core/edge/api/request_catalog/notifications/ |
 | agent status | Agent 运行状态：只由 `agent.list` 的 `runState` 得出，UI 归并为运行中 / 未运行 / 状态未确认；unavailable 详情显示“暂无运行信息”，stale 显示“运行信息已过期”，partial 显示“运行信息不完整” | 新建后没有运行观测不等于未运行或故障；不是凭据可用性、不是 adapter 在线/离线；推断仍带标记 | gui/src/features/agents/impl/api/index.ts::runStateFactsOf、src/mobe/core/domain/cells/observability/model.py::RunState |
 | Agent harness | Agent 成员的执行环境，由创建或编辑页的「成员」设置 | `agent.list` 的 `harness` 和 `preferredHarness` 仍提供运行及创建配置事实；底层 start 支持显式指定，安装缺失应返回错误 | gui/src/features/agents/impl/edit/sections/MembersSection.tsx、gui/src/features/agents/impl/api/index.ts |

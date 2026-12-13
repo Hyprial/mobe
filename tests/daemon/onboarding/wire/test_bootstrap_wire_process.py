@@ -132,6 +132,9 @@ def test_local_operator_can_set_proxy_before_login_and_read_after_restart(root):
             ask("daemon.proxy.set", change)
         assert getattr(conflict.value, "code", None) == "PROXY_REVISION_CONFLICT"
         assert ask("daemon.proxy.get") == saved
+        with pytest.raises(Exception) as isolated:
+            ask("daemon.proxy.test", {"expectedRevision": 0})
+        assert getattr(isolated.value, "code", None) == ipc_errors.SERVICE_UNAVAILABLE
         assert ask("ping")["phase"] == "bootstrap"
     finally:
         process.send_signal(signal.SIGTERM)

@@ -35,7 +35,11 @@ func writePrivate(t *testing.T, path string, data []byte) {
 
 func seedAuthority(t *testing.T, tailnetID string) (string, membership.Sender) {
 	t.Helper()
-	srv, mst := key.NewNode(), key.NewNode()
+	return seedAuthorityKeys(t, tailnetID, key.NewNode(), key.NewNode())
+}
+
+func seedAuthorityKeys(t *testing.T, tailnetID string, srv, mst key.NodePrivate) (string, membership.Sender) {
+	t.Helper()
 	info := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: srv.Public()}, RegionID: 1}
 	addr := string(info.Addr())
 	self := membership.Sender{Owner: "alice", DeviceID: "alice-dev", MasterPublic: mst.Public().String(), ServerPublic: srv.Public().String(), Address: addr}

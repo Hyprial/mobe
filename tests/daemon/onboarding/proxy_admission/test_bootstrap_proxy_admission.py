@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.application.onboarding import current_onboarding_context
 from mobe.core.app.application.onboarding.bootstrap import dispatcher as dispatcher_module
 from mobe.core.app.application.onboarding.bootstrap import wire as wire_module
 from mobe.core.app.application.onboarding.bootstrap.dispatcher import (
@@ -222,6 +223,11 @@ def _install_seam_registry(
             preauthorize=_proxy_preauthorize(observed_preauth, "daemon.proxy.test"),
         ),
         BoundMethod(
+            _method_spec("daemon.proxy.unrelated", mutates=True),
+            make_handler("daemon.proxy.unrelated"),
+            preauthorize=_proxy_preauthorize(observed_preauth, "daemon.proxy.unrelated"),
+        ),
+        BoundMethod(
             _method_spec("onboarding.status", mutates=False),
             make_handler("onboarding.status"),
         ),
@@ -256,7 +262,7 @@ def _operator_peer(pid: int | None = OPERATOR_PID) -> LocalIpcPeer:
 
 
 def test_proxy_methods_require_admission_in_both_phases() -> None:
-    assert dispatcher_module.LOCAL_OPERATOR_IPC_METHODS == {"daemon.proxy.get", "daemon.proxy.set"}
+    assert dispatcher_module.LOCAL_OPERATOR_IPC_METHODS == {"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"}
     for name in dispatcher_module.LOCAL_OPERATOR_IPC_METHODS:
         assert name in BOOTSTRAP_CALLABLE_METHODS
         assert request_catalog.METHOD_REGISTRY.get(name).preauthorize is not None
@@ -291,17 +297,19 @@ def test_wire_application_binds_admitted_home_and_serving_operator_check(
         host.close()
 
 
-@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set"])
+@pytest.mark.parametrize("method", ["daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"])
 def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
     observed_preauth: list[tuple[str, str | None, int | None]] = []
     observed_handlers: list[tuple[str, str | None, int | None]] = []
+    contexts = []
     _install_seam_registry(
         monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.get", "daemon.proxy.set"}),
+        extra_callable=frozenset(),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
+        handler_hook=lambda *_: contexts.append(current_onboarding_context()),
     )
     monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
     host, expected_home = _open_seam_host(tmp_path, monkeypatch)
@@ -315,12 +323,14 @@ def test_wire_propagates_peer_pid_and_ipc_origin_for_proxy_settings_only(
         }
         assert observed_preauth == [(method, "ipc", OPERATOR_PID)]
         assert observed_handlers == [(method, "ipc", OPERATOR_PID)]
+        assert contexts == [None if method == "daemon.proxy.test" else host.dispatcher.context]
+        assert current_onboarding_context() is None
         assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
     finally:
         host.close()
 
 
-@pytest.mark.parametrize("method", ["onboarding.status", "daemon.proxy.test"])
+@pytest.mark.parametrize("method", ["onboarding.status", "daemon.proxy.unrelated"])
 def test_other_methods_never_receive_ipc_origin_or_peer_pid(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
 ) -> None:
@@ -328,7 +338,7 @@ def test_other_methods_never_receive_ipc_origin_or_peer_pid(
     observed_handlers: list[tuple[str, str | None, int | None]] = []
     _install_seam_registry(
         monkeypatch,
-        extra_callable=frozenset({"daemon.proxy.test"}),
+        extra_callable=frozenset({"daemon.proxy.unrelated"}),
         observed_preauth=observed_preauth,
         observed_handlers=observed_handlers,
     )
@@ -342,7 +352,7 @@ def test_other_methods_never_receive_ipc_origin_or_peer_pid(
             assert observed_handlers == [("onboarding.status", None, None)]
         else:
             assert reply["error"]["code"] == ipc_errors.CALLER_NOT_AUTHORIZED
-            assert observed_preauth == [("daemon.proxy.test", None, None)]
+            assert observed_preauth == [("daemon.proxy.unrelated", None, None)]
             assert observed_handlers == []
     finally:
         host.close()
@@ -580,3 +590,72 @@ def test_thread_local_peer_cannot_leak_after_success_error_or_across_threads(
         assert direct.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
     finally:
         host.close()
+
+
+def test_isolated_serving_operator_cannot_probe(tmp_path, monkeypatch):
+    from mobe.core.app.application import DaemonApplication
+    from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+    from mobe.core.app.daemon_wiring import daemon_dependencies, usage_factory
+    from tests.support.runtime._owned_applications import close_application
+
+    monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    home_with_node_id(tmp_path / "home")
+    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
+    monkeypatch.setattr(DaemonProxy, "test", lambda *_a, **_kw: pytest.fail("probe must not run"))
+    state = tmp_path / "state"
+    app = DaemonApplication.from_environment(
+        state_dir=state, socket_path=state / "daemon.sock",
+        usage_factory=usage_factory, **daemon_dependencies(),
+    )
+    try:
+        assert app.network_isolated is True
+        app._ipc_peer.pid = OPERATOR_PID
+        with pytest.raises(DaemonRequestError) as denied:
+            request_catalog.METHOD_REGISTRY.invoke(
+                app, "daemon.proxy.test", {"expectedRevision": 0}, trusted_message_origin="ipc"
+            )
+        assert denied.value.code == ipc_errors.SERVICE_UNAVAILABLE
+        with pytest.raises(DaemonRequestError) as blocked:
+            app.daemon_proxy.test(expected_revision=0)
+        assert blocked.value.code == ipc_errors.SERVICE_UNAVAILABLE
+    finally:
+        close_application(app)
+
+
+def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
+    entered, release, read = threading.Event(), threading.Event(), threading.Event()
+
+    def hook(method, app, origin, pid):
+        if method == "daemon.proxy.test":
+            entered.set()
+            assert release.wait(5)
+        elif method == "daemon.proxy.get":
+            read.set()
+
+    _install_seam_registry(
+        monkeypatch, extra_callable=frozenset(), observed_preauth=[],
+        observed_handlers=[], handler_hook=hook,
+    )
+    monkeypatch.setattr(router_module, "process_parent_pid", {OPERATOR_PID: 1}.get)
+    host, _ = _open_seam_host(tmp_path, monkeypatch)
+    outcomes = {}
+
+    def call(method):
+        outcomes[method] = _send_via_wire(host, method, {}, peer=_operator_peer())
+
+    probe = threading.Thread(target=call, args=("daemon.proxy.test",))
+    reader = threading.Thread(target=call, args=("daemon.proxy.get",))
+    try:
+        probe.start()
+        assert entered.wait(2)
+        reader.start()
+        assert read.wait(1)
+    finally:
+        release.set()
+        probe.join(5)
+        if reader.ident is not None:
+            reader.join(5)
+        host.close()
+    assert set(outcomes) == {"daemon.proxy.test", "daemon.proxy.get"}
+    assert all(row["result"]["pid"] == OPERATOR_PID for row in outcomes.values())

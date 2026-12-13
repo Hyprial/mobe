@@ -183,7 +183,48 @@ func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer
 	return result, err
 }
 
+func (m *Manager) ExchangeRedemption(ctx context.Context, pin Authority, r Request) (json.RawMessage, error) {
+	var p RedeemParams
+	if r.Op != "invite-redeem" || decodeParams(r.Params, &p) != nil || !validInviteV3(p.Invite) {
+		return nil, fail("BAD_REQUEST")
+	}
+	if p.Invite.Authority != pin {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	m.mu.Lock()
+	self := m.self
+	m.mu.Unlock()
+	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
+}
+
+func (m *DecisionStore) ServeRedemption(conn net.Conn, peer string, server key.NodePrivate, derive Derive) {
+	defer conn.Close()
+	deadline := time.Now().Add(Timeout)
+	if conn.SetDeadline(deadline) != nil {
+		return
+	}
+	frame, _, err := readControlFrame(conn)
+	if err != nil {
+		return
+	}
+	r, err := parseVersion(frame, true, PeerVersion)
+	var data json.RawMessage
+	if err == nil {
+		if r.Op != "invite-redeem" {
+			err = fail("BAD_REQUEST")
+		} else {
+			data, err = m.redeem(conn, r, peer, server, derive, deadline)
+		}
+	}
+	r.V = PeerVersion
+	_ = json.NewEncoder(conn).Encode(response(r, data, err))
+}
+
 func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
+	return m.exchangeVersion(ctx, pin, r, self, 1)
+}
+
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int) (json.RawMessage, error) {
 	if m.dial == nil {
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
@@ -201,29 +242,26 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	_ = conn.SetDeadline(deadline)
 	done := context.AfterFunc(ctx, func() { conn.Close() })
 	defer done()
-	r.V = 1
+	r.V = version
 	r.Sender = &self
 	if err := json.NewEncoder(conn).Encode(r); err != nil {
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
-	frame, received, readErr := readControlFrame(conn)
-	if readErr != nil {
-		if ctx.Err() != nil {
-			readErr = ctx.Err()
+	result, err := readReply(ctx, conn, r)
+	if err != nil {
+		return nil, err
+	}
+	if version == PeerVersion && r.Op == "invite-redeem" && result.Event != "error" {
+		if result.Event != "invite-challenge" || result.Code != "" {
+			return nil, fail("BAD_REQUEST")
 		}
-		detail := outbound.ControlFailure(readErr)
-		detail.BytesReceived = &received
-		return nil, &Error{Value: "AUTHORITY_UNREACHABLE", Detail: &detail}
-	}
-	var result Response
-	if Decode(frame, &result) != nil {
-		return nil, fail("BAD_REQUEST")
-	}
-	if result.V != 1 {
-		return nil, fail("PEER_UPGRADE_REQUIRED")
-	}
-	if result.RequestID != r.RequestID || result.Op != r.Op {
-		return nil, fail("BAD_REQUEST")
+		if err := m.answerChallenge(conn, r, pin, self, result.Data); err != nil {
+			return nil, err
+		}
+		result, err = readReply(ctx, conn, r)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if result.Event == "error" {
 		if result.Code == "" {
@@ -233,6 +271,12 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	}
 	if result.Event != "membership-result" || result.Data == nil || ValidateResult(r.Op, result.Data) != nil {
 		return nil, fail("BAD_REQUEST")
+	}
+	if version == PeerVersion && r.Op == "invite-redeem" {
+		var p RedeemParams
+		if result.Code != "" || json.Unmarshal(r.Params, &p) != nil || !validRedemptionRoster(result.Data, p, self) {
+			return nil, fail("BAD_REQUEST")
+		}
 	}
 	if time.Now().After(deadline) {
 		return nil, fail("AUTHORITY_UNREACHABLE")
@@ -359,7 +403,30 @@ func (m *Manager) refreshTailnet(ctx context.Context, id string) {
 	}
 }
 
-func checkInviteAdmitPreconditions(store Store, tn *Tailnet, invite Invite, s Sender, peer, selfServer string, keys map[string]string, hasDerive bool) error {
+func readReply(ctx context.Context, conn net.Conn, r Request) (Response, error) {
+	frame, received, readErr := readControlFrame(conn)
+	if readErr != nil {
+		if ctx.Err() != nil {
+			readErr = ctx.Err()
+		}
+		detail := outbound.ControlFailure(readErr)
+		detail.BytesReceived = &received
+		return Response{}, &Error{Value: "AUTHORITY_UNREACHABLE", Detail: &detail}
+	}
+	var result Response
+	if Decode(frame, &result) != nil {
+		return Response{}, fail("BAD_REQUEST")
+	}
+	if result.V != r.V {
+		return Response{}, fail("PEER_UPGRADE_REQUIRED")
+	}
+	if result.RequestID != r.RequestID || result.Op != r.Op {
+		return Response{}, fail("BAD_REQUEST")
+	}
+	return result, nil
+}
+
+func checkInviteAdmitPreconditions[I any](store membershipStore[I], tn *storedTailnet[I], invite Invite, s Sender, peer, selfServer string, keys map[string]string, hasDerive bool) error {
 	if invite.SpaceID == tn.TailnetID {
 		if tn.Authority.Owner == s.Owner {
 			return fail("MEMBER_CONFLICT")
@@ -856,27 +923,8 @@ func (m *Manager) serveInviteRedeem(ctx context.Context, r Request, peer string)
 	next := cloneStore(m.store)
 	current := next.Tailnets[id]
 	if invite.SpaceID == current.TailnetID {
-		if m.derive == nil {
-			return nil, fail("BAD_REQUEST")
-		}
-		derived, err := m.derive(s.ServerPublic)
-		if err != nil {
+		if err := current.addRootMember(m.self.DeviceID, s, p.ClientPublicByServer, m.derive); err != nil {
 			return nil, err
-		}
-		current.Revision++
-		local := current.Members[m.self.DeviceID]
-		local.ClientPublicByServer[s.ServerPublic] = derived
-		local.Revision = current.Revision
-		current.Members[m.self.DeviceID] = local
-		current.Members[s.DeviceID] = Member{
-			Owner:                s.Owner,
-			DeviceID:             s.DeviceID,
-			MasterPublic:         s.MasterPublic,
-			ServerPublic:         s.ServerPublic,
-			ClientPublicByServer: p.ClientPublicByServer,
-			Address:              s.Address,
-			State:                "active",
-			Revision:             current.Revision,
 		}
 	} else {
 		local := current.Members[m.self.DeviceID]
