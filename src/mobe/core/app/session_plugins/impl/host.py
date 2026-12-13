@@ -7,6 +7,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -26,6 +27,16 @@ from .contracts import (
 )
 
 SESSION_PLUGIN_EVENTS: tuple[str, ...] = ("turn.completed",)
+_ACTIVE_TURN: ContextVar[TurnCompletion | None] = ContextVar("session_plugin_turn", default=None)
+
+
+def require_active_turn(binding: TurnCompletion) -> None:
+    """Accept only the exact completion the host is dispatching in this context."""
+
+    if not isinstance(binding, TurnCompletion) or _ACTIVE_TURN.get() is not binding:
+        raise SessionBlockPermissionError("operation requires the current session turn")
+
+
 _PERMANENT_CODES = frozenset(
     {ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND,
      ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.INVALID_ARGUMENT, ipc_errors.TARGET_NOT_FOUND}
@@ -230,13 +241,17 @@ class SessionPluginHost:
                     return True
 
             ctx = SessionContext(
-                plugin_name=plugin.name, agent_id=turn.agent_id, conversation_id=turn.conversation_id,
+                plugin_name=plugin.name, binding=turn,
                 config=self._read_config(plugin.name), port=port, cursor=cursor,
                 idempotency_key=idem_key, is_stale=lambda: self._is_stale(scope, run_gen),
                 commit_write=commit,
             )
             try:
-                plugin.on_turn_completed(turn, ctx)
+                token = _ACTIVE_TURN.set(turn)
+                try:
+                    plugin.on_turn_completed(turn, ctx)
+                finally:
+                    _ACTIVE_TURN.reset(token)
                 return "done"
             except StalePluginRunError:
                 self._log("info", "session_plugins.stale_dropped", plugin=plugin.name, turnId=turn.turn_id)
@@ -281,4 +296,4 @@ class SessionPluginHost:
             self._logger(level, "daemon", event, **fields)
 
 
-__all__ = ["SESSION_PLUGIN_EVENTS", "SessionPluginHost"]
+__all__ = ["SESSION_PLUGIN_EVENTS", "SessionPluginHost", "require_active_turn"]

@@ -115,14 +115,13 @@ class SessionContext:
     """Host-built per-call execution context bound to one canonical agent and conversation."""
 
     def __init__(
-        self, *, plugin_name: str, agent_id: str, conversation_id: str,
+        self, *, plugin_name: str, binding: TurnCompletion,
         config: SessionPluginConfig, port: ConversationBlockPort, cursor: str | None,
         idempotency_key: str, is_stale: Callable[[], bool],
         commit_write: Callable[[SessionBlock, str | None], bool],
     ) -> None:
         self._plugin_name = plugin_name
-        self.agent_id = agent_id
-        self.conversation_id = conversation_id
+        self._binding = binding
         self.config = config
         self._port = port
         self._host_cursor = cursor
@@ -131,6 +130,14 @@ class SessionContext:
         self._idempotency_key = idempotency_key
         self._is_stale = is_stale
         self._commit_write = commit_write
+
+    @property
+    def agent_id(self) -> str:
+        return self._binding.agent_id
+
+    @property
+    def conversation_id(self) -> str:
+        return self._binding.conversation_id
 
     def _effective_cursor(self) -> str | None:
         return self._host_cursor if self._host_cursor is not None else self._seeded_cursor
@@ -142,7 +149,7 @@ class SessionContext:
     def own_block(self, kind: str) -> SessionBlock | None:
         self._ensure_fresh()
         block = self._port.read_own_block(
-            agent_id=self.agent_id, conversation_id=self.conversation_id, kind=kind,
+            binding=self._binding, kind=kind,
         )
         if block is None or block.author != self.agent_id:
             return None
@@ -154,7 +161,7 @@ class SessionContext:
         self._ensure_fresh()
         after = self._effective_cursor()
         raw = self._port.read_visible_messages(
-            agent_id=self.agent_id, conversation_id=self.conversation_id, after_cursor=after,
+            binding=self._binding, after_cursor=after,
         )
         filtered = tuple(
             m for m in raw
@@ -171,7 +178,7 @@ class SessionContext:
         self._ensure_fresh()
         cursor = covered_cursor if covered_cursor is not None else self._latest_visible_cursor
         written = self._port.write_block(
-            agent_id=self.agent_id, conversation_id=self.conversation_id, kind=kind,
+            binding=self._binding, kind=kind,
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
             covered_cursor=cursor, plugin_name=self._plugin_name,
         )
@@ -185,7 +192,7 @@ class SessionContext:
         self._ensure_fresh()
         cursor = covered_cursor if covered_cursor is not None else self._latest_visible_cursor
         edited = self._port.edit_own_block(
-            agent_id=self.agent_id, conversation_id=self.conversation_id, block_id=block_id,
+            binding=self._binding, block_id=block_id,
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
             covered_cursor=cursor, plugin_name=self._plugin_name,
         )

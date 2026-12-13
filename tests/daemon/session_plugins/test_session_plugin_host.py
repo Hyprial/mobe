@@ -249,3 +249,58 @@ def test_isolation_off_actor_thread_untrusted_actor_direct_mapping_and_shutdown(
     assert attempted.wait(2.0)
     t0 = time.monotonic()
     assert host_sd.close(2.0) and time.monotonic() - t0 < 1.5
+
+
+def test_context_supplies_the_resolved_turn_to_each_operation() -> None:
+    from dataclasses import replace
+
+    import pytest
+
+    from mobe.core.app.session_plugins import require_active_turn
+
+    store = InMemoryBlockStore()
+    store.allow_member(CONV_A, AGENT)
+    port = store.as_port()
+    turns = []
+    calls = []
+
+    def record(fn):
+        def checked(**params):
+            calls.append(params)
+            return fn(**params)
+        return checked
+
+    class Writer:
+        name = "recap"
+
+        def on_turn_completed(self, turn, ctx):
+            turns.append(turn)
+            require_active_turn(turn)
+            with pytest.raises(SessionBlockPermissionError):
+                require_active_turn(replace(turn))
+            ctx.new_visible_messages()
+            block = ctx.own_block("recap")
+            if block is None:
+                ctx.write_block(kind="recap", body="first")
+            else:
+                ctx.edit_own_block(block_id=block.block_id, body="second")
+
+    observed = replace(
+        port, read_visible_messages=record(port.read_visible_messages),
+        read_own_block=record(port.read_own_block), write_block=record(port.write_block),
+        edit_own_block=record(port.edit_own_block),
+    )
+    host = SessionPluginHost(plugins=(Writer(),), conversation_port=observed)
+    try:
+        for seq in (1, 2):
+            host.observe(_turn_event(turn_id=f"bound-{seq}", seq=seq))
+            assert host.wait_idle(3.0)
+        assert len(turns) == 2 and len(calls) == 6
+        with pytest.raises(SessionBlockPermissionError):
+            require_active_turn(turns[-1])
+        for index, params in enumerate(calls):
+            assert params.get("binding") is turns[index // 3]
+            assert not {"agent_id", "agent_uri", "conversation_id"}.intersection(params)
+        assert store.block_for(CONV_A, AGENT).body == "second"
+    finally:
+        assert host.close(3.0)

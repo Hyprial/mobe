@@ -36,7 +36,7 @@ from .impl.generation import (
     GatewayRecapGenerator,
     RecapGenerationError,
 )
-from .impl.host import SESSION_PLUGIN_EVENTS, SessionPluginHost
+from .impl.host import SESSION_PLUGIN_EVENTS, SessionPluginHost, require_active_turn
 from .impl.recap import (
     RECAP_BLOCK_KIND,
     RecapPlugin,
@@ -86,6 +86,7 @@ __all__ = [
     "close_app_session_plugins",
     "parse_recap_response",
     "read_session_plugin_config",
+    "require_active_turn",
     "resolve_turn_bindings",
     "wire_app_session_plugins",
     "wire_session_plugins",

@@ -11,6 +11,8 @@ from mobe.core.app.session_plugins import (
     ConversationBlockPort,
     SessionBlock,
     SessionBlockPermissionError,
+    TurnCompletion,
+    require_active_turn,
     VisibleMessage,
 )
 
@@ -91,14 +93,18 @@ class InMemoryBlockStore:
             raise SessionBlockPermissionError(f"{agent_id} is not a member of {conversation_id}")
 
     def read_visible_messages(
-        self, *, agent_id: str, conversation_id: str, after_cursor: str | None = None,
+        self, *, binding: TurnCompletion, after_cursor: str | None = None,
     ) -> Sequence[VisibleMessage]:
+        require_active_turn(binding)
+        agent_id, conversation_id = binding.agent_id, binding.conversation_id
         with self._lock:
             self._require_member(conversation_id, agent_id)
             items = list(self._messages.get(conversation_id, ()))
         return tuple(items) if after_cursor is None else tuple(m for m in items if m.effective_cursor > after_cursor)
 
-    def read_own_block(self, *, agent_id: str, conversation_id: str, kind: str) -> SessionBlock | None:
+    def read_own_block(self, *, binding: TurnCompletion, kind: str) -> SessionBlock | None:
+        require_active_turn(binding)
+        agent_id, conversation_id = binding.agent_id, binding.conversation_id
         bid = stable_agent_block_id(conversation_id, agent_id, kind)
         with self._lock:
             self._require_member(conversation_id, agent_id)
@@ -106,10 +112,12 @@ class InMemoryBlockStore:
             return block if block is not None and block.author == agent_id else None
 
     def write_block(
-        self, *, agent_id: str, conversation_id: str, kind: str, body: str,
+        self, *, binding: TurnCompletion, kind: str, body: str,
         tags: tuple[str, ...] = (), idempotency_key: str,
         covered_cursor: str | None = None, plugin_name: str | None = None,
     ) -> SessionBlock:
+        require_active_turn(binding)
+        agent_id, conversation_id = binding.agent_id, binding.conversation_id
         with self._lock:
             self._require_member(conversation_id, agent_id)
             if (agent_id, idempotency_key) in self._idempotency:
@@ -129,10 +137,12 @@ class InMemoryBlockStore:
             return block
 
     def edit_own_block(
-        self, *, agent_id: str, conversation_id: str, block_id: str, body: str,
+        self, *, binding: TurnCompletion, block_id: str, body: str,
         tags: tuple[str, ...] = (), idempotency_key: str,
         covered_cursor: str | None = None, plugin_name: str | None = None,
     ) -> SessionBlock:
+        require_active_turn(binding)
+        agent_id, conversation_id = binding.agent_id, binding.conversation_id
         with self._lock:
             self._require_member(conversation_id, agent_id)
             if (agent_id, idempotency_key) in self._idempotency:
