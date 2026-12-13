@@ -36,8 +36,8 @@ from mobe.kernel import ipc_errors
 
 from ...conversations import _HTTP, _IDENTITY, CALLER_ERRORS
 from ...conversations.blocks import (
-    BLOCK_NOT_FOUND,
-    BLOCK_NOT_PUBLISHABLE,
+    BLOCK_NOT_FOUND_ERROR,
+    BLOCK_NOT_PUBLISHABLE_ERROR,
     CONVERSATION_ID,
     NOT_AUTHORIZED,
     NOT_FOUND,
@@ -158,9 +158,9 @@ PUBLISH_SPEC = declared_spec(
         *CALLER_ERRORS,
         NOT_FOUND,
         NOT_MEMBER,
-        BLOCK_NOT_FOUND,
+        BLOCK_NOT_FOUND_ERROR,
         NOT_AUTHORIZED,
-        BLOCK_NOT_PUBLISHABLE,
+        BLOCK_NOT_PUBLISHABLE_ERROR,
         UNAVAILABLE_ERROR,
     ),
     mutates=True,
@@ -175,20 +175,20 @@ GET_SPEC = _spec(
     "feed.blocks.get",
     obj("org", conversationId=CONVERSATION_ID, blockId=STRING, org=ORG),
     obj(item=FEED_ITEM),
-    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND, ORG_NOT_JOINED),
+    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, ORG_NOT_JOINED),
 )
 LIKE_SET_SPEC = _spec(
     "feed.blocks.like.set",
     obj(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, liked={"type": "boolean"}, likeCount=COUNT),
-    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND),
+    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
     mutates=True,
 )
 SAVE_SET_SPEC = _spec(
     "feed.blocks.save.set",
     obj(conversationId=CONVERSATION_ID, blockId=STRING, saved={"type": "boolean"}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, saved={"type": "boolean"}),
-    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND),
+    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
     mutates=True,
 )
 READ_SPEC = _spec(
@@ -213,13 +213,13 @@ REPLIES_LIST_SPEC = _spec(
     "feed.blocks.replies.list",
     obj("cursor", "limit", conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR, limit=LIMIT),
     page("replies", REPLY),
-    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND),
+    (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
 REF_RESOLVE_SPEC = _spec(
     "feed.blocks.ref.resolve",
     obj(ref={**STRING, "description": "A reference as FeedItem.ref spells it."}),
     obj(conversationId=CONVERSATION_ID, blockId=STRING, org=nullable(STRING)),
-    (REF_INVALID, NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND),
+    (REF_INVALID, NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
 
 SPECS = (

@@ -11,6 +11,12 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
     ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
+from mobe.core.domain.messaging.conversations.record.kinds import (
+    BlockOverlays,
+    EMPTY_OVERLAYS,
+    merge_overlays,
+    parse_block_overlays,
+)
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import ORGFS_CONTENT_PENDING, is_group_id_segment
 
@@ -40,6 +46,7 @@ def _unavailable(error: Exception) -> RecordUnavailable:
 class GroupRead:
     entries: tuple[GroupEntry, ...]
     pending: bool
+    overlays: BlockOverlays = EMPTY_OVERLAYS
 
 
 class GroupLog:
@@ -124,6 +131,7 @@ class GroupLog:
 
     def _read_files(self, fs: Any, spaces: Sequence[str], group_id: str) -> GroupRead:
         found: list[GroupEntry] = []
+        overlay_sets: list[BlockOverlays] = []
         pending = False
         for space in spaces:
             try:
@@ -133,11 +141,13 @@ class GroupLog:
                     raise
                 pending = True
                 continue
+            overlay_sets.append(parse_block_overlays(values))
             for key, value in values.items():
                 entry = GroupEntry.from_line(value)
                 if entry and entry.entry_id == key and entry.conversation_id == group_id:
                     found.append(entry)
-        return GroupRead(ordered(found), pending)
+        overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
+        return GroupRead(ordered(found), pending, overlays)
 
     @staticmethod
     def _listing(fs: Any, space: str, path: str, *, recursive: bool) -> tuple[Any, ...]:

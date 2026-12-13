@@ -50,12 +50,12 @@ NOT_MEMBER = domain_error(
     ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a current member of this conversation",
     conversationId=STRING,
 )
-BLOCK_NOT_FOUND = domain_error(
-    "BLOCK_NOT_FOUND", "this conversation has no block with this id",
+BLOCK_NOT_FOUND_ERROR = domain_error(
+    ipc_errors.BLOCK_NOT_FOUND, "this conversation has no block with this id",
     conversationId=STRING, blockId=STRING,
 )
-BLOCK_NOT_PUBLISHABLE = domain_error(
-    "BLOCK_NOT_PUBLISHABLE", "only recap blocks can be published to the feed",
+BLOCK_NOT_PUBLISHABLE_ERROR = domain_error(
+    ipc_errors.BLOCK_NOT_PUBLISHABLE, "only recap blocks can be published to the feed",
     conversationId=STRING, blockId=STRING,
 )
 NOT_AUTHORIZED = domain_error(
@@ -89,7 +89,7 @@ BLOCK_EDIT_SPEC = _spec(
         tags=TAGS,
         editedAtMs=AT_MS,
     ),
-    (BLOCK_NOT_FOUND, NOT_AUTHORIZED),
+    (BLOCK_NOT_FOUND_ERROR, NOT_AUTHORIZED),
 )
 MEMBERS_PUBLISH_SET_SPEC = _spec(
     "conversations.members.publish.set",
@@ -108,8 +108,8 @@ BINDINGS = declared_bindings(*SPECS)
 __all__ = [
     "BINDINGS",
     "BLOCK_EDIT_SPEC",
-    "BLOCK_NOT_FOUND",
-    "BLOCK_NOT_PUBLISHABLE",
+    "BLOCK_NOT_FOUND_ERROR",
+    "BLOCK_NOT_PUBLISHABLE_ERROR",
     "CONVERSATION_ID",
     "MEMBERS_PUBLISH_SET_SPEC",
     "NOT_AUTHORIZED",
