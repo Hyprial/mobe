@@ -185,7 +185,7 @@ def _plain(value: str) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class RecordRef:
-    """Where one entry lives: space, segment path and entry key."""
+    """Where one entry lives: space, file path and entry key."""
 
     space_id: str
     path: str
@@ -243,7 +243,7 @@ _INT_FIELDS = (
 
 @dataclass(frozen=True, slots=True)
 class RecordEntry:
-    """One line of a conversation record segment."""
+    """One direct message in the conversation file."""
 
     key: str
     source: str
@@ -330,17 +330,6 @@ class RecordEntry:
                    **fields)
 
 
-def parse_segment(content: str) -> dict[str, RecordEntry]:
-    """Every well-formed entry of one segment by key; the first line wins."""
-
-    entries: dict[str, RecordEntry] = {}
-    for line in content.splitlines():
-        entry = RecordEntry.from_line(line) if line else None
-        if entry is not None:
-            entries.setdefault(entry.key, entry)
-    return entries
-
-
 class InteractionFeed(Protocol):
     """The delivery facade operations the recorder uses (``app._inbox``)."""
 
@@ -383,5 +372,4 @@ __all__ = [
     "conversation_pair_key",
     "entry_key",
     "pair_endpoint",
-    "parse_segment",
 ]

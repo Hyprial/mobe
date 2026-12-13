@@ -23,7 +23,7 @@ from mobe.core.app.composition.conversations.placement import (
     OwnerHomeGroupPlacement,
     OwnerHomePlacement,
 )
-from mobe.core.domain.messaging.conversations import ConversationDocuments, SegmentStore
+from mobe.core.domain.messaging.conversations import ConversationDocuments, BlockStore
 from mobe.core.domain.messaging.conversations.document import SWEEP_S
 from mobe.core.domain.messaging.conversations.groups import (
     CLASS_INTERACTION,
@@ -84,11 +84,11 @@ class Gate:
             raise OrgFsError(UNAVAILABLE, {"message": "file cannot be read"})
 
     def read_text(self, space: str, path: str) -> Any:
-        self._check(f"{self.writers.get(space, NODE_A)}:{path}" if path.startswith("conversations/") else path)
+        self._check(f"{self.writers.get(space, NODE_A)}:{path}")
         return self.inner.read_text(space, path)
 
     def read_text_snapshot(self, space: str, path: str) -> Any:
-        self._check(f"{self.writers.get(space, NODE_A)}:{path}" if path.startswith("conversations/") else path)
+        self._check(f"{self.writers.get(space, NODE_A)}:{path}")
         return self.inner.read_text_snapshot(space, path)
 
     def hold(self, path: str) -> str:
@@ -223,7 +223,7 @@ def pair(tmp_path, golden_daemon, monkeypatch) -> Iterator[Pair]:
 
     A test writes on node A, then calls ``deliver`` once: B joins the home
     and waits for every document's content.  Only after that may the gate
-    hold or break a segment, so "held" never depends on when a real sync
+    hold or break a file, so "held" never depends on when a real sync
     delivers.
     """
 
@@ -266,13 +266,13 @@ def _lines(cell: str, thread: str, alpha: str, beta: str, *messages: tuple[str, 
 
 
 def _write_direct(pair: Pair, cell: str, entries: list[Any], writer: str) -> None:
-    SegmentStore(
-        fs=lambda: pair.a.fs, space_for=lambda _owner: pair.home, writer=writer
-    ).append(OWNER, cell, entries, 0)
+    BlockStore(
+        fs=lambda: pair.a.fs, space_for=lambda _owner: pair.writer_home(writer)
+    ).append(OWNER, cell, entries)
 
 
 def _record_segment(cell: str, writer: str) -> str:
-    return f"cells/conversation/{cell}/rec-{writer}/000000.jsonl"
+    return f"{writer}:conversations/{cell}.blocks"
 
 
 def _write_group(pair: Pair, group: str, entries: list[GroupEntry], writer: str) -> None:
