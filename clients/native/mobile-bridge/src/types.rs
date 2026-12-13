@@ -306,7 +306,7 @@ pub fn map_client_error(err: ClientError) -> BridgeError {
             format!("写入结果未知（{key}），不会自动重发。"),
         ),
         ClientError::Transport(transport) => {
-            BridgeError::not_dispatched("TRANSPORT_ERROR", transport.to_string())
+            BridgeError::not_dispatched("HOST_BRIDGE_TRANSPORT_ERROR", transport.to_string())
         }
         other => BridgeError::not_dispatched("CLIENT_ERROR", other.to_string()),
     }

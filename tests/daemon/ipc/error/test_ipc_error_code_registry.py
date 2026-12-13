@@ -253,7 +253,7 @@ FROZEN_CODES = frozenset(
         "TRANSFER_STARTS_HELD",
         "TRANSFER_UNSUPPORTED_HARNESS",
         "TRANSFER_WORKER_NOT_FOUND",
-        "TRANSPORT_ERROR",
+        "HOST_BRIDGE_TRANSPORT_ERROR",
         "UNSUPPORTED",
         "UNSUPPORTED_CAPABILITY",
         "UNSUPPORTED_TARGET",
@@ -362,6 +362,17 @@ def test_the_channel_capability_code_is_gone_from_the_registry() -> None:
     assert not hasattr(kernel_ipc_errors, name)
     assert name not in ipc_errors.ALL_CODES
     assert name not in FROZEN_CODES
+
+
+def test_legacy_mobile_bridge_code_is_absent_from_registry() -> None:
+    from mobe.error import codes
+    from mobe.kernel.impl.contracts.daemon import ipc_errors as kernel_ipc_errors
+
+    old_code = "TRANSPORT_ERROR"
+    assert not hasattr(codes, old_code)
+    assert not hasattr(ipc_errors, old_code)
+    assert not hasattr(kernel_ipc_errors, old_code)
+    assert old_code not in ipc_errors.ALL_CODES
 
 
 def test_no_literal_proto_code_outside_the_registry() -> None:

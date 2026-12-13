@@ -410,6 +410,70 @@ describe('mobile-shell composition root', () => {
     expect(connections).toHaveLength(2);
   });
 
+  it.each([
+    ['HOST_BRIDGE_TRANSPORT_ERROR', 'not-dispatched', true],
+    ['TRANSPORT_ERROR', 'not-dispatched', true],
+    ['HOST_BRIDGE_TRANSPORT_ERROR', 'dispatched', false],
+    ['TRANSPORT_ERROR', 'dispatched', true],
+    ['TRANSPORT_ERROR', 'unknown', true],
+    ['TRANSPORT_ERROR', undefined, true],
+    ['TRANSPORT_ERROR', 'legacy-dispatch', true],
+    ['INVALID_ARGUMENT', 'not-dispatched', false],
+  ] as const)('handles %s with dispatch %s (retires=%s)', async (code, dispatch, retires) => {
+    const targetHost = 'h.eeeeeeeeeeeeeeeeeeeeeeeeee';
+    const hosts = [{ targetHost, label: 'Desk PC', port: 7448, active: true, paired: true }];
+    const { bridge, setState, spies } = makeBridge({
+      status: 'connected',
+      targetHost,
+      hosts,
+      descriptor: makeDescriptor('1:1'),
+    });
+    const expectedDispatch = dispatch === 'dispatched' || dispatch === 'unknown' ? dispatch : 'not-dispatched';
+    const error = { code, dispatch: expectedDispatch, message: 'request failed' } as const;
+    spies.invoke.mockImplementationOnce(async () => {
+      if (retires) {
+        setState({ status: 'disconnected', targetHost, hosts, error });
+      }
+      throw { code, message: error.message, ...(dispatch === undefined ? {} : { dispatch }) };
+    });
+
+    let connection: ManagedBackendConnection | undefined;
+    render(
+      <MobileShellRoot
+        bridge={bridge}
+        renderConnected={(connected) => {
+          connection = connected.connection;
+          return <div data-testid="transport-connected">ready</div>;
+        }}
+      />,
+    );
+    await screen.findByTestId('transport-connected');
+    const original = connection!;
+    spies.shellState.mockClear();
+
+    await act(async () => {
+      await expect(original.client.daemon.status({})).rejects.toMatchObject({ code, dispatch: expectedDispatch });
+    });
+    expect(spies.invoke).toHaveBeenCalledTimes(1);
+    expect(spies.connectHost).not.toHaveBeenCalled();
+
+    if (retires) {
+      await screen.findByText('尚未连接到目标电脑');
+      expect(spies.shellState).toHaveBeenCalledTimes(1);
+      expect(screen.queryByTestId('transport-connected')).toBeNull();
+      await expect(original.client.daemon.status({})).rejects.toMatchObject({
+        code: 'BACKEND_CONNECTION_RETIRED',
+        dispatch: 'not-dispatched',
+      });
+      expect(spies.invoke).toHaveBeenCalledTimes(1);
+    } else {
+      expect(spies.shellState).not.toHaveBeenCalled();
+      expect(screen.getByTestId('transport-connected')).toBeInTheDocument();
+      await expect(original.client.daemon.status({})).resolves.toBeDefined();
+      expect(spies.invoke).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it('refreshes into disconnected view when invoke receives BACKEND_CONNECTION_RETIRED', async () => {
     const hostA = 'h.dddddddddddddddddddddddddd';
     const { bridge, setState, spies } = makeBridge({

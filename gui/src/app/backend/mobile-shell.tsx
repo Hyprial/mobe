@@ -345,11 +345,14 @@ export function MobileShellRoot({
             );
           } catch (rawError) {
             const bridgeError = normalizeBridgeError(rawError);
+            const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
+              && bridgeError.dispatch === 'not-dispatched';
             if (
               bridgeError.revoked
               || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
               || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
               || bridgeError.code === 'TRANSPORT_ERROR'
+              || bridgeTransportFailure
               || bridgeError.code === 'IPC_TIMEOUT'
               || bridgeError.dispatch === 'unknown'
             ) {
