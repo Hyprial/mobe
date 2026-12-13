@@ -51,8 +51,8 @@ Decision: n2-bootstrap-proxy-admission-20261212.  Only ``daemon.proxy.get``, ``d
 and ``daemon.proxy.test`` may receive a wire-admitted ``trusted_message_origin="ipc"``
 and request-scoped ``peer_pid`` on ``self._app._ipc_peer``; direct calls and
 all other methods keep ``trusted_message_origin=None`` and no peer pid, and the
-thread-local peer pid is always restored in ``finally``. Proxy operations
-cannot arm a login promotion and run outside its exclusive lock.
+thread-local peer pid is always restored in ``finally``. Only the bounded link test
+runs outside the login lock and admitted onboarding context.
 """
 
 from __future__ import annotations
@@ -87,13 +87,13 @@ from ..service import BootstrapOnboardingGateway
 
 _PROXY_GET = "daemon.proxy.get"
 _PROXY_SET = "daemon.proxy.set"
-_PROXY_TEST = "daemon.proxy.test"
-LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, _PROXY_TEST})
+PROXY_TEST_METHOD = "daemon.proxy.test"
+LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, PROXY_TEST_METHOD})
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
         _PROXY_GET,
         _PROXY_SET,
-        _PROXY_TEST,
+        PROXY_TEST_METHOD,
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
@@ -406,17 +406,23 @@ class BootstrapDispatcher:
             raise self._policy.refuse(method)
         from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 
-        if method in LOCAL_OPERATOR_IPC_METHODS:
-            origin = "ipc" if trusted_message_origin == "ipc" else None
-            with self._ipc_peer_scope(peer_pid if origin else None):
+        local_operator_ipc = (
+            trusted_message_origin == "ipc"
+            and method in LOCAL_OPERATOR_IPC_METHODS
+        )
+        origin = "ipc" if local_operator_ipc else None
+        scoped_pid = peer_pid if local_operator_ipc else None
+        if method == PROXY_TEST_METHOD:
+            with self._ipc_peer_scope(scoped_pid):
                 return METHOD_REGISTRY.invoke(
                     self._app, method, params or {}, trusted_message_origin=origin
                 )
         with self._lock:
-            with admitted_onboarding_context(self._context), self._ipc_peer_scope(None):
-                return METHOD_REGISTRY.invoke(
-                    self._app, method, params or {}, trusted_message_origin=None
-                )
+            with admitted_onboarding_context(self._context):
+                with self._ipc_peer_scope(scoped_pid):
+                    return METHOD_REGISTRY.invoke(
+                        self._app, method, params or {}, trusted_message_origin=origin
+                    )
 
     def wait_seconds(self, method: str, params: Any) -> float:
         """The seconds a request asks to be parked for; 0 means answer at once.

@@ -1,13 +1,4 @@
-# Decision record (N7 daemon proxy link test, 2026-12-12):
-# - Exercise DaemonProxy.test and probe.run_link_test exclusively offline via
-#   internal probe seams, synthetic HTTPS handlers, loopback-only fake CONNECT
-#   servers, and ipaddress-built synthetic IPs without real network calls or
-#   global monkeypatching.
-# - Cover real Request.set_proxy (where has_proxy() is False for HTTPS),
-#   verdict rules, error categories, response bounds, active-home lease drain
-#   after timeout, late-dial prevention, non-blocking handle close, verified
-#   TLS defaults, and built-in pinned local SNI handling.
-"""Focused offline tests for the daemon proxy link test."""
+"""Test link diagnostics with offline responders and one loopback CONNECT refusal."""
 
 from __future__ import annotations
 
@@ -19,7 +10,6 @@ import ssl
 import threading
 import time
 from typing import Any
-import urllib.request
 import urllib.response
 
 import pytest
@@ -57,25 +47,17 @@ def _resp(url: str, body: bytes, status: int = 200, hdrs: dict[str, str] | None 
     return resp
 
 
-class _StubHTTPS(urllib.request.HTTPSHandler):
-    def __init__(self, handler: Any) -> None:
-        super().__init__()
-        self._handler = handler
-
-    def https_open(self, req: urllib.request.Request) -> Any:
-        return self._handler(req)
+def _ok(req):
+    return _resp(req.full_url, _body(PUB_DIRECT_V4))
 
 
-def _patch(mp: pytest.MonkeyPatch, https_factory: Any, *, resolver: Any = None, timeout: float | None = None) -> None:
-    res = (lambda _h: ()) if resolver is None else resolver
-    def _dial(route, connection, request, **kwargs):
-        handler = https_factory("direct" if route._snapshot.value == "direct" else "through")
-        if isinstance(handler, _StubHTTPS):
-            return handler.https_open(request)
-        return handler.do_open(connection, request, **kwargs)
+def _patch(mp, respond=lambda _, req: _ok(req), *, resolver=lambda _h: (), timeout=None):
+    def dial(route, connection, request, **kwargs):
+        leg = "direct" if route._snapshot.value == "direct" else "through"
+        return respond(leg, request)
 
-    mp.setattr(probe, "_local_addresses", res)
-    mp.setattr(DaemonProxyHandler, "do_open", _dial)
+    mp.setattr(probe, "_local_addresses", resolver)
+    mp.setattr(DaemonProxyHandler, "do_open", dial)
     if timeout is not None:
         mp.setattr(probe, "PROBE_TIMEOUT_SECONDS", timeout)
 
@@ -92,19 +74,16 @@ def _assert_leg(leg: dict[str, Any]) -> None:
     assert type(leg["elapsedMs"]) is int and 0 <= leg["elapsedMs"] <= 5000 and type(leg["usedProxy"]) is bool
 
 
-def test_direct_control_success_does_not_mask_proxy_failure(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_direct_control_success_does_not_mask_proxy_failure(tmp_path, monkeypatch) -> None:
     calls: list[tuple[str, str | None, bool]] = []
 
-    def _https(leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            calls.append((leg, req._tunnel_host, req.has_proxy()))
-            if leg == "through":
-                raise ConnectionRefusedError("proxy down")
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
+    def respond(leg, req):
+        calls.append((leg, req._tunnel_host, req.has_proxy()))
+        if leg == "through":
+            raise ConnectionRefusedError("proxy down")
+        return _ok(req)
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
+    _patch(monkeypatch, respond)
     res = _proxy(tmp_path, custom=True).test(expected_revision=1)
     assert set(res) == {"revision", "route", "direct", "through", "verdict"}
     assert res["revision"] == 1 and res["route"] == "proxy" and res["verdict"] == "failed"
@@ -117,21 +96,18 @@ def test_direct_control_success_does_not_mask_proxy_failure(tmp_path, monkeypatc
     assert len(calls) == 2 and ("through", PROBE_HOST, False) in calls
 
 
-def test_direct_route_omits_through_for_success_and_failure(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_direct_route_omits_through_for_success_and_failure(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("HTTPS_PROXY", "http://ambient.example:9000")
     monkeypatch.setenv("ALL_PROXY", "http://ambient.example:9000")
     seen, fail = [], False
 
-    def _https(leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            seen.append((leg, req._tunnel_host))
-            if fail:
-                raise TimeoutError("direct timed out")
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "JP"))
+    def respond(leg, req):
+        seen.append((leg, req._tunnel_host))
+        if fail:
+            raise TimeoutError("direct timed out")
+        return _resp(req.full_url, _body(PUB_DIRECT_V4, "JP"))
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
+    _patch(monkeypatch, respond)
     p = _proxy(tmp_path)
     ok = p.test(expected_revision=0)
     assert set(ok) == {"revision", "route", "direct", "verdict"} and ok["route"] == "direct" and ok["verdict"] == "direct"
@@ -143,26 +119,23 @@ def test_direct_route_omits_through_for_success_and_failure(tmp_path, monkeypatc
     assert failed["direct"]["status"] == "timeout" and "exitAddress" not in failed["direct"]
 
 
-def test_proxy_working_same_exit_and_visible_control_failure(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_proxy_working_same_exit_and_visible_control_failure(tmp_path, monkeypatch) -> None:
     mode, seen_has_proxy = "diff", []
 
-    def _https(leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            if leg == "through":
-                seen_has_proxy.append(req.has_proxy())
-            if mode == "diff":
-                return _resp(req.full_url, _body(PUB_DIRECT_V4 if leg == "direct" else PUB_PROXY_V4, "SG"))
-            if mode == "ctrl_fail":
-                if leg == "direct":
-                    raise TimeoutError("control blocked")
-                return _resp(req.full_url, _body(PUB_PROXY_V4, "DE"))
-            if mode == "same_v6":
-                return _resp(req.full_url, _body(PUB_V6_EXP if leg == "direct" else PUB_V6_CAN, "GB"))
-            return _resp(req.full_url, _body(PRIVATE_V4 if leg == "direct" else TESTNET_V4, "US"))
+    def respond(leg, req):
+        if leg == "through":
+            seen_has_proxy.append(req.has_proxy())
+        if mode == "diff":
+            return _resp(req.full_url, _body(PUB_DIRECT_V4 if leg == "direct" else PUB_PROXY_V4, "SG"))
+        if mode == "ctrl_fail":
+            if leg == "direct":
+                raise TimeoutError("control blocked")
+            return _resp(req.full_url, _body(PUB_PROXY_V4, "DE"))
+        if mode == "same_v6":
+            return _resp(req.full_url, _body(PUB_V6_EXP if leg == "direct" else PUB_V6_CAN, "GB"))
+        return _resp(req.full_url, _body(PRIVATE_V4 if leg == "direct" else TESTNET_V4, "US"))
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
+    _patch(monkeypatch, respond)
     p = _proxy(tmp_path, custom=True)
     w = p.test(expected_revision=1)
     assert w["verdict"] == "working" and w["through"]["usedProxy"] is True and seen_has_proxy == [False]
@@ -178,18 +151,15 @@ def test_proxy_working_same_exit_and_visible_control_failure(tmp_path, monkeypat
     assert n["verdict"] == "working" and "exitAddress" not in n["direct"] and "exitAddress" not in n["through"]
 
 
-def test_proxy_bypassed_by_no_proxy_loopback_or_cleared_tunnel(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_proxy_bypassed_by_no_proxy_loopback_or_cleared_tunnel(tmp_path, monkeypatch) -> None:
     clear = False
 
-    def _https(_leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            if clear:
-                req._tunnel_host = None
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
+    def respond(_leg, req):
+        if clear:
+            req._tunnel_host = None
+        return _ok(req)
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
+    _patch(monkeypatch, respond)
     p = _proxy(tmp_path, custom=True, no_proxy=[".cloudflare.com"])
     r1 = p.test(expected_revision=1)
     assert r1["route"] == "proxy" and r1["verdict"] == "bypassed" and r1["through"]["usedProxy"] is False
@@ -198,7 +168,7 @@ def test_proxy_bypassed_by_no_proxy_loopback_or_cleared_tunnel(tmp_path, monkeyp
     r2 = p.test(expected_revision=2)
     assert r2["verdict"] == "bypassed" and r2["through"]["usedProxy"] is False
     clear = False
-    _patch(monkeypatch, _https, resolver=lambda _h: (LOOPBACK_V4,))
+    _patch(monkeypatch, respond, resolver=lambda _h: (LOOPBACK_V4,))
     r3 = p.test(expected_revision=2)
     assert r3["verdict"] == "bypassed" and r3["through"]["usedProxy"] is False
 
@@ -215,35 +185,32 @@ def test_proxy_bypassed_by_no_proxy_loopback_or_cleared_tunnel(tmp_path, monkeyp
     ],
 )
 def test_leg_error_categories_and_response_bounds(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, scenario: str, status: str, used_proxy: bool
+    tmp_path, monkeypatch, scenario: str, status: str, used_proxy: bool
 ) -> None:
     through_calls = 0
 
-    def _https(leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            nonlocal through_calls
-            if leg == "direct":
-                return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
-            through_calls += 1
-            if scenario == "timeout_open":
-                raise TimeoutError("slow proxy")
-            if scenario == "tls_open":
-                raise ssl.SSLCertVerificationError("bad cert")
-            if scenario == "http_503":
-                return _resp(req.full_url, b"unavailable", status=503)
-            if scenario == "redirect_302":
-                return _resp(req.full_url, b"", status=302, hdrs={"Location": "https://redirect.example/evil"})
-            bodies = {
-                "empty": b"", "html": b"<html>captive</html>", "no_ip": b"fl=1\nloc=US\n",
-                "bad_ip": b"ip=not-an-ip\n", "dup_key": f"ip={PUB_PROXY_V4}\nip={PUB_DIRECT_V4}\n".encode(),
-                "non_utf8": b"\xff\xfe", "ctrl": f"ip={PUB_PROXY_V4}\x00\n".encode(),
-                "oversized": f"ip={PUB_PROXY_V4}\n".encode() + b"a=1\n" * (MAX_RESPONSE_BYTES // 3),
-            }
-            return _resp(req.full_url, bodies[scenario])
+    def respond(leg, req):
+        nonlocal through_calls
+        if leg == "direct":
+            return _ok(req)
+        through_calls += 1
+        if scenario == "timeout_open":
+            raise TimeoutError("slow proxy")
+        if scenario == "tls_open":
+            raise ssl.SSLCertVerificationError("bad cert")
+        if scenario == "http_503":
+            return _resp(req.full_url, b"unavailable", status=503)
+        if scenario == "redirect_302":
+            return _resp(req.full_url, b"", status=302, hdrs={"Location": "https://redirect.example/evil"})
+        bodies = {
+            "empty": b"", "html": b"<html>captive</html>", "no_ip": b"fl=1\nloc=US\n",
+            "bad_ip": b"ip=not-an-ip\n", "dup_key": f"ip={PUB_PROXY_V4}\nip={PUB_DIRECT_V4}\n".encode(),
+            "non_utf8": b"\xff\xfe", "ctrl": f"ip={PUB_PROXY_V4}\x00\n".encode(),
+            "oversized": f"ip={PUB_PROXY_V4}\n".encode() + b"a=1\n" * (MAX_RESPONSE_BYTES // 3),
+        }
+        return _resp(req.full_url, bodies[scenario])
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
+    _patch(monkeypatch, respond)
     res = _proxy(tmp_path, custom=True).test(expected_revision=1)
     assert res["verdict"] == "failed" and res["through"]["status"] == status
     assert res["through"]["usedProxy"] is used_proxy and through_calls == 1
@@ -251,23 +218,20 @@ def test_leg_error_categories_and_response_bounds(
 
 
 @pytest.mark.parametrize("raw_loc", [None, "", "us", "USA", "T1"])
-def test_invalid_or_missing_location_omitted(tmp_path, monkeypatch: pytest.MonkeyPatch, raw_loc: str | None) -> None:
-    _patch(monkeypatch, lambda _l: _StubHTTPS(lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4, raw_loc))))
+def test_invalid_or_missing_location_omitted(tmp_path, monkeypatch, raw_loc: str | None) -> None:
+    _patch(monkeypatch, lambda _, req: _resp(req.full_url, _body(PUB_DIRECT_V4, raw_loc)))
     res = _proxy(tmp_path).test(expected_revision=0)
     assert res["verdict"] == "direct" and res["direct"]["exitAddress"] == PUB_DIRECT_V4 and "location" not in res["direct"]
 
 
-def test_fixed_destination_no_credentials_no_caller_url_no_persistence(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_fixed_destination_no_credentials_no_caller_url_no_persistence(tmp_path, monkeypatch) -> None:
     captured: list[tuple[str, str, dict[str, str]]] = []
-    _patch(
-        monkeypatch,
-        lambda _l: _StubHTTPS(
-            lambda r: (
-                captured.append((r.get_method(), r.full_url, {k.lower(): v for k, v in r.header_items()})),
-                _resp(r.full_url, _body(PUB_DIRECT_V4, "US", extra="uag=raw-secret-header")),
-            )[1]
-        ),
-    )
+
+    def capture(_leg, req):
+        captured.append((req.get_method(), req.full_url, {k.lower(): v for k, v in req.header_items()}))
+        return _resp(req.full_url, _body(PUB_DIRECT_V4, extra="uag=raw-secret-header"))
+
+    _patch(monkeypatch, capture)
     home = secure_private_directory(tmp_path / "home", create=True)
     p = DaemonProxy(home, environ={}, system=lambda: {})
     unexpected: dict[str, Any] = {"url": "https://caller.example/"}
@@ -280,9 +244,9 @@ def test_fixed_destination_no_credentials_no_caller_url_no_persistence(tmp_path,
     assert "raw-secret-header" not in json.dumps(res)
 
 
-def test_validation_stale_revision_unavailable_policy_and_corrupt_store(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_validation_stale_revision_unavailable_policy_and_corrupt_store(tmp_path, monkeypatch) -> None:
     snaps = 0
-    _patch(monkeypatch, lambda _l: _StubHTTPS(lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4, "US"))))
+    _patch(monkeypatch)
     home = secure_private_directory(tmp_path / "home", create=True)
     p = DaemonProxy(home, environ={}, system=lambda: {})
     orig = p.snapshot
@@ -324,32 +288,25 @@ def test_worker_setup_failure_releases_home(tmp_path, monkeypatch):
         patch.setattr(probe, "ThreadPoolExecutor", unavailable)
         with pytest.raises(RuntimeError, match="cannot start workers"):
             service.test(expected_revision=0)
-    _patch(monkeypatch, lambda _: _StubHTTPS(lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4))))
+    _patch(monkeypatch)
     assert service.test(expected_revision=0)["verdict"] == "direct"
 
 
-def test_single_active_test_per_home_across_instances_without_locks(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_single_active_test_per_home_across_instances_without_locks(tmp_path, monkeypatch) -> None:
     entered, release, block_first = threading.Event(), threading.Event(), True
 
-    def _https(_leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            nonlocal block_first
-            if block_first:
-                block_first = False
-                entered.set()
-                release.wait(timeout=3.0)
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
+    def respond(_leg, req):
+        nonlocal block_first
+        if block_first:
+            block_first = False
+            entered.set()
+            release.wait(timeout=3.0)
+        return _ok(req)
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https)
-    h1 = secure_private_directory(tmp_path / "h1", create=True)
-    h2 = secure_private_directory(tmp_path / "h2", create=True)
-    p1, p1_dup, p2 = (
-        DaemonProxy(h1, environ={}, system=lambda: {}),
-        DaemonProxy(h1 / ".", environ={}, system=lambda: {}),
-        DaemonProxy(h2, environ={}, system=lambda: {}),
-    )
+    _patch(monkeypatch, respond)
+    p1 = _proxy(tmp_path, "h1")
+    p1_dup = _proxy(tmp_path, "h1")
+    p2 = _proxy(tmp_path, "h2")
     out: dict[str, Any] = {}
     t = threading.Thread(target=lambda: out.update(res=p1.test(expected_revision=0)))
     t.start()
@@ -366,7 +323,7 @@ def test_single_active_test_per_home_across_instances_without_locks(tmp_path, mo
     assert out["res"]["revision"] == 0 and p1_dup.test(expected_revision=1)["verdict"] == "direct"
 
 
-def test_stalled_resolver_keeps_home_claimed_and_prevents_late_dial(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stalled_resolver_keeps_home_claimed_and_prevents_late_dial(tmp_path, monkeypatch) -> None:
     entered, release, dials = threading.Event(), threading.Event(), 0
 
     def _stalled(_host: str) -> tuple[str, ...]:
@@ -374,15 +331,12 @@ def test_stalled_resolver_keeps_home_claimed_and_prevents_late_dial(tmp_path, mo
         release.wait(timeout=3.0)
         return ()
 
-    def _https(_leg: str) -> urllib.request.HTTPSHandler:
-        def _handle(req: urllib.request.Request) -> Any:
-            nonlocal dials
-            dials += 1
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
+    def respond(_leg, req):
+        nonlocal dials
+        dials += 1
+        return _ok(req)
 
-        return _StubHTTPS(_handle)
-
-    _patch(monkeypatch, _https, resolver=_stalled, timeout=0.06)
+    _patch(monkeypatch, respond, resolver=_stalled, timeout=0.06)
     p = _proxy(tmp_path)
     t0 = time.monotonic()
     try:
@@ -394,7 +348,7 @@ def test_stalled_resolver_keeps_home_claimed_and_prevents_late_dial(tmp_path, mo
     finally:
         release.set()
 
-    _patch(monkeypatch, _https, resolver=lambda _h: (), timeout=1.0)
+    _patch(monkeypatch, respond, resolver=lambda _h: (), timeout=1.0)
     deadline, recovered = time.monotonic() + 2.0, None
     while time.monotonic() < deadline:
         try:
@@ -406,18 +360,15 @@ def test_stalled_resolver_keeps_home_claimed_and_prevents_late_dial(tmp_path, mo
 
 
 def test_concurrent_legs_and_blocking_response_close_do_not_block_caller(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch
 ) -> None:
     barrier = threading.Barrier(2, timeout=2.0)
-    _patch(
-        monkeypatch,
-        lambda leg: _StubHTTPS(
-            lambda r: (
-                barrier.wait(),
-                _resp(r.full_url, _body(PUB_DIRECT_V4 if leg == "direct" else PUB_PROXY_V4, "US")),
-            )[1]
-        ),
-    )
+
+    def parallel(leg, req):
+        barrier.wait()
+        return _resp(req.full_url, _body(PUB_DIRECT_V4 if leg == "direct" else PUB_PROXY_V4))
+
+    _patch(monkeypatch, parallel)
     p = _proxy(tmp_path, custom=True)
     assert p.test(expected_revision=1)["verdict"] == "working"
 
@@ -437,13 +388,7 @@ def test_concurrent_legs_and_blocking_response_close_do_not_block_caller(
             close_started.set()
             unblock_close.wait(timeout=3.0)
 
-    _patch(
-        monkeypatch,
-        lambda leg: _StubHTTPS(
-            lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4, "US")) if leg == "direct" else _BlockingCloseBody()
-        ),
-        timeout=0.06,
-    )
+    _patch(monkeypatch, lambda leg, req: _ok(req) if leg == "direct" else _BlockingCloseBody(), timeout=0.06)
     t0 = time.monotonic()
     try:
         res = p.test(expected_revision=1)
@@ -456,7 +401,7 @@ def test_concurrent_legs_and_blocking_response_close_do_not_block_caller(
 
 
 def test_default_https_handler_preserves_verified_tls_and_pinned_local_sni(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch
 ) -> None:
     pinned: list[tuple[str, str, str | None, ssl.SSLContext]] = []
 
@@ -473,7 +418,7 @@ def test_default_https_handler_preserves_verified_tls_and_pinned_local_sni(
     assert ctx.check_hostname is True and ctx.verify_mode == ssl.CERT_REQUIRED
 
 
-def test_local_loopback_proxy_connect_502_no_retry_redacted(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_local_loopback_proxy_connect_502_no_retry_redacted(tmp_path, monkeypatch) -> None:
     recorded: list[tuple[str, str]] = []
 
     class _ConnectReject(BaseHTTPRequestHandler):
@@ -490,12 +435,16 @@ def test_local_loopback_proxy_connect_502_no_retry_redacted(tmp_path, monkeypatc
     thread.start()
     try:
         phost, pport = server.server_address
-        _patch(
-            monkeypatch,
-            lambda leg: _StubHTTPS(lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4, "US")))
-            if leg == "direct"
-            else urllib.request.HTTPSHandler(context=ssl.create_default_context()),
-        )
+        original = DaemonProxyHandler.do_open
+
+        def local_connect(route, connection, request, **kwargs):
+            if route._snapshot.value == "direct":
+                return _ok(request)
+            assert request.host == f"{phost}:{pport}"
+            return original(route, connection, request, **kwargs)
+
+        monkeypatch.setattr(probe, "_local_addresses", lambda _host: ())
+        monkeypatch.setattr(DaemonProxyHandler, "do_open", local_connect)
         p = _proxy(tmp_path)
         p.set(expected_revision=0, mode="custom", endpoint=f"http://{phost}:{pport}", no_proxy=[])
         res = p.test(expected_revision=1)
