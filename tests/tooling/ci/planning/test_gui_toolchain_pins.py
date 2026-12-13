@@ -32,7 +32,8 @@ def test_gui_build_enforces_module_boundaries_before_and_copy_checks_after_the_b
 def test_gui_unit_tests_build_first_and_run_vitest():
     scripts = gui_scripts()
     assert scripts["pretest"] == "npm run build"
-    assert "vitest run" in scripts["test"]
+    assert scripts["test"] == "npm run test:unit --"
+    assert scripts["test:unit"] == "vitest run --maxWorkers=2"
 
 
 def test_gui_host_conformance_names_the_four_daemon_request_host_suites_that_exist():
