@@ -4,13 +4,13 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"tailscale.com/types/key"
 )
 
@@ -18,13 +18,13 @@ func TestRetiredOrgLeaveNoticeIsRejected(t *testing.T) {
 	if IsOp("org-leave-notice") {
 		t.Fatal("org-leave-notice must be retired")
 	}
-	local := []byte(`{"v":7,"op":"org-leave-notice","requestId":"notice","params":{"tailnetId":"tn","spaceId":"tn"}}`)
+	local := []byte(`{"v":8,"op":"org-leave-notice","requestId":"notice","params":{"tailnetId":"tn","spaceId":"tn"}}`)
 	if _, err := Parse(local, false); Code(err) != "BAD_REQUEST" {
 		t.Fatalf("local parse code = %q, want BAD_REQUEST", Code(err))
 	}
 	sender := identity("b")
 	remote, _ := json.Marshal(Request{
-		V:         1,
+		V:         PeerVersion,
 		Op:        "org-leave-notice",
 		RequestID: "notice",
 		Sender:    &sender,
@@ -41,8 +41,8 @@ func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 			a, b := identity("a"), identity("b")
 			m := openTest(t, b)
 			data, _ := json.Marshal(Roster{TailnetID: "tn", Authority: authority(a), Revision: 1, Members: []Member{row(a), row(b)}, LeaseSeconds: 300})
-			full, _ := json.Marshal(Response{V: 1, Event: "membership-result", RequestID: "framing", Op: "roster-fetch", Data: data})
-			payload := []byte(`{"v":1,"event":"membership-result",`)
+			full, _ := json.Marshal(Response{V: PeerVersion, Event: "membership-result", RequestID: "framing", Op: "roster-fetch", Data: data})
+			payload := []byte(`{"v":2,"event":"membership-result",`)
 			if mode == "eof-valid-json" || mode == "complete" {
 				payload = full
 			}
@@ -69,7 +69,7 @@ func TestControlResponseRequiresCompleteFrame(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
-			_, err := m.exchange(ctx, authority(a), Request{V: 7, Op: "roster-fetch", RequestID: "framing", Params: json.RawMessage(`{"tailnetId":"tn"}`)}, b)
+			_, err := m.exchange(ctx, authority(a), Request{V: 8, Op: "roster-fetch", RequestID: "framing", Params: json.RawMessage(`{"tailnetId":"tn"}`)}, b)
 			if mode == "complete" {
 				if err != nil {
 					t.Fatal(err)
@@ -197,7 +197,7 @@ func TestRepinRequiresRestart(t *testing.T) {
 	}
 }
 func TestRejectNullSenderAndOversizedRevision(t *testing.T) {
-	for _, s := range []string{`{"v":7,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn"},"sender":null}`, `{"v":7,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"tn","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}`} {
+	for _, s := range []string{`{"v":8,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn"},"sender":null}`, `{"v":8,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"tn","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}`} {
 		if _, err := Parse([]byte(s), false); err == nil {
 			t.Fatal("invalid shape accepted")
 		}
@@ -227,6 +227,42 @@ func TestCorruptStoreDuplicateKeys(t *testing.T) {
 		t.Fatal("accepted duplicate store keys")
 	}
 }
+func TestRedemptionRequiresFreshConnectionProof(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	invite := createInviteV3(t, m, "issue", "tn", "tn", time.Now().Add(time.Minute).UnixMilli())
+	peer := key.NewNode().Public().String()
+	r := request("invite-redeem", RedeemParams{"redeem", invite, map[string]string{a.ServerPublic: peer}})
+	r.Sender = &b
+	for _, version := range []int{1, 2} {
+		r.V = version
+		client, server := net.Pipe()
+		go m.ServeControl(server, peer)
+		client.SetDeadline(time.Now().Add(2 * time.Second))
+		if err := json.NewEncoder(client).Encode(r); err != nil {
+			t.Fatal(err)
+		}
+		var first Response
+		if err := json.NewDecoder(client).Decode(&first); err != nil {
+			t.Fatal(err)
+		}
+		client.Close()
+		if version == 1 && first.Code != "PEER_UPGRADE_REQUIRED" {
+			t.Errorf("old peer got %s, want explicit upgrade refusal", first.Code)
+		}
+		if version == 2 && first.Event != "invite-challenge" {
+			t.Errorf("first reply was %s (%s), want challenge", first.Event, first.Code)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets["tn"]
+	if tn.Invites[invite.InviteID].State != "issued" || tn.Revision != 1 || tn.Members[b.DeviceID].State != "" {
+		t.Fatal("an unproved request changed the invitation or roster")
+	}
+}
+
 func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	authority := openTest(t, a)
@@ -251,7 +287,6 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 	if !authority.Admits(derived) {
 		t.Fatal("announced derived key denied")
 	}
-	authority.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	var created struct {
 		Invite InviteV3 `json:"invite"`
 	}
@@ -275,7 +310,6 @@ func TestRemoteControlBootstrapInviteAndTransportBinding(t *testing.T) {
 func TestRedeemedInviteCannotRenewRevokedMember(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
-	m.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	initStore(t, m, a, a)
 	var out struct {
 		Invite InviteV3 `json:"invite"`
@@ -549,7 +583,6 @@ func redeemIntoTailnet(t *testing.T) (*Manager, string) {
 	a, b := identity("a"), identity("b")
 	auth := openTest(t, a)
 	initStore(t, auth, a, a)
-	auth.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return nil })
 	inv := createInviteV3(t, auth, "inv-left", "tn", "tn", time.Now().Add(time.Hour).UnixMilli())
 	memberPeer := key.NewNode().Public().String()
 	dial := func(context.Context, Authority) (net.Conn, error) {
@@ -561,7 +594,8 @@ func redeemIntoTailnet(t *testing.T) (*Manager, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { member.Close() })
+	useTestKeys(member, b)
+	t.Cleanup(member.Close)
 	invoke(t, member, "invite-redeem", RedeemParams{OperationID: "redeem-left", Invite: inv})
 	authPeer := member.store.Tailnets["tn"].Members[a.DeviceID].ClientPublicByServer[b.ServerPublic]
 	if authPeer == "" || !member.Admits(authPeer) || member.leases["tn"].IsZero() {
@@ -793,173 +827,140 @@ func TestOrgAdmissionFetchRejectsWrongResponseBinding(t *testing.T) {
 	}
 }
 
-type claimPeer struct {
-	sender Sender
-	peer   string
-}
-
-func newClaimPeer(id string) claimPeer {
-	return claimPeer{identity(id), key.NewNode().Public().String()}
-}
-
-func openClaimAuthority(t *testing.T) (*Manager, Sender) {
-	t.Helper()
-	a := identity("a")
+func TestRedemptionProofCannotCrossConnections(t *testing.T) {
+	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
 	initStore(t, m, a, a)
-	return m, a
-}
-
-func newClaimInvite(t *testing.T, m *Manager, op string) InviteV3 {
-	t.Helper()
-	return createInviteV3(t, m, op, "tn", "tn", time.Now().Add(30*time.Minute).UnixMilli())
-}
-
-func setClaimAdmit(m *Manager, err error) {
-	m.SetMemberAdmitProvider(func(context.Context, MemberAdmitParams) error { return err })
-}
-
-func assertClaimRedeem(t *testing.T, m *Manager, p claimPeer, op string, inv InviteV3, wantCode string) {
-	t.Helper()
-	resp := sendControlRedeem(t, m, p.sender, p.peer, redeemParams(op, inv, p.peer))
-	if wantCode == "" {
-		if resp.Event != "membership-result" {
-			t.Fatalf("%s: got %+v, want membership-result", op, resp)
-		}
-	} else if resp.Event != "error" || resp.Code != wantCode {
-		t.Fatalf("%s: got %+v, want %s", op, resp, wantCode)
+	inv := createInviteV3(t, m, "issue", "tn", "tn", time.Now().Add(time.Minute).UnixMilli())
+	peer := key.NewNode().Public().String()
+	p := RedeemParams{"redeem", inv, map[string]string{a.ServerPublic: peer}}
+	old, _, challenge := beginProof(t, m, b, peer, p)
+	old.Close()
+	if challenge.Event != "invite-challenge" {
+		t.Fatal(challenge.Code)
+	}
+	conn, r, fresh := beginProof(t, m, b, peer, p)
+	if fresh.Event != "invite-challenge" || string(fresh.Data) == string(challenge.Data) {
+		t.Fatal("challenge missing or reused")
+	}
+	if result := finishProof(t, conn, r, challenge); result.Code != "INVITE_INVALID" {
+		t.Fatal("accepted proof for a different connection")
+	}
+	if m.store.Tailnets["tn"].Invites[inv.InviteID].State != "issued" || len(m.store.Tailnets["tn"].Members) != 1 {
+		t.Fatal("bad proof changed admission")
+	}
+	if got := sendControlRedeem(t, m, b, peer, p); got.Event != "membership-result" {
+		t.Fatal(got.Code)
 	}
 }
 
-func assertClaimReleased(t *testing.T, m *Manager, inv InviteV3) {
-	t.Helper()
-	got := m.store.Tailnets[inv.TailnetID].Invites[inv.InviteID]
-	if got.State != "issued" || got.Owner != "" || got.DeviceID != "" || got.Peer != "" || got.MasterPublic != "" || got.ServerPublic != "" {
-		t.Fatalf("invite %s not released to issued: %+v", inv.InviteID, got)
+func TestWithdrawalBetweenChallengeAndCommit(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	inv := createInviteV3(t, m, "issue", "tn", "tn", time.Now().Add(time.Minute).UnixMilli())
+	peer := key.NewNode().Public().String()
+	p := RedeemParams{"redeem", inv, map[string]string{a.ServerPublic: peer}}
+	conn, r, challenge := beginProof(t, m, b, peer, p)
+	if challenge.Event != "invite-challenge" {
+		t.Fatal(challenge.Code)
+	}
+	invoke(t, m, "invite-withdraw", map[string]string{"operationId": "withdraw", "tailnetId": "tn", "inviteId": inv.InviteID, "generation": "issue"})
+	if result := finishProof(t, conn, r, challenge); result.Code != "INVITE_INVALID" {
+		t.Fatal("withdrawn invitation accepted")
+	}
+	if _, exists := m.store.Operations[p.OperationID]; exists || len(m.store.Tailnets["tn"].Members) != 1 {
+		t.Fatal("withdrawn decision published a receipt or member")
 	}
 }
 
-func assertClaimKept(t *testing.T, m *Manager, inv InviteV3, owner, rival claimPeer, rivalOp string) {
-	t.Helper()
-	if got := m.store.Tailnets[inv.TailnetID].Invites[inv.InviteID]; got.State != "claimed" || got.Peer != owner.peer {
-		t.Fatalf("invite %s did not keep claim for %s: %+v", inv.InviteID, owner.peer, got)
-	}
-	assertClaimRedeem(t, m, rival, rivalOp, inv, "INVITE_CONSUMED")
-}
-
-func TestInviteV3ZeroWriteRejectionReleasesClaimForOtherPeer(t *testing.T) {
-	m, a := openClaimAuthority(t)
-	b, c, d := newClaimPeer("b"), newClaimPeer("c"), newClaimPeer("d")
-	storePath, derive := m.path, m.derive
-
-	inv := newClaimInvite(t, m, "inv-zero-write")
-	for _, tc := range []struct{ internal, external string }{
-		{"NO_WRITE_MEMBER_CONFLICT", "MEMBER_CONFLICT"},
-		{"NO_WRITE_ORG_ACTION_NOT_AUTHORIZED", "ORG_ACTION_NOT_AUTHORIZED"},
-		{"NO_WRITE_INVITE_INVALID", "INVITE_INVALID"},
-		{"NO_WRITE_AUTHORITY_REQUIRED", "AUTHORITY_REQUIRED"},
-	} {
-		setClaimAdmit(m, fail(tc.internal))
-		assertClaimRedeem(t, m, b, "op-b-zw-"+tc.internal, inv, tc.external)
-		assertClaimReleased(t, m, inv)
-	}
-
-	m.Close()
-	m2, err := Open(storePath, a, derive, nil)
+func TestApprovedDeviceProof(t *testing.T) {
+	a, b := identity("a"), identity("b")
+	m := openTest(t, a)
+	initStore(t, m, a, a)
+	derived, err := keys.DeriveClientPrivate(syntheticKey(b.MasterPublic), syntheticKey(a.ServerPublic).Public())
 	if err != nil {
-		t.Fatalf("reopen after zero-write release: %v", err)
+		t.Fatal(err)
 	}
-	defer m2.Close()
-	assertClaimReleased(t, m2, inv)
-
-	m2.SetMemberAdmitProvider(func(_ context.Context, req MemberAdmitParams) error {
-		if req.Peer != c.peer || req.Owner != c.sender.Owner || req.DeviceID != c.sender.DeviceID {
-			return fail("BAD_REQUEST")
+	peer := derived.Public().String()
+	issue := func(generation string) RedeemParams {
+		raw := invoke(t, m, "invite-create", CreateParams{OperationID: generation, TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(), BoundOwner: b.Owner, BoundSubject: "uid-b", BoundClientPublic: peer})
+		var out struct {
+			Invite InviteV3 `json:"invite"`
 		}
-		return nil
-	})
-	assertClaimRedeem(t, m2, c, "op-c-after-zw", inv, "")
-	if _, ok := m2.store.Tailnets["tn"].Members[c.sender.DeviceID]; !ok {
-		t.Fatal("other peer not admitted after zero-write release")
-	}
-
-	invUnknown := newClaimInvite(t, m2, "inv-unknown-zw")
-	setClaimAdmit(m2, fail("NO_WRITE_UNKNOWN"))
-	assertClaimRedeem(t, m2, b, "op-b-unk-zw", invUnknown, "NO_WRITE_UNKNOWN")
-	assertClaimKept(t, m2, invUnknown, b, d, "op-d-unk-zw")
-}
-
-func TestInviteV3TimeoutOrUncertainFailureKeepsClaimAndAllowsOriginalPeerRetry(t *testing.T) {
-	m, _ := openClaimAuthority(t)
-	b, c, d, e := newClaimPeer("b"), newClaimPeer("c"), newClaimPeer("d"), newClaimPeer("e")
-
-	invTimeout := newClaimInvite(t, m, "inv-timeout")
-	m.SetMemberAdmitProvider(func(ctx context.Context, _ MemberAdmitParams) error {
-		<-ctx.Done()
-		return fail("AUTHORITY_UNREACHABLE")
-	})
-	reqB := Request{
-		V:         1,
-		Op:        "invite-redeem",
-		RequestID: "req-timeout",
-		Params:    marshal(redeemParams("op-b-to", invTimeout, b.peer)),
-		Sender:    &b.sender,
-	}
-	shortCtx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
-	defer cancel()
-	if _, err := m.serveInviteRedeem(shortCtx, reqB, b.peer); Code(err) != "AUTHORITY_UNREACHABLE" {
-		t.Fatalf("timeout redeem = %v, want AUTHORITY_UNREACHABLE", err)
-	}
-	assertClaimKept(t, m, invTimeout, b, c, "op-c-to")
-
-	setClaimAdmit(m, fail("NO_WRITE_MEMBER_CONFLICT"))
-	assertClaimRedeem(t, m, b, "op-b-to", invTimeout, "MEMBER_CONFLICT")
-	assertClaimKept(t, m, invTimeout, b, c, "op-c-to-2")
-
-	setClaimAdmit(m, nil)
-	assertClaimRedeem(t, m, b, "op-b-to", invTimeout, "")
-
-	invOtherErr := newClaimInvite(t, m, "inv-plain-err")
-	setClaimAdmit(m, fail("MEMBER_CONFLICT"))
-	assertClaimRedeem(t, m, d, "op-d-err", invOtherErr, "MEMBER_CONFLICT")
-	assertClaimKept(t, m, invOtherErr, d, e, "op-e-err")
-
-	setClaimAdmit(m, nil)
-	assertClaimRedeem(t, m, d, "op-d-err", invOtherErr, "")
-}
-
-func TestInviteDecisionsResultValidation(t *testing.T) {
-	rows := make([]InviteDecision, 65)
-	for i := range rows {
-		id := fmt.Sprintf("i%02d", i)
-		rows[i] = InviteDecision{TailnetID: "tn", SpaceID: "sp", InviteID: id, Generation: "gen-" + id, State: InviteStateIssued}
-	}
-	a, b := rows[0], rows[1]
-	invalid, other := b, b
-	invalid.Generation = ""
-	other.TailnetID = "other"
-	for _, tc := range []struct {
-		name      string
-		decisions []InviteDecision
-		next      string
-		want      bool
-	}{
-		{"empty", rows[:0], "", true},
-		{"64 terminal", rows[:64], "", true},
-		{"64 continued", rows[:64], "i63", true},
-		{"short continued", rows[:2], b.InviteID, true},
-		{"nil", nil, "", false},
-		{"65 rows", rows, "", false},
-		{"invalid row", []InviteDecision{a, invalid}, "", false},
-		{"duplicate id", []InviteDecision{a, a}, "", false},
-		{"out of order", []InviteDecision{b, a}, "", false},
-		{"mixed tailnet", []InviteDecision{a, other}, "", false},
-		{"orphan cursor", rows[:0], a.InviteID, false},
-		{"non-last cursor", rows[:2], a.InviteID, false},
-		{"unknown cursor", rows[:2], "i99", false},
-	} {
-		if got := validInviteDecisionsResult(InviteDecisionsResult{Decisions: tc.decisions, Next: tc.next}); got != tc.want {
-			t.Errorf("%s: got %t, want %t", tc.name, got, tc.want)
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
 		}
+		return RedeemParams{"redeem-" + generation, out.Invite, map[string]string{a.ServerPublic: peer}}
+	}
+	withdraw := func(p RedeemParams, generation string) {
+		invoke(t, m, "invite-withdraw", WithdrawParams{"withdraw-" + generation, "tn", p.Invite.InviteID, generation})
+	}
+	lost := issue("withdrawn")
+	withdraw(lost, "withdrawn")
+	if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_INVALID" {
+		t.Fatal("withdrawn admission", got.Event, got.Code)
+	}
+	p := issue("approved")
+	wrong := key.NewNode().Public().String()
+	other := p
+	other.ClientPublicByServer = map[string]string{a.ServerPublic: wrong}
+	if got := sendControlRedeem(t, m, b, wrong, other); got.Code != "INVITE_INVALID" {
+		t.Fatal("wrong key", got.Event, got.Code)
+	}
+	old, _, captured := beginProof(t, m, b, peer, p)
+	old.Close()
+	if captured.Event != "invite-challenge" {
+		t.Fatal(captured.Code)
+	}
+	for _, field := range []string{"session", "generation", "invite", "authority", "purpose"} {
+		t.Run(field, func(t *testing.T) {
+			conn, r, response := beginProof(t, m, b, peer, p)
+			if response.Event != "invite-challenge" {
+				t.Fatal(response.Code)
+			}
+			var challenge map[string]string
+			if err := json.Unmarshal(response.Data, &challenge); err != nil || challenge["proofKey"] != "device" {
+				t.Fatal("expected derived-key proof")
+			}
+			modified := p
+			switch field {
+			case "session":
+				response = captured
+			case "generation":
+				challenge["generation"] = "different"
+			case "invite":
+				modified.Invite.InviteID = "different"
+			case "authority":
+				modified.Invite.Authority.DeviceID = "different"
+			case "purpose":
+				challenge["proofKey"] = "master"
+			}
+			if field != "session" {
+				response.Data = marshal(challenge)
+			}
+			r.Params = marshal(modified)
+			if got := finishProof(t, conn, r, response); got.Code != "INVITE_INVALID" {
+				t.Fatal("mismatched proof", got.Event, got.Code)
+			}
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			tn := m.store.Tailnets["tn"]
+			if _, ok := m.store.Operations[p.OperationID]; ok || tn.Revision != 1 || tn.Invites[p.Invite.InviteID].State != "issued" {
+				t.Fatal("failed proof mutated admission")
+			}
+		})
+	}
+	first := sendControlRedeem(t, m, b, peer, p)
+	if first.Event != "membership-result" {
+		t.Fatal(first.Code)
+	}
+	retry := sendControlRedeem(t, m, b, peer, p)
+	if retry.Event != "membership-result" || string(retry.Data) != string(first.Data) {
+		t.Fatal("receipt replay failed")
+	}
+	withdraw(p, "approved")
+	if got := sendControlRedeem(t, m, b, peer, p); got.Code != "INVITE_INVALID" {
+		t.Fatal("stale receipt returned after withdrawal")
 	}
 }

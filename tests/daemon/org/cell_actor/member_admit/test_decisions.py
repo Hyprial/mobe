@@ -626,7 +626,7 @@ def test_serving_callback_and_reconciliation_refuse_each_others_journal(authorit
     assert staged.read_bytes() == saved
 
 
-def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
+def test_maintenance_reads_one_page_per_unambiguous_authority(authority):
     from unittest.mock import Mock
 
     from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
@@ -637,9 +637,7 @@ def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
     app._retry_degraded_redemption_throttled = Mock()
     app._publish_org_directory_if_address_changed = Mock()
     app._process_org_leave_requests_throttled = Mock()
-    _ForwardingOpsMixin._run_org_maintenance(app)
-    assert not hasattr(app, "_invitation_cursors")
-    assert not {"invite-decisions", "invite-withdraw"}.intersection(MEMBERSHIP_BUDGETS)
+    assert {"invite-decisions", "invite-withdraw"} <= MEMBERSHIP_BUDGETS.keys()
     sidecar = app._forwarding_supervisor
     assert sidecar.calls == []
     sidecar.seed("other")
@@ -659,7 +657,7 @@ def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
         return result
 
     service._rpc.request = request
-    reconcile(app)
+    _ForwardingOpsMixin._run_org_maintenance(app)
     assert pages == [("other", None)]
     assert app._invitation_cursors == {}
     assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))

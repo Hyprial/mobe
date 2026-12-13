@@ -50,6 +50,28 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return nil, err
 	}
 	r = parsed
+	switch r.Op {
+	case "invite-create":
+		var p CreateParams
+		json.Unmarshal(r.Params, &p)
+		inv, err := m.Create(p)
+		if err != nil {
+			return nil, err
+		}
+		return bounded(createResult{Invite: inv})
+	case "invite-decisions":
+		var p DecisionsParams
+		json.Unmarshal(r.Params, &p)
+		return m.Decisions(p.TailnetID, p.After)
+	case "invite-withdraw":
+		var p WithdrawParams
+		json.Unmarshal(r.Params, &p)
+		out, err := m.Withdraw(p)
+		if err != nil {
+			return nil, err
+		}
+		return bounded(out)
+	}
 	if r.Op == "authority-repin" {
 		m.mu.Lock()
 		q := m.quiescent
@@ -199,7 +221,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		m.mu.Lock()
 		if m.store.Tailnets[id] == nil && r.Op == "invite-redeem" {
 			next := cloneStore(m.store)
-			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]Invite{}}
+			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
 			err = m.commit(next)
 		}
 		m.mu.Unlock()
@@ -364,7 +386,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if !validAuthority(p.Authority) || !p.Migration.Completed || (p.Migration.Source != "new" && p.Migration.Source != "directory-0.5.5") {
 			return nil, fail("BAD_REQUEST")
 		}
-		current = &Tailnet{TailnetID: id, Authority: p.Authority, Members: map[string]Member{}, Migration: p.Migration, Invites: map[string]Invite{}}
+		current = &Tailnet{TailnetID: id, Authority: p.Authority, Members: map[string]Member{}, Migration: p.Migration, Invites: map[string]InvitationRecord{}}
 		if isAuthority(p.Authority, m.self) {
 			current.Revision = 1
 			for _, member := range p.Members {
@@ -467,18 +489,6 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		}
 		sort.Strings(p.DeviceIDs)
 		result = RevokeResult{id, current.Revision, p.DeviceIDs, backup, "lease-bounded"}
-	case "invite-create":
-		if remote || current == nil || !isAuthority(current.Authority, m.self) {
-			return nil, fail("AUTHORITY_REQUIRED")
-		}
-		var p CreateParams
-		json.Unmarshal(r.Params, &p)
-		if !p.validGrant(time.Now().UnixMilli()) {
-			return nil, fail("BAD_REQUEST")
-		}
-		invite := p.newInvite()
-		current.Invites[invite.InviteID] = invite
-		result = map[string]any{"invite": InviteV3{3, id, current.Authority, invite.InviteID, invite.Token, invite.ExpiresAtMs}}
 	case "invite-redeem":
 		return nil, fail("MEMBER_CONFLICT")
 	case "authority-repin":
@@ -540,7 +550,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			current.Members[device] = member
 		}
 		for inviteID, invite := range current.Invites {
-			invite.State = "revoked"
+			invite.State = InviteStateWithdrawn
 			current.Invites[inviteID] = invite
 		}
 		result = map[string]any{"tailnetId": id, "revision": current.Revision, "closed": true,

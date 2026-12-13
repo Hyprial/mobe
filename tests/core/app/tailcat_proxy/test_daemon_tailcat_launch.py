@@ -128,7 +128,7 @@ def _private_home(tmp_path: Path, name: str = "home") -> Path:
 def _base_launch_environ(slots: list[str], extra: dict[str, str] | None = None) -> dict[str, str]:
     env = {
         FORWARDING_COMMAND_ENV: json.dumps(["/synthetic/tailcat", "forward"]),
-        FORWARDING_UP_ENV: json.dumps({"v": 7, "op": "up", "slots": list(slots)}),
+        FORWARDING_UP_ENV: json.dumps({"v": 8, "op": "up", "slots": list(slots)}),
         "MOBE_LAUNCH_MARKER": "synthetic-launch-value",
         "TS_AUTHKEY": "synthetic-ts-secret",
         "TS_DEBUG": "1",
@@ -599,7 +599,7 @@ def test_offline_maintenance_retains_its_own_environment(
         "daemon_forwarding_environment",
         lambda _home, _env, *, node_id: {
             FORWARDING_COMMAND_ENV: json.dumps(["/synthetic/tailcat", "forward"]),
-            FORWARDING_UP_ENV: json.dumps({"v": 7, "op": "up", "slots": []}),
+            FORWARDING_UP_ENV: json.dumps({"v": 8, "op": "up", "slots": []}),
         },
     )
     monkeypatch.setattr(

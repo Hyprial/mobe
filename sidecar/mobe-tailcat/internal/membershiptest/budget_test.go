@@ -96,8 +96,9 @@ func redeemWithExchangeMargin(t *testing.T, b *node, invite membership.InviteV3)
 		t.Fatal(err)
 	}
 	defer manager.Close()
+	manager.SetRedemptionKeys(material.ClientPrivate, material.ServerPrivate)
 	params, _ := json.Marshal(membership.RedeemParams{OperationID: "budget-redeem", Invite: invite})
-	if _, err := manager.Execute(context.Background(), membership.Request{V: 7, Op: "invite-redeem", RequestID: "budget", Params: params}); err != nil {
+	if _, err := manager.Execute(context.Background(), membership.Request{V: 8, Op: "invite-redeem", RequestID: "budget", Params: params}); err != nil {
 		t.Fatal(err)
 	}
 	if exchanges != 2 {

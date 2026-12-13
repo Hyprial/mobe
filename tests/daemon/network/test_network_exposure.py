@@ -569,7 +569,7 @@ def test_controller_expose_sends_the_callers_admission(
     )
     assert sent == [
         {
-            "v": 7,
+            "v": 8,
             "op": "expose",
             "port": 8443,
             "target": "tcp:127.0.0.1:9443",

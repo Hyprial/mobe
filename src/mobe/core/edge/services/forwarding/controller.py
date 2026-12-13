@@ -1,4 +1,4 @@
-"""The forwarding sidecar process controller (closed v7 JSON-lines wire)."""
+"""The forwarding sidecar process controller (closed v8 JSON-lines wire)."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ _RESPONSE_BUFFER_MAX_AGE_SECONDS = 60.0
 
 
 class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, MailboxWireMixin):
-    """Own one candidate sidecar process and its closed v7 JSON-lines wire."""
+    """Own one candidate sidecar process and its closed v8 JSON-lines wire."""
 
     def __init__(
         self,
@@ -81,7 +81,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
-        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -108,8 +107,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._timeout = timeout
         self._on_exit = on_exit
         self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
-        self._org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = org_member_admitter
-        self._member_admit_slots = threading.BoundedSemaphore(16)
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -176,7 +173,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         *,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
-        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -203,7 +199,6 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             environ=environ,
             on_exit=on_exit,
             admission_source=admission_source,
-            org_member_admitter=org_member_admitter,
         )
 
     @property
@@ -218,7 +213,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         assert self._process.stdout is not None
         try:
             for line in self._process.stdout:
-                if not self._reply_to_admission_read(line) and not self._reply_to_org_member_admit(line):
+                if not self._reply_to_admission_read(line):
                     self._events.put(line)
         finally:
             self._events.put(None)

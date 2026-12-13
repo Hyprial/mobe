@@ -1,6 +1,6 @@
 """Explicit real-sidecar offline re-pin smoke; never auto-selected by pytest.
 
-uv run python tests/daemon/forwarding/membership/repin_smoke.py --binary <v7> --relay <labrelay>
+uv run python tests/daemon/forwarding/membership/repin_smoke.py --binary <v8> --relay <labrelay>
 Only disposable /tmp homes and a loopback labrelay are used. No production files.
 """
 from __future__ import annotations

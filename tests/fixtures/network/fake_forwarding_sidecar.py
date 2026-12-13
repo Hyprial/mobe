@@ -38,7 +38,7 @@
 #   The unanswered ones end for the daemon in its own response timeout. With
 #   "once" the file is removed by the first command that acted on it. Without
 #   the variable nothing changes.
-"""Protocol-v7 fixture pinned to sidecar/mobe-tailcat's stdio JSON lines."""
+"""Protocol-v8 fixture pinned to sidecar/mobe-tailcat's stdio JSON lines."""
 
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ def emit(command: dict[str, object] | None = None, **event: object) -> None:
     request_id = command.get("requestId") if command is not None else None
     if isinstance(request_id, str) and request_id:
         event["requestId"] = request_id
-    print(json.dumps({"v": 7, **event}, separators=(",", ":")), flush=True)
+    print(json.dumps({"v": 8, **event}, separators=(",", ":")), flush=True)
 
 
 receipt = Path(os.environ["FAKE_FORWARD_RECEIPT"])
@@ -221,7 +221,7 @@ if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
             "map-peer",
             "unmap-peer",
             "tailnet-membership-v1",
-            "tailnet-control-v1",
+            "tailnet-control-v2",
             "unix-inbound-v1",
             "expose",
             "unexpose",
@@ -243,7 +243,7 @@ else:
             "map-peer",
             "unmap-peer",
             "tailnet-membership-v1",
-            "tailnet-control-v1",
+            "tailnet-control-v2",
             "unix-inbound-v1",
             "expose",
             "unexpose",
@@ -398,7 +398,7 @@ for raw in sys.stdin:
                 command,
                 event="error",
                 code="BAD_REQUEST",
-                message="Invalid protocol-v7 request.",
+                message="Invalid protocol-v8 request.",
             )
             continue
         has_keys = "keys" in command
@@ -415,7 +415,7 @@ for raw in sys.stdin:
                     command,
                     event="error",
                     code="BAD_REQUEST",
-                    message="Invalid protocol-v7 request.",
+                    message="Invalid protocol-v8 request.",
                 )
                 continue
             exposure["keyCount"] = key_count
@@ -424,7 +424,7 @@ for raw in sys.stdin:
                 command,
                 event="error",
                 code="BAD_REQUEST",
-                message="Invalid protocol-v7 request.",
+                message="Invalid protocol-v8 request.",
             )
             continue
         port = int(command["port"])

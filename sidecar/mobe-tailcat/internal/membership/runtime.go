@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -73,9 +72,10 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		return
 	}
 	if err == nil && r.Op == "invite-redeem" {
-		ctx, cancel := context.WithDeadline(context.Background(), deadline)
-		defer cancel()
-		data, err := m.serveInviteRedeem(ctx, r, peer)
+		m.mu.Lock()
+		server := m.proofKeys.server
+		m.mu.Unlock()
+		data, err := m.redeem(conn, r, peer, server, m.derive, deadline)
 		m.mu.Lock()
 		hook := m.changed
 		id, _ := paramsIdentity(r)
@@ -91,7 +91,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 			}
 			hook(id, rev, code)
 		}
-		r.V = 1
+		r.V = PeerVersion
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
 		return
 	}
@@ -118,7 +118,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 			hook(id, rev, code)
 		}
 	}
-	r.V = 1
+	r.V = PeerVersion
 	_ = json.NewEncoder(conn).Encode(response(r, data, err))
 }
 
@@ -221,7 +221,7 @@ func (m *DecisionStore) ServeRedemption(conn net.Conn, peer string, server key.N
 }
 
 func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self Sender) (json.RawMessage, error) {
-	return m.exchangeVersion(ctx, pin, r, self, 1)
+	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
 func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int) (json.RawMessage, error) {
@@ -608,355 +608,4 @@ var zeroWriteReleaseCodes = map[string]string{
 	"NO_WRITE_ORG_ACTION_NOT_AUTHORIZED": "ORG_ACTION_NOT_AUTHORIZED",
 	"NO_WRITE_INVITE_INVALID":            "INVITE_INVALID",
 	"NO_WRITE_AUTHORITY_REQUIRED":        "AUTHORITY_REQUIRED",
-}
-
-func (m *Manager) releaseClaimedInvite(id, inviteID string, pin Authority, peer string, s Sender) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed || m.poisoned {
-		return fail("MEMBERSHIP_STORE_INVALID")
-	}
-	tn := m.store.Tailnets[id]
-	if tn == nil || tn.Authority != pin || !isAuthority(tn.Authority, m.self) || tn.Closed {
-		return nil
-	}
-	cur, ok := tn.Invites[inviteID]
-	if !ok || cur.State != "claimed" || cur.Peer != peer || !sameInviteClaim(cur, s) {
-		return nil
-	}
-	next := cloneStore(m.store)
-	released := next.Tailnets[id].Invites[inviteID]
-	released.State = "issued"
-	released.Owner = ""
-	released.DeviceID = ""
-	released.Peer = ""
-	released.MasterPublic = ""
-	released.ServerPublic = ""
-	next.Tailnets[id].Invites[inviteID] = released
-	return m.commit(next)
-}
-
-func (m *Manager) serveInviteRedeem(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
-	var p RedeemParams
-	_ = json.Unmarshal(r.Params, &p)
-	s := *r.Sender
-	id, operation := paramsIdentity(r)
-	normal := normalized(r, s)
-	claimKey := id + "\x00" + p.Invite.InviteID
-
-	var (
-		pin        Authority
-		spaceID    string
-		inviteID   string
-		admit      MemberAdmitProvider
-		claimDone  chan struct{}
-		freshClaim bool
-	)
-
-	for {
-		m.mu.Lock()
-		if m.closed || m.poisoned {
-			m.mu.Unlock()
-			return nil, fail("MEMBERSHIP_STORE_INVALID")
-		}
-		tn := m.store.Tailnets[id]
-		if tn == nil {
-			m.mu.Unlock()
-			return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
-		}
-		if !isAuthority(tn.Authority, m.self) {
-			m.mu.Unlock()
-			return nil, fail("AUTHORITY_REQUIRED")
-		}
-		if tn.Closed {
-			m.mu.Unlock()
-			return nil, fail("MEMBER_REVOKED")
-		}
-		if p.Invite.Version != 3 {
-			m.mu.Unlock()
-			return nil, fail("INVITE_VERSION_UNSUPPORTED")
-		}
-		invite, ok := tn.Invites[p.Invite.InviteID]
-		if !ok ||
-			invite.SpaceID == "" ||
-			p.Invite.Authority != tn.Authority ||
-			subtle.ConstantTimeCompare([]byte(p.Invite.Token), []byte(invite.Token)) != 1 ||
-			p.Invite.ExpiresAtMs != invite.ExpiresAtMs ||
-			invite.State == "revoked" {
-			m.mu.Unlock()
-			return nil, fail("INVITE_INVALID")
-		}
-		if !validSender(s) || !address(s.Address, s.ServerPublic, false) || !validPeerBinding(p.ClientPublicByServer, m.self.ServerPublic, peer, s) {
-			m.mu.Unlock()
-			return nil, fail("MEMBER_CONFLICT")
-		}
-		if invite.BoundClientPublic != "" || invite.BoundOwner != "" || invite.BoundSubject != "" {
-			if invite.BoundClientPublic == "" || invite.BoundOwner == "" || invite.BoundSubject == "" || peer == "" || peer != invite.BoundClientPublic || s.Owner != invite.BoundOwner {
-				m.mu.Unlock()
-				return nil, fail("INVITE_INVALID")
-			}
-		}
-
-		switch invite.State {
-		case "redeemed":
-			if invite.Peer != peer {
-				m.mu.Unlock()
-				return nil, fail("INVITE_CONSUMED")
-			}
-			if !sameInviteClaim(invite, s) {
-				m.mu.Unlock()
-				return nil, fail("MEMBER_CONFLICT")
-			}
-			row, ok := tn.Members[s.DeviceID]
-			if !ok {
-				m.mu.Unlock()
-				return nil, fail("MEMBER_UNKNOWN")
-			}
-			if row.State != "active" {
-				m.mu.Unlock()
-				return nil, fail("MEMBER_REVOKED")
-			}
-			if !sameIdentity(row, s) || row.ClientPublicByServer[m.self.ServerPublic] != peer {
-				m.mu.Unlock()
-				return nil, fail("MEMBER_CONFLICT")
-			}
-			if operation != "" {
-				if receipt, ok := m.store.Operations[operation]; ok {
-					m.mu.Unlock()
-					if string(receipt.Request) != string(normal) {
-						return nil, fail("OPERATION_CONFLICT")
-					}
-					return receipt.Result, nil
-				}
-			}
-			rr := roster(tn)
-			rr.DeviceID = s.DeviceID
-			result := rr
-			for _, receipt := range m.store.Operations {
-				if receipt.Op != "invite-redeem" || receipt.TailnetID != id {
-					continue
-				}
-				var prior struct {
-					Params RedeemParams `json:"params"`
-					Sender Sender       `json:"sender"`
-				}
-				if json.Unmarshal(receipt.Request, &prior) == nil &&
-					prior.Params.Invite.InviteID == invite.InviteID &&
-					prior.Sender.DeviceID == s.DeviceID {
-					var original Roster
-					if json.Unmarshal(receipt.Result, &original) == nil {
-						result = original
-						break
-					}
-				}
-			}
-			data, err := bounded(result)
-			if err != nil {
-				m.mu.Unlock()
-				return nil, err
-			}
-			if operation != "" {
-				next := cloneStore(m.store)
-				next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
-				if err := m.commit(next); err != nil {
-					m.mu.Unlock()
-					return nil, err
-				}
-			}
-			m.mu.Unlock()
-			return data, nil
-
-		case "claimed":
-			if invite.Peer != peer {
-				m.mu.Unlock()
-				return nil, fail("INVITE_CONSUMED")
-			}
-			if !sameInviteClaim(invite, s) {
-				m.mu.Unlock()
-				return nil, fail("MEMBER_CONFLICT")
-			}
-			if waitCh, busy := m.claiming[claimKey]; busy {
-				m.mu.Unlock()
-				select {
-				case <-waitCh:
-					continue
-				case <-ctx.Done():
-					return nil, fail("AUTHORITY_UNREACHABLE")
-				}
-			}
-			if operation != "" {
-				if receipt, ok := m.store.Operations[operation]; ok {
-					m.mu.Unlock()
-					if string(receipt.Request) != string(normal) {
-						return nil, fail("OPERATION_CONFLICT")
-					}
-					return receipt.Result, nil
-				}
-			}
-			if err := checkInviteAdmitPreconditions(m.store, tn, invite, s, peer, m.self.ServerPublic, p.ClientPublicByServer, m.derive != nil); err != nil {
-				m.mu.Unlock()
-				return nil, err
-			}
-			claimDone = make(chan struct{})
-			m.claiming[claimKey] = claimDone
-			pin = tn.Authority
-			spaceID = invite.SpaceID
-			inviteID = invite.InviteID
-			admit = m.memberAdmit
-			freshClaim = false
-			m.mu.Unlock()
-
-		case "issued":
-			if operation != "" {
-				if _, ok := m.store.Operations[operation]; ok {
-					m.mu.Unlock()
-					return nil, fail("OPERATION_CONFLICT")
-				}
-			}
-			if time.Now().UnixMilli() >= invite.ExpiresAtMs {
-				m.mu.Unlock()
-				return nil, fail("INVITE_EXPIRED")
-			}
-			if err := checkInviteAdmitPreconditions(m.store, tn, invite, s, peer, m.self.ServerPublic, p.ClientPublicByServer, m.derive != nil); err != nil {
-				m.mu.Unlock()
-				return nil, err
-			}
-			next := cloneStore(m.store)
-			claimed := next.Tailnets[id].Invites[invite.InviteID]
-			claimed.State = "claimed"
-			claimed.Owner = s.Owner
-			claimed.DeviceID = s.DeviceID
-			claimed.Peer = peer
-			claimed.MasterPublic = s.MasterPublic
-			claimed.ServerPublic = s.ServerPublic
-			next.Tailnets[id].Invites[invite.InviteID] = claimed
-			if err := m.commit(next); err != nil {
-				m.mu.Unlock()
-				return nil, err
-			}
-			claimDone = make(chan struct{})
-			m.claiming[claimKey] = claimDone
-			pin = tn.Authority
-			spaceID = invite.SpaceID
-			inviteID = invite.InviteID
-			admit = m.memberAdmit
-			freshClaim = true
-			m.mu.Unlock()
-
-		default:
-			m.mu.Unlock()
-			return nil, fail("INVITE_INVALID")
-		}
-		break
-	}
-
-	defer func() {
-		m.mu.Lock()
-		delete(m.claiming, claimKey)
-		close(claimDone)
-		m.mu.Unlock()
-	}()
-
-	if admit == nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	if err := admit(ctx, MemberAdmitParams{
-		TailnetID: id,
-		SpaceID:   spaceID,
-		InviteID:  inviteID,
-		Owner:     s.Owner,
-		DeviceID:  s.DeviceID,
-		Peer:      peer,
-	}); err != nil {
-		if mapped, ok := zeroWriteReleaseCodes[Code(err)]; ok {
-			if freshClaim && ctx.Err() == nil {
-				if relErr := m.releaseClaimedInvite(id, inviteID, pin, peer, s); relErr != nil {
-					return nil, relErr
-				}
-			}
-			return nil, fail(mapped)
-		}
-		return nil, err
-	}
-	if ctx.Err() != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed || m.poisoned {
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
-	}
-	tn := m.store.Tailnets[id]
-	if tn == nil {
-		return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
-	}
-	if tn.Authority != pin || !isAuthority(tn.Authority, m.self) {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
-	}
-	if tn.Closed {
-		return nil, fail("MEMBER_REVOKED")
-	}
-	invite, ok := tn.Invites[inviteID]
-	if !ok ||
-		invite.SpaceID == "" ||
-		subtle.ConstantTimeCompare([]byte(p.Invite.Token), []byte(invite.Token)) != 1 ||
-		invite.ExpiresAtMs != p.Invite.ExpiresAtMs ||
-		invite.State == "revoked" {
-		return nil, fail("INVITE_INVALID")
-	}
-	if invite.State != "claimed" || invite.Peer != peer || !sameInviteClaim(invite, s) {
-		return nil, fail("MEMBER_CONFLICT")
-	}
-	if operation != "" {
-		if receipt, ok := m.store.Operations[operation]; ok {
-			if string(receipt.Request) != string(normal) {
-				return nil, fail("OPERATION_CONFLICT")
-			}
-			return receipt.Result, nil
-		}
-	}
-	if err := checkInviteAdmitPreconditions(m.store, tn, invite, s, peer, m.self.ServerPublic, p.ClientPublicByServer, m.derive != nil); err != nil {
-		return nil, err
-	}
-
-	next := cloneStore(m.store)
-	current := next.Tailnets[id]
-	if invite.SpaceID == current.TailnetID {
-		if err := current.addRootMember(m.self.DeviceID, s, p.ClientPublicByServer, m.derive); err != nil {
-			return nil, err
-		}
-	} else {
-		local := current.Members[m.self.DeviceID]
-		if local.ClientPublicByServer[s.ServerPublic] == "" && m.derive != nil {
-			derived, err := m.derive(s.ServerPublic)
-			if err != nil {
-				return nil, err
-			}
-			current.Revision++
-			local.ClientPublicByServer[s.ServerPublic] = derived
-			local.Revision = current.Revision
-			current.Members[m.self.DeviceID] = local
-		}
-	}
-	inv := current.Invites[inviteID]
-	inv.State = "redeemed"
-	current.Invites[inviteID] = inv
-
-	rr := roster(current)
-	rr.DeviceID = s.DeviceID
-	data, err := bounded(rr)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := bounded(roster(current)); err != nil {
-		return nil, err
-	}
-	if operation != "" {
-		next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
-	}
-	if err := m.commit(next); err != nil {
-		return nil, err
-	}
-	return data, nil
 }

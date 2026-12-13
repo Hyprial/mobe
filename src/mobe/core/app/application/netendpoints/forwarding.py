@@ -142,7 +142,6 @@ class _ForwardingOpsMixin:
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
             admission_source=getattr(self, "_serve_org_admission", None),
-            org_member_admitter=getattr(self, "_admit_org_member", None),
             launch_environ=lambda source: _project_forwarding_environment(
                 self.mobe_home, source
             ),
@@ -204,27 +203,6 @@ class _ForwardingOpsMixin:
         from .org_admission import serve_org_admission
 
         return serve_org_admission(self, tailnet_id, space_id, requester)
-
-    def _admit_org_member(
-        self,
-        tailnet_id: str,
-        space_id: str,
-        invite_id: str,
-        owner: str,
-        device_id: str,
-        peer: str,
-    ) -> str:
-        from .org_admission import admit_org_member
-
-        return admit_org_member(
-            self,
-            tailnet_id=tailnet_id,
-            space_id=space_id,
-            invite_id=invite_id,
-            owner=owner,
-            device_id=device_id,
-            peer=peer,
-        )
 
     def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
         from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
@@ -516,7 +494,10 @@ class _ForwardingOpsMixin:
         they never run on the forwarding cadence a join waits on (KP-370).
         """
 
+        from .reconciliation import reconcile_invitations
+
         try:
+            reconcile_invitations(self)
             self._retry_degraded_redemption_throttled()
             self._publish_org_directory_if_address_changed()
         finally:

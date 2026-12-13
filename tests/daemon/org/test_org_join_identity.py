@@ -246,9 +246,9 @@ def _assert_first_join(
         return app
 
     inviter, invitee = assemble(authority), assemble(member)
-    authority.set_member_admission_source(lambda data: inviter._admit_org_member(
-        data["tailnetId"], data["spaceId"], data["inviteId"], data["owner"], data["deviceId"], data["peer"],
-    ))
+    from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
+
+    monkeypatch.setattr(invitee, "_await_forwarding_reconcile", lambda *_a, **_kw: reconcile_invitations(inviter))
     inviter_runtime = inviter._require_orgfs_runtime()
     invitee_fs = invitee._require_orgfs_runtime().facade
     assert not invitee_fs.spaces()

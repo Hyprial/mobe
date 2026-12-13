@@ -3,7 +3,9 @@ package membershiptest
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"io"
 	"net"
 	"os"
@@ -84,7 +86,7 @@ func redemption(t *testing.T, from, to *node, invite membership.InviteV3, op str
 	}
 	params, _ := json.Marshal(membership.RedeemParams{OperationID: op, Invite: invite,
 		ClientPublicByServer: map[string]string{to.row.ServerPublic: derived}})
-	return membership.Request{V: 1, Op: "invite-redeem", RequestID: op, Params: params,
+	return membership.Request{V: membership.PeerVersion, Op: "invite-redeem", RequestID: op, Params: params,
 		Sender: &membership.Sender{Owner: from.row.Owner, DeviceID: from.row.DeviceID,
 			MasterPublic: from.row.MasterPublic, ServerPublic: from.row.ServerPublic, Address: from.row.Address}}
 }
@@ -100,7 +102,7 @@ func rawRequest(t *testing.T, client *tailcat.Client, request membership.Request
 	if err := json.NewDecoder(bufio.NewReader(conn)).Decode(&result); err != nil {
 		t.Fatal("control did not return a terminal frame")
 	}
-	if result.V != 1 || result.RequestID != request.RequestID || result.Op != request.Op {
+	if result.V != membership.PeerVersion || result.RequestID != request.RequestID || result.Op != request.Op {
 		t.Fatal("uncorrelated control result")
 	}
 	return result
@@ -222,6 +224,33 @@ func TestE2E030JoinResume(t *testing.T) {
 	request := redemption(t, b, a, invite, "resume-redemption")
 	if err := json.NewEncoder(conn).Encode(request); err != nil {
 		t.Fatal("redemption write failed")
+	}
+	var reply membership.Response
+	if err := json.NewDecoder(conn).Decode(&reply); err != nil || reply.Event != "invite-challenge" || reply.RequestID != request.RequestID || reply.V != membership.PeerVersion {
+		t.Fatal("missing redemption challenge")
+	}
+	var challenge struct{ ProofKey, SpaceID, Generation, Nonce string }
+	if json.Unmarshal(reply.Data, &challenge) != nil || challenge.ProofKey != "master" || challenge.Generation != "resume-invite" || challenge.SpaceID != "tn" {
+		t.Fatal("wrong challenge binding")
+	}
+	nonce, err := base64.RawURLEncoding.Strict().DecodeString(challenge.Nonce)
+	if err != nil || len(nonce) != 32 {
+		t.Fatal("invalid challenge")
+	}
+	material, err := keys.Load(b.cfg.KeyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mac, err := redeemproof.Prove(material.ClientPrivate, redeemproof.Context{
+		Peer: client.Key.Public().String(), AuthorityID: invite.Authority.DeviceID, AuthorityServer: invite.Authority.ServerPublic,
+		TailnetID: invite.TailnetID, SpaceID: challenge.SpaceID, InviteID: invite.InviteID, Generation: challenge.Generation,
+		MasterPublic: b.row.MasterPublic, OperationID: "resume-redemption", Challenge: [32]byte(nonce),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewEncoder(conn).Encode(map[string]any{"v": membership.PeerVersion, "op": "invite-proof", "requestId": request.RequestID, "mac": base64.RawURLEncoding.EncodeToString(mac[:])}); err != nil {
+		t.Fatal("proof write failed")
 	}
 	// Discard the reply. Observe commit only through the authority's local
 	// public roster operation, then restart BOTH engines and their stores.

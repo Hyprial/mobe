@@ -296,7 +296,6 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
-        org_member_admitter: Callable[[str, str, str, str, str, str], str] | None = None,
         launch_environ: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> None:
         self._environ = dict(environ)
@@ -329,7 +328,6 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
         self._up_slots = up_slots
         self._on_installed = on_installed
         self._admission_source = admission_source
-        self._org_member_admitter = org_member_admitter
         self._launch_environ_projector = launch_environ
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
@@ -838,14 +836,11 @@ class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixi
                 controller = ForwardingSidecarController.from_environment(
                     launch_environ, on_exit=_exit,
                     admission_source=self._admission_source,
-                    org_member_admitter=self._org_member_admitter,
                 )
             else:
                 controller = self._controller_factory(launch_environ, _exit)
                 if self._admission_source is not None:
                     controller.set_admission_description_source(self._admission_source)
-                if self._org_member_admitter is not None:
-                    controller.set_org_member_admitter(self._org_member_admitter)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():

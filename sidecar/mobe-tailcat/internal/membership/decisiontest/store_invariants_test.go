@@ -51,7 +51,7 @@ func seedAuthorityKeys(t *testing.T, tailnetID string, srv, mst key.NodePrivate)
 	path := filepath.Join(dir, "membership.json")
 	m, err := membership.Open(path, self, nil, nil)
 	if err != nil {
-		t.Fatalf("v7 open failed: %s", membership.Code(err))
+		t.Fatalf("v8 open failed: %s", membership.Code(err))
 	}
 	initParams := membership.InitParams{
 		OperationID: "op-init-" + tailnetID, TailnetID: tailnetID,
@@ -157,7 +157,7 @@ func TestDecisionStoreExpiryAtDeadlineSurvivesReopen(t *testing.T) {
 	})
 }
 
-func TestDecisionStoreLifecycleReplayWithdrawAndV7Refusal(t *testing.T) {
+func TestDecisionStoreLifecycleReplayWithdrawAndServingOpen(t *testing.T) {
 	const tailnetID = "tn-life"
 	path, self := seedAuthority(t, tailnetID)
 	exp, boundKey := time.Now().Add(30*time.Minute).UnixMilli(), newNodeKey()
@@ -180,11 +180,10 @@ func TestDecisionStoreLifecycleReplayWithdrawAndV7Refusal(t *testing.T) {
 	}
 	ds.Close()
 
-	if v7, err := membership.Open(path, self, nil, nil); err == nil {
-		v7.Close()
-		t.Fatal("v7 Open accepted store containing generation")
+	if live, err := membership.Open(path, self, nil, nil); err == nil {
+		live.Close()
 	} else {
-		requireCode(t, err, "MEMBERSHIP_STORE_INVALID")
+		t.Fatal(err)
 	}
 
 	ds = openDecisionStore(t, path, self)

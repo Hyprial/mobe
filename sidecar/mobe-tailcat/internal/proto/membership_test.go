@@ -5,15 +5,10 @@ import (
 	"testing"
 )
 
-func TestDecisionCapabilitiesAreStaged(t *testing.T) {
+func TestDecisionCapabilities(t *testing.T) {
 	live := Hello("sidecar", "engine")
-	if live.V != 7 || !slices.Contains(live.Capabilities, "tailnet-control-v1") || slices.Contains(live.Capabilities, "tailnet-control-v2") {
-		t.Fatal("changed the serving hello before activation")
-	}
-	want := slices.Clone(live.Capabilities)
-	want[slices.Index(want, "tailnet-control-v1")] = "tailnet-control-v2"
-	if !slices.Equal(capabilities(8), want) || !slices.Equal(Hello("sidecar", "engine").Capabilities, live.Capabilities) {
-		t.Fatal("v8 must replace only the control capability")
+	if live.V != 8 || !slices.Contains(live.Capabilities, "tailnet-control-v2") || slices.Contains(live.Capabilities, "tailnet-control-v1") {
+		t.Fatal("expected v8 and control v2")
 	}
 }
 
@@ -40,7 +35,7 @@ func TestTransportDiagnosticContract(t *testing.T) {
 	}
 }
 
-func TestV7MembershipContract(t *testing.T) {
+func TestV8MembershipContract(t *testing.T) {
 	valid := []string{
 		vFrame(`"op":"roster-fetch","requestId":"r","params":{"tailnetId":"org-space"}`),
 		vFrame(`"op":"up","requestId":"up","keyFile":"/tmp/key","addressFile":"/tmp/address","membershipStore":"/tmp/tailnet/membership.json","owner":"owner","deviceId":"device","inboundTarget":"unix:/tmp/private/zenoh.sock"`),
@@ -65,7 +60,7 @@ func TestV7MembershipContract(t *testing.T) {
 	}
 }
 
-func TestV7InviteV3AndMemberAdmitContract(t *testing.T) {
+func TestV8InviteV3AndMemberAdmitContract(t *testing.T) {
 	validCmds := []string{
 		vFrame(`"op":"invite-create","requestId":"inv","params":{"operationId":"op-1","tailnetId":"org-space","spaceId":"sub-space","expiresAtMs":1793076000000}`),
 	}
@@ -87,7 +82,6 @@ func TestV7InviteV3AndMemberAdmitContract(t *testing.T) {
 
 	peer := "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	validEvents := []string{
-		vFrame(`"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}`),
 	}
 	for _, line := range validEvents {
 		if _, err := ParseEvent([]byte(line)); err != nil {
@@ -95,6 +89,7 @@ func TestV7InviteV3AndMemberAdmitContract(t *testing.T) {
 		}
 	}
 	invalidEvents := []string{
+		vFrame(`"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}`),
 		vFrame(`"event":"org-member-admit","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"` + peer + `"}`),
 		vFrame(`"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1","peer":"not-a-key"}`),
 		vFrame(`"event":"org-member-admit","requestId":"admit-1","data":{"tailnetId":"root","spaceId":"sub","inviteId":"inv-1","owner":"user:bob","deviceId":"dev-1"}`),
@@ -107,7 +102,7 @@ func TestV7InviteV3AndMemberAdmitContract(t *testing.T) {
 	}
 }
 
-func TestV7BoundInviteAndMailboxContract(t *testing.T) {
+func TestV8BoundInviteAndMailboxContract(t *testing.T) {
 	peer := "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	authPub := "nodekey:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 

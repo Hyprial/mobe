@@ -274,10 +274,6 @@ func TestServeMailboxSealOpenAndRedaction(t *testing.T) {
 		"v": proto.Version, "op": "invite-redeem", "requestId": "red-bound",
 		"params": membership.RedeemParams{OperationID: "op-red-bound", Invite: created.Invite},
 	})
-	admitEv := waitEvent(t, auth, func(e proto.Event) bool { return e.Event == "org-member-admit" })
-	sendMap(t, auth, map[string]any{
-		"v": proto.Version, "op": "org-member-admitted", "requestId": admitEv.RequestID, "code": "",
-	})
 	redEv := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == "red-bound" })
 	if redEv.Event != "membership-result" {
 		t.Fatalf("bound invite-redeem failed: %+v", redEv)

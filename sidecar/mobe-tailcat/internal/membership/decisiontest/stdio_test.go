@@ -14,8 +14,8 @@ func localFrame(version int, op, params string) []byte {
 	return fmt.Appendf(nil, `{"v":%d,"op":%q,"requestId":"req","params":%s}`, version, op, params)
 }
 
-func TestDecisionCommandsAreLocalAndStaged(t *testing.T) {
-	if membership.DecisionProtocolVersion != 8 || proto.Version != 7 || membership.PeerVersion != 2 {
+func TestDecisionCommandsAreLocal(t *testing.T) {
+	if membership.DecisionProtocolVersion != 8 || proto.Version != 8 || membership.PeerVersion != 2 {
 		t.Fatal("unexpected stdio or peer version")
 	}
 	for op, params := range map[string]string{
@@ -27,12 +27,12 @@ func TestDecisionCommandsAreLocalAndStaged(t *testing.T) {
 		if err != nil || r.V != 8 || r.RequestID != "req" || r.Op != op || string(r.Params) != params {
 			t.Fatalf("%s: lost command fields or correlation: %v", op, err)
 		}
-		if membership.IsOp(op) {
-			t.Fatalf("%s registered on v7", op)
+		if !membership.IsOp(op) {
+			t.Fatalf("%s missing on v8", op)
 		}
 		for _, v := range []int{7, 8} {
-			if _, err := proto.ParseCommand(localFrame(v, op, params)); err == nil {
-				t.Fatalf("serving parser accepted v%d %s", v, op)
+			if _, err := proto.ParseCommand(localFrame(v, op, params)); (err == nil) != (v == 8) {
+				t.Fatalf("unexpected verdict for v%d %s", v, op)
 			}
 		}
 		for _, v := range []int{2, 7, 9} {
@@ -98,13 +98,13 @@ func TestDecisionResultWire(t *testing.T) {
 		if err != nil || membership.ValidateDecisionResult(op, data) != nil {
 			t.Fatalf("valid %s result refused", op)
 		}
-		if membership.ValidateResult(op, data) == nil {
-			t.Fatalf("v7 accepted %s result", op)
+		if membership.ValidateResult(op, data) != nil {
+			t.Fatalf("v8 refused %s result", op)
 		}
 		for _, v := range []int{7, 8} {
 			frame := fmt.Appendf(nil, `{"v":%d,"event":"membership-result","requestId":"r","op":%q,"data":%s}`, v, op, data)
-			if _, err := proto.ParseEvent(frame); err == nil {
-				t.Fatalf("serving parser accepted v%d %s result", v, op)
+			if _, err := proto.ParseEvent(frame); (err == nil) != (v == 8) {
+				t.Fatalf("unexpected verdict for v%d %s result", v, op)
 			}
 		}
 		for _, bad := range []string{
