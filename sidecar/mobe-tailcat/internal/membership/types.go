@@ -15,6 +15,7 @@ import (
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
 const ProtocolVersion = 7
+const PeerVersion = 2
 
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
@@ -310,6 +311,7 @@ type Manager struct {
 	admissionDescription AdmissionDescriptionProvider
 	memberAdmit          MemberAdmitProvider
 	claiming             map[string]chan struct{}
+	proofKeys            redemptionKeys
 	closed               bool
 	poisoned             bool
 	suspended            map[string]bool
