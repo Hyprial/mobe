@@ -3,7 +3,7 @@
  * - An item counts as read only after it has been fully visible for 1200 ms without a break while the window has
  *   focus and no shell popover is open. Opening the page, a partly visible item and an item off screen clear
  *   nothing. Closing the gate (blur, popover) restarts every running count.
- * - Each id is reported once per tracker; a failed `feed.read` is not retried by the timer, the next page load
+ * - Each id is reported once per tracker; a failed `feed.blocks.read` is not retried by the timer, the next page load
  *   reads the daemon's flag again.
  * - The tracker is plain timers so it is tested with fake timers; `useFullVisibility` is the only DOM part and
  *   does nothing where `IntersectionObserver` is missing (jsdom), so tests drive visibility through actions.

@@ -13,7 +13,7 @@ function clientWith(publish: (params: Record<string, unknown>) => Promise<unknow
   return { feed: { blocks: { publish } } } as unknown as Pick<GeneratedClient, 'feed'>;
 }
 
-describe('feed.publish toggle adapter', () => {
+describe('feed.blocks.publish toggle adapter', () => {
   it('publishes a draft block and unpublishes a published block over the Contract Mock without idempotency keys', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' });
     const api = createFeedBlocksApiFromClient(connection.client, { access: connection.methodAccess });
@@ -66,7 +66,7 @@ describe('feed.publish toggle adapter', () => {
     expect(publish).toHaveBeenCalledOnce();
   });
 
-  it('refuses before dispatch when feed.publish is missing from the catalog', async () => {
+  it('refuses before dispatch when feed.blocks.publish is missing from the catalog', async () => {
     const { connection, calls } = await connectFeedMock({ scenario: 'success' }, ['feed.blocks.publish']);
     const api = createFeedBlocksApiFromClient(connection.client, { access: connection.methodAccess });
     expect(await api.setPublished({ conversationId: GROUP_ID, blockId: DRAFT_BLOCK, published: true }))

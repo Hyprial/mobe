@@ -346,8 +346,8 @@ function useChatProjection({
     identity,
     toast,
     report: reportUnavailable,
-    viewBlock: (_blockId) => {
-      if (conversationId) navigate({ page: 'feed', filter: { kind: 'conversation', conversationId } });
+    viewBlock: (blockId) => {
+      if (conversationId) navigate({ page: 'feed', block: { conversationId, blockId } });
     },
     onMutated: refreshActiveHistory,
   });

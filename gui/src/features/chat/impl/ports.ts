@@ -3,9 +3,8 @@
  * - The conversations module's own ports, built once per connection by `createPorts` from the client and the
  *   method access the capabilities use. The chat, send and group ports stay on the capabilities.
  * - Avatars go through the shared loader (`createAvatarPorts`); this slice only reads them.
- * - Legacy `conversations.recap.{status,request,tags.add}` and `conversations.recaps.list` ports are deleted.
- *   Recap blocks come inline from `conversations.history`; editing uses `conversations.block.edit` and
- *   publishing/unpublishing uses `feed.publish`.
+ * - Recap blocks come inline from `conversations.history`; editing uses `conversations.block.edit` and
+ *   publishing/unpublishing uses `feed.blocks.publish`.
  */
 import { accessRefusal } from '../../../client';
 import type {
