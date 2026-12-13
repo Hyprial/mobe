@@ -65,6 +65,8 @@ def _resolve_headless(
     if delivery_id is not None and inbox is not None:
         conv, msg_sender, found = _message_route(inbox, delivery_id)
         if found:
+            if conv is None:
+                return ()
             legacy, sender = conv, msg_sender
     legacy = legacy if legacy is not None else _text(payload.get("conversation"))
     sender = sender if sender is not None else (_text(payload.get("sender")) or "")

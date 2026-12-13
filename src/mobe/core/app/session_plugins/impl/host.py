@@ -150,9 +150,10 @@ class SessionPluginHost:
         with self._idle:
             if any(s.running for s in self._scopes.values()):
                 drained = False
-            if not self._closed:
-                self._closed = True
-                self._executor.shutdown(wait=False, cancel_futures=True)
+            shutdown = not self._closed
+            self._closed = True
+        if shutdown:
+            self._executor.shutdown(wait=False, cancel_futures=True)
         return drained
 
     def _resolve(self, event: HookEvent, port: ConversationBlockPort) -> tuple[TurnCompletion, ...]:
@@ -198,11 +199,14 @@ class SessionPluginHost:
                 self._idle.notify_all()
                 return
             self._futures.add(future)
-            future.add_done_callback(lambda f: self._discard_future(f))
+        future.add_done_callback(lambda f: self._discard_future(f, scope))
 
-    def _discard_future(self, future: Future[None]) -> None:
-        with self._lock:
+    def _discard_future(self, future: Future[None], scope: _ScopeState) -> None:
+        with self._idle:
             self._futures.discard(future)
+            if future.cancelled():
+                scope.running = False
+                self._idle.notify_all()
 
     def _run_scope(self, plugin: SessionPlugin, scope_key: tuple[str, str, str]) -> None:
         while True:

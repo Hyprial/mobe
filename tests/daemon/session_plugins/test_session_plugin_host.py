@@ -304,3 +304,50 @@ def test_context_supplies_the_resolved_turn_to_each_operation() -> None:
         assert store.block_for(CONV_A, AGENT).body == "second"
     finally:
         assert host.close(3.0)
+
+
+def test_confirmed_system_delivery_cannot_fall_back_to_hook_fields():
+    from types import SimpleNamespace
+
+    from mobe.core.app.session_plugins import resolve_turn_bindings
+
+    inbox = SimpleNamespace(harness_failure_original=lambda _: SimpleNamespace(intent="system"))
+    assert not resolve_turn_bindings(_turn_event(), inbox=inbox)
+
+
+def test_close_cancels_queued_turn_without_holding_the_callback_lock(monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    runs, blocked = [], []
+
+    class Busy:
+        name = "busy"
+
+        def on_turn_completed(self, turn, ctx):
+            runs.append(turn.conversation_id)
+            entered.set()
+            release.wait(5)
+
+    host = SessionPluginHost(
+        plugins=(Busy(),), max_workers=1, conversation_port=InMemoryBlockStore().as_port(),
+    )
+    discard = host._discard_future
+
+    def bounded_discard(future, *args):
+        if future.cancelled():
+            if not host._lock.acquire(timeout=0.25):
+                blocked.append(future)
+                return
+            host._lock.release()
+        discard(future, *args)
+
+    monkeypatch.setattr(host, "_discard_future", bounded_discard)
+    try:
+        host.observe(_turn_event())
+        assert entered.wait(2)
+        host.observe(_turn_event(conversation=CONV_B, delivery_id="d-2", turn_id="t-2"))
+        assert not host.close(0)
+        assert not blocked
+    finally:
+        release.set()
+    assert host.wait_idle(2) and host.close(2)
+    assert runs == [CONV_A]
