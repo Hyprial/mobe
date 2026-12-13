@@ -177,6 +177,9 @@ def test_proxy_cli_on_bootstrap_socket(root):
         assert refused["code"] == "INVALID_ARGUMENT"
         assert "invalid@example.test" not in str(refused)
         assert cli("show") == result
+        isolated = cli("test", "--expected-revision", "0", code=1)
+        assert isolated["code"] == "SERVICE_UNAVAILABLE"
+        assert "endpoint" not in isolated
         stale = cli("set", "off", "--expected-revision", "0", code=1)
         assert stale["code"] == "PROXY_REVISION_CONFLICT"
         assert cli("reset") == {
