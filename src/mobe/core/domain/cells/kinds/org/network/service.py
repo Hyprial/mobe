@@ -102,7 +102,9 @@ from mobe.identity import (
     parse_bootstrap_yaml,
 )
 
-from mobe.core.runtime.ports import TailnetPort
+from mobe.core.runtime.ports import (
+    InviteGrant, Op, RootSpace, SubSpace, TailnetError, TailnetPort,
+)
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
 from .lifecycle import (
@@ -403,15 +405,20 @@ class OrgNetworkService(TailnetLifecycle):
             sub_ctx = walk_parent_chain(
                 self, child_org=org, parent_org=sub_parent
             )
-            tailnet_id = sub_ctx.tailnet_id
+            scope = SubSpace(space.space_id, sub_ctx.tailnet_id, sub_ctx.parent_space_id)
         else:
-            tailnet_id = space.space_id
+            scope = RootSpace(space.space_id)
         issued_at = self._now()
         expiry = issued_at + timedelta(seconds=min(3600, self._invite_ttl_seconds))
-        tailnet_invite = self._tailnet_call('invite-create', {
-            'operationId': uuid.uuid4().hex, 'tailnetId': tailnet_id,
-            'spaceId': space.space_id, 'expiresAtMs': int(expiry.timestamp() * 1000),
-        })['invite']
+        op = Op(operation_id=uuid.uuid4().hex, deadline=self._membership_timeout)
+        grant = InviteGrant(space_id=space.space_id, expires_at_ms=int(expiry.timestamp() * 1000))
+        try:
+            target = self._bind_scope(scope)
+            self._prepare_tailnet()
+            receipt = self._tailnet_port().invite(target, grant, op)
+        except TailnetError as error:
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+        tailnet_invite = receipt.to_dict()["invite"]
         steps = default_bootstrap()
         workflow_yaml = bootstrap_yaml(steps)
         token = self._new_token()
@@ -430,6 +437,7 @@ class OrgNetworkService(TailnetLifecycle):
             tailnet=tailnet_invite,
             parent_org=sub_parent,
         )
+        deep_link = invite_deep_link(link)
         token_id = hashlib.sha256(token.encode("utf-8")).hexdigest()
         store_org_invite(
             self,
@@ -438,6 +446,7 @@ class OrgNetworkService(TailnetLifecycle):
             {
                 "org": org,
                 "inviteId": tailnet_invite["inviteId"],
+                "operationId": op.operation_id,
                 "inviter": record.owner,
                 "inviterDevice": record.device_id,
                 "tokenDigest": token_id,
@@ -446,7 +455,6 @@ class OrgNetworkService(TailnetLifecycle):
                 "expiresAt": expires_at,
             },
         )
-        deep_link = invite_deep_link(link)
         self._log(
             "info", "org", "org.invite", org=org, spaceId=space.space_id
         )
