@@ -276,6 +276,9 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
     } | EXPECTED
     declarations = document["x-mobe-methods"]
     http_with_examples = {

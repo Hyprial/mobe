@@ -1,0 +1,62 @@
+"""Exercise the authenticated block handlers before their public catalog bindings."""
+
+from mobe.core.app.application.messaging.inbox_surface import blocks, groups, history
+from tests.daemon.conversations.document.document_support import caller, cell_of, record_daemon
+from tests.daemon.conversations.group_messages.group_message_support import (
+    OWNER, group_daemon, handle, make_group, messages, send,
+)
+from tests.support.golden.app import ALPHA, BETA, golden_daemon as golden_daemon
+
+
+def test_group_edit_grant_publish_revoke_unpublish_through_history(golden_daemon, monkeypatch):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(boot)
+    author = boot.agent_id("alpha")
+    sent = send(boot, group, "first", "alpha", key="recap", kind="recap", tags=["old"])
+    target = {**boot.caller("alpha"), "conversationId": group, "blockId": sent["messageId"]}
+
+    def change_right(enabled):
+        result = blocks.set_member_publish(boot.app, {
+            **boot.caller(OWNER), "conversationId": group, "memberId": author, "canPublish": enabled,
+        }, trusted_origin="ipc")
+        assert result["canPublish"] is enabled
+        detail = handle(boot, "conversations.get", OWNER, conversationId=group)
+        assert next(m for m in detail["members"] if m["memberId"] == author)["canPublish"] is enabled
+
+    edited = blocks.edit_block(boot.app, {
+        **target, "message": "second", "tags": ["release"],
+    }, trusted_origin="ipc")
+    assert edited["blockId"] == sent["messageId"]
+    change_right(True)
+    published = blocks.publish_block(boot.app, {**target, "published": True}, trusted_origin="ipc")
+    assert published["published"] is True
+    change_right(False)
+    [row] = messages(boot, group, "beta")
+    assert row["blockId"] == sent["messageId"]
+    assert row["message"] == "second" and row["tags"] == ["release"]
+    assert row["published"] is True and row["publishedBy"] == author
+    assert row["publishedAtMs"] == published["publishedAtMs"]
+    hidden = blocks.publish_block(boot.app, {**target, "published": False}, trusted_origin="ipc")
+    assert hidden["published"] is False
+    [row] = messages(boot, group, "beta")
+    assert row["message"] == "second" and row["published"] is False
+    assert "publishedBy" not in row and "publishedAtMs" not in row
+    read, state = groups.read_group_for_blocks(boot.app, group)
+    assert state.member(author) is not None
+    assert read.overlays.edits[sent["messageId"]].author == author
+
+
+def test_direct_edit_uses_queue_and_recorded_sources(golden_daemon, monkeypatch):
+    boot = record_daemon(golden_daemon, monkeypatch)
+    mid = boot.send(ALPHA, BETA, "review", "direct")
+    cell = cell_of(ALPHA, BETA, "review")
+    target = {**caller(ALPHA), "conversationId": cell, "blockId": mid}
+    blocks.edit_block(boot.app, {**target, "message": "edited pending"}, trusted_origin="ipc")
+    assert boot.history(BETA, cell)["entries"][0]["message"] == "edited pending"
+    boot.settle()
+    boot.forget(mid)
+    blocks.edit_block(boot.app, {**target, "message": "edited recorded"}, trusted_origin="ipc")
+    [row] = boot.history(BETA, cell)["entries"]
+    assert row["message"] == "edited recorded" and row["messageId"] == mid
+    read, pending = history.direct_block_sources(boot.app, cell, ALPHA)
+    assert not pending and {entry.message_id for entry in read.entries} == {mid}

@@ -36,6 +36,10 @@ owner approved deleting codes that nothing produces any more.
 owner 2026-12-08 批准（经 t1rd 转达，KP-223 gap B）：MODEL_GATEWAY_PROXY_UNSUPPORTED
 joins the frozen set; ``network.expose`` refuses a model-gateway exposure that
 would send a PROXY v2 preface, because Magpie answers such a connection with 400.
+
+Decision (feed/recap #746 Slice 3, 2026-12-13): BLOCK_NOT_FOUND and
+BLOCK_NOT_PUBLISHABLE join the frozen set as ``conversations.block.edit`` and
+``feed.blocks.publish`` become live daemon handlers.
 """
 
 from __future__ import annotations
@@ -107,6 +111,8 @@ FROZEN_CODES = frozenset(
         "USER_AGENT_IMMUTABLE",
         "CONVERSATION_NOT_FOUND",
         "CONVERSATION_NOT_MEMBER",
+        "BLOCK_NOT_FOUND",
+        "BLOCK_NOT_PUBLISHABLE",
         "AGENT_NOT_FOUND",
         "INVALID_AGENT_NAME",
         "AGENT_SECRET_RESOLUTION_FAILED",

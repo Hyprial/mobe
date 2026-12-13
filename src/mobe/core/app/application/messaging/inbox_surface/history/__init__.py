@@ -231,7 +231,7 @@ class _MessageHistoryMixin:
 
         from mobe.core.domain.messaging.conversations import merged_read, thread_filtered
 
-        from .records import record_messages_for
+        from .records import record_cell_for
 
         if is_group_id_segment(str(params.get("conversationId") or "")):
             from ..groups.history import group_history
@@ -248,11 +248,11 @@ class _MessageHistoryMixin:
             ),
             None,
         )
-        recorded, available, pending = record_messages_for(
+        recorded, overlays, available, pending = record_cell_for(
             self,
             cell_id,
             keys=self._consumer_read_keys(participant),
-            authority=_conversation_authority(self),
+            authority=conversation_authority(self),
         )
         if head is not None:
             thread_id, legacy = head.thread_id, head.legacy_conversation_id
@@ -271,12 +271,19 @@ class _MessageHistoryMixin:
             )
             if recorded:
                 read = merged_read(recorded, read, batch=HISTORY_READ_LIMIT_MAX)
+        from ..blocks import principal_for_address
+
         page = history_answer(
             params,
             read=read,
             participant=participant,
             conversation_id=cell_id,
             classed=True,
+            project=partial(
+                _classed_entry,
+                overlays=overlays,
+                author_of=partial(principal_for_address, self),
+            ),
         )
         completeness = "complete"
         if not available:
@@ -300,7 +307,7 @@ class _MessageHistoryMixin:
             self,
             keys=self._consumer_read_keys(participant),
             thread_key=_thread_key(self),
-            authority=_conversation_authority(self),
+            authority=conversation_authority(self),
         )
         return merge_head_sets(queued, recorded), available
 
@@ -317,7 +324,7 @@ class _MessageHistoryMixin:
             raise DaemonRequestError(
                 ipc_errors.DAEMON_NOT_READY, "conversation reads are not wired"
             )
-        authority = _conversation_authority(self)
+        authority = conversation_authority(self)
         thread_key = _thread_key(self)
         return merge_heads(
             conversation_heads(
@@ -328,6 +335,27 @@ class _MessageHistoryMixin:
             )
             for key in self._consumer_read_keys(participant)
         )
+
+    def _ipc_conversations_block_edit(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import edit_block
+
+        return edit_block(self, dict(params), trusted_origin=_trusted_message_origin)
+
+    def _ipc_conversations_members_publish_set(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import set_member_publish
+
+        return set_member_publish(self, dict(params), trusted_origin=_trusted_message_origin)
+
+    def _ipc_feed_blocks_publish(
+        self, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..blocks import publish_block
+
+        return publish_block(self, dict(params), trusted_origin=_trusted_message_origin)
 
 
 HistoryRead = Callable[..., Sequence[Any]]
@@ -359,7 +387,13 @@ def _thread_key(app: Any) -> Callable[[str, str], Any]:
     return direct_key
 
 
-def _conversation_authority(app: Any) -> str:
+def conversation_subject(app: Any, method: str, params: JsonObject, trusted_origin: str | None) -> str:
+    """Authenticate a conversation request and return the bound subject."""
+
+    return str(app._history_caller(method, params, trusted_origin).subject)
+
+
+def conversation_authority(app: Any) -> str:
     """The owner the local conversation cells are keyed under.
 
     The recorder keys a cell under the local OrgFS principal: the composed
@@ -375,6 +409,33 @@ def _conversation_authority(app: Any) -> str:
         return writer
     owner = str(app.owner)
     return owner if owner.startswith("user:") else canonical_user_uri(owner)
+
+
+def _queue_rows_for_direct(app: Any, cell_id: str, caller_subject: str | None) -> tuple[Any, ...]:
+    from mobe.core.domain.messaging.interface import thread_filtered
+
+    if not caller_subject:
+        return ()
+    try:
+        head = next((item for item in app._conversation_heads(caller_subject) if item.conversation_id == cell_id), None)
+    except DaemonRequestError:
+        return ()
+    if head is None:
+        return ()
+    filtered = thread_filtered(
+        app._aliased_read(caller_subject, head.legacy_conversation_id),
+        thread_id=head.thread_id, thread_key=_thread_key(app), batch=HISTORY_READ_LIMIT_MAX,
+    )
+    return tuple(filtered(limit=HISTORY_READ_LIMIT_MAX))
+
+
+def direct_block_sources(app: Any, cell_id: str, caller_subject: str | None) -> tuple[Any, tuple[Any, ...]]:
+    """Load one record snapshot and the caller's pending rows for block authorization."""
+
+    from .records import read_record_cell
+
+    read = read_record_cell(app, cell_id, authority=conversation_authority(app))
+    return read, () if read.pending else _queue_rows_for_direct(app, cell_id, caller_subject)
 
 
 def history_answer(
@@ -840,19 +901,35 @@ def _v2_page(
     }
 
 
-def _classed_entry(message: Any) -> JsonObject:
+def _classed_entry(
+    message: Any,
+    *,
+    overlays: Any = None,
+    author_of: Callable[[str], str | None] | None = None,
+) -> JsonObject:
     entry = {
         **_query_entry(message, kind="message"),
         "messageClass": message_class_of(message).value,
     }
-    from mobe.core.domain.messaging.interface import direct_metadata, recap_fields
+    from mobe.core.domain.messaging.interface import (
+        apply_block_overlay,
+        direct_metadata,
+        recap_fields,
+    )
 
     if metadata := direct_metadata(message.payload):
         entry.update(recap_fields(message.message_id, message.sender, metadata["tags"]))
     omitted = getattr(message, "body_omitted", None)
     if isinstance(omitted, str) and omitted:
         entry["bodyOmitted"] = omitted
-    return entry
+    expected_author = author_of(message.sender) if author_of is not None else entry.get("author")
+    return apply_block_overlay(
+        entry,
+        block_id=message.message_id,
+        kind=entry["kind"],
+        overlays=overlays,
+        author=expected_author,
+    )
 
 
 def _encode_history_cursor_v2(
@@ -880,3 +957,6 @@ def _invalid_history_cursor() -> DaemonRequestError:
         "cursor is not a history page cursor issued for this conversation "
         "and caller",
     )
+
+
+__all__ = ["conversation_authority", "conversation_subject", "direct_block_sources", "history_answer"]

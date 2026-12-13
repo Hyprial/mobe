@@ -1,12 +1,43 @@
-"""Posting and projection of typed conversation blocks."""
+"""Posting, independent CRDT overlays and projection of typed conversation blocks.
+
+Decision notes (feed/recap Slice 3, #746 §2 & §4, 2026-12-13):
+- Edits (``edit:<blockId>``), publication (``publish:<blockId>``) and whitelist
+  toggles (``publish-right:<memberId>``) live as independent keys in the same
+  conversation ``.blocks`` CRDT map so base entries stay immutable and direct
+  body-release digests never break.
+- ``publish-right:<memberId>`` binds to ``joinedAtMs`` so re-added members do
+  not inherit prior publish grants.
+- Optional ``pluginName``/``pluginCursor`` stay private on ``edit:<blockId>``.
+"""
 
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
+
+EDIT_KEY_PREFIX = "edit:"
+PUBLISH_KEY_PREFIX = "publish:"
+PUBLISH_RIGHT_KEY_PREFIX = "publish-right:"
+BLOCK_EDIT_FORMAT = "mobe-block-edit/v1"
+BLOCK_PUBLISH_FORMAT = "mobe-block-publish/v1"
+PUBLISH_RIGHT_FORMAT = "mobe-publish-right/v1"
+
+
+def edit_key(block_id: str) -> str:
+    return f"{EDIT_KEY_PREFIX}{block_id}"
+
+
+def publish_key(block_id: str) -> str:
+    return f"{PUBLISH_KEY_PREFIX}{block_id}"
+
+
+def publish_right_key(member_id: str) -> str:
+    return f"{PUBLISH_RIGHT_KEY_PREFIX}{member_id}"
 
 
 def tags_for(kind: str, tags: object) -> tuple[str, ...]:
@@ -40,7 +71,199 @@ def direct_metadata(payload: bytes) -> dict[str, Any]:
 
 
 def recap_fields(block_id: str, sender: str, tags: tuple[str, ...] | list[str]) -> dict[str, Any]:
-    return {
-        "kind": "recap", "blockId": block_id, "author": endpoint_key(sender),
-        "tags": list(tags), "published": False,
-    }
+    return {"kind": "recap", "blockId": block_id, "author": endpoint_key(sender), "tags": list(tags), "published": False}
+
+
+def _non_empty(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _non_neg_int(value: object) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _dump_wire(doc: dict[str, Any]) -> str:
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def _load_wire(raw: str, fmt: str) -> dict[str, Any] | None:
+    try:
+        doc = json.loads(raw)
+    except ValueError:
+        return None
+    return doc if isinstance(doc, dict) and doc.get("format") == fmt else None
+
+
+@dataclass(frozen=True, slots=True)
+class BlockEdit:
+    block_id: str
+    author: str
+    message: str
+    edited_at_ms: int
+    tags: tuple[str, ...] | None = None
+    plugin_name: str | None = None
+    plugin_cursor: str | None = None
+
+    def to_wire(self) -> str:
+        doc: dict[str, Any] = {
+            "format": BLOCK_EDIT_FORMAT, "blockId": self.block_id,
+            "author": self.author, "message": self.message, "editedAtMs": self.edited_at_ms,
+        }
+        if self.tags is not None:
+            doc["tags"] = list(self.tags)
+        if self.plugin_name is not None:
+            doc["pluginName"] = self.plugin_name
+        if self.plugin_cursor is not None:
+            doc["pluginCursor"] = self.plugin_cursor
+        return _dump_wire(doc)
+
+    @classmethod
+    def from_wire(cls, raw: str, *, expected_block_id: str) -> BlockEdit | None:
+        doc = _load_wire(raw, BLOCK_EDIT_FORMAT)
+        if doc is None:
+            return None
+        bid, author, msg, at_ms = _non_empty(doc.get("blockId")), _non_empty(doc.get("author")), doc.get("message"), _non_neg_int(doc.get("editedAtMs"))
+        if bid is None or bid != expected_block_id or author is None or not isinstance(msg, str) or at_ms is None:
+            return None
+        tags: tuple[str, ...] | None = None
+        if "tags" in doc:
+            try:
+                tags = tags_for("recap", doc["tags"])
+            except ValueError:
+                return None
+        p_name = _non_empty(doc.get("pluginName")) if "pluginName" in doc else None
+        p_cur = _non_empty(doc.get("pluginCursor")) if "pluginCursor" in doc else None
+        if ("pluginName" in doc and p_name is None) or ("pluginCursor" in doc and p_cur is None):
+            return None
+        return cls(bid, author, msg, at_ms, tags, p_name, p_cur)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockPublish:
+    block_id: str
+    published: bool
+    published_by: str | None
+    published_at_ms: int | None
+    updated_at_ms: int
+
+    def to_wire(self) -> str:
+        return _dump_wire({
+            "format": BLOCK_PUBLISH_FORMAT, "blockId": self.block_id, "published": self.published,
+            "publishedBy": self.published_by, "publishedAtMs": self.published_at_ms, "updatedAtMs": self.updated_at_ms,
+        })
+
+    @classmethod
+    def from_wire(cls, raw: str, *, expected_block_id: str) -> BlockPublish | None:
+        doc = _load_wire(raw, BLOCK_PUBLISH_FORMAT)
+        if doc is None:
+            return None
+        bid, pub, updated = _non_empty(doc.get("blockId")), doc.get("published"), _non_neg_int(doc.get("updatedAtMs"))
+        if bid is None or bid != expected_block_id or not isinstance(pub, bool) or updated is None:
+            return None
+        by, at_ms = doc.get("publishedBy"), doc.get("publishedAtMs")
+        if pub:
+            return cls(bid, True, str(by), int(at_ms), updated) if _non_empty(by) and _non_neg_int(at_ms) is not None else None
+        return cls(bid, False, None, None, updated) if by is None and at_ms is None else None
+
+
+@dataclass(frozen=True, slots=True)
+class PublishRight:
+    member_id: str
+    can_publish: bool
+    joined_at_ms: int
+    updated_at_ms: int
+    updated_by: str
+
+    def to_wire(self) -> str:
+        return _dump_wire({
+            "format": PUBLISH_RIGHT_FORMAT, "memberId": self.member_id, "canPublish": self.can_publish,
+            "joinedAtMs": self.joined_at_ms, "updatedAtMs": self.updated_at_ms, "updatedBy": self.updated_by,
+        })
+
+    @classmethod
+    def from_wire(cls, raw: str, *, expected_member_id: str) -> PublishRight | None:
+        doc = _load_wire(raw, PUBLISH_RIGHT_FORMAT)
+        if doc is None:
+            return None
+        mid, can = _non_empty(doc.get("memberId")), doc.get("canPublish")
+        joined, updated, by = _non_neg_int(doc.get("joinedAtMs")), _non_neg_int(doc.get("updatedAtMs")), _non_empty(doc.get("updatedBy"))
+        if mid is None or mid != expected_member_id or not isinstance(can, bool) or joined is None or updated is None or by is None:
+            return None
+        return cls(mid, can, joined, updated, by)
+
+
+@dataclass(frozen=True, slots=True)
+class BlockOverlays:
+    edits: Mapping[str, BlockEdit] = field(default_factory=dict)
+    publishes: Mapping[str, BlockPublish] = field(default_factory=dict)
+    publish_rights: Mapping[str, PublishRight] = field(default_factory=dict)
+
+
+EMPTY_OVERLAYS = BlockOverlays()
+
+
+def parse_block_overlays(values: Mapping[str, str]) -> BlockOverlays:
+    edits: dict[str, BlockEdit] = {}
+    publishes: dict[str, BlockPublish] = {}
+    rights: dict[str, PublishRight] = {}
+    for key, raw in values.items():
+        if key.startswith(EDIT_KEY_PREFIX) and (v := BlockEdit.from_wire(raw, expected_block_id=key[len(EDIT_KEY_PREFIX):])):
+            edits[v.block_id] = v
+        elif key.startswith(PUBLISH_KEY_PREFIX) and (v := BlockPublish.from_wire(raw, expected_block_id=key[len(PUBLISH_KEY_PREFIX):])):
+            publishes[v.block_id] = v
+        elif key.startswith(PUBLISH_RIGHT_KEY_PREFIX) and (v := PublishRight.from_wire(raw, expected_member_id=key[len(PUBLISH_RIGHT_KEY_PREFIX):])):
+            rights[v.member_id] = v
+    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights)
+
+
+def merge_overlays(items: Iterable[BlockOverlays]) -> BlockOverlays:
+    edits: dict[str, BlockEdit] = {}
+    publishes: dict[str, BlockPublish] = {}
+    rights: dict[str, PublishRight] = {}
+    for item in items:
+        for k, v in item.edits.items():
+            if (p := edits.get(k)) is None or (v.edited_at_ms, v.to_wire()) > (p.edited_at_ms, p.to_wire()):
+                edits[k] = v
+        for k, v in item.publishes.items():
+            if (p := publishes.get(k)) is None or (v.updated_at_ms, v.to_wire()) > (p.updated_at_ms, p.to_wire()):
+                publishes[k] = v
+        for k, v in item.publish_rights.items():
+            if (p := rights.get(k)) is None or (v.joined_at_ms, v.updated_at_ms, v.to_wire()) > (p.joined_at_ms, p.updated_at_ms, p.to_wire()):
+                rights[k] = v
+    return BlockOverlays(edits=edits, publishes=publishes, publish_rights=rights)
+
+
+def effective_can_publish(member_id: str, *, is_owner: bool, joined_at_ms: int, overlays: BlockOverlays) -> bool:
+    right = overlays.publish_rights.get(member_id)
+    return right.can_publish if right is not None and right.joined_at_ms == joined_at_ms else is_owner
+
+
+def apply_block_overlay(
+    entry: dict[str, Any],
+    *,
+    block_id: str,
+    kind: str,
+    overlays: BlockOverlays | None,
+    author: str | None,
+) -> dict[str, Any]:
+    if overlays is None:
+        return entry
+    if (
+        (edit := overlays.edits.get(block_id)) is not None
+        and not entry.get("bodyOmitted")
+        and author is not None
+        and edit.author == author
+    ):
+        entry["message"] = edit.message
+        entry["editedAtMs"] = edit.edited_at_ms
+        if kind == "recap" and edit.tags is not None:
+            entry["tags"] = list(edit.tags)
+    if kind == "recap" and (pub := overlays.publishes.get(block_id)):
+        entry["published"] = pub.published
+        if pub.published and pub.published_by is not None and pub.published_at_ms is not None:
+            entry["publishedBy"] = pub.published_by
+            entry["publishedAtMs"] = pub.published_at_ms
+        else:
+            entry.pop("publishedBy", None)
+            entry.pop("publishedAtMs", None)
+    return entry

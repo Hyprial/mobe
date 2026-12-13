@@ -186,6 +186,9 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
     }
     assert view.routes["conversations.list"].path == "/daemon/request/conversations.list"
     assert view.routes["conversations.list"].http_binding["identity"] == {

@@ -9,18 +9,22 @@ import { REPO_ROOT, driverEnabled, recordNotRun, withRoot } from '../support/hom
 
 const methods = [
   'feed.blocks.get', 'feed.blocks.like.set', 'feed.blocks.list',
-  'feed.blocks.publish', 'feed.blocks.read', 'feed.blocks.ref.resolve',
-  'feed.blocks.related.list', 'feed.blocks.replies.list', 'feed.blocks.save.set',
-  'feed.blocks.status',
+  'feed.blocks.read', 'feed.blocks.ref.resolve', 'feed.blocks.related.list',
+  'feed.blocks.replies.list', 'feed.blocks.save.set', 'feed.blocks.status',
   'feed.get', 'feed.like.set', 'feed.list', 'feed.publish', 'feed.read', 'feed.ref.resolve',
   'feed.related.list', 'feed.replies.list', 'feed.save.set', 'feed.status',
   'notifications.list', 'notifications.seen', 'notifications.status',
+];
+const served = [
+  'feed.blocks.publish',
 ];
 const family = /^(feed|notifications)\./;
 const ref = 'mobe://gui14/feed/p.aaaaaaaaaaaaaaaaaaaaaaaaaa';
 
 function checkCatalog(catalog) {
-  const rows = catalog.methods.filter(({ name }) => family.test(name));
+  const entries = catalog.methods.filter(({ name }) => family.test(name));
+  assert.deepEqual(entries.filter(row => row.callable).map(row => row.name).sort(), served);
+  const rows = entries.filter(row => !row.callable);
   assert.deepEqual(rows.map(({ name }) => name).sort(), methods);
   for (const row of rows) {
     assert.equal(row.state, 'unsupported', row.name);
@@ -108,7 +112,7 @@ test('real daemon preserves unavailable feed and notification capabilities', { t
       const payload = await session.json();
       assert.equal(payload.driver, 'daemon');
       assert.ok(payload.catalog.methods.some(row => row.name === 'message.send' && row.callable));
-      assert.deepEqual(payload.catalog.methods.filter(row => family.test(row.name)), []);
+      assert.deepEqual(payload.catalog.methods.filter(row => family.test(row.name)).map(row => row.name).sort(), served);
       await checkEntries(page, 390, 844);
       await checkEntries(page, 1440, 900);
       await t.test('a feed reference explains its unavailability and keeps the conversation open', async () => {
@@ -116,7 +120,7 @@ test('real daemon preserves unavailable feed and notification capabilities', { t
       });
       assert.deepEqual(calls, []);
       assert.deepEqual(errors, []);
-      t.diagnostic('23 declared-only IPC refusals; 0 browser feed or notification requests at desktop and phone widths');
+      t.diagnostic('22 declared-only IPC refusals; 0 browser feed or notification requests at desktop and phone widths');
       await browser.close();
       browser = undefined;
       await terminateGuiAndCheck(gui, { daemon });

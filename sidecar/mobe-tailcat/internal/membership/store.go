@@ -13,40 +13,49 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
 
-func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
+func (m *membershipFile[I]) open(path string, self Sender, validate func(membershipStore[I]) error) error {
 	if !filepath.IsAbs(path) || !validSender(self) {
-		return nil, fail("BAD_REQUEST")
+		return fail("BAD_REQUEST")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
-	}
-	if err := privatefs.Directory(filepath.Dir(path)); err != nil {
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	dir := filepath.Dir(path)
+	if os.MkdirAll(dir, 0700) != nil || privatefs.Directory(dir) != nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
 	}
 	unlock, err := privatefs.Lock(path + ".lock")
 	if err != nil {
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
+		return fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m := &Manager{path: path, unlock: unlock, self: self, derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, claiming: map[string]chan struct{}{}, suspended: map[string]bool{}, timers: map[string]*time.Timer{}, store: Store{SchemaVersion: 1, Tailnets: map[string]*Tailnet{}, Operations: map[string]Receipt{}}}
-	if _, err := os.Lstat(path); err == nil {
-		if privatefs.File(path) != nil {
-			unlock()
-			return nil, fail("MEMBERSHIP_STORE_INVALID")
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			unlock()
-			return nil, fail("MEMBERSHIP_STORE_INVALID")
-		}
-		// A store can contain several individually bounded tailnets and receipts.
-		if decodeStore(data, &m.store) != nil || validateStore(m.store) != nil {
-			unlock()
-			return nil, fail("MEMBERSHIP_STORE_INVALID")
-		}
-	} else if !os.IsNotExist(err) {
+	m.path, m.unlock, m.self, m.validate = path, unlock, self, validate
+	m.store = membershipStore[I]{SchemaVersion: 1, Tailnets: map[string]*storedTailnet[I]{}, Operations: map[string]Receipt{}}
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return nil
+	} else if err != nil || privatefs.File(path) != nil {
 		unlock()
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
+		return fail("MEMBERSHIP_STORE_INVALID")
 	}
+	data, err := os.ReadFile(path)
+	if err != nil || decodeStore(data, &m.store) != nil || validate(m.store) != nil {
+		unlock()
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	return nil
+}
+
+func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
+	m := &DecisionStore{}
+	if err := m.open(path, self, validateDecisionStore); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
+	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, claiming: map[string]chan struct{}{}, suspended: map[string]bool{}}
+	if err := m.open(path, self, validateStore); err != nil {
+		return nil, err
+	}
+	m.timers = map[string]*time.Timer{}
+	unlock := m.unlock
 	if _, err := os.Lstat(path + ".announcements"); err == nil {
 		data, readErr := os.ReadFile(path + ".announcements")
 		if privatefs.File(path+".announcements") != nil || readErr != nil || decodeStore(data, &m.expanded) != nil || m.expanded == nil {
@@ -82,9 +91,13 @@ func decodeStore(data []byte, s any) error {
 	return required(data, reflect.TypeOf(s))
 }
 
-func cloneStore(s Store) Store { var out Store; json.Unmarshal(marshal(s), &out); return out }
-func (m *Manager) commit(next Store) error {
-	if err := validateStore(next); err != nil {
+func cloneStore[I any](s membershipStore[I]) membershipStore[I] {
+	var out membershipStore[I]
+	json.Unmarshal(marshal(s), &out)
+	return out
+}
+func (m *membershipFile[I]) commit(next membershipStore[I]) error {
+	if err := m.validate(next); err != nil {
 		return err
 	}
 	if err := privatefs.Write(m.path, marshal(next)); err != nil {
