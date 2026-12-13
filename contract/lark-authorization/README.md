@@ -111,3 +111,9 @@ seconds. Deadline overrides are for trusted composition/testing only.
 Verification: `uv run pytest tests/daemon/adapters/lark/identity/authorization`.
 The real SDK cases use only a loopback accounts/OpenAPI stand-in and disposable
 configuration. Real tenant approval is not claimed by this isolated suite.
+
+## Network proxy limitation
+
+Changing the daemon’s `MOBE_PROXY` setting has no effect on Lark authorization, scope checks, message delivery, notifications or incoming connections.
+
+The pinned `lark-oapi` 1.7.3 SDK has no per-client HTTP proxy hook. Its HTTP calls may use environment or operating system settings. With `websockets` 15, the SDK’s `_ws_connect_kwargs` explicitly selects a direct WebSocket connection. Revisit daemon routing when upstream offers per-client proxy control for both paths.
