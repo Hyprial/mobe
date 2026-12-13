@@ -27,7 +27,7 @@ from typing import Any
 from mobe.core.app.application.messaging.inbox_surface.history import conversation_subject
 from mobe.core.app.composition.cells import CellSpaces
 from mobe.core.runtime.ports import StorageError
-from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment, parse_user_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment, parse_user_uri
 
 from .index import (
     FeedIndex,
@@ -328,7 +328,7 @@ class FeedService:
                 {"conversationId": conversation_id},
             )
         if not is_group:
-            owner_id = f"user:{self._app.owner}"
+            owner_id = canonical_user_uri(str(self._app.owner))
             member_names.setdefault(owner_id, str(self._app.owner))
             member_kinds.setdefault(owner_id, "user")
             can_manage = viewer == owner_id
