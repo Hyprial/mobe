@@ -13,7 +13,6 @@ import pytest
 
 from mobe import __version__
 from mobe.core.app.application import DaemonApplication
-from mobe.core.app.biz_hooks.recap.consumer import RecapHookConsumer
 from mobe.core.app.hooks import DaemonHookService
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.terminals.carrier import MemberCarrierBinding, MemberCarrierRelay
@@ -30,6 +29,23 @@ _HANDLER = "agent:test-owner:test-node:handler"
 _CAPABILITIES = dict(wholeSessionTurns=True, preparation=True, permissionWait=False, producerActivity=False)
 
 
+class _IdempotentAuditLog:
+    def __init__(self, path):
+        self._path = path
+
+    def observe(self, event, _options):
+        if event.event != "turn.completed":
+            return
+        event_id = event.payload.get("eventId")
+        if self._path.exists():
+            for line in self._path.read_text(encoding="utf-8").splitlines():
+                if line.strip() and json.loads(line).get("eventId") == event_id:
+                    return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as target:
+            target.write(json.dumps({"eventId": event_id}) + "\n")
+
+
 def _serve(home, endpoint, binding, verifier, control, crash):
     application = DaemonApplication(
         state_dir=home / "state", mobe_home=home, socket_path=home / "daemon.sock",
@@ -39,9 +55,9 @@ def _serve(home, endpoint, binding, verifier, control, crash):
     try:
         with open_member_inbox(application.state_dir, online_handler=_HANDLER) as inbox:
             bus = HookBus(actor_host=new_actor_host())
-            recap = RecapHookConsumer(home_for_actor=lambda _: home)
+            audit = _IdempotentAuditLog(home / "state" / "audit.jsonl")
             hooks = DaemonHookService(
-                bus=bus, member_turn_inbox=inbox, consumers={"recap": recap},
+                bus=bus, member_turn_inbox=inbox, consumers={"audit": audit},
                 config_path_for_agent=lambda actor: home / ("hooks.json" if actor == binding.actor else "absent"),
                 handler_notifier=InboxTurnHookInvoker(inbox, callback_actor="agent:test-owner:test-node:hooks").notify,
             )
@@ -63,7 +79,6 @@ def _serve(home, endpoint, binding, verifier, control, crash):
                 control.send(events)
             finally:
                 bus.close(5)
-                recap.close()
     finally:
         close_application(application)
         control.close()
@@ -142,13 +157,13 @@ def test_replay_after_process_reconstruction_preserves_completed_receipts(tmp_pa
 
 
 @pytest.mark.parametrize("crash", [None, "after-commit", "before-ack"])
-def test_one_handler_request_and_one_recap_across_recovery(tmp_path, crash):
+def test_one_handler_request_and_one_consumer_record_across_recovery(tmp_path, crash):
     parent_pid = os.getppid()
     binding = MemberCarrierBinding("agent-a", "editor", "launch-a", "session-a", parent_pid,
                                    process_birth_identity(parent_pid))
     token = secrets.token_hex(32)
     (tmp_path / "hooks.json").write_text(json.dumps({"schemaVersion": 2, "hooks": [
-        {"events": ["turn.completed"], "consumer": "recap"},
+        {"events": ["turn.completed"], "consumer": "audit"},
         {"events": ["turn.completed"], "handler": _HANDLER},
     ]}), encoding="utf-8")
     with _generation(tmp_path, binding, token, crash=crash) as (_, report, _events):
@@ -157,14 +172,14 @@ def test_one_handler_request_and_one_recap_across_recovery(tmp_path, crash):
                 report("ended", reportIds=["r1"])
         else:
             assert report("ended", reportIds=["r1"])["turnCount"] == 1
-    recap = tmp_path / "state" / "recaps.jsonl"
+    audit = tmp_path / "state" / "audit.jsonl"
     with open_member_inbox(tmp_path / "state") as inbox:
         assert len(inbox.pending_member_turns()) == int(crash is not None)
         assert len(inbox.pending_messages(_HANDLER)) == int(crash != "after-commit")
     if crash == "after-commit":
-        assert not recap.exists()
+        assert not audit.exists()
     else:
-        assert len(recap.read_text().splitlines()) == 1
+        assert len(audit.read_text().splitlines()) == 1
     with _generation(tmp_path, binding, token) as (_, report, _events):
         assert report("ended", reportIds=["r1"])["turnCount"] == 1
     with open_member_inbox(tmp_path / "state") as inbox:
@@ -172,7 +187,7 @@ def test_one_handler_request_and_one_recap_across_recovery(tmp_path, crash):
         messages = inbox.pending_messages(_HANDLER)
         assert len(messages) == 1
         document = json.loads(json.loads(messages[0].payload)["message"])
-    lines = recap.read_text().splitlines()
+    lines = audit.read_text().splitlines()
     assert len(lines) == 1
     payload = document["payload"]
     assert json.loads(lines[0])["eventId"] == payload["eventId"]
