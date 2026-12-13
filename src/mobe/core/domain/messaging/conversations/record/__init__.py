@@ -1,4 +1,4 @@
-"""The conversation record write side: contracts, redaction, store, segments, recorder."""
+"""The conversation record write side: contracts, redaction, store, blocks, recorder."""
 
 from mobe.core.domain.messaging.conversations.record.contracts import (
     CONVERSATION_KIND,
@@ -19,7 +19,6 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     conversation_key,
     conversation_pair_key,
     entry_key,
-    parse_segment,
 )
 from mobe.core.domain.messaging.conversations.record.recorder import (
     ConversationRecorder,
@@ -28,7 +27,7 @@ from mobe.core.domain.messaging.conversations.record.recorder import (
     retry_delay_s,
 )
 from mobe.core.domain.messaging.conversations.record.redaction import no_redaction
-from mobe.core.domain.messaging.conversations.record.segments import SegmentStore, writer_segment
+from mobe.core.domain.messaging.conversations.record.blocks import BlockStore
 from mobe.core.domain.messaging.conversations.record.store import RecordStore
 
 __all__ = [
@@ -48,7 +47,7 @@ __all__ = [
     "RecordUnavailable",
     "Redaction",
     "RetentionFor",
-    "SegmentStore",
+    "BlockStore",
     "ThreadIdFor",
     "conversation_attribution",
     "conversation_cell_id",
@@ -56,7 +55,5 @@ __all__ = [
     "conversation_pair_key",
     "entry_key",
     "no_redaction",
-    "parse_segment",
     "retry_delay_s",
-    "writer_segment",
 ]

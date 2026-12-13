@@ -27,6 +27,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   margin-top: var(--ui-space-3);
+  margin-inline: calc(-1 * var(--ui-space-2));
+  padding-inline: var(--ui-space-2);
 }
 
 .daemon-proxy-dialog .ui-dialog__actions {
@@ -136,6 +138,37 @@
 .daemon-proxy-segmented__option[aria-checked='true']:hover {
   background: var(--ui-accent-hover);
   color: var(--ui-on-accent);
+}
+
+.daemon-proxy-segmented__option:disabled {
+  background: transparent;
+  color: var(--ui-ink-4);
+  cursor: not-allowed;
+}
+
+.daemon-proxy-segmented__option[aria-checked='true']:disabled {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  opacity: 0.6;
+}
+
+.daemon-proxy-feedback {
+  min-width: 0;
+}
+
+.daemon-proxy-feedback__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-width: 0;
+}
+
+.daemon-proxy-feedback__message {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .daemon-proxy-mode-hint {

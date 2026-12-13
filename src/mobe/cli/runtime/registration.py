@@ -42,6 +42,10 @@ from mobe.cli.commands.log import log as _log_command  # noqa: F401
 from mobe.cli.commands.message.observe import trajectory as _observe_trajectory  # noqa: F401
 from mobe.cli.commands.init.init import init_app
 from mobe.cli.commands.daemon.commands import daemon_app
+from mobe.cli.commands.daemon.proxy import (
+    proxy_app as daemon_proxy_app,
+    proxy_set_app as daemon_proxy_set_app,
+)
 from mobe.cli.commands.daemon import service as _daemon_service  # noqa: F401
 from mobe.cli.commands.service import service_app
 from mobe.cli.commands.agent.runtime import start as _agent_start  # noqa: F401
@@ -140,6 +144,8 @@ def build_app(runtime: CliRuntime) -> typer.Typer:
     runtime.add_family(adapter_app, name="adapter")
     runtime.add_family(daemon_app, name="daemon")
     runtime.add_family(upgrade_app, name="upgrade", parent=daemon_app)
+    runtime.add_family(daemon_proxy_set_app, name="set", parent=daemon_proxy_app)
+    runtime.add_family(daemon_proxy_app, name="proxy", parent=daemon_app)
     runtime.add_family(service_app, name="service", parent=org_app)
     runtime.add_family(socialware_app, name="socialware")
     runtime.add_family(user_device_app, name="device", parent=user_app)

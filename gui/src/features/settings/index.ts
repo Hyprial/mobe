@@ -1,5 +1,17 @@
 import './impl/styles/device.css';
 import './impl/daemon-proxy/daemon-proxy.css';
+export {
+  DaemonProxyRequestError,
+  createDaemonProxyApi,
+  type DaemonProxyAction,
+  type DaemonProxyApi,
+  type DaemonProxyApiInput,
+  type DaemonProxyDispatch,
+  type DaemonProxyMode,
+  type DaemonProxySetInput,
+  type DaemonProxySettings,
+  type DaemonProxySource,
+} from './impl/api/daemon-proxy-api';
 export { DaemonProxyDialog, type DaemonProxyDialogProps } from './impl/daemon-proxy/DaemonProxyDialog';
 export { createDeviceApis, type DeviceApis, type DeviceApisInput } from './impl/api/device-apis';
 export type {
