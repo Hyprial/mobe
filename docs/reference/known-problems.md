@@ -257,7 +257,7 @@
 | KP-453 | #842 的 Zenoh 发送方重启测试再次出现已确认消息仍排队 | KP-443 的后续 CI 观测。两边 macOS 单跑均通过，Linux 分片触发原因待查 |
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 按完整头提交与 gate 完成时序复查，缺失结论保留 UNKNOWN |
 | KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待查。GUI launcher 维护者在同 CI runner 对照复跑 |
-| KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | HTTP 契约维护者另行更新夹具，待发布 |
+| KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | #850 更新夹具，原 dev 复现失败，修订后 3 项通过 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -4054,4 +4054,4 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象与影响。2026-12-13，#848 最终头 `e56ad2ea1dd297863c0ef29d8322e01aca64c672` 的 gate `49138987458` 中，pytest (3) 作业 `151159259823` 有 1 项失败、10,266 项通过、12 项跳过、1 项 XFAIL。失败用例 `tests/daemon/conversations/group_surfaces/test_direct_http_pin.py::test_the_message_send_http_projection_is_unchanged` 的请求属性与必填字段断言通过，OpenAPI operation 和方法条目的 SHA-256 摘要与旧夹具不符。
 - 依据与对照。两项生成对象的差异均来自获准退役的 `INVALID_SESSION_SOURCE`。合入前生成对象重新计算的摘要与原测试常量一致，合入后重新计算的摘要与 CI 报告值一致。已通过的断言覆盖所列请求结构，实际产品与鉴权行为未在本条复验。
-- 规避与决定。由 HTTP 契约维护者另行更新两项摘要夹具并复跑该文件，保留请求结构及 HTTP 行为断言。夹具修复待发布。
+- 规避与决定。夹具修复由 #850 覆盖，只更新两项摘要，保留请求结构及 HTTP 行为断言。原 dev `818037bbc28ff34c2f4b89876a4e7d8161271b01` 单跑失败用例复现摘要不符；按现行生成器重算并更新后，#850 的 `01e815acf9d9099a756010e0e9461bfc883ff57d` 上该测试文件 3 项均通过。
