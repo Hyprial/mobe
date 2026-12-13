@@ -108,10 +108,11 @@ def _service(
         now=lambda: NOW,
     )
     values.update(extra)
-    if "tailnet" not in values and values.get("membership_request") is not None:
+    membership_rpc = values.pop("membership_request", None)
+    if "tailnet" not in values and membership_rpc is not None:
         values["tailnet"] = make_tailnet_service(
             values["home"],
-            rpc=values["membership_request"],
+            rpc=membership_rpc,
             own_address=values.get("read_own_address"),
         )
     return OrgNetworkService(**values)

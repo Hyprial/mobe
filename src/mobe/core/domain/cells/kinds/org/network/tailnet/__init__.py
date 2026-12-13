@@ -22,13 +22,15 @@
 #   TailnetLeavePort and member/device removal uses explicit callback-free
 #   TailnetRevokePort stages (prepare_revoke -> OrgFS -> commit_revoke ->
 #   owner cell projection -> mark_revoke_projected).
+# - 2026-12-13, tailnet-module-unification slice 4: retired _tailnet_raw_call
+#   and _tailnet_call; deletion, authority, binding, and policy route through
+#   TailnetStatusPort, TailnetLeavePort, and TailnetDestroyPort.
 """Org lifecycle operations over the injected tailnet port and transitional hooks."""
 from __future__ import annotations
 
 import uuid
 
 from mobe.core.edge.services.forwarding.membership import attach
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
     AllLocal,
     AuthoritySeed,
@@ -71,31 +73,6 @@ class TailnetLifecycle:
         if self._join_budget is not None:
             return self._join_budget.remaining(leg, bound)
         return bound
-
-    def _tailnet_raw_call(self, op, params):
-        if op == "membership-status":
-            if self._tailnet is None:
-                raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
-            self._prepare_tailnet()
-            selection = self._bind_scope(RootSpace(params["tailnetId"])) if params.get("tailnetId") else AllLocal()
-            snapshot = self._tailnet.status(selection, deadline=self._membership_deadline("membership-status"))
-            if snapshot.source == "unavailable":
-                raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
-            return snapshot.to_dict()
-        if self._membership_request is None:
-            raise ForwardingSidecarError(
-                "Tailnet sidecar unavailable.",
-                code="MEMBERSHIP_NOT_INITIALIZED",
-            )
-        return self._membership_request(op, params)
-
-    def _tailnet_call(self, op, params):
-        from ..service import OrgNetworkError
-
-        try:
-            return self._tailnet_raw_call(op, params)
-        except TailnetError as error:
-            raise OrgNetworkError(error.code, str(error), error.details) from error
 
     def _tailnet_status(
         self,

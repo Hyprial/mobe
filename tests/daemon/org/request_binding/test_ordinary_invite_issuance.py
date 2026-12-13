@@ -23,10 +23,6 @@ OWNER, NODE_ID = "alice", "node-owner"
 ORG, SUB_ORG, LEAF_ORG = "group-ordinary", "group-ordinary-sub", "group-ordinary-leaf"
 
 
-def _membership_trap(op: str, params: dict[str, Any]) -> dict[str, Any]:
-    raise AssertionError(f"ordinary invite bypassed the Tailnet port for {op}")
-
-
 def _create_org(
     fs: LocalOrgFs, org: str, *, parent: str | None = None,
     parent_space_id: str | None = None, tailnet_id: str | None = None,
@@ -66,7 +62,6 @@ def issuance(tmp_path: Path):
         owner=OWNER,
         invalid_devices=InvalidDeviceDiagnostics(),
         read_own_address=lambda: sidecar.local["address"],
-        membership_request=_membership_trap,
         tailnet=port,
         start_tailnet=start,
         membership_timeout=2.5,

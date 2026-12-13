@@ -226,7 +226,6 @@ def _leave_org(home, monkeypatch) -> None:
             node_id="node-reader",
             owner="user:reader@example",
             store=leave_store,
-            membership_request=sidecar.membership_request,
             tailnet=make_tailnet_service(home, rpc=sidecar.membership_request),
             discard_member_replicas=lambda *args, **kwargs: discarded.append((args, kwargs)),
         )

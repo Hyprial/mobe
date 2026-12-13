@@ -31,6 +31,7 @@ from mobe.kernel import ipc_errors
 
 from typing import Any
 
+from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
 from mobe.identity import ORG_META_DOC, org_space_name
 
 from mobe.core.domain.cells.kinds.org.network.lifecycle.deletion import MIGRATION_DOC
@@ -119,11 +120,14 @@ def _closed_tailnets(service: Any) -> set[str] | None:
 
     if service._network_isolated:
         return set()
-    probe = getattr(service, "_network_probe", None) or (
-        lambda: service._tailnet_raw_call("membership-status", {})
-    )
+    probe = getattr(service, "_network_probe", None)
     try:
-        status = probe()
+        if probe is not None:
+            status = probe()
+        else:
+            status = service._tailnet_status(
+                AllLocal(), deadline=NETWORK_STATUS_PROBE_SECONDS
+            )
     except Exception as error:  # noqa: BLE001
         service._log(
             "warn",
@@ -132,6 +136,20 @@ def _closed_tailnets(service: Any) -> set[str] | None:
             code=getattr(error, "code", type(error).__name__),
         )
         return None
+    if isinstance(status, MembershipSnapshot):
+        if status.source == "unavailable":
+            service._log(
+                "warn",
+                "org",
+                "org.network.closed-unavailable",
+                code="MEMBERSHIP_NOT_INITIALIZED",
+            )
+            return None
+        return {
+            row.tailnet_id
+            for row in status.tailnets
+            if row.closed and isinstance(row.tailnet_id, str)
+        }
     rows = status.get("tailnets") if isinstance(status, dict) else None
     if not isinstance(rows, list):
         service._log(

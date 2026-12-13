@@ -32,6 +32,7 @@ import threading
 import time
 from typing import Any
 
+from mobe.core.runtime.ports import RootSpace
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
@@ -133,28 +134,20 @@ def authority_server_public(service: Any, tailnet_id: str) -> str:
 
     from ..service import OrgNetworkError
 
-    status = service._tailnet_call("membership-status", {"tailnetId": tailnet_id})
-    rows = status.get("tailnets") if isinstance(status, dict) else None
-    row = next(
-        (item for item in rows or [] if isinstance(item, dict) and item.get("tailnetId") == tailnet_id),
-        None,
-    )
-    if row is not None and row.get("closed") is True:
+    snapshot = service._tailnet_status(service._bind_scope(RootSpace(space_id=tailnet_id)))
+    if snapshot.source == "unavailable":
+        raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
+    row = snapshot.tailnet(tailnet_id)
+    if row is not None and row.closed is True:
         raise OrgNetworkError(
             ipc_errors.ORG_ALREADY_DELETED,
             f"tailnet {tailnet_id!r} is closed; the organization was deleted",
         )
-    authority = row.get("authorityDeviceId") if row is not None else None
-    members = row.get("members") if row is not None else None
-    for member in members if isinstance(members, list) else []:
-        if (
-            isinstance(member, dict)
-            and member.get("deviceId") == authority
-            and member.get("state") == "active"
-        ):
-            raw_key = member.get("serverPublic")
+    authority = row.authority_device_id if row is not None else None
+    for member in (row.members if row is not None else ()):
+        if member.device_id == authority and member.state == "active":
             try:
-                return validate_nodekey(raw_key)
+                return validate_nodekey(member.server_public)
             except ValueError:
                 pass
     raise OrgNetworkError(
@@ -315,29 +308,24 @@ def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> 
 
     if getattr(service, "_network_isolated", False):
         raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
-    tailnet_call = getattr(service, "_tailnet_call", None)
-    if not callable(tailnet_call):
+    status_fn = getattr(service, "_tailnet_status", None)
+    bind_fn = getattr(service, "_bind_scope", None)
+    if not callable(status_fn) or not callable(bind_fn):
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} tailnet authority unavailable")
-    status = tailnet_call("membership-status", {"tailnetId": tailnet_id})
-    rows = status.get("tailnets") if isinstance(status, dict) else None
-    table = next(
-        (
-            row
-            for row in rows or []
-            if isinstance(row, dict) and row.get("tailnetId") == tailnet_id
-        ),
-        None,
-    )
+    snapshot = status_fn(bind_fn(RootSpace(space_id=tailnet_id)))
+    if snapshot.source == "unavailable":
+        raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
+    table = snapshot.tailnet(tailnet_id)
     if table is None:
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org {org!r} tailnet authority table is missing on this device",
         )
-    if table.get("closed") is True:
+    if table.closed is True:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} tailnet is closed")
     node_id = getattr(service, "_node_id", None)
-    if table.get("role") != "authority" or (
-        isinstance(node_id, str) and node_id and table.get("authorityDeviceId") != node_id
+    if table.role != "authority" or (
+        isinstance(node_id, str) and node_id and table.authority_device_id != node_id
     ):
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",

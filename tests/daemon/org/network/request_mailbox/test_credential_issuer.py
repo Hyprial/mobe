@@ -265,7 +265,6 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
                 invalid_devices=InvalidDeviceDiagnostics(),
                 map_peer=lambda _p, _a: 41000,
                 read_own_address=lambda: authority.local["address"],
-                membership_request=authority.membership_request,
                 tailnet=make_tailnet_service(
                     owner_home,
                     rpc=rpc_for(mailbox),
@@ -505,7 +504,6 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             policy=sub_policy,
             map_peer=lambda _p, _a: 41000,
             read_own_address=lambda: authority.local["address"],
-            membership_request=authority.membership_request,
             tailnet=make_tailnet_service(
                 owner_home,
                 rpc=rpc_for(sidecar),

@@ -370,7 +370,7 @@ class _WiringTransportMixin:
         # derivation and cost the official listener (plan §A).
         forwarding_listen: tuple[str, ...] = ()
         if self._forwarding_automatic is not None:
-            from mobe.core.edge.services.forwarding.membership.settings import private_inbound
+            from mobe.core.edge.services.tailnet import private_inbound
             from mobe.core.edge.services.forwarding.policy import inbound_listener_from_target
             target = private_inbound(self.mobe_home)
             forwarding_listen = (inbound_listener_from_target(target),)

@@ -81,7 +81,6 @@ def _service(runtime: OrgFsRuntime, home: Path, owner: str, node_id: str,
         invalid_devices=InvalidDeviceQuarantine(),
         map_peer=lambda _peer, _address: 41000,
         read_own_address=lambda: membership.local["address"],
-        membership_request=membership.membership_request,
         tailnet=make_tailnet_service(
             home,
             rpc=membership.membership_request,

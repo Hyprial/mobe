@@ -41,7 +41,7 @@ __all__ = [
 
 #: ``LEFT_ORGS_RELPATH`` / ``left_orgs_path`` / ``read_left_orgs`` live in a
 #: leaf shared with the membership import (no cycle); re-exported here.
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import (  # noqa: E402
+from mobe.core.edge.services.tailnet import (  # noqa: E402
     LEFT_ORGS_RELPATH as LEFT_ORGS_RELPATH,
     left_orgs_path as left_orgs_path,
     read_left_orgs as read_left_orgs,

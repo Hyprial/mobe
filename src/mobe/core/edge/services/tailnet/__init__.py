@@ -3,6 +3,13 @@
 #   core/edge/services/tailnet/ (registered in DECLARED_CORE_FACES).
 # - Root contains only this public entry plus private implementation packages
 #   (lifecycle/, sidecar/, receipts/).
+# Decision record (tailnet-module-unification slice 4, 2026-12-13):
+# - Exposes consolidated offline maintenance, settings, left-orgs, and
+#   migration hardening helpers (OfflineMembership, TailnetRepinEngine,
+#   tailnet_settings, pin_authority, private_inbound, durable_json_write,
+#   read_left_orgs, offline_rows, space_skip_reason, select_authority,
+#   dedupe_rows, validate_row) on the declared tailnet public face without
+#   exposing repin on online TailnetPort.
 """Unified daemon tailnet lifecycle module public face."""
 
 from .lifecycle import (
@@ -13,6 +20,22 @@ from .lifecycle import (
     owner_for_key,
     public_observation,
     seed_members,
+)
+from .maintenance import (
+    LEFT_ORGS_RELPATH,
+    OfflineMembership,
+    TailnetRepinEngine,
+    dedupe_rows,
+    durable_json_write,
+    left_orgs_path,
+    offline_rows,
+    pin_authority,
+    private_inbound,
+    read_left_orgs,
+    select_authority,
+    space_skip_reason,
+    tailnet_settings,
+    validate_row,
 )
 from .receipts import (
     EXPIRED_REDEMPTION_TEXT,
@@ -37,24 +60,38 @@ from .sidecar import (
 __all__ = [
     "DeviceKeyReader",
     "EXPIRED_REDEMPTION_TEXT",
+    "LEFT_ORGS_RELPATH",
+    "OfflineMembership",
+    "TailnetRepinEngine",
     "TailnetService",
     "active_members",
     "bind",
     "candidates",
     "clear_degraded_redemption",
+    "dedupe_rows",
     "degraded_redemption_path",
+    "durable_json_write",
     "hold_stale_redemptions",
     "initialize_once",
+    "left_orgs_path",
+    "offline_rows",
     "owner_for_key",
     "parse_legacy_member",
+    "pin_authority",
+    "private_inbound",
     "public_observation",
     "read_degraded_redemption",
+    "read_left_orgs",
     "read_receipts",
     "receipt_path",
     "record_degraded_redemption",
     "redemption_retry_delay_ms",
     "seed_members",
+    "select_authority",
+    "space_skip_reason",
     "stale_redemption_code",
     "startup_exclusions",
+    "tailnet_settings",
     "validate_managed_listeners",
+    "validate_row",
 ]

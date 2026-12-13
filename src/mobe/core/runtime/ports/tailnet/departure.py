@@ -7,6 +7,11 @@
 # - Neither port calls back into OrgFS, Zenoh, or owner cell projections;
 #   upper layers pass immutable snapshots down and apply upper-layer writes
 #   between prepare_revoke, commit_revoke, and mark_revoke_projected.
+# Decision record (tailnet-module-unification slice 4, 2026-12-13):
+# - Adds DestroyPhase, DeleteConfirmation, DestroyReceipt, and the narrow
+#   TailnetDestroyPort Protocol for confirmed authority-side root shutdown
+#   (retaining the closed roster), inherited child zero-RPC no-op, and
+#   fail-closed refusal for personal account networks.
 """Cross-layer immutable departure value types and narrow tailnet Protocols."""
 
 from __future__ import annotations
@@ -18,6 +23,7 @@ from typing import Any, Literal, Protocol
 from .types import Binding, Op, _freeze, _mutable
 
 LeaveReason = Literal["local", "deleted"]
+DestroyPhase = Literal["shutdown", "inherited", "absent"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -394,14 +400,63 @@ class TailnetRevokePort(Protocol):
     def forget_removals(self, target: Binding) -> int: ...
 
 
+@dataclass(frozen=True, slots=True)
+class DeleteConfirmation:
+    """Immutable confirmed root-tailnet shutdown binding."""
+
+    expected_revision: int
+    authority_device_id: str
+    device_ids: tuple[str, ...] = ()
+    reason: str = "org-delete"
+    confirmed: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "device_ids", tuple(self.device_ids))
+
+
+@dataclass(frozen=True, slots=True)
+class DestroyReceipt:
+    """Immutable outcome of executing the Tailcat stage of network destruction."""
+
+    target: Binding
+    operation_id: str
+    tailnet_phase: DestroyPhase
+    tailnet_closed: bool
+    tailnet_forgotten: bool = False
+    result: Mapping[str, Any] | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "result", _freeze(self.result))
+
+    def to_result_dict(self) -> dict[str, Any] | None:
+        if self.result is None:
+            return None
+        return _mutable(self.result)
+
+
+class TailnetDestroyPort(Protocol):
+    """Authority-side root tailnet shutdown without local roster forgetting."""
+
+    def destroy(
+        self,
+        target: Binding,
+        confirmation: DeleteConfirmation | None,
+        op: Op,
+    ) -> DestroyReceipt: ...
+
+
 __all__ = [
     "ConfirmedDevices",
+    "DeleteConfirmation",
+    "DestroyPhase",
+    "DestroyReceipt",
     "LeaveReason",
     "LeaveReceipt",
     "LocalReferences",
     "RevokePlan",
     "RevokeReceipt",
     "RevokeRequest",
+    "TailnetDestroyPort",
     "TailnetLeavePort",
     "TailnetRevokePort",
 ]

@@ -25,11 +25,10 @@ from mobe.core.runtime.ports import LocalReferences, Op, TailnetError
 from mobe.identity import ACTION_LEAVE, RESOURCE_ORG_SELF, directory_owner_principal, org_space_name
 from mobe.kernel import atomic_json_write, fsync_directory
 
-from ..create.sub_org import effective_tailnet_id
 from ..directory import current_member_added_at
 from ..state import add_left_org, read_left_orgs
 from .binding import require_bound_org_cell
-from .deletion import depart_deleted_org
+from .deletion import depart_deleted_org, other_tailnet_ids
 
 
 def _path(home: Path, org: str) -> Path:
@@ -66,16 +65,6 @@ def require_settled_departure(service: Any, org: str) -> None:
         raise OrgNetworkError("unavailable", "Finish the local org departure before rejoining.")
 
 
-def _other_tailnet_ids(service: Any, *, exclude_org: str) -> tuple[str, ...]:
-    refs: list[str] = []
-    for other in service._orgs():
-        if other == exclude_org:
-            continue
-        space = service._require_space(other)
-        refs.append(effective_tailnet_id(service._fs, service._home, other, space_id=space.space_id))
-    return tuple(refs)
-
-
 def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     from ..service import OrgNetworkError
 
@@ -103,7 +92,7 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
         if tailnet_id == space.space_id and row.device_id == service._node_id
         and row.state == "active"
     ]
-    other_tailnets = _other_tailnet_ids(service, exclude_org=org)
+    other_tailnets = other_tailnet_ids(service, exclude_org=org)
     tailnet_unchanged = (
         not (target.kind == "root" and target.owns_network)
         or tailnet_id is None
@@ -195,7 +184,7 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
     )
     add_left_org(service._home, receipt["org"])
     target = _leave_target_from_operation(service, receipt, binding)
-    other_tailnets = _other_tailnet_ids(service, exclude_org=receipt["org"])
+    other_tailnets = other_tailnet_ids(service, exclude_org=receipt["org"])
     references = LocalReferences(other_tailnet_ids=other_tailnets)
     exclusive_root = (
         target.kind == "root"
@@ -256,7 +245,7 @@ def complete_leave(service: Any, org: str, operation_id: str) -> dict[str, Any]:
     add_left_org(service._home, receipt["org"])
     if receipt.get("tailnetUnchanged") is True:
         target = _leave_target_from_operation(service, receipt, binding)
-        other_tailnets = _other_tailnet_ids(service, exclude_org=receipt["org"])
+        other_tailnets = other_tailnet_ids(service, exclude_org=receipt["org"])
         service._tailnet_port().clear_local_redemption(
             target,
             LocalReferences(other_tailnet_ids=other_tailnets),

@@ -27,7 +27,7 @@ import time
 from typing import Any, Literal
 import uuid
 
-from mobe.core.edge.services.forwarding.membership.settings import (
+from ...maintenance import (
     durable_json_write as atomic_json_write,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError

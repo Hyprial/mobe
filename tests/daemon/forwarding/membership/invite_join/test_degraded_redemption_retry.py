@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+from mobe.core.edge.services.tailnet import durable_json_write
 from mobe.core.edge.services.tailnet import (
     TailnetService,
     degraded_redemption_path,

@@ -54,7 +54,6 @@ def _owner_service(owner_fs: Any, home: Path, logs: list[str]) -> OrgNetworkServ
         home=home,
         node_id="node-a",
         owner=OWNER,
-        membership_request=sidecar.membership_request,
         tailnet=make_tailnet_service(
             home,
             rpc=sidecar.membership_request,

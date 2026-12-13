@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.hardening.offline import OfflineMembership
+from mobe.core.edge.services.tailnet import OfflineMembership
 from mobe.core.app.composition.tailnet.startup import migrate_for_app
 from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError

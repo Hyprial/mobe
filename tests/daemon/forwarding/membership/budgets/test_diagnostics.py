@@ -56,12 +56,18 @@ def test_byte_count_survives_wire_domain_and_ipc(code, count, cause):
     def request(op, params):
         raise error
 
+    from pathlib import Path
+    from mobe.core.edge.services.tailnet import TailnetService
+
     service = object.__new__(OrgNetworkService)
-    service._membership_request = request
+    service._tailnet = TailnetService(home=Path("."), rpc=request)
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
 
     def handle(*args, **kwargs):
         try:
-            service._tailnet_call("invite-redeem", {})
+            service._tailnet_status()
         except OrgNetworkError as wrapped:
             raise _translate(wrapped) from wrapped
 

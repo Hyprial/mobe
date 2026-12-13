@@ -56,7 +56,6 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.services.forwarding.policy import (
     REQUEST_MEMBERSHIP_WAIT_SECONDS,
     ForwardingSidecarError,
-    membership_wait_seconds,
 )
 from mobe.core.domain.cells.kinds.org.network.directory import (
     InvalidDeviceQuarantine,
@@ -121,19 +120,6 @@ def _build_service(
 
     runtime = app._require_orgfs_runtime()
     fs = runtime.facade
-
-    def bounded_membership_request(op: str, params: dict, bound: float | None) -> dict:
-        app._start_forwarding_supervisor()
-        supervisor = getattr(app, '_forwarding_supervisor', None)
-        if supervisor is None:
-            raise ForwardingSidecarError('Tailnet sidecar unavailable.', code='MEMBERSHIP_NOT_INITIALIZED')
-        timeout = membership_wait_seconds(op, bound)
-        if service._join_budget is not None:
-            timeout = service._join_budget.remaining(op, timeout)
-        return supervisor.membership_request(op, params, timeout=timeout)
-
-    def membership_request(op: str, params: dict) -> dict:
-        return bounded_membership_request(op, params, membership_timeout)
 
     tailnet = getattr(app, "_tailnet_service", None)
 
@@ -279,7 +265,6 @@ def _build_service(
         request_redial=request_redial,
         read_own_address=read_own_address,
         forwarding_status=lambda: app._forwarding_status_json(),
-        membership_request=membership_request,
         tailnet=tailnet,
         start_tailnet=getattr(app, "_start_forwarding_supervisor", None),
         membership_timeout=membership_timeout,

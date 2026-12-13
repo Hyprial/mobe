@@ -32,19 +32,27 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from mobe.core.domain.cells.kinds.org.network.lifecycle.deletion import MIGRATION_DOC
+from mobe.core.runtime.ports import (
+    AllLocal,
+    Binding,
+    MembershipSnapshot,
+    RootSpace,
+    Scope,
+    StatusSelection,
+)
 
 _Logger = Callable[..., None]
 
 
 def authority_devices(
-    tailnet_call: Callable[[str, dict], dict],
+    status_reader: Callable[[StatusSelection], MembershipSnapshot],
     log: _Logger,
     node_id: str,
 ) -> dict[str, bool | None]:
     """Project each tailnet's authority onto the local device (read-only)."""
 
     try:
-        status = tailnet_call("membership-status", {})
+        snapshot = status_reader(AllLocal())
     except Exception as error:  # noqa: BLE001
         log(
             "warn",
@@ -53,18 +61,20 @@ def authority_devices(
             code=getattr(error, "code", type(error).__name__),
         )
         return {}
-    rows = status.get("tailnets") if isinstance(status, dict) else None
-    if not isinstance(rows, list):
-        log("warn", "org", "org.list.authority-unavailable", code="INVALID_STATUS")
+    if snapshot.source == "unavailable":
+        log(
+            "warn",
+            "org",
+            "org.list.authority-unavailable",
+            code="MEMBERSHIP_NOT_INITIALIZED",
+        )
         return {}
     authority: dict[str, bool | None] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        tailnet_id = row.get("tailnetId")
+    for row in snapshot.tailnets:
+        tailnet_id = row.tailnet_id
         if not isinstance(tailnet_id, str) or not tailnet_id:
             continue
-        authority_device_id = row.get("authorityDeviceId")
+        authority_device_id = row.authority_device_id
         authority[tailnet_id] = (
             authority_device_id == node_id
             if isinstance(authority_device_id, str) and authority_device_id
@@ -74,7 +84,8 @@ def authority_devices(
 
 
 def require_roster_write_authority(
-    tailnet_call: Callable[[str, dict], dict],
+    status_reader: Callable[[StatusSelection], MembershipSnapshot],
+    bind_scope: Callable[[Scope], Binding],
     org: str,
     tailnet_id: str,
     *,
@@ -85,20 +96,13 @@ def require_roster_write_authority(
     from ..service import OrgNetworkError
 
     try:
-        status = tailnet_call("membership-status", {"tailnetId": tailnet_id})
+        snapshot = status_reader(bind_scope(RootSpace(space_id=tailnet_id)))
     except OrgNetworkError as error:
         if error.code != "MEMBERSHIP_NOT_INITIALIZED":
             raise
-        status = None
-    rows = status.get("tailnets") if isinstance(status, dict) else None
-    table = next(
-        (
-            row
-            for row in rows or []
-            if isinstance(row, dict) and row.get("tailnetId") == tailnet_id
-        ),
-        None,
-    )
+        table = None
+    else:
+        table = None if snapshot.source == "unavailable" else snapshot.tailnet(tailnet_id)
     if table is None:
         if not inherited:
             return
@@ -107,8 +111,8 @@ def require_roster_write_authority(
             f"sub-org {org!r} roster writes need its inherited tailnet "
             f"{tailnet_id!r}, which this device does not hold (see {MIGRATION_DOC})",
         )
-    authority_device = table.get("authorityDeviceId")
-    if table.get("role") != "authority":
+    authority_device = table.authority_device_id
+    if table.role != "authority":
         raise OrgNetworkError(
             "ORG_ACTION_NOT_AUTHORIZED",
             f"org {org!r} roster writes stay on the pinned tailnet authority "

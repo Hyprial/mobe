@@ -27,14 +27,12 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 )
 from mobe.core.domain.cells.kinds.org.network.tailnet import TailnetLifecycle
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.settings import (
-    durable_json_write,
-    pin_authority,
-)
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.tailnet import (
     TailnetService,
     degraded_redemption_path,
+    durable_json_write,
+    pin_authority,
     receipt_path,
     record_degraded_redemption,
 )

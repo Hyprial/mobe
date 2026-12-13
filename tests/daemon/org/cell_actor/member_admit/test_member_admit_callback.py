@@ -33,7 +33,7 @@ from mobe.core.edge.services.forwarding import (
     ForwardingSidecarController,
     ForwardingSidecarSupervisor,
 )
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import left_orgs_path
+from mobe.core.domain.cells.kinds.org.network.state import left_orgs_path
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.identity import ORG_META_DOC
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
