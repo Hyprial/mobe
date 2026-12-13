@@ -584,11 +584,12 @@ the record, there is no separate list.
   method is implemented; implementing it replaces the binding and keeps the
   declaration.
 
-The declared-only methods are `conversations.recaps.list`,
+The declared-only methods are `conversations.block.edit`,
+`conversations.members.publish.set`, `conversations.recaps.list`,
 `conversations.recap.status`, `conversations.recap.request`,
 `conversations.recap.tags.add`, `conversations.unread.list`,
 `conversations.read.mark`, `conversations.title.set`, `conversations.find`,
-the `feed.*`, `notifications.*` and `avatar.*` families, `agent.library.list`,
+the `feed.*`, `feed.blocks.*`, `notifications.*` and `avatar.*` families, `agent.library.list`,
 `user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
 and `autoupdate.history`.
 
