@@ -572,4 +572,9 @@ NATIVE_ORIGINS_PART = {
     "core/app/session_plugins/impl/host.py": ("resident", ("new-module: background off-actor SessionPluginHost with dedup, coalescing, and retries (feed-recap slice 2)",)),
     "core/app/session_plugins/impl/wiring.py": ("resident", ("new-module: daemon composition wiring for session plugins (feed-recap slice 2)",)),
     "core/app/application/messaging/session_writes.py": ("resident", ("new-module: authenticated session block writes",)),
+    "core/edge/services/tailnet/lifecycle/departure/__init__.py": ("binding", ("new-module: tailnet departure lifecycle package entry (slice 3)",)),
+    "core/edge/services/tailnet/lifecycle/departure/journal.py": ("resident", ("new-module: callback-free durable removal journal for authority-side tailnet revokes (slice 3)",)),
+    "core/edge/services/tailnet/lifecycle/departure/leave.py": ("resident", ("new-module: tailcat-side local departure, authority pin lookup, and receipt cleanup (slice 3)",)),
+    "core/edge/services/tailnet/lifecycle/departure/revoke.py": ("resident", ("new-module: direct authority-side tailnet member-revoke operation (slice 3)",)),
+    "core/runtime/ports/tailnet/departure.py": ("resident", ("new-module: runtime tailnet immutable departure value types and Protocols (slice 3)",)),
 }
