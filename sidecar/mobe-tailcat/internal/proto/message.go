@@ -219,12 +219,20 @@ type Event struct {
 }
 
 // Capabilities is the fixed capability list announced on hello.
-var Capabilities = []string{
-	"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
-	"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1",
-	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
-	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
-	"mobile-expose-v1",
+var Capabilities = capabilities(Version)
+
+func capabilities(version int) []string {
+	control := "tailnet-control-v1"
+	if version == membership.DecisionProtocolVersion {
+		control = "tailnet-control-v2"
+	}
+	return []string{
+		"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
+		"tailnet-membership-v1", control, "unix-inbound-v1",
+		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
+		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
+		"mobile-expose-v1",
+	}
 }
 
 func Hello(sidecar, tailcat string) Event {

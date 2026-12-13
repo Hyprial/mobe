@@ -60,6 +60,11 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "join-ipc": MembershipBudget(110.0, ("join",)),
     "join-cli": MembershipBudget(120.0, ("join",)),
 })
+DECISION_MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
+    **MEMBERSHIP_BUDGETS,
+    "invite-decisions": MembershipBudget(10.0, ("invite-decisions",)),
+    "invite-withdraw": MembershipBudget(10.0, ("invite-withdraw",)),
+})
 MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
 
 MODEL_GATEWAY_KIND = "model-gateway"

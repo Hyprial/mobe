@@ -1,8 +1,21 @@
 package proto
 
 import (
+	"slices"
 	"testing"
 )
+
+func TestDecisionCapabilitiesAreStaged(t *testing.T) {
+	live := Hello("sidecar", "engine")
+	if live.V != 7 || !slices.Contains(live.Capabilities, "tailnet-control-v1") || slices.Contains(live.Capabilities, "tailnet-control-v2") {
+		t.Fatal("changed the serving hello before activation")
+	}
+	want := slices.Clone(live.Capabilities)
+	want[slices.Index(want, "tailnet-control-v1")] = "tailnet-control-v2"
+	if !slices.Equal(capabilities(8), want) || !slices.Equal(Hello("sidecar", "engine").Capabilities, live.Capabilities) {
+		t.Fatal("v8 must replace only the control capability")
+	}
+}
 
 func TestTransportDiagnosticContract(t *testing.T) {
 	for _, data := range []string{

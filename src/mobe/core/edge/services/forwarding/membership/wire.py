@@ -34,6 +34,8 @@ OPERATIONS = frozenset({
     "tailnet-shutdown", "tailnet-forget",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
+DECISION_OPERATIONS = OPERATIONS | {"invite-decisions", "invite-withdraw"}
+DECISION_CAPABILITIES = (CAPABILITIES - {"tailnet-control-v1"}) | {"tailnet-control-v2"}
 CONTROL_FRAME_MAX_BYTES = 1 << 20
 _ADMIT_DATA_KEYS = frozenset({"tailnetId", "spaceId", "inviteId", "owner", "deviceId", "peer"})
 _ADMIT_REPLY_CODES = frozenset({
