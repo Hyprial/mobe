@@ -442,7 +442,10 @@ def test_in_turn_abandon_retry_concurrency_and_replacement_safety(
                 with pytest.raises(OrgFsError):
                     future.result(timeout=5.0)
             assert discard_called.wait(timeout=5.0)
-            assert _wait_until(lambda: not (runtime._spaces_root / space_id).exists())
+            assert _wait_until(
+                lambda: not (runtime._spaces_root / space_id).exists()
+                and not facade._has_pending_abandon(space_id)
+            )
             assert held["owner"].effects.stopped()
 
             start_barrier = threading.Barrier(2)
@@ -790,7 +793,9 @@ def test_overloaded_abandon_lane_recovers_on_retry_without_exposing_store(
                 _run_in_actor_turn(
                     host, "org-cell-overload-test", lambda: facade.begin_join(space_id)
                 )
-            assert _wait_until(lambda: not space_dir.exists()), (
+            assert _wait_until(
+                lambda: not space_dir.exists() and not facade._has_pending_abandon(space_id)
+            ), (
                 "unscheduled pending abandon did not recover on retry after capacity returned"
             )
             facade.begin_join(space_id)
@@ -872,7 +877,9 @@ def test_timed_out_abandon_recovers_after_overloaded_reschedule_without_busy_spi
                 _run_in_actor_turn(
                     host, "org-cell-reschedule-test", lambda: facade.begin_join(space_id)
                 )
-            assert _wait_until(lambda: not space_dir.exists()), (
+            assert _wait_until(
+                lambda: not space_dir.exists() and not facade._has_pending_abandon(space_id)
+            ), (
                 "settled timed-out abandon did not recover on retry after OVERLOADED reschedule"
             )
             assert held["owner"].effects.stopped()

@@ -78,6 +78,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import threading
 import time
 import uuid
 from typing import Any, Callable, Mapping
@@ -278,23 +279,44 @@ class StateSpaces:
             )
         return info
 
-    def begin_join(self, space_id: str) -> None:
+    def begin_join(self, space_id: str, *, abandon_wait_timeout: float | None = None) -> None:
         """Open the temporary space a join fills (design §9 R5)."""
 
-        pending_abandon = False
-        with self._lock:
-            if space_id in self._spaces or space_id in self._beginning_joins:
-                raise OrgFsError("already-exists", {"spaceId": space_id})
-            if space_id in self._pending_abandons:
-                pending_abandon = True
-            else:
-                self._beginning_joins.add(space_id)
-        if pending_abandon:
+        wait_budget = (
+            max(0.0, abandon_wait_timeout)
+            if abandon_wait_timeout is not None
+            else (5.0 if threading.current_thread() is threading.main_thread() else None)
+        )
+        deadline: float | None = None
+        while True:
+            with self._lock:
+                if space_id in self._spaces or space_id in self._beginning_joins:
+                    raise OrgFsError("already-exists", {"spaceId": space_id})
+                pending_abandon = self._pending_abandons.get(space_id)
+                if pending_abandon is None:
+                    self._beginning_joins.add(space_id)
+                    break
             self._nudge_pending_abandon(space_id)
-            raise OrgFsError(
-                "unavailable",
-                {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
-            )
+            if wait_budget is None:
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
+                )
+            if deadline is None:
+                deadline = time.monotonic() + wait_budget
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0 or not pending_abandon.retired.wait(remaining):
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "message": "previous join cleanup is still in progress"},
+                )
+            if pending_abandon.error is not None:
+                if isinstance(pending_abandon.error, OrgFsError):
+                    raise pending_abandon.error
+                raise OrgFsError(
+                    "unavailable",
+                    {"spaceId": space_id, "message": "previous join cleanup failed"},
+                ) from pending_abandon.error
         try:
             store = self._store_factory(space_id, True)
             registry = DocRegistry(space_id, store, capacity=self._content_capacity)
@@ -413,6 +435,8 @@ class StateSpaces:
                     waiter = owner.waiters.pop(command.operation_id, None)
                     deferred_items.append((command, waiter))
                 owner.deferred.clear()
+            else:
+                abandon.scheduled = True
             self._joining.discard(space_id)
             self._spaces.pop(space_id, None)
             self._syncs.pop(space_id, None)
@@ -444,10 +468,9 @@ class StateSpaces:
             raise
         finally:
             with self._lock:
-                self._record_completed_abandon_locked(abandon)
-                if self._pending_abandons.get(space_id) is abandon:
-                    self._pending_abandons.pop(space_id, None)
-            abandon.done.set()
+                abandon.scheduled = False
+                self._retire_pending_abandon_locked(abandon)
+                abandon.done.set()
         return True
 
     @_facade_locked

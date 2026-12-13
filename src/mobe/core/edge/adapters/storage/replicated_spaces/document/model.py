@@ -240,6 +240,7 @@ class _AbandonedJoin:
     registry: Any
     deadline: float
     done: threading.Event = field(default_factory=threading.Event)
+    retired: threading.Event = field(default_factory=threading.Event)
     lock: threading.Lock = field(default_factory=threading.Lock)
     scheduled: bool = False
     stopped: bool = False
