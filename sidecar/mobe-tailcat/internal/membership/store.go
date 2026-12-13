@@ -116,7 +116,30 @@ func (m *Manager) backup() (string, error) {
 	}
 	return path, nil
 }
-func members(tn *Tailnet) []Member {
+func (tn *storedTailnet[I]) addRootMember(selfID string, s Sender, publicByServer map[string]string, derive Derive) error {
+	if derive == nil {
+		return fail("BAD_REQUEST")
+	}
+	derived, err := derive(s.ServerPublic)
+	if err != nil {
+		return err
+	}
+	local := tn.Members[selfID]
+	if local.ClientPublicByServer == nil {
+		return fail("MEMBERSHIP_STORE_INVALID")
+	}
+	tn.Revision++
+	local.ClientPublicByServer[s.ServerPublic] = derived
+	local.Revision = tn.Revision
+	tn.Members[selfID] = local
+	tn.Members[s.DeviceID] = Member{
+		Owner: s.Owner, DeviceID: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic,
+		ClientPublicByServer: publicByServer, Address: s.Address, State: "active", Revision: tn.Revision,
+	}
+	return nil
+}
+
+func members[I any](tn *storedTailnet[I]) []Member {
 	out := make([]Member, 0, len(tn.Members))
 	for _, m := range tn.Members {
 		out = append(out, m)
@@ -124,7 +147,7 @@ func members(tn *Tailnet) []Member {
 	sort.Slice(out, func(i, j int) bool { return out[i].DeviceID < out[j].DeviceID })
 	return out
 }
-func roster(tn *Tailnet) Roster {
+func roster[I any](tn *storedTailnet[I]) Roster {
 	return Roster{TailnetID: tn.TailnetID, Authority: tn.Authority, Revision: tn.Revision, Members: members(tn), LeaseSeconds: 300, Closed: tn.Closed, ClosedAtMs: tn.ClosedAtMs}
 }
 func (m *Manager) valid(tn *Tailnet, now time.Time) bool {
