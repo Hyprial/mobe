@@ -84,6 +84,10 @@ MEMBER = {
             "type": "boolean",
             "description": "Whether this member may add and remove members.",
         },
+        "canPublish": {
+            "type": "boolean",
+            "description": "Whether this member is on the conversation's publish whitelist.",
+        },
         "joinedAtMs": _MS,
         "addedBy": _STRING,
         "address": {

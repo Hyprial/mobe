@@ -186,8 +186,10 @@ class FacadeContent:
         space = self._space(space_id)
         self._ensure_writable(space)
         if blocks:
-            content = block_map.encode(block_map.decode(content))
-        if len(content.encode()) > ORGFS_TEXT_MAX:
+            content = block_map.encode(
+                block_map.decode(content, max_entry_bytes=ORGFS_TEXT_MAX)
+            )
+        elif len(content.encode("utf-8")) > ORGFS_TEXT_MAX:
             raise OrgFsError("too-large", {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"})
         existing: _Node | None
         try:
