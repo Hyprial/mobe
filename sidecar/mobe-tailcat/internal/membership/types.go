@@ -15,6 +15,7 @@ import (
 // ProtocolVersion is the sidecar stdio JSON-lines protocol version shared
 // by local membership requests and package proto.
 const ProtocolVersion = 7
+const DecisionProtocolVersion = 8
 const PeerVersion = 2
 
 const MaxFrame = 1 << 20
@@ -222,6 +223,11 @@ const InviteStateExpired = "expired"
 const InviteStateRedeemed = "redeemed"
 const InviteStateWithdrawn = "withdrawn"
 const MaxDecisionsPage = 64
+
+type DecisionsParams struct {
+	TailnetID string `json:"tailnetId"`
+	After     string `json:"after,omitempty"`
+}
 
 type WithdrawParams struct {
 	OperationID string `json:"operationId"`

@@ -74,6 +74,10 @@ func uniqueValue(d *json.Decoder) error {
 	return err
 }
 func required(data []byte, t reflect.Type) error {
+	return requireFields(data, t, false)
+}
+
+func requireFields(data []byte, t reflect.Type, exact bool) error {
 	if t.Kind() == reflect.Pointer && bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
 		return nil
 	}
@@ -105,9 +109,15 @@ func required(data []byte, t reflect.Type) error {
 				}
 				return fail("BAD_REQUEST")
 			}
-			if err := required(raw, f.Type); err != nil {
+			if err := requireFields(raw, f.Type, exact); err != nil {
 				return err
 			}
+			if exact {
+				delete(obj, tag[0])
+			}
+		}
+		if exact && len(obj) != 0 {
+			return fail("BAD_REQUEST")
 		}
 	case reflect.Slice:
 		if t.Elem().Kind() == reflect.Uint8 {
@@ -118,7 +128,7 @@ func required(data []byte, t reflect.Type) error {
 			return fail("BAD_REQUEST")
 		}
 		for _, r := range a {
-			if err := required(r, t.Elem()); err != nil {
+			if err := requireFields(r, t.Elem(), exact); err != nil {
 				return err
 			}
 		}
@@ -128,7 +138,7 @@ func required(data []byte, t reflect.Type) error {
 			return fail("BAD_REQUEST")
 		}
 		for _, r := range obj {
-			if err := required(r, t.Elem()); err != nil {
+			if err := requireFields(r, t.Elem(), exact); err != nil {
 				return err
 			}
 		}
@@ -136,10 +146,14 @@ func required(data []byte, t reflect.Type) error {
 	return nil
 }
 func decodeParams(data []byte, v any) error {
+	return decodeFields(data, v, false)
+}
+
+func decodeFields(data []byte, v any, exact bool) error {
 	if err := Decode(data, v); err != nil {
 		return err
 	}
-	return required(data, reflect.TypeOf(v))
+	return requireFields(data, reflect.TypeOf(v), exact)
 }
 func ID(s string, max int) bool { return s != "" && len(s) <= max && utf8.ValidString(s) }
 func validBareUID(s string) bool {
@@ -624,12 +638,35 @@ func Parse(data []byte, remote bool) (Request, error) {
 	return parseVersion(data, remote, version)
 }
 
+func ParseDecisionCommand(data []byte) (Request, error) {
+	return parseVersion(data, false, DecisionProtocolVersion)
+}
+
+func ValidateDecisionResult(op string, data []byte) error {
+	switch op {
+	case "invite-decisions":
+		var out InviteDecisionsResult
+		if decodeFields(data, &out, true) != nil || !validInviteDecisionsResult(out) {
+			return fail("BAD_REQUEST")
+		}
+	case "invite-withdraw":
+		var out WithdrawResult
+		if decodeFields(data, &out, true) != nil || !validWithdrawResult(out) {
+			return fail("BAD_REQUEST")
+		}
+	default:
+		return ValidateResult(op, data)
+	}
+	return nil
+}
+
 func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	var r Request
+	decisions := !remote && version == DecisionProtocolVersion
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	if err := required(data, reflect.TypeOf(Request{})); err != nil {
+	if err := requireFields(data, reflect.TypeOf(Request{}), decisions); err != nil {
 		return r, err
 	}
 	var envelope map[string]json.RawMessage
@@ -647,7 +684,8 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		}
 		return r, fail(code)
 	}
-	if !IsOp(r.Op) || !ID(r.RequestID, 128) {
+	decisionOp := decisions && (r.Op == "invite-decisions" || r.Op == "invite-withdraw")
+	if (!decisionOp && !IsOp(r.Op)) || !ID(r.RequestID, 128) {
 		return r, fail("BAD_REQUEST")
 	}
 	if remote {
@@ -678,6 +716,10 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		}{}
 	case "invite-create":
 		p = &CreateParams{}
+	case "invite-decisions":
+		p = &DecisionsParams{}
+	case "invite-withdraw":
+		p = &WithdrawParams{}
 	case "invite-redeem":
 		p = &RedeemParams{}
 	case "authority-repin":
@@ -689,7 +731,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	case admissionFetchOp:
 		p = &AdmissionFetchParams{}
 	}
-	if err := decodeParams(r.Params, p); err != nil {
+	if err := decodeFields(r.Params, p, decisions); err != nil {
 		return r, err
 	}
 	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
@@ -703,6 +745,23 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	}
 	var fields map[string]json.RawMessage
 	json.Unmarshal(r.Params, &fields)
+	if decisions {
+		switch params := p.(type) {
+		case *CreateParams:
+			bound := fields["boundOwner"] != nil || fields["boundSubject"] != nil || fields["boundClientPublic"] != nil
+			if bound && params.BoundOwner == "" {
+				return r, fail("BAD_REQUEST")
+			}
+		case *DecisionsParams:
+			if fields["after"] != nil && !ID(params.After, 128) {
+				return r, fail("BAD_REQUEST")
+			}
+		case *WithdrawParams:
+			if !ID(params.InviteID, 128) || !ID(params.Generation, 128) {
+				return r, fail("BAD_REQUEST")
+			}
+		}
+	}
 	if op, ok := fields["operationId"]; ok {
 		var s string
 		json.Unmarshal(op, &s)
