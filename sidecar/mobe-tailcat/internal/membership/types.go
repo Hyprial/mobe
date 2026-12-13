@@ -125,6 +125,14 @@ type Invite struct {
 	MasterPublic      string `json:"masterPublic,omitempty"`
 	ServerPublic      string `json:"serverPublic,omitempty"`
 }
+
+type InvitationRecord struct {
+	Invite
+	Generation string `json:"generation"`
+}
+
+type InvitationRecords map[string]InvitationRecord
+
 type InviteV3 struct {
 	Version     int       `json:"version"`
 	TailnetID   string    `json:"tailnetId"`
