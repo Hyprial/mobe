@@ -759,7 +759,7 @@ class OrgNetworkService(TailnetLifecycle):
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
 
-    def _join_with_retry(self, space_id: str) -> None:
+    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False) -> None:
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
         while True:
@@ -776,20 +776,28 @@ class OrgNetworkService(TailnetLifecycle):
                     self._join_budget.remaining(leg)
                 return
             except OrgFsError as error:
-                retryable = error.code == "no-holder-online" or (
-                    error.code == "not-a-member"
-                    and error.details.get("reason") == "supplier-not-online"
+                reason = error.details.get("reason")
+                awaiting_seat = (
+                    await_reconciliation and self._join_budget is not None
+                    and error.code == "not-a-member" and reason in (None, "not-a-member")
+                )
+                retryable = awaiting_seat or error.code == "no-holder-online" or (
+                    error.code == "not-a-member" and reason == "supplier-not-online"
                 )
                 if self._join_budget is not None:
                     self._join_budget.remaining(leg)
                 if not retryable:
                     raise
-                if time.monotonic() >= deadline:
-                    raise
                 wait = min(JOIN_RETRY_SECONDS, deadline - time.monotonic())
+                if wait <= 0:
+                    raise
                 if self._join_budget is not None:
                     wait = self._join_budget.remaining(leg, wait)
                 self._sleep(wait)
+                if awaiting_seat and time.monotonic() >= deadline:
+                    self._join_budget.remaining(leg)
+                    raise
+
     def _publish_into(self, org: str) -> bool:
         """Write this device's row into one org's directory.
 
