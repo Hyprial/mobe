@@ -75,6 +75,7 @@ class TailnetMaintenance:
             else 'unix:' + str(root / 'absent.sock')
         )
         environment = self.environ | {FORWARDING_TARGET_ENV: inbound_target}
+        environment.pop("MOBE_PROXY", None)
         launch = daemon_forwarding_environment(self.home, environment, node_id=record.device_id)
         up = json.loads(launch[FORWARDING_UP_ENV])
         up['slots'] = []

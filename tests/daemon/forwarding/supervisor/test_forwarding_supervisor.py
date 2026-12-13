@@ -25,11 +25,13 @@ from typing import Any
 from mobe.core.engine.policies import DEFAULT_POLICIES, PROCESS_LIFECYCLE
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 from mobe.core.edge.services.forwarding import (
     ForwardingControllerAuthority,
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
 )
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
@@ -416,7 +418,7 @@ def test_a_relaunch_recomputes_tcp_up_slots(generation_scheduler) -> None:
     supervisor = ForwardingSidecarSupervisor(
         {
             FORWARDING_UP_ENV: json.dumps(
-                {"v": 7, "op": "up", "slots": list(current[0])}
+                {"v": FORWARD_PROTOCOL_VERSION, "op": "up", "slots": list(current[0])}
             )
         },
         event_log=lambda *_args, **_fields: None,
@@ -460,7 +462,7 @@ def _app(tmp_path: Path, monkeypatch, *, command: str) -> DaemonApplication:
         "MOBE_FORWARDING_UP",
         json.dumps(
             {
-                "v": 7, "requestId": "up-fixture",
+                "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
                 "op": "up",
                 "keyFile": str(tmp_path / "device-key.json"),
                 "membershipStore": str(tmp_path / 'membership.json'),
@@ -481,7 +483,7 @@ def _app(tmp_path: Path, monkeypatch, *, command: str) -> DaemonApplication:
         state_dir=tmp_path / "daemon-state",
         socket_path=tmp_path / "daemon-state/daemon.sock",
         node_id="relaunch-node",
-        mobe_home=tmp_path / "home",
+        mobe_home=direct_sidecar_home(tmp_path),
         owner="tester",
     **_deep_module_daemon_dependencies())
 

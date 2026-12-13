@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
+from mobe.core.domain.messaging.conversations.record.kinds import tags_for
 from mobe.core.domain.cells.user_agent.local_target import canonical_user_end
 from mobe.kernel import is_agent_id_segment, is_group_id_segment, parse_user_uri
 
@@ -198,6 +199,8 @@ class GroupEntry:
     mentions: tuple[str, ...] = ()
     operation_key_sha256: str | None = None
     system: SystemEvent | None = None
+    kind: str = ENTRY_KIND
+    tags: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -212,7 +215,7 @@ class GroupEntry:
             "format": GROUP_RECORD_FORMAT,
             "entryId": self.entry_id,
             "conversationId": self.conversation_id,
-            "kind": ENTRY_KIND,
+            "kind": self.kind,
             "messageClass": self.message_class,
             "from": self.sender,
             "createdAtMs": self.created_at_ms,
@@ -226,6 +229,8 @@ class GroupEntry:
             "operationKeySha256": self.operation_key_sha256,
         }
         document.update({name: value for name, value in optional.items() if value is not None})
+        if self.kind == "recap":
+            document["tags"] = list(self.tags)
         if self.system is not None:
             document["system"] = self.system.to_json()
         else:
@@ -257,7 +262,8 @@ class GroupEntry:
     def _from_json(cls, document: Mapping[str, Any]) -> GroupEntry:
         if document.get("format") != GROUP_RECORD_FORMAT:
             raise _Invalid("format")
-        if document.get("kind") != ENTRY_KIND:
+        kind = document.get("kind")
+        if kind not in (ENTRY_KIND, "recap"):
             raise _Invalid("kind")
         conversation_id = _text(document, "conversationId")
         if not is_group_id_segment(conversation_id):
@@ -274,6 +280,10 @@ class GroupEntry:
             "from_address": _optional_text(document, "fromAddress"),
             "operation_key_sha256": _optional_text(document, "operationKeySha256"),
         }
+        if kind == "recap":
+            if message_class != CLASS_INTERACTION:
+                raise _Invalid("kind")
+            fields.update(kind=kind, tags=tags_for(kind, document.get("tags")))
         if "replyTo" in document:
             fields["reply_to"] = ReplyTo.from_json(document["replyTo"])
         if "mentions" in document:

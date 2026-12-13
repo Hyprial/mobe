@@ -331,6 +331,7 @@ HISTORICAL_ROWS = frozenset(
         'daemon/impl/adapters/common/transport/types.py',
         'daemon/impl/adapters/worker/control.py',
         'daemon/impl/updates/resolution.py',
+        "daemon/impl/forwarding/membership/projection.py",
     }
 )
 

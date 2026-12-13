@@ -28,6 +28,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from .environment import clear_update_environment
 from .receipt import InstallReceipt, read_install_receipt
 
 Json = dict[str, Any]
@@ -319,23 +320,6 @@ def uv_tool_dir_guard(
 
 
 APPLY_LOG_FILENAME = "autoupdate-apply.log"
-
-_JOB_ONLY_PROXY_KEYS = frozenset({"no_proxy", "http_proxy", "https_proxy", "all_proxy"})
-
-
-def clear_update_environment(environment: dict[str, str]) -> None:
-    """Strip one-shot job inputs from a prepared restart environment."""
-    from ..autoupdate import AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV
-
-    from_managed_job = environment.get(AUTOUPDATE_CHILD_ENV) == "1"
-    for name in (AUTOUPDATE_CHILD_ENV, AUTOUPDATE_TRIGGER_ENV):
-        environment.pop(name, None)
-    for key in list(environment):
-        lowered = key.lower()
-        if lowered == "mobe_proxy" or (
-            from_managed_job and lowered in _JOB_ONLY_PROXY_KEYS
-        ):
-            environment.pop(key, None)
 
 
 def spawn_pending_restart(state_dir: Path) -> int:

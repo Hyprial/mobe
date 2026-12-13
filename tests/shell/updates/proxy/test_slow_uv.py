@@ -15,6 +15,9 @@ import pytest
 
 from mobe.daemon import AUTOUPDATE_CHILD_ENV, updates
 
+DEPENDENCY = "/delay_dep-1-py3-none-any.whl"
+REMOTE_URL = f"http://dependency.invalid{DEPENDENCY}"
+
 
 def _wheel(name, dependency=""):
     data = io.BytesIO()
@@ -54,7 +57,7 @@ def slow_dependency():
             self.end_headers()
 
         def do_GET(self):
-            if self.path != "/delay_dep-1-py3-none-any.whl":
+            if self.path not in (DEPENDENCY, REMOTE_URL):
                 self.send_error(404)
                 return
             self.do_HEAD()
@@ -72,10 +75,7 @@ def slow_dependency():
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield (
-                f"http://localhost:{server.server_port}/delay_dep-1-py3-none-any.whl",
-                starts,
-            )
+            yield f"http://localhost:{server.server_port}", starts
         finally:
             server.shutdown()
             thread.join(timeout=3)
@@ -83,12 +83,14 @@ def slow_dependency():
 
 
 @pytest.mark.parametrize("read_limit,expected_timeout", [("1", True), ("5", False)])
+@pytest.mark.parametrize("proxied", [False, True], ids=["loopback", "proxy"])
 def test_uv_child_reads_a_slow_body_within_its_own_limit(
-    tmp_path, slow_dependency, read_limit, expected_timeout
+    tmp_path, slow_dependency, read_limit, expected_timeout, proxied
 ):
     uv = shutil.which("uv")
     assert uv, "the test requires the project uv executable"
-    url, starts = slow_dependency
+    endpoint, starts = slow_dependency
+    url = REMOTE_URL if proxied else endpoint + DEPENDENCY
     package = tmp_path / "slow_fixture-1-py3-none-any.whl"
     package.write_bytes(_wheel("slow_fixture", f"Requires-Dist: delay-dep @ {url}\n"))
     isolated = {
@@ -109,7 +111,7 @@ def test_uv_child_reads_a_slow_body_within_its_own_limit(
         "NO_PROXY": "localhost",
         "no_proxy": "localhost",
         AUTOUPDATE_CHILD_ENV: "1",
-        "MOBE_PROXY": "http://localhost:1",
+        "MOBE_PROXY": endpoint if proxied else "http://localhost:1",
     }
     if "SYSTEMROOT" in os.environ:
         isolated["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
@@ -124,8 +126,9 @@ def test_uv_child_reads_a_slow_body_within_its_own_limit(
         capture_output=True,
         timeout=25,
     )
-    assert starts
+    assert set(starts) == {REMOTE_URL if proxied else DEPENDENCY}
     if expected_timeout:
+        assert len(starts) == 1
         assert result.returncode != 0
         assert any(word in result.stderr.lower() for word in (b"timeout", b"timed out"))
     else:

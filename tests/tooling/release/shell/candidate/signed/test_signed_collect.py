@@ -259,3 +259,14 @@ def test_without_the_switch_verify_bundle_runs_the_archive_scan_and_fails_with_i
     failed = run_script(repo, [], path, {"FAKE_FAIL": "archives"})
     assert failed.returncode == 1
     assert _summary(failed.stdout)["verify_bundle"] == "FAILED"
+
+
+@pytest.mark.parametrize("key", ["seed_verified_mismatch", "verified_seed_mismatch"])
+def test_seed_evidence_mismatch_prevents_collection(tmp_path: Path, key: str) -> None:
+    repo, head, path = _setup(tmp_path)
+    result = run_script(repo, _signed(head), path, {"FAKE_FAIL": key})
+    assert result.returncode == 1
+    assert _summary(result.stdout)["collect"] == "FAILED"
+    assert "seedSha256" in result.stdout
+    assert not list(_out(repo).glob("*.dmg"))
+    assert not (_out(repo) / "SHA256SUMS").exists()

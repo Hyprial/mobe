@@ -1,0 +1,199 @@
+"""One OrgFS content CRDT per conversation, shared by direct and group writes.
+
+Values are individually serialized so a concurrent change to a different
+block survives. Only read-back of the exact stored payload can release a
+delivery body. Independent mutations use independent keys in the same map.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections import OrderedDict
+from collections.abc import Callable, Sequence
+from typing import Any
+
+from mobe.core.domain.messaging.conversations.record.contracts import (
+    RecordEntry,
+    RecordRef,
+    RecordUnavailable,
+)
+from mobe.core.runtime.ports import StorageError
+
+ROOT = "conversations"
+SUFFIX = ".blocks"
+ENTRY_MAX_BYTES = 3 * 1024 * 1024
+READ_CACHE_FILES = 8
+_FILE_LOCK = threading.RLock()
+type BlockMap = dict[str, str]
+
+
+def block_path(conversation_id: str) -> str:
+    if not conversation_id or "/" in conversation_id or "\\" in conversation_id:
+        raise ValueError("invalid conversation id")
+    return f"{ROOT}/{conversation_id}{SUFFIX}"
+
+
+def decode_blocks(content: str) -> BlockMap:
+    try:
+        values = json.loads(content)
+    except ValueError as error:
+        raise RecordUnavailable("invalid-block-document") from error
+    if not isinstance(values, dict) or not all(isinstance(v, str) for v in values.values()):
+        raise RecordUnavailable("invalid-block-document")
+    return values
+
+
+def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
+    try:
+        content, _ = fs.read_text(space, block_path(conversation_id))
+    except StorageError as error:
+        if error.code == "unknown-doc":
+            return {}
+        raise
+    return decode_blocks(content)
+
+
+def update_blocks(
+    fs: Any, space: str, conversation_id: str, change: Callable[[BlockMap], None],
+) -> BlockMap:
+    """Change only the addressed map keys, with a local snapshot precondition."""
+
+    path = block_path(conversation_id)
+    with _FILE_LOCK:
+        try:
+            snapshot = fs.read_text_snapshot(space, path)
+        except StorageError as error:
+            if error.code != "unknown-doc":
+                raise
+            before: BlockMap = {}
+            version = None
+        else:
+            before = decode_blocks(snapshot.content)
+            version = snapshot.version
+        values = before.copy()
+        change(values)
+        if values == before:
+            return before
+        if version is None:
+            try:
+                fs.mkdir(space, ROOT)
+            except StorageError as error:
+                if error.code != "invalid-argument":
+                    raise
+        fs.write_text(
+            space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+            blocks=True, expect_version=version, create_only=version is None,
+        )
+        stored = read_blocks(fs, space, conversation_id)
+        if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
+            raise RecordUnavailable("block-read-back-mismatch")
+        return stored
+
+
+def append_blocks(fs: Any, space: str, conversation_id: str, items: BlockMap) -> BlockMap:
+    def insert(values: BlockMap) -> None:
+        for key, value in items.items():
+            values.setdefault(key, value)
+
+    return update_blocks(fs, space, conversation_id, insert)
+
+
+def parse_records(content: str) -> dict[str, RecordEntry]:
+    """One body per message, retaining the independent delivery source keys."""
+
+    records = {}
+    for block_id, value in decode_blocks(content).items():
+        entry = RecordEntry.from_line(value)
+        if entry is None or entry.message_id != block_id:
+            continue
+        records[entry.key] = entry
+        raw = json.loads(value)
+        for source in raw.get("sources", []):
+            if not isinstance(source, dict) or set(source) != _SOURCE_FIELDS:
+                continue
+            copy = RecordEntry.from_line(json.dumps({**raw, **source}))
+            if copy is not None:
+                records[copy.key] = copy
+    return records
+
+
+_SOURCE_FIELDS = {"source", "position", "key", "recordedAtMs"}
+
+
+def _record(values: BlockMap, entry: RecordEntry) -> None:
+    value = values.get(entry.message_id)
+    if value is None:
+        values[entry.message_id] = entry.to_line().rstrip()
+        return
+    stored = RecordEntry.from_line(value)
+    if stored is None or (stored.sender, stored.recipient, stored.cell_id) != (
+        entry.sender, entry.recipient, entry.cell_id
+    ):
+        raise RecordUnavailable("conflicting-block")
+    if stored.key == entry.key or stored.body != entry.body or stored.payload_sha256 != entry.payload_sha256:
+        return
+    raw = json.loads(value)
+    sources = raw.setdefault("sources", [])
+    if all(source["key"] != entry.key for source in sources):
+        sources.append({k: v for k, v in entry.to_json().items() if k in _SOURCE_FIELDS})
+        values[entry.message_id] = json.dumps(raw, sort_keys=True, separators=(",", ":"))
+
+
+class BlockStore:
+    """Direct conversation writer and body reference resolver."""
+
+    def __init__(
+        self, *, fs: Callable[[], Any], space_for: Callable[[str], str | None],
+    ) -> None:
+        self._fs = fs
+        self._space_for = space_for
+        self._lock = threading.Lock()
+        self._cache: OrderedDict[tuple[str, str], tuple[str, dict[str, RecordEntry]]] = OrderedDict()
+
+    def append(
+        self, authority: str, cell_id: str, entries: Sequence[RecordEntry],
+    ) -> dict[str, tuple[RecordRef, RecordEntry]]:
+        try:
+            fs, space = self._fs(), self._space_for(authority)
+            if not space:
+                raise RecordUnavailable("no-owner-home-space")
+
+            def record(values: BlockMap) -> None:
+                for entry in entries:
+                    if entry.cell_id != cell_id:
+                        raise ValueError("wrong conversation")
+                    _record(values, entry)
+
+            stored = update_blocks(fs, space, cell_id, record)
+            result = {}
+            for entry in entries:
+                block = RecordEntry.from_line(stored[entry.message_id])
+                if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
+                    raise RecordUnavailable("invalid-message-block")
+                result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
+            return result
+        except (OSError, StorageError, ValueError, KeyError) as error:
+            raise RecordUnavailable(str(getattr(error, "code", type(error).__name__))) from error
+
+    def read(self, ref: RecordRef) -> RecordEntry | None:
+        if not ref.path.endswith(SUFFIX):
+            return None
+        try:
+            fs = self._fs()
+            version = str(fs.stat(ref.space_id, ref.path).version)
+            key = (ref.space_id, ref.path)
+            with self._lock:
+                cached = self._cache.get(key)
+            if cached is not None and cached[0] == version:
+                return cached[1].get(ref.key)
+            content, read_version = fs.read_text(ref.space_id, ref.path)
+            entries = parse_records(content)
+            with self._lock:
+                self._cache[key] = (str(read_version), entries)
+                self._cache.move_to_end(key)
+                while len(self._cache) > READ_CACHE_FILES:
+                    self._cache.popitem(last=False)
+            return entries.get(ref.key)
+        except (OSError, StorageError, RecordUnavailable):
+            return None

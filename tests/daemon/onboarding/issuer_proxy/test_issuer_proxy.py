@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import os
 from pathlib import Path
 import time
@@ -105,22 +106,29 @@ def test_issuer_transport_legacy_no_home_and_explicit_injected_transport_keep_wo
         assert len(proxy.requests) == 2
 
     ca_seen: list[str] = []
+    contexts = []
     real_ssl_ctx = __import__("ssl").create_default_context
 
     def _spy_ssl_context(*, cafile: str | None = None, **kwargs: object) -> object:
         if cafile is not None:
             ca_seen.append(cafile)
-        return real_ssl_ctx(**kwargs)
+        ctx = real_ssl_ctx(**kwargs)
+        if cafile is not None:
+            contexts.append(ctx)
+        return ctx
 
     monkeypatch.setattr("ssl.create_default_context", _spy_ssl_context)
     ca_file = str(tmp_path / "ca.pem")
+    policy = issuer_transport({}, home=make_private_home(tmp_path, "explicit-ca"))
     dynamic_with_ca = HttpTransport(
         ca_bundle=ca_file,
-        proxy_handler_factory=lambda: urllib.request.ProxyHandler({}),
+        proxy_handler_factory=policy.proxy_handler_factory,
     )
     opener = dynamic_with_ca.build_opener()
-    assert opener is not None
+    secure_handlers = [h for h in opener.handlers if isinstance(h, urllib.request.HTTPSHandler)]
+    assert len(secure_handlers) == 1
     assert ca_seen == [ca_file]
+    assert secure_handlers[0]._context is contexts[0]
 
 
 def test_prelogin_save_re_evaluates_new_login_while_active_login_stays_on_original_snapshot(
@@ -213,6 +221,11 @@ def test_prelogin_save_re_evaluates_new_login_while_active_login_stays_on_origin
             assert done_second.state == "committed"
         second.close()
         assert len(proxy_b.requests) == 4
+
+
+def test_daemon_verifier_requires_an_explicit_home() -> None:
+    with pytest.raises(TypeError, match="home"):
+        org_request_verifier_factory()
 
 
 def test_mailbox_and_jwks_re_evaluate_on_new_work_and_fail_closed_when_unavailable(
@@ -513,10 +526,11 @@ def test_off_ignores_ambient_proxy_and_unavailable_never_falls_back_to_direct(
     responder = SyntheticIssuerResponder()
     direct_seen: list[str] = []
 
-    class _DirectRecorder(urllib.request.HTTPHandler):
-        def http_open(self, req: urllib.request.Request) -> Any:
-            direct_seen.append(req.host)
-            raise OSError("direct-probe-reached")
+    def record(connection: http.client.HTTPConnection) -> None:
+        direct_seen.append(connection.host)
+        raise OSError("direct-probe-reached")
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", record)
 
     with RecordingHttpProxy(responder, name="ambient-proxy") as ambient_proxy:
         DaemonProxy.for_home(home, environ={}).set(
@@ -526,7 +540,7 @@ def test_off_ignores_ambient_proxy_and_unavailable_never_falls_back_to_direct(
             {"HTTPS_PROXY": ambient_proxy.url, "ALL_PROXY": ambient_proxy.url},
             home=home,
         )
-        opener = off_transport.build_opener(_DirectRecorder())
+        opener = off_transport.build_opener()
         with pytest.raises(urllib.error.URLError) as direct_err:
             opener.open(f"{REMOTE_ISSUER}/.well-known/openid-configuration", timeout=2.0)
         assert direct_seen == ["issuer.example"]

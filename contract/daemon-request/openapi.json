@@ -34411,6 +34411,13 @@
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   }
                 },
+                "group-page-with-recap": {
+                  "description": "the release group with worker's published recap block and a newer draft recap block",
+                  "summary": "group-page-with-recap",
+                  "value": {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  }
+                },
                 "one-message": {
                   "description": "one page of the owner's conversation cell",
                   "summary": "one-message",
@@ -34447,6 +34454,9 @@
                   },
                   {
                     "conversationId": "c.conversationoneaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   },
                   {
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
@@ -34692,6 +34702,156 @@
                       "ok": true,
                       "pageCompleteness": "complete",
                       "recordAvailable": true
+                    },
+                    {
+                      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                      "entries": [
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice created the group \"release\"",
+                          "messageClass": "system",
+                          "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                          "origin": {},
+                          "system": {
+                            "event": "created",
+                            "memberId": "user:alice"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120001,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice added worker",
+                          "messageClass": "system",
+                          "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                          "origin": {},
+                          "system": {
+                            "event": "member-added",
+                            "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000120002,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "alice added reviewer",
+                          "messageClass": "system",
+                          "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                          "origin": {},
+                          "system": {
+                            "event": "member-added",
+                            "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000180000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "message",
+                          "message": "please cut the release",
+                          "messageClass": "interaction",
+                          "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                          "origin": {},
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000240000,
+                          "from": "user:alice",
+                          "intent": "reply",
+                          "kind": "message",
+                          "mentions": [
+                            "a.workeraaaaaaaaaaaaaaaaaaaa"
+                          ],
+                          "message": "please tag the release",
+                          "messageClass": "interaction",
+                          "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                          "origin": {},
+                          "replyTo": {
+                            "excerpt": "please cut the release",
+                            "from": "user:alice",
+                            "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000300000,
+                          "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "intent": "reply",
+                          "kind": "message",
+                          "message": "tag is pushed",
+                          "messageClass": "interaction",
+                          "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                          "origin": {},
+                          "replyTo": {
+                            "excerpt": "please tag the release",
+                            "from": "user:alice",
+                            "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                          },
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000360000,
+                          "editedAtMs": 1790000362000,
+                          "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                          "intent": "request",
+                          "kind": "recap",
+                          "message": "worker cut the release branch and is tagging it at alice's request.",
+                          "messageClass": "interaction",
+                          "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                          "origin": {},
+                          "published": true,
+                          "publishedAtMs": 1790000365000,
+                          "publishedBy": "user:alice",
+                          "tags": [
+                            "release",
+                            "tagging"
+                          ],
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        },
+                        {
+                          "author": "user:alice",
+                          "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                          "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                          "createdAtMs": 1790000480000,
+                          "from": "user:alice",
+                          "intent": "request",
+                          "kind": "recap",
+                          "message": "reviewer was removed and added back to the release group.",
+                          "messageClass": "interaction",
+                          "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                          "origin": {},
+                          "published": false,
+                          "tags": [],
+                          "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                        }
+                      ],
+                      "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                      "memberNames": {
+                        "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+                        "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+                        "user:alice": "alice"
+                      },
+                      "nextCursor": null,
+                      "ok": true,
+                      "pageCompleteness": "complete",
+                      "recordAvailable": true
                     }
                   ],
                   "properties": {
@@ -34704,6 +34864,16 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "author": {
+                            "description": "Stable principal id (user:<owner> or a.<id>) of the block author.",
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "blockId": {
+                            "description": "Block identity in the conversation document; equals messageId.",
+                            "minLength": 1,
+                            "type": "string"
+                          },
                           "bodyOmitted": {
                             "description": "Present only when the conversation record holds this message without its body and the local queue no longer holds the body: message is then empty and this names why the body was not recorded (redacted, redaction-invalid, too-large; other devices may write other reasons).",
                             "minLength": 1,
@@ -34716,6 +34886,11 @@
                           "createdAtMs": {
                             "type": "integer"
                           },
+                          "editedAtMs": {
+                            "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
                           "from": {
                             "type": "string"
                           },
@@ -34726,7 +34901,10 @@
                             ]
                           },
                           "kind": {
-                            "const": "message"
+                            "enum": [
+                              "message",
+                              "recap"
+                            ]
                           },
                           "mentions": {
                             "description": "Group entries only: the member ids this message names.",
@@ -34761,6 +34939,20 @@
                               ]
                             },
                             "type": "object"
+                          },
+                          "published": {
+                            "description": "Whether this recap block is currently published to the feed.",
+                            "type": "boolean"
+                          },
+                          "publishedAtMs": {
+                            "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
+                            "minimum": 0,
+                            "type": "integer"
+                          },
+                          "publishedBy": {
+                            "description": "Stable principal id that published this recap block.",
+                            "minLength": 1,
+                            "type": "string"
                           },
                           "replyTo": {
                             "additionalProperties": false,
@@ -34809,6 +35001,17 @@
                               "memberId"
                             ],
                             "type": "object"
+                          },
+                          "tags": {
+                            "description": "Normalized tags attached to a recap block.",
+                            "items": {
+                              "maxLength": 32,
+                              "minLength": 1,
+                              "pattern": "^[^#\\s]+$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "type": "array"
                           },
                           "to": {
                             "type": "string"
@@ -35461,6 +35664,164 @@
                     "from": "user:alice",
                     "messageId": "177b169b-10bc-5b64-b466-385489614053"
                   },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                }
+              ],
+              "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "memberNames": {
+                "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+                "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+                "user:alice": "alice"
+              },
+              "nextCursor": null,
+              "ok": true,
+              "pageCompleteness": "complete",
+              "recordAvailable": true
+            }
+          },
+          {
+            "description": "the release group with worker's published recap block and a newer draft recap block",
+            "kind": "success",
+            "name": "group-page-with-recap",
+            "params": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "result": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "entries": [
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice created the group \"release\"",
+                  "messageClass": "system",
+                  "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                  "origin": {},
+                  "system": {
+                    "event": "created",
+                    "memberId": "user:alice"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120001,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice added worker",
+                  "messageClass": "system",
+                  "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                  "origin": {},
+                  "system": {
+                    "event": "member-added",
+                    "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000120002,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "alice added reviewer",
+                  "messageClass": "system",
+                  "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                  "origin": {},
+                  "system": {
+                    "event": "member-added",
+                    "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000180000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "message",
+                  "message": "please cut the release",
+                  "messageClass": "interaction",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                  "origin": {},
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000240000,
+                  "from": "user:alice",
+                  "intent": "reply",
+                  "kind": "message",
+                  "mentions": [
+                    "a.workeraaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  "message": "please tag the release",
+                  "messageClass": "interaction",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                  "origin": {},
+                  "replyTo": {
+                    "excerpt": "please cut the release",
+                    "from": "user:alice",
+                    "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000300000,
+                  "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "intent": "reply",
+                  "kind": "message",
+                  "message": "tag is pushed",
+                  "messageClass": "interaction",
+                  "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                  "origin": {},
+                  "replyTo": {
+                    "excerpt": "please tag the release",
+                    "from": "user:alice",
+                    "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                  },
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000360000,
+                  "editedAtMs": 1790000362000,
+                  "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                  "intent": "request",
+                  "kind": "recap",
+                  "message": "worker cut the release branch and is tagging it at alice's request.",
+                  "messageClass": "interaction",
+                  "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                  "origin": {},
+                  "published": true,
+                  "publishedAtMs": 1790000365000,
+                  "publishedBy": "user:alice",
+                  "tags": [
+                    "release",
+                    "tagging"
+                  ],
+                  "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                },
+                {
+                  "author": "user:alice",
+                  "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                  "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                  "createdAtMs": 1790000480000,
+                  "from": "user:alice",
+                  "intent": "request",
+                  "kind": "recap",
+                  "message": "reviewer was removed and added back to the release group.",
+                  "messageClass": "interaction",
+                  "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                  "origin": {},
+                  "published": false,
+                  "tags": [],
                   "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
                 }
               ],
@@ -37835,6 +38196,13 @@
                     "pattern": "^[A-Za-z0-9_-]+$",
                     "type": "string"
                   },
+                  "kind": {
+                    "description": "Block kind written to the conversation; omitted means message.",
+                    "enum": [
+                      "message",
+                      "recap"
+                    ]
+                  },
                   "mentions": {
                     "items": {
                       "description": "A current member's id as conversations.get names it.",
@@ -37857,6 +38225,17 @@
                     "minLength": 1,
                     "pattern": "\\S",
                     "type": "string"
+                  },
+                  "tags": {
+                    "description": "Normalized tags attached when posting a recap block.",
+                    "items": {
+                      "maxLength": 32,
+                      "minLength": 1,
+                      "pattern": "^[^#\\s]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 8,
+                    "type": "array"
                   }
                 },
                 "required": [
@@ -53875,6 +54254,26 @@
                       }
                     ]
                   },
+                  "kind": {
+                    "allOf": [
+                      {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      },
+                      {
+                        "enum": [
+                          "message",
+                          "recap"
+                        ]
+                      }
+                    ]
+                  },
                   "message": {
                     "allOf": [
                       {
@@ -53909,6 +54308,30 @@
                         "minLength": 1,
                         "pattern": "\\S",
                         "type": "string"
+                      }
+                    ]
+                  },
+                  "tags": {
+                    "allOf": [
+                      {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "object",
+                          "array",
+                          "null"
+                        ]
+                      },
+                      {
+                        "items": {
+                          "maxLength": 32,
+                          "minLength": 1,
+                          "pattern": "^[^#\\s]+$",
+                          "type": "string"
+                        },
+                        "maxItems": 8,
+                        "type": "array"
                       }
                     ]
                   },
@@ -55508,6 +55931,12 @@
                 "pattern": "^[A-Za-z0-9_-]+$",
                 "type": "string"
               },
+              "kind": {
+                "enum": [
+                  "message",
+                  "recap"
+                ]
+              },
               "message": {
                 "minLength": 1,
                 "type": "string"
@@ -55516,6 +55945,16 @@
                 "minLength": 1,
                 "pattern": "\\S",
                 "type": "string"
+              },
+              "tags": {
+                "items": {
+                  "maxLength": 32,
+                  "minLength": 1,
+                  "pattern": "^[^#\\s]+$",
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
               },
               "to": {
                 "items": {
@@ -97450,11 +97889,11 @@
                           "accounts": [],
                           "canAddAccount": false,
                           "canImportKey": true,
-                          "canSetEnabled": false,
+                          "canSetEnabled": true,
                           "keys": [
                             {
                               "canRemove": true,
-                              "canSetEnabled": false,
+                              "canSetEnabled": true,
                               "keyId": "sample-key-id"
                             }
                           ],
@@ -97819,11 +98258,11 @@
                   "accounts": [],
                   "canAddAccount": false,
                   "canImportKey": true,
-                  "canSetEnabled": false,
+                  "canSetEnabled": true,
                   "keys": [
                     {
                       "canRemove": true,
-                      "canSetEnabled": false,
+                      "canSetEnabled": true,
                       "keyId": "sample-key-id"
                     }
                   ],
@@ -98333,6 +98772,14 @@
                     "provider": "example"
                   }
                 },
+                "catalog-subscription": {
+                  "description": "Start sign-in for the subscription offered by the directory.",
+                  "summary": "catalog-subscription",
+                  "value": {
+                    "kind": "subscription",
+                    "provider": "example-sub"
+                  }
+                },
                 "denied": {
                   "description": "Only an admitted local operator may access accounts.",
                   "summary": "denied",
@@ -98380,6 +98827,10 @@
                   {
                     "kind": "subscription",
                     "provider": "example"
+                  },
+                  {
+                    "kind": "subscription",
+                    "provider": "example-sub"
                   },
                   {
                     "kind": "subscription",
@@ -98470,6 +98921,12 @@
                 "schema": {
                   "additionalProperties": false,
                   "examples": [
+                    {
+                      "operationId": "example-flow",
+                      "state": "waiting",
+                      "userCode": "AB-CD",
+                      "verificationUrl": "https://example.test/device"
+                    },
                     {
                       "operationId": "example-flow",
                       "state": "waiting",
@@ -98805,6 +99262,21 @@
             "params": {
               "kind": "subscription",
               "provider": "example"
+            }
+          },
+          {
+            "description": "Start sign-in for the subscription offered by the directory.",
+            "kind": "success",
+            "name": "catalog-subscription",
+            "params": {
+              "kind": "subscription",
+              "provider": "example-sub"
+            },
+            "result": {
+              "operationId": "example-flow",
+              "state": "waiting",
+              "userCode": "AB-CD",
+              "verificationUrl": "https://example.test/device"
             }
           },
           {
@@ -100295,6 +100767,689 @@
             "params": {
               "keyId": "sample-key-id",
               "provider": "example"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/user.provider.setEnabled": {
+      "post": {
+        "operationId": "user.provider.setEnabled",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "accepted": {
+                  "description": "Local operator request.",
+                  "summary": "accepted",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "denied": {
+                  "description": "Only an admitted local operator may access accounts.",
+                  "summary": "denied",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "key-disabled": {
+                  "description": "Disable a single API key.",
+                  "summary": "key-disabled",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "last-key": {
+                  "description": "Cannot disable the last active key in use.",
+                  "summary": "last-key",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "ledger-unavailable": {
+                  "description": "Local grant ownership cannot be determined.",
+                  "summary": "ledger-unavailable",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "managed": {
+                  "description": "Managed or ambiguous grant entries cannot be changed directly.",
+                  "summary": "managed",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "missing": {
+                  "description": "Target entry or key does not exist.",
+                  "summary": "missing",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "unavailable": {
+                  "description": "Account service unavailable.",
+                  "summary": "unavailable",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                },
+                "unknown-outcome": {
+                  "description": "Switch outcome could not be confirmed on re-read.",
+                  "summary": "unknown-outcome",
+                  "value": {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                },
+                "unsupported": {
+                  "description": "Gateway version does not support enabled-state switches.",
+                  "summary": "unsupported",
+                  "value": {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "provider": "example",
+                    "scope": "provider"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  },
+                  {
+                    "enabled": false,
+                    "keyId": "sample-key-id",
+                    "provider": "example",
+                    "scope": "key"
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "keyId"
+                      ],
+                      "type": "object"
+                    },
+                    "properties": {
+                      "scope": {
+                        "const": "provider"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "properties": {
+                      "scope": {
+                        "const": "key"
+                      }
+                    },
+                    "required": [
+                      "keyId"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "keyId": {
+                    "maxLength": 512,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "provider": {
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                    "type": "string"
+                  },
+                  "scope": {
+                    "enum": [
+                      "provider",
+                      "key"
+                    ]
+                  }
+                },
+                "required": [
+                  "provider",
+                  "scope",
+                  "enabled"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "enabled": false,
+                      "provider": "example",
+                      "scope": "provider"
+                    },
+                    {
+                      "enabled": false,
+                      "keyId": "sample-key-id",
+                      "provider": "example",
+                      "scope": "key"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "not": {
+                        "required": [
+                          "keyId"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "scope": {
+                          "const": "provider"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "scope": {
+                          "const": "key"
+                        }
+                      },
+                      "required": [
+                        "keyId"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "keyId": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "provider": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                      "type": "string"
+                    },
+                    "scope": {
+                      "enum": [
+                        "provider",
+                        "key"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "scope",
+                    "enabled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "user.provider.setEnabled result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_AUTH_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_CONFIGURATION_CONFLICT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "MODEL_UPSTREAM_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "TARGET_NOT_FOUND"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UNSUPPORTED_CAPABILITY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROVIDER_STORE_UNAVAILABLE"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "reason": {
+                              "const": "grant-ledger-unreadable",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "reason"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.provider-accounts: user.provider.setEnabled",
+        "tags": [
+          "daemon.provider-accounts"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful operation has a receipt."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Local operator request.",
+            "kind": "success",
+            "name": "accepted",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            },
+            "result": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Unexpected parameter.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Unexpected parameter."
+            },
+            "kind": "invalid-params",
+            "name": "invalid",
+            "params": {
+              "extra": true
+            }
+          },
+          {
+            "description": "Account service unavailable.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Model account service unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Only an admitted local operator may access accounts.",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "Operator required."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Local grant ownership cannot be determined.",
+            "error": {
+              "code": "PROVIDER_STORE_UNAVAILABLE",
+              "data": {
+                "reason": "grant-ledger-unreadable"
+              },
+              "message": "The local grant ledger could not be read."
+            },
+            "kind": "domain-error",
+            "name": "ledger-unavailable",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Managed or ambiguous grant entries cannot be changed directly.",
+            "error": {
+              "code": "MODEL_CONFIGURATION_CONFLICT",
+              "message": "This entry is managed by a service grant and cannot be changed directly."
+            },
+            "kind": "domain-error",
+            "name": "managed",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Disable a single API key.",
+            "kind": "success",
+            "name": "key-disabled",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            },
+            "result": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Cannot disable the last active key in use.",
+            "error": {
+              "code": "MODEL_CONFIGURATION_CONFLICT",
+              "message": "Enable another key before disabling or removing the last key in use."
+            },
+            "kind": "domain-error",
+            "name": "last-key",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Gateway version does not support enabled-state switches.",
+            "error": {
+              "code": "UNSUPPORTED_CAPABILITY",
+              "message": "This model gateway version does not support changing enabled state."
+            },
+            "kind": "domain-error",
+            "name": "unsupported",
+            "params": {
+              "enabled": false,
+              "provider": "example",
+              "scope": "provider"
+            }
+          },
+          {
+            "description": "Target entry or key does not exist.",
+            "error": {
+              "code": "TARGET_NOT_FOUND",
+              "message": "The requested entry, account, key or login does not exist."
+            },
+            "kind": "domain-error",
+            "name": "missing",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
+            }
+          },
+          {
+            "description": "Switch outcome could not be confirmed on re-read.",
+            "error": {
+              "code": "SUBMIT_OUTCOME_UNKNOWN",
+              "message": "The operation outcome could not be confirmed."
+            },
+            "kind": "domain-error",
+            "name": "unknown-outcome",
+            "params": {
+              "enabled": false,
+              "keyId": "sample-key-id",
+              "provider": "example",
+              "scope": "key"
             }
           }
         ],
@@ -127481,6 +128636,169 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "No data payload."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "No data payload."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "autoupdate.trigger"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "autoupdate.trigger",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": {
+          "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "reason": {
+            "enum": [
+              "accepted by daemon scheduler",
+              "an update is already active or pending"
+            ],
+            "type": "string"
+          },
+          "scheduler": {
+            "additionalProperties": false,
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "autoUpgradeEnabled": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastExitCode": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastRun": {
+                "additionalProperties": {
+                  "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "lastSkipReason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastTrigger": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lastTriggeredAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "nextRunAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pending": {
+                "type": "boolean"
+              },
+              "running": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "running",
+              "active",
+              "pending",
+              "nextRunAt",
+              "lastTriggeredAt",
+              "lastTrigger",
+              "lastExitCode",
+              "autoUpgradeEnabled",
+              "lastSkipReason",
+              "lastRun"
+            ],
+            "type": "object"
+          },
+          "triggered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "triggered",
+          "reason",
+          "scheduler"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
@@ -130600,6 +131918,16 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "author": {
+                  "description": "Stable principal id (user:<owner> or a.<id>) of the block author.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "blockId": {
+                  "description": "Block identity in the conversation document; equals messageId.",
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "bodyOmitted": {
                   "description": "Present only when the conversation record holds this message without its body and the local queue no longer holds the body: message is then empty and this names why the body was not recorded (redacted, redaction-invalid, too-large; other devices may write other reasons).",
                   "minLength": 1,
@@ -130612,6 +131940,11 @@
                 "createdAtMs": {
                   "type": "integer"
                 },
+                "editedAtMs": {
+                  "description": "Last edit timestamp in epoch milliseconds, omitted when unedited.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "from": {
                   "type": "string"
                 },
@@ -130622,7 +131955,10 @@
                   ]
                 },
                 "kind": {
-                  "const": "message"
+                  "enum": [
+                    "message",
+                    "recap"
+                  ]
                 },
                 "mentions": {
                   "description": "Group entries only: the member ids this message names.",
@@ -130657,6 +131993,20 @@
                     ]
                   },
                   "type": "object"
+                },
+                "published": {
+                  "description": "Whether this recap block is currently published to the feed.",
+                  "type": "boolean"
+                },
+                "publishedAtMs": {
+                  "description": "Publish timestamp in epoch milliseconds, omitted when unpublished.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "publishedBy": {
+                  "description": "Stable principal id that published this recap block.",
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "replyTo": {
                   "additionalProperties": false,
@@ -130705,6 +132055,17 @@
                     "memberId"
                   ],
                   "type": "object"
+                },
+                "tags": {
+                  "description": "Normalized tags attached to a recap block.",
+                  "items": {
+                    "maxLength": 32,
+                    "minLength": 1,
+                    "pattern": "^[^#\\s]+$",
+                    "type": "string"
+                  },
+                  "maxItems": 8,
+                  "type": "array"
                 },
                 "to": {
                   "type": "string"
@@ -131029,6 +132390,164 @@
                   "from": "user:alice",
                   "messageId": "177b169b-10bc-5b64-b466-385489614053"
                 },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              }
+            ],
+            "legacyConversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "memberNames": {
+              "a.revieweraaaaaaaaaaaaaaaaaa": "reviewer",
+              "a.workeraaaaaaaaaaaaaaaaaaaa": "worker",
+              "user:alice": "alice"
+            },
+            "nextCursor": null,
+            "ok": true,
+            "pageCompleteness": "complete",
+            "recordAvailable": true
+          }
+        },
+        {
+          "description": "the release group with worker's published recap block and a newer draft recap block",
+          "kind": "success",
+          "name": "group-page-with-recap",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "entries": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice created the group \"release\"",
+                "messageClass": "system",
+                "messageId": "167aa57a-a088-589d-9f8c-0bdd17980c55",
+                "origin": {},
+                "system": {
+                  "event": "created",
+                  "memberId": "user:alice"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120001,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added worker",
+                "messageClass": "system",
+                "messageId": "e69a67a1-4c5b-5882-9eb1-3f2cf52fda99",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120002,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "alice added reviewer",
+                "messageClass": "system",
+                "messageId": "aeb4877f-228d-5c54-a7d3-d9efdde85930",
+                "origin": {},
+                "system": {
+                  "event": "member-added",
+                  "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000180000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "message",
+                "message": "please cut the release",
+                "messageClass": "interaction",
+                "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                "origin": {},
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000240000,
+                "from": "user:alice",
+                "intent": "reply",
+                "kind": "message",
+                "mentions": [
+                  "a.workeraaaaaaaaaaaaaaaaaaaa"
+                ],
+                "message": "please tag the release",
+                "messageClass": "interaction",
+                "messageId": "177b169b-10bc-5b64-b466-385489614053",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please cut the release",
+                  "from": "user:alice",
+                  "messageId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000300000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "reply",
+                "kind": "message",
+                "message": "tag is pushed",
+                "messageClass": "interaction",
+                "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
+                "origin": {},
+                "replyTo": {
+                  "excerpt": "please tag the release",
+                  "from": "user:alice",
+                  "messageId": "177b169b-10bc-5b64-b466-385489614053"
+                },
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "blockId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000360000,
+                "editedAtMs": 1790000362000,
+                "from": "a.workeraaaaaaaaaaaaaaaaaaaa",
+                "intent": "request",
+                "kind": "recap",
+                "message": "worker cut the release branch and is tagging it at alice's request.",
+                "messageClass": "interaction",
+                "messageId": "5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e",
+                "origin": {},
+                "published": true,
+                "publishedAtMs": 1790000365000,
+                "publishedBy": "user:alice",
+                "tags": [
+                  "release",
+                  "tagging"
+                ],
+                "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
+              },
+              {
+                "author": "user:alice",
+                "blockId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000480000,
+                "from": "user:alice",
+                "intent": "request",
+                "kind": "recap",
+                "message": "reviewer was removed and added back to the release group.",
+                "messageClass": "interaction",
+                "messageId": "7a3c5e1f-9b2d-5f4a-8c6e-2d4f6a8b0c1e",
+                "origin": {},
+                "published": false,
+                "tags": [],
                 "to": "g.5nwm5tv7i6fkxiryphjufinzvu"
               }
             ],
@@ -132701,6 +134220,13 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
+          "kind": {
+            "description": "Block kind written to the conversation; omitted means message.",
+            "enum": [
+              "message",
+              "recap"
+            ]
+          },
           "mentions": {
             "items": {
               "description": "A current member's id as conversations.get names it.",
@@ -132733,6 +134259,17 @@
             "minLength": 1,
             "pattern": "\\S",
             "type": "string"
+          },
+          "tags": {
+            "description": "Normalized tags attached when posting a recap block.",
+            "items": {
+              "maxLength": 32,
+              "minLength": 1,
+              "pattern": "^[^#\\s]+$",
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
         "required": [
@@ -138145,6 +139682,345 @@
           "params": {}
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_NOT_FOUND",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_ERROR",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_MANAGER_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_UNSETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "operationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "operationId"
+            ],
+            "type": "object"
+          },
+          "description": "The lifecycle reservation outcome is unknown: the stop may or may not have taken effect and is never retried; data names the operation id to reconcile against lifecycle records."
+        },
+        {
+          "code": "DAEMON_START_FAILED",
+          "dataSchema": null,
+          "description": "The live lifecycle manager refused the stop's admission, or a non-completed lifecycle result carried no code of its own; the stop did not take effect."
+        },
+        {
+          "code": "LIFECYCLE_OPERATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "The lifecycle manager exceeded its operation deadline and its settled work was compensated; the stop did not complete."
+        },
+        {
+          "code": "PORT_CLOSING",
+          "dataSchema": null,
+          "description": "A lifecycle step was dispatched while its domain port was closing; the stop did not run."
+        },
+        {
+          "code": "PORT_OVERLOADED",
+          "dataSchema": null,
+          "description": "A lifecycle step was refused because its domain port was overloaded; the stop did not run."
+        },
+        {
+          "code": "LIFECYCLE_DOMAIN_FAILED",
+          "dataSchema": null,
+          "description": "A lifecycle step's domain dispatch failed without a code of its own; the stop did not complete."
+        },
+        {
+          "code": "LIFECYCLE_COMPENSATION_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "DOMAIN_COMMAND_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_LEASE_STALE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ROUTE_CLOSED_BEFORE_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "TRANSFER_CUSTODY_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "AGENT_INCARNATION_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_INCARNATION_UNSUPPORTED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_RUNTIME_CLOSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "LIFECYCLE_ATTEMPT_SETTLED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_LIFECYCLE_STORE_MISSING",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_IO_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "STALE_HARNESS_IO_COMPLETION",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_TIMEOUT",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_START_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "HARNESS_COMPLETION_HANDOFF_FAILED",
+          "dataSchema": null,
+          "description": "No data: this error carries no data payload."
+        },
+        {
+          "code": "ACTOR_STOPPED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_STOPPED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_RESTARTED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_RESTARTED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "ACTOR_QUARANTINED_UNDELIVERED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code ACTOR_QUARANTINED_UNDELIVERED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_ALREADY_RUNNING",
+          "dataSchema": null,
+          "description": "The harness member belongs to another Agent or the Agent registry refused a running binding. The write did not take effect."
+        },
+        {
+          "code": "AGENT_HOME_ACCESS_FAILED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_HOME_ACCESS_FAILED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_CONTEXT_STALE",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_CONTEXT_STALE; the write did not take effect."
+        },
+        {
+          "code": "AGENT_RUNTIME_LAUNCH_MISMATCH",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_RUNTIME_LAUNCH_MISMATCH; the write did not take effect."
+        },
+        {
+          "code": "AGENT_LAUNCH_IN_PROGRESS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_LAUNCH_IN_PROGRESS; the write did not take effect."
+        },
+        {
+          "code": "AGENT_MIGRATION_BUSY",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_MIGRATION_BUSY; the write did not take effect."
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code SENDER_UNRESOLVED; the write did not take effect."
+        },
+        {
+          "code": "AGENT_DESTROY_SETTLEMENT_UNKNOWN",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_DESTROY_SETTLEMENT_UNKNOWN; the write did not take effect."
+        },
+        {
+          "code": "AGENT_VERSION_CONFLICT",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_VERSION_CONFLICT; the write did not take effect."
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code INVALID_AGENT_NAME; the write did not take effect."
+        },
+        {
+          "code": "AGENT_EXISTS",
+          "dataSchema": null,
+          "description": "The agent-domain owner rejected the lifecycle or create command with registry code AGENT_EXISTS; the write did not take effect."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "No data: the IPC restore gate refused dispatch."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "down"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "down",
+      "owner": "daemon.agent.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": {
+          "description": "Legacy JSON metadata; no new authority is inferred from this value.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "agentsOnly": {
+            "description": "Only exact boolean True skips adapter shutdown.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "all": {
+            "description": "Only exact boolean True stops every desired adapter and harness.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "provider": {
+            "description": "Optional harness or adapter kind filter.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          },
+          "target": {
+            "description": "Required non-empty string when all is not True: agent name, URI, id, qualified name, or adapter selector.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null",
+              "array",
+              "object"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "removed": {
+            "description": "The deactivated harness or adapter rows.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "removed"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [
@@ -146400,6 +148276,12 @@
               "pattern": "^[A-Za-z0-9_-]+$",
               "type": "string"
             },
+            "kind": {
+              "enum": [
+                "message",
+                "recap"
+              ]
+            },
             "message": {
               "minLength": 1,
               "type": "string"
@@ -146408,6 +148290,16 @@
               "minLength": 1,
               "pattern": "\\S",
               "type": "string"
+            },
+            "tags": {
+              "items": {
+                "maxLength": 32,
+                "minLength": 1,
+                "pattern": "^[^#\\s]+$",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
             },
             "to": {
               "items": {
@@ -146507,6 +148399,16 @@
               "null"
             ]
           },
+          "kind": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ]
+          },
           "mentions": {
             "type": [
               "string",
@@ -146595,6 +148497,16 @@
             "x-mobe-http-forbidden": true
           },
           "summary": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "object",
+              "array",
+              "null"
+            ]
+          },
+          "tags": {
             "type": [
               "string",
               "number",
@@ -176406,6 +178318,205 @@
     },
     {
       "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "daemon-ping"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "ping",
+      "owner": "daemon.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "epoch": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "forwarding": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "identityIssuer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identityMode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "nodeId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "phase": {
+            "enum": [
+              "bootstrap",
+              "restoring",
+              "serving",
+              "reconciled"
+            ],
+            "type": "string"
+          },
+          "pid": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "restorePending": {
+            "type": "boolean"
+          },
+          "running": {
+            "const": true
+          },
+          "socket": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "storageHealth": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "zenoh": {
+            "additionalProperties": false,
+            "properties": {
+              "connect": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "isolated": {
+                "type": "boolean"
+              },
+              "isolation": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "listen": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              }
+            },
+            "required": [
+              "listen",
+              "connect",
+              "session",
+              "isolated",
+              "isolation"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "running",
+          "pid",
+          "epoch",
+          "version",
+          "nodeId",
+          "owner",
+          "socket",
+          "phase",
+          "restorePending"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
+    },
+    {
+      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -176758,6 +178869,1700 @@
           }
         }
       ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "IPC envelope or registry rejected non-object params."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "The IPC restore gate refused dispatch before restore completed."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "IPC request admission refused dispatch while closing or overloaded."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "Unexpected internal failure or contract result validation refusal."
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "read-only-query"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": false,
+      "name": "ps",
+      "owner": "daemon.status",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "description": "Handler-owned open parameter mapping for daemon ps; selector precedence and non-strict value checks remain in app._ipc_ps.",
+        "properties": {
+          "refresh": {
+            "description": "When boolean true, enqueue a coalesced daemon-status refresh and emit the top-level refresh admission block; takes precedence over refreshTailnetStatus.",
+            "type": "boolean"
+          },
+          "refreshOperationId": {
+            "description": "Optional status-refresh operation id queried against zenoh.session settlement state; non-string values fall back to the latest observation.",
+            "type": "string"
+          },
+          "refreshTailnetStatus": {
+            "description": "Checked only when refresh is not boolean true; when boolean true, emits the refresh block with TAILNET_STATUS_PRODUCER_UNAVAILABLE.",
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "description": "Open composite daemon status projection; documents stable CLI, Lark, and blackbox fields while admitting additive top-level and nested keys.",
+        "properties": {
+          "adapters": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "description": "Platform adapter projection row.",
+              "properties": {
+                "configured": {
+                  "type": "boolean"
+                },
+                "desired": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "description": "Adapter instance name (CLI doctor, blackbox).",
+                  "type": "string"
+                },
+                "online": {
+                  "type": "boolean"
+                },
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "processRunning": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string"
+                },
+                "status": {
+                  "description": "Adapter runtime status string (CLI doctor, blackbox).",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "agents": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "description": "Listed agent status projection (excludes mobe-user and strips entityToken).",
+              "properties": {
+                "actor": {
+                  "description": "Local agent actor name (CLI restart, Lark agent directory).",
+                  "type": "string"
+                },
+                "agentId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "blockReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "blockedAgeMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blockedAtMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "capabilities": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": "object"
+                },
+                "config": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "createdAtMs": {
+                  "type": "integer"
+                },
+                "cwd": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "displayName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "harnessArgs": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": "object"
+                },
+                "hosted": {
+                  "type": "boolean"
+                },
+                "hostedBy": {
+                  "description": "Explicit hosting authority or null for local agents (blackbox).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lastHarness": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "lastSessionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "machine": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "owner": {
+                  "type": "string"
+                },
+                "preferredHarness": {
+                  "description": "Configured default harness for the agent (Lark agent directory).",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "provider": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "restoreStatus": {
+                  "type": "string"
+                },
+                "sharedCredentials": {
+                  "items": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "description": "Single liveness/restore status verdict (Lark agent directory, blackbox).",
+                  "type": "string"
+                },
+                "uri": {
+                  "description": "Canonical agent URI (Lark agent directory, blackbox).",
+                  "type": "string"
+                },
+                "workerState": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "uri",
+                "actor",
+                "status"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "connectors": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "description": "Managed harness connector row with optional queueDepth and restore projection fields.",
+              "properties": {
+                "blockReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "blockedAgeMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "blockedAtMs": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "inFlight": {
+                  "description": "Active in-flight turn count when reported by runtime (CLI restart).",
+                  "type": "integer"
+                },
+                "name": {
+                  "description": "Connector actor name (CLI restart).",
+                  "type": "string"
+                },
+                "pid": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "queueDepth": {
+                  "type": "integer"
+                },
+                "restoreStatus": {
+                  "type": "string"
+                },
+                "running": {
+                  "description": "Whether the managed connector process is running (CLI upgrade).",
+                  "type": "boolean"
+                },
+                "runtime": {
+                  "description": "Connector harness runtime name (CLI restart/doctor).",
+                  "type": "string"
+                },
+                "workerState": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "custodyCount": {
+            "description": "Transferred custody row count (blackbox).",
+            "type": "integer"
+          },
+          "daemon": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Daemon process identity, runtime subsystems, and IPC cost counters.",
+            "properties": {
+              "degradedRedemption": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "dispatchCadence": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "dispatchConversationCount": {
+                "type": "integer"
+              },
+              "dispatchOffers": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "dispatchState": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "dispatchWithoutPacCount": {
+                "type": "integer"
+              },
+              "epoch": {
+                "description": "Current daemon boot epoch identifier (CLI status/restart, blackbox).",
+                "type": "string"
+              },
+              "fetchReceiptHints": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "holdRefresh": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "hooks": {
+                "items": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "description": "Per-lane daemon hook counters.",
+                  "properties": {
+                    "accepted": {
+                      "type": "integer"
+                    },
+                    "closed": {
+                      "type": "integer"
+                    },
+                    "delivered": {
+                      "type": "integer"
+                    },
+                    "events": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "failed": {
+                      "type": "integer"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "overloaded": {
+                      "type": "integer"
+                    },
+                    "shut": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "events",
+                    "accepted",
+                    "overloaded",
+                    "closed",
+                    "delivered",
+                    "failed",
+                    "shut"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "ipcClients": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "description": "Active IPC client connection gauge and cap.",
+                "properties": {
+                  "active": {
+                    "type": "integer"
+                  },
+                  "highWater": {
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "type": "integer"
+                  },
+                  "saturated": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "active",
+                  "highWater",
+                  "limit",
+                  "saturated"
+                ],
+                "type": "object"
+              },
+              "ipcRequests": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "ipcStats": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "description": "Per-method IPC cost counters and CPU reconciliation snapshot.",
+                "properties": {
+                  "agentActor": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "coverageCpuMs": {
+                    "type": "number"
+                  },
+                  "effectAdmission": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "instrumentedCpuMs": {
+                    "type": "number"
+                  },
+                  "ipcPathCpuMs": {
+                    "type": "number"
+                  },
+                  "methods": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "processCpuSeconds": {
+                    "type": "number"
+                  },
+                  "runtime": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "runtimeOverflowFolds": {
+                    "type": "integer"
+                  },
+                  "sessionActor": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "sessionPersistenceIo": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "sinceMs": {
+                    "type": "integer"
+                  },
+                  "statePersistence": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "sinceMs",
+                  "processCpuSeconds",
+                  "coverageCpuMs",
+                  "methods",
+                  "sessionActor",
+                  "agentActor",
+                  "effectAdmission",
+                  "sessionPersistenceIo",
+                  "statePersistence",
+                  "runtime",
+                  "runtimeOverflowFolds",
+                  "instrumentedCpuMs",
+                  "ipcPathCpuMs"
+                ],
+                "type": "object"
+              },
+              "lifecycle": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "description": "Lifecycle consumer thread status from _lifecycle_status().",
+                "properties": {
+                  "crashed": {
+                    "type": "boolean"
+                  },
+                  "lastError": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "running": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "running",
+                  "crashed",
+                  "lastError"
+                ],
+                "type": "object"
+              },
+              "logWriter": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "nodeId": {
+                "description": "Local daemon node identifier (CLI status/workflow overview, blackbox).",
+                "type": "string"
+              },
+              "orphanCollection": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "owner": {
+                "description": "Home-bound daemon owner identifier (blackbox).",
+                "type": "string"
+              },
+              "pid": {
+                "description": "Current daemon process id (CLI status/restart).",
+                "type": "integer"
+              },
+              "progressPublish": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "routineCoordinator": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "running": {
+                "description": "True when the serving daemon answered ps (CLI probe/status/doctor/blackbox).",
+                "type": "boolean"
+              },
+              "socket": {
+                "type": "string"
+              },
+              "statePersistenceLatency": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "systemNotices": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
+              "version": {
+                "description": "Daemon package version string (CLI restart).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "running",
+              "pid",
+              "epoch",
+              "version",
+              "nodeId",
+              "owner",
+              "socket",
+              "lifecycle",
+              "systemNotices",
+              "hooks",
+              "dispatchWithoutPacCount",
+              "dispatchConversationCount",
+              "fetchReceiptHints",
+              "dispatchCadence",
+              "dispatchState",
+              "dispatchOffers",
+              "holdRefresh",
+              "progressPublish",
+              "orphanCollection",
+              "ipcRequests",
+              "ipcClients",
+              "routineCoordinator",
+              "logWriter",
+              "ipcStats",
+              "degradedRedemption",
+              "statePersistenceLatency"
+            ],
+            "type": "object"
+          },
+          "duplicateInstance": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Duplicate-instance detection state from mesh liveliness and startup guard (CLI doctor).",
+            "properties": {
+              "active": {
+                "type": "boolean"
+              },
+              "meshDetectionCoverage": {
+                "type": "string"
+              },
+              "meshPeerGenerations": {
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "type": "array"
+              },
+              "startupRecord": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "active",
+              "meshPeerGenerations",
+              "startupRecord",
+              "meshDetectionCoverage"
+            ],
+            "type": "object"
+          },
+          "executionRuntimes": {
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": "array"
+          },
+          "forwarding": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Forwarding sidecar supervisor and dial parity projection (blackbox).",
+            "properties": {
+              "failures": {
+                "type": "integer"
+              },
+              "pid": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "failures",
+              "pid"
+            ],
+            "type": "object"
+          },
+          "historicalInboxRecipients": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "description": "Stranded historical node-id inbox recipient diagnostic row (CLI doctor).",
+              "properties": {
+                "currentRecipient": {
+                  "type": "string"
+                },
+                "pending": {
+                  "type": "integer"
+                },
+                "recipient": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "recipient",
+                "currentRecipient",
+                "pending"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "interactiveSessions": {
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "type": "array"
+          },
+          "mailboxes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "maintenance": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Maintenance loop watchdog status (CLI doctor).",
+            "properties": {
+              "phase": {
+                "type": "string"
+              },
+              "stalled": {
+                "type": "boolean"
+              },
+              "stalledSeconds": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "stalled"
+            ],
+            "type": "object"
+          },
+          "meshNodes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "orphanPersistence": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "orphanProcesses": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "properties": {},
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "outboxCount": {
+            "description": "Pending durable outbox row count (blackbox).",
+            "type": "integer"
+          },
+          "pacGc": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "properties": {},
+            "type": "object"
+          },
+          "pendingMessages": {
+            "items": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "description": "Node-wide pending inbox message summary.",
+              "properties": {
+                "conversationId": {
+                  "type": "string"
+                },
+                "deliveryId": {
+                  "description": "Epoch-scoped delivery projection identifier (blackbox).",
+                  "type": "string"
+                },
+                "from": {
+                  "type": "string"
+                },
+                "messageId": {
+                  "description": "Durable inbox message identifier (blackbox).",
+                  "type": "string"
+                },
+                "recipient": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "messageId",
+                "deliveryId",
+                "conversationId",
+                "from",
+                "recipient"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "refresh": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Conditional refresh admission block emitted when refresh or refreshTailnetStatus is true.",
+            "properties": {
+              "accepted": {
+                "type": "boolean"
+              },
+              "coalesced": {
+                "type": "boolean"
+              },
+              "operationId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "queued": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "accepted",
+              "queued",
+              "operationId",
+              "coalesced"
+            ],
+            "type": "object"
+          },
+          "restore": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Connector restore suppression and block summary (CLI doctor).",
+            "properties": {
+              "blockedCount": {
+                "type": "integer"
+              },
+              "degraded": {
+                "type": "boolean"
+              },
+              "degradedReason": {
+                "type": "string"
+              },
+              "oldestBlockedAgeMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "oldestIdleAgeMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "restoreThresholdMs": {
+                "type": "integer"
+              },
+              "suppressedCount": {
+                "type": "integer"
+              },
+              "unknownActivityCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "restoreThresholdMs",
+              "suppressedCount",
+              "oldestIdleAgeMs",
+              "unknownActivityCount",
+              "blockedCount",
+              "oldestBlockedAgeMs",
+              "degraded"
+            ],
+            "type": "object"
+          },
+          "storageHealth": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Database heartbeat health snapshot.",
+            "properties": {
+              "ageMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "checkedAtMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "healthy": {
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "observedAtMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "stale": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "healthy",
+              "checkedAtMs",
+              "observedAtMs",
+              "ageMs",
+              "stale",
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "tailnet": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Tailnet status availability block.",
+            "properties": {
+              "ageMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lastError": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "observedAtMs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "peers": {
+                "items": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "type": "array"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "self": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "stale": {
+                "type": "boolean"
+              },
+              "supported": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "supported",
+              "reason",
+              "self",
+              "peers",
+              "observedAtMs",
+              "ageMs",
+              "stale",
+              "lastError"
+            ],
+            "type": "object"
+          },
+          "workflowWorkerCleanup": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Durable terminal-cleanup debt items surfaced to CLI doctor.",
+            "properties": {
+              "attention": {
+                "items": {
+                  "additionalProperties": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null",
+                      "array",
+                      "object"
+                    ]
+                  },
+                  "properties": {},
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "attention"
+            ],
+            "type": "object"
+          },
+          "zenoh": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "description": "Zenoh mesh endpoints, session health, and network isolation state.",
+            "properties": {
+              "connect": {
+                "description": "Configured Zenoh connect endpoints (CLI doctor, blackbox).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "isolated": {
+                "type": "boolean"
+              },
+              "isolation": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "description": "Effective network isolation verdict and supporting checks.",
+                "properties": {
+                  "checks": {
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "number",
+                        "boolean",
+                        "null",
+                        "array",
+                        "object"
+                      ]
+                    },
+                    "properties": {},
+                    "type": "object"
+                  },
+                  "effective": {
+                    "type": "boolean"
+                  },
+                  "requested": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "effective"
+                ],
+                "type": "object"
+              },
+              "listen": {
+                "description": "Configured Zenoh listen endpoints (CLI doctor, blackbox).",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "session": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "description": "Cached Zenoh transport health and coalesced refresh status (CLI doctor).",
+                "properties": {
+                  "ageMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "expired": {
+                    "type": "boolean"
+                  },
+                  "lastError": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "observedAtMs": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "refreshOperationId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "refreshQueued": {
+                    "type": "boolean"
+                  },
+                  "refreshState": {
+                    "description": "Refresh settlement state (idle, queued, settled, failed, unknown-expired).",
+                    "type": "string"
+                  },
+                  "stale": {
+                    "type": "boolean"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "observedAtMs",
+                  "ageMs",
+                  "stale",
+                  "expired",
+                  "lastError",
+                  "refreshQueued",
+                  "refreshOperationId",
+                  "refreshState"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "listen",
+              "connect",
+              "session",
+              "isolated",
+              "isolation"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "daemon",
+          "zenoh",
+          "duplicateInstance",
+          "maintenance",
+          "storageHealth",
+          "orphanPersistence",
+          "forwarding",
+          "tailnet",
+          "workflowWorkerCleanup",
+          "connectors",
+          "restore",
+          "executionRuntimes",
+          "orphanProcesses",
+          "adapters",
+          "agents",
+          "interactiveSessions",
+          "pendingMessages",
+          "historicalInboxRecipients",
+          "outboxCount",
+          "custodyCount",
+          "meshNodes",
+          "mailboxes"
+        ],
+        "type": "object"
+      },
+      "retry": "safe"
     },
     {
       "audience": [
@@ -183899,6 +187704,97 @@
           "description": ""
         },
         {
+          "code": "DAEMON_EPOCH_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "daemon-shutdown"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "shutdown",
+      "owner": "daemon.lifecycle",
+      "paramsSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {
+          "expectedEpoch": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "epoch": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "lockPath": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "ok": {
+            "const": true
+          },
+          "pid": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "stateDir": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "stopping": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "stopping",
+          "pid",
+          "epoch",
+          "stateDir",
+          "lockPath"
+        ],
+        "type": "object"
+      },
+      "retry": "never"
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
           "code": "STALE_SESSION",
           "dataSchema": null,
           "description": ""
@@ -187872,11 +191768,11 @@
                 "accounts": [],
                 "canAddAccount": false,
                 "canImportKey": true,
-                "canSetEnabled": false,
+                "canSetEnabled": true,
                 "keys": [
                   {
                     "canRemove": true,
-                    "canSetEnabled": false,
+                    "canSetEnabled": true,
                     "keyId": "sample-key-id"
                   }
                 ],
@@ -188470,6 +192366,21 @@
           "params": {
             "kind": "subscription",
             "provider": "example"
+          }
+        },
+        {
+          "description": "Start sign-in for the subscription offered by the directory.",
+          "kind": "success",
+          "name": "catalog-subscription",
+          "params": {
+            "kind": "subscription",
+            "provider": "example-sub"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "state": "waiting",
+            "userCode": "AB-CD",
+            "verificationUrl": "https://example.test/device"
           }
         },
         {
@@ -189257,6 +193168,373 @@
         {
           "code": "CALLER_NOT_AUTHORIZED",
           "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_AUTH_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_CONFIGURATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MODEL_UPSTREAM_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "UNSUPPORTED_CAPABILITY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PROVIDER_STORE_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "reason": {
+                "const": "grant-ledger-unreadable",
+                "type": "string"
+              }
+            },
+            "required": [
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": "The local grant ledger could not be read."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "mode": "unary",
+      "mutates": true,
+      "name": "user.provider.setEnabled",
+      "owner": "daemon.provider-accounts",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "keyId"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "scope": {
+                "const": "provider"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "scope": {
+                "const": "key"
+              }
+            },
+            "required": [
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "keyId": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "provider",
+              "key"
+            ]
+          }
+        },
+        "required": [
+          "provider",
+          "scope",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          },
+          "result": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Managed or ambiguous grant entries cannot be changed directly.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "This entry is managed by a service grant and cannot be changed directly."
+          },
+          "kind": "domain-error",
+          "name": "managed",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Disable a single API key.",
+          "kind": "success",
+          "name": "key-disabled",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          },
+          "result": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Cannot disable the last active key in use.",
+          "error": {
+            "code": "MODEL_CONFIGURATION_CONFLICT",
+            "message": "Enable another key before disabling or removing the last key in use."
+          },
+          "kind": "domain-error",
+          "name": "last-key",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Gateway version does not support enabled-state switches.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "This model gateway version does not support changing enabled state."
+          },
+          "kind": "domain-error",
+          "name": "unsupported",
+          "params": {
+            "enabled": false,
+            "provider": "example",
+            "scope": "provider"
+          }
+        },
+        {
+          "description": "Target entry or key does not exist.",
+          "error": {
+            "code": "TARGET_NOT_FOUND",
+            "message": "The requested entry, account, key or login does not exist."
+          },
+          "kind": "domain-error",
+          "name": "missing",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        },
+        {
+          "description": "Switch outcome could not be confirmed on re-read.",
+          "error": {
+            "code": "SUBMIT_OUTCOME_UNKNOWN",
+            "message": "The operation outcome could not be confirmed."
+          },
+          "kind": "domain-error",
+          "name": "unknown-outcome",
+          "params": {
+            "enabled": false,
+            "keyId": "sample-key-id",
+            "provider": "example",
+            "scope": "key"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
           "description": "Known agent or non-operator caller refused."
         },
         {
@@ -189722,6 +194000,1619 @@
         "type": "object"
       },
       "retry": "safe"
+    },
+    {
+      "audience": [
+        "bound-agent",
+        "internal"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "required": [
+                      "target"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "required": [
+                      "alias",
+                      "kind"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "alias": {
+                    "type": "string"
+                  },
+                  "candidates": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "candidates"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "candidates": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target",
+                  "candidates"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "candidates": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "target": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "candidates": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "target",
+                      "candidates"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alias": {
+                        "type": "string"
+                      },
+                      "candidates": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alias",
+                      "kind",
+                      "candidates"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ATTACHMENT_PATH_REFUSED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sender"
+            ],
+            "type": "object"
+          },
+          "description": "Inner actor or sessionRef did not match the bound worker channel."
+        },
+        {
+          "code": "CONVERSATION_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": "no readable chat space holds this group"
+        },
+        {
+          "code": "CONVERSATION_NOT_MEMBER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": "the sender is not a current member of this group"
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "Unhandled daemon failure or contract validation fold."
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": "The IPC restore gate refused dispatch."
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DISPATCH_ROLE_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "role": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "role"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ENFORCEMENT_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "ENFORCEMENT_SCOPE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INBOX_BATCH_SPILL_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "sender": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sender"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": "Outer worker envelope, binding, or inner parameters were rejected."
+        },
+        {
+          "code": "INVALID_REQUEST",
+          "dataSchema": null,
+          "description": "Inner worker IPC frame or request id was rejected."
+        },
+        {
+          "code": "INVALID_RESOURCE_PATHS",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_RESPONSE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_BODY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_REPLY_RESOURCES_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "MESSAGE_REPLY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "METHOD_NOT_FOUND",
+          "dataSchema": null,
+          "description": "Requested inner method is unavailable on the worker channel."
+        },
+        {
+          "code": "PAC_EXPANSION_ALREADY_BOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_POLICY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_EXPANSION_SYSTEM_NODE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_ALREADY_SET",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_FLAG_NOT_OWNER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "actor": {
+                "type": "string"
+              },
+              "nodeId": {
+                "type": "string"
+              },
+              "owner": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "nodeId",
+              "owner",
+              "actor"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_CLOSED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_ACTIVE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_OVERLOADED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_GRAPH_PENDING",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "correlationId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "correlationId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_NODE_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "PAC_PRINCIPAL_SHAPE_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "principal": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "principal"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_PRINCIPAL_UNVERIFIED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "cause": {
+                "enum": [
+                  "CALLER_NOT_AUTHORIZED",
+                  "INVALID_ARGUMENT"
+                ]
+              }
+            },
+            "required": [
+              "cause"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_WORKTREE_IDENTITY_MISMATCH",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "stage": {
+                "const": "base-resolution"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "PAC_WORKTREE_PREPARE_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "stage": {
+                "const": "base-resolution"
+              }
+            },
+            "required": [
+              "stage"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_EMPTY",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_FILE_NAME_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_IMAGE_TYPE_UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_KIND_UNSUPPORTED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_NOT_FILE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_NOT_FOUND",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_TOO_LARGE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "RESOURCE_UNREADABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "type": "integer"
+              },
+              "kind": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "path": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer"
+              },
+              "supportedExtensions": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "ROUTINE_SCHEMA_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "claimedIdentity": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "claimedIdentity"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "claimedIdentity": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sender"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "sender": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": "Worker session ref was retired or its agent was destroyed."
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": "Worker channel binding expired or actor moved."
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "SUMMARY_REQUIRED",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "oneOf": [
+                  {
+                    "required": [
+                      "field",
+                      "reason",
+                      "maxBytes"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "required": [
+                      "summaryBytes",
+                      "maxBytes"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "field": {
+                    "const": "summary"
+                  },
+                  "maxBytes": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "summaryBytes": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "const": "summary"
+                  },
+                  "maxBytes": {
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string"
+                  },
+                  "summaryBytes": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "maxBytes"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_IS_NODE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_NOT_AUTHORIZED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "caller": {
+                "type": "string"
+              },
+              "capability": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "caller",
+              "target",
+              "capability",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "TARGET_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null",
+                "array",
+                "object"
+              ]
+            },
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "messageId": {
+                    "type": "string"
+                  },
+                  "target": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "target"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "target": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "target"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "alias": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "alias",
+                      "kind"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {},
+                "type": "object"
+              }
+            ],
+            "properties": {},
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal)."
+        },
+        {
+          "code": "UNSUPPORTED_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "USER_AGENT_IMMUTABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "USER_DELIVERY_FAILED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "USER_DELIVERY_OVERLOADED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "USER_DELIVERY_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "USER_DELIVERY_UNAVAILABLE",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "messageId": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "messageId"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "VISIBILITY_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "VISIBILITY_SCOPE_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_CHANGED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_ARTIFACT_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_DEADLINE_EXPIRED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_NOT_OWNER",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OPERATION_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OUTCOME_CONFLICT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_OUTPUT_INVALID",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_ACTOR_NOT_FOUND",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_INVALID",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "field",
+              "reason"
+            ],
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_OWNER_UNSUPPORTED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REMOTE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_REQUEST_STALE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "WORKFLOW_WORKER_RECEIPT_MISMATCH",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": null,
+      "httpExposed": false,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "worker-channel-request"
+      },
+      "ipcParamValidation": "handler",
+      "mode": "unary",
+      "mutates": true,
+      "name": "worker.channel.request",
+      "owner": "daemon.sessions",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "daemonEpoch": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "request": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "method": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "params": {
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean",
+                    "null",
+                    "array",
+                    "object"
+                  ]
+                },
+                "properties": {},
+                "type": "object"
+              },
+              "version": {
+                "const": 1
+              }
+            },
+            "required": [
+              "version",
+              "method"
+            ],
+            "type": "object"
+          },
+          "sessionRef": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "actor",
+          "sessionRef",
+          "daemonEpoch",
+          "request"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": {
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null",
+            "array",
+            "object"
+          ]
+        },
+        "properties": {},
+        "type": "object"
+      },
+      "retry": "never"
     },
     {
       "audience": [

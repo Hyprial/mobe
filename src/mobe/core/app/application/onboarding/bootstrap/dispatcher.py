@@ -7,10 +7,9 @@ the callable onboarding methods and every refusal lives here, with no HTTP,
 listener or GUI control-session knowledge.  The daemon-socket wire host is its
 one caller and states what is specific to it through ``WIRE_POLICY``: a declared
 method that is not callable is refused with the dedicated ``ACCOUNT_REQUIRED``
-code (owner decision OD-Z5, 2026-11-15) and ``data.reason`` of the same name, and
-so is a name the serving router answers from its own branches without a
-declaration (``ROUTER_ONLY_METHODS``); a name no serving daemon answers gets
-``METHOD_NOT_FOUND`` exactly as the serving daemon does, an implemented HTTP-exposed method
+code (owner decision OD-Z5, 2026-11-15) and ``data.reason`` of the same name.
+An unknown name gets ``METHOD_NOT_FOUND`` as it does in the serving daemon.
+An implemented HTTP-exposed method
 that is not callable is projected ``not-ready`` with that reason so the route
 set does not depend on the phase. Declared-only methods are ``unsupported``
 in both phases. ``ping``
@@ -24,10 +23,6 @@ wire fields, GUI control-session parameters on ``admit``) are deleted: the GUI
 child is a client of the daemon's wire host and projects the daemon's catalog
 itself (``GuiRuntimeHost``).  ``BootstrapPolicy`` stays as the one dataclass
 ``WIRE_POLICY`` instantiates.
-
-Decision: daemon-first-z4b-router-only-refusal-20261117.  A name the serving
-daemon answers is ``ACCOUNT_REQUIRED`` here, declared or not; the one list of
-the undeclared names is ``ROUTER_ONLY_METHODS``.
 
 ``ACCOUNT_REQUIRED`` is only a daemon-local constant, not a declared error:
 unlike the onboarding codes a MethodSpec declares (published in the OpenAPI)
@@ -90,10 +85,15 @@ from .. import admitted_onboarding_context
 from ..first_login import FirstLogin
 from ..service import BootstrapOnboardingGateway
 
-LOCAL_OPERATOR_IPC_METHODS = frozenset({"daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"})
+_PROXY_GET = "daemon.proxy.get"
+_PROXY_SET = "daemon.proxy.set"
+_PROXY_TEST = "daemon.proxy.test"
+LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, _PROXY_TEST})
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
-        *LOCAL_OPERATOR_IPC_METHODS,
+        _PROXY_GET,
+        _PROXY_SET,
+        _PROXY_TEST,
         "onboarding.status",
         "auth.login.begin",
         "auth.operation.get",
@@ -164,10 +164,13 @@ def _unknown_method(method: str) -> DaemonRequestError:
 
 
 def _is_served(name: str) -> bool:
-    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-    from mobe.core.edge.api.request_catalog.migration import ROUTER_ONLY_METHODS
+    """Classify bootstrap refusals for account-scoped daemon methods.
 
-    return name in METHOD_REGISTRY or name in ROUTER_ONLY_METHODS
+    The bootstrap wire host owns shutdown and its post-reply teardown.
+    """
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    return name != "shutdown" and name in METHOD_REGISTRY
 
 
 def _wire_ping(dispatcher: BootstrapDispatcher) -> Mapping[str, Any]:

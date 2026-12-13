@@ -20,6 +20,8 @@ from mobe.identity import normalize_issuer, org_space_name
 
 ADDRESS_SCHEME = "mobe-org:v1:"
 _KEY = re.compile(r"nodekey:[0-9a-f]{64}\Z")
+_ZERO_KEY = "nodekey:" + "0" * 64
+_WIRE_KEY = re.compile(r"[A-Za-z0-9_-]{43}\Z")
 _MAILBOX_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _ADDRESS_KEYS = frozenset({"org", "issuer", "mailboxId", "authorityServerPublic"})
 
@@ -67,9 +69,32 @@ def validate_mailbox_id(value: object) -> str:
 
 
 def validate_nodekey(value: object, label: str = "authorityServerPublic") -> str:
-    if not isinstance(value, str) or _KEY.match(value) is None:
-        raise ValueError(f"{label} must be a nodekey")
+    if not isinstance(value, str) or _KEY.match(value) is None or value == _ZERO_KEY:
+        raise ValueError(f"{label} must be a non-zero nodekey")
     return value
+
+
+def normalize_wire_nodekey(value: object) -> str | None:
+    """Parse either canonical ``nodekey:<hex>`` or 43-char unpadded base64url into a non-zero nodekey."""
+
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return validate_nodekey(value, "key")
+    except ValueError:
+        pass
+    if _WIRE_KEY.match(value) is None:
+        return None
+    try:
+        raw = base64.urlsafe_b64decode(value + "=")
+    except (binascii.Error, ValueError):
+        return None
+    if len(raw) != 32 or base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii") != value:
+        return None
+    try:
+        return validate_nodekey(f"nodekey:{raw.hex()}", "key")
+    except ValueError:
+        return None
 
 
 def encode_address(address: OrgAddress) -> str:
@@ -118,6 +143,7 @@ __all__ = [
     "OrgAddress",
     "decode_address",
     "encode_address",
+    "normalize_wire_nodekey",
     "validate_issuer",
     "validate_mailbox_id",
     "validate_nodekey",

@@ -26,6 +26,9 @@ BOOTSTRAP_CALLABLE = {
     "auth.operation.cancel",
     "auth.operation.get",
     "auth.relogin",
+    "daemon.proxy.get",
+    "daemon.proxy.set",
+    "daemon.proxy.test",
     "onboarding.device.ensure",
     "onboarding.initialize",
     "onboarding.status",
@@ -67,6 +70,9 @@ def test_the_route_set_and_both_digests_do_not_depend_on_the_phase(tmp_path, mon
             assert (route.state, route.callable, route.reason) == ("available", True, None), name
         else:
             assert (route.state, route.callable, route.reason) == ("not-ready", False, "ACCOUNT_REQUIRED"), name
+    for name in ("daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test"):
+        route = serving.routes[name]
+        assert (route.state, route.callable, route.reason) == ("available", True, None), name
     for name in ("onboarding.device.ensure", "onboarding.initialize"):
         route = serving.routes[name]
         assert (route.state, route.callable, route.reason) == ("not-ready", False, "BOOTSTRAP_ONLY"), name

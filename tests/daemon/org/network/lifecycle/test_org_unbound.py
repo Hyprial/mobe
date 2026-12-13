@@ -24,7 +24,7 @@ from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import re
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import ORG_META_DOC, DirectoryDevice
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -90,6 +90,11 @@ def _service(
         node_id=node_id,
         owner=owner,
         membership_request=sidecar.membership_request,
+        tailnet=make_tailnet_service(
+            home,
+            rpc=sidecar.membership_request,
+            own_address=lambda: OWN_ADDRESS,
+        ),
         invalid_devices=InvalidDeviceQuarantine(),
         read_own_address=lambda: OWN_ADDRESS,
         now=lambda: datetime(2026, 10, 3, 12, 0, 0, tzinfo=UTC),

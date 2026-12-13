@@ -29,7 +29,7 @@ from mobe.core.app.configuration.daemon_proxy import (
 )
 from mobe.core.app.configuration.daemon_proxy.probe import MAX_RESPONSE_BYTES, PROBE_HOST, PROBE_URL
 from mobe.core.app.configuration.daemon_proxy.store import MAX_REVISION
-from mobe.core.app.configuration.daemon_proxy.transport import proxy_handler
+from mobe.core.app.configuration.daemon_proxy.transport import DaemonProxyHandler
 from mobe.kernel import secure_private_directory
 
 LOOPBACK_V4 = str(ipaddress.IPv4Address(0x7F000001))
@@ -68,8 +68,14 @@ class _StubHTTPS(urllib.request.HTTPSHandler):
 
 def _patch(mp: pytest.MonkeyPatch, https_factory: Any, *, resolver: Any = None, timeout: float | None = None) -> None:
     res = (lambda _h: ()) if resolver is None else resolver
-    mp.setattr(probe, "_handler_for_snapshot", lambda s: proxy_handler(s, resolver=res))
-    mp.setattr(probe, "_build_https_handler", https_factory)
+    def _dial(route, connection, request, **kwargs):
+        handler = https_factory("direct" if route._snapshot.value == "direct" else "through")
+        if isinstance(handler, _StubHTTPS):
+            return handler.https_open(request)
+        return handler.do_open(connection, request, **kwargs)
+
+    mp.setattr(probe, "_local_addresses", res)
+    mp.setattr(DaemonProxyHandler, "do_open", _dial)
     if timeout is not None:
         mp.setattr(probe, "PROBE_TIMEOUT_SECONDS", timeout)
 
@@ -264,8 +270,9 @@ def test_fixed_destination_no_credentials_no_caller_url_no_persistence(tmp_path,
     )
     home = secure_private_directory(tmp_path / "home", create=True)
     p = DaemonProxy(home, environ={}, system=lambda: {})
+    unexpected: dict[str, Any] = {"url": "https://caller.example/"}
     with pytest.raises(TypeError):
-        p.test(expected_revision=0, url="https://caller.example/")  # type: ignore[call-arg]
+        p.test(expected_revision=0, **unexpected)
     res = p.test(expected_revision=0)
     assert list(home.iterdir()) == [] and len(captured) == 1
     assert captured[0][0] == "GET" and captured[0][1] == PROBE_URL
@@ -280,15 +287,15 @@ def test_validation_stale_revision_unavailable_policy_and_corrupt_store(tmp_path
     p = DaemonProxy(home, environ={}, system=lambda: {})
     orig = p.snapshot
 
-    def _count(*, expected_revision: int | None = None, override: str | None = None):
+    def _count(*, expected_revision: int | None = None):
         nonlocal snaps
         snaps += 1
-        return orig(expected_revision=expected_revision, override=override)
+        return orig(expected_revision=expected_revision)
 
     monkeypatch.setattr(p, "snapshot", _count)
     for bad in (-1, True, False, MAX_REVISION, "0", 1.5, None):
         with pytest.raises(ValueError):
-            p.test(expected_revision=bad)  # type: ignore[arg-type]
+            p.test(expected_revision=bad)
     assert snaps == 0
     p.test(expected_revision=0)
     assert snaps == 1
@@ -438,23 +445,14 @@ def test_concurrent_legs_and_blocking_response_close_do_not_block_caller(
 def test_default_https_handler_preserves_verified_tls_and_pinned_local_sni(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real_build = probe._build_https_handler
-    default_h = real_build("through")
-    assert type(default_h) is urllib.request.HTTPSHandler
-    assert default_h._context.check_hostname is True and default_h._context.verify_mode == ssl.CERT_REQUIRED
     pinned: list[tuple[str, str, str | None, ssl.SSLContext]] = []
 
-    def _pinned(_leg: str) -> urllib.request.HTTPSHandler:
-        h = real_build("direct")
+    def _capture(_route, connection, request, **kwargs):
+        pinned.append((connection.__name__, request.host, request.get_header("Host"), kwargs["context"]))
+        return _resp(request.full_url, _body(PUB_DIRECT_V4, "US"))
 
-        def _do_open(http_cls: Any, req: urllib.request.Request, **kw: Any) -> Any:
-            pinned.append((http_cls.__name__, req.host, req.get_header("Host"), kw["context"]))
-            return _resp(req.full_url, _body(PUB_DIRECT_V4, "US"))
-
-        h.do_open = _do_open  # type: ignore[method-assign]
-        return h
-
-    _patch(monkeypatch, _pinned, resolver=lambda _h: (LOOPBACK_V4,))
+    monkeypatch.setattr(probe, "_local_addresses", lambda _h: (LOOPBACK_V4,))
+    monkeypatch.setattr(DaemonProxyHandler, "do_open", _capture)
     assert _proxy(tmp_path).test(expected_revision=0)["verdict"] == "direct"
     assert len(pinned) == 1
     cls_name, host, host_hdr, ctx = pinned[0]

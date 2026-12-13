@@ -120,7 +120,7 @@ _FACADE_EXPORTS = {
     'TailnetMaintenance': ('mobe.core.edge.services.forwarding.membership.maintenance', 'TailnetMaintenance'),
     'OfflineMembership': ('mobe.core.edge.services.forwarding.membership.hardening.offline', 'OfflineMembership'),
     'read_start_failures': ('mobe.core.app.application.start_backoff', 'read_start_failures'),
-    'read_degraded_redemption': ('mobe.core.edge.services.forwarding.membership.migration', 'read_degraded_redemption'),
+    'read_degraded_redemption': ('mobe.core.edge.services.tailnet', 'read_degraded_redemption'),
     'DaemonOwnershipBusy': ('mobe.kernel', 'DaemonOwnershipBusy'),
     'DaemonStateOwnershipFence': ('mobe.core.app.configuration.ownership', 'DaemonStateOwnershipFence'),
     'wait_for_state_ownership': ('mobe.core.app.configuration.ownership', 'wait_for_state_ownership'),

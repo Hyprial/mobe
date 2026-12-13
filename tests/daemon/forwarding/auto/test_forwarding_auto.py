@@ -39,6 +39,7 @@ from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
 from mobe.core.app.daemon_wiring import usage_factory
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 
 _OPENED: list[DaemonApplication] = []
 
@@ -521,7 +522,7 @@ def test_a_re_picked_port_rebuilds_the_sidecar_target_from_the_listener(
     from types import SimpleNamespace
 
     import mobe.core.app.application.wiring.transport as transport_module
-    import mobe.core.edge.services.forwarding.membership.migration as migration_module
+    import mobe.core.app.composition.tailnet as migration_module
     import mobe.core.edge.services.forwarding.membership.settings as settings_module
 
     plan = _RebindingPlan()
@@ -587,7 +588,7 @@ def test_auto_end_to_end_launches_the_sidecar_at_the_bound_port_and_dials_its_pe
     wrapper = tmp_path / "mobe-tailcat"
     wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fixture}" "$@"\n', encoding="utf-8")
     wrapper.chmod(0o755)
-    home = _device_home(tmp_path / "home")
+    home = _device_home(direct_sidecar_home(tmp_path))
     receipt = tmp_path / "receipt.jsonl"
     monkeypatch.setenv("FAKE_FORWARD_RECEIPT", str(receipt))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")

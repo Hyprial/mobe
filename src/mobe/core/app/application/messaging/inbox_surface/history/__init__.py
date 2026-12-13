@@ -845,6 +845,10 @@ def _classed_entry(message: Any) -> JsonObject:
         **_query_entry(message, kind="message"),
         "messageClass": message_class_of(message).value,
     }
+    from mobe.core.domain.messaging.interface import direct_metadata, recap_fields
+
+    if metadata := direct_metadata(message.payload):
+        entry.update(recap_fields(message.message_id, message.sender, metadata["tags"]))
     omitted = getattr(message, "body_omitted", None)
     if isinstance(omitted, str) and omitted:
         entry["bodyOmitted"] = omitted
