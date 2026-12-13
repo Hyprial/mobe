@@ -280,28 +280,51 @@ def test_set_custom_requires_explicit_non_tty_stdin_and_never_echoes(
 @pytest.mark.parametrize(
     "raw",
     [
-        "",
-        "   \n",
-        f"{SYNTHETIC_CREDENTIAL_ENDPOINT}\nhttp://second.example.test:8080\n",
-        f"{SYNTHETIC_CREDENTIAL_ENDPOINT}\rextra",
-        "http://" + ("a" * 520) + ".example.test:8080\n",
-        b"\xff\xfe-pass-token\n",
+        "", "   ", SYNTHETIC_CREDENTIAL_ENDPOINT,
+        "first\nsecond\n", "embedded\rreturn", "http://" + "a" * 520 + ".example.test:8080",
     ],
-    ids=["empty", "spaces", "multiline", "embedded-cr", "over-cap", "bad-utf8"],
+    ids=["empty", "spaces", "userinfo", "multiline", "embedded-cr", "long"],
 )
-def test_set_custom_invalid_stdin_refused_without_echo(
-    daemon: FakeDaemon, raw: str | bytes
-) -> None:
-    result = invoke(["daemon", "proxy", "set", "custom", "--stdin", "--json"], stdin=raw)
-
+def test_daemon_rejects_invalid_custom_input_without_echo(daemon: FakeDaemon, raw: str) -> None:
+    daemon.answers["daemon.proxy.set"] = get_services().CliError(
+        codes.INVALID_ARGUMENT, "Daemon proxy settings are invalid."
+    )
+    result = invoke(
+        ["daemon", "proxy", "set", "custom", "--stdin", "--expected-revision", "2", "--json"],
+        stdin=raw + "\r\n",
+    )
+    assert daemon.calls == [
+        ("daemon.proxy.set", {"mode": "custom", "expectedRevision": 2, "endpoint": raw, "noProxy": []})
+    ]
     assert result.exit_code == 1
-    assert daemon.calls == []
-    payload = json.loads(result.stdout)
-    assert payload["ok"] is False
-    assert payload["code"] == codes.INVALID_ARGUMENT
+    assert json.loads(result.stdout) == {
+        "ok": False, "code": codes.INVALID_ARGUMENT, "error": "Daemon proxy settings are invalid."
+    }
+    assert result.stderr == ""
+
+
+def test_invalid_utf8_cannot_be_sent_as_a_string(daemon: FakeDaemon) -> None:
+    result = invoke(["daemon", "proxy", "set", "custom", "--stdin", "--json"], stdin=b"\xff-pass-token")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["code"] == codes.INVALID_ARGUMENT
     assert "pass-token" not in result.output
-    assert "proxy.example.test" not in result.output
-    assert "second.example.test" not in result.output
+    assert daemon.calls == []
+
+
+def test_exclusion_validation_belongs_to_daemon(daemon: FakeDaemon) -> None:
+    daemon.answers["daemon.proxy.set"] = get_services().CliError(
+        codes.INVALID_ARGUMENT, "Daemon proxy settings are invalid."
+    )
+    result = invoke([
+        "daemon", "proxy", "set", "auto", "--no-proxy", "bad@example.test",
+        "--expected-revision", "1", "--json",
+    ])
+    assert daemon.calls == [
+        ("daemon.proxy.set", {"mode": "auto", "expectedRevision": 1, "noProxy": ["bad@example.test"]})
+    ]
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["code"] == codes.INVALID_ARGUMENT
+    assert "bad@example.test" not in result.output
 
 
 def test_negative_expected_revision_rejected_before_ipc(daemon: FakeDaemon) -> None:
@@ -344,23 +367,49 @@ _UNCONFIRMED_WRITE = {
 }
 
 
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("revision", [2, 3, 4, 5])
+def test_custom_uses_daemon_normalization_and_revision(daemon, explicit, revision):
+    raw = " HTTP://Proxy.Example.Test:8080/ "
+    exclusions = [".Example.Test", ".example.test"]
+    daemon.answers["daemon.proxy.get"] = proxy_state(
+        revision=3, mode="custom", source="custom",
+        endpoint="http://Proxy.Example.Test:8080/", noProxy=exclusions,
+    )
+    saved = proxy_state(
+        revision=revision, mode="custom", source="custom",
+        endpoint=SYNTHETIC_ENDPOINT, noProxy=[".example.test"],
+    )
+    daemon.answers["daemon.proxy.set"] = saved
+    options = ["--expected-revision", "3"] if explicit else []
+    result = invoke([
+        "daemon", "proxy", "set", "custom", "--stdin", *options,
+        "--no-proxy", exclusions[0], "--no-proxy", exclusions[1], "--json",
+    ], stdin=raw)
+    calls = [] if explicit else [("daemon.proxy.get", {})]
+    assert daemon.calls == [*calls, ("daemon.proxy.set", {
+        "expectedRevision": 3, "mode": "custom", "endpoint": raw, "noProxy": exclusions,
+    })]
+    if revision in (3, 4):
+        assert result.exit_code == 0
+        assert json.loads(result.stdout) == {"ok": True, **saved}
+    else:
+        assert result.exit_code == 1
+        assert json.loads(result.stdout) == _UNCONFIRMED_WRITE
+    assert result.stderr == ""
+
+
 @pytest.mark.parametrize("result", [
-    proxy_state(revision=2),
-    proxy_state(revision=3),
-    proxy_state(revision=4, mode="off"),
-    proxy_state(revision=4, noProxy=["unexpected.example"]),
-    proxy_state(revision=5),
-    None,
-    [],
+    None, [],
     {"revision": 4, "mode": "auto", "noProxy": []},
     proxy_state(revision=True),
     proxy_state(revision=4, mode=[]),
-    proxy_state(revision=4, source="custom"),
+    proxy_state(revision=4, source=None),
     proxy_state(revision=4, mode="custom", source="custom"),
-    proxy_state(revision=4, mode="custom", source="custom", endpoint=SYNTHETIC_CREDENTIAL_ENDPOINT),
-    proxy_state(revision=4, extra=SYNTHETIC_ENDPOINT),
+    proxy_state(revision=4, mode="custom", source="custom", endpoint=[]),
+    proxy_state(revision=4, extra=SYNTHETIC_CREDENTIAL_ENDPOINT),
     proxy_state(revision=4, noProxy="invalid"),
-    proxy_state(revision=4, noProxy=["invalid\nentry"]),
+    proxy_state(revision=4, noProxy=[42]),
 ])
 def test_unconfirmed_reset_reply_requires_show_before_retry(daemon: FakeDaemon, result) -> None:
     daemon.answers["daemon.proxy.get"] = proxy_state(revision=3, mode="off")
@@ -518,13 +567,13 @@ def test_proxy_test_returns_typed_unavailable_feedback(daemon: FakeDaemon) -> No
 
 
 @pytest.mark.parametrize("overrides", [
-    {"mode": "custom", "source": "custom", "endpoint": SYNTHETIC_CREDENTIAL_ENDPOINT},
+    {"mode": "custom", "source": "custom", "endpoint": [SYNTHETIC_CREDENTIAL_ENDPOINT]},
     {"endpoint": SYNTHETIC_CREDENTIAL_ENDPOINT},
-    {"source": SYNTHETIC_CREDENTIAL_ENDPOINT},
-    {"noProxy": [SYNTHETIC_CREDENTIAL_ENDPOINT]},
+    {"source": [SYNTHETIC_CREDENTIAL_ENDPOINT]},
+    {"noProxy": [None, SYNTHETIC_CREDENTIAL_ENDPOINT]},
     {"unexpected": SYNTHETIC_CREDENTIAL_ENDPOINT},
 ])
-def test_show_never_prints_untrusted_proxy_fields(daemon, overrides):
+def test_show_rejects_malformed_structure_without_echo(daemon, overrides):
     daemon.answers["daemon.proxy.get"] = proxy_state(**overrides)
     result = invoke(["daemon", "proxy", "show", "--json"])
     assert result.exit_code == 1
@@ -532,11 +581,12 @@ def test_show_never_prints_untrusted_proxy_fields(daemon, overrides):
     assert "pass-token" not in result.output
 
 
-def test_credentials_on_stdin_are_rejected_before_ipc(daemon):
-    result = invoke(
-        ["daemon", "proxy", "set", "custom", "--stdin", "--json"],
-        stdin=SYNTHETIC_CREDENTIAL_ENDPOINT,
+def test_cli_treats_saved_strings_as_daemon_owned(daemon: FakeDaemon) -> None:
+    saved = proxy_state(
+        mode="custom", source="future-source", endpoint="future://" + "x" * 520,
+        noProxy=["example.test"] * 129,
     )
-    assert daemon.calls == []
-    assert json.loads(result.stdout)["code"] == codes.INVALID_ARGUMENT
-    assert "pass-token" not in result.output
+    daemon.answers["daemon.proxy.get"] = saved
+    result = invoke(["daemon", "proxy", "show", "--json"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {"ok": True, **saved}
