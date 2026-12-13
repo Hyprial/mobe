@@ -27,6 +27,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   margin-top: var(--ui-space-3);
+  margin-inline: calc(-1 * var(--ui-space-2));
+  padding-inline: var(--ui-space-2);
 }
 
 .daemon-proxy-dialog .ui-dialog__actions {
