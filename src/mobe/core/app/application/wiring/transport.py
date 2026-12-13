@@ -71,7 +71,7 @@ from mobe.core.runtime.harness.turn_delivery.service  import (
     InboxTurnHookInvoker,
     )
 from mobe.core.app.application.ports import HookConsumersDeps
-from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks
+from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks, wire_session_writes
 from mobe.core.app.hooks import (
     DaemonHookService,
     TurnObserver,
@@ -645,12 +645,7 @@ class _WiringTransportMixin:
             logger=self._log,
             read_keys=self._consumer_read_keys,
         )
-        from mobe.core.app.session_plugins import wire_app_session_plugins
-
-        wire_app_session_plugins(
-            self, daemon_hooks=daemon_hooks, inbox=inbox, plugins=None,
-            conversation_port=self._session_conversation_port, recap_generator=self._recap_generator,
-        )
+        wire_session_writes(self, daemon_hooks=daemon_hooks, inbox=inbox)
         from mobe.core.runtime.harness import HarnessLauncher
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
         from mobe.core.app.composition.cells.reconcile import member_launch_policy

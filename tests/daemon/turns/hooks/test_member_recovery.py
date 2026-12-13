@@ -11,7 +11,6 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.wiring.reply_reminder_hooks import (
     wire_reply_reminder_hooks,
 )
-from mobe.core.app.biz_hooks.recap import RecapHookConsumer
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.app.hooks import DaemonHookService
 from tests.daemon.harnesses.interactive.member_channel.inbox_support import (
@@ -55,6 +54,39 @@ class Pending:
         return True
 
 
+class _DurableAuditConsumer:
+    def __init__(self, path):
+        self._path = path
+
+    def observe(self, event, _options):
+        if event.event != "turn.completed":
+            return
+        event_id = event.payload.get("eventId")
+        existing = self.records()
+        if any(row.get("eventId") == event_id for row in existing):
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with self._path.open("a", encoding="utf-8") as target:
+            target.write(
+                json.dumps(
+                    {
+                        "eventId": event_id,
+                        "deliveryId": event.payload.get("deliveryId", ""),
+                    }
+                )
+                + "\n"
+            )
+
+    def records(self):
+        if not self._path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self._path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+
 @contextmanager
 def service(tmp_path, actor_host, pending, consumer, notify, remind):
     config = tmp_path / "hooks.json"
@@ -63,7 +95,7 @@ def service(tmp_path, actor_host, pending, consumer, notify, remind):
             {
                 "schemaVersion": 2,
                 "hooks": [
-                    {"events": ["turn.completed"], "consumer": "recap"},
+                    {"events": ["turn.completed"], "consumer": "audit"},
                     {"events": ["turn.completed"], "handler": HANDLER},
                 ],
             }
@@ -76,7 +108,7 @@ def service(tmp_path, actor_host, pending, consumer, notify, remind):
             config_path_for_agent=lambda actor: (
                 config if actor == ACTOR else tmp_path / "missing.json"
             ),
-            consumers={"recap": consumer},
+            consumers={"audit": consumer},
             handler_notifier=notify,
             member_turn_inbox=pending,
         )
@@ -93,7 +125,7 @@ def service(tmp_path, actor_host, pending, consumer, notify, remind):
 
 
 @pytest.mark.parametrize("crash_before_ack", [False, True])
-def test_skip_or_replay_after_effects_reuses_handler_row_and_recap(
+def test_skip_or_replay_after_effects_reuses_handler_row_and_consumer_receipt(
     tmp_path, actor_host, crash_before_ack, monkeypatch
 ):
     reminders = []
@@ -119,31 +151,27 @@ def test_skip_or_replay_after_effects_reuses_handler_row_and_recap(
             if lose:
                 monkeypatch.setattr(inbox, "ack_member_turn", lose_ack)
             invoker = InboxTurnHookInvoker(inbox, callback_actor=CALLBACK)
-            recap = RecapHookConsumer(home_for_actor=lambda _: tmp_path)
-            try:
-                with service(
-                    tmp_path, actor_host, inbox, recap, invoker.notify, reminders.append
-                ) as hooks:
-                    hooks.drain_member_turns()
-                    assert bool(inbox.pending_member_turns()) == lose
-                    recaps = recap.recent_recaps(ACTOR, 10)
-                    assert [record["deliveryId"] for record in recaps] == ["d-1"]
-                    messages = inbox.pending_messages(HANDLER)
-                    assert len(messages) == 1
-                    document = json.loads(json.loads(messages[0].payload)["message"])
-                    assert (
-                        document["eventId"]
-                        == document["payload"]["eventId"]
-                        == event_id
-                    )
-            finally:
-                assert recap.close()
+            audit = _DurableAuditConsumer(tmp_path / "state" / "audit.jsonl")
+            with service(
+                tmp_path, actor_host, inbox, audit, invoker.notify, reminders.append
+            ) as hooks:
+                hooks.drain_member_turns()
+                assert bool(inbox.pending_member_turns()) == lose
+                assert [record["deliveryId"] for record in audit.records()] == ["d-1"]
+                messages = inbox.pending_messages(HANDLER)
+                assert len(messages) == 1
+                document = json.loads(json.loads(messages[0].payload)["message"])
+                assert (
+                    document["eventId"]
+                    == document["payload"]["eventId"]
+                    == event_id
+                )
     assert [e.payload["eventId"] for e in reminders] == [event_id] * (
         1 + crash_before_ack
     )
 
 
-@pytest.mark.parametrize("failed_target", ["recap", "handler", "reminder"])
+@pytest.mark.parametrize("failed_target", ["audit", "handler", "reminder"])
 def test_one_target_failure_retains_only_the_failed_event(
     tmp_path, actor_host, failed_target
 ):
@@ -156,19 +184,19 @@ def test_one_target_failure_retains_only_the_failed_event(
         if failed and event_id == "bad" and failed_target == target:
             raise OSError("injected failure")
 
-    recap = SimpleNamespace(observe=lambda e, _: effect("recap", e.payload["eventId"]))
+    audit = SimpleNamespace(observe=lambda e, _: effect("audit", e.payload["eventId"]))
     with service(
         tmp_path,
         actor_host,
         pending,
-        recap,
+        audit,
         lambda _, d, **kw: effect("handler", d["eventId"]),
         lambda e: effect("reminder", e.payload["eventId"]),
     ) as hooks:
         hooks.drain_member_turns()
         assert set(pending.rows) == {"bad"}
         assert {target for target, key in calls if key == "bad"} == {
-            "recap",
+            "audit",
             "handler",
             "reminder",
         }
