@@ -35,14 +35,14 @@ describe('feed route module', () => {
   });
 
   it('shows no page without ports, even when every list method is served', () => {
-    expect(shown(undefined, ['feed.list', 'notifications.list'])).toEqual({ feed: false, notifications: false });
+    expect(shown(undefined, ['feed.blocks.list', 'notifications.list'])).toEqual({ feed: false, notifications: false });
   });
 
   it('retains both connected pages when either list method is declined', () => {
     expect(shown(PORTS, [])).toEqual({ feed: true, notifications: true });
-    expect(shown(PORTS, ['feed.list'])).toEqual({ feed: true, notifications: true });
+    expect(shown(PORTS, ['feed.blocks.list'])).toEqual({ feed: true, notifications: true });
     expect(shown(PORTS, ['notifications.list'])).toEqual({ feed: true, notifications: true });
-    expect(shown(PORTS, ['feed.list', 'notifications.list'])).toEqual({ feed: true, notifications: true });
+    expect(shown(PORTS, ['feed.blocks.list', 'notifications.list'])).toEqual({ feed: true, notifications: true });
   });
 
   it('reads the viewed organisation from the shell current organisation', () => {

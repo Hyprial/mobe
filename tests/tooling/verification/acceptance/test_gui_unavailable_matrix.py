@@ -20,8 +20,8 @@ def test_acc6_public_entry_points_match_checkout_registration():
     (False, False, "", 0, "BLOCKED"),
     (True, False, "", 0, "BLOCKED"),
     (True, True, "ℹ pass 1 ℹ skipped 0", 0, "BLOCKED"),
-    (True, True, "13 declared-only IPC refusals", 1, "FAIL"),
-    (True, True, "13 declared-only IPC refusals", 0, "PASS"),
+    (True, True, "17 declared-only IPC refusals", 1, "FAIL"),
+    (True, True, "17 declared-only IPC refusals", 0, "PASS"),
 ])
 def test_acc6_runs_available_parts_and_requires_both_observations(
     tmp_path, monkeypatch, feed_registered, feed_present, feed_output, returncode, expected,
@@ -46,7 +46,7 @@ def test_acc6_runs_available_parts_and_requires_both_observations(
         called.append(command[-1])
         if command[-1] == str(feed_path.relative_to(tmp_path)):
             return CompletedProcess(command, returncode, feed_output, "")
-        return CompletedProcess(command, 0, "PASS ACC-6 remaining: 20 declared-only", "")
+        return CompletedProcess(command, 0, "PASS ACC-6 remaining: 16 declared-only", "")
 
     monkeypatch.setattr(matrix.subprocess, "run", execute)
     result = matrix.run_flow(matrix.unavailable_flow(tmp_path, registered))

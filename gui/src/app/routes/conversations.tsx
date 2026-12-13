@@ -52,7 +52,7 @@ type Ctx = RouteContext<ConversationPorts>;
 
 function useConversationNavigation({ shell: { navigate, notify }, canCall }: Ctx) {
   return useCallback((next: GuiRoute) => {
-    if (next.page === 'feed' && (!canCall('feed.list') || (next.shareLink && !canCall('feed.ref.resolve')))) {
+    if (next.page === 'feed' && (!canCall('feed.blocks.list') || (next.shareLink && !canCall('feed.blocks.ref.resolve')))) {
       notify(unavailableNotice('动态'));
       return;
     }
