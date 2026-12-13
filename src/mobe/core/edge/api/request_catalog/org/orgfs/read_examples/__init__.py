@@ -51,6 +51,21 @@ _DOC = "daemon/impl/orgfs/document/"
 _BRIDGE = "daemon/impl/application/messaging/orgfs_bridge.py:_handle_orgfs/_orgfs_json"
 _UNKNOWN = MethodExampleError("unknown-space", "unknown-space", {"spaceId": "missing-space"})
 _INVALID = MethodExampleError(ipc_errors.INVALID_ARGUMENT, "body must be a JSON object")
+_MOBE_DEV_SPACE_ID = "space-mobe-dev"
+_MOBE_DEV_OWNER = "user:alice"
+_MOBE_DEV_AT = "2026-11-03T09:04:00Z"
+_MOBE_DEV_SPACE = {
+    "space_id": _MOBE_DEV_SPACE_ID, "name": "group-mobe-dev", "owner": _MOBE_DEV_OWNER,
+    "created_at": _MOBE_DEV_AT,
+}
+_MOBE_DEV_MEMBERS = MethodExample(
+    name="mobe-dev-members", kind="success", params={"spaceId": _MOBE_DEV_SPACE_ID},
+    result={"members": [
+        {"space_id": _MOBE_DEV_SPACE_ID, "user": _MOBE_DEV_OWNER, "mode": "rw",
+         "added_by": _MOBE_DEV_OWNER, "added_at": _MOBE_DEV_AT},
+    ]},
+    description=f"producer: {_DOC}operations/spaces.py:FacadeSpaces.members; the owner of group-mobe-dev",
+)
 _SUB_ORG_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 _SUB_ORG_CREATED_AT = "2026-11-03T09:05:00Z"
 _SUB_ORG_JOINED_AT = "2026-11-03T09:06:00Z"
@@ -116,7 +131,7 @@ def _absolute_path():
 
 ORGFS_READ_EXAMPLES = (
     _set(
-        "orgfs.spaces", {}, {"spaces": [_SPACE]},
+        "orgfs.spaces", {}, {"spaces": [_SPACE, _MOBE_DEV_SPACE]},
         producer=f"{_DOC}operations/spaces.py:FacadeSpaces.spaces",
         empty={"spaces": []}, empty_reason="a fresh local runtime has no loaded spaces",
         domain_gap="FacadeSpaces.spaces enumerates loaded SpaceInfo records without a space argument or domain refusal; initialization/infrastructure failures are outside this producer",
@@ -170,6 +185,6 @@ ORGFS_READ_EXAMPLES = (
         "orgfs.members", {"spaceId": _SPACE_ID}, {"members": [_MEMBER]},
         producer=f"{_DOC}operations/spaces.py:FacadeSpaces.members",
         gap="normal created/joined spaces retain their owner membership; remove_member refuses removing the owner, so this catalog does not invent a memberless space",
-        successes=(_SUB_ORG_MEMBERS,),
+        successes=(_SUB_ORG_MEMBERS, _MOBE_DEV_MEMBERS),
     ),
 )
