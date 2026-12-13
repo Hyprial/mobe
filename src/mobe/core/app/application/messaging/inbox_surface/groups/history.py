@@ -144,6 +144,7 @@ def _entry_json(
         block_id=entry.entry_id,
         kind=document["kind"],
         overlays=overlays,
+        author=entry.sender,
     )
 
 
