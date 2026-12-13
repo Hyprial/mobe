@@ -6,11 +6,14 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from mobe.core.app.hooks import DaemonHookService
 from mobe.core.app.session_plugins import (
     RecapDraft,
     RecapGenerationRequest,
     RecapPlugin,
+    SessionBlock,
     SessionBlockPermissionError,
     SessionContext,
     SessionPluginHost,
@@ -55,8 +58,12 @@ def _turn_event(
     return HookEvent("turn.completed", "observe", 200, seq, source, actor=actor, payload=payload)
 
 
-def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn() -> None:
+@pytest.mark.parametrize("manual", [False, True], ids=["new", "same-author-manual-recap"])
+def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn(manual) -> None:
     store = InMemoryBlockStore()
+    if manual:
+        original = SessionBlock("manual", CONV_A, "recap", AGENT, "by hand")
+        store._blocks[CONV_A, "manual"] = original
     store.allow_member(CONV_A, AGENT)
     store.append_message(CONV_A, block_id="m1", author=SENDER, body="First topic", created_at_ms=10)
     generated: list[RecapGenerationRequest] = []
@@ -82,6 +89,9 @@ def test_host_dedups_replayed_turn_and_edits_existing_block_on_next_turn() -> No
         assert host.wait_idle(2.0)
         updated = store.block_for(CONV_A, AGENT)
         assert updated is not None and updated.block_id == first.block_id
+        if manual:
+            assert store._blocks[CONV_A, "manual"] == original
+            assert updated.block_id != original.block_id and updated.plugin_name == "recap"
         assert store.calls[1].op == "edit" and updated.body == "prior=prior=none|new=First topic|new=Second update"
     finally:
         assert host.close(2.0)
@@ -259,7 +269,6 @@ def test_isolation_off_actor_thread_untrusted_actor_direct_mapping_and_shutdown(
 def test_context_supplies_the_resolved_turn_to_each_operation() -> None:
     from dataclasses import replace
 
-    import pytest
 
     from mobe.core.app.session_plugins import require_active_turn
 
@@ -350,7 +359,6 @@ def test_close_cancels_queued_turn_without_holding_the_callback_lock(monkeypatch
         host.observe(_turn_event())
         assert entered.wait(2)
         host.observe(_turn_event(conversation=CONV_B, delivery_id="d-2", turn_id="t-2"))
-        import pytest
         start = time.monotonic()
         with pytest.raises(RuntimeError, match="did not drain"):
             close_app_session_plugins(host, timeout=0)
