@@ -321,13 +321,14 @@ def run_link_test(home: Path, *, revision: int, snapshot: ProxySnapshot) -> dict
     validate_expected_revision(revision)
     route = _resolve_route(snapshot)
     home_key = os.path.realpath(os.path.abspath(os.fspath(home)))
+    lease, cancel, tracker = _HomeLease(home_key), threading.Event(), _HandleTracker()
+    executor = None
     with _ACTIVE_HOMES_LOCK:
         if home_key in _ACTIVE_HOMES:
             raise ProxyUnavailableError("daemon proxy test is already in progress")
         _ACTIVE_HOMES.add(home_key)
-    lease, cancel, tracker = _HomeLease(home_key), threading.Event(), _HandleTracker()
-    executor = ThreadPoolExecutor(max_workers=2 if route == "proxy" else 1, thread_name_prefix="daemon-proxy-probe")
     try:
+        executor = ThreadPoolExecutor(max_workers=2 if route == "proxy" else 1, thread_name_prefix="daemon-proxy-probe")
         clock = _clock
         start = clock()
         deadline = start + max(0.0, min(5.0, float(PROBE_TIMEOUT_SECONDS)))
@@ -369,6 +370,9 @@ def run_link_test(home: Path, *, revision: int, snapshot: ProxySnapshot) -> dict
         return output
     finally:
         cancel.set()
-        tracker.close_all_async()
-        executor.shutdown(wait=False, cancel_futures=True)
-        lease.release()
+        try:
+            if executor is not None:
+                executor.shutdown(wait=False, cancel_futures=True)
+            tracker.close_all_async()
+        finally:
+            lease.release()
