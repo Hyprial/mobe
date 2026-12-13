@@ -1,0 +1,3 @@
+# Preserve the exact bytes of the film 7 prototype and recording snapshot.
+preview.html -text whitespace=-blank-at-eol
+recorded-preview.html -text whitespace=-blank-at-eol

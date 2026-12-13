@@ -1,0 +1,11 @@
+{
+  "name": "mobe-member-agent-handoff-film",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "record": "node record.cjs --record --approved-sha 706df234633b5ad11485868a01e2035ab0e54140596e268d30dc2a20cbb41f36",
+    "rehearse": "node record.cjs --trial",
+    "render": "npm --prefix ../withdraw-post run render -- ../member-agent-handoff MemberAgentHandoff member-agent-handoff.webm member-agent-handoff.mp4 ../member-agent-handoff/remotion.ts",
+    "verify": "node verify.cjs"
+  }
+}

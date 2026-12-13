@@ -1,0 +1,57 @@
+{
+  "groupId": "group-50f17aae-7bb9-4d78-a9ec-623477f7ce54",
+  "research": {
+    "id": "msg-0f261e7e-a47a-4b0c-8039-b811534964cc",
+    "author": "research",
+    "agentId": "research-alice",
+    "requestId": "msg-8d6dd82a-9e18-4b05-a722-8fedb11ab4b6",
+    "text": "独立 memory：上下文清晰、互不干扰，但结果容易重复。共享 memory：便于协作，但需要处理权限、冲突和过期信息。建议每个 Agent 保留独立 memory，通过共享 blackboard 交换结果；小团队先用 Postgres 一张表。"
+  },
+  "code": {
+    "id": "msg-a49438e7-31b7-4fc7-9c6b-cdd53df5c052",
+    "author": "code",
+    "agentId": "code-zhou",
+    "requestId": "msg-418d7816-37e2-4d14-a1cd-2f53d41c11c6",
+    "quoteId": "msg-0f261e7e-a47a-4b0c-8039-b811534964cc",
+    "text": "共享 blackboard 用 Postgres 一张表，模拟估算 2 天。包含表结构、来源版本字段与并发更新测试。"
+  },
+  "codeDelivery": {
+    "id": "820b932c-6648-4257-ba7f-933b8e20ab88",
+    "agentId": "code-zhou",
+    "ownerId": "zhou",
+    "deviceId": "zhou-mini",
+    "context": [
+      {
+        "id": "msg-0f261e7e-a47a-4b0c-8039-b811534964cc",
+        "text": "独立 memory：上下文清晰、互不干扰，但结果容易重复。共享 memory：便于协作，但需要处理权限、冲突和过期信息。建议每个 Agent 保留独立 memory，通过共享 blackboard 交换结果；小团队先用 Postgres 一张表。"
+      }
+    ],
+    "request": {
+      "id": "msg-418d7816-37e2-4d14-a1cd-2f53d41c11c6",
+      "text": "@Code 基于这个方案估算实现成本"
+    },
+    "resultId": "msg-a49438e7-31b7-4fc7-9c6b-cdd53df5c052"
+  },
+  "meeting": {
+    "id": "msg-e14c1e48-a8be-42e3-a288-5da4d6084ea6",
+    "author": "zhou",
+    "text": "明早一起过原型。"
+  },
+  "originalRecap": "msg:mxfv8dfp:1",
+  "recapSources": [
+    "msg-8d6dd82a-9e18-4b05-a722-8fedb11ab4b6",
+    "msg-0f261e7e-a47a-4b0c-8039-b811534964cc",
+    "msg-d6fe7536-9131-4a59-8435-03c54373cb1c",
+    "msg-418d7816-37e2-4d14-a1cd-2f53d41c11c6",
+    "msg-a49438e7-31b7-4fc7-9c6b-cdd53df5c052",
+    "msg-e14c1e48-a8be-42e3-a288-5da4d6084ea6"
+  ],
+  "originalPost": "p1796804884951",
+  "zhouRead": "p1796804884951",
+  "aliceReply": "message:alice:d81296ad-a50d-408f-9f3e-d25ecbaba029",
+  "replyText": "明早看原型时，也看一下共享记忆怎么更新",
+  "replyQuotes": "msg:mxfv8dfp:1",
+  "successorPost": "p1796804926883",
+  "successorParent": "p1796804884951",
+  "previousReplyRetained": "message:alice:d81296ad-a50d-408f-9f3e-d25ecbaba029"
+}

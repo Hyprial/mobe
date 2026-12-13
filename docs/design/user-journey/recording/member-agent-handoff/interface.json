@@ -1,0 +1,29 @@
+{
+  "version": 2,
+  "prototype": "recorded-preview.html",
+  "prototypeSha256": "706df234633b5ad11485868a01e2035ab0e54140596e268d30dc2a20cbb41f36",
+  "readOnlyEvidenceAPI": "window.HandoffDemo.snapshot()",
+  "roles": {
+    "Alice": "?viewer=alice",
+    "Zhou": "real organization invitation accepted off camera, viewer=zhou; first on camera at the group question"
+  },
+  "browser": "same isolated context, two real tabs, 1920x1080 at deviceScaleFactor 1",
+  "controls": {
+    "memberEntry": "button[aria-label=\"打开对象面板\"] → button exact name ＋ 添加成员",
+    "search": "input[aria-label=\"搜索联系人或 Agent\"]",
+    "chooseZhou": "getByRole(checkbox,{name:小周,exact:true})",
+    "confirm": "getByRole(button,{name:确定,exact:true})",
+    "agentManagement": "button exact name 群成员与 Agent 申请",
+    "quote": ".chat-msg[data-message-id=\"<observedIds.researchId>\"] → button aria-label starts 回复：",
+    "chatInput": "input[aria-label=\"发消息\"]"
+  },
+  "artifacts": {
+    "raw": "raw/<unique capture>/frames.json and frames.ffconcat",
+    "events": "timeline.json events[]: event,actor,t,frame,box,locator,extra evidence",
+    "captions": "timeline.json cues[]: startFrame inclusive,endFrame exclusive,text",
+    "ids": "observedIds: groupId,requestId,researchId,researchText,codeId,codeText,delivery,membersBefore,membersAfter",
+    "asset": "public/member-agent-handoff.webm",
+    "film": "out/member-agent-handoff.mp4"
+  },
+  "limitations": "Offline deterministic rules only; no real model, account, remote device or server."
+}

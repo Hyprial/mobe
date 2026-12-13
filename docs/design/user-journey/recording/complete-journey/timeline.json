@@ -1,0 +1,158 @@
+{
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "durationInFrames": 3394,
+  "cues": [
+    {
+      "id": "shot-1-1",
+      "startFrame": 0,
+      "endFrame": 95,
+      "text": "原型演示 · Alice\n创建 Acme 组织。"
+    },
+    {
+      "id": "shot-1-2",
+      "startFrame": 140,
+      "endFrame": 240,
+      "text": "建群前，先试用\n自己的 Research。"
+    },
+    {
+      "id": "shot-1-3",
+      "startFrame": 291,
+      "endFrame": 391,
+      "text": "查看 Research 的\n所有者和运行设备。"
+    },
+    {
+      "id": "shot-2-1",
+      "startFrame": 402,
+      "endFrame": 502,
+      "text": "Alice 带上 Research\n创建设计评审群。"
+    },
+    {
+      "id": "shot-2-2",
+      "startFrame": 508,
+      "endFrame": 563,
+      "text": "Alice 邀请小周\n加入 Acme。"
+    },
+    {
+      "id": "shot-2-3",
+      "startFrame": 563,
+      "endFrame": 645,
+      "text": "小周已加入 Acme。\n最近会话出现小周。"
+    },
+    {
+      "id": "shot-2-4",
+      "startFrame": 657,
+      "endFrame": 752,
+      "text": "Alice 勾选小周，\n确认加群。"
+    },
+    {
+      "id": "shot-3-1",
+      "startFrame": 774,
+      "endFrame": 874,
+      "text": "小周请 Research\n比较两种记忆架构。"
+    },
+    {
+      "id": "shot-3-2",
+      "startFrame": 884,
+      "endFrame": 996,
+      "text": "各自保留记忆，\n通过共享黑板协作。"
+    },
+    {
+      "id": "shot-3-3",
+      "startFrame": 1147,
+      "endFrame": 1247,
+      "text": "小周提出估算成本，\n准备带入自己的 Code。"
+    },
+    {
+      "id": "shot-3-4",
+      "startFrame": 1367,
+      "endFrame": 1447,
+      "text": "小周申请带入 Code，\nAlice 批准。"
+    },
+    {
+      "id": "shot-3-5",
+      "startFrame": 1447,
+      "endFrame": 1531,
+      "text": "小周引用原回答，\n请自己的 Code 估算。"
+    },
+    {
+      "id": "shot-3-6",
+      "startFrame": 1531,
+      "endFrame": 1643,
+      "text": "Postgres 单表，\n模拟估算约 2 天。"
+    },
+    {
+      "id": "shot-3-7",
+      "startFrame": 1763,
+      "endFrame": 1863,
+      "text": "小周约明早过原型。"
+    },
+    {
+      "id": "shot-4-1",
+      "startFrame": 1890,
+      "endFrame": 1965,
+      "text": "Alice 请 Research\n总结新消息。"
+    },
+    {
+      "id": "shot-4-2",
+      "startFrame": 1968,
+      "endFrame": 2093,
+      "text": "Alice 核对本轮小结。"
+    },
+    {
+      "id": "shot-4-3",
+      "startFrame": 2125,
+      "endFrame": 2200,
+      "text": "Alice 手动发布动态。"
+    },
+    {
+      "id": "shot-5-1",
+      "startFrame": 2286,
+      "endFrame": 2348,
+      "text": "小周看到动态小点。"
+    },
+    {
+      "id": "shot-5-2",
+      "startFrame": 2354,
+      "endFrame": 2454,
+      "text": "打开动态，\n读到刚发布的小结。"
+    },
+    {
+      "id": "shot-6-1",
+      "startFrame": 2488,
+      "endFrame": 2583,
+      "text": "Alice 在原帖下续写。"
+    },
+    {
+      "id": "shot-6-2",
+      "startFrame": 2623,
+      "endFrame": 2748,
+      "text": "回到设计评审群，\n留言引用了原小结。"
+    },
+    {
+      "id": "shot-7-1",
+      "startFrame": 2782,
+      "endFrame": 2882,
+      "text": "加入联调工作后，\n估算改为 3 天。"
+    },
+    {
+      "id": "shot-7-2",
+      "startFrame": 2911,
+      "endFrame": 3031,
+      "text": "Research 生成新小结。"
+    },
+    {
+      "id": "shot-7-3",
+      "startFrame": 3043,
+      "endFrame": 3118,
+      "text": "Alice 发布接续动态。"
+    },
+    {
+      "id": "shot-7-4",
+      "startFrame": 3229,
+      "endFrame": 3354,
+      "text": "原帖仍写着 2 天，\n原来的留言也还在。"
+    }
+  ]
+}
