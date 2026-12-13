@@ -30,6 +30,7 @@ function propertyObject(ts, object, name) {
   return explicitProperties(ts, node && unwrapParensAndFreeze(ts, node));
 }
 
+const FEED_LIST = 'feed.blocks.list';
 const ROUTE_GUARDS = [
   ['org', 'contacts', ['agent.list', 'identity.users.list'],
     '({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined'],
@@ -38,7 +39,7 @@ const ROUTE_GUARDS = [
   ['agents', 'agent-create', ['agent.create'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.create')"],
   ['agents', 'agent-edit', ['agent.cell.get'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.cell.get')"],
   ['agents', 'avatar', ['avatar.list', 'avatar.set'], "ctx => ctx.authenticated && ctx.ports !== undefined"],
-  ['feed', 'feed', ['feed.list'], 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
+  ['feed', 'feed', [FEED_LIST], 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
   ['feed', 'notifications', ['notifications.list'], 'ctx => ctx.authenticated && !!ctx.ports?.notifications'],
   ['conversations', 'chat-new', ['targets'],
     '({ capabilities }) => Boolean(capabilities.chatTargets && capabilities.messageRead && capabilities.chatSend && capabilities.chatSession?.actor)'],
@@ -107,9 +108,12 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
 
   const feedRel = `${DIR}/feed.tsx`;
   const feed = read(feedRel);
-  for (const [page, func] of [['feed', 'servedFeed'], ['notifications', 'servedNotifications']]) {
+  for (const [page, func, method] of [
+    ['feed', 'servedFeed', FEED_LIST],
+    ['notifications', 'servedNotifications', 'notifications.list'],
+  ]) {
     requireHidden(feedRel, page, matchesExpression(ts, singleReturn(ts, namedFunction(ts, feed, func)?.body),
-      `ctx.canCall('${page}.list') ? ctx.ports?.${page} : undefined`));
+      `ctx.canCall('${method}') ? ctx.ports?.${page} : undefined`));
   }
 
   const sidebar = propertyObject(ts, routeModule(ts, feed, 'feed'), 'sidebar');

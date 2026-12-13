@@ -10,8 +10,7 @@ const methods = [
   'avatar.image.upload.append', 'avatar.image.upload.commit',
   'user.profile.get', 'user.profile.set', 'user.device.list', 'daemon.restart', 'autoupdate.history',
   'agent.library.list', 'conversations.find', 'conversations.unread.list', 'conversations.read.mark',
-  'conversations.title.set', 'conversations.recaps.list', 'conversations.recap.status',
-  'conversations.recap.request', 'conversations.recap.tags.add',
+  'conversations.title.set',
 ];
 
 async function checkAccountAndDevice(page) {
@@ -109,7 +108,7 @@ async function checkChat(page, { groupId, messageId, firstId, name }) {
   assert.equal(await panel.getByRole('textbox', { name: '群聊名称' }).inputValue(), '编辑中的名称');
 }
 
-test('ACC-6 remaining 20 methods are unavailable on the real GUI surfaces', {
+test('ACC-6 remaining 16 methods are unavailable on the real GUI surfaces', {
   timeout: 240000, skip: !driverEnabled('daemon') && 'requires the daemon driver',
 }, async () => {
   await withRoot('mobe-gui-acc6-', async root => {
@@ -119,7 +118,7 @@ test('ACC-6 remaining 20 methods are unavailable on the real GUI surfaces', {
     try {
       const catalog = await ipcCall(daemon.socketPath, 'daemon.catalog', {});
       const declared = catalog.methods.filter(row => row.reason === 'DECLARED_ONLY');
-      assert.deepEqual(declared.map(row => row.name).filter(name => !/^(feed|notifications)\./.test(name)).sort(),
+      assert.deepEqual(declared.map(row => row.name).filter(name => !/^(feed|notifications|conversations\.recaps?)\./.test(name)).sort(),
         [...methods].sort(), 'update the acceptance matrix when the runtime catalog changes');
       for (const row of declared.filter(row => methods.includes(row.name))) {
         assert.equal(row.state, 'unsupported', row.name);
