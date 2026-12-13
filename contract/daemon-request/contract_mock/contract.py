@@ -62,7 +62,7 @@ EXAMPLE_KINDS = frozenset(
         "domain-error",
     }
 )
-PARAM_ERROR_CODES = frozenset({"INVALID_ARGUMENT", "INVALID_PARAMS", "INVALID_REQUEST"})
+PARAM_ERROR_CODES = frozenset({"INVALID_ARGUMENT", "INVALID_REQUEST"})
 DEFAULT_CONTRACT = Path(__file__).resolve().parents[1] / "openapi.json"
 DEFAULT_ENVELOPE = Path(__file__).resolve().parents[1] / "http-envelope.schema.json"
 _MISSING = object()

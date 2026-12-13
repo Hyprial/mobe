@@ -74,9 +74,10 @@ operation or resurrect removed intent.
 
 ## Errors
 
-The nine `SERVICE_*` values in `fixtures.json` are grow-only daemon IPC codes.
-`SERVICE_TAILNET_MISMATCH` does not exist. The existing
-`SERVICE_BINDING_NOT_FOUND` is unrelated and unchanged.
+The eight `SERVICE_*` values in `fixtures.json` are the current daemon IPC codes.
+Duplicate catalog names fail with `SERVICE_REGISTRY_INVALID`. #505 retired the
+unused `SERVICE_NAME_CONFLICT` declaration and the unrelated
+`SERVICE_BINDING_NOT_FOUND` registry entry.
 
 Unknown RPC fields and target/address/bind/credential overrides fail at the
 daemon boundary with `INVALID_ARGUMENT`. The frozen Go `service-failed` code set is the nine existing protocol codes in

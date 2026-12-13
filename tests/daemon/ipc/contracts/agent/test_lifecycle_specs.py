@@ -354,7 +354,9 @@ def test_agent_start_declares_its_real_error_set() -> None:
     spec = lifecycle_catalog.AGENT_START_SPEC
     declared = {e.code: e for e in spec.errors}
     assert ipc_errors.DAEMON_NOT_READY not in declared
-    assert {ipc_errors.USE_ADAPTER_COMMAND, ipc_errors.TRANSFER_STARTS_HELD} <= set(declared)
+    assert ipc_errors.USE_ADAPTER_COMMAND in declared
+    assert ipc_errors.TRANSFER_CUSTODY_UNAVAILABLE in declared
+    assert "TRANSFER_STARTS_HELD" not in declared
     assert spec.params_schema["properties"]["mode"]["default"] == "headless"
     assert "replaceInteractive" not in spec.params_schema["properties"]
     for code in (ipc_errors.TERMINAL_HOST_UNAVAILABLE, ipc_errors.STRICT_RESUME_FAILED):

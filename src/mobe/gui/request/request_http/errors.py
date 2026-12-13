@@ -19,7 +19,6 @@ STATUS_BY_CODE: Mapping[str, int] = {
     # Local HTTP refusals.
     ipc_errors.INVALID_ARGUMENT: 400,
     ipc_errors.INVALID_REQUEST: 400,
-    ipc_errors.INVALID_PARAMS: 400,
     ipc_errors.MODEL_CONFIGURATION_INVALID: 400,
     ipc_errors.MODEL_CONFIGURATION_CONFLICT: 409,
     ipc_errors.PROXY_REVISION_CONFLICT: 409,

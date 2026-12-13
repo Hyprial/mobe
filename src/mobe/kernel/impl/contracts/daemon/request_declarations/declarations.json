@@ -29759,33 +29759,6 @@
      "description": "The requested harness is an external-platform adapter; use the adapter start command instead."
     },
     {
-     "code": "TRANSFER_STARTS_HELD",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "restoreError": {
-        "additionalProperties": false,
-        "properties": {
-         "code": {
-          "const": "RESUME_AGENT_RESTORE_FAILED"
-         },
-         "message": {
-          "minLength": 1,
-          "type": "string"
-         }
-        },
-        "required": [
-         "code",
-         "message"
-        ],
-        "type": "object"
-       }
-      },
-      "type": "object"
-     },
-     "description": "Source custody holds the agent during a transfer; an explicit start needs an authenticated override."
-    },
-    {
      "code": "INTERACTIVE_KEY_CONNECTION_UNSUPPORTED",
      "dataSchema": {
       "additionalProperties": false,
@@ -82103,11 +82076,6 @@
      "description": ""
     },
     {
-     "code": "SERVICE_NAME_CONFLICT",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -82329,11 +82297,6 @@
     },
     {
      "code": "SERVICE_PORT_IN_USE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "SERVICE_NAME_CONFLICT",
      "dataSchema": null,
      "description": ""
     },
@@ -83200,11 +83163,6 @@
      "description": ""
     },
     {
-     "code": "SERVICE_NAME_CONFLICT",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": null,
      "description": ""
@@ -83355,11 +83313,6 @@
     },
     {
      "code": "SERVICE_PORT_IN_USE",
-     "dataSchema": null,
-     "description": ""
-    },
-    {
-     "code": "SERVICE_NAME_CONFLICT",
      "dataSchema": null,
      "description": ""
     },
