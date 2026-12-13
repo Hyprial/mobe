@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { Button, PageHeader } from '../components/primitives';
-import { DaemonProxyDialog } from '../features/settings';
+import { DaemonProxyDialog, type DaemonProxyApi } from '../features/settings';
 import type { GuiPage } from '../state/gui-view-model';
 import { FirstUseWelcome } from './first-use';
 
@@ -12,9 +12,10 @@ const titles: Partial<Record<GuiPage, string>> = {
   contacts: 'Agent', chat: '聊天', org: '组织',
 };
 
-export function LoginRequiredPage({ page, confirmed, onLogin, onRefresh }: {
+export function LoginRequiredPage({ page, confirmed, onLogin, onRefresh, daemonProxy }: {
   readonly page: GuiPage; readonly confirmed: boolean;
   readonly onLogin: () => void; readonly onRefresh: () => void;
+  readonly daemonProxy?: DaemonProxyApi;
 }) {
   const [proxyOpen, setProxyOpen] = useState(false);
 
@@ -24,6 +25,6 @@ export function LoginRequiredPage({ page, confirmed, onLogin, onRefresh }: {
     <div className="daemon-proxy-prelogin-actions">
       <Button variant="secondary" onClick={() => setProxyOpen(true)}>网络代理</Button>
     </div>
-    <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} />
+    <DaemonProxyDialog open={proxyOpen} onClose={() => setProxyOpen(false)} api={daemonProxy} />
   </section>;
 }
