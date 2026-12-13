@@ -52,6 +52,7 @@ import {
   DevicesPopoverView,
   DiagnosticsView,
   UpdatesView,
+  createDaemonProxyApi,
   createDeviceApis,
   useCurrentDeviceMatch,
   useDeviceLabel,
@@ -59,6 +60,7 @@ import {
   useDevicesController,
   useDiagnosticsController,
   useUpdatesController,
+  type DaemonProxyApi,
   type DeviceApis,
   type DeviceSectionLink,
 } from '../../features/settings';
@@ -70,6 +72,7 @@ import { defineRouteModule, type RouteContext } from './types';
 
 interface DevicePorts {
   readonly device: DeviceApis;
+  readonly daemonProxy: DaemonProxyApi | undefined;
   readonly providers: ProviderAccountsApi | undefined;
   readonly platforms: PlatformIntegrationsApi;
   readonly profile: UserProfileApis;
@@ -150,6 +153,7 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
   return (
     <ShellPage title={model.title}>
       <DevicePageView model={model} actions={actions}
+        daemonProxy={ports.daemonProxy}
         onRestartDeclined={!ctx.canCall('daemon.restart') ? () => unavailable('重启服务') : undefined}
         onRemove={() => unavailable('移除设备')} />
     </ShellPage>
@@ -252,6 +256,7 @@ export const deviceModule = defineRouteModule<DevicePorts>({
   id: 'device',
   createPorts: (input) => ({
     device: createDeviceApis(input),
+    daemonProxy: createDaemonProxyApi(input),
     providers: createProviderAccountsApi(input),
     platforms: createPlatformIntegrationsApiFromClient(input.client, input.methodAccess),
     profile: createUserProfileApis(input),
