@@ -15,6 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.composition.tailnet.startup import migrate_for_app
 import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
@@ -47,7 +48,7 @@ def degraded_events(node: LegacyHome, name: str) -> list[dict[str, Any]]:
 
 
 def seed_pending_redemption(node: LegacyHome, space: str, invite: dict) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+    from mobe.core.edge.services.tailnet import receipt_path
     from mobe.kernel import atomic_json_write
     receipt = {'state': 'pending',
                'params': {'tailnetId': space, 'authority': invite['authority']},
@@ -57,7 +58,7 @@ def seed_pending_redemption(node: LegacyHome, space: str, invite: dict) -> None:
 
 
 def seed_pending_import(node: LegacyHome, space: str) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import receipt_path
+    from mobe.core.edge.services.tailnet import receipt_path
     from mobe.kernel import atomic_json_write
     receipt = {'state': 'pending',
                'params': {'operationId': 'migration-x', 'tailnetId': space,
@@ -68,9 +69,7 @@ def seed_pending_import(node: LegacyHome, space: str) -> None:
 
 
 def force_retry_due(node: LegacyHome) -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        degraded_redemption_path, read_degraded_redemption,
-    )
+    from mobe.core.edge.services.tailnet import degraded_redemption_path, read_degraded_redemption
     from mobe.kernel import atomic_json_write
     record = read_degraded_redemption(node.home)
     assert record is not None
@@ -107,9 +106,8 @@ def node(tmp_path):
 
 
 def test_pending_redemption_resume_failure_does_not_abort_start(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        read_degraded_redemption, receipt_path, start_before_transport,
-    )
+    from mobe.core.edge.services.tailnet import read_degraded_redemption, receipt_path
+    from mobe.core.app.composition.tailnet.startup import start_before_transport
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
     seed_pending_redemption(node, 'space', INVITE)
     app = node.app()
@@ -130,9 +128,8 @@ def test_pending_redemption_resume_failure_does_not_abort_start(node):
 
 
 def test_repeat_start_keeps_serving_and_counts_attempts(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        read_degraded_redemption, start_before_transport,
-    )
+    from mobe.core.edge.services.tailnet import read_degraded_redemption
+    from mobe.core.app.composition.tailnet.startup import start_before_transport
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
     seed_pending_redemption(node, 'space', INVITE)
     start_before_transport(node.app(), listen=LISTEN, connect=())
@@ -142,7 +139,7 @@ def test_repeat_start_keeps_serving_and_counts_attempts(node):
 
 
 def test_non_redemption_resume_failure_stays_fatal(node):
-    from mobe.core.edge.services.forwarding.membership.migration import migrate_for_app
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
     space = node.seed_org('group-one', [legacy_row(OWNER, LOCAL_DEVICE)])
     node.sidecar.seed(space)
     node.sidecar.failures['membership-init'] = 'MEMBER_CONFLICT'
@@ -150,14 +147,13 @@ def test_non_redemption_resume_failure_stays_fatal(node):
     with pytest.raises(ForwardingSidecarError) as caught:
         migrate_for_app(node.app())
     assert caught.value.code == 'MEMBER_CONFLICT'
-    from mobe.core.edge.services.forwarding.membership.migration import read_degraded_redemption
+    from mobe.core.edge.services.tailnet import read_degraded_redemption
     assert read_degraded_redemption(node.home) is None
 
 
 def test_retry_completes_redemption_once_authority_is_reachable(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        migrate_for_app, read_degraded_redemption, receipt_path,
-    )
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
+    from mobe.core.edge.services.tailnet import read_degraded_redemption, receipt_path
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
@@ -180,7 +176,7 @@ def test_retry_completes_redemption_once_authority_is_reachable(node):
 
 
 def test_retry_holds_the_bounded_backoff_window(node):
-    from mobe.core.edge.services.forwarding.membership.migration import migrate_for_app
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
@@ -198,7 +194,7 @@ def test_retry_holds_the_bounded_backoff_window(node):
 
 
 def test_retry_backoff_is_bounded_and_growing():
-    from mobe.core.edge.services.forwarding.membership.migration import redemption_retry_delay_ms
+    from mobe.core.edge.services.tailnet import redemption_retry_delay_ms
     assert redemption_retry_delay_ms(1) == 30_000
     assert redemption_retry_delay_ms(2) == 60_000
     assert redemption_retry_delay_ms(10) == 600_000
@@ -208,9 +204,8 @@ def test_retry_backoff_is_bounded_and_growing():
 
 
 def test_retry_failure_records_next_attempt_and_exact_reason(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        migrate_for_app, read_degraded_redemption,
-    )
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
+    from mobe.core.edge.services.tailnet import read_degraded_redemption
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
@@ -230,35 +225,33 @@ def test_retry_failure_records_next_attempt_and_exact_reason(node):
 
 
 def test_unexpected_retry_error_still_arms_the_backoff(node, monkeypatch):
-    from mobe.core.edge.services.forwarding.membership import migration
+    from mobe.core.edge.services import tailnet
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
         'expiresAtMs': node.sidecar.now_ms + 60000})
     seed_pending_redemption(node, 'space', created['invite'])
     node.sidecar.failures['invite-redeem'] = 'AUTHORITY_UNREACHABLE'
-    migration.migrate_for_app(node.app())
+    migrate_for_app(node.app())
     force_retry_due(node)
 
     def explode(*args, **kwargs):
         raise RuntimeError('sidecar transport torn down mid-request')
 
-    monkeypatch.setattr(migration, 'initialize_once', explode)
+    monkeypatch.setattr(tailnet, 'initialize_once', explode)
     app = _RetryApp(node)
     app.retry()
-    record = migration.read_degraded_redemption(node.home)
+    record = tailnet.read_degraded_redemption(node.home)
     assert record['attempts'] == 2
     assert record['code'] == 'RuntimeError'
     assert record['nextAttemptAtMs'] > node.sidecar.now_ms
     # a second tick inside the window must not retry again
     app.retry()
-    assert migration.read_degraded_redemption(node.home)['attempts'] == 2
+    assert tailnet.read_degraded_redemption(node.home)['attempts'] == 2
 
 
 def test_ps_projection_carries_the_degraded_redemption(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        record_degraded_redemption,
-    )
+    from mobe.core.edge.services.tailnet import record_degraded_redemption
     app = _RetryApp(node)
     assert app.projection() is None
     record_degraded_redemption(node.home, tailnet_id='space', invite_id='i1',
@@ -272,9 +265,7 @@ def test_ps_projection_carries_the_degraded_redemption(node):
 
 
 def test_degraded_record_lives_outside_the_receipt_glob(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        degraded_redemption_path, read_receipts, receipt_path, record_degraded_redemption,
-    )
+    from mobe.core.edge.services.tailnet import degraded_redemption_path, read_receipts, receipt_path, record_degraded_redemption
     record = record_degraded_redemption(node.home, tailnet_id='space', invite_id=None,
                                         code='AUTHORITY_UNREACHABLE', error='x')
     assert record['tailnetId'] == 'space'
@@ -283,9 +274,7 @@ def test_degraded_record_lives_outside_the_receipt_glob(node):
 
 
 def test_ps_daemon_block_carries_the_degraded_redemption() -> None:
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        record_degraded_redemption,
-    )
+    from mobe.core.edge.services.tailnet import record_degraded_redemption
     from tests.daemon.application.reconcile.test_daemon_reconcile_resilience import (
         _app, _ipc_ps, _wire,
     )
@@ -328,9 +317,8 @@ class _BrokenSupervisor:
 
 
 def test_unexpected_retry_failure_rearms_the_bounded_backoff(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        migrate_for_app, read_degraded_redemption,
-    )
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
+    from mobe.core.edge.services.tailnet import read_degraded_redemption
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',
@@ -358,9 +346,8 @@ def test_unexpected_retry_failure_rearms_the_bounded_backoff(node):
 
 
 def test_retry_stops_once_the_invite_is_permanently_refused(node):
-    from mobe.core.edge.services.forwarding.membership.migration import (
-        migrate_for_app, read_degraded_redemption, receipt_path,
-    )
+    from mobe.core.app.composition.tailnet.startup import migrate_for_app
+    from mobe.core.edge.services.tailnet import read_degraded_redemption, receipt_path
     node.sidecar.seed('space')
     created = node.sidecar.membership_request('invite-create', {
         'operationId': 'create-1', 'tailnetId': 'space', 'spaceId': 'space',

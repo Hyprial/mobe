@@ -1,8 +1,8 @@
 /**
- * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent fix, 2026-12-12):
+ * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent fix, 2026-12-12; ppx-p4-view, 2026-12-12):
  * - The key field is uncontrolled: `type=password`, `autocomplete=new-password`, `spellcheck=false`. Submitting
  *   hands the controller a `take` that reads the value and clears the field before anything is sent; switching
- *   tabs, closing or unmounting also clears the field so a key is never retained.
+ *   tabs, going back, closing or unmounting also clears the field so a key is never retained.
  * - The ambiguous keep-existing checkbox is removed. An existing-row target pins the provider name (`readOnly`)
  *   and states that existing keys stay; a create-only or manually typed existing target explains its behavior
  *   explicitly before submission.
@@ -17,9 +17,10 @@ import type { ProviderKeysActions } from '../use-provider-keys-controller';
 export interface AddProviderDialogProps {
   readonly model: AddDialogModel;
   readonly actions: ProviderKeysActions;
+  readonly onBack?: () => void;
 }
 
-export function AddProviderDialog({ model, actions }: AddProviderDialogProps) {
+export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogProps) {
   const id = useId();
   const keyRef = useRef<HTMLInputElement>(null);
   const clearKey = () => {
@@ -37,6 +38,10 @@ export function AddProviderDialog({ model, actions }: AddProviderDialogProps) {
     clearKey();
     actions.onCloseDialog();
   };
+  const handleBack = () => {
+    clearKey();
+    onBack?.();
+  };
   const handleMethodChange = (method: AddMethod) => {
     clearKey();
     actions.onChangeAdd({ method });
@@ -48,6 +53,11 @@ export function AddProviderDialog({ model, actions }: AddProviderDialogProps) {
   const submit: DialogAction = model.method === 'api-key'
     ? { label: '保存 Key', onClick: () => actions.onSubmitKey?.(take), variant: 'primary', loading: model.busy }
     : { label: '开始登录', onClick: () => actions.onBeginLogin?.(), variant: 'primary', loading: model.busy };
+  const dialogActions: DialogAction[] = [
+    ...(onBack ? [{ label: '返回', onClick: handleBack, variant: 'secondary' as const, disabled: model.busy }] : []),
+    { label: '取消', onClick: handleClose, variant: 'secondary', disabled: model.busy },
+    submit,
+  ];
   const keyHint = model.pinned
     ? PAGE_COPY.appendKeyHint
     : model.keyMode === 'append'
@@ -59,7 +69,7 @@ export function AddProviderDialog({ model, actions }: AddProviderDialogProps) {
       title="添加 provider"
       onClose={handleClose}
       closeOnBackdrop={false}
-      actions={[{ label: '取消', onClick: handleClose, variant: 'secondary', disabled: model.busy }, submit]}
+      actions={dialogActions}
     >
       <form
         className="model-add"

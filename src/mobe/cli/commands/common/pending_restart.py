@@ -77,9 +77,6 @@ def _install_channel_wheel(
             raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
         try:
             child_env = updates.uv_install_environment()
-        except updates.UpdateProbeError as error:
-            raise services.CliError("UPGRADE_FAILED", f"{error}; {suffix}", resolved) from None
-        try:
             completed = subprocess.run(
                 [
                     uv,
@@ -97,20 +94,18 @@ def _install_channel_wheel(
                 env=child_env,
                 timeout=updates.UV_INSTALL_TIMEOUT,
             )
+        except updates.UpdateProbeError as error:
+            detail = str(error)
         except subprocess.TimeoutExpired:
-            raise services.CliError(
-                "UPGRADE_FAILED",
-                f"{updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)}; {suffix}",
-                resolved,
-            ) from None
+            detail = updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
         except OSError as error:
-            raise services.CliError(
-                "UPGRADE_FAILED",
-                f"{updates.uv_install_failure_detail(launch_error=error)}; {suffix}",
-                resolved,
-            ) from None
-    if completed.returncode != 0:
-        detail = updates.uv_install_failure_detail(returncode=completed.returncode)
+            detail = updates.uv_install_failure_detail(launch_error=error)
+        else:
+            detail = (
+                updates.uv_install_failure_detail(returncode=completed.returncode)
+                if completed.returncode else None
+            )
+    if detail is not None:
         raise services.CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
     installed = updates.read_installation()
     if installed.version != wheel.version:

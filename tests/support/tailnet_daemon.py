@@ -22,7 +22,7 @@ from unittest.mock import patch
 
 from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, read_device_record, write_device_record
-from tests.support.tailnet_membership import FakeMembershipSidecar
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 
 
 def bind_runtime(runtime, transport, **kwargs):
@@ -91,6 +91,12 @@ def membership_services():
         service._network_isolated = False
         service._membership_request = request
         service._read_own_address = lambda: row["address"]
+        service._tailnet = make_tailnet_service(
+            Path(app.mobe_home),
+            rpc=request,
+            own_address=lambda: row["address"],
+            logger=service._log,
+        )
         return service
 
     with patch.object(ipc, "_build_service", build):

@@ -220,6 +220,21 @@ def test_cached_and_injected_opener_paths_skip_daemon_proxy(
     )
 
 
+def test_helper_http_refusal_does_not_retain_the_proxy_response(tmp_path, monkeypatch):
+    _patch_dns(monkeypatch)
+    home = secure_private_directory(tmp_path / "home", create=True)
+    spec = _spec("http://remote.example/missing", b"missing")
+    with _http_server({}) as ((host, port), recorded):
+        DaemonProxy.for_home(home, environ={}).set(
+            mode="custom", expected_revision=0, endpoint=f"http://{host}:{port}", no_proxy=[]
+        )
+        with pytest.raises(HcAcquisitionError, match="HTTP 404") as caught:
+            download_hc_archive(spec, home / "missing", home=home, environ={})
+        assert recorded == [("GET", spec.url)]
+    assert caught.value.__context__ is None and caught.value.__cause__ is None
+    assert "missing-secret-banner" not in str(caught.value)
+
+
 def test_managed_download_no_direct_fallback_and_redacted_failures(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -399,19 +414,36 @@ def test_proxy_route_notes_are_redacted_fixed_categories() -> None:
         )
 
 
-def test_explicit_helper_proxy_overrides_off_once(tmp_path, monkeypatch):
+def test_helper_retries_keep_the_saved_route_until_the_next_download(tmp_path, monkeypatch):
     _patch_dns(monkeypatch)
     home = secure_private_directory(tmp_path / "home", create=True)
     settings = DaemonProxy.for_home(home, environ={})
-    settings.set(expected_revision=0, mode="off", no_proxy=[])
     url = "http://remote.example/hc"
     target = _spec(url, b"payload")
-    with _http_server({url: b"payload"}) as ((host, port), calls):
-        download_hc_archive(
-            target, home / "archive", home=home, proxy_override=f"http://{host}:{port}"
+    with (
+        _http_server({url: b"invalid"}) as ((first_host, first_port), first),
+        _http_server({url: b"payload"}) as ((next_host, next_port), second),
+    ):
+        settings.set(
+            expected_revision=0, mode="custom",
+            endpoint=f"http://{first_host}:{first_port}", no_proxy=[],
         )
-        assert calls == [("GET", url)]
+
+        def change_route(_delay):
+            settings.set(
+                expected_revision=1, mode="custom",
+                endpoint=f"http://{next_host}:{next_port}", no_proxy=[],
+            )
+
+        destination = home / "archive"
+        with pytest.raises(HcAcquisitionError) as failed:
+            download_hc_archive(target, destination, home=home, attempts=2, sleep=change_route)
+        assert failed.value.category == "sha256_mismatch"
+        assert not destination.exists()
+        assert first == [("GET", url)] * 2 and second == []
+        download_hc_archive(target, destination, home=home)
+        assert destination.read_bytes() == b"payload"
+        (home / "daemon-proxy.json").write_text("{corrupt", encoding="utf-8")
         with pytest.raises(HcAcquisitionError, match="proxy_unavailable"):
-            download_hc_archive(target, home / "other", home=home, proxy_override="")
-        assert calls == [("GET", url)]
-    assert settings.read_settings()["mode"] == "off"
+            download_hc_archive(target, home / "other", home=home)
+        assert second == [("GET", url)]

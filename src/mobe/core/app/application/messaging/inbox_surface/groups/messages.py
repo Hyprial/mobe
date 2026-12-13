@@ -73,7 +73,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupState,
     ReplyTo,
 )
-from mobe.core.domain.messaging.conversations.record.segments import ENTRY_MAX_BYTES
+from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
@@ -127,10 +127,13 @@ def append_message(app: Any, log: GroupLog, entry: GroupEntry) -> GroupEntry:
 
 def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_id: str,
              author: str, sender: str, text: str, summary: str,
-             reply_to: GroupEntry | None, mentions: tuple[str, ...]) -> GroupEntry:
+             reply_to: GroupEntry | None, mentions: tuple[str, ...],
+             kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
     body = text.encode("utf-8")
     return GroupEntry(
         entry_id=entry_id,
+        kind=kind,
+        tags=tags,
         conversation_id=group_id,
         message_class=CLASS_INTERACTION,
         sender=author,
@@ -167,7 +170,7 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
 
 
 def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
-                  summary: str) -> dict[str, Any]:
+                  summary: str, block: dict[str, Any]) -> dict[str, Any]:
     """``message.send`` to a group: one entry in its document."""
 
     group_id = str(params["conversationId"])
@@ -201,7 +204,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
             raise _invalid("replyTo must name a message of this group")
     entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
-                     mentions=mentions)
+                     mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
     append_message(app, log, entry)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 

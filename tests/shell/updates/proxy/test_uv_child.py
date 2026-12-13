@@ -98,7 +98,8 @@ def _fake_uv(
     )
     helper.write_text(
         "import json, os, pathlib, sys\n"
-        f"pathlib.Path({str(capture)!r}).write_text(json.dumps(dict(os.environ)), encoding='utf-8')\n"
+        f"env = {{k: os.environ[k] for k in {_CLEAN_KEYS!r} if k in os.environ}}\n"
+        f"pathlib.Path({str(capture)!r}).write_text(json.dumps(env), encoding='utf-8')\n"
         f"with pathlib.Path({str(calls)!r}).open('a', encoding='utf-8') as s: s.write('call\\n')\n"
         f"sys.stdout.write({stdout!r}); sys.stderr.write({stderr!r}); raise SystemExit({returncode})\n",
         encoding="utf-8",
@@ -114,6 +115,55 @@ def _fake_uv(
 def _run_install(uv_bin: str, wheel: SimpleNamespace, tool_dir: Path) -> Any:
     return pending_restart._install_channel_wheel(
         uv=uv_bin, wheel=wheel, resolved={"track": wheel.track}, tool_dir=str(tool_dir)
+    )
+
+
+def test_restart_and_unmanaged_paths_do_not_import_proxy_modules() -> None:
+    check = """
+import sys
+from mobe.cli.commands.common import pending_restart
+
+pending_restart.clear_update_environment({})
+from mobe.core.app import updates
+from mobe.core.app.terminals import acquisition
+
+assert updates.managed_child_proxy_snapshot({}) is None
+assert updates.uv_install_environment({})["UV_HTTP_TIMEOUT"] == "90"
+assert not any(name.startswith("mobe.core.app.configuration.daemon_proxy") for name in sys.modules)
+job = {"MOBE_AUTOUPDATE_IN_PROCESS_CHILD": "1", "MOBE_PROXY": "direct"}
+assert updates.managed_child_proxy_snapshot(job).value == "direct"
+assert "mobe.core.app.configuration.daemon_proxy" in sys.modules
+"""
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=Path(__file__).resolve().parents[4] / "src",
+        check=True,
+        timeout=30,
+    )
+
+
+def test_update_environment_does_not_load_the_scheduler() -> None:
+    check = """
+import sys
+from mobe.core.app import updates
+
+job = {
+    "MOBE_AUTOUPDATE_IN_PROCESS_CHILD": "1",
+    "MOBE_AUTOUPDATE_TRIGGER": "schedule",
+    "MOBE_PROXY": "direct",
+    "NO_PROXY": "localhost",
+    "PATH": "retained",
+}
+assert updates.managed_child_proxy_snapshot(job).value == "direct"
+updates.clear_update_environment(job)
+assert job == {"PATH": "retained"}
+assert "mobe.core.app.autoupdate" not in sys.modules
+"""
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=Path(__file__).resolve().parents[4] / "src",
+        check=True,
+        timeout=30,
     )
 
 
@@ -313,6 +363,7 @@ def test_uv_failure_timeout_and_oserror_redact_raw_output_and_never_retry(
     assert timed_out.value.__cause__ is None and "super-secret" not in str(
         timed_out.value
     )
+    assert timed_out.value.__context__ is None
 
     monkeypatch.setattr(
         pending_restart.subprocess,
@@ -327,3 +378,4 @@ def test_uv_failure_timeout_and_oserror_redact_raw_output_and_never_retry(
         missing.value
     )
     assert missing.value.__cause__ is None and "super-secret" not in str(missing.value)
+    assert missing.value.__context__ is None

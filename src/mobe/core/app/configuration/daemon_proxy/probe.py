@@ -3,8 +3,8 @@
 #   refused, no credentials, no retries, and a bounded body discarded after
 #   extracting public exitAddress and 2-letter loc.
 # - Keep the active home claimed via a per-run lease until all submitted legs
-#   drain, prevent late dials past the deadline with a pre-HTTPS gate while
-#   preserving plain HTTPSHandler for verified TLS and pinned local SNI, and
+#   drain, enforce the deadline at the selected connection after resolving
+#   the destination, preserve verified TLS and pinned local SNI, and
 #   never block the caller on executor shutdown or response handle close.
 # - Verify proxy transport from request-specific CONNECT req._tunnel_host
 #   after the attempted request (Python HTTPS Request.set_proxy leaves
@@ -27,6 +27,7 @@ from typing import Any
 import urllib.error
 import urllib.request
 
+from . import _local_addresses
 from .policy import ProxySnapshot, ProxyUnavailableError, _snapshot_is_unavailable
 from .store import MAX_REVISION
 from .transport import DaemonProxyHandler, DaemonProxyTransportError, _parse_proxy_setting
@@ -56,33 +57,27 @@ _ACTIVE_HOMES: set[str] = set()
 _clock: Callable[[], float] = time.monotonic
 
 
-def _handler_for_snapshot(snapshot: ProxySnapshot) -> DaemonProxyHandler:
-    from . import handler_for_snapshot
-
-    return handler_for_snapshot(snapshot)
-
-
-def _build_https_handler(_leg: str) -> urllib.request.HTTPSHandler:
-    return urllib.request.HTTPSHandler(context=ssl.create_default_context())
-
-
 class _RefuseRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args: object, **_kwargs: object) -> None:
         return None
 
 
-class _DeadlineGateHandler(urllib.request.BaseHandler):
-    handler_order = 200
+class _ProbeHandler(DaemonProxyHandler):
+    """Recheck the remaining budget after local resolution, before each dial."""
 
-    def __init__(self, deadline: float, cancel: threading.Event, clock: Callable[[], float]) -> None:
+    def __init__(
+        self, snapshot: ProxySnapshot, deadline: float,
+        cancel: threading.Event, clock: Callable[[], float],
+    ) -> None:
+        super().__init__(snapshot, resolver=_local_addresses)
         self._deadline, self._cancel, self._clock = deadline, cancel, clock
 
-    def https_open(self, req: urllib.request.Request) -> None:
+    def do_open(self, http_class: Any, req: urllib.request.Request, **kwargs: Any) -> Any:
         remaining = self._deadline - self._clock()
         if self._cancel.is_set() or remaining <= 0:
             raise TimeoutError("probe deadline exceeded")
         req.timeout = remaining
-        return None
+        return super().do_open(http_class, req, **kwargs)
 
 
 class _HandleTracker:
@@ -290,9 +285,7 @@ def _execute_leg(
         return _make_leg("timeout", 0.0, used_proxy=False)
     opener = urllib.request.build_opener(
         _RefuseRedirectHandler(),
-        _handler_for_snapshot(snapshot),
-        _DeadlineGateHandler(deadline, cancel, clock),
-        _build_https_handler(leg),
+        _ProbeHandler(snapshot, deadline, cancel, clock),
     )
     req = urllib.request.Request(
         PROBE_URL,

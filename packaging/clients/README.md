@@ -1,19 +1,16 @@
-# mobe macOS package (thin native shell + shared script install)
+# mobe macOS package and shared script installation
 
-The macOS arm64 `mobe.app` is a signed native window around `mobe gui`. It
-contains **no PBS/Python runtime, mobe wheel, uv executable or second mobe
-installation**. The executable embeds the exact bytes of the repository's
-`install.sh` at compile time. When the install receipt is absent it writes those
-bytes to the fixed program `/bin/sh` with the fixed argument `-s` and
-`MOBE_TRACK=stable`; it does not contain another downloader, HTTP client or
-Tauri IPC interface.
+The macOS arm64 app embeds the exact repository `install.sh`. Its signed
+resources include uv, a stripped CPython 3.12 installation and the complete
+runtime wheel set for offline first launch. The app only uses this seed to
+create the shared user installation. Harness SDKs are excluded.
 
 The app and CLI use the same installation and the same default `~/.mobe`. An
 explicit, non-empty `MOBE_HOME` still selects an isolated home. A valid
 script-installed mobe wins regardless of the DMG's own version: the app never
 compares those versions to trigger a reinstall, downgrade or upgrade.
 
-This thin-shell contract is currently macOS-specific. Linux and Windows keep
+This offline installation contract is currently macOS-specific. Linux and Windows keep
 their existing packaging entry points and runtime staging until their own
 shared-install follow-ups:
 
@@ -30,7 +27,7 @@ acceptance. As of 2026-12-11:
 
 - real fresh-install/init/GUI/reopen, CLI coexistence, no-downgrade, failure
   recovery, auto-upgrade and cleanup acceptance on a real DMG are **UNMEASURED**;
-- real Developer ID signing/notarization/stapling end-to-end for the thin shell
+- real Developer ID signing/notarization/stapling end-to-end for the seeded app
   is **BLOCKED** under release-signing Gap 4;
 - legal PR #627 is merged into `dev`, including its generated
   `packaging/legal/dmg/` tree and offline verifier. Packaging does not generate
@@ -42,20 +39,21 @@ Unit and fake-application smoke passes do not change those verdicts.
 
 | File | macOS role |
 | --- | --- |
-| `scripts/build/package-macos-shell.sh` | Single candidate/local/formal packaging entry point; verifies the embedded installer source, stages legal resources, builds and smokes the thin app |
+| `scripts/build/package-macos-shell.sh` | Single candidate/local/formal packaging entry point; verifies the embedded installer source, stages legal resources, builds and smokes the seeded app |
 | `scripts/build/macos-package/signed-collect.sh` | Fail-closed staged, signed-handoff and final collection helpers |
 | `scripts/build/client_packaging_manifest.py` | Emits normalized `manifest.json`; macOS requires `bootstrap-manifest.json` and keeps the established signing fields and DMG-only `artifacts` |
 | `packaging/clients/tauri.bundle.json` | Shared Linux/Windows overlay that adds only `runtime/`; the macOS script does not select it |
-| `packaging/clients/tauri.macos.bundle.json` | macOS-only overlay that adds only `licenses/` to `Contents/Resources/licenses/`; there is no runtime resource mapping |
+| `packaging/clients/tauri.macos.bundle.json` | macOS-only overlay for `licenses/` and `offline-seed/` under `Contents/Resources/` |
 | `packaging/clients/smoke_bundle.py` | Black-box launch/stop smoke using an isolated shared script install selected by its receipt |
 | `packaging/clients/verify_runtime.py` | Isolation, daemon and process-cleanup helpers shared with the smoke; non-macOS runtime verification remains separate |
 | `packaging/clients/sign_bundle.py`, `packaging/clients/signing/` | Developer ID signing, notarization, stapling and final-artifact verification |
 
-`bootstrap-manifest.json` records `sourceCommit`, the fixed `stable` track and
-`installerSha256`. The digest must match the repository `install.sh` bytes that
-the launcher embeds. It is the only bootstrap metadata collected beside the
-DMG; there is no inventory of a bundled Python tree and no interpreter-launch
-manifest.
+The bootstrap manifest records `sourceCommit`, stable track, `installerSha256`,
+`target` and `seedSha256`. The last digest covers the exact SHA256SUMS file
+inside the app. It binds the expanded files and input provenance to the final
+wheel digests. The receipt records the wheel bytes consumed by uv after the
+nested signing step regenerated RECORD. The original downloaded or built input
+hashes remain in `offline-seed/inputs.json`.
 
 ## Package by hand
 
@@ -82,11 +80,9 @@ Prerequisites are macOS 13 or newer on arm64, Xcode Command Line Tools, uv
 0.11.7, Rust/Cargo 1.93.1, Node 24 with npm, Git and a GIL-enabled Python 3.12
 selected through uv. The bundle declares `bundle.macOS.minimumSystemVersion`
 `13.0`, matching the `macosx_13_0_arm64` wheel-platform floor retained in
-`runtime-lock.json`; that compatibility entry does not put a wheel into the
-thin app. The build tools are host-provided and none is embedded in the app.
-The script also needs `codesign` and `hdiutil`. Network access is needed for
-host-side Rust tooling when `cargo install` cannot reuse the pinned tauri-cli.
-Legal staging itself is offline.
+`runtime-lock.json`. Build tools include Go for the sidecar, `codesign`,
+`lipo` and `hdiutil`. Building the seed requires access to pinned tools,
+the wheel build inputs and locked runtime dependencies. Legal staging is offline.
 
 Node 24 comes from `PATH`, or from `NODE24_BIN_CANDIDATES` (by default the
 keg-only Homebrew `node@24` directory). The script does not download Node or
@@ -168,14 +164,15 @@ source host node toolchain tauri_cli stage verify_staged build_app
 verify_bundle smoke_sigterm smoke_kill9 collect
 ```
 
-There is no wheel-build or runtime-staging stage. `stage` checks the real root
-`install.sh`, writes the stable bootstrap manifest and copies the nonempty,
-symlink-free `packaging/legal/dmg/` tree byte-for-byte to
-`clients/native/src-tauri/licenses/`. `verify_staged` repeats the digest/source
-and legal-tree checks. `build_app` compiles the installer bytes into the native
-executable. `verify_bundle` checks the ad-hoc signature, scans nested archives,
-repeats bootstrap validation, requires no bundled runtime directory and compares
-`Contents/Resources/licenses/` byte-for-byte with the legal input.
+`stage` consumes the same-run wheel artifact in the candidate workflow.
+For local builds and the locked build-only phase of the protected formal job,
+it builds the stable wheel from the checkout. The stage verifies versions and
+source commit, expands wheels and signs each native file ad hoc. It records the
+seed inventory and stages the existing `packaging/legal/dmg/` tree byte for byte.
+`verify_staged` checks this tree and the inventory. `build_app` compiles the
+installer into the launcher. `verify_bundle` checks the signature, archive
+policy, inventory and read-only mounted image. Formal signing replaces nested
+signatures and recomputes evidence before signing the outer application.
 
 A successful output directory contains:
 
@@ -214,7 +211,7 @@ write it.
 
 1. **Valid receipt.** Use the interpreter from the schema-1 wheel receipt,
    even if the installed version differs from the DMG.
-2. **Missing receipt.** Run the unchanged embedded `install.sh` as `/bin/sh -s`
+2. **Missing receipt.** Run the embedded `install.sh` as `/bin/sh -s -- --local-seed <resources>/offline-seed`
    with stable track, even if uv, managed Python, caches or leftover tool files
    already exist. The app supplies no force option. The script itself uses
    `uv tool install --force` for the verified wheel, as it does on the CLI.
@@ -283,19 +280,12 @@ is retained rather than replaced by the default home.
 
 ### First-run network and upgrades
 
-First installation needs more than the mobe wheel host. It needs the stable
-download channel and wheel manifest, uv bootstrap when uv is absent, a managed
-CPython and transitive dependencies resolved from PyPI. The installer
-intentionally inherits `MOBE_DL_BASE` from the app environment, matching the
-CLI installer and supporting isolated tests. The configured download source
-supplies both `SHA256SUMS` and the wheel. The installer checks the wheel's
-SHA-256 against that manifest before invoking `uv tool install`, so checksum
-verification relies on trusting that source. A checksum, manifest or version
-mismatch fails installation.
-
-The shell adds no proxy support. It neither discovers macOS system proxies
-nor injects proxy or uv timeout/certificate/concurrency settings. A valid
-existing installation is reused when the download source is unavailable.
+The app verifies the local seed and reconstructs the wheel set in private
+scratch. The bundled uv installs with a persistent interpreter and local wheels
+only. An incomplete or corrupt seed fails the launch without an online retry.
+`MOBE_DL_BASE` remains an input for the online CLI script. It cannot select
+the local seed. The service and GUI still use the interpreter named by the
+shared installation receipt.
 
 The daemon's existing script-kind auto-upgrade replaces the uv tool environment
 and therefore upgrades the mobe GUI and daemon used by later app launches. It
@@ -340,9 +330,8 @@ installed interpreter and confirms process exit.
 
 Fake-application tests cover launches with a preseeded receipt, legacy
 receipts, init retry and fresh-install failure without public tools. A real
-smoke with fresh isolated state exercises the first-install path and has
-the same download/Python/PyPI requirements; it is not an offline installation
-test. `--skip-smoke`, a missing window server or an unrun real DMG is not a GUI
+smoke with fresh isolated state exercises the first-install path from the app.
+An independent process-level egress block is needed to establish offline behavior. `--skip-smoke`, a missing window server or an unrun real DMG is not a GUI
 acceptance pass.
 
 ## Developer ID signing and the three-stage formal flow
@@ -430,7 +419,7 @@ scripts or reads that keychain's credentials. The repository helpers
 `./scripts/build/import-app-dev-id.sh` and
 `scripts/build/setup-macos-signing-identity.sh` document lower-level manual
 operations, not an alternative CI identity path. Private keys, keychain
-passwords and notary credentials never enter the repository. Real thin-shell
+passwords and notary credentials never enter the repository. Real seeded app
 signing/notarization acceptance is still BLOCKED as stated above.
 
 ## App data and selective cleanup

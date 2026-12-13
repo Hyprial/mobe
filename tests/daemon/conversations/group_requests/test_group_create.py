@@ -140,7 +140,7 @@ def test_a_replay_with_the_same_key_answers_the_same_group(golden_daemon, monkey
     booted = group_daemon(golden_daemon, monkeypatch)
     first = booted.create(["alpha"], key="same")
     booted.advance()
-    log = GroupLog(placement=_placement(booted), writer="node-1")
+    log = GroupLog(placement=_placement(booted))
     written = log.read(first["conversationId"])
 
     again = booted.create(["alpha"], key="same")

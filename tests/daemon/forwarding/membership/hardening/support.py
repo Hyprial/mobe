@@ -106,7 +106,10 @@ class _App:
         self.node_id = node.device
         self.owner = 'user:' + node.owner
         self.zenoh_listen = ()
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
         self._forwarding_supervisor = _Supervisor(node.sidecar)
+        self._tailnet_service = build_tailnet_service(self)
 
     def _start_forwarding_supervisor(self) -> None:
         self._node.supervisor_starts += 1
