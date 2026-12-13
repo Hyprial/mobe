@@ -8,7 +8,6 @@ from uuid import uuid4
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel import HarnessLaunchSpec, PortAdmission
-from mobe.core.domain.pac.actors.reconcile import AssignReconcileReport
 from mobe.core.app.application.ports import (
     RoutinePortError,
     RoutinePortTimeout,
@@ -122,41 +121,6 @@ class _RoutinesMixin:
                 "routine runtime is not running",
             )
         return probe(name)
-
-    def _on_assign_reconcile_report(self, report: AssignReconcileReport) -> None:
-        """Make each §C.1 pass visible: releases and unknowns both get a line.
-
-        ``unknown`` is why this sink exists: 查不到不释放是安全侧,但安全侧
-        的沉默会把一次持续性的读失败藏成永远没人看见的盲区 —— 所以 unknown
-        为零且无释放时才静默。Runs in the workflow actor; structlog is
-        thread-safe, and the sink must never raise (it is called after the
-        stamps are committed, but its own failure must not ripple into the
-        timer either).
-        """
-
-        try:
-            if report.error is not None:
-                self._log(
-                    "error",
-                    "daemon",
-                    "assign.reconcile_failed",
-                    detail=report.error[:500],
-                )
-                return
-            if not report.dead and not report.unknown:
-                return
-            self._log(
-                "info",
-                "daemon",
-                "assign.reconciled",
-                released=len(report.dead),
-                unknown=len(report.unknown),
-                alive=report.alive,
-                deadRows=[f"{a}|{k}|{r}" for a, k, r in report.dead][:20],
-                unknownRows=[f"{a}|{k}|{r}" for a, k, r in report.unknown][:20],
-            )
-        except Exception:  # noqa: BLE001 - observer is best-effort by contract
-            pass
 
     @staticmethod
     def _routine_binding(routine: Mapping[str, object]) -> str | None:

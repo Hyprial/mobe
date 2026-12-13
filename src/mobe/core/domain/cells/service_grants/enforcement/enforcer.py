@@ -631,10 +631,6 @@ class ServiceAdmissionEnforcer:
         self.remember(port, admission, snapshot.generation)
         return True
 
-    def _pushed_matches(self, port: int, admission: AdmissionSet) -> bool:
-        with self._lock:
-            return self._pushed.get(port) == admission
-
     def _report(
         self,
         port: int,

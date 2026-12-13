@@ -336,6 +336,7 @@ HISTORICAL_ROWS = frozenset(
         "core/edge/api/request_catalog/conversations/recap/__init__.py",
         "core/edge/api/request_catalog/conversations/recap/examples.py",
         "core/edge/api/request_catalog/feed/examples.py",
+        "core/app/composition/cell_delivery/records.py",
     }
 )
 

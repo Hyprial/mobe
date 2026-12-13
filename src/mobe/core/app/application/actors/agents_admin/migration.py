@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from __future__ import annotations
-import os
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
@@ -35,43 +34,6 @@ class _AgentMigrationMixin:
         # verdict remains unknown and therefore fails closed in the
         # coordinator.
         return True if self._agent_liveness.binding(agent_uri) is None else None
-
-    def _agent_migration_bindings(self, support: Any) -> Any:
-        from mobe.identity import AgentRuntimeMigrationBindings
-
-        harnesses = tuple(dict.fromkeys(key.harness for key in support))
-        from mobe.core.edge.adapters.harness.agy import (
-            prepare_agy_runtime_context,
-        )
-        from mobe.core.edge.adapters.harness.claude.runtime import (
-            prepare_claude_runtime_context,
-        )
-        from mobe.core.edge.adapters.harness.codex import (
-            prepare_codex_runtime_context,
-        )
-
-        return AgentRuntimeMigrationBindings(
-            self._agent_registry,
-            harnesses=harnesses,
-            tool_profile=None,
-            base_environment=os.environ,
-            containerized=False,
-            runtime_preparers={
-                "claude": prepare_claude_runtime_context,
-                "codex": prepare_codex_runtime_context,
-                "agy": prepare_agy_runtime_context,
-            },
-        )
-
-    def _agent_migration_coordinator(self) -> Any:
-        from mobe.identity import AgentMigrationCoordinator
-        from mobe.identity import load_packaged_support_matrix
-
-        return AgentMigrationCoordinator(
-            self._agent_registry,
-            load_packaged_support_matrix(),
-            liveness_probe=self._agent_migration_stopped,
-        )
 
     def _handle_agent_migration(self, method: str, params: JsonObject) -> Any:
         from mobe.identity import (
