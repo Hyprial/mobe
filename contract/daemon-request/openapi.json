@@ -50534,7 +50534,7 @@
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
-          "domainErrors": "already-read or inaccessible block references are ignored rather than refused"
+          "domainErrors": "already-read items clear nothing and invalid feed references are rejected as invalid params"
         },
         "x-mobe-examples": [
           {
@@ -149534,7 +149534,7 @@
       },
       "retry": "never",
       "x-mobe-example-gaps": {
-        "domainErrors": "already-read or inaccessible block references are ignored rather than refused"
+        "domainErrors": "already-read items clear nothing and invalid feed references are rejected as invalid params"
       },
       "x-mobe-examples": [
         {

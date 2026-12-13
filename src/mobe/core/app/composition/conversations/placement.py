@@ -96,6 +96,9 @@ class OwnerHomePlacement:
 
         return self.participant_spaces(fs, (authority,))
 
+    def org_spaces(self):
+        return self._cell_spaces(self.read_fs()).org_spaces()
+
     def participant_spaces(self, fs: Any, owners: tuple[str, ...]) -> tuple[str, ...]:
         """Find spaces whose declared owners and current members both match."""
 

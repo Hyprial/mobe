@@ -11524,7 +11524,7 @@
       "echo": {},
       "mutates": true,
       "gaps": {
-        "domainErrors": "already-read or inaccessible block references are ignored rather than refused"
+        "domainErrors": "already-read items clear nothing and invalid feed references are rejected as invalid params"
       },
       "examples": [
         {

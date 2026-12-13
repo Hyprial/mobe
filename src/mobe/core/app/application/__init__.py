@@ -183,6 +183,7 @@ from mobe.core.app.state_persistence.alarm import (
 )
 from mobe.core.app.application.messaging.operator_alarm import OperatorAlarmDelivery
 from mobe.core.app.application.messaging.inbox_surface.history import _MessageHistoryMixin
+from mobe.core.app.application.messaging.feed import _FeedMixin
 from mobe.core.app.application.messaging.inbox_surface.queries import (
     _MessageQueriesMixin,
     new_message_wait_slots,
@@ -258,6 +259,7 @@ class DaemonApplication(
     _MessageReplyMixin,
     _MessageQueriesMixin,
     _MessageHistoryMixin,
+    _FeedMixin,
     _StatusViewsMixin,
     _WorkerSnapshotMixin,
     _OrgFsBridgeMixin,
