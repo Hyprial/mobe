@@ -9,7 +9,7 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 | A write loses its response and the outcome is unknown | `IPC_TIMEOUT` | `unknown` | The GUI retires the connection and refreshes `shellState`. Reconciliation follows the existing write path. |
 | The PC daemon returns a wire error | Daemon `code` | Daemon `dispatch` | The bridge carries through `code`, `dispatch`, `message` and `data`. The daemon request catalog defines method error declarations. |
 
-The GUI does not replay an invocation during connection recovery. An older native bridge emits `TRANSPORT_ERROR` with `not-dispatched` for the two local transport paths. At `invoke` ingress the GUI preserves the legacy code-based recovery for every dispatch value. A missing or unrecognized `dispatch` still normalizes to `not-dispatched`. The GUI returns the original code to the caller. For the new code, `dispatched` leaves the connection usable unless another recovery condition applies. The `unknown` dispatch state independently triggers recovery.
+The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
 Android and iOS packages ship the bridge and the GUI from the same release checkout. The installed WebView loads bundled `index.html`. Update the app as a unit. For local packaging with a prebuilt `gui/dist`, build those assets from the same source commit as the bridge.
 

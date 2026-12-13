@@ -58,9 +58,9 @@ For G1.3–4, compare pre/post PC history by stable message ID and operation key
 
 ### Bridge error migration
 
-For G2.3, record the exact `code` and `dispatch` on the bridge and in the GUI. A local client transport failure uses `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. A lost write response with unknown outcome uses `IPC_TIMEOUT` with `unknown`. Check that the original call is issued once and that reconnect obtains a fresh session. See the [mobile bridge contract](../../contract/mobile-bridge/README.md) for the recovery rules and the old-shell alias.
+For G2.3, record the exact `code` and `dispatch` on the bridge and in the GUI. A local client transport failure uses `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. A lost write response with unknown outcome uses `IPC_TIMEOUT` with `unknown`. Check that the original call is issued once and that reconnect obtains a fresh session. See the [mobile bridge contract](../../contract/mobile-bridge/README.md) for the recovery rules. The local transport code was renamed to `HOST_BRIDGE_TRANSPORT_ERROR` in #505.
 
-Upgrade with the full Android or iOS package so the native bridge and GUI move together. For a controlled old-shell fixture, use `TRANSPORT_ERROR` with `not-dispatched` and verify the new GUI retires the connection and reads `shellState`. Keep that fixture evidence separate from the packaged G2.3 run.
+Upgrade with the full Android or iOS package. The native bridge and bundled GUI are built from the same release source commit and ship together.
 
 ## G3 — Network rehearsal and physical limits
 

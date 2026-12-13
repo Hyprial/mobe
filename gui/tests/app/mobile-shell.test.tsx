@@ -412,13 +412,9 @@ describe('mobile-shell composition root', () => {
 
   it.each([
     ['HOST_BRIDGE_TRANSPORT_ERROR', 'not-dispatched', true],
-    ['TRANSPORT_ERROR', 'not-dispatched', true],
     ['HOST_BRIDGE_TRANSPORT_ERROR', 'dispatched', false],
-    ['TRANSPORT_ERROR', 'dispatched', true],
-    ['TRANSPORT_ERROR', 'unknown', true],
-    ['TRANSPORT_ERROR', undefined, true],
-    ['TRANSPORT_ERROR', 'legacy-dispatch', true],
     ['INVALID_ARGUMENT', 'not-dispatched', false],
+    ['UNRECOGNIZED_BRIDGE_FIXTURE_ERROR', 'not-dispatched', false],
   ] as const)('handles %s with dispatch %s (retires=%s)', async (code, dispatch, retires) => {
     const targetHost = 'h.eeeeeeeeeeeeeeeeeeeeeeeeee';
     const hosts = [{ targetHost, label: 'Desk PC', port: 7448, active: true, paired: true }];
@@ -428,13 +424,12 @@ describe('mobile-shell composition root', () => {
       hosts,
       descriptor: makeDescriptor('1:1'),
     });
-    const expectedDispatch = dispatch === 'dispatched' || dispatch === 'unknown' ? dispatch : 'not-dispatched';
-    const error = { code, dispatch: expectedDispatch, message: 'request failed' } as const;
+    const error = { code, dispatch, message: 'request failed' } as const;
     spies.invoke.mockImplementationOnce(async () => {
       if (retires) {
         setState({ status: 'disconnected', targetHost, hosts, error });
       }
-      throw { code, message: error.message, ...(dispatch === undefined ? {} : { dispatch }) };
+      throw error;
     });
 
     let connection: ManagedBackendConnection | undefined;
@@ -452,7 +447,7 @@ describe('mobile-shell composition root', () => {
     spies.shellState.mockClear();
 
     await act(async () => {
-      await expect(original.client.daemon.status({})).rejects.toMatchObject({ code, dispatch: expectedDispatch });
+      await expect(original.client.daemon.status({})).rejects.toMatchObject(error);
     });
     expect(spies.invoke).toHaveBeenCalledTimes(1);
     expect(spies.connectHost).not.toHaveBeenCalled();

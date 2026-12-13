@@ -351,7 +351,6 @@ export function MobileShellRoot({
               bridgeError.revoked
               || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
               || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
-              || bridgeError.code === 'TRANSPORT_ERROR'
               || bridgeTransportFailure
               || bridgeError.code === 'IPC_TIMEOUT'
               || bridgeError.dispatch === 'unknown'
