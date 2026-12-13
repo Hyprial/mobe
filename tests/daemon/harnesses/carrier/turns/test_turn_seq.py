@@ -8,7 +8,7 @@ Decisions:
 - S9 (layer 4): ``session.register`` and ``session.turn.started``/``ended``
   were removed.  The carrier is now put online as a member
   (``bring_member_online``) and its turn boundaries are published through
-  ``DaemonHookService.observe_carrier_turn``, the hook the removed IPC
+  ``TurnObserver.observe_carrier_turn``, the hook the removed IPC
   reports drove and the member turn connector still drives.  The sequence,
   source and reminder assertions are unchanged.
 """
@@ -23,6 +23,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.hooks import TurnObserver
 from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
 from mobe.biz import ReplyReminderConsumer
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
@@ -61,15 +62,15 @@ def _online(turn_app: _TurnApp) -> None:
 
 def _carrier_turn(turn_app: _TurnApp, clock: dict[str, int], advance_ms: int) -> None:
     started_at_ms = clock["now"]
-    turn_app.hooks.observe_carrier_turn(
-        actor=turn_app.a_uri,
+    TurnObserver(turn_app.hooks).observe_carrier_turn(
+        turn_id="test-carrier", actor=turn_app.a_uri,
         phase="started",
         at_ms=started_at_ms,
         started_at_ms=started_at_ms,
     )
     clock["now"] = clock["now"] + advance_ms
-    turn_app.hooks.observe_carrier_turn(
-        actor=turn_app.a_uri,
+    TurnObserver(turn_app.hooks).observe_carrier_turn(
+        turn_id="test-carrier", actor=turn_app.a_uri,
         phase="completed",
         at_ms=clock["now"],
         started_at_ms=started_at_ms,
@@ -97,8 +98,8 @@ def test_seq_survives_full_restart(actor_host, tmp_path: Path) -> None:
                 _carrier_turn(app, clock, 10)
             else:
                 clock["now"] = clock["now"] + 10
-                app.hooks.observe_turn(
-                    projection, result, started_at_ms=clock["now"] - 5,
+                TurnObserver(app.hooks)(
+                    projection, result, turn_id=f"turn-{clock['now']}", started_at_ms=clock["now"] - 5,
                     ended_at_ms=clock["now"],
                 )
         assert app.recorder.wait_for(
@@ -140,8 +141,8 @@ def test_seq_survives_full_restart(actor_host, tmp_path: Path) -> None:
         _online(second)
         _request(second)
         started_at_ms = clock["now"]
-        second.hooks.observe_carrier_turn(
-            actor=second.a_uri,
+        TurnObserver(second.hooks).observe_carrier_turn(
+            turn_id="test-carrier", actor=second.a_uri,
             phase="started",
             at_ms=started_at_ms,
             started_at_ms=started_at_ms,
@@ -151,8 +152,8 @@ def test_seq_survives_full_restart(actor_host, tmp_path: Path) -> None:
             {"actor": A_NAME, "sessionRef": "session-1", "fetched": True},
         )
         clock["now"] = clock["now"] + 60_000
-        second.hooks.observe_carrier_turn(
-            actor=second.a_uri,
+        TurnObserver(second.hooks).observe_carrier_turn(
+            turn_id="test-carrier", actor=second.a_uri,
             phase="completed",
             at_ms=clock["now"],
             started_at_ms=started_at_ms,
@@ -193,8 +194,8 @@ def test_concurrent_publishes_keep_seq_order_per_lane(
     try:
         _online(app)
         _request(app, "r1")
-        app.hooks.observe_carrier_turn(
-            actor=app.a_uri,
+        TurnObserver(app.hooks).observe_carrier_turn(
+            turn_id="test-carrier", actor=app.a_uri,
             phase="started",
             at_ms=clock["now"],
             started_at_ms=clock["now"],
@@ -225,8 +226,8 @@ def test_concurrent_publishes_keep_seq_order_per_lane(
 
         def publish(delivery_id: str) -> None:
             started.wait(2.0)
-            app.hooks.observe_carrier_turn(
-                actor=app.a_uri,
+            TurnObserver(app.hooks).observe_carrier_turn(
+                turn_id="test-carrier", actor=app.a_uri,
                 phase="completed",
                 at_ms=clock["now"] + 60_000,
                 started_at_ms=clock["now"],
@@ -275,10 +276,10 @@ def test_mixed_emitters_under_threads_stay_monotonic(actor_host, tmp_path: Path)
         def headless() -> None:
             for _ in range(100):
                 try:
-                    app.hooks.observe_turn(
+                    TurnObserver(app.hooks)(
                         projection,
                         result,
-                        started_at_ms=clock["now"],
+                        turn_id=f"turn-{clock['now']}", started_at_ms=clock["now"],
                         ended_at_ms=clock["now"] + 1,
                     )
                 except BaseException as error:  # noqa: BLE001
@@ -287,8 +288,8 @@ def test_mixed_emitters_under_threads_stay_monotonic(actor_host, tmp_path: Path)
         def interactive() -> None:
             for index in range(100):
                 try:
-                    app.hooks.observe_carrier_turn(
-                        actor=app.a_uri,
+                    TurnObserver(app.hooks).observe_carrier_turn(
+                        turn_id="test-carrier", actor=app.a_uri,
                         phase="completed",
                         at_ms=clock["now"] + 2,
                         started_at_ms=clock["now"],

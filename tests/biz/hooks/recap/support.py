@@ -17,7 +17,7 @@ from typing import Any
 
 from mobe.biz import RecapHookConsumer
 from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
-from mobe.core.app.hooks import DaemonHookService
+from mobe.core.app.hooks import DaemonHookService, TurnObserver
 from mobe.kernel import HookBus
 
 from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
@@ -127,7 +127,7 @@ def observe(
     tool_names: tuple[str, ...] = (),
     failure_code: str | None = None,
 ) -> None:
-    service.observe_turn(
+    TurnObserver(service)(
         HarnessDelivery(
             delivery_id, "conversation", "agent:owner:node:sender", RECIPIENT, "body"
         ),
@@ -138,7 +138,7 @@ def observe(
             output=output,
             failure_code=failure_code,
         ),
-        started_at_ms=1,
+        turn_id=f"test-{delivery_id}", started_at_ms=1,
         ended_at_ms=2,
         tool_names=tool_names,
     )

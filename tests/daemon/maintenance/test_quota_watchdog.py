@@ -328,7 +328,7 @@ def test_the_daemon_logs_its_quota_notices_once_and_sends_nothing(actor_host, tm
 
     from mobe.core.app.api import HarnessDelivery, HarnessResult, HarnessResultStatus
     from mobe.core.app.application import DaemonApplication
-    from mobe.core.app.hooks import DaemonHookService
+    from mobe.core.app.hooks import DaemonHookService, TurnObserver
     from mobe.kernel import HookBus
     from mobe.core.app.daemon_wiring import daemon_dependencies
 
@@ -410,7 +410,7 @@ def test_the_daemon_logs_its_quota_notices_once_and_sends_nothing(actor_host, tm
         wait_for(lambda: len(logged) == 1 and not app._quota_watchdog.status().pending)
         daemon_hooks.observe_usage_refreshed()
         agent = "agent:op:node-1:worker"
-        daemon_hooks.observe_turn(
+        TurnObserver(daemon_hooks)(
             HarnessDelivery("delivery-1", "conversation-1", "agent:op:node-1:sender", agent, "work"),
             HarnessResult(
                 "delivery-1",
@@ -419,7 +419,7 @@ def test_the_daemon_logs_its_quota_notices_once_and_sends_nothing(actor_host, tm
                 error="provider said no",
                 failure_code="PROVIDER_USAGE_LIMIT",
             ),
-            started_at_ms=1,
+            turn_id="test-turn", started_at_ms=1,
             ended_at_ms=2,
         )
         wait_for(lambda: len(logged) == 2 and not app._quota_watchdog.status().pending)

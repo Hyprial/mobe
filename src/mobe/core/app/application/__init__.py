@@ -229,7 +229,7 @@ from mobe.core.edge.api.ipc.params import JsonObject
 from mobe.core.edge.api.ipc.server import _IPC_MAX_CLIENTS, _IpcListener, _IpcStream
 
 if TYPE_CHECKING:
-    from mobe.core.app.session_plugins import SessionPluginHost
+    from mobe.core.app.session_plugins import ConversationBlockPort, RecapGenerator, SessionPluginHost
 
 
 class DaemonApplication(
@@ -320,6 +320,8 @@ class DaemonApplication(
         forwarding_automatic: AutomaticForwarding | None = None,
         forwarding_unavailable: str | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
         org_request_admission_factory: Callable[[Any], Any] | None = None,
         legacy_timer_home: Path | None = None,
@@ -479,6 +481,8 @@ class DaemonApplication(
         self._routine_text_loader = routine_text_loader
         self._hook_consumers_factory = hook_consumers
         self._hook_consumers: Mapping[str, Any] | None = None
+        self._session_conversation_port = session_conversation_port
+        self._recap_generator = recap_generator
         self._service_discovery = service_discovery
         self._routine_coordinator: Any | None = None
         self._routine_legacy_lock = threading.RLock()
@@ -924,6 +928,11 @@ class DaemonApplication(
             return None
         return issuer, uid, generation
 
+    def bind_session_conversation_port(self, port: ConversationBlockPort) -> None:
+        self._session_conversation_port = port
+        if self._session_plugins is not None:
+            self._session_plugins.bind_conversation_port(port)
+
     @classmethod
     def from_environment(
         cls,
@@ -937,6 +946,8 @@ class DaemonApplication(
         quota_hook_consumer_factory: QuotaHookConsumerFactory | None = None,
         reply_reminder_consumer_factory: ReplyReminderConsumerFactory | None = None,
         hook_consumers: HookConsumersFactory | None = None,
+        session_conversation_port: ConversationBlockPort | None = None,
+        recap_generator: RecapGenerator | None = None,
         service_discovery: Callable[[], tuple[CatalogEntry, ...]] | None = None,
         org_request_admission_factory: Callable[[Any], Any] | None = None,
     ) -> DaemonApplication:
@@ -973,6 +984,7 @@ class DaemonApplication(
             quota_hook_consumer_factory=quota_hook_consumer_factory,
             reply_reminder_consumer_factory=reply_reminder_consumer_factory,
             hook_consumers=hook_consumers,
+            session_conversation_port=session_conversation_port, recap_generator=recap_generator,
             service_discovery=service_discovery,
             org_request_admission_factory=org_request_admission_factory,
             routine_runtime_factory=routine_runtime_factory,

@@ -25,6 +25,7 @@ from mobe.core.app.api import (
 from mobe.core.app.hooks import (
     DaemonHookService,
     DeliveryHookService,
+    TurnObserver,
     consumer_intercept_context,
     harness_supports_delivery_intercept,
 )
@@ -630,7 +631,14 @@ def test_turn_lifecycle_is_ledgered_without_any_hooks_subscription(
     assert "do the work" not in str(turns)
 
 
-def test_turn_bus_events_publish_to_subscribed_lanes(
+def test_delivery_service_has_no_turn_event_entrypoints():
+    for service in (DeliveryHookService, DaemonHookService):
+        assert not hasattr(service, "observe_started")
+        assert not hasattr(service, "observe_turn")
+        assert not hasattr(service, "observe_carrier_turn")
+
+
+def test_delivery_service_only_emits_delivery_events(
     actor_host, tmp_path: Path,
 ) -> None:
     invoker = _Invoker("must not run")
@@ -642,7 +650,13 @@ def test_turn_bus_events_publish_to_subscribed_lanes(
         actor_host=actor_host,
         entries=[
             {
-                "events": ["turn.started", "turn.completed"],
+                "events": [
+                    "turn.started",
+                    "turn.completed",
+                    "delivery.prepared",
+                    "delivery.dispatched",
+                    "delivery.settled",
+                ],
                 "consumer": "test",
             }
         ],
@@ -651,14 +665,13 @@ def test_turn_bus_events_publish_to_subscribed_lanes(
     assert _prepare_until_decided(service, delivery) is delivery
     service.mark_dispatched(delivery.delivery_id)
     service.settled(_result())
-    _wait_until(lambda: len(consumer.events) == 2)
-    started_event, completed_event = consumer.events
-    assert started_event.event == "turn.started"
-    assert started_event.source == "daemon.turns"
-    assert started_event.payload["status"] == "started"
-    assert started_event.payload["deliveryId"] == "delivery-1"
-    assert completed_event.event == "turn.completed"
-    assert completed_event.payload["status"] == "completed"
+    _wait_until(lambda: len(consumer.events) == 3)
+    time.sleep(0.05)
+    assert [event.event for event in consumer.events] == [
+        "delivery.prepared",
+        "delivery.dispatched",
+        "delivery.settled",
+    ]
 
 
 def test_settled_without_a_context_ledgers_no_turn(actor_host, tmp_path: Path) -> None:
@@ -673,3 +686,83 @@ def test_settled_without_a_context_ledgers_no_turn(actor_host, tmp_path: Path) -
     service.settled(_result(delivery_id="never-dispatched"))
 
     assert [entry for entry in lines if entry[2].startswith("turn.")] == []
+
+
+def test_paired_turn_observer_and_delivery_settlement_emit_turn_once(
+    actor_host, tmp_path: Path,
+) -> None:
+    """Pairing TurnObserver with DeliveryHookService emits one turn lifecycle and all delivery facts."""
+
+    from types import SimpleNamespace
+
+    from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import (
+        TurnDeliveryProjection,
+    )
+
+    bus = HookBus(actor_host=actor_host)
+    seen: list[HookEvent] = []
+    _write_hooks_config(
+        tmp_path,
+        entries=[
+            {
+                "events": [
+                    "turn.started",
+                    "turn.completed",
+                    "delivery.prepared",
+                    "delivery.dispatched",
+                    "delivery.settled",
+                ],
+                "consumer": "test",
+            }
+        ],
+    )
+    consumer = _Recorder()
+    hooks = DaemonHookService(
+        bus=bus,
+        config_path_for_agent=lambda _actor: tmp_path / "config" / "hooks.json",
+        consumers={"test": consumer},
+        handler_notifier=lambda *_args, **_kwargs: None,
+    )
+    hooks.register_consumer(
+        "daemon-turn-capture",
+        SimpleNamespace(observe=seen.append),
+        ("turn.started", "turn.completed"),
+    )
+    invoker = _Invoker("unused")
+    service = DeliveryHookService(
+        hooks=hooks,
+        port=HookInterceptPort(invoke=invoker.invoke),
+    )
+    observer = TurnObserver(hooks)
+    delivery = _delivery(message="hello")
+    result = _result()
+    projection = TurnDeliveryProjection(
+        delivery_id=delivery.delivery_id,
+        conversation_id=delivery.conversation_id,
+        sender=delivery.sender,
+        recipient=delivery.recipient,
+        message=delivery.message,
+    )
+    try:
+        assert _prepare_until_decided(service, delivery) is delivery
+        service.mark_dispatched(delivery.delivery_id)
+        observer.turn_started(projection, started_at_ms=100, turn_id="paired")
+        observer(delivery, result, started_at_ms=100, ended_at_ms=200, tool_names=("read",), turn_id="paired")
+        service.settled(result)
+        _wait_until(
+            lambda: any(event.event == "delivery.settled" for event in consumer.events)
+            and any(event.event == "turn.completed" for event in seen)
+        )
+        time.sleep(0.05)
+    finally:
+        assert service.close(5.0)
+        assert bus.close(5.0)
+
+    assert [event.event for event in seen] == ["turn.started", "turn.completed"]
+    assert [event.payload["turnId"] for event in seen] == ["paired", "paired"]
+    assert [
+        event.event for event in consumer.events if event.event.startswith("turn.")
+    ] == ["turn.started", "turn.completed"]
+    assert [
+        event.event for event in consumer.events if event.event.startswith("delivery.")
+    ] == ["delivery.prepared", "delivery.dispatched", "delivery.settled"]

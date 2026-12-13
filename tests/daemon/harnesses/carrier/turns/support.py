@@ -10,7 +10,7 @@ Decisions:
   status, reply-reminder windows, K8 runtime neutrality); its
   ``_TurnApp.register``/``started``/``ended``/``seed_request`` went with
   them.  The daemon-stamped turn sequence is still pinned through
-  ``DaemonHookService.observe_carrier_turn`` in ``test_turn_seq.py``.
+  ``TurnObserver.observe_carrier_turn`` in ``test_turn_seq.py``.
 """
 
 from __future__ import annotations
