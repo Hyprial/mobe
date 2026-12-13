@@ -964,3 +964,35 @@ func TestRedemptionProofHelpers(t *testing.T) {
 		t.Fatal("closed conn must return AUTHORITY_UNREACHABLE")
 	}
 }
+
+func TestWithdrawResultValidation(t *testing.T) {
+	c := identity("member")
+	unconsumed := WithdrawResult{TailnetID: "tn", SpaceID: "sp", InviteID: "inv-1", Generation: "gen-1", State: InviteStateWithdrawn, Withdrawn: true}
+	consumed := unconsumed
+	consumed.Consumed, consumed.Owner, consumed.DeviceID = true, c.Owner, c.DeviceID
+	consumed.MasterPublic, consumed.ServerPublic, consumed.Peer = c.MasterPublic, c.ServerPublic, key.NewNode().Public().String()
+	if !validWithdrawResult(unconsumed) || !validWithdrawResult(consumed) {
+		t.Fatal("rejected valid withdraw result")
+	}
+	for name, edit := range map[string]func(*WithdrawResult){
+		"not withdrawn":      func(r *WithdrawResult) { r.Withdrawn = false },
+		"wrong state":        func(r *WithdrawResult) { r.State = InviteStateRedeemed },
+		"missing tailnet":    func(r *WithdrawResult) { r.TailnetID = "" },
+		"missing space":      func(r *WithdrawResult) { r.SpaceID = "" },
+		"missing invite":     func(r *WithdrawResult) { r.InviteID = "" },
+		"missing generation": func(r *WithdrawResult) { r.Generation = "" },
+		"unconsumed full":    func(r *WithdrawResult) { r.Consumed = false },
+		"unconsumed partial": func(r *WithdrawResult) { *r = unconsumed; r.Owner = c.Owner },
+		"unconsumed flag":    func(r *WithdrawResult) { *r = unconsumed; r.Withdrawn = false },
+		"consumed partial":   func(r *WithdrawResult) { r.Peer = "" },
+		"malformed peer":     func(r *WithdrawResult) { r.Peer = "bad-key" },
+		"aliased peer":       func(r *WithdrawResult) { r.Peer = r.MasterPublic },
+		"aliased server":     func(r *WithdrawResult) { r.MasterPublic = r.ServerPublic },
+	} {
+		r := consumed
+		edit(&r)
+		if validWithdrawResult(r) {
+			t.Errorf("accepted invalid withdraw result: %s", name)
+		}
+	}
+}
