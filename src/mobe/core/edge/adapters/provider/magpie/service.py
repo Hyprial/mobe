@@ -4,7 +4,7 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -128,3 +128,23 @@ class MagpieProvider:
         if model_id not in models:
             raise ModelProviderError("model_not_found")
         return ModelExecution(model_id=model_id, gateway_url=gateway.url)
+
+    def complete_chat(
+        self,
+        model_id: str,
+        messages: Sequence[Mapping[str, str]],
+        *,
+        temperature: float = 0.2,
+    ) -> dict[str, object]:
+        gateway, models = self.ready()
+        if model_id not in models:
+            raise ModelProviderError("model_not_found")
+        return gateway.request(
+            "/v1/chat/completions",
+            token="magpie",
+            payload={
+                "model": model_id,
+                "messages": [dict(item) for item in messages],
+                "temperature": temperature,
+            },
+        )

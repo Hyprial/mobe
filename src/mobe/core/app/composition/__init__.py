@@ -73,6 +73,11 @@ def build_provider_accounts(state_dir: Path) -> MagpieAccounts:
     )
 
 
+def build_model_gateway(state_dir: Path):
+    """Create the runtime gateway handle for daemon-side model completions."""
+    return _magpie_service(state_dir)
+
+
 def build_grant_gateways(state_dir: Path) -> MagpieGrantGateways:
     ledger = _grant_ledger(state_dir)
     return MagpieGrantGateways(
@@ -84,6 +89,7 @@ def build_grant_gateways(state_dir: Path) -> MagpieGrantGateways:
 
 __all__ = [
     "build_grant_gateways",
+    "build_model_gateway",
     "build_provider_accounts",
     "build_model_provider",
     "AgentSessionDomains", "AgentDirectoryFacade", "AgentIdentityProjectionView",
