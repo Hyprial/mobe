@@ -6,7 +6,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { FEED_COPY } from '../../../../../src/features/feed/impl/daemon-api/feed-outcomes';
+import { FEED_COPY } from '../../../../../src/features/feed/impl/blocks/feed-blocks-outcomes';
 import type {
   FeedActions,
   FeedCardViewModel,

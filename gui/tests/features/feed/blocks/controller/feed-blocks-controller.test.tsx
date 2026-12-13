@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; conversation recap blocks #746, 2026-12-13):
  * - Drives `useFeedBlocksController` over Contract Mock live-block examples: list, like/save, unpublish, share,
- *   replies, source navigation and dwell-based unified `feed.read({ items })`.
+ *   replies, source navigation and dwell-based unified `feed.blocks.read({ items })`.
  */
 import { act, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -101,7 +101,7 @@ describe('like, save and unpublish', () => {
     expect(view.current().model).toMatchObject({ cards: [], header: { filtered: true } });
   });
 
-  it('unpublishes a live block via feed.publish(false) and removes the card immediately', async () => {
+  it('unpublishes a live block via feed.blocks.publish(false) and removes the card immediately', async () => {
     const view = await renderFeed();
     await view.settled();
     act(() => view.current().actions.onUnpublish?.(RELEASE_KEY));
@@ -236,7 +236,7 @@ describe('replies and unified read', () => {
     expect(view.current().model.cards.find((card) => card.blockKey === DIRECT_KEY)?.replies?.composer).toBeNull();
   });
 
-  it('clears an unread live block via unified feed.read({ items }) after 1200 ms focused dwell', async () => {
+  it('clears an unread live block via unified feed.blocks.read({ items }) after 1200 ms focused dwell', async () => {
     const view = await renderFeed();
     await view.settled();
     act(() => { window.dispatchEvent(new Event('focus')); });

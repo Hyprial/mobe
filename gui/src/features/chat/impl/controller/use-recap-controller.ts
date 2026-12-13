@@ -1,9 +1,9 @@
 /**
  * Decision record (conversation recap blocks #746, 2026-12-13):
  * - Drives in-place author-only block edits (`conversations.block.edit`) and idempotent publish/unpublish toggles
- *   (`feed.publish`) over live typed recap blocks read from `conversations.history`.
+ *   (`feed.blocks.publish`) over live typed recap blocks read from `conversations.history`.
  * - Connection-local overlays keep immediate accepted state and per-block busy/notice feedback until history
- *   refreshes; nothing polls deleted `conversations.recap.*` endpoints.
+ *   refreshes.
  */
 import { useMemo, useSyncExternalStore } from 'react';
 import { DomainError, methodRefusal } from '../../../../client';
