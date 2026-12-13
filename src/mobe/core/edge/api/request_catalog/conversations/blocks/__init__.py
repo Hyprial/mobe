@@ -2,12 +2,9 @@
 
 Decision notes (feed/recap slice 4a commit 2, #746 §2 & §4, 2026-12-13):
 
-- The four recap-specific methods (``conversations.recaps.list``,
-  ``conversations.recap.status``, ``conversations.recap.request``,
-  ``conversations.recap.tags.add``) are retired: recaps live as typed
-  ``kind: "recap"`` blocks inside the conversation document and are written via
-  ordinary messaging, read via ``conversations.history`` and edited via
-  ``conversations.block.edit``.
+- Recaps use the ordinary message write path. Their ``kind`` is ``recap``
+  in ``conversations.history``. The block operations below use the original
+  conversation and block identifiers.
 - ``conversations.block.edit`` is the generic author-only own-block edit
   method for both ordinary messages and recap blocks (body ``message`` and/or
   recap ``tags``).  Only the original author may edit; even the conversation
