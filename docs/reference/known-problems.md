@@ -4024,7 +4024,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-454 PR 清理合入后未收到对应头提交的架构评审结论
 
-- 现象与影响。2026-12-13，下表 PR 的 `gate` 均在合入后才结束。前六个最终头的架构工作流记录 `No current open PR for this event`。KP-450 已记录机制，`resolve` 只匹配仍开放且头提交一致的 PR。下表所列最终头的 `architecture-review` 与 `actor-turn-waits` 均未上报，结论为 UNKNOWN。`actor-turn-audit` 是独立检查。
+- 现象与影响。2026-12-13，下表九个 PR 的 `gate` 均在合入后才结束。九个最终头的架构工作流均记录 `No current open PR for this event`。KP-450 已记录机制，`resolve` 只匹配仍开放且头提交一致的 PR。下表所列最终头的 `architecture-review` 与 `actor-turn-waits` 均未上报，结论为 UNKNOWN。`actor-turn-audit` 是独立检查。
 
 | PR 与最终头 | 合入提交 | 合入 / gate 完成（UTC） | pytest 作业结果 | 架构工作流证据 |
 | --- | --- | --- | --- | --- |
@@ -4034,8 +4034,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 | [#522](https://github.com/Hyprial/mobe/pull/522) `bcbd4d3a3218e392522f58603527f756d12e1398` | `c381b0e182b2a8d00129a5b5358820157bb04b91` | 16:12:13 / 16:31:16 | 四片通过 | [49134567345](https://github.com/Hyprial/mobe/actions/runs/49134567345)，无开放 PR |
 | [#841](https://github.com/Hyprial/mobe/pull/841) `f434c71ff8761a63ebb4a5894b32df1bc05c94da` | `bd062e3e2e0e6c514db0cb48572a0879b2230b5c` | 16:19:50 / 16:33:23 | 四片通过 | [49134795894](https://github.com/Hyprial/mobe/actions/runs/49134795894)，无开放 PR |
 | [#842](https://github.com/Hyprial/mobe/pull/842) `77e8ba41e2bec785a129b1b956cd2aa56aabe7cb` | `ccfd0e8e0cb4267a58cc89c977d0867e2cc878ef` | 16:32:04 / 16:43:35 | 1 失败（KP-453），2、3、4 通过 | [49135877904](https://github.com/Hyprial/mobe/actions/runs/49135877904)，无开放 PR |
-| [#843](https://github.com/Hyprial/mobe/pull/843) `ed6f3353751bb13970fe61176634b5b7c8e1bac1` | `4ea63d19c2af20f89efa47d6e97b116febf087e5` | 16:47:40 / 17:02:16 | 四片通过 | 精确头未上报，工作流日志待核对。[最终头 gate](https://github.com/Hyprial/mobe/actions/runs/49135841298) |
-| [#844](https://github.com/Hyprial/mobe/pull/844) `423e8154b75ac59135a9115f3c64073c9d3fe891` | `cfcba836dd29f6f93aac8f092ca8bbcc72afe52c` | 16:55:48 / 17:08:57 | 四片通过 | 精确头未上报，工作流日志待核对。[最终头 gate](https://github.com/Hyprial/mobe/actions/runs/49136667351) |
+| [#843](https://github.com/Hyprial/mobe/pull/843) `ed6f3353751bb13970fe61176634b5b7c8e1bac1` | `4ea63d19c2af20f89efa47d6e97b116febf087e5` | 16:47:40 / 17:02:16 | 四片通过 | [49137844222](https://github.com/Hyprial/mobe/actions/runs/49137844222)，无开放 PR |
+| [#844](https://github.com/Hyprial/mobe/pull/844) `423e8154b75ac59135a9115f3c64073c9d3fe891` | `cfcba836dd29f6f93aac8f092ca8bbcc72afe52c` | 16:55:48 / 17:08:57 | 四片通过 | [49138551524](https://github.com/Hyprial/mobe/actions/runs/49138551524)，无开放 PR |
+| [#845](https://github.com/Hyprial/mobe/pull/845) `4a900ce44f7886f36659b7aeb955544eae6e4e99` | `45f5767d51f5ef3b46ad58356dfe6ab9e53d668c` | 16:57:03 / 17:17:41 | 四片通过 | [49139493682](https://github.com/Hyprial/mobe/actions/runs/49139493682)，无开放 PR |
 
 - #843 被替换的头 `9234999da5c02bce157701c0af1e3841a8915a05` 的 pytest 作业随修订推送取消，该头未收到架构结论。表中四片通过对应的是实际合入的修订头。[旧头 gate](https://github.com/Hyprial/mobe/actions/runs/49134840169)
-- 规避与决定。由架构维护者按完整的 PR 头和合入提交核对 `gate` 结束、架构工作流启动与状态上报的时序。缺失状态按 UNKNOWN 记录，保留每个 pytest 作业的独立结果。截至 17:11 UTC，#845 的 pytest (1)、(2)、(4) 已通过，(3) 仍在运行，后续按完成的精确头补录。[#845 gate](https://github.com/Hyprial/mobe/actions/runs/49136886143)
+- 规避与决定。由架构维护者按完整的 PR 头和合入提交核对 `gate` 结束、架构工作流启动与状态上报的时序。缺失状态按 UNKNOWN 记录，保留每个 pytest 作业的独立结果。
