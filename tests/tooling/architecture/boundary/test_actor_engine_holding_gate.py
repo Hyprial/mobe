@@ -64,7 +64,6 @@ KNOWN_NON_HOLDERS = (
     "core/app/processes/orphan_processes.py",
     "core/app/processes/process_owner.py",
     "core/runtime/harness/actor/actor.py",
-    "core/runtime/harness/session_actor/actor.py",
     "core/app/state_persistence/impl/desired_state_io.py",
     "core/runtime/harness/actor/behaviors/delivery/__init__.py",
     "core/domain/messaging/inbox/actor/coordinator.py",

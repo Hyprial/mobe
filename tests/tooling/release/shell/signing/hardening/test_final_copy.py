@@ -70,7 +70,7 @@ def test_the_app_is_copied_out_of_the_attached_dmg_quarantined_and_checked(bench
     evidence = bench.evidence_json()
     final = evidence["finalCopy"]
     assert final["dmgSha256"] == _sha(bench.out / DMG) and final["quarantine"] == xattr[3] and final["dmg"] == DMG
-    assert evidence["verifiedSha256"] == {DMG: _sha(bench.out / DMG), "runtime-manifest.json": _sha(bench.out / "runtime-manifest.json"), "SHA256SUMS": _sha(bench.out / "SHA256SUMS")}
+    assert evidence["verifiedSha256"] == {DMG: _sha(bench.out / DMG), "bootstrap-manifest.json": _sha(bench.out / "bootstrap-manifest.json"), "SHA256SUMS": _sha(bench.out / "SHA256SUMS")}
     assert [entry["step"] for entry in evidence["steps"]][-1] == "final-copy"
 
 

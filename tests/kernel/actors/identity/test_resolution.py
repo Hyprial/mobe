@@ -1,11 +1,14 @@
-"""actor_identity: resolution scenarios."""
+"""actor_identity: resolution scenarios.
+
+S9 layer F3 (2026-12-09) deleted the interactive session registry, so the
+foreign-owner session case is gone; the foreign-owner actor case remains.
+"""
 
 from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 from pathlib import Path
 import pytest
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.runtime.agent.desired_state import InteractiveSession
 from mobe.kernel import canonical_agent_uri
 from mobe.identity import DeviceRecord, write_device_record
 from mobe.core.app.configuration.identity import write_settings_identity
@@ -189,27 +192,6 @@ def test_bare_name_ignores_another_owner_domain(tmp_path: Path) -> None:
     unresolved bare name is a node address, rejected loudly at the gate."""
 
     app = application(tmp_path, actors=("agent:mate:peer-host:e2e-sim",))
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle(
-            "message.send", {"from": _registered(app, "driver"), "to": ["e2e-sim"], "message": "hi", "summary": "hi"}
-        )
-    assert failure.value.code == "TARGET_IS_NODE"
-    assert app._inbox.outbox_count() == 0
-
-
-def test_bare_name_ignores_foreign_owner_interactive_session(
-    tmp_path: Path,
-) -> None:
-    app = application(tmp_path)
-    app.desired_state.register_interactive(
-        InteractiveSession(
-            actor="agent:mate:peer-host:e2e-sim",
-            cwd="/work",
-            command=("claude",),
-            source="claude-channel",
-            session_ref="foreign-session",
-        )
-    )
     with pytest.raises(DaemonRequestError) as failure:
         app.handle(
             "message.send", {"from": _registered(app, "driver"), "to": ["e2e-sim"], "message": "hi", "summary": "hi"}

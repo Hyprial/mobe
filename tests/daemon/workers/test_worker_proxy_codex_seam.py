@@ -1,20 +1,12 @@
-"""The #822 x #825 seam, asserted on the env a spawned codex child receives.
+"""The codex app-server seam, asserted on the env a spawned codex child receives.
 
-#822 decides proxy routing when the daemon composes a worker's complete
-launch; #825 makes the codex app-server client overlay its provider delta
-(the resolved DeepSeek key) on that launch at spawn.  Both shape the same
-child environment and were written without seeing each other, so these
-checks read the environment the real spawn path hands to a real child,
-never an intermediate return value:
-
-1. codex+deepseek: DEEPSEEK_API_KEY present, no proxy variable at all.
-2. codex+openai: proxy variables present, NO_PROXY keeps the tailnet and
-   the forge direct.
-3. Negative control: the daemon's own environment carries all eight proxy
-   names, and the non-listed vendor's child still has none of them -- so
-   "removed" cannot pass merely because nothing was ever added.
-4. Cross term: the provider delta adds no proxy name, and the composition
-   does not drop the provider delta.
+Decision record (owner 2026-11-27, provider-magpie design item 21; C2 2026-12-08):
+- ``workerProxy`` is retired.  A home that still carries the section must hand
+  the codex child exactly the daemon's ambient proxy names, for every vendor,
+  while the client's provider delta (the resolved DeepSeek key) still reaches
+  the child.  Checked on the environment the real spawn path hands to a real
+  child, never an intermediate return value; the daemon environment carries
+  all eight proxy names so "unchanged" cannot pass because nothing was set.
 """
 
 from __future__ import annotations
@@ -37,9 +29,9 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 
-SETTING_PROXY = "http://127.0.0.1:7896"
+LEGACY_PROXY = "http://127.0.0.1:7896"
 AMBIENT_PROXY = "http://10.9.9.9:3128"
-KEEP_DIRECT = ".ts.net,code.hyprial.com,127.0.0.1,localhost"
+KEEP_DIRECT = ".ts.net,code.example.com,127.0.0.1,localhost"
 ALL_EIGHT = (*PROXY_ENVIRONMENT_NAMES, *NO_PROXY_ENVIRONMENT_NAMES)
 HOME_KEY = "SENTINEL-SEAM-KEY"
 
@@ -50,8 +42,6 @@ AMBIENT = {
 
 
 def _env_dumping_codex(dump: Path) -> str:
-    # The dump path is baked into the script, not passed through the env,
-    # so a spawn that drops a delta still reports what it did hand over.
     return (
         f"#!{sys.executable}\n"
         "import json, os, sys\n"
@@ -66,7 +56,7 @@ def seam(tmp_path: Path):
     home = tmp_path / "mobe-home"
     home.mkdir()
     (home / "settings.json").write_text(
-        json.dumps({"workerProxy": {"url": SETTING_PROXY, "noProxy": KEEP_DIRECT}}),
+        json.dumps({"workerProxy": {"url": LEGACY_PROXY, "noProxy": KEEP_DIRECT}}),
         encoding="utf-8",
     )
     user_home = tmp_path / "user-home"
@@ -97,7 +87,6 @@ def seam(tmp_path: Path):
         node_id="seam-node",
         owner="new-owner",
     )
-    # The daemon's own environment carries every proxy name.
     daemon_environ = {"PATH": "/usr/bin:/bin", "HOME": str(user_home), **AMBIENT}
 
     def child_env(model_vendor: str | None) -> tuple[dict, dict]:
@@ -135,37 +124,20 @@ def seam(tmp_path: Path):
     registry.close()
 
 
-def test_seam_1_codex_deepseek_child_has_the_key_and_no_proxy(seam) -> None:
-    child, _launch = seam("deepseek")
-    assert child["DEEPSEEK_API_KEY"] == HOME_KEY
-    assert [name for name in ALL_EIGHT if name in child] == []
-
-
-def test_seam_2_codex_openai_child_is_proxied_and_keeps_internal_direct(seam) -> None:
-    child, _launch = seam("openai")
-    for name in PROXY_ENVIRONMENT_NAMES:
-        assert child[name] == SETTING_PROXY, name
-    for name in NO_PROXY_ENVIRONMENT_NAMES:
-        entries = child[name].split(",")
-        assert ".ts.net" in entries and "code.hyprial.com" in entries, name
-    assert "DEEPSEEK_API_KEY" not in child
-
-
-def test_seam_3_negative_control_ambient_proxies_are_really_removed(seam) -> None:
-    child, _launch = seam("deepseek")
-    # Removal is real only if the daemon's environment carried every name.
-    assert len(ALL_EIGHT) == 8 and all(AMBIENT.get(name) for name in ALL_EIGHT)
-    assert not {name for name in ALL_EIGHT if name in child}
-
-
 @pytest.mark.parametrize("vendor", ["deepseek", "openai"])
-def test_seam_4_cross_term_delta_adds_no_proxy_and_is_not_dropped(seam, vendor) -> None:
+def test_seam_legacy_section_leaves_the_ambient_proxy_view(seam, vendor) -> None:
     child, launch = seam(vendor)
-    # The provider delta adds no proxy name: the child's proxy view equals
-    # the composed launch's, name for name.
-    assert {n: child.get(n) for n in ALL_EIGHT} == {n: launch.get(n) for n in ALL_EIGHT}
-    # The composition does not drop the delta: the key the launch lacks
-    # (no grant) reaches the deepseek child.
-    if vendor == "deepseek":
-        assert "DEEPSEEK_API_KEY" not in launch
-        assert child["DEEPSEEK_API_KEY"] == HOME_KEY
+    assert len(ALL_EIGHT) == 8 and all(AMBIENT.get(name) for name in ALL_EIGHT)
+    assert {n: child.get(n) for n in ALL_EIGHT} == AMBIENT
+    assert {n: launch.get(n) for n in ALL_EIGHT} == AMBIENT
+
+
+def test_seam_provider_delta_still_reaches_the_deepseek_child(seam) -> None:
+    child, launch = seam("deepseek")
+    assert "DEEPSEEK_API_KEY" not in launch
+    assert child["DEEPSEEK_API_KEY"] == HOME_KEY
+
+
+def test_seam_openai_child_gets_no_deepseek_key(seam) -> None:
+    child, _launch = seam("openai")
+    assert "DEEPSEEK_API_KEY" not in child

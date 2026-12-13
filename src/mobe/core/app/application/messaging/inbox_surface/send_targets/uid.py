@@ -1,9 +1,21 @@
 """Resolve User Cell recipients and scope local inbox registration to one submission."""
 
+from collections.abc import Iterable
 from contextlib import AbstractContextManager, closing, nullcontext
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
+from mobe.core.runtime.ports.interface import is_user_target
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_user_id_segment, parse_user_uri
+
+
+def uid_recipients(targets: Iterable[str]) -> tuple[str, ...]:
+    users = tuple(target for target in targets if is_user_target(target))
+    for target in users:
+        if not is_user_id_segment(parse_user_uri(target) or ""):
+            raise DaemonRequestError(
+                ipc_errors.TARGET_UNRESOLVED, "a user recipient requires a stable uid", {"target": target},
+            )
+    return users
 
 
 def bound_inbox_target(app: Any, users: tuple[str, ...]) -> str | None:

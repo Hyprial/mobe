@@ -2,6 +2,10 @@
 # core/edge/adapters/provider. In core/app, the A2 allowance is limited to
 # application/__init__.py and composition/__init__.py, scoped to
 # build_model_provider, model_provider and the MagpieProvider import/construction.
+# owner 2026-12-08 批准 (owner approved): the generated Daemon Request declaration projection
+# kernel/impl/contracts/daemon/request_declarations/declarations.json copies published wire names
+# byte for byte from contract/daemon-request/openapi.json; one exact-path rule admits "provider"
+# there, as for migration-support-matrix.json. The scan scope is unchanged.
 
 """Terminology lint (design §4-2): actual src/mobe sources may only
 hit whitelisted wire keys / wire-format prose or the explicit model-vendor
@@ -12,24 +16,18 @@ fails here, preventing regressions of the provider -> harness rename.
 Owner-held provider keys (#2195, contract freeze r3, OC4 owner_store): the
 provider_keys modules, the local owner-store path router (`org/membership/owner_store.py`
 routing `directory/provider-keys` / `directory/provider-grants` to `provider_keys.storage.local`),
-the `user provider` CLI module and `agent provider` access module use "provider"
+the `provider` CLI package and `agent provider` commands use "provider"
 only as the model vendor whose credential a key wraps or as the frozen wire names
 user.provider.* / agent.provider.*; other files may only name that package in an
 import line, and the composition root is pinned to its exact registration lines.
 The migration registry allowance covers only frozen provider wire names as exact
 source lines, including their actual quoting; it does not authorize new provider terms.
 
-Native Auth inventory adds the user-approved agent.provider.auth.list wire
-name alongside the existing login/logout surface. Its declaration, example,
-registration and imports are admitted as exact lines, never a package bypass.
+The native Auth inventory wire name and its exact-line allowances were removed
+with agent.provider.auth.list on 2026-12-10.
 
 Startup failure observations compare the saved and current model-vendor values.
 The snapshot comparison is admitted as one exact line; it does not rename a harness.
-
-The temporary credential test names the existing Secret model-vendor family.
-Only its exact method declaration and migration registration are admitted.
-Its existing wire name also selects cancellation and deadline policy at four
-transport call sites. These exact lines do not introduce a new vendor concept.
 
 First-run snapshots retain the selected Agent model vendor independently of
 the harness. Only the exact capture, typed field and equality-check lines are
@@ -66,10 +64,8 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 # no directory, wildcard or whole-file allowance (owner approval ccaf6019).
 _ADAPTER_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
     ('src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py', '        names = tuple(sorted(spec.name for spec in specs if spec.provider == "lark"))'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', 'def is_adapter_provider(value: object) -> bool:'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '    provider: str'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '        if not is_adapter_provider(self.provider):'),
-    ('src/mobe/core/edge/adapters/platform/spec.py', '            raise DesiredStateError("adapter has an unsupported provider")'),
+    ('src/mobe/core/edge/adapters/platform/spec.py', '    is_adapter_provider,'),
+    ('src/mobe/core/edge/adapters/platform/spec.py', '    "is_adapter_provider",'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '    provider TEXT NOT NULL,'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '        for row in db.execute("SELECT provider,name,status,legacy_launch_json FROM adapters ORDER BY rowid")'),
     ('src/mobe/core/edge/adapters/platform/storage.py', '        "INSERT INTO adapters(provider,name,status,legacy_launch_json) VALUES(?,?,?,?)",'),
@@ -94,20 +90,13 @@ _ADAPTER_PROVIDER_LINES: tuple[tuple[str, str], ...] = (
 # the existing wire vocabulary, not a renamed harness or a model-vendor value.
 _AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '"""``agent.provider.*`` declarations over the existing provider handler.',
-    'Decision record (M-02, 2026-10-31): the three provider methods stay one wire',
     'method each.  ``agent.provider.default`` keeps its read, legacy provider-write',
     '``agent.provider.login`` is the existing credential installation surface, not',
     'a new provider OAuth flow.  The CLI may read a host login file or a setup token',
-    'documents or token and never returns them.  ``agent.provider.logout`` removes',
-    "only the current agent's provider files and keeps the upstream-token semantics",
-    'owned by the provider CLI.',
     'handler accepts ``provider: null``, ``clear: null``/``"yes"``, unknown keys,',
     'clears the legacy provider-name file; a truthy non-boolean ``clear`` still',
-    'structural and leaves ``provider`` requiredness to the handler; this preserves',
-    'provider.  Unknown keys remain ignored.',
     'AGENT_PROVIDER_DEFAULT = "agent.provider.default"',
     'AGENT_PROVIDER_LOGIN = "agent.provider.login"',
-    'AGENT_PROVIDER_LOGOUT = "agent.provider.logout"',
     '        "provider": _NULLABLE_STRING,',
     '    "required": ["ok", "provider", "previous"],',
     '        "provider": {',
@@ -118,23 +107,17 @@ _AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '    "required": ["ok", "actor", "provider"],',
     '        "provider": {',
     '        "provider": _STRING,',
-    '    "required": ["ok", "actor", "provider", "removed", "absent"],',
     '    idempotency=IdempotencySpec(mode="never", scope="provider-default-read-write"),',
-    '    idempotency=IdempotencySpec(mode="never", scope="provider-credential-install-awaits-H-03-write-admission"),',
-    '    idempotency=IdempotencySpec(mode="never", scope="provider-credential-revoke-awaits-H-03-write-admission"),',
     'def provider_default(',
     '    return app._handle_agent_provider_request(',
     'def provider_login(',
     '    return app._handle_agent_provider_request(',
-    'def provider_logout(',
     '    return app._handle_agent_provider_request(',
     '    if field in {"actor", "provider", "filename", "contentBase64"} and validator in {',
     '        provider_default,',
     '        provider_login,',
-    '        provider_logout,',
     '    "provider_default",',
     '    "provider_login",',
-    '    "provider_logout",',
 )
 
 _M03_AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
@@ -150,10 +133,6 @@ _M03_AGENT_PROVIDER_WIRE_LINES: tuple[str, ...] = (
     '                ipc_errors.PROVIDER_UNSUPPORTED, "the provider is not supported on this machine"',
     '    method="agent.provider.login",',
     '            description="one synthetic provider file is installed",',
-    '    method="agent.provider.logout",',
-    '            description="the agent\'s synthetic provider file is removed",',
-    '            description="the agent has no provider file to remove",',
-    '            description="the handler requires a provider after the actor",',
 )
 
 # GUI v1 agents line (agent.create/stop/start specs): the docstring and wire
@@ -173,7 +152,7 @@ _AGENT_LIFECYCLE_PROVIDER_LINES: tuple[str, ...] = (
 
 _AGENT_LIFECYCLE_OPS_PROVIDER_LINES: tuple[str, ...] = (
     '  provider/model and runtime-capability updates applied.  The cwd/command',
-    '        if requested_provider is not None and harness != "jev":',
+    '        if requested_provider is not None:',
 )
 
 _RELATIONS_PROVIDER_LINES: tuple[str, ...] = (
@@ -186,7 +165,6 @@ _RELATIONS_PROVIDER_LINES: tuple[str, ...] = (
 
 # Existing secret wire name/source vocabulary, not harness aliases.
 _SETUP_SECRET_WIRE_LINES = (
-    'SECRET_PROVIDER_WRITE = "agent.secret.provider-write"',
     'SECRET_PROVIDER_LIST = "agent.secret.provider-list"',
     '     "source": {"type": "string", "enum": ["user-provider", "agent-private", "agent-shared"]},',
     '    "actor": "squire", "grantId": "example-model", "source": "user-provider",',
@@ -196,21 +174,10 @@ _SETUP_SECRET_WIRE_LINES = (
 # least one rule matches both the path and the matched line content.
 _ADAPTER_PROVIDER_LINES += ADAPTER_SOURCE_PROVIDER_LINES
 
-_NATIVE_AUTH_WIRE_LINES: tuple[tuple[str, str], ...] = (
-    ("agent/provider_auth/__init__.py", "Imports and removal retain agent.provider.login/logout. No timestamp or launch"),
-    ("agent/provider_auth/__init__.py", '    name="agent.provider.auth.list", owner="daemon.agents",'),
-    ("agent/provider_auth/__init__.py", '    method="agent.provider.auth.list",'),
-    ("agent/examples/__init__.py", "from ..provider_auth import EXAMPLES as NATIVE_AUTH_EXAMPLES"),
-    ("registry.py", "    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS"),
-    ("migration.py", "        'agent.provider.auth.list',"),
-)
-
 _MODEL_ROUTE_LINES = (
     ("core/runtime/agent/model_routes/__init__.py", "from ...harness.model_provider import DEEPSEEK_API_KEY_ENV, DEEPSEEK_MODEL, DEEPSEEK_PROVIDER, OPENAI_BASE_URL_ENV"),
     ("core/runtime/agent/model_routes/__init__.py", '    if (spec.harness != "pi" or spec.model_provider != DEEPSEEK_PROVIDER'),
     ("core/runtime/agent/model_routes/__init__.py", '            or route.vendor_id != spec.model_provider or route.protocol != "openai-completions"):'),
-    ("core/edge/api/request_catalog/migration.py", "        'agent.secret.provider-configure',"),
-    ("core/edge/api/request_catalog/setup/routes.py", 'METHOD = "agent.secret.provider-configure"'),
     ("core/domain/cells/kinds/agent/secret_store/defaults.py", '            "CHECK (route_required IN (0,1) AND (route_required=0 OR source=\'user-provider\'))"'),
 )
 
@@ -238,8 +205,6 @@ _RULES: tuple[tuple[str, str], ...] = (
         r"^    from mobe\.core\.edge\.adapters\.provider\.provider_keys import ProviderKeys as ProviderKeys$",
     ),
     *((r"^src/mobe/core/edge/api/request_catalog/setup/specs\.py$", f"^{re.escape(line)}$") for line in _SETUP_SECRET_WIRE_LINES),
-    (r"^src/mobe/core/edge/api/request_catalog/setup/probe\.py$",
-     r'^METHOD = "agent\.secret\.provider-test"$'),
     (r"^src/mobe/core/domain/cells/observability/model\.py$", r"^    provider_block: bool = False$"),
     (r"^src/mobe/core/domain/cells/observability/reducer\.py$", r"^        elif facts\.provider_block:$"),
     (r"^src/mobe/core/app/composition/cell_observation/run_states\.py$", r"^\s+provider_block=bool\(blocks\.get\(entity\.uri, entity\.block is not None\)\)\)$"),
@@ -248,7 +213,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     *((f"^{re.escape(path)}$", f"^{re.escape(line)}$") for path, line in _ADAPTER_PROVIDER_LINES),
     *((f"^{re.escape('src/mobe/' + path)}$", f"^{re.escape(line)}$")
       for path, line in SERVICE_GRANT_PROVIDER_LINES + PROVIDER_KEY_IMPORT_LINES),
-    *((f"^{re.escape('src/mobe/core/edge/api/request_catalog/' + path)}$", f"^{re.escape(line)}$") for path, line in _NATIVE_AUTH_WIRE_LINES),
     *(
         (r"^src/mobe/core/edge/api/request_catalog/agent/provider\.py$", f"^{re.escape(line)}$")
         for line in _AGENT_PROVIDER_WIRE_LINES
@@ -278,11 +242,10 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/core/edge/api/request_catalog/migration\.py$",
-        r"^        '(?:agent\.provider\.(?:allow|revoke|status|default|login|logout)"
-        r"|agent\.secret\.provider-(?:write|list|test)|user\.provider\.(?:list|login|logout|rotate))',$",
+        r"^        '(?:agent\.provider\.(?:default|login)"
+        r"|agent\.secret\.provider-list|user\.provider\.(?:list|login|logout|rotate))',$",
     ),
-    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.(?:login|logout)",$'),
-    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.revoke",$'),
+    (r"^src/mobe/core/domain/cells/user_agent/admin\.py$", r'^    "agent\.provider\.login",$'),
     (
         r"^src/mobe/cli/commands/user/key\.py$",
         r"^from mobe\.cli\.commands\.agent\.provider\.commands import refuse_owner_key_in_worker_shell$",
@@ -322,8 +285,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/core/edge/adapters/provider/provider_keys/records\.py"
         r"|src/mobe/core/edge/adapters/provider/provider_key_management/(?:[a-z_]+/)?[a-z_]+\.py"
-        r"|src/mobe/cli/commands/user/provider\.py"
-        r"|src/mobe/cli/commands/agent/provider/access\.py)$",
+        r"|src/mobe/cli/commands/provider/(?:__init__|commands|signin)\.py)$",
         r"provider",
     ),
     (
@@ -443,7 +405,8 @@ _RULES: tuple[tuple[str, str], ...] = (
     # The Agent entity stores a model-vendor preference (agent-entity design
     # §3), reusing squire's RuntimeCapability(harness, provider, model)
     # vocabulary rather than inventing a second word for the same thing.
-    (r"^(?:src/mobe/core/domain/cells/kinds/agent/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/_base\.py|src/mobe/core/domain/cells/kinds/agent/actor/_core\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_dispatch\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_ops\.py|src/mobe/core/domain/cells/kinds/agent/actor/ports\.py|src/mobe/core/runtime/agent/home/__init__\.py|src/mobe/core/runtime/agent/home/config\.py|src/mobe/core/runtime/agent/home/environment\.py|src/mobe/core/runtime/agent/home/provisioner\.py|src/mobe/core/domain/cells/kinds/agent/migration/__init__\.py|src/mobe/core/domain/cells/kinds/agent/migration/_base\.py|src/mobe/core/domain/cells/kinds/agent/migration/_bindings\.py|src/mobe/core/domain/cells/kinds/agent/migration/actor\.py|src/mobe/core/domain/cells/kinds/agent/migration/coordinator\.py|src/mobe/core/domain/cells/kinds/agent/migration/entry\.py|src/mobe/core/domain/cells/kinds/agent/migration/migration-support-matrix\.json|src/mobe/core/domain/cells/kinds/agent/registry/__init__\.py|src/mobe/core/domain/cells/kinds/agent/registry/_base\.py|src/mobe/core/domain/cells/kinds/agent/registry/_core\.py|src/mobe/core/domain/cells/kinds/agent/registry/_home_create\.py|src/mobe/core/domain/cells/kinds/agent/registry/_lifecycle\.py|src/mobe/core/domain/cells/kinds/agent/registry/_records\.py|src/mobe/core/domain/cells/kinds/agent/runtime/__init__\.py|src/mobe/core/domain/cells/kinds/agent/runtime/capabilities\.py|src/mobe/core/domain/cells/kinds/agent/runtime/context\.py|src/mobe/core/domain/cells/kinds/agent/runtime/enforcement\.py|src/mobe/core/domain/cells/kinds/agent/runtime/grants\.py|src/mobe/core/domain/cells/kinds/agent/runtime/secrets\.py|src/mobe/core/domain/cells/kinds/agent/runtime/visibility\.py|src/mobe/core/domain/cells/kinds/agent/state/__init__\.py|src/mobe/core/domain/cells/kinds/agent/state/activity\.py|src/mobe/core/domain/cells/kinds/agent/state/keep_actor\.py|src/mobe/core/domain/cells/kinds/agent/state/liveness\.py|src/mobe/core/domain/cells/kinds/agent/state/read_port\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_proxy\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_state\.py)$", r"provider"),
+    (r"^(?:src/mobe/core/domain/cells/kinds/agent/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/__init__\.py|src/mobe/core/domain/cells/kinds/agent/actor/_base\.py|src/mobe/core/domain/cells/kinds/agent/actor/_core\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_dispatch\.py|src/mobe/core/domain/cells/kinds/agent/actor/_generation_ops\.py|src/mobe/core/domain/cells/kinds/agent/actor/ports\.py|src/mobe/core/runtime/agent/home/__init__\.py|src/mobe/core/runtime/agent/home/config\.py|src/mobe/core/runtime/agent/home/environment\.py|src/mobe/core/runtime/agent/home/provisioner\.py|src/mobe/core/domain/cells/kinds/agent/migration/__init__\.py|src/mobe/core/domain/cells/kinds/agent/migration/_base\.py|src/mobe/core/domain/cells/kinds/agent/migration/_bindings\.py|src/mobe/core/domain/cells/kinds/agent/migration/actor\.py|src/mobe/core/domain/cells/kinds/agent/migration/coordinator\.py|src/mobe/core/domain/cells/kinds/agent/migration/entry\.py|src/mobe/core/domain/cells/kinds/agent/migration/migration-support-matrix\.json|src/mobe/core/domain/cells/kinds/agent/registry/__init__\.py|src/mobe/core/domain/cells/kinds/agent/registry/_base\.py|src/mobe/core/domain/cells/kinds/agent/registry/_core\.py|src/mobe/core/domain/cells/kinds/agent/registry/_home_create\.py|src/mobe/core/domain/cells/kinds/agent/registry/_lifecycle\.py|src/mobe/core/domain/cells/kinds/agent/registry/_records\.py|src/mobe/core/domain/cells/kinds/agent/runtime/__init__\.py|src/mobe/core/domain/cells/kinds/agent/runtime/capabilities\.py|src/mobe/core/domain/cells/kinds/agent/runtime/context\.py|src/mobe/core/domain/cells/kinds/agent/runtime/enforcement\.py|src/mobe/core/domain/cells/kinds/agent/runtime/grants\.py|src/mobe/core/domain/cells/kinds/agent/runtime/secrets\.py|src/mobe/core/domain/cells/kinds/agent/runtime/visibility\.py|src/mobe/core/domain/cells/kinds/agent/state/__init__\.py|src/mobe/core/domain/cells/kinds/agent/state/activity\.py|src/mobe/core/domain/cells/kinds/agent/state/keep_actor\.py|src/mobe/core/domain/cells/kinds/agent/state/liveness\.py|src/mobe/core/domain/cells/kinds/agent/state/read_port\.py|src/mobe/core/domain/cells/kinds/agent/state/worker_state\.py)$", r"provider"),
+    (r"^src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations\.json$", r"provider"),
     # Composition projects that same Agent model-vendor field without changing
     # its meaning.
     (r"^(?:src/mobe/core/app/composition/views\.py)$", r"provider"),
@@ -563,15 +526,15 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/core/edge/api/ipc/router\.py$",
-        r'^\s*"agent\.provider\.(?:login|logout|default)",\s*$'
+        r'^\s*"agent\.provider\.(?:login|default)",\s*$'
         r"|^\s*return self\._handle_agent_provider\(method, params, operator=operator\)\s*$",
     ),
     # mobe-ops teaches operators the provider-login and key-grant commands by
     # their exact operator-facing spelling. Pinned to those command shapes.
     (
         r"^src/mobe/skills/mobe-ops/SKILL\.md$",
-        r"下发 provider 凭据|provider-login-2026-10-14|secret provider-write|--source user-provider"
-        r"|mobe agent provider (?:grant-key|login|logout|default)|providerSeed"
+        r"下发 provider 凭据|provider-login-2026-10-14|--source user-provider"
+        r"|mobe agent provider (?:login|default)|providerSeed"
         r"|--provider (?:mobe|openai)",
     ),
     # `agent create` seeds the new agent through the provider-login package and
@@ -608,8 +571,8 @@ _RULES: tuple[tuple[str, str], ...] = (
     ),
     (
         r"^src/mobe/cli/runtime/registration\.py$",
-        r"^from mobe\.cli\.commands\.user\.provider import provider_app as user_provider_app$"
-        r"|^    runtime\.add_family\(user_provider_app, name=\"provider\", parent=user_app\)$",
+        r"^from mobe\.cli\.commands\.provider import provider_app as model_provider_app$"
+        r"|^    runtime\.add_family\(model_provider_app, name=\"provider\"\)$",
     ),
     # T3 first-hop (F-a): the landing path carries the source row's
     # model-vendor wiring (provider/model -- squire-class vocabulary shared
@@ -691,14 +654,6 @@ _RULES: tuple[tuple[str, str], ...] = (
 )
 
 
-_PROBE_TRANSPORT_LINES = (
-    ('src/mobe/kernel/impl/ipc/client.py', '    cancellation = current_request_cancellation() if method == "agent.secret.provider-test" else None'),
-    ('src/mobe/core/edge/api/ipc/server.py', '                if method == "agent.secret.provider-test":'),
-    ('src/mobe/core/edge/api/request_http/app.py', '            if name == "agent.secret.provider-test":'),
-    ('src/mobe/core/edge/api/request_http/server.py', '        if name == "agent.secret.provider-test" and "timeoutSeconds" in params:'),
-)
-_RULES += tuple(("^" + re.escape(path) + "$", "^" + re.escape(line) + "$")
-                for path, line in _PROBE_TRANSPORT_LINES)
 _HISTORICAL_RULES = _RULES
 _RULES += A2_PROVIDER_RULES
 
@@ -706,16 +661,6 @@ _RULES += A2_PROVIDER_RULES
 @pytest.mark.parametrize(("path", "line", "allowed"), A2_PROVIDER_CASES)
 def test_a2_provider_term_scope(path: str, line: str, allowed: bool) -> None:
     assert any(re.search(p, path) and re.search(c, line) for p, c in _RULES) is allowed
-
-
-@pytest.mark.parametrize(('path', 'line'), _PROBE_TRANSPORT_LINES)
-def test_probe_transport_wire_allowance_is_exact(path, line):
-    def allowed(candidate_path, candidate_line):
-        return any(re.search(p, candidate_path) and re.search(c, candidate_line) for p, c in _RULES)
-    assert allowed(path, line)
-    assert not allowed(path, line.replace('provider-test', 'provider-unregistered'))
-    assert not allowed(path, line + ' provider = legacy_harness')
-    assert not allowed('src/mobe/unregistered.py', line)
 
 
 def test_start_failure_model_vendor_comparison_is_exact() -> None:
@@ -858,11 +803,11 @@ def test_agent_provider_allowance_is_exact_path_and_line(tmp_path: Path) -> None
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
-            "        'agent.provider.allow',",
+            "        'agent.provider.default',",
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
-            "        'agent.secret.provider-write',",
+            "        'agent.secret.provider-list',",
         ),
         (
             "src/mobe/core/edge/api/request_catalog/migration.py",
@@ -888,37 +833,11 @@ def test_agent_provider_allowance_is_exact_path_and_line(tmp_path: Path) -> None
         )
 
 
-@pytest.mark.parametrize(("relative", "line"), [
-    ("agent/provider_auth/__init__.py", "Imports and removal retain agent.provider.login/logout. No timestamp or launch"),
-    ("agent/provider_auth/__init__.py", '    name="agent.provider.auth.list", owner="daemon.agents",'),
-    ("agent/provider_auth/__init__.py", '    method="agent.provider.auth.list",'),
-    ("agent/examples/__init__.py", "from ..provider_auth import EXAMPLES as NATIVE_AUTH_EXAMPLES"),
-    ("registry.py", "    from .agent.provider_auth import BINDINGS as NATIVE_AUTH_BINDINGS"),
-    ("migration.py", "        'agent.provider.auth.list',"),
-    ("migration.py", "        'agent.secret.provider-test',"),
-    ("setup/probe.py", 'METHOD = "agent.secret.provider-test"'),
-])
-def test_catalog_wire_allowance_is_exact(relative: str, line: str) -> None:
-    path = "src/mobe/core/edge/api/request_catalog/" + relative
-
-    def allowed(candidate_path: str, candidate_line: str) -> bool:
-        return any(re.search(p, candidate_path) and re.search(c, candidate_line) for p, c in _RULES)
-
-    assert allowed(path, line)
-    assert not allowed(path, line + " provider = legacy_harness")
-    if "auth.list" in line:
-        assert not allowed(path, line.replace("auth.list", "auth.unregistered"))
-    if "provider-test" in line:
-        assert not allowed(path, line.replace("provider-test", "provider-unregistered"))
-    assert not allowed(path, "provider = legacy_harness")
-    assert not allowed("src/mobe/core/edge/api/request_catalog/unregistered.py", line)
-
-
 @pytest.mark.parametrize("path", [
     "src/mobe/core/edge/adapters/platform/spec.py",
     "src/mobe/core/edge/adapters/platform/storage.py",
     "src/mobe/core/edge/adapters/platform/lark/runtime/runtime.py",
-    "src/mobe/core/edge/adapters/platform/contracts/values.py",
+    "src/mobe/core/runtime/ports/platform/values.py",
     "src/mobe/core/edge/adapters/platform/common/transport/media.py",
     "src/mobe/core/edge/adapters/platform/telegram/provider.py",
 ])

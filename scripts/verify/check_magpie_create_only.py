@@ -10,11 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 
-from mobe.core.edge.adapters.provider.magpie.interface import (
-    MagpieAccounts,
-    MagpieManagement,
-    MagpieProvider,
-)
+from mobe.core.app.composition import build_provider_accounts
+from mobe.core.edge.adapters.provider.magpie.interface import MagpieProvider
 from mobe.core.runtime.ports import ModelProviderError
 
 
@@ -65,7 +62,7 @@ def exercise(directory: Path, binary: Path) -> None:
                 time.sleep(0.1)
         else:
             raise RuntimeError("Isolated gateway did not become ready")
-        accounts = MagpieAccounts(MagpieManagement(provider))
+        accounts = build_provider_accounts(directory)
         assert not accounts.list_accounts("deepseek")["providers"]
         barrier = Barrier(2)
 

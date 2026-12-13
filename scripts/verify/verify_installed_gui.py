@@ -5,7 +5,8 @@ The run builds the wheel with ``scripts/build/build-wheel.sh`` from a clean
 checkout, installs that exact file into a fresh GIL CPython 3.12 virtualenv,
 starts a disposable logged-in daemon, launches ``mobe gui``, and drives its
 private launch URL with Python Playwright and Chromium. The browser must see
-the Start page, a successful ``/daemon/request/*`` response, and no
+the signed-in chat view (``section.chat-view[data-page="chat"]``; the signed-out page also
+carries ``data-page="chat"`` and does not count), a successful ``/daemon/request/*`` response, and no
 ``not implemented: mobe backend not wired`` response. Closing the GUI must
 leave the daemon alive until this script explicitly stops it.
 
@@ -45,6 +46,7 @@ PASS = 0
 FAIL = 1
 BLOCKED = 2
 NOT_WIRED = "not implemented: mobe backend not wired"
+LANDING_PAGE = 'section.chat-view[data-page="chat"]'
 
 
 @dataclass(frozen=True)
@@ -168,6 +170,12 @@ def stop_process(process: subprocess.Popen[str] | None, timeout: float = 10.0) -
         process.wait(timeout=5)
 
 
+def visible_landing_page(page: Any, timeout: float) -> str:
+    handle = page.wait_for_selector(LANDING_PAGE, state="visible", timeout=int(timeout * 1000))
+    value = handle.get_attribute("data-page") if handle is not None else None
+    return value or "unknown"
+
+
 def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
     try:
         from playwright.sync_api import sync_playwright
@@ -191,7 +199,7 @@ def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
             page.on("response", observe)
             page.goto(launch_url, wait_until="networkidle", timeout=int(timeout * 1000))
             page.locator("main#main-content").wait_for(timeout=int(timeout * 1000))
-            page.locator('[data-page="start"]').wait_for(timeout=int(timeout * 1000))
+            landing = visible_landing_page(page, timeout)
             page.wait_for_timeout(1000)
             browser.close()
     except Exception as error:
@@ -202,7 +210,7 @@ def browser_check(launch_url: str, timeout: float) -> tuple[bool, str]:
         return False, f"not-wired response observed at {bad[0][0]} status={bad[0][1]}"
     if not any(status == 200 for _, status, _ in daemon_responses):
         return False, f"no successful /daemon/request/* response; observed={daemon_responses}"
-    return True, f"Start page and {len(daemon_responses)} daemon requests observed"
+    return True, f"landing page {landing} and {len(daemon_responses)} daemon requests observed"
 
 
 def obtain_wheel(args: argparse.Namespace, root: Path, steps: list[Step], evidence: dict[str, Any]) -> list[Path]:

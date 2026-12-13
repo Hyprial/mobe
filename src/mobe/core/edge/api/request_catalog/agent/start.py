@@ -9,10 +9,18 @@ Decision record (A8, 2026-12-03; owner approved)
   (``lastError`` and ``harness``) while every other launch code keeps the bare
   ``_START_ERROR_DATA``.  The old names have no compatibility alias.
 - ``agent.start`` is the only method that declares the two codes.  The
-  lifecycle result carries a bare code, and ``lifecycle.start`` is shared with
-  other callers, so the ``agent.start`` orchestration attaches the harness
+  lifecycle result carries a bare code, and the internal start funnel is shared
+  with other callers, so the ``agent.start`` orchestration attaches the harness
   (``_with_harness`` in ``application/actors/agent_start``); nothing here
   depends on where it is attached.
+
+Decision record (S9 layer C/E, 2026-12-09)
+- A gateway-bound launch refuses in ``prepare_launch`` with
+  ``SERVICE_UNAVAILABLE`` (gateway-unavailable) or ``TARGET_NOT_FOUND``
+  (model-not-found), both in phase ``admission``.  Only the deleted
+  ``lifecycle.start`` surfaced them; ``agent.start`` answered
+  ``DAEMON_ERROR`` for an undeclared code, so both are declared here with
+  their closed phase/reason data.
 
 Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
 - The start declaration moved out of ``lifecycle.py`` because the forward
@@ -35,8 +43,7 @@ Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
   ``AGENT_RUNTIME_LAUNCH_NOT_ACQUIRED`` (runtime-launch custody lease),
   ``SHARED_CREDENTIAL_CONFLICT`` (launch shared-credential environment
   validation), ``PROVIDER_UNSAFE_PATH`` and ``UNSUPPORTED`` (legacy Claude
-  native-root preparation) and the per-launch ``WORKER_PROXY_SETTINGS_INVALID``
-  /``WORKER_PROXY_URL_INVALID``/``WORKER_PROXY_VENDORS_INVALID`` read.  Each
+  native-root preparation).  Each
   carries only the additive optional ``data.lastError``, except the two
   neutral harness failures of the A8 record above, which also carry
   ``data.harness``: the underlying
@@ -325,9 +332,6 @@ _START_LAUNCH_CODES = (
     "SHARED_CREDENTIAL_CONFLICT",
     ipc_errors.PROVIDER_UNSAFE_PATH,
     ipc_errors.UNSUPPORTED,
-    "WORKER_PROXY_SETTINGS_INVALID",
-    "WORKER_PROXY_URL_INVALID",
-    "WORKER_PROXY_VENDORS_INVALID",
 )
 
 _START_LAUNCH_PRODUCERS = {
@@ -339,9 +343,6 @@ _START_LAUNCH_PRODUCERS = {
     "SHARED_CREDENTIAL_CONFLICT": "the launch shared-credential check",
     ipc_errors.PROVIDER_UNSAFE_PATH: "the legacy Claude native-root preparation",
     ipc_errors.UNSUPPORTED: "native credential preparation on this platform",
-    "WORKER_PROXY_SETTINGS_INVALID": "the per-launch worker-proxy read",
-    "WORKER_PROXY_URL_INVALID": "the per-launch worker-proxy read",
-    "WORKER_PROXY_VENDORS_INVALID": "the per-launch worker-proxy read",
 }
 
 
@@ -370,6 +371,21 @@ def _model_launch_errors() -> tuple[MethodError, ...]:
         "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
     }, description="The Pi connection/session precondition refused this start without credential fallback.")
         for code, (phase, reasons) in MODEL_START_FAILURES.items())
+
+
+_GATEWAY_LAUNCH_FAILURES = {
+    ipc_errors.SERVICE_UNAVAILABLE: "gateway-unavailable",
+    ipc_errors.TARGET_NOT_FOUND: "model-not-found",
+}
+
+
+def _gateway_launch_errors() -> tuple[MethodError, ...]:
+    return tuple(MethodError(code, data_schema={
+        "type": "object", "additionalProperties": False,
+        "properties": {"phase": {"const": "admission"}, "reason": {"const": reason}},
+        "dependentRequired": {"phase": ["reason"], "reason": ["phase"]},
+    }, description="The model gateway refused admission of this gateway-bound launch; nothing started.")
+        for code, reason in _GATEWAY_LAUNCH_FAILURES.items())
 
 
 _START_ERRORS = _WRITE_ERRORS + (
@@ -418,6 +434,7 @@ _START_ERRORS = _WRITE_ERRORS + (
     *_start_lifecycle_errors(),
     *_start_launch_errors(),
     *_model_launch_errors(),
+    *_gateway_launch_errors(),
 )
 
 def _with_restore_error(error: MethodError) -> MethodError:

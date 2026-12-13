@@ -413,14 +413,14 @@ def _seed_feishu(tmp_path: Path, name: str, app_id: str) -> None:
 
 def test_a_declared_scenario_may_load_its_listed_test_app(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     runner.require_no_external_triggers()
 
 
 def test_a_declared_scenario_may_not_load_an_unlisted_app(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     _seed_feishu(tmp_path, "someone-else", "cli_not_a_test_app")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     with pytest.raises(AssertionError, match="not a test App listed for run-all-harness-lifecycle.py"):
@@ -429,7 +429,7 @@ def test_a_declared_scenario_may_not_load_an_unlisted_app(tmp_path: Path) -> Non
 
 def test_a_declared_scenario_may_not_carry_a_stray_credential(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
-    _seed_feishu(tmp_path, "allenwoods-mobe-e2e", "cli_aaf9ea19d4b8dbe4")
+    _seed_feishu(tmp_path, "mobe-e2e", "cli_aaf9ea19d4b8dbe4")
     (tmp_path / "home" / "secrets" / "lark-stray.json").write_text("{}")
     runner.allow_feishu_test_apps("run-all-harness-lifecycle.py")
     with pytest.raises(AssertionError, match="lark-stray.json belongs to no listed"):

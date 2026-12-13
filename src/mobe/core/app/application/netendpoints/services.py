@@ -25,6 +25,11 @@
 #   builds nothing for it.
 # - The service manager owns its private scheduler; it must not shut down the
 #   application's shared maintenance scheduler during its earlier close.
+# - Scheduler leak fix (2026-12-09, KP-341): the grant source is resolved
+#   before the private scheduler thread starts. Everything that can fail after
+#   the thread starts sits inside the try that shuts it down, so a failed
+#   construction leaves no service-connect-scheduler thread behind, at startup
+#   or on a first service request.
 """Service-connect composition over existing daemon-owned authorities."""
 
 from __future__ import annotations
@@ -35,6 +40,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from mobe.core.app.composition import build_grant_gateways
 from mobe.core.domain.cells.kinds.org.network.ipc import invalid_device_diagnostics
 from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants.consumer import (
@@ -42,6 +48,8 @@ from mobe.core.domain.cells.service_grants.consumer import (
     device_id_of,
     has_effective_grant,
 )
+
+from .gateway_pass import GatewayPass
 
 GRANT_RECHECK_SECONDS = 60.0
 GRANT_RECHECK_STOP_SECONDS = 1.0
@@ -260,6 +268,7 @@ class _ServiceConnectOpsMixin:
     ) -> None:
         """Build and keep the manager; the caller holds the manager lock."""
 
+        source = grant_source if grant_source is not None else self._grant_source()
         scheduler = _ServiceScheduler()
         try:
             manager = ServiceManager(
@@ -271,7 +280,8 @@ class _ServiceConnectOpsMixin:
                 scheduler=scheduler,
                 service_discovery=self._service_discovery,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("service-connect"),
-                derived_source=grant_source if grant_source is not None else self._grant_source(),
+                derived_source=source,
+                after_reconcile=GatewayPass(source, build_grant_gateways(self.state_dir), self._log),
             )
         except BaseException:
             scheduler.shutdown(5.0)

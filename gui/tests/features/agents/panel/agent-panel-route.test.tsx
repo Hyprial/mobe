@@ -1,0 +1,236 @@
+/**
+ * GUI rework P2 layer 5 (2026-12-09; P2-plan §1.7, §1.8, §2.1): the agents route module inside the real shell on the
+ * in-browser Contract Mock. The object panel opens in the shell's panel slot from `panels.agent`; 编辑 closes it and
+ * opens the edit page; the edit page's 「删除 Agent」 uses the shared dialog and returns to chat after a deletion.
+ */
+import { useReducer } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { HttpTransport } from '../../../../src/client';
+
+import { AppShell } from '../../../../src/app/AppShell';
+import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from '../../../../src/app/capabilities';
+import { createRouteRegistry } from '../../../../src/app/routes';
+import { agentsModule } from '../../../../src/app/routes/agents';
+import { connectContractMock } from '../../../../src/dev/contract-mock/index';
+import { appReducer, createEmptyState } from '../../../../src/state/appReducer';
+import type { AppAction, AppState } from '../../../../src/state/types';
+
+const registry = createRouteRegistry([agentsModule]);
+let latest: AppState | undefined;
+
+function Harness({ capabilities, path }: { readonly capabilities: GuiCapabilities; readonly path: readonly AppAction[] }) {
+  const [state, dispatch] = useReducer(appReducer, undefined, () => path.reduce(appReducer, createEmptyState()));
+  latest = state;
+  return (
+    <GuiCapabilitiesProvider value={capabilities}>
+      <AppShell state={state} dispatch={dispatch} registry={registry} />
+    </GuiCapabilitiesProvider>
+  );
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+async function mount(path: readonly AppAction[]) {
+  const bootstrap = await connectContractMock({ scenario: 'success' });
+  return render(<Harness capabilities={createConnectedGuiCapabilities(bootstrap.connection)} path={path} />);
+}
+
+function methodNames(invoke: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }) {
+  return invoke.mock.calls.map(([method]) => method);
+}
+
+describe('agents route module in the shell', () => {
+  it('opens the object panel and editor through generated reads without fetching legacy link, PAC or Key data', async () => {
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    await mount([
+      { type: 'navigate', page: 'chat' },
+      { type: 'shell-panel', subject: { kind: 'agent', agentId: 'worker' } },
+    ]);
+    const panel = await screen.findByRole('complementary', { name: 'worker' }, { timeout: 5000 });
+    await waitFor(() => expect(within(panel).getByRole('button', { name: '编辑' })).toBeTruthy());
+    expect(within(panel).getByText('/work/worker')).toBeTruthy();
+
+    await act(async () => { fireEvent.click(within(panel).getByRole('button', { name: '编辑' })); });
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker' }));
+    expect(screen.queryByRole('complementary', { name: 'worker' })).toBeNull();
+    const edit = within(await screen.findByRole('region', { name: /worker/ }));
+    await edit.findByRole('tab', { name: '成员' });
+    expect(edit.getByRole('heading', { name: '编辑 worker' })).not.toHaveAttribute('tabindex');
+    const methods = methodNames(invoke);
+    expect(methods.filter((method) => method === 'agent.cell.get')).toHaveLength(2);
+    expect(methods.filter((method) => method === 'agent.list')).toHaveLength(2);
+    expect(methods.filter((method) => /^(?:link|pac|secret|agent\.(?:links?|pac|provider|secret))\./.test(String(method)))).toEqual([]);
+  });
+
+  it('does not offer or send local management writes for a remote Agent absent from the local registry', async () => {
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    await mount([
+      { type: 'navigate', page: 'chat' },
+      { type: 'shell-panel', subject: { kind: 'agent', agentId: 'a.remote-worker' } },
+    ]);
+    expect(screen.queryByRole('switch', { name: '启用' })).toBeNull();
+    await waitFor(() => expect(latest?.shell?.panel).toBeNull());
+    expect(screen.queryByRole('button', { name: '重命名' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '删除 Agent' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+    const methods = methodNames(invoke);
+    expect(methods).toContain('agent.list');
+    expect(methods.filter((method) => /^agent\.(?:start|stop|rename|destroy|create|cell\.update)(?:\.|$)/.test(String(method)))).toEqual([]);
+  });
+
+  it.each([
+    ['  /work/new-worker  ', '/work/new-worker'],
+    ['   ', null],
+  ] as const)('creates through the Shell with working directory %j and opens the returned editor', async (value, cwd) => {
+    const user = userEvent.setup();
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    await mount([{ type: 'navigate', page: 'chat' }]);
+    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(screen.getByRole('menuitem', { name: '创建 Agent' }));
+    const page = await screen.findByRole('region', { name: '创建 Agent' });
+    fireEvent.change(within(page).getByLabelText(/^名字/), { target: { value: 'new-worker' } });
+    await user.click(within(page).getByRole('tab', { name: '运行' }));
+    fireEvent.change(within(page).getByLabelText('工作目录'), { target: { value } });
+    await user.click(within(page).getByRole('button', { name: '创建' }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
+    const edit = await screen.findByRole('region', { name: '编辑 worker' });
+    expect(within(edit).getByRole('heading', { name: '编辑 worker' })).toBeTruthy();
+    expect(invoke.mock.calls.filter(([method]) => method === 'agent.create').map(([, params]) => params))
+      .toEqual([{ name: 'new-worker', ...(cwd === null ? {} : { cwd }) }]);
+  });
+
+  it('moves keyboard focus to the new edit heading after creation and lets the user tab onward', async () => {
+    const user = userEvent.setup();
+    await mount([{ type: 'navigate', page: 'agent-create' }]);
+    const form = await screen.findByRole('region', { name: '创建 Agent' });
+    await user.type(within(form).getByLabelText(/^名字/), 'focus-worker');
+    within(form).getByRole('button', { name: '创建' }).focus();
+    await user.keyboard('{Enter}');
+
+    const page = await screen.findByRole('region', { name: '编辑 worker' });
+    const title = within(page).getByRole('heading', { name: '编辑 worker' });
+    expect(title).toHaveFocus();
+    expect(title).toHaveAttribute('tabindex', '-1');
+    await within(page).findByRole('tab', { name: '成员' });
+    await user.tab();
+    const activeTab = within(page).getByRole('tab', { selected: true });
+    expect(activeTab).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    const nextTab = within(page).getByRole('tab', { name: '成员', selected: true });
+    expect(nextTab).toHaveFocus();
+  });
+
+  it('returns from an abandoned create form to the previous chat with no create request', async () => {
+    const user = userEvent.setup();
+    const invoke = vi.spyOn(HttpTransport.prototype, 'invoke');
+    await mount([{ type: 'navigate', page: 'chat', conversationId: 'existing-conversation' }]);
+    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(screen.getByRole('menuitem', { name: '创建 Agent' }));
+    const page = await screen.findByRole('region', { name: '创建 Agent' });
+    fireEvent.change(within(page).getByLabelText(/^名字/), { target: { value: 'draft-worker' } });
+    await user.click(within(page).getByRole('button', { name: /返回/ }));
+    expect(latest?.route).toEqual({ page: 'chat', conversationId: 'existing-conversation' });
+    expect(screen.queryByRole('region', { name: '创建 Agent' })).toBeNull();
+    expect(methodNames(invoke)).not.toContain('agent.create');
+  });
+
+  it('keeps the create form and draft on a declared name collision', async () => {
+    const user = userEvent.setup();
+    const { connection } = await connectContractMock({ scenario: 'success', cases: { 'agent.create': 'name-taken' } });
+    const create = vi.spyOn(connection.client.agent, 'create');
+    render(<Harness capabilities={createConnectedGuiCapabilities(connection)} path={[{ type: 'navigate', page: 'agent-create' }]} />);
+    const page = await screen.findByRole('region', { name: '创建 Agent' });
+    const name = within(page).getByLabelText(/^名字/) as HTMLInputElement;
+    const responsibility = within(page).getByLabelText('职责') as HTMLTextAreaElement;
+    fireEvent.change(name, { target: { value: 'worker' } });
+    fireEvent.change(responsibility, { target: { value: 'Review builds.' } });
+    await user.click(within(page).getByRole('button', { name: '创建' }));
+    await screen.findByText('名称已被占用：本机已有同名 Agent。');
+    expect(latest?.route).toEqual({ page: 'agent-create' });
+    expect(name.value).toBe('worker');
+    expect(responsibility.value).toBe('Review builds.');
+    expect(screen.queryByText('已创建 worker')).toBeNull();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards a stale edit read after the backend goes away and a new client remounts the page', async () => {
+    const { connection: first } = await connectContractMock({ scenario: 'success' });
+    const { connection: second } = await connectContractMock({ scenario: 'success', cases: { 'agent.cell.get': 'unknown-agent' } });
+    const previousRead = first.client.agent.cell.get;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const oldRead = vi.spyOn(first.client.agent.cell, 'get').mockImplementation(async (params) => {
+      const value = await previousRead(params);
+      await pending;
+      return value;
+    });
+    const newRead = vi.spyOn(second.client.agent.cell, 'get');
+    const path = [{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }] as const;
+    const { rerender } = render(<Harness capabilities={createConnectedGuiCapabilities(first)} path={path} />);
+    await waitFor(() => expect(oldRead).toHaveBeenCalledTimes(1));
+    rerender(<Harness capabilities={{ account: {} }} path={path} />);
+    expect(screen.queryByRole('region', { name: /编辑 worker/ })).toBeNull();
+    rerender(<Harness capabilities={createConnectedGuiCapabilities(second)} path={path} />);
+    await screen.findByText('这个 Agent 已不存在');
+    await act(async () => { finish(); await oldRead.mock.results[0]!.value; });
+    expect(screen.getByText('这个 Agent 已不存在')).toBeTruthy();
+    expect(screen.queryByRole('tab', { name: '成员' })).toBeNull();
+    expect(newRead).toHaveBeenCalledExactlyOnceWith({ name: 'worker' });
+  });
+
+  it('does not display old edit detail while a replacement client is reading', async () => {
+    const { connection: first } = await connectContractMock({ scenario: 'success' });
+    const { connection: second } = await connectContractMock({ scenario: 'success', cases: { 'agent.cell.get': 'unknown-agent' } });
+    const readCurrent = second.client.agent.cell.get;
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    const newRead = vi.spyOn(second.client.agent.cell, 'get').mockImplementation(async (params) => {
+      await pending;
+      return readCurrent(params);
+    });
+    const path = [{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }] as const;
+    const { rerender } = render(<Harness capabilities={createConnectedGuiCapabilities(first)} path={path} />);
+    await screen.findByRole('tab', { name: '成员' });
+    rerender(<Harness capabilities={createConnectedGuiCapabilities(second)} path={path} />);
+    try {
+      await waitFor(() => expect(newRead).toHaveBeenCalledExactlyOnceWith({ name: 'worker' }));
+      expect(screen.queryByRole('tab', { name: '成员' })).toBeNull();
+    } finally {
+      await act(async () => { finish(); });
+    }
+    await screen.findByText('这个 Agent 已不存在');
+  });
+
+  it('uses only the current client when creating after a client replacement', async () => {
+    const user = userEvent.setup();
+    const { connection: first } = await connectContractMock({ scenario: 'success' });
+    const { connection: second } = await connectContractMock({ scenario: 'success' });
+    const oldCreate = vi.spyOn(first.client.agent, 'create');
+    const newCreate = vi.spyOn(second.client.agent, 'create');
+    const path = [{ type: 'navigate', page: 'agent-create' }] as const;
+    const { rerender } = render(<Harness capabilities={createConnectedGuiCapabilities(first)} path={path} />);
+    await screen.findByRole('region', { name: '创建 Agent' });
+    rerender(<Harness capabilities={createConnectedGuiCapabilities(second)} path={path} />);
+    const page = await screen.findByRole('region', { name: '创建 Agent' });
+    fireEvent.change(within(page).getByLabelText(/^名字/), { target: { value: 'create-on-new-client' } });
+    await user.click(within(page).getByRole('button', { name: '创建' }));
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'agent-edit', agentId: 'worker', focusTitle: true }));
+    expect(oldCreate).not.toHaveBeenCalled();
+    expect(newCreate).toHaveBeenCalledExactlyOnceWith({ name: 'create-on-new-client' });
+  });
+
+  it('deletes from the edit page with the shared dialog and returns to chat', async () => {
+    await mount([{ type: 'navigate', page: 'agent-edit', agentId: 'worker' }]);
+    const page = await screen.findByRole('region', { name: /worker/ }, { timeout: 5000 });
+    const remove = await within(page).findByRole('button', { name: '删除 Agent' }, { timeout: 5000 });
+    fireEvent.click(remove);
+
+    const dialog = await screen.findByRole('dialog', { name: /^删除 / });
+    await waitFor(() => expect(within(dialog).getByText('解除 1 个')).toBeTruthy());
+    await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: '删除 Agent' })); });
+
+    await waitFor(() => expect(latest?.route).toEqual({ page: 'chat' }));
+  });
+});

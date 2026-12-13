@@ -159,7 +159,12 @@ def test_report_reviews_summary_and_counts_only_handwritten_patches(monkeypatch,
         assert payload['changes'] == [review.checked_patch(handmade)]
         return aligned
 
+    def actor_turn(pr, files, mappings):
+        assert (pr, files, mappings) == (pull, [moved, handmade], structure['symbol_mappings'])
+        return review.actor_check.Verdict()
+
     monkeypatch.setattr(review, 'run_replay', run_replay, raising=False)
+    monkeypatch.setattr(review, 'actor_turn', actor_turn)
     monkeypatch.setattr(review, 'ask', ask)
     monkeypatch.setattr(review, 'LIMIT', 100)
     report = review.report_for(pull, [moved, handmade])

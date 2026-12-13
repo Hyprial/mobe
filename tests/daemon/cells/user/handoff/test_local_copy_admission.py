@@ -1,6 +1,5 @@
 """The selected receiver owns local copy admission; the public sender remains a separate caller."""
 
-import json
 import multiprocessing
 from dataclasses import replace
 
@@ -13,40 +12,10 @@ from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.edge.adapters.storage.user_delivery.interface import SqliteDeliveryRows
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import (
-    IdentityCredential, identity_credential_path, read_device_record, write_device_record, write_identity_credential,
+    read_device_record, write_device_record,
 )
-from tests.support.user_cell.handoff_peer import A, B, IDENTITY, SUB, Peer, policy
-
-
-@pytest.fixture
-def peer(tmp_path, monkeypatch):
-    monkeypatch.setenv("MOBE_HOME", str(tmp_path))
-    monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
-    peer = Peer(tmp_path, A, ["tcp/127.0.0.1:0"], [])
-    try:
-        settings = tmp_path / "settings.json"
-        data = json.loads(settings.read_text())
-        data["homeAccount"] = {"issuer": IDENTITY.issuer, "userId": SUB, "owner": peer.app.owner}
-        settings.write_text(json.dumps(data))
-        write_identity_credential(IdentityCredential(1, IDENTITY.issuer, "fixture-only", "2026-01-01T00:00:00Z", 1),
-                                  identity_credential_path(mobe_home=tmp_path))
-        peer.app._bound_inbox_uid = lambda: DaemonApplication._bound_inbox_uid(peer.app)
-        [gateway] = peer.app.load_persistent_configuration().channels.gateways
-        gateway.app_id = "isolated-app"
-        peer.bind([peer.event.wire()])
-        yield peer
-    finally:
-        peer.run({"action": "close"})
-
-
-def _select(peer):
-    selected = policy(A, 1)
-    service = peer.service
-    vote = service.approve_initial(selected, expect_revision=1)
-    service.select_initial(selected, {A: vote}, expect_revision=1)
-    permit = service.local_copy_permit(IDENTITY.authority)
-    assert permit is not None and permit.selection == selected
-    return permit
+from tests.support.user_cell.handoff_peer import A, B, IDENTITY
+from tests.support.user_cell.serving import select_receiver as _select
 
 
 @pytest.mark.parametrize("change", ["quarantined", "retired", "key-replaced", "device-replaced", "chat-replaced"])

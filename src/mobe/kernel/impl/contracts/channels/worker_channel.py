@@ -53,6 +53,9 @@ METHOD_PARAMS = {
 }
 
 
+WORKER_CHANNEL_METHODS = frozenset(METHOD_PARAMS)
+
+
 class WorkerChannelError(ValueError):
     def __init__(self, code: str, message: str):
         self.code = code

@@ -27,6 +27,12 @@
 #   same step, so the worker exits once its queue is empty (9.5). The row is
 #   opt-in: a callback that only returns AdmissionResult keeps the shipped
 #   retry-until-acknowledged behaviour while business owners migrate (B*).
+# - Signal-only stop (KP-214, 2026-12-09): stop() marks closed and wakes
+#   parked workers under _condition without joining, so in-turn callers such
+#   as dispatch-offers acknowledge can retire an empty lane without blocking;
+#   stopped() reports non-blockingly whether the lane is closed and all
+#   worker threads have exited; close() keeps its signal-plus-bounded-join
+#   semantics.
 """Bounded effect execution with actor-acknowledged completion custody.
 
 The handler is a fixed domain dependency. Requests contain immutable domain
@@ -331,11 +337,19 @@ class EffectLane(Generic[RequestT, ResultT]):
                 len(self._pending), self._rejected, self._retries, self._closed
             )
 
-    def close(self, timeout: float = 1.0) -> bool:
-        deadline = time.monotonic() + max(0.0, timeout)
+    def stop(self) -> None:
         with self._condition:
             self._closed = True
             self._condition.notify_all()
+
+    def stopped(self) -> bool:
+        with self._condition:
+            closed = self._closed
+        return closed and not any(thread.is_alive() for thread in self._threads)
+
+    def close(self, timeout: float = 1.0) -> bool:
+        deadline = time.monotonic() + max(0.0, timeout)
+        self.stop()
         for thread in self._threads:
             thread.join(max(0.0, deadline - time.monotonic()))
         return not any(thread.is_alive() for thread in self._threads)

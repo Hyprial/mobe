@@ -5,8 +5,12 @@ from __future__ import annotations
 import pytest
 
 from mobe import __version__
+from mobe.core.edge.api.request_catalog.daemon.declared import (
+    DECLARED_ONLY_REASON,
+    declared_only_names,
+)
 from mobe.daemon import daemon_catalog as local_catalog
-from mobe.core.edge.api.request_http.catalog import (
+from mobe.gui.request.request_http.catalog import (
     CatalogProblem,
     build_view,
     canonical_digest,
@@ -25,13 +29,19 @@ PING = {
 
 
 def _entries(**states: str) -> list[dict]:
+    declared_only = declared_only_names()
     entries = []
     for entry in local_catalog()["methods"]:
         item = dict(entry)
         item["declared"] = True
-        item["state"] = states.get(entry["name"], "disabled" if not entry["httpExposed"] else "available")
+        default = "disabled" if not entry["httpExposed"] else "available"
+        if entry["name"] in declared_only:
+            default = "unsupported"
+        item["state"] = states.get(entry["name"], default)
         item["callable"] = item["state"] == "available"
         item["reason"] = None if item["state"] != "not-ready" else "SERVICE_NOT_READY"
+        if entry["name"] in declared_only and item["state"] == "unsupported":
+            item["reason"] = DECLARED_ONLY_REASON
         entries.append(item)
     return entries
 
@@ -62,7 +72,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
     view = _view()
     assert view.routes["adapter.list"].http_binding["identity"] == {"mode": "none", "param": None}
     assert view.routes["message.send.lookup"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
-    assert view.routes["message.history"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert view.routes["message.query"].http_binding["identity"] == {"mode": "local-owner-user-selector", "param": "actor"}
     assert set(view.routes) == {
         "agent.model.configure", "agent.model.status", "agent.model.cancel",
@@ -70,9 +79,6 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "onboarding.status", "auth.login.begin", "auth.operation.get",
         "auth.operation.cancel", "onboarding.device.ensure", "onboarding.initialize",
         "auth.logout", "auth.relogin",
-        "onboarding.firstRun.begin", "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm", "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
         "adapter.list",
         "adapter.identities.list",
         "adapter.identities.sync",
@@ -98,23 +104,20 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "agent.cell.update",
         "agent.home-census",
         "agent.list",
-        "agent.provider.allow",
-        "agent.provider.auth.list",
-        "agent.provider.revoke",
-        "agent.provider.status",
         "user.provider.login",
+        "daemon.proxy.get",
+        "daemon.proxy.set",
+        "daemon.proxy.test",
+        "user.provider.setEnabled",
+        "user.provider.catalog",
         "user.provider.list",
         "user.provider.logout",
         "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.secret.list",
         "agent.secret.grant",
-        "agent.secret.provider-write",
         "agent.secret.provider-list",
-        "agent.secret.provider-configure",
-        "agent.secret.provider-test",
         "agent.secret.revoke",
         "agent.create",
         "agent.destroy.preview",
@@ -135,13 +138,11 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "message.send",
         "message.send.key_lookup",
         "message.send.lookup",
-        "message.history",
         "message.query",
         "progress.list",
         "targets",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",
@@ -151,6 +152,9 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "org.publish",
         "org.remove",
         "org.repair",
+        "org.address",
+        "org.request",
+        "org.request_policy.set",
         "orgfs.checkout",
         "orgfs.create",
         "orgfs.export",
@@ -182,6 +186,18 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",
+        "conversations.block.edit",
+        "conversations.members.publish.set",
+        "feed.blocks.publish",
+        "feed.blocks.get",
+        "feed.blocks.list",
+        "feed.blocks.like.set",
+        "feed.blocks.save.set",
+        "feed.blocks.read",
+        "feed.blocks.ref.resolve",
+        "feed.blocks.related.list",
+        "feed.blocks.replies.list",
+        "feed.blocks.status",
     }
     assert view.routes["conversations.list"].path == "/daemon/request/conversations.list"
     assert view.routes["conversations.list"].http_binding["identity"] == {
@@ -189,6 +205,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "param": "from",
     }
     assert "daemon.catalog" not in view.routes
+    assert not declared_only_names() & set(view.routes)
     # Internal owner-gated org methods are never routable from the browser.
     for name in ("org.acl.grant", "org.acl.ls", "org.acl.revoke"):
         assert name not in view.routes

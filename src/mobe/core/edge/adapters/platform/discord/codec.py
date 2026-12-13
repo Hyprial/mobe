@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import NamedTuple
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AttachmentHandle,
     AudienceSnapshot,

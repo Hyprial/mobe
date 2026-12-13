@@ -308,6 +308,7 @@ def _run(root: Path) -> int:
         listen=a_listen,
         binary=str(tailcat),
         derp=derp,
+        loopback_identity=True,
     )
     _TAILCAT["_configure_tailcat"](
         daemon_b,
@@ -336,11 +337,11 @@ def _run(root: Path) -> int:
         if not isinstance(space_id, str) or not space_id:
             raise AssertionError(f"org create returned no spaceId: {created}")
         invited = daemon_a.command(
-            "org", "invite", ORG, "--user", "remote-drop-bob", "--json", timeout=30
+            "org", "invite", ORG, "--json", timeout=30
         )
         link = invited.get("link")
-        if not isinstance(link, str) or not link.startswith("https://"):
-            raise AssertionError(f"org invite returned no https link: {invited}")
+        if not isinstance(link, str) or not link.startswith("mobe://join#v3."):
+            raise AssertionError(f"org invite returned no mobe://join link: {invited}")
         joined = daemon_b.command(
             "org", "join", "-", "--json", stdin=link, timeout=120
         )

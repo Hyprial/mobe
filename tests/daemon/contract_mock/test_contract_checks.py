@@ -322,21 +322,7 @@ def test_the_real_five_method_projection_passes_the_gate() -> None:
         "agent.secret.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.provider.logout",
     }
-
-
-def test_temporary_probe_examples_pass_the_same_release_gate() -> None:
-    from mobe.daemon import daemon_openapi
-
-    report = _load("scripts/verify/check_agent_contract_examples.py").evaluate(
-        daemon_openapi(), required=("agent.secret.provider-test",)
-    )
-    assert report.verdict == "PASS"
-    assert report.missing_methods == []
-    assert report.failures == []
-    assert report.sensitive == []
-    assert set(report.examples) == {"agent.secret.provider-test"}
 
 
 def test_ci_gate_entrypoints_consume_the_committed_projection() -> None:

@@ -70,14 +70,8 @@ def _recorder(app: Any, tmp_path: Any, **options: Any) -> tuple[Any, LocalOrgFs,
 def _raw_segments(fs: LocalOrgFs, cell_id: str) -> str:
     space = home_space(fs)
     assert space is not None
-    base = f"cells/conversation/{cell_id}"
-    content = ""
-    for writer in fs.listdir(space, base):
-        if writer.kind != "dir":
-            continue
-        for segment in fs.listdir(space, f"{base}/{writer.name}"):
-            content += fs.read_text(space, f"{base}/{writer.name}/{segment.name}")[0]
-    return content
+    content, _ = fs.read_text(space, f"conversations/{cell_id}.blocks")
+    return "\n".join(json.loads(content).values())
 
 
 def _assert_no_content(raw: str, payload: bytes) -> None:

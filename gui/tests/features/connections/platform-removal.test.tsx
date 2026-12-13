@@ -1,9 +1,23 @@
+/**
+ * Decision record (GUI rework P4 layer C, 2026-12-09):
+ * - Rebound two-step removal tests from PlatformIntegrationsSection to
+ *   usePlatformsController + PlatformsView.
+ */
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DomainError, HttpTransport } from '../../../src/client';
 import { createGeneratedClient } from '../../../src/client/generated';
-import { PlatformIntegrationsSection } from '../../../src/features/connections/PlatformIntegrationsSection';
-import { createPlatformIntegrationsApiFromClient } from '../../../src/features/connections/platform-integrations-api';
+import {
+  PlatformsView,
+  createPlatformIntegrationsApiFromClient,
+  usePlatformsController,
+  type PlatformIntegrationsApi,
+} from '../../../src/features/connections';
+
+function Harness({ api }: { readonly api: PlatformIntegrationsApi }) {
+  const { model, actions } = usePlatformsController(api);
+  return <PlatformsView model={model} actions={actions} />;
+}
 
 function setup(mode: 'stopped' | 'running' | 'unknown' | 'stale' | 'readback' = 'stopped') {
   let removed = false;
@@ -28,18 +42,18 @@ function setup(mode: 'stopped' | 'running' | 'unknown' | 'stale' | 'readback' = 
       return { ok: true, name: 'demo', provider: 'lark', removed: true, unboundAgent: 'worker', credentialRemoved: true };
     }
     if (method === 'adapter.authorization.status') return { ok: true, adapter: 'demo', state: 'unknown', capabilities: [], missingCapabilities: [], appId: 'cli_test', checkedAt: null };
-    if (method === 'adapter.identities.list') return { ok: true, identities: [] };
+    if (method === 'adapter.identities.list') return { ok: true, adapter: 'demo', count: 0, identities: [] };
     throw new Error('Unexpected method ' + method);
   });
   const api = createPlatformIntegrationsApiFromClient(createGeneratedClient(transport));
   const user = userEvent.setup();
-  render(<PlatformIntegrationsSection api={api} />);
+  render(<Harness api={api} />);
   return { user, invoke, api };
 }
 
 async function open(user: ReturnType<typeof userEvent.setup>) {
-  await screen.findByText('demo');
-  await user.click(screen.getByRole('button', { name: '详情' }));
+  await screen.findByText('飞书 · demo');
+  await user.click(screen.getByRole('button', { name: /飞书 · demo/ }));
   await user.click(screen.getByRole('button', { name: '删除接入' }));
   return screen.findByRole('dialog');
 }
@@ -62,7 +76,7 @@ it('cancellation has no removal call', async () => {
   const dialog = await open(user);
   await user.click(within(dialog).getByRole('button', { name: '取消' }));
   expect(invoke.mock.calls.some(([method]) => method === 'management.adapter.remove')).toBe(false);
-  expect(screen.getByText('demo')).toBeVisible();
+  expect(screen.getByText('飞书 · demo')).toBeVisible();
 });
 
 it('requires the running platform to stop before confirmation', async () => {

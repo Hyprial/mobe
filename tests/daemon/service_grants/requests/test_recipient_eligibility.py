@@ -11,6 +11,7 @@ from mobe.core.domain.cells.service_grants import ipc as grant_ipc
 from mobe.core.domain.cells.service_grants import service as grant_service
 from mobe.identity import directory_device_path
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.service_grants.binding import bound_grantor, pin_account
 from tests.daemon.service_grants.fixes.test_reader_hardening import _GrantDocumentFacade, envelope_shape
 from tests.daemon.service_grants.test_service_grants_core import ORG, _device
 
@@ -72,8 +73,9 @@ def test_grant_checks_current_recipient_eligibility_before_side_effects(
         assert target in store.list_devices(ORG)
 
     before = store.list_service_grants(ORG)
+    pin_account(tmp_path, "alice")
     app = SimpleNamespace(
-        owner="user:alice",
+        owner="user:alice", _bound_grantor=bound_grantor(tmp_path, "alice"),
         mobe_home=tmp_path,
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=fs),
         _exposure_store=SimpleNamespace(list=lambda: ({"port": PORT},)),

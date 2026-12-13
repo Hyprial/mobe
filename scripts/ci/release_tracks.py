@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Source-repository track moves; Allen's 2026-10-26 release rule.
 
-Only github-publish's formal-release step calls --release. nightly-promote calls
---nightly with an optional SHA already accepted by its unchanged marker gates.
+The formal-release path is release-tag.yml's release_candidate.py, which moves
+the version tag, stable and nightly in one atomic push; --release predates it
+and has no workflow caller. Nightly is advanced by nightly_promote.py (the
+release-nightly-promote.yml workflow), which calls Tracks.nightly after its
+four evidence checks; maintainers can still move it by hand with --nightly and
+an optional SHA already accepted by its unchanged marker gates.
 Both paths share one nightly writer and lease policy. No local tags are changed.
 """
 from __future__ import annotations

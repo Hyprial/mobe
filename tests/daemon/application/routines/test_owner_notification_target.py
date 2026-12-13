@@ -1,4 +1,4 @@
-"""UC10 prepares an owner target without changing the running Routine's address."""
+"""The owner notification target follows the trusted binding, not the display name."""
 
 import json
 

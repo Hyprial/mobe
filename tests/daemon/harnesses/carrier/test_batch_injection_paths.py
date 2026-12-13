@@ -1,23 +1,33 @@
-"""RED architecture tests for daemon-rendered batches at every model edge."""
+"""RED architecture tests for daemon-rendered batches at every model edge.
+
+S9: the Claude channel speaks member mode only.  Its member report double
+shares the proxy's call log, so one list keeps the order of the handshake,
+the turn reports and the ``message.*`` frames.
+"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mobe.core.app import DesiredState, InteractiveSession
 from mobe.core.edge.api.mcp import (
     ClaudeChannelAdapter,
     ClaudeChannelDriver,
     StatelessDaemonProxy,
     WakeCoordinator,
+    WakeTarget,
 )
 from mobe.kernel.impl.contracts.channels.worker_channel import (
     WorkerBinding,
     bound_request,
+)
+from tests.daemon.channels.member_rig import (
+    HELLO,
+    TURN_REFRESH,
+    TURN_STARTED,
+    FakeMemberReports,
 )
 
 
@@ -53,14 +63,6 @@ def _isolated_environment(tmp_path: Path, monkeypatch) -> None:  # type: ignore[
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "harness-state"))
     monkeypatch.setenv("HARNESS_SOCKET_PATH", str(tmp_path / "isolated.sock"))
     monkeypatch.setenv("MOBE_NETWORK_ISOLATED", "1")
-
-
-@dataclass
-class _Store:
-    state: DesiredState
-
-    def load(self) -> DesiredState:
-        return self.state
 
 
 class _Factory:
@@ -103,30 +105,28 @@ class _Channel:
         self.notifications.append((method, params))
 
 
-def _session() -> InteractiveSession:
-    return InteractiveSession(
-        actor="alice",
-        cwd="/work/alice",
-        command=("claude",),
-        source="claude-channel",
-    )
+def _wake_targets() -> dict[str, WakeTarget]:
+    return {"alice": WakeTarget(cwd="/work/alice", command=("claude",))}
 
 
 def _adapter(
     factory: _Factory, channel: _Channel | None = None
 ) -> tuple[ClaudeChannelAdapter, _Channel]:
     edge = channel or _Channel()
+    reports = FakeMemberReports()
+    reports.calls = factory.calls
     return (
         ClaudeChannelAdapter(
             StatelessDaemonProxy(factory),
             WakeCoordinator(
-                _Store(DesiredState(interactive_sessions=(_session(),))),
+                _wake_targets(),
                 ClaudeChannelDriver(edge),
             ),
             actor="alice",
             session_ref="session-1",
             cwd="/work/alice",
             command=("claude",),
+            member_reports=reports,  # type: ignore[arg-type]
         ),
         edge,
     )
@@ -140,8 +140,6 @@ def _source(relative: str) -> str:
 async def test_claude_channel_injects_daemon_delivery_text_byte_exactly() -> None:
     factory = _Factory(
         [
-            {"ok": True, "daemonEpoch": "epoch-1"},
-            {"ok": True},
             {
                 "ok": True,
                 "daemonEpoch": "epoch-1",
@@ -155,8 +153,8 @@ async def test_claude_channel_injects_daemon_delivery_text_byte_exactly() -> Non
     await adapter.start()
 
     assert [method for method, _params in factory.calls] == [
-        "session.register",
-        "session.turn.refresh",
+        HELLO,
+        TURN_REFRESH,
         "message.pending.list",
         "message.pending.batch",
     ]
@@ -166,14 +164,14 @@ async def test_claude_channel_injects_daemon_delivery_text_byte_exactly() -> Non
 
 @pytest.mark.anyio
 async def test_channel_adapter_harness_read_returns_daemon_batch_without_rendering() -> None:
-    factory = _Factory([{"ok": True}, BATCH_RESPONSE])
+    factory = _Factory([BATCH_RESPONSE])
     adapter, _channel = _adapter(factory)
 
     result = await adapter.harness_read()
 
     assert result == BATCH_RESPONSE
     assert [method for method, _params in factory.calls] == [
-        "session.turn.started",
+        TURN_STARTED,
         "message.pending.batch",
     ]
 

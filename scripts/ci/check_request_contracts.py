@@ -7,6 +7,11 @@ ledger yet; that shape is admitted only when the head ledgers are byte-identical
 to the accepted A03 seed recorded in ``scripts/ci/a03-contract-seed.json``.  A
 missing base ledger after the seed, a changed seed, a grown ledger or an
 unreadable base is always a failure, never a skip.
+
+Decision (boundary-gui-host move-A, 2026-12-08): the ``openapi`` gate also
+runs ``dump_daemon_request_declarations.py --check``, so the packaged
+declaration projection is proven equal to the contract wherever the contract
+is proven equal to the registry.  It fails when either check fails.
 """
 
 from __future__ import annotations
@@ -35,6 +40,8 @@ REVIEWED_LEDGER_DIGESTS = {
 IMPORT_GATE = "scripts/ci/check_import_ratchet.py"
 METHOD_GATE = "scripts/ci/check_method_registration.py"
 OPENAPI_GATE = "scripts/verify/dump_daemon_openapi.py"
+DECLARATIONS_GATE = "scripts/verify/dump_daemon_request_declarations.py"
+OPENAPI_GATES = (OPENAPI_GATE, DECLARATIONS_GATE)
 LEDGER_KEYS = ("importRatchet", "legacyMethods")
 # dev receives the A03 seed; main receives it on the first dev -> main promotion.
 FIRST_SEED_BASES = frozenset({"dev", "main"})
@@ -143,18 +150,22 @@ def _run_json_gate(root: Path, script: str, *extra: str) -> dict[str, Any]:
 
 
 def _run_openapi_gate(root: Path) -> dict[str, Any]:
-    result = subprocess.run(
-        [sys.executable, str(root / OPENAPI_GATE), "--check"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    results = [
+        subprocess.run(
+            [sys.executable, str(root / script), "--check"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for script in OPENAPI_GATES
+    ]
+    returncode = next((result.returncode for result in results if result.returncode != 0), 0)
     return {
-        "status": "PASS" if result.returncode == 0 else "FAIL",
-        "returncode": result.returncode,
-        "stdout": result.stdout[-2000:],
-        "stderr": result.stderr[-2000:],
+        "status": "PASS" if returncode == 0 else "FAIL",
+        "returncode": returncode,
+        "stdout": "".join(result.stdout for result in results)[-2000:],
+        "stderr": "".join(result.stderr for result in results)[-2000:],
     }
 
 

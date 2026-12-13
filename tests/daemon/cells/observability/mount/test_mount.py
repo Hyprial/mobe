@@ -185,7 +185,7 @@ def test_mount_rollback_restart_and_external_custody(composed, monkeypatch):
     cells.close()
     assert old_reader.observe(first.target, observer_id=opened.observer_id).status == "closed"
     assert launcher.processes[-1].running
-    fresh = CellObservationView(domains.agent, domains.session, "node")
+    fresh = CellObservationView(domains.agent, "node")
     fresh.attach_harnesses(harness.projection)
     owner = harness.projection.lifecycle_observations
     bind = owner.bind
@@ -211,13 +211,12 @@ def test_bound_runtime_death_keeps_cell_and_never_executes_policy():
     binding = SimpleNamespace(revision=1, harness="pi", runtime="headless", session_id=None)
     agents = SimpleNamespace(read_agent=lambda _actor: entity, read_binding=lambda _actor: binding,
                              read_agents=lambda: (entity,))
-    session = SimpleNamespace(read_session=lambda _actor: None)
     projection = HarnessProjection()
     process = Process()
     record = _Record(HarnessLaunchSpec("pi", "a", True), process=process,
                      observation_entity_token=entity.entity_token, observation_binding_revision=1)
     projection.publish({"pi:a": record}, 1)
-    cells = CellObservationView(agents, session, "host")
+    cells = CellObservationView(agents, "host")
     cells.attach_harnesses(projection)
     try:
         before = cells.snapshot(entity.uri)

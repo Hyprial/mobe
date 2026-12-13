@@ -148,7 +148,7 @@ def test_manager_and_real_route_io_share_committed_completion_router(
     )
     manager = LifecycleProcessManager(
         tmp_path / "saga.sqlite3",
-        LifecyclePorts(domains, domains, domains, route),
+        LifecyclePorts(domains, domains, route),
         router,
         completion_timeout=0.5,
     )
@@ -215,6 +215,6 @@ def test_business_core_has_no_pykka_or_daemon_application_dependency() -> None:
     assert "would_change" not in manager_source
     assert "created_by_operation = 1" in manager_source
     receipt_source = (root / "src/mobe/core/app/lifecycle/lifecycle_receipts.py").read_text()
-    for domain in ("Agent", "Session", "Harness", "Route"):
+    for domain in ("Agent", "Harness", "Route"):
         assert f"class {domain}LifecycleMutationPort" in receipt_source
     assert "expected_resource_token" in receipt_source

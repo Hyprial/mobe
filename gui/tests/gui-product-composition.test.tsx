@@ -1,12 +1,8 @@
-import { authenticatedTestActions } from './support/demo-baseline';
+import { authenticatedTestActions, signedInDeviceCapabilities } from './support/demo-baseline';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Dispatch } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
 import { App } from '../src/App';
-import { AppShell } from '../src/app/AppShell';
-import { type FirstRunActions } from '../src/features/onboarding';
-import { createFixtureFirstRunActions } from '../src/dev/first-run-capabilities';
 import type { GuiCapabilities } from '../src/app/capabilities';
 import {
   FIXTURE_AGENTS,
@@ -14,10 +10,8 @@ import {
   FIXTURE_THREADS,
 } from '../src/dev/fixtures/demo';
 import type { StateBaseline } from '../src/state/appReducer';
-import { createFixtureState } from '../src/dev/fixtures/fixture-state';
-import type { AppAction, StateSeed } from '../src/state/types';
+import type { StateSeed } from '../src/state/types';
 import type { SessionAgent as ChatTarget } from '../src/state/gui-view-model';
-import { stubFirstRunActions } from './support/first-run-actions';
 
 const DEMO_BASELINE: StateBaseline = {
   targets: FIXTURE_AGENTS,
@@ -25,62 +19,27 @@ const DEMO_BASELINE: StateBaseline = {
   threads: FIXTURE_THREADS,
 };
 
-function capabilitiesWith(
-  wizardEnabled: boolean,
-  firstRun: FirstRunActions = stubFirstRunActions(),
-): GuiCapabilities {
-  return { firstRun, firstRunWizardEnabled: wizardEnabled };
+const DEVICE_PORT: GuiCapabilities = signedInDeviceCapabilities();
+
+function fixtureComposition(capabilities: GuiCapabilities = DEVICE_PORT) {
+  return <App baseline={DEMO_BASELINE} capabilities={capabilities} />;
 }
 
-const DEVICE_PORT = stubFirstRunActions({ initializeDevice: async () => ({ status: 'failed', message: '未完成' }) });
-
-function fixtureComposition(wizardEnabled: boolean, firstRun?: FirstRunActions) {
-  return (
-    <App
-      baseline={DEMO_BASELINE}
-      firstRunMode="complete"
-      capabilities={capabilitiesWith(wizardEnabled, firstRun)}
-    />
-  );
-}
-
-function plainComposition(wizardEnabled: boolean, firstRun?: FirstRunActions) {
-  return <App capabilities={capabilitiesWith(wizardEnabled, firstRun)} />;
+function plainComposition(capabilities: GuiCapabilities = DEVICE_PORT) {
+  return <App capabilities={capabilities} />;
 }
 
 async function openSettings(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(screen.getByRole('button', { name: '我的账号与 Agent 设置菜单' }));
-  await user.click(screen.getByRole('menuitem', { name: '用户设置' }));
+  await user.click(screen.getByRole('button', { name: '我的账号' }));
+  await user.click(screen.getByRole('button', { name: '用户设置' }));
 }
 
 afterEach(cleanup);
 
-describe('first-run gating is decided by injected capabilities', () => {
-  it('renders the same first-run page in the fixture composition when enabled', () => {
-    render(
-      <App
-        initialState={{ ...createFixtureState(DEMO_BASELINE, 'complete'), page: 'first-run' }}
-        capabilities={capabilitiesWith(true)}
-      />,
-    );
-
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
-  });
-
-  it('renders the same first-run page in the plain composition when enabled', () => {
-    render(
-      <App
-        initialState={{ ...createFixtureState('complete'), page: 'first-run' }}
-        capabilities={capabilitiesWith(true)}
-      />,
-    );
-
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
-  });
-
+describe('converged settings carry no retired entry', () => {
   it('keeps the converged settings free of a first-run entry in the fixture composition', async () => {
     const user = userEvent.setup();
-    render(fixtureComposition(false, DEVICE_PORT));
+    render(fixtureComposition());
 
     await openSettings(user);
 
@@ -92,7 +51,7 @@ describe('first-run gating is decided by injected capabilities', () => {
 
   it('keeps the converged settings free of a first-run entry in the plain composition', async () => {
     const user = userEvent.setup();
-    render(plainComposition(false, DEVICE_PORT));
+    render(plainComposition());
 
     await openSettings(user);
 
@@ -101,67 +60,11 @@ describe('first-run gating is decided by injected capabilities', () => {
     expect(screen.getByRole('button', { name: '设备' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '组织' })).toBeNull();
   });
-
-  it('refuses the first-run route in the shell when disabled and serves the start page', () => {
-    render(
-      <AppShell
-        state={{ ...createFixtureState(DEMO_BASELINE), page: 'first-run' }}
-        dispatch={() => undefined}
-        firstRunWizardEnabled={false}
-      />,
-    );
-
-    expect(screen.queryByRole('heading', { level: 1, name: '首次设置' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-  });
-
-  it('serves the same first-run page in the shell when enabled', () => {
-    render(
-      <AppShell
-        state={{ ...createFixtureState(DEMO_BASELINE), page: 'first-run' }}
-        dispatch={() => undefined}
-        firstRunWizardEnabled={true}
-      />,
-    );
-
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
-  });
-});
-
-describe('first-run auto display follows composition inputs and first-run state', () => {
-  it('auto-displays the wizard for an incomplete fixture first-run journey', () => {
-    render(
-      <App
-        baseline={DEMO_BASELINE}
-        firstRunMode="simulate"
-        capabilities={capabilitiesWith(true)}
-      />,
-    );
-
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
-  });
-
-  it('does not auto-display the wizard when the fixture first-run journey is complete', () => {
-    render(fixtureComposition(true));
-
-    expect(screen.queryByRole('heading', { level: 1, name: '首次设置' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-  });
-
-  it('never auto-displays the wizard in the plain composition', () => {
-    render(plainComposition(true));
-
-    expect(screen.queryByRole('heading', { level: 1, name: '首次设置' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: '开始' })).toBeInTheDocument();
-  });
 });
 
 describe('same inputs render the same product tree', () => {
   it('renders identical markup for identical composition props across mounts', () => {
-    const props = {
-      mockBaseline: DEMO_BASELINE,
-      firstRunMode: 'complete' as const,
-    };
+    const props = { baseline: DEMO_BASELINE } as const;
     const first = render(<App {...props} />).container.innerHTML;
     cleanup();
     const second = render(<App {...props} />).container.innerHTML;
@@ -170,9 +73,7 @@ describe('same inputs render the same product tree', () => {
   });
 
   it('renders the same shell for the same injected capabilities across mounts', () => {
-    const props = {
-      capabilities: capabilitiesWith(true),
-    };
+    const props = { capabilities: DEVICE_PORT };
     const first = render(<App {...props} />).container.innerHTML;
     cleanup();
     const second = render(<App {...props} />).container.innerHTML;
@@ -181,7 +82,7 @@ describe('same inputs render the same product tree', () => {
   });
 
   it('keeps development tooling out of the product tree', () => {
-    const { container } = render(fixtureComposition(true));
+    const { container } = render(fixtureComposition());
 
     expect(container.querySelector('.dev-preview-frame')).toBeNull();
     expect(container.querySelector('.dev-preview-toolbar')).toBeNull();
@@ -190,9 +91,8 @@ describe('same inputs render the same product tree', () => {
   });
 });
 
-describe('composition-owned state seed overlays the reducer state', () => {
-  it('projects seeded targets without touching the reducer authority', async () => {
-    const user = userEvent.setup();
+describe('composition-owned state seeds', () => {
+  it('keeps seeded targets out of the conversation directory without a read port', async () => {
     const seededTarget: ChatTarget = {
       id: 'agent-seeded',
       kind: 'agent',
@@ -207,57 +107,14 @@ describe('composition-owned state seed overlays the reducer state', () => {
     render(
       <App
         baseline={DEMO_BASELINE}
-        firstRunMode="complete"
-        capabilities={capabilitiesWith(true, authenticatedTestActions())}
+        capabilities={{ account: authenticatedTestActions() }}
         stateSeed={stateSeed}
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: '聊天' }));
-
-    expect(screen.getByRole('button', { name: /注入目标/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Squire/ })).not.toBeInTheDocument();
-  });
-
-  it('routes first-run actions to the composition owner instead of the reducer', async () => {
-    const user = userEvent.setup();
-    const routed: AppAction[] = [];
-    render(
-      <App
-        baseline={DEMO_BASELINE}
-        firstRunMode="simulate"
-        capabilitiesFactory={(dispatch: Dispatch<AppAction>) => capabilitiesWith(true, createFixtureFirstRunActions('simulate', dispatch))}
-        onFirstRunAction={(action) => routed.push(action)}
-      />,
-    );
-
-    await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-    await user.click(await screen.findByRole('button', { name: '继续到设备' }));
-    await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: '初始化当前设备' })).toBeEnabled();
-    }, { timeout: 3_000 });
-    await user.click(screen.getByRole('button', { name: '初始化当前设备' }));
-    await vi.waitFor(() => {
-      expect(routed.some((action) => action.type === 'first-run-succeed')).toBe(true);
-    }, { timeout: 3_000 });
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
-  });
-
-  it('feeds fixture capabilities from the app dispatch when no owner is present', async () => {
-    const user = userEvent.setup();
-    render(
-      <App
-        baseline={DEMO_BASELINE}
-        firstRunMode="simulate"
-        capabilitiesFactory={(dispatch: Dispatch<AppAction>) => capabilitiesWith(true, createFixtureFirstRunActions('simulate', dispatch))}
-      />,
-    );
-
-    await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-    await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: /初始化|继续/ })).toBeEnabled();
-    }, { timeout: 3_000 });
-
-    expect(screen.getByRole('heading', { level: 1, name: '首次设置' })).toBeInTheDocument();
+    const main = await screen.findByRole('main');
+    expect(await screen.findByText('当前连接不能读取对话。')).toBeInTheDocument();
+    expect(main).not.toHaveTextContent(/注入目标|Squire/);
+    expect(screen.queryByRole('navigation', { name: '最近对话' })).not.toBeInTheDocument();
   });
 });

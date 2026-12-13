@@ -3,9 +3,8 @@ import json
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.migration import (
-    migrate_for_app, plan_migrations, receipt_path, start_before_transport,
-)
+from mobe.core.app.composition.tailnet.startup import migrate_for_app, plan_migrations, start_before_transport
+from mobe.core.edge.services.tailnet import receipt_path
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from tests.daemon.forwarding.membership.hardening.support import LOCAL_DEVICE, OWNER, LegacyHome, legacy_row
 
@@ -46,6 +45,23 @@ def test_plan_ignores_tailnets_the_sidecar_store_already_holds(node):
     assert node.events == []
 
 
+def test_start_with_only_inherited_child_does_not_migrate_a_second_tailnet(node):
+    from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+
+    node.seed_org('group-child', [legacy_row(OWNER, LOCAL_DEVICE), legacy_row(OWNER, 'alice-old')])
+    OrgFsDirectoryStore(node.fs).put_org_meta('group-child', {
+        'state': 'active', 'parent': 'group-root',
+        'parentSpaceId': 'root-directory', 'tailnetId': 'root-directory',
+    })
+    node.reopen()
+    start_before_transport(node.app(), listen=LISTEN, connect=())
+
+    assert node.supervisor_starts == 1
+    assert all(op != 'membership-init' for op, _ in node.sidecar.calls)
+    assert any(event == 'membership.migration.skipped' and fields['reason'] == 'inherited-tailnet'
+               for _, event, fields in node.events)
+
+
 def test_plan_is_executed_once_even_when_passed_explicitly(node):
     space = node.seed_org('group-one', [legacy_row(OWNER, LOCAL_DEVICE)])
     app = node.app()
@@ -59,7 +75,7 @@ def test_plan_is_executed_once_even_when_passed_explicitly(node):
 # --- Round 2: a 0.5.5.1 `pending` receipt is advisory, never replayed verbatim ---
 
 def sidecar_row(row: dict) -> dict:
-    from mobe.core.edge.services.forwarding.membership.migration import parse_legacy_member
+    from mobe.core.edge.services.tailnet import parse_legacy_member
     return {key: value for key, value in parse_legacy_member(row).items() if key != 'updatedAt'}
 
 

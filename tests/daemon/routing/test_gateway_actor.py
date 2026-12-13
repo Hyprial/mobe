@@ -6,7 +6,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.gateway import GatewayIoAuthority
 
 
-def test_gateway_timeout_retains_native_custody_and_sdk_has_one_owner():
+def test_gateway_timeout_retains_native_custody_and_sdk_has_one_owner(actor_host):
     entered, release = threading.Event(), threading.Event()
     calls = []
 
@@ -18,7 +18,7 @@ def test_gateway_timeout_retains_native_custody_and_sdk_has_one_owner():
 
     owner = GatewayIoAuthority(
         SimpleNamespace(send_chat=send), capacity=1, timeout=0.01
-    )
+    , actor_host=actor_host)
     try:
         with pytest.raises(TimeoutError, match="remains accepted"):
             owner.send_chat("chat", "text", idempotency_key="one")
@@ -33,13 +33,13 @@ def test_gateway_timeout_retains_native_custody_and_sdk_has_one_owner():
     assert calls[0][1] != threading.get_ident()
 
 
-def test_original_sdk_exception_is_preserved_at_protocol_edge():
+def test_original_sdk_exception_is_preserved_at_protocol_edge(actor_host):
     error = ValueError("synthetic SDK refusal")
 
     def send(*args, **kwargs):
         raise error
 
-    owner = GatewayIoAuthority(SimpleNamespace(send_chat=send))
+    owner = GatewayIoAuthority(SimpleNamespace(send_chat=send), actor_host=actor_host)
     try:
         with pytest.raises(ValueError) as caught:
             owner.send_chat("owner", "text", idempotency_key="request")
@@ -48,8 +48,8 @@ def test_original_sdk_exception_is_preserved_at_protocol_edge():
         assert owner.close()
 
 
-def test_gateway_pre_admission_refusal_is_typed():
-    owner = GatewayIoAuthority(SimpleNamespace(send_chat=lambda *args, **kwargs: "sent"))
+def test_gateway_pre_admission_refusal_is_typed(actor_host):
+    owner = GatewayIoAuthority(SimpleNamespace(send_chat=lambda *args, **kwargs: "sent"), actor_host=actor_host)
     assert owner.close()
 
     with pytest.raises(RuntimeError) as caught:
@@ -59,7 +59,7 @@ def test_gateway_pre_admission_refusal_is_typed():
     assert getattr(caught.value, "reason", None) == "closed"
 
 
-def test_dependency_close_exception_keeps_cleanup_custody():
+def test_dependency_close_exception_keeps_cleanup_custody(actor_host):
     calls = []
 
     def close(timeout):
@@ -68,7 +68,7 @@ def test_dependency_close_exception_keeps_cleanup_custody():
             raise OSError("transient synthetic cleanup failure")
         return True
 
-    owner = GatewayIoAuthority(SimpleNamespace(), dependents=(SimpleNamespace(close=close),))
+    owner = GatewayIoAuthority(SimpleNamespace(), dependents=(SimpleNamespace(close=close),), actor_host=actor_host)
     assert owner.close(2)
     assert len(calls) == 2
     assert owner._close_error is None

@@ -1,3 +1,11 @@
+"""Desired-state I/O lane: request typing, completion handoff, late joins.
+
+S9 layer F3 (2026-12-09) deleted the session effect operation these cases
+drove, and with it the store-side cost origin pass-through; the cases now
+drive ``SYNC_HARNESS_SESSION_REFS``, and the origin only labels the lane's
+own cost rows.
+"""
+
 from __future__ import annotations
 
 import threading
@@ -31,20 +39,15 @@ def test_request_refuses_an_untyped_cost_origin() -> None:
             "invalid-origin",
             1,
             0,
-            DesiredStateOperation.RECORD_SESSION_AGENT_EFFECTS,
+            DesiredStateOperation.SYNC_HARNESS_SESSION_REFS,
             cost_origin="ipc",  # type: ignore[arg-type]
         )
 
 
 def test_completion_has_one_accepted_handoff_until_owner_releases_it(actor_host) -> None:
     class Store:
-        supports_state_cost_origin = True
-
-        def record_session_agent_effects(  # type: ignore[no-untyped-def]
-            self, effects, *, _cost_origin=StateCostOrigin.BACKGROUND
-        ):
-            assert effects == ()
-            assert _cost_origin is StateCostOrigin.BACKGROUND
+        def sync_harness_session_refs(self, refs):  # type: ignore[no-untyped-def]
+            assert refs == {}
             return "stored"
 
         def load(self) -> DesiredState:
@@ -67,7 +70,7 @@ def test_completion_has_one_accepted_handoff_until_owner_releases_it(actor_host)
         "one-handoff",
         1,
         0,
-        DesiredStateOperation.RECORD_SESSION_AGENT_EFFECTS,
+        DesiredStateOperation.SYNC_HARNESS_SESSION_REFS,
         args=((),),
         context=("test",),
     )
@@ -88,14 +91,10 @@ def test_completion_has_one_accepted_handoff_until_owner_releases_it(actor_host)
 
 def test_late_state_completion_is_joined_without_readmission(actor_host) -> None:
     class Store:
-        supports_state_cost_origin = True
         calls = 0
 
-        def record_session_agent_effects(  # type: ignore[no-untyped-def]
-            self, effects, *, _cost_origin=StateCostOrigin.BACKGROUND
-        ):
-            assert effects == ()
-            assert _cost_origin is StateCostOrigin.IPC
+        def sync_harness_session_refs(self, refs):  # type: ignore[no-untyped-def]
+            assert refs == {}
             self.calls += 1
             raise StatePersistenceTimeout("state-correlation")
 
@@ -132,7 +131,7 @@ def test_late_state_completion_is_joined_without_readmission(actor_host) -> None
         "operation",
         1,
         0,
-        DesiredStateOperation.RECORD_SESSION_AGENT_EFFECTS,
+        DesiredStateOperation.SYNC_HARNESS_SESSION_REFS,
         args=((),),
         context=("test",),
         cost_origin=StateCostOrigin.IPC,
@@ -147,7 +146,7 @@ def test_late_state_completion_is_joined_without_readmission(actor_host) -> None
         assert store.calls == 1
         assert polls >= 2
         assert port.command_costs.snapshot()[
-            "record_session_agent_effects/ipc"
+            "sync_harness_session_refs/ipc"
         ]["calls"] == 1
         assert port.acknowledge(request)
     finally:

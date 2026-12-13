@@ -211,7 +211,6 @@ describe('refactoring-ui advisory checker', () => {
       const live = 'const a = <p role="status">已保存</p>; setMessage("已保存");';
       expect(inline(live, 'src/components/primitives/Notice.tsx')).toEqual([]);
       expect(inline(live, 'src/components/ToastHost.tsx')).toEqual([]);
-      expect(inline(live, 'src/components/NotificationCenter.tsx')).toEqual([]);
       expect(inline(live, 'src/pages/SettingsPage.tsx')).toHaveLength(2);
     });
   });

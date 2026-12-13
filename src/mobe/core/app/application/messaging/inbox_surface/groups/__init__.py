@@ -24,14 +24,19 @@ from __future__ import annotations
 
 from .delivery import deliver_recent
 from .heads import GroupHead, group_heads
-from .requests import add_member, create_group, get_group, remove_member
+from .members import member_id_of, owner_member_id
+from .requests import add_member, create_group, fold_group_values, get_group, read_group_for_blocks, remove_member
 
 __all__ = [
     "GroupHead",
     "add_member",
     "create_group",
     "deliver_recent",
+    "fold_group_values",
     "get_group",
     "group_heads",
+    "member_id_of",
+    "owner_member_id",
+    "read_group_for_blocks",
     "remove_member",
 ]

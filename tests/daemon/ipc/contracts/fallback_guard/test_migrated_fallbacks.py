@@ -6,6 +6,7 @@ import pytest
 
 from mobe.core.edge.api.ipc import router
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
+from mobe.core.edge.api.request_catalog import MIGRATED_METHODS
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 
@@ -35,7 +36,7 @@ class _Host(_IpcDispatchMixin):
 def test_missing_one_migrated_binding_never_reaches_a_legacy_handler(monkeypatch, method):
     registry = router.METHOD_REGISTRY
     assert method in registry
-    assert method in router.MIGRATED_METHODS
+    assert method in MIGRATED_METHODS
     monkeypatch.setattr(router, "METHOD_REGISTRY", _WithoutOne(registry, method))
     with pytest.raises(DaemonRequestError) as caught:
         _Host().handle(method, {}, _trusted_message_origin="worker")

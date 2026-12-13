@@ -123,8 +123,6 @@ class _Daemon:
             return {"ok": True, "accepted": True, "running": False}
         if method == "agent.create":
             return {"ok": True, "agent": {"actor": payload["name"]}}
-        if method == "lifecycle.start":
-            return {"ok": True, "accepted": True, "running": False}
         raise AssertionError(f"unexpected daemon method {method}")
 
 

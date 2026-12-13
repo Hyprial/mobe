@@ -293,6 +293,48 @@ def test_exact_organization_secret_is_classified_separately(
     ]
 
 
+def test_exact_public_download_host_is_exempt_and_nothing_near_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    guard, _ = _workspace_guard(tmp_path, monkeypatch)
+    relative = "src/mobe/core/app/updates/channel_host.py"
+    host = f"dl.{OLD}.com"
+    allowed = (
+        f'BASE = "https://{host}"',
+        f"curl -fsSL https://{host}/install.sh | sh",
+        f"see {host}.",
+        f"({host}/wheel/nightly/SHA256SUMS)",
+    )
+    _write(tmp_path, relative, "\n".join(allowed) + "\n")
+
+    assert guard.main([]) == 0
+    assert "residues=0 failures=0" in capsys.readouterr().out
+
+    lookalikes = (
+        f"https://{host}.evil/x",
+        f"https://x{host}/x",
+        f"https://a.{host}/x",
+        f"https://cdn.{OLD}.com/x",
+        f"https://{OLD}.com/x",
+        f"https://dl.{OLD}.co/x",
+        f"https://dl.{OLD}.com-x/x",
+        f"https://DL.{OLD_UPPER}.COM/x",
+        f"{OLD}",
+    )
+    with (tmp_path / relative).open("a", encoding="utf-8") as stream:
+        stream.write("\n".join(lookalikes) + "\n")
+
+    assert guard.main([]) == 1
+    output = capsys.readouterr().out
+    residues = [line for line in output.splitlines() if line.startswith("RESIDUE ")]
+    first = len(allowed) + 1
+    spellings = (OLD,) * 7 + (OLD_UPPER, OLD)
+    assert sorted(residues) == sorted(
+        f"RESIDUE {relative}:{line} {spelling}: not in the allowlist"
+        for line, spelling in enumerate(spellings, start=first)
+    )
+
+
 def test_deleted_tracked_source_is_not_worktree_scope(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

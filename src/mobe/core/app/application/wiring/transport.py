@@ -14,6 +14,7 @@ from mobe.core.app.application.wiring.quota_hooks import wire_quota_hooks
 from mobe.core.app.application.wiring import reply_reminder_hooks
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
 from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerLauncher
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_COMMAND
 from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import LarkReplyBridgeTransport
 from mobe.kernel import DaemonStartupPhase, HOOKS_CONFIG_NAME, HookBus
 from mobe.kernel import PortAdmission
@@ -70,7 +71,7 @@ from mobe.core.runtime.harness.turn_delivery.service  import (
     InboxTurnHookInvoker,
     )
 from mobe.core.app.application.ports import HookConsumersDeps
-from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks
+from mobe.core.app.application.wiring.delivery_hooks import wire_delivery_hooks, wire_session_writes
 from mobe.core.app.hooks import (
     DaemonHookService,
     TurnObserver,
@@ -278,6 +279,11 @@ class _WiringTransportMixin:
         self._startup_adopt_domain_services(graph)
         self._startup_finalize_runtime(graph)
 
+    def _hook_config_path(self, actor: str) -> Path:
+        name = self.agents.local_actor(actor) or actor
+        workspace = self._agent_session_domains.agent.resolve_workspace_path(name)
+        return Path(workspace).parent / "config" / HOOKS_CONFIG_NAME
+
     def _startup_prepare_state(self) -> DesiredState:
         """Load configuration and desired state; deprecated fields speak up."""
         self._startup_step(
@@ -287,7 +293,6 @@ class _WiringTransportMixin:
         # before ANY lifecycle consumer of this daemon is constructed.
         self._expire_previous_generation_lifecycle_state()
         self.load_persistent_configuration()
-        self._normalize_persisted_interactive_sessions()
         desired = self.desired_state.load()
         # Deprecated fields speak up; unknown ones stay silent.
         #
@@ -373,7 +378,7 @@ class _WiringTransportMixin:
             self._forwarding_environment = self._forwarding_automatic.environment(target)
             listen = forwarding_listen
         if self._forwarding_environment:
-            from mobe.core.edge.services.forwarding.membership.migration import start_before_transport
+            from mobe.core.app.composition.tailnet import start_before_transport
             self._startup_step(
                 lambda: start_before_transport(self, listen=listen, connect=connect),
                 DaemonStartupPhase.ACTOR_RUNTIME_FORWARDING_RECONFIGURE,
@@ -533,6 +538,7 @@ class _WiringTransportMixin:
                 socket_path=self.socket_path,
                 config_store=self.persistent_config,
                 actor_host=self._actor_hosts.host_for("lark"),
+                command=LARK_WORKER_COMMAND,
             ),
             self.load_persistent_configuration().channels,
             event_sink=lark_events,
@@ -558,8 +564,6 @@ class _WiringTransportMixin:
                     "hold_policy": hold_policy,
                     "logger": self._logger,
                     "alarm_human_delivery": deliver_human_alarm,
-                    "interactive_recipient": lambda recipient: recipient
-                    in self._registered_interactive_actors(),
                     "notice_recipient_resolver": lambda name: self._resolve_agent_alias(
                         normalize_agent_recipient(name)
                     ),
@@ -608,11 +612,7 @@ class _WiringTransportMixin:
         hook_bus = HookBus(logger=self._log, actor_host=self._agent_session_domains.actor_hosts.host_for("hooks"))
         daemon_hooks = DaemonHookService(
             bus=hook_bus,
-            config_path_for_agent=lambda actor: (
-                Path(self._agent_session_domains.agent.resolve_workspace_path(actor)).parent
-                / "config"
-                / HOOKS_CONFIG_NAME
-            ),
+            config_path_for_agent=self._hook_config_path,
             consumers=hook_consumers,
             handler_notifier=hook_invoker.notify,
             member_turn_inbox=inbox,
@@ -645,15 +645,17 @@ class _WiringTransportMixin:
             logger=self._log,
             read_keys=self._consumer_read_keys,
         )
+        wire_session_writes(self, daemon_hooks=daemon_hooks, inbox=inbox)
         from mobe.core.runtime.harness import HarnessLauncher
         from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, WorkerChannel, build_worker_channel
         from mobe.core.app.composition.cells.reconcile import member_launch_policy
 
         from mobe.core.app.terminals.connector import MemberTerminalConnector
 
+        turn_observer = TurnObserver(daemon_hooks)
         connector = MemberTerminalConnector(
             self, inbox=inbox, drain_member_turns=daemon_hooks.drain_member_turns,
-            observe=daemon_hooks.observe_carrier_turn,
+            observe=turn_observer.observe_carrier_turn,
             actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
         )
         self._member_terminal_connector = connector
@@ -701,9 +703,8 @@ class _WiringTransportMixin:
             """P1b B1: the pi worker's complete replacement environment.
 
             The composition itself is the shared, tested implementation in
-            :func:`compose_daemon_worker_launch` (which adds the per-launch
-            ``workerProxy`` route); this closure binds it to THIS daemon's
-            authority (registry, home, channel, environment).
+            :func:`compose_daemon_worker_launch`; this closure binds it to
+            THIS daemon's authority (registry, home, channel, environment).
             """
 
             return compose_daemon_worker_launch(
@@ -727,7 +728,7 @@ class _WiringTransportMixin:
                 runtime_launch_custody=self._agent_runtime_launch_custody,
                 state_dir=self.state_dir,
                 turn_failure_observer=provider_auth.handle_turn_failure if provider_auth is not None else None,
-                turn_completed_observer=TurnObserver(daemon_hooks),
+                turn_completed_observer=turn_observer,
                 process_observer=self._cell_member_policies.record_launch_process,
                 actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
             ),
@@ -814,6 +815,7 @@ class _WiringTransportMixin:
             node_id=self.node_id,
             ledger=UserDeliveryLedger(self.state_dir / "user-deliveries.json"),
             owner_push=self._push_owner_copy,
+            owner_receipt=self._original_owner_copy,
             owns=self._accepts_owner_copy,
             logger=lambda level, event, **fields: self._log(
                 level, "user-delivery", event, **fields
@@ -980,6 +982,7 @@ class _WiringTransportMixin:
         self._actor_token = actor_token
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
+        self._start_owner_device_endpoint(graph.transport, user_keys)
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,

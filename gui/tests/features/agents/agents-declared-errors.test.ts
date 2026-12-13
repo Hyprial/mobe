@@ -8,6 +8,9 @@
 // implS2 (2026-11-02, second submission)：agent.start 重新入契约（66 码）；
 // start 的 SUBMIT_OUTCOME_UNKNOWN 文案是「启动受理结果未知」，不再沿用 stop 前缀。
 // 读方法的失败文案表已随无消费者的 readFailureMessage 删除（2026-11-14）。
+// P2 (2026-12-09)：追加 agent.cell.{get,update}、agent.rename、agent.destroy{.preview}、
+// agent.list、adapter.{list,routes.list}、agent.library.list 九个方法的逐码覆盖、
+// cellUpdateFailureMessage 与 methodFailureMessage 专项用例（只增不减）。
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -15,8 +18,19 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentRequestError,
   agentFailureMessage,
+  cellUpdateFailureMessage,
+  methodFailureMessage,
   startFailureMessage,
+  ADAPTER_DECLARED_ERROR_TEXT,
+  CELL_GET_DECLARED_ERROR_TEXT,
+  CELL_UPDATE_DECLARED_ERROR_TEXT,
   CREATE_DECLARED_ERROR_TEXT,
+  DESTROY_DECLARED_ERROR_TEXT,
+  LIBRARY_DECLARED_ERROR_TEXT,
+  LIST_DECLARED_ERROR_TEXT,
+  RENAME_DECLARED_ERROR_TEXT,
+  RESPONSIBILITY_MAX_LENGTH,
+  RESPONSIBILITY_TOO_LONG_TEXT,
   START_DECLARED_ERROR_TEXT,
   STOP_DECLARED_ERROR_TEXT,
 } from '../../../src/features/agents/impl/api/agent-writes';
@@ -294,4 +308,205 @@ it('shows a definite model refusal without echoing raw diagnostics', () => {
   const error = new AgentRequestError('HARNESS_START_FAILED', 'configured Pi model is unavailable secret=not-for-ui', 'dispatched');
   expect(startFailureMessage(error)).toMatchObject({ dispatch: 'dispatched',
     text: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
+});
+
+const P2_METHOD_TABLES = [
+  ['agent.cell.get', declaredCodes('agent.cell.get'), CELL_GET_DECLARED_ERROR_TEXT],
+  ['agent.cell.update', declaredCodes('agent.cell.update'), CELL_UPDATE_DECLARED_ERROR_TEXT],
+  ['agent.rename', declaredCodes('agent.rename'), RENAME_DECLARED_ERROR_TEXT],
+  ['agent.destroy.preview', declaredCodes('agent.destroy.preview'), DESTROY_DECLARED_ERROR_TEXT],
+  ['agent.destroy', declaredCodes('agent.destroy'), DESTROY_DECLARED_ERROR_TEXT],
+  ['agent.list', declaredCodes('agent.list'), LIST_DECLARED_ERROR_TEXT],
+  ['adapter.list', declaredCodes('adapter.list'), ADAPTER_DECLARED_ERROR_TEXT],
+  ['adapter.routes.list', declaredCodes('adapter.routes.list'), ADAPTER_DECLARED_ERROR_TEXT],
+  ['agent.library.list', declaredCodes('agent.library.list'), LIBRARY_DECLARED_ERROR_TEXT],
+] as const;
+
+describe.each(P2_METHOD_TABLES)('%s declared error codes have honest UI wording (P2)', (_method, codes, map) => {
+  it('every declared code has a dedicated mapped text (no generic fallback)', () => {
+    const unmapped = codes.filter((code) => typeof map[code] !== 'string' || map[code] === '');
+    expect(unmapped).toEqual([]);
+  });
+
+  it('no mapped text claims success', () => {
+    for (const code of codes) {
+      const { text } = methodFailureMessage(
+        map,
+        new AgentRequestError(code, 'contract error', 'dispatched', null, true),
+      );
+      expect(text, code).not.toMatch(/成功/);
+      expect(text, code).not.toMatch(/已受理/);
+    }
+  });
+
+  it('settlement-unknown codes keep the 结果未知 wording', () => {
+    for (const code of codes.filter((candidate) => UNKNOWN_OUTCOME_CODES.has(candidate))) {
+      const { text } = methodFailureMessage(
+        map,
+        new AgentRequestError(code, 'contract error', 'dispatched', null, true),
+      );
+      expect(text, code).toContain('结果未知');
+    }
+  });
+
+  it('undelivered codes keep the 未执行/未送达 wording', () => {
+    for (const code of codes.filter((candidate) => UNDELIVERED_CODES.has(candidate))) {
+      const { text } = methodFailureMessage(
+        map,
+        new AgentRequestError(code, 'contract error', 'dispatched', null, true),
+      );
+      expect(text, code).toMatch(/未执行|未送达/);
+    }
+  });
+});
+
+describe('P2 method failure projection specifics', () => {
+  it('cellUpdateFailureMessage formats revision conflict with current revision', () => {
+    const result = cellUpdateFailureMessage(
+      new AgentRequestError('INVALID_ARGUMENT', 'raw-conflict-sentinel', 'dispatched', {
+        expected: 3,
+        current: 5,
+      }),
+    );
+    expect(result.dispatch).toBe('dispatched');
+    expect(result.text).toContain('r5');
+    expect(result.text).not.toMatch(/成功|raw-conflict-sentinel/);
+  });
+
+  it('exports RESPONSIBILITY_MAX_LENGTH and RESPONSIBILITY_TOO_LONG_TEXT with 500', () => {
+    expect(RESPONSIBILITY_MAX_LENGTH).toBe(500);
+    expect(RESPONSIBILITY_TOO_LONG_TEXT).toContain('职责');
+    expect(RESPONSIBILITY_TOO_LONG_TEXT).toContain('500');
+    expect(RESPONSIBILITY_TOO_LONG_TEXT).toMatch(/未执行|未完成/);
+    expect(RESPONSIBILITY_TOO_LONG_TEXT).not.toMatch(/成功|已受理|不支持/);
+  });
+
+  it('cellUpdateFailureMessage falls back to table text for non-conflict INVALID_ARGUMENT payloads without echoing message', () => {
+    const plain = cellUpdateFailureMessage(
+      new AgentRequestError('INVALID_ARGUMENT', 'raw-invalid-sentinel', 'dispatched', null),
+    );
+    expect(plain.text).toBe(CELL_UPDATE_DECLARED_ERROR_TEXT.INVALID_ARGUMENT);
+    expect(plain.text).not.toContain('raw-invalid-sentinel');
+
+    const fieldPayload = cellUpdateFailureMessage(
+      new AgentRequestError('INVALID_ARGUMENT', 'raw-length-sentinel', 'dispatched', {
+        field: 'params.responsibility',
+        maxLength: 500,
+      }),
+    );
+    expect(fieldPayload.text).toBe(CELL_UPDATE_DECLARED_ERROR_TEXT.INVALID_ARGUMENT);
+    expect(fieldPayload.text).not.toContain('raw-length-sentinel');
+
+    const malformed = cellUpdateFailureMessage(
+      new AgentRequestError('INVALID_ARGUMENT', 'raw-invalid-sentinel', 'dispatched', {
+        expected: 0,
+        current: -1,
+      }),
+    );
+    expect(malformed.text).toBe(CELL_UPDATE_DECLARED_ERROR_TEXT.INVALID_ARGUMENT);
+    expect(malformed.text).not.toContain('raw-invalid-sentinel');
+  });
+
+  it('agent.rename AGENT_ERROR keeps the 结果未知 wording', () => {
+    const { text } = methodFailureMessage(
+      RENAME_DECLARED_ERROR_TEXT,
+      new AgentRequestError('AGENT_ERROR', 'raw-rename-sentinel', 'dispatched', null, true),
+    );
+    expect(text).toContain('结果未知');
+    expect(text).not.toContain('raw-rename-sentinel');
+  });
+
+  it('methodFailureMessage and cellUpdateFailureMessage stay 结果未知 when dispatch is unknown or non-AgentRequestError', () => {
+    const unknownDispatch = methodFailureMessage(
+      CELL_GET_DECLARED_ERROR_TEXT,
+      new AgentRequestError('AGENT_NOT_FOUND', 'lost', 'unknown'),
+    );
+    expect(unknownDispatch.dispatch).toBe('unknown');
+    expect(unknownDispatch.text).toContain('结果未知');
+
+    const nonRequest = methodFailureMessage(CELL_GET_DECLARED_ERROR_TEXT, new Error('boom'));
+    expect(nonRequest.dispatch).toBe('unknown');
+    expect(nonRequest.text).toContain('结果未知');
+
+    const cellUnknown = cellUpdateFailureMessage(
+      new AgentRequestError('INVALID_ARGUMENT', 'lost', 'unknown', { expected: 1, current: 2 }),
+    );
+    expect(cellUnknown.dispatch).toBe('unknown');
+    expect(cellUnknown.text).toContain('结果未知');
+  });
+
+  it('methodFailureMessage preserves operationId for SUBMIT_OUTCOME_UNKNOWN', () => {
+    const adapterOutcome = methodFailureMessage(
+      ADAPTER_DECLARED_ERROR_TEXT,
+      new AgentRequestError('SUBMIT_OUTCOME_UNKNOWN', 'sentinel', 'dispatched', {
+        operationId: 'op-route-7',
+      }),
+    );
+    expect(adapterOutcome.text).toContain('结果未知');
+    expect(adapterOutcome.text).toContain('op-route-7');
+    expect(adapterOutcome.text).not.toContain('sentinel');
+
+    const destroyOutcome = methodFailureMessage(
+      DESTROY_DECLARED_ERROR_TEXT,
+      new AgentRequestError('SUBMIT_OUTCOME_UNKNOWN', 'sentinel', 'dispatched', {
+        operationId: 'op-destroy-9',
+      }),
+    );
+    expect(destroyOutcome.text).toContain('结果未知');
+    expect(destroyOutcome.text).toContain('op-destroy-9');
+  });
+
+  it('none of the new P2 error tables contain 不支持', () => {
+    const newTables = [
+      CELL_GET_DECLARED_ERROR_TEXT,
+      CELL_UPDATE_DECLARED_ERROR_TEXT,
+      RENAME_DECLARED_ERROR_TEXT,
+      DESTROY_DECLARED_ERROR_TEXT,
+      LIST_DECLARED_ERROR_TEXT,
+      ADAPTER_DECLARED_ERROR_TEXT,
+      LIBRARY_DECLARED_ERROR_TEXT,
+    ];
+    for (const table of newTables) {
+      for (const [code, text] of Object.entries(table)) {
+        expect(text, code).not.toContain('不支持');
+      }
+    }
+  });
+
+  it('no error message sentinel leaks into projected UI text', () => {
+    const sentinel = 'raw-message-secret-sentinel-9821';
+    for (const [, codes, map] of P2_METHOD_TABLES) {
+      for (const code of codes) {
+        const { text } = methodFailureMessage(
+          map,
+          new AgentRequestError(code, sentinel, 'dispatched', { lastError: sentinel }, true),
+        );
+        expect(text, code).not.toContain(sentinel);
+      }
+    }
+    const addedStartCodes = [
+      'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED',
+      'TERMINAL_STILL_FINISHING',
+      'TERMINAL_HOST_UNAVAILABLE',
+      'TERMINAL_SOCKET_PATH_TOO_LONG',
+      'RESUME_AGENT_RESTORE_FAILED',
+      'RESUME_SESSION_NOT_FOUND',
+      'STRICT_RESUME_FAILED',
+      'MODEL_CONFIGURATION_INCOMPLETE',
+      'MODEL_CONFIGURATION_CONFLICT',
+      'MODEL_CONFIGURATION_INVALID',
+    ];
+    for (const code of addedStartCodes) {
+      const { text } = startFailureMessage(
+        new AgentRequestError(code, sentinel, 'dispatched', {
+          lastError: sentinel,
+          restoreError: { code: 'RESUME_AGENT_RESTORE_FAILED', message: sentinel },
+        }, true),
+      );
+      expect(text, code).toMatch(/启动未完成|未执行/);
+      expect(text, code).not.toMatch(/成功|已受理|不支持/);
+      expect(text, code).not.toContain(sentinel);
+    }
+    expect(START_DECLARED_ERROR_TEXT.MODEL_CONFIGURATION_INCOMPLETE).not.toContain('去成员页签');
+  });
 });

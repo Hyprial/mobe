@@ -94,7 +94,7 @@ def test_unsafe_per_node_diagnostics_are_rejected(attempt):
 
 
 def test_candidates_use_only_leased_active_roster_and_key_order():
-    from mobe.core.edge.services.forwarding.membership.projection import candidates
+    from mobe.core.edge.services.tailnet import candidates
     rows = [
         {'owner': 'a', 'deviceId': 'a', 'masterPublic': 'a', 'address': 'addr-a', 'state': 'active'},
         {'owner': 'z', 'deviceId': 'z', 'masterPublic': 'z', 'address': 'addr-z', 'state': 'active'},
@@ -117,7 +117,7 @@ def test_candidate_failure_does_not_build_orgfs():
 
 @pytest.mark.parametrize('key', ['master', 'server'])
 def test_peer_owner_refuses_master_or_server_key_alias(key):
-    from mobe.core.edge.services.forwarding.membership.projection import owner_for_key
+    from mobe.core.edge.services.tailnet import owner_for_key
     status = {'tailnets': [{'memberReady': True, 'members': [{
         'owner': 'alice', 'deviceId': 'a', 'state': 'active', 'masterPublic': 'master',
         'serverPublic': 'server', 'clientPublicByServer': {'local-server': key}}]}]}
@@ -125,23 +125,23 @@ def test_peer_owner_refuses_master_or_server_key_alias(key):
 
 
 def test_readiness_diagnostics_are_separate_expiring_and_secret_free(monkeypatch):
+    from pathlib import Path
     from types import SimpleNamespace
-    from mobe.core.edge.services.forwarding.membership.projection import public_observation, readiness_for_app
-    from mobe.core.edge.services.forwarding.membership import projection
+    from mobe.core.edge.services.tailnet import TailnetService, public_observation
+    from mobe.core.edge.services.tailnet.lifecycle import projection
     status = {'readiness': {'sidecar': True, 'control': True, 'member': True},
         'tailnets': [{'tailnetId': 's', 'role': 'member', 'memberReady': True,
                      'leaseRemainingSeconds': 10, 'members': [{'address': 'secret', 'masterPublic': 'key'}]}]}
     observation = public_observation(status) | {'observedAtMs': 1000000, 'observedMonotonic': 100, 'sidecarPid': 42}
     assert 'secret' not in str(observation) and 'masterPublic' not in str(observation)
-    app = SimpleNamespace(_forwarding_supervisor=SimpleNamespace(state='running', current_pid=42,
-        last_membership_observation=observation), _transport=None, _orgfs_runtime=None)
+    supervisor = SimpleNamespace(state='running', current_pid=42, last_membership_observation=observation)
+    service = TailnetService(home=Path('.'), get_supervisor=lambda: supervisor)
     monkeypatch.setattr(projection.time, 'time', lambda: 1005)
     monkeypatch.setattr(projection.time, 'monotonic', lambda: 105)
-    value = readiness_for_app(app)
+    value = service.readiness(zenoh_active=False, orgfs_active=False)
     assert value['member'] and value['control'] and not value['zenoh'] and not value['orgfs']
-    # Wall-clock rollback must not extend a 10-second observed lease.
     monkeypatch.setattr(projection.time, 'time', lambda: 1)
     monkeypatch.setattr(projection.time, 'monotonic', lambda: 111)
-    assert readiness_for_app(app)['member'] is False
-    app._forwarding_supervisor.current_pid = 43
-    assert readiness_for_app(app)['sidecar'] is False
+    assert service.readiness(zenoh_active=False, orgfs_active=False)['member'] is False
+    supervisor.current_pid = 43
+    assert service.readiness(zenoh_active=False, orgfs_active=False)['sidecar'] is False

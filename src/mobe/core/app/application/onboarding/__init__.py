@@ -15,9 +15,8 @@ The MRO line that adds this mixin to ``DaemonApplication`` is a public-line
 (contract/assembly) edit.  Here the mixin is deliberately independent of the
 concrete port and of the runtime.
 
-Decision: step 4 OIDC client merge (t1rd 2026-12-08, Q2).  The serving port's
-issuer transport is ``issuer_transport(os.environ)``, the shared proxy rule
-that the promoted install, the bootstrap dispatcher and the CLI refresh use too.
+The serving port binds issuer traffic to the same selected home as the
+bootstrap dispatcher and the promoted serving runtime.
 """
 
 from __future__ import annotations
@@ -32,7 +31,6 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 
-from .errors import OnboardingGatewayError
 
 _EXACT_PAIRS = frozenset(
     {("bootstrap", "local-bootstrap"), ("serving", "local-gui")}
@@ -226,6 +224,7 @@ class _OnboardingAssemblyMixin:
         decision = startup_decision(home=self.mobe_home)
         if decision.mode != "serving":
             return
+        transport = issuer_transport(os.environ, home=self.mobe_home)
         service = OperationService.open(self.state_dir / "onboarding")
         gateway = ServingOnboardingGateway(
             operations=service,
@@ -234,7 +233,7 @@ class _OnboardingAssemblyMixin:
             request_stop=lambda: self._request_stop("auth-logout"),
             profile_resolver=default_profile_resolver,
             identity_factory=IdentityCredentialService,
-            transport=issuer_transport(os.environ),
+            transport=transport,
         )
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
@@ -293,7 +292,6 @@ class _OnboardingAssemblyMixin:
 
 
 __all__ = [
-    "OnboardingGatewayError",
     "_OnboardingAssemblyMixin",
     "admitted_onboarding_context",
     "current_onboarding_context",

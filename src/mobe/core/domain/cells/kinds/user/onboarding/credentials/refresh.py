@@ -101,6 +101,7 @@ class RefreshError(IdentityError):
 class TokenSet:
     access_token: str = field(repr=False)
     id_token: str | None = field(repr=False, default=None)
+    expires_in: int | None = None
 
 
 def refresh_locked(
@@ -182,9 +183,12 @@ def refresh_locked(
             status=status,
         )
     id_token = payload.get("id_token")
+    raw_expires = payload.get("expires_in")
+    expires_in = raw_expires if type(raw_expires) is int and raw_expires > 0 else None
     return TokenSet(
         access_token=access,
         id_token=id_token if isinstance(id_token, str) and id_token else None,
+        expires_in=expires_in,
     )
 
 

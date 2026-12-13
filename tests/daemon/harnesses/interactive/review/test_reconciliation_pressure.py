@@ -1,4 +1,8 @@
-"""Independent review probes for deadline reconciliation under actor pressure."""
+"""Independent review probes for deadline reconciliation under actor pressure.
+
+Decisions (S9): the member carrier has no inbox hold, so the probe no longer
+asserts that the hold reopens after the deadline.
+"""
 
 from mobe.kernel import PortAdmission
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (
@@ -41,5 +45,4 @@ def test_idle_deadline_retries_when_actor_and_fact_relay_were_full(rig, monkeypa
         carrier._reconcile_inflight_turns()
         assert carrier._carrier_runtime.drain(3)
     assert carrier._carrier_runtime.snapshot("a").stage == "STATUS_UNKNOWN"
-    assert carrier._inbox_hold_allowed()
     assert not any(method == "message.ack" for method, _ in rig.calls)

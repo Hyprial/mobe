@@ -4,6 +4,10 @@ Each test drives one site that used to compose
 ``agent:<owner>:<node>:<name>`` from an agent name and checks that, with
 id-form minting on, it answers the stored ``a.`` id URI instead.  Service
 actors with no registry record keep their name address.
+
+Decision (S9-A, 2026-12-08): the ``session.register`` mint site is deleted
+with the method, so only the ``lifecycle.start`` half of the first-record
+check remains.
 """
 
 from __future__ import annotations
@@ -98,36 +102,24 @@ def test_unreadable_routine_retire_reports_the_official_address(id_form) -> None
 
 
 @pytest.mark.parametrize("minting", [False, True], ids=["switch-off", "switch-on"])
-def test_first_registration_and_start_answer_the_record_address(
+def test_first_start_answers_the_record_address(
     tmp_path: Path, monkeypatch, minting: bool
 ) -> None:
-    """A record created by session.register or lifecycle.start is minted
-    after the boundary read the name, so both answer the stored URI (the
-    name URI with the switch off, the a.<id> URI with it on)."""
+    """A record created by lifecycle.start is minted after the boundary read
+    the name, so it answers the stored URI (the name URI with the switch off,
+    the a.<id> URI with it on)."""
 
     from mobe.core.domain.cells.kinds.agent import addressing
     from tests.identity.agents.registry.entity.support import (
         NODE as ENTITY_NODE,
         OWNER as ENTITY_OWNER,
         application,
-        register_interactive,
         start_headless,
     )
 
     monkeypatch.setattr(addressing, "ID_FORM_MINTING", minting)
     app = application(tmp_path)
     try:
-        registered = register_interactive(
-            app, canonical_agent_uri(ENTITY_OWNER, ENTITY_NODE, "tui")
-        )
-        tui = app.agents.require("tui").uri
-        assert registered["actor"] == tui
-        sessions = app.desired_state.load().interactive_sessions
-        assert [session.actor for session in sessions] == [tui]
-        assert app.handle(
-            "session.unregister", {"actor": "tui", "sessionRef": "session-1"}
-        )["unregistered"] is True
-
         started = start_headless(app, "pi", "worker")
         assert started["actor"] == app.agents.require("worker").uri
         segment = "a." if minting else "worker"

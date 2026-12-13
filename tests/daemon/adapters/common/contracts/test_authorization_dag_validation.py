@@ -5,7 +5,7 @@ from dataclasses import FrozenInstanceError, replace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AgentOperationalAuthorizationRefV1,
     ChatAuthorizationResourceV1,
     InstanceAuthorizationResourceV1,

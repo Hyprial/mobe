@@ -30,7 +30,7 @@ from tests.daemon.acceptance.acceptance_support import (
 )
 from tests.support.golden.app import (
     ALPHA,
-    OWNER_USER,
+    OWNER_TARGET,
     golden_daemon as golden_daemon,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
@@ -228,13 +228,13 @@ def test_a_failing_agent_directory_never_fails_composition(tmp_path: Path) -> No
 def test_the_daemon_registers_its_agents_and_new_ones_with_orgfs_down(
     golden_daemon, monkeypatch
 ) -> None:
-    """The owner's user agent is on this node, so a send to ``user:op`` is queued."""
+    """Agent registration and the bound owner's inbox remain available during the outage."""
 
     daemon, recorder = boot_like_services(
-        golden_daemon(bypass=False, links=False, user_agent=True), monkeypatch
+        golden_daemon(bypass=False, links=False, bound_owner=True), monkeypatch
     )
     app = daemon.app
-    send(app, OWNER_USER, ALPHA, "compose")
+    send(app, OWNER_TARGET, ALPHA, "compose")
     assert recorder.run_once().failed is False
     runtime = app._cell_runtime
     assert runtime is not None, "the recorder did not compose the cell runtime"
@@ -250,5 +250,5 @@ def test_the_daemon_registers_its_agents_and_new_ones_with_orgfs_down(
     assert created["agent"]["actor"] == "delta"
     delta = app.agents.get("delta")
     assert delta is not None and runtime.lookup(delta.cell_id) is not None
-    assert send(app, ALPHA, OWNER_USER, "while-down")["deliveries"][0]["accepted"]
+    assert send(app, ALPHA, OWNER_TARGET, "while-down")["deliveries"][0]["accepted"]
     outage.up()

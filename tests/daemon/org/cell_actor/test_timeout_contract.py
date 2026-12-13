@@ -26,8 +26,7 @@ _REQUESTS = (
     ("org.create", {"org": _ORG}),
     ("org.repair", {"org": _ORG}),
     ("org.repair", {"apply": True}),
-    ("org.invite", {"org": _ORG, "user": "user:bob@example.test"}),
-    ("org.execute", {}),
+    ("org.invite", {"org": _ORG}),
     ("org.join", {}),
     ("org.leave", {"org": _ORG}),
     ("org.remove", {"org": _ORG, "user": "user:bob@example.test"}),
@@ -54,10 +53,9 @@ def _join_link() -> str:
         workflow_sha256=hashlib.sha256(workflow.encode()).hexdigest(),
         expires_at=expires.isoformat(),
         tailnet={
-            'version': 2,
+            'version': 3,
             'tailnetId': space_id,
             'inviteId': 'fixture-invite',
-            'owner': 'alice',
             'token': 't' * 43,
             'expiresAtMs': int(expires.timestamp() * 1000),
             'authority': {
@@ -105,9 +103,9 @@ def org_ipc(tmp_path, monkeypatch):
         create=settle,
         repair=settle,
         invite=settle,
-        execute=settle,
         join=settle,
         leave=settle,
+        leave_prepare=settle,
         remove=settle,
         delete=settle,
         network=settle,
@@ -143,7 +141,7 @@ def org_ipc(tmp_path, monkeypatch):
 def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, params):
     app, actor, commands = org_ipc
     monkeypatch.setattr(actor, "_call_timeout_s", _TIMEOUT_SECONDS)
-    if method in {"org.execute", "org.join"}:
+    if method == "org.join":
         params = {"link": _join_link()}
 
     entered, release = Event(), Event()
@@ -179,11 +177,12 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
 
 
 def test_only_org_methods_that_dispatch_the_actor_declare_its_timeout():
+    """``org.request`` reaches the actor through ``org.join`` once its request is approved."""
     methods = {
         spec.name for spec in METHOD_REGISTRY.specs
         if any(error.code == "ORG_ACTOR_TIMEOUT" for error in spec.errors)
     }
-    assert methods == {method for method, _params in _REQUESTS}
+    assert methods == {method for method, _params in _REQUESTS} | {"org.request"}
 
 
 def test_other_actor_errors_still_fail_closed(org_ipc, monkeypatch):

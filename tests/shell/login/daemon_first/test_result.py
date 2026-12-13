@@ -87,7 +87,10 @@ def test_organization_next_steps_are_added_only_for_a_provably_empty_directory(m
 
     payload = world.payload(world.login("--no-open"))
 
-    assert payload["nextSteps"][0] == "mobe org create <name>"
+    assert payload["nextSteps"] == [
+        "mobe org create <name>",
+        "ask an organization owner to run: mobe org invite <org>",
+    ]
 
 
 def test_a_device_that_is_not_ready_is_a_success_with_the_daemons_retry_rule(make_world):

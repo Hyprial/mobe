@@ -33,7 +33,12 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.identity import DeviceRecord, write_device_record
-from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.daemon.service_grants.binding import bound_grantor, pin_account
+from tests.support.tailnet_membership import (
+    FakeMembershipSidecar,
+    key,
+    make_tailnet_service,
+)
 
 ALICE = "alice"
 BOB = "bob"
@@ -110,6 +115,7 @@ class Harness:
         for member in MEMBERS:
             home = root / f"{member.owner}-home"
             home.mkdir(mode=0o700)
+            pin_account(home, member.owner)
             self.homes[member.owner] = home
             write_device_record(
                 home,
@@ -141,15 +147,21 @@ class Harness:
     def publisher(self, member: Device) -> OrgNetworkService:
         """The real service for ``member``, over the real OrgFS facade."""
 
+        rpc = self.membership.for_device(
+            member.owner, member.device_id
+        ).membership_request
         return OrgNetworkService(
             fs=self.fs,
             home=self.homes[member.owner],
             node_id=member.device_id,
             owner=member.owner,
             store=self.store,
-            membership_request=self.membership.for_device(
-                member.owner, member.device_id
-            ).membership_request,
+            membership_request=rpc,
+            tailnet=make_tailnet_service(
+                self.homes[member.owner],
+                rpc=rpc,
+                own_address=lambda: member.address,
+            ),
             invalid_devices=InvalidDeviceQuarantine(),
             derive_client_key=lambda server: key(f"derive|{server}"),
             read_own_address=lambda: member.address,
@@ -176,6 +188,7 @@ class Harness:
             store=self.store,
             home=self.homes[member.owner],
             owner=member.owner,
+            bound_grantor=bound_grantor(self.homes[member.owner], member.owner),
             local_device_id=member.device_id,
             lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],

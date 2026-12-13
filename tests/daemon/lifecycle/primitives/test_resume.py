@@ -228,6 +228,46 @@ def test_precheck_reports_an_unusable_transcript(tmp_path: Path, workspace: Path
     assert refusal.value.data["reason"] == "unusable"
 
 
+def test_precheck_never_takes_a_pi_transcript_by_prefix(tmp_path: Path, workspace: Path) -> None:
+    agent_dir = tmp_path / "pi-agent"
+    _pi_transcript(agent_dir, workspace, "session-1-longer")
+
+    with pytest.raises(DaemonRequestError) as refusal:
+        _require(tmp_path, pi_agent_dir=agent_dir)
+
+    assert refusal.value.code == ipc_errors.RESUME_SESSION_NOT_FOUND
+    assert refusal.value.data["reason"] == "not-found"
+
+
+def test_precheck_refuses_an_exact_pi_transcript_from_another_project(
+    tmp_path: Path, workspace: Path
+) -> None:
+    agent_dir = tmp_path / "pi-agent"
+    other = tmp_path / "other-project"
+    other.mkdir()
+    _pi_transcript(agent_dir, other, "session-1")
+
+    with pytest.raises(DaemonRequestError) as refusal:
+        _require(tmp_path, pi_agent_dir=agent_dir)
+
+    assert refusal.value.code == ipc_errors.RESUME_SESSION_NOT_FOUND
+    assert refusal.value.data["cwd"] == str(workspace)
+
+
+def test_precheck_refuses_duplicate_exact_pi_transcripts(tmp_path: Path, workspace: Path) -> None:
+    agent_dir = tmp_path / "pi-agent"
+    first = _pi_transcript(agent_dir, workspace, "session-1")
+    second = first.with_name(f"2026-11-13_{pi_session_id('session-1')}.jsonl")
+    second.write_bytes(first.read_bytes())
+
+    with pytest.raises(DaemonRequestError) as refusal:
+        _require(tmp_path, pi_agent_dir=agent_dir)
+
+    assert refusal.value.code == ipc_errors.RESUME_SESSION_NOT_FOUND
+    assert refusal.value.data["reason"] == "unusable"
+    assert "matches multiple files" in str(refusal.value)
+
+
 def test_precheck_does_not_read_the_ambient_pi_agent_dir(
     tmp_path: Path, workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

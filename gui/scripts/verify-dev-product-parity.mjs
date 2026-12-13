@@ -47,10 +47,7 @@ const DEV_ONLY_DIRECTORIES = [
   'src/fixtures',
   'src/features/org/dev',
 ];
-// src/features/onboarding/preview.tsx is the private preview.html entry (a
-// composition root for the dev01 preview page); it composes the dev-only chat
-// fixture by design and is never part of the product bundle inputs.
-const DEV_ONLY_MODULE_PATTERNS = [/^src\/features\/[^/]+\/api\/mock\.tsx?$/u, /^src\/features\/onboarding\/preview\.tsx?$/u];
+const DEV_ONLY_MODULE_PATTERNS = [/^src\/features\/[^/]+\/api\/mock\.tsx?$/u];
 const FORBIDDEN_ENV_MEMBERS = new Set(['DEV', 'PROD']);
 const DEV_TOKEN_PREFIX = '__MOBE_DEV_';
 const PARITY_TOKEN_PREFIX = '__MOBE_PARITY';

@@ -76,10 +76,12 @@ def load_snapshot(store: object, space_id: str) -> SpaceAdmissionSnapshot | None
     if not isinstance(store, AdmissionState):
         return None
     raw = store.load_admission()
-    if raw is None:
-        return None
+    return None if raw is None else decode_snapshot(raw, space_id)
+
+
+def decode_snapshot(raw: bytes, space_id: str) -> SpaceAdmissionSnapshot:
     data = json.loads(raw)
-    if not isinstance(data, dict) or set(data) != {"schema", "snapshot", "digest"} or data["schema"] != 1:
+    if not isinstance(data, dict) or set(data) != {"schema", "snapshot", "digest"} or type(data["schema"]) is not int or data["schema"] != 1:
         raise ValueError("invalid local admission record")
     payload = data["snapshot"]
     if not isinstance(payload, dict):

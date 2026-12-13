@@ -1,5 +1,8 @@
 # Decision record (OrgFS package S, 2026-11-25): the ``orgfs-purge`` builder
 # came from the content-purge receipt tests, deleted with content purge.
+# Decision record (S9 layer F, 2026-12-09): the ``pac-principal`` builder came
+# from the interactive CLI principal e2e, deleted with the interactive_sessions
+# table its stored Codex row stood on.
 """Service mutations must not escape the configured home or account domain."""
 
 from pathlib import Path
@@ -182,7 +185,7 @@ def test_failloud_environment_isolates_home_and_xdg(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("builder", [
     "adapter-online", "owner-migration", "link-parity",
-    "codex-preflight", "network-isolated", "pac-principal",
+    "codex-preflight", "network-isolated",
 ])
 def test_additional_daemon_builders_own_home_and_xdg(tmp_path, monkeypatch, builder):
     from tests.daemon.channels.mcp.lifecycle.test_mcp_channel_owner_migration_e2e import IsolatedHarness
@@ -200,31 +203,20 @@ def test_additional_daemon_builders_own_home_and_xdg(tmp_path, monkeypatch, buil
         from tests.integration.e2e.e2e019.test_codex_credential_preflight import IsolatedCodexNode
 
         assert_root_local(IsolatedCodexNode(tmp_path).environment, tmp_path)
-    elif builder in ("network-isolated", "pac-principal"):
+    elif builder == "network-isolated":
         class CapturedEnvironment(Exception):
             pass
 
-        if builder == "network-isolated":
-            from types import SimpleNamespace
-            from tests.daemon.network.test_network_isolated import _run_daemon
+        from types import SimpleNamespace
+        from tests.daemon.network.test_network_isolated import _run_daemon
 
-            def capture(*args, **kwargs):
-                assert_root_local(kwargs["env"], tmp_path)
-                raise CapturedEnvironment
+        def capture(*args, **kwargs):
+            assert_root_local(kwargs["env"], tmp_path)
+            raise CapturedEnvironment
 
-            monkeypatch.setattr("subprocess.Popen", capture)
-            with pytest.raises(CapturedEnvironment):
-                _run_daemon(tmp_path, isolated=True, sentinel=SimpleNamespace(port=1), observe=0)
-        else:
-            from tests.integration.pac.principal import test_interactive_cli_principal_e2e as principal
-
-            def capture_cli(env, *args):
-                assert_root_local(env, Path(env["MOBE_HOME"]).parent)
-                raise CapturedEnvironment
-
-            monkeypatch.setattr(principal, "_cli", capture_cli)
-            with pytest.raises(CapturedEnvironment):
-                principal.test_interactive_codex_cli_workflow_notice_stays_with_agent()
+        monkeypatch.setattr("subprocess.Popen", capture)
+        with pytest.raises(CapturedEnvironment):
+            _run_daemon(tmp_path, isolated=True, sentinel=SimpleNamespace(port=1), observe=0)
     elif builder == "adapter-online":
         class CapturedEnvironment(Exception):
             pass

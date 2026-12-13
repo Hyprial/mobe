@@ -16,13 +16,18 @@ F2  An owner-segment-only relocation of the SAME session_ref is not a
 F3  A fetch rejected by the session fence commits nothing: no fetched stamp,
     no sender-outbox retirement, and the row stays pending for whichever
     session actually holds the actor.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted): the
+actor-name rename supersede went with ``session.register``.  F3 runs against
+a daemon-launched member: a relaunch serves a new ref and retires the earlier
+one (``_supersede_earlier_member_refs``, the step ``agent.start`` runs), so
+the old ref is the superseded session and the new ref holds the actor.
 """
 
 from __future__ import annotations
 
 import json
 import time
-import uuid as uuid_module
 from pathlib import Path
 from typing import Any
 
@@ -37,9 +42,7 @@ from mobe.core.domain.messaging.inbox import (
     RetryPolicy,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-import subprocess as _cli_subprocess
-from mobe.cli.commands.common import support as _cli_support
-from mobe.cli.commands.common.services import get_services as _cli_get_services
+from tests.support.members import bring_member_online
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
@@ -114,18 +117,12 @@ class DaemonRig:
     def attach_inbox(self, inbox: InboxService) -> None:
         self.app._inbox = inbox  # type: ignore[assignment]
 
-    def register(self, actor: str, session_ref: str) -> Any:
-        return self.app.handle(
-            "session.register",
-            {
-                "actor": actor,
-                "sessionRef": session_ref,
-                "cwd": "/work",
-                "command": ["claude"],
-                "source": "claude-channel",
-                "channelConfirmed": True,
-            },
-        )
+    def launch_member(self, name: str, session_ref: str) -> str:
+        """Launch member ``name`` serving ``session_ref``; earlier refs retire."""
+
+        bring_member_online(self.app, name, session_ref, cwd="/work")
+        self.app._supersede_earlier_member_refs(name, session_ref)
+        return self.app.agents.require(name).uri
 
     def fetch(self, actor: str, session_ref: str) -> Any:
         return self.app.handle(
@@ -181,115 +178,6 @@ def _delivered(
 # --------------------------------------------------------------------------- #
 # F1: the launch persists the bare name, never a derived URI
 # --------------------------------------------------------------------------- #
-def test_start_claude_config_and_argv_carry_the_bare_name(tmp_path: Path) -> None:
-    """The mcp-config JSON and the channel argv contain the bare actor name.
-
-    RED before F1: the config embedded ``--actor agent:op:node-1:worker-node``
-    -- a derived address frozen at launch time, which is what stranded running
-    channels on a dead owner segment after #352.
-    """
-
-    from mobe.core.edge.api.mcp import channel as mcp_channel
-
-    state_dir = tmp_path / "state"
-    mobe_home = tmp_path / "home"
-    mobe_home.mkdir()
-    session_uuid = uuid_module.UUID("11111111-2222-3333-4444-555555555555")
-    config_uuid = uuid_module.UUID("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
-    uuids = iter([session_uuid, config_uuid])
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(_cli_get_services(), "uuid4", lambda: next(uuids))
-    monkey.setattr(
-        mcp_channel, "_read_process_identity", lambda _pid: "test-owner-birth"
-    )
-
-    def daemon_request(
-        method: str,
-        params: dict[str, Any] | None = None,
-        *,
-        timeout: float = 15.0,
-    ) -> dict[str, Any]:
-        if method == "agent.create":
-            return {"ok": True}
-        if method == "agent.runtime-launch.acquire" and params and "launch" in params:
-            return {
-                "projection": {"mode": "legacy", "environment": {}},
-            }
-        response: dict[str, Any] = {
-            "daemon": {"running": True, "nodeId": NODE, "owner": OWNER_A}
-        }
-        response["interactiveSessions"] = [
-            {
-                "actor": CANONICAL_A,
-                "sessionRef": "11111111-2222-3333-4444-555555555555",
-                "channelConfirmed": True,
-            }
-        ]
-        return response
-
-    observed: dict[str, Any] = {}
-
-    class Process:
-        def __init__(self, argv: list[str], **kwargs: Any) -> None:
-            self.returncode: int | None = None
-            observed["argv"] = list(argv)
-            config_path = Path(argv[argv.index("--mcp-config") + 1])
-            observed["config_bytes"] = config_path.read_bytes()
-
-        def poll(self) -> int | None:
-            if self.returncode is None:
-                self.returncode = 0
-            return self.returncode
-
-        def wait(self, timeout: float | None = None) -> int:
-            return 0
-
-    monkey.setenv("MOBE_HOME", str(mobe_home))
-    monkey.setenv("HARNESS_STATE_DIR", str(state_dir))
-    monkey.setenv("HARNESS_CLAUDE_BIN", "/test/bin/claude")
-    monkey.setattr(_cli_support, "_daemon_request", daemon_request)
-    monkey.setattr(_cli_subprocess, "Popen", Process)
-    try:
-        _cli_get_services()._start_interactive_claude(
-            name="alice", nickname=None, cwd=tmp_path, resume=None, runtime_args=(),
-            model_provider=None, model=None, json_output=False,
-        )
-    finally:
-        monkey.undo()
-
-    config_text = observed["config_bytes"].decode("utf-8")
-    assert "agent:" not in config_text, config_text
-    config = json.loads(config_text)
-    (server_args,) = [value["args"] for value in config["mcpServers"].values()]
-    actor_flag = server_args.index("--actor")
-    assert server_args[actor_flag + 1] == "alice"
-    assert "agent:" not in " ".join(observed["argv"])
-
-
-def test_rename_to_a_different_actor_name_is_still_a_supersede(
-    tmp_path: Path,
-) -> None:
-    """F2's line: only the OWNER segment may differ; a different actor NAME
-    holding the same session_ref is a genuine rename/supersede."""
-
-    gen = DaemonRig(tmp_path, owner=OWNER_A)
-    inbox, transport = _inbox_service(tmp_path)
-    gen.attach_inbox(inbox)
-    try:
-        gen.register(ACTOR, SESSION_REF)
-        # A different session registered the same ref under another NAME --
-        # last-writer-wins retires the old registration (existing semantics,
-        # pinned by test_mcp_channel_supersede.py at the daemon level).
-        gen.register("alicia", SESSION_REF)
-        with pytest.raises(DaemonRequestError) as rejected:
-            gen.app.handle(
-                "session.refresh",
-                {"actor": ACTOR, "sessionRef": SESSION_REF},
-            )
-        assert rejected.value.code == "SESSION_SUPERSEDED"
-    finally:
-        gen.close()
-        inbox.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -306,8 +194,8 @@ def test_superseded_fetch_commits_nothing_and_the_holder_takes_the_message(
     gen = DaemonRig(tmp_path, owner=OWNER_A)
     gen.attach_inbox(inbox)
     try:
-        gen.register(ACTOR, "session-old")
-        gen.register(ACTOR, "session-new")  # supersedes session-old
+        gen.launch_member(ACTOR, "session-old")
+        gen.launch_member(ACTOR, "session-new")
         address = gen.app.agents.get(ACTOR).uri
         _delivered(inbox, transport, "m1", address)
         assert inbox.outbox_count() == 1
@@ -347,7 +235,7 @@ def test_unfenced_explicit_fetch_is_rejected_without_committing(
     gen = DaemonRig(tmp_path, owner=OWNER_A)
     gen.attach_inbox(inbox)
     try:
-        gen.register(ACTOR, SESSION_REF)
+        gen.launch_member(ACTOR, SESSION_REF)
         address = gen.app.agents.get(ACTOR).uri
         _delivered(inbox, transport, "m1", address)
 

@@ -7,8 +7,8 @@
  *   Adapters throw MethodRefusedError instead of building their own sentence;
  *   click handlers ask accessRefusal; catch blocks ask methodRefusal.
  * - The result is machine tokens only (`code`, `source` = method), which is
- *   structurally what useNotifyUnavailable takes: the notification center
- *   shows `method · CODE`. Human text is never produced here.
+ *   structurally what useNotifyUnavailable takes: the notice keeps
+ *   `method · CODE` as its `source`. Human text is never produced here.
  * - MethodRefusedError.message is machine text. The catalog `reason` sentence
  *   is carried only as `reason` so that call sites that still present it keep
  *   their current output until their feature-area PR drops it; it is never

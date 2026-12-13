@@ -418,14 +418,14 @@ class _SequentialTurnIoMixin:
                 observer = self._on_turn_completed
                 started = getattr(observer, "turn_started", None)
                 if callable(started):
+                    with self._lock:
+                        turn_id = self._turn_ids.setdefault(
+                            event.delivery.delivery_id, f"turn:{uuid4().hex}"
+                        )
                     try:
                         for delivery in self._member_deliveries(event.delivery):
-                            started(
-                                delivery,
-                                started_at_ms=event.emitted_at_ms,
-                            )
+                            started(delivery, started_at_ms=event.emitted_at_ms, turn_id=turn_id)
                     except Exception:
-                        # Turn admission is authoritative; hooks are advisory.
                         pass
                 return
             if isinstance(event, PortCommandRejected):

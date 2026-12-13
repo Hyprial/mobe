@@ -8,6 +8,55 @@
  * - The Lark channel journey is gone with the channel page it exercised; the
  *   connections page mounts only the credential and platform integration
  *   sections.
+ * - Retired surfaces (GUI rework F-d1, 2026-12-08): the start page navigation
+ *   entry, the first-run URL switch and the organization/machine/topology
+ *   scenario dimensions were deleted with their pages and their composition
+ *   injections. The organization journey (which read the injected organization
+ *   data) is gone with them; the j5, j6 and j7 entries keep the cross-page
+ *   invariants only (no page error, no business write, no storage, no root
+ *   horizontal overflow, both entries). The chat journey used to leave to the
+ *   start page, the one destination that was always shown; it now leaves to
+ *   用户设置 through the account menu, because the default scenario shows no
+ *   Agent destination and the settings page is the destination that is never
+ *   hidden.
+ * - The organization journey did not pass before it was deleted (GUI rework F,
+ *   2026-12-09, measured on the untouched bases 6a7b3e902a and 220fc2f689): only
+ *   the j4 entry exited 0 there; j3 and linked stopped at `.chat-workspace` and
+ *   j5, j6, j7 at `.org-workspace` (30 s each), because the gate's scenario
+ *   string carried no `j1` dimension, so the preview composition was signed out
+ *   and the shell replaced both pages with 请先登录 (known-problems KP-075). The
+ *   `j1` dimension is deleted, so that fix no longer exists. On the final shell
+ *   the preview composition is signed in and injects no organization source, so
+ *   the shell hides the 通讯录 and 邀请成员 entries: the organization page cannot
+ *   be reached from either preview entry. Each result row records this as a
+ *   measurement (`orgJourney`): the row opens the ＋ menu, reads whether it
+ *   offers 邀请成员 and closes the menu again (measured on both entries and all
+ *   four viewports: no page error, no non-GET request, no storage write). A j5,
+ *   j6, j7 or linked phase that finds 邀请成员 offered fails, because this file
+ *   has no organization journey to run and a green exit must not hide that. The
+ *   organization page is covered by `npm run test:acceptance` over the real
+ *   daemon instead.
+ * - No ＋ button means not offered (GUI rework F, critic-486 m8, 2026-12-09):
+ *   the shell draws no ＋ while a composition reaches no destination through
+ *   it. That is the case in the form these gates open (measured, both
+ *   entries): 新对话, 新建群聊 and 创建 Agent offer no entry until their
+ *   slices take them over, and the `mobeScenario=default` page injects no
+ *   organization or Agent source. The same development server opened without
+ *   the scenario parameter does reach 通讯录 and draws ＋ with that one
+ *   entry. The guard answers `false` without opening a menu that does not
+ *   exist. It still fails a j5, j6, j7 or linked phase the moment a ＋ menu
+ *   offers 邀请成员 again.
+ * - The final shell (GUI rework F, 2026-12-09): the main navigation tabs are
+ *   gone, so the ready signal is the shell's own frame
+ *   `.app-frame[data-shell-page="chat"]`, and the way from 用户设置 back to the
+ *   chat page is the shell's 「返回对话」. The account menu opens from the
+ *   round 「我的账号」 button and 用户设置 is the button in its head. Below the
+ *   phone breakpoint (820px) the chat home is the sidebar list screen and a
+ *   conversation is opened from that list, which no slice supplies yet: there
+ *   the chat journey is not reachable, the result row says so, and only the
+ *   cross-page invariants run. The journey itself is unchanged: the composer
+ *   draft survives the 信息 panel and a round trip through 用户设置, and the
+ *   draft's markup is never rendered.
  * - Unit suites retain failure/retry, invitation validation, permissions and
  *   real-controller coverage; this file keeps the cross-page browser journeys,
  *   the no-pageerror / no-business-write / no-storage invariants and evidence
@@ -26,17 +75,25 @@ import {
 } from './dev-parity-browser.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
-async function orgTab(page, name) {
-  const tab = page.getByRole('tab', { name, exact: true });
-  if (await tab.isVisible()) await tab.click();
-  else {
-    await page.locator('#org-sub-narrow').click();
-    await page.getByRole('option', { name, exact: true }).click();
-  }
-}
+const PHONE_WIDTH = 820;
+const frame = (page) => page.locator('.app-frame');
 const SCENARIO_NO_TARGET_HINT = 'the linked-session baseline seeds no chat target, so this journey cannot run; owner: gui/src/dev/session/initial-session.ts (WP3)';
+const ORGANISATION_ENTRIES = ['j5', 'j6', 'j7', 'linked'];
+const ORGANISATION_SOURCE_HINT = 'the preview composition injects no organization source; owner of the composition data: P3';
+async function offeredInPlus(page) {
+  const plus = page.locator('.app-sidebar').getByRole('button', { name: '新建', exact: true });
+  if ((await plus.count()) === 0) return 'no ＋ button';
+  await plus.click();
+  const menu = page.getByRole('menu', { name: '新建' });
+  await menu.waitFor();
+  const offered = (await menu.getByRole('menuitem', { name: '邀请成员' }).count()) > 0;
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  return offered ? 'offered' : 'not offered';
+}
+
 async function checkChat(page) {
-  await button(page, '聊天').click();
+  if (page.viewportSize().width <= PHONE_WIDTH) return 'not reachable at this width: a conversation is opened from the home list';
   await page.locator('.chat-workspace').waitFor();
   assert.equal(await page.locator('.chat-workspace').count(), 1);
   const noTarget = await page.getByText('暂无聊天对象').first().isVisible().catch(() => false);
@@ -50,46 +107,15 @@ async function checkChat(page) {
   await button(page, '信息').click();
   await button(page, '信息').click();
   assert.equal(await input.inputValue(), '共享页面草稿 <script>');
-  await button(page, '开始').click();
-  await button(page, '聊天').click();
+  await button(page, '我的账号').click();
+  const menu = page.getByRole('menu', { name: '账号' });
+  await menu.getByRole('button', { name: '用户设置', exact: true }).click();
+  await page.locator('.app-frame[data-shell-page="settings"]').waitFor();
+  await button(page, '返回对话').click();
+  await page.locator('.app-frame[data-shell-page="chat"]').waitFor();
   assert.equal(await input.inputValue(), '共享页面草稿 <script>');
   assert.equal(await page.locator('.chat-workspace script').count(), 0);
-}
-async function checkOrg(page, feature) {
-  await button(page, '组织').click();
-  await page.locator('.org-workspace').waitFor();
-  await page.getByRole('button', { name: /^组织切换器/ }).click();
-  await page.getByRole('menuitem', { name: '新建组织' }).click();
-  const dialog = page.getByRole('dialog', { name: '新建组织' });
-  await dialog.getByLabel(/^组织名称/).fill('shared-preview');
-  await dialog.getByRole('button', { name: '创建', exact: true }).click();
-  await page.getByText(/组织创建未完成|创建暂不可用。/).first().waitFor({ timeout: 5_000 });
-  await page.keyboard.press('Escape');
-  if (feature === 'j5' || feature === 'linked') {
-    await orgTab(page, '成员');
-    await page.locator('[data-org-section="members"], .org-members').first().waitFor({ timeout: 5_000 });
-  }
-  if (feature === 'j6' || feature === 'linked') {
-    await orgTab(page, '机器');
-    await page.locator('[data-org-section="machines"]').waitFor();
-    assert.equal(await page.locator('.org-machines [data-machine-id]').count(), 2);
-  }
-  if (feature === 'j7' || feature === 'linked') {
-    await orgTab(page, '拓扑');
-    await page.locator('[data-org-section="topology"]').waitFor();
-    assert.equal(await page.locator('.org-topology').getByRole('button', { name: '通信视图' }).count(), 0, 'no communication edges: no communication toggle');
-    await page.locator('.org-topology').getByRole('button', { name: 'Monitor' }).click();
-    await page.getByRole('dialog', { name: '最近通信记录' }).waitFor();
-    await button(page, '关闭 Monitor').click();
-  }
-}
-
-function scenarioFor(feature) {
-  if (feature === 'j6') return 'j5=m11;j6=m14';
-  if (feature === 'j7') return 'j5=m11;j7=m17';
-  if (feature === 'linked') return 'j5=m11;j6=m14;j7=m17';
-  if (feature === 'j5') return 'j5=m11';
-  return 'default';
+  return 'passed';
 }
 
 export async function verifySharedViews(feature) {
@@ -113,10 +139,9 @@ export async function verifySharedViews(feature) {
   const evidence = process.env.MOBE_BROWSER_EVIDENCE_DIR;
   const results = [];
   try {
-    const scenario = scenarioFor(feature);
     const phases = [
-      { mode: 'development', url: parityUrl(devServer.url, { scenario, firstRun: false }), external: process.env.MOBE_TEST_DEV_URL, journeys: ['chat', 'org'] },
-      { mode: 'production', url: parityUrl(productionServer.url, { scenario, firstRun: false }), external: process.env.MOBE_TEST_PRODUCT_URL, journeys: ['chat', 'org'] },
+      { mode: 'development', url: parityUrl(devServer.url), external: process.env.MOBE_TEST_DEV_URL },
+      { mode: 'production', url: parityUrl(productionServer.url), external: process.env.MOBE_TEST_PRODUCT_URL },
     ];
     for (const phase of phases) {
       for (const viewport of [{ width: 375, height: 320 }, { width: 375, height: 900 }, { width: 760, height: 900 }, { width: 1440, height: 900 }]) {
@@ -132,12 +157,26 @@ export async function verifySharedViews(feature) {
         try {
           await waitForVisible(
             page,
-            page.locator('.nav-item[data-nav="start"]'),
+            frame(page),
             8_000,
-            `${feature} ${phase.mode} ${viewport.width}x${viewport.height}: the entry must render the product navigation`,
+            `${feature} ${phase.mode} ${viewport.width}x${viewport.height}: the entry must render the product shell`,
           );
-          if (phase.journeys.includes('chat') && (feature === 'j3' || feature === 'linked')) await checkChat(page);
-          if (phase.journeys.includes('org') && ['j5', 'j6', 'j7', 'linked'].includes(feature)) await checkOrg(page, feature);
+          const shellPage = await frame(page).getAttribute('data-shell-page');
+          assert.equal(shellPage, 'chat', `${feature} ${phase.mode}: the shell opens on the chat page`);
+          const organisationEntryState = await offeredInPlus(page);
+          const organisationReachable = organisationEntryState === 'offered';
+          const organisationEntry = ORGANISATION_ENTRIES.includes(feature);
+          assert.equal(
+            organisationEntry && organisationReachable,
+            false,
+            `${feature} ${phase.mode} ${viewport.width}x${viewport.height}: the ＋ menu offers 邀请成员, so the organisation page is reachable and this file has no organization journey for it (${ORGANISATION_SOURCE_HINT})`,
+          );
+          const orgJourney = !organisationEntry
+            ? 'not part of this journey'
+            : organisationEntryState === 'no ＋ button'
+              ? 'not reachable in the preview composition: the shell draws no ＋ button on this page, because no destination can be reached through it (the mobeScenario=default page injects no organization or Agent source and the placeholder pages offer no entry)'
+              : 'not reachable in the preview composition: the ＋ menu offers no 邀请成员, because the preview composition injects no organization source';
+          const chatJourney = (feature === 'j3' || feature === 'linked') ? await checkChat(page) : 'not part of this journey';
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no root horizontal overflow');
           assert.deepEqual(errors, []);
           assert.deepEqual(writes, [], 'fixture composition must not perform real business writes');
@@ -146,7 +185,7 @@ export async function verifySharedViews(feature) {
             mkdirSync(evidence, { recursive: true });
             await page.screenshot({ path: resolve(evidence, `${feature}-${phase.mode}-${viewport.width}x${viewport.height}.png`), fullPage: true });
           }
-          results.push({ mode: phase.mode, ...viewport, passed: true });
+          results.push({ mode: phase.mode, ...viewport, passed: true, chatJourney, orgJourney, organisationEntry: organisationEntryState });
         } finally { await context.close(); }
       }
     }

@@ -28,9 +28,9 @@ from mobe.daemon import daemon_catalog as local_catalog
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
 from mobe.core.edge.api.mcp.api import DaemonRequestRejected
-from mobe.core.edge.api.request_http.catalog import build_view
-from mobe.core.edge.api.request_http.config import Budgets, RequestHttpConfig
-from mobe.core.edge.api.request_http.server import RequestHttpServer
+from mobe.gui.request.request_http.catalog import build_view
+from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
+from mobe.gui.request.request_http.server import RequestHttpServer
 from tests.daemon.conversations.group_requests.group_request_support import GroupDaemon
 from tests.support.golden.app import OWNER as OWNER_NAME, SESSIONS
 

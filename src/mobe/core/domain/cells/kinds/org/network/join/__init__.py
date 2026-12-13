@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mobe.core.domain.cells.kinds.org.network.create.sub_org import link_tailnet_id
 from mobe.core.domain.cells.kinds.org.network.state import clear_left_org, read_left_orgs
 from mobe.identity import DeviceRecord, InviteLink, JoinIdentityError, encode_invite
 from mobe.kernel import FileLockBusy, ProcessFileLock, atomic_json_write, fsync_directory
@@ -94,10 +93,12 @@ def _join_attempt(
         except FileLockBusy as error:
             raise OrgNetworkError("INVITE_CONSUMED", "join token is already in use") from error
         try:
-            service._join_tokens.consume(token_id)
+            consumed = service._join_tokens.is_consumed(token_id)
         except JoinIdentityError as error:
-            if error.code != "INVITE_CONSUMED" or not attempt.can_resume():
-                raise OrgNetworkError(error.code, str(error), error.details) from error
+            raise OrgNetworkError(error.code, str(error), error.details) from error
+        if consumed:
+            if not attempt.can_resume():
+                raise OrgNetworkError("INVITE_CONSUMED", "join token was already consumed")
             attempt.resuming = True
         yield attempt
 
@@ -107,10 +108,11 @@ def execute_join(service: OrgNetworkService, parsed: InviteLink) -> dict[str, An
     with _join_attempt(service, parsed, device) as attempt:
         service._join_budget = JoinBudget()
         try:
-            if not attempt.resuming:
-                service._redeem_tailnet(parsed)
-            service._join_budget.remaining("member-announce")
-            service._announce_tailnet(link_tailnet_id(parsed))
+            service._attach_tailnet(
+                parsed,
+                resuming=attempt.resuming,
+                on_redeemed=lambda: service._join_tokens.consume(attempt.path.stem),
+            )
             executed: list[dict[str, Any]] = []
             for step in steps:
                 service._join_budget.remaining(step.kind)

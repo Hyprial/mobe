@@ -15,10 +15,11 @@ Decision notes (slice GC6):
   every agent member against the ``targets`` example, so the GUI can build
   the group screen on the mock without meeting an id that no other answer
   knows.
-- ``_first_agreeing`` mirrors the first pass of the JavaScript mock's case
-  selection (gui/contract-mock/contract.ts ``selectCase``): the first case
-  of the scenario whose declared params agree with the request, an omitted
-  key agreeing with anything.  The requests are GUI-shaped: ``from`` is
+- ``_best_agreeing`` mirrors the first pass of the JavaScript mock's case
+  selection (gui/contract-mock/contract.ts ``selectCase``): among the cases
+  of the scenario whose declared params agree with the request (an omitted
+  key agreeing with anything), the one that matches the most supplied keys,
+  ties in declared order.  The requests are GUI-shaped: ``from`` is
   host-injected, so they leave it out.
 """
 
@@ -72,14 +73,16 @@ def _send_id(key: str) -> str:
     return str(uuid5(NAMESPACE_URL, f"mobe:send:{key}:{GROUP_ID}:0"))
 
 
-def _first_agreeing(method: str, scenario_kind: str, request: dict[str, Any]) -> str:
-    for case in CONTRACT.methods[method].examples:
-        if case["kind"] != scenario_kind:
-            continue
-        declared = case["params"]
-        if all(key not in request or request[key] == value for key, value in declared.items()):
-            return str(case["name"])
-    raise AssertionError(f"{method}: no {scenario_kind} case agrees with {request}")
+def _best_agreeing(method: str, scenario_kind: str, request: dict[str, Any]) -> str:
+    agreeing = [
+        case for case in CONTRACT.methods[method].examples
+        if case["kind"] == scenario_kind
+        and all(key not in request or request[key] == value for key, value in case["params"].items())
+    ]
+    if not agreeing:
+        raise AssertionError(f"{method}: no {scenario_kind} case agrees with {request}")
+    best = max(agreeing, key=lambda case: sum(1 for key in case["params"] if key in request))
+    return str(best["name"])
 
 
 def test_one_group_id_is_minted_by_create_and_named_everywhere() -> None:
@@ -237,17 +240,17 @@ def test_membership_changes_come_after_the_conversation() -> None:
 def test_the_mock_selects_the_story_for_gui_requests(
     method: str, request_params: dict[str, Any], expected: str,
 ) -> None:
-    assert _first_agreeing(method, "success", request_params) == expected
+    assert _best_agreeing(method, "success", request_params) == expected
 
 
 def test_the_mock_walks_create_post_history() -> None:
     request = {key: value for key, value in CREATE["params"].items() if key != "from"}
-    created = _result("conversations.create", _first_agreeing(
+    created = _result("conversations.create", _best_agreeing(
         "conversations.create", "success", request))
     group_id = created["conversationId"]
     post = {key: value for key, value in POST["params"].items() if key != "from"}
-    posted = _result("conversations.post", _first_agreeing(
+    posted = _result("conversations.post", _best_agreeing(
         "conversations.post", "success", {**post, "conversationId": group_id}))
-    page = _result("conversations.history", _first_agreeing(
+    page = _result("conversations.history", _best_agreeing(
         "conversations.history", "success", {"conversationId": group_id}))
     assert posted["messageId"] in [entry["messageId"] for entry in page["entries"]]

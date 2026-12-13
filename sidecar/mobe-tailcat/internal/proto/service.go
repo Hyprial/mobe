@@ -10,6 +10,7 @@ import (
 )
 
 var serviceIdentifier = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
+var deviceIdentifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$`)
 var nodePublic = regexp.MustCompile(`^nodekey:[0-9a-f]{64}$`)
 var privateAddressText = regexp.MustCompile(`(?:^|[^a-zA-Z0-9])tc[A-Za-z0-9_-]{8,}`)
 
@@ -95,7 +96,7 @@ func parseMapService(line []byte, raw map[string]json.RawMessage) (Command, erro
 	if err := validateServiceRequest(wire.RequestID, wire.Name); err != nil {
 		return Command{}, err
 	}
-	if !serviceIdentifier.MatchString(wire.DeviceID) {
+	if !deviceIdentifier.MatchString(wire.DeviceID) {
 		return Command{}, ProtocolError("deviceId is invalid")
 	}
 	if !strings.HasPrefix(wire.Address, "tc") {
@@ -242,7 +243,7 @@ func validateMappingRaw(raw json.RawMessage, mapping *ServiceMapping) error {
 	if err := requireExactKeys(fields, mappingFields...); err != nil {
 		return err
 	}
-	if !serviceIdentifier.MatchString(mapping.Name) || !serviceIdentifier.MatchString(mapping.DeviceID) ||
+	if !serviceIdentifier.MatchString(mapping.Name) || !deviceIdentifier.MatchString(mapping.DeviceID) ||
 		mapping.RemotePort < 1 || mapping.RemotePort > 65535 || mapping.RecordGeneration < 1 ||
 		mapping.LocalPort < 1024 || mapping.LocalPort > 65535 || mapping.ActiveConnections < 0 {
 		return ProtocolError("invalid service mapping identity")

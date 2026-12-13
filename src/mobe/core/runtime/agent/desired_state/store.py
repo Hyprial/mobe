@@ -39,7 +39,7 @@ from .documents import (
     DesiredState,
     SUPPORTED_SCHEMA_VERSIONS,
 )
-from .sessions import _DesiredStateSessionsMixin
+from .registrations import _DesiredStateRegistrationsMixin
 from .store_io import _DesiredStateStoreIoMixin
 from .services import ServiceConnection, ServiceGrantOrigin, ServiceRegistry
 from .settlements import _HarnessSettlementStoreMixin
@@ -98,7 +98,7 @@ def _register_store(store: "DesiredStateStore") -> None:
 
 class DesiredStateStore(
     _HarnessSettlementStoreMixin,
-    _DesiredStateSessionsMixin,
+    _DesiredStateRegistrationsMixin,
     _DesiredStateStoreIoMixin,
 ):
 
@@ -138,7 +138,7 @@ class DesiredStateStore(
             # new files behind.
             if self.state_db.exists():
                 self._sqlite_shadow.migrate_harness_status()
-                self._sqlite_shadow.migrate_interactive_process_identity()
+                self._sqlite_shadow.drop_retired_session_tables()
                 self._sqlite_shadow.migrate_adapters()
                 migrate_launch_reference(self.state_db)
 

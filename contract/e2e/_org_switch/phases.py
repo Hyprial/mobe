@@ -105,15 +105,10 @@ def launchd_mobe_labels() -> int | str | None:
 
 
 def fixture(session: GuiSession, nonce: str) -> dict[str, Any]:
-    """Ready home, daemon, recorded first-run skip and two local organizations."""
+    """Ready home, daemon and two local organizations."""
 
     home = session.prepare_home()
     session.start_daemon()
-    skipped = session.request("onboarding.firstRun.skip",
-                              {"expectedRevision": 0, "operationKey": f"e2e032-skip-{nonce}"})
-    first_run = skipped.get("firstRun") if isinstance(skipped.get("firstRun"), dict) else {}
-    if first_run.get("state") != "recorded":
-        raise AssertionError(f"onboarding.firstRun.skip did not record: {first_run}")
     names = [f"e2e032-a-{nonce}", f"e2e032-b-{nonce}"]
     created = [session.command("org", "create", name, "--json") for name in names]
     if not all(item.get("ok") is True for item in created):
@@ -134,7 +129,7 @@ def fixture(session: GuiSession, nonce: str) -> dict[str, Any]:
         or set(ids) != set(created_ids)
     ):
         raise AssertionError(f"org.list ids {ids!r} did not match created org ids {created_ids!r}")
-    return {"homeOwner": home["owner"], "firstRun": first_run.get("state"), "orgIds": ids,
+    return {"homeOwner": home["owner"], "orgIds": ids,
             "orgNames": names, "created": [sorted(item) for item in created],
             "listRows": [{key: row.get(key) for key in ("org", "kind", "role", "state", "current")}
                          for row in rows]}

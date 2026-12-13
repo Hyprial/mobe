@@ -5,14 +5,17 @@ address.  The one valid outbound operation is a correlated Harness reply.  It
 stays in the daemon's ordinary outbox until the named adapter worker confirms
 that :class:`~mobe.core.edge.adapters.platform.lark.inbound.adapter.LarkAdapter` sent the native reply and
 persisted its reply route.
+
+``_ReplyMessage`` and ``_InnerTransport`` are the local views of the inbox
+message and of the transport this bridge wraps: exactly the members this
+file reads or calls, nothing more. The bridge uses them as annotations only,
+so it depends on no inbox module and accepts the real objects unchanged.
 """
 
 from __future__ import annotations
 
 import json
 from typing import Protocol, runtime_checkable
-
-from mobe.core.domain.messaging.inbox.contracts.api import DeliveryTransport, InboxMessage
 
 from mobe.core.edge.adapters.platform.lark.contracts.wire import (
     ActorTarget,
@@ -21,6 +24,40 @@ from mobe.core.edge.adapters.platform.lark.contracts.wire import (
 
 _LARK_ADAPTER_PREFIX = "adapter:lark:"
 _REPLY_KEY_PREFIX = "reply:"
+
+
+@runtime_checkable
+class _ReplyMessage(Protocol):
+    """The inbox message fields the bridge reads to build a Lark reply."""
+
+    intent: str
+    payload: bytes
+    idempotency_key: str | None
+    sender: str
+    message_id: str
+    recipient: str
+
+
+@runtime_checkable
+class _InnerTransport(Protocol):
+    """The transport the bridge delegates every non-reply address to.
+
+    ``ack_received`` is not part of this view: it is an optional capability the
+    bridge probes with ``getattr``, exactly as the other delegating transports
+    do, so an inner transport without it is still valid.
+    """
+
+    def is_online(self, recipient: str) -> bool: ...
+
+    def deliver(self, message: _ReplyMessage) -> bool: ...
+
+    def online_mailboxes(self) -> tuple[str, ...]: ...
+
+    def transfer_custody(self, mailbox: str, message: _ReplyMessage) -> bool: ...
+
+    def deliver_notice(self, node: str, message: _ReplyMessage) -> bool: ...
+
+    def deliver_progress(self, node: str, message: _ReplyMessage) -> bool: ...
 
 
 @runtime_checkable
@@ -63,7 +100,7 @@ def lark_alarm_destination(recipient: str) -> str | None:
     return lark_reply_adapter(recipient)
 
 
-def _reply_to(message: InboxMessage, body: object) -> str | None:
+def _reply_to(message: _ReplyMessage, body: object) -> str | None:
     if isinstance(body, dict):
         value = body.get("replyTo")
         if isinstance(value, str) and value:
@@ -76,7 +113,7 @@ def _reply_to(message: InboxMessage, body: object) -> str | None:
     return None
 
 
-def _delivery(message: InboxMessage) -> HarnessDelivery | None:
+def _delivery(message: _ReplyMessage) -> HarnessDelivery | None:
     if message.intent != "reply":
         return None
     try:
@@ -107,7 +144,7 @@ class LarkReplyBridgeTransport:
     """Intercept correlated Lark replies; delegate every other address."""
 
     def __init__(
-        self, inner: DeliveryTransport, adapter_client: AdapterReplyClient
+        self, inner: _InnerTransport, adapter_client: AdapterReplyClient
     ) -> None:
         self._inner = inner
         self._adapter_client = adapter_client
@@ -118,11 +155,11 @@ class LarkReplyBridgeTransport:
             return self._inner.is_online(recipient)
         return self._adapter_client.reply_online(adapter)
 
-    def ack_received(self, message: InboxMessage) -> bool:
+    def ack_received(self, message: _ReplyMessage) -> bool:
         confirm = getattr(self._inner, "ack_received", None)
         return bool(confirm(message)) if callable(confirm) else False
 
-    def deliver(self, message: InboxMessage) -> bool:
+    def deliver(self, message: _ReplyMessage) -> bool:
         adapter = lark_reply_adapter(message.recipient)
         if adapter is None:
             return self._inner.deliver(message)
@@ -134,7 +171,7 @@ class LarkReplyBridgeTransport:
     def online_mailboxes(self) -> tuple[str, ...]:
         return self._inner.online_mailboxes()
 
-    def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+    def transfer_custody(self, mailbox: str, message: _ReplyMessage) -> bool:
         # A channel actor belongs to this daemon's supervised worker.  Moving
         # that private control operation to another node cannot make it
         # deliverable, so the ordinary InboxService only calls this for
@@ -143,12 +180,12 @@ class LarkReplyBridgeTransport:
             return False
         return self._inner.transfer_custody(mailbox, message)
 
-    def deliver_notice(self, node: str, message: InboxMessage) -> bool:
+    def deliver_notice(self, node: str, message: _ReplyMessage) -> bool:
         """System notices are not correlated Lark replies; keep them receipt-free."""
 
         return self._inner.deliver_notice(node, message)
 
-    def deliver_progress(self, node: str, message: InboxMessage) -> bool:
+    def deliver_progress(self, node: str, message: _ReplyMessage) -> bool:
         """Progress events are not Lark replies either; delegate untouched."""
 
         return self._inner.deliver_progress(node, message)

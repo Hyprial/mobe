@@ -39,6 +39,7 @@ export interface GroupMember {
   readonly kind: 'user' | 'agent';
   readonly displayName: string;
   readonly manager: boolean;
+  readonly canPublish?: boolean;
   readonly joinedAtMs: number;
   readonly addedBy: string;
   readonly address?: string;
@@ -58,6 +59,12 @@ export interface GroupMembersMutationResult {
   readonly conversationId: string;
   readonly members: readonly GroupMember[];
   readonly entryId: string | null;
+}
+
+export interface GroupMemberPublishResult {
+  readonly conversationId: string;
+  readonly memberId: string;
+  readonly canPublish: boolean;
 }
 
 export interface GroupMemberCandidate {
@@ -83,6 +90,11 @@ export interface GroupAdminApi {
     readonly memberId: string;
     readonly idempotencyKey: string;
   }): Promise<GroupMembersMutationResult>;
+  setMemberPublish?(params: {
+    readonly conversationId: string;
+    readonly memberId: string;
+    readonly canPublish: boolean;
+  }): Promise<GroupMemberPublishResult>;
 }
 
 export interface GroupAdminPort {
@@ -119,6 +131,8 @@ export interface GroupAdminSnapshot {
   readonly create: GroupCreateMutationState;
   readonly addMember: GroupAddMemberState;
   readonly removeMember: GroupRemoveMemberState;
+  readonly publishPending: Readonly<Record<string, boolean>>;
+  readonly publishError: { readonly groupId: string; readonly memberId: string; readonly message: string } | null;
   readonly groups: Readonly<Record<string, GroupMembersEntryState>>;
   readonly createdGroups: readonly GroupHead[];
   readonly highlightedGroupId: string | null;
@@ -129,6 +143,8 @@ export const EMPTY_GROUP_ADMIN_SNAPSHOT: GroupAdminSnapshot = {
   create: { status: 'idle' },
   addMember: { status: 'idle' },
   removeMember: { status: 'idle' },
+  publishPending: {},
+  publishError: null,
   groups: {},
   createdGroups: [],
   highlightedGroupId: null,
@@ -178,11 +194,15 @@ function parseGroupMember(raw: unknown): GroupMember {
   if (raw.address !== undefined && !nonempty(raw.address)) {
     throw new GroupResponseMismatchError('群成员地址格式不正确');
   }
+  if (raw.canPublish !== undefined && typeof raw.canPublish !== 'boolean') {
+    throw new GroupResponseMismatchError('群成员发布权限格式不正确');
+  }
   return {
     memberId: raw.memberId,
     kind: raw.kind,
     displayName: raw.displayName,
     manager: raw.manager,
+    ...(typeof raw.canPublish === 'boolean' ? { canPublish: raw.canPublish } : {}),
     joinedAtMs: raw.joinedAtMs,
     addedBy: raw.addedBy,
     ...(raw.address === undefined ? {} : { address: raw.address }),
@@ -221,6 +241,22 @@ function parseMembersMutationResult(raw: unknown, expectedGroupId: string): Grou
     conversationId: raw.conversationId,
     members: raw.members.map(parseGroupMember),
     entryId: raw.entryId,
+  };
+}
+
+function parseMemberPublishResult(
+  raw: unknown,
+  expectedGroupId: string,
+  expectedMemberId: string,
+): GroupMemberPublishResult {
+  if (!isObject(raw) || raw.conversationId !== expectedGroupId
+    || raw.memberId !== expectedMemberId || typeof raw.canPublish !== 'boolean') {
+    throw new GroupResponseMismatchError('发布白名单变更应答格式不正确');
+  }
+  return {
+    conversationId: raw.conversationId,
+    memberId: raw.memberId,
+    canPublish: raw.canPublish,
   };
 }
 
@@ -285,6 +321,21 @@ export function createGroupAdminApiFromClient(
       assertMethodAvailable(access, 'conversations.members.remove', request);
       const result = await client.conversations.members.remove(request);
       return parseMembersMutationResult(result, params.conversationId);
+    },
+    async setMemberPublish(params) {
+      if (!nonempty(params.conversationId) || !nonempty(params.memberId) || typeof params.canPublish !== 'boolean') {
+        throw new Error('群聊发布权限参数不完整');
+      }
+      const setPublish = client.conversations?.members?.publish?.set;
+      if (!setPublish) throw new MethodRefusedError('conversations.members.publish.set', 'GUI_CAPABILITY_UNAVAILABLE');
+      const request = {
+        conversationId: params.conversationId,
+        memberId: params.memberId,
+        canPublish: params.canPublish,
+      };
+      assertMethodAvailable(access, 'conversations.members.publish.set', request);
+      const result = await setPublish(request);
+      return parseMemberPublishResult(result, params.conversationId, params.memberId);
     },
   };
 }
@@ -498,10 +549,16 @@ export class GroupAdminController {
     }
   }
 
-  async ensureMembersLoaded(groupId: string): Promise<GroupDetail | null> {
+  async ensureMembersLoaded(
+    groupId: string,
+    { requireManagementPermission = false }: { readonly requireManagementPermission?: boolean } = {},
+  ): Promise<GroupDetail | null> {
     if (!groupId) return null;
     const existing = this.snapshot.groups[groupId];
-    if (existing?.status === 'ready') return existing.detail;
+    if (existing?.status === 'ready'
+      && (!requireManagementPermission || existing.detail.canManageMembers !== undefined)) {
+      return existing.detail;
+    }
     if (existing?.status === 'loading') return null;
     return this.loadMembers(groupId);
   }
@@ -635,6 +692,46 @@ export class GroupAdminController {
       }
       this.update({
         removeMember: { status: 'rejected', groupId, memberId, code: classified.code, message: classified.message },
+      });
+      return null;
+    }
+  }
+
+  async setMemberPublish(groupId: string, memberId: string, canPublish: boolean): Promise<GroupMemberPublishResult | null> {
+    if (!groupId || !memberId || !this.port.api.setMemberPublish) return null;
+    const key = `${groupId}:${memberId}`;
+    if (this.snapshot.publishPending[key]) return null;
+    this.update({
+      publishPending: { ...this.snapshot.publishPending, [key]: true },
+      publishError: this.snapshot.publishError?.groupId === groupId && this.snapshot.publishError.memberId === memberId
+        ? null : this.snapshot.publishError,
+    });
+    const clearPending = () => {
+      const next = { ...this.snapshot.publishPending };
+      delete next[key];
+      return next;
+    };
+    try {
+      const result = await this.port.api.setMemberPublish({ conversationId: groupId, memberId, canPublish });
+      const current = this.snapshot.groups[groupId];
+      if (current?.detail) {
+        const members = current.detail.members.map(member => (
+          member.memberId === result.memberId ? { ...member, canPublish: result.canPublish } : member
+        ));
+        this.applyMembersMutation(groupId, members);
+      }
+      this.update({ publishPending: clearPending() });
+      return result;
+    } catch (error) {
+      const classified = classifyGroupAdminWriteError(error, '更新发布权限失败');
+      if (classified.kind === 'refused-before-dispatch') {
+        this.update({ publishPending: clearPending() });
+        this.port.reportUnavailable?.('动态发布权限', classified.refusal);
+        return null;
+      }
+      this.update({
+        publishPending: clearPending(),
+        publishError: { groupId, memberId, message: classified.message },
       });
       return null;
     }

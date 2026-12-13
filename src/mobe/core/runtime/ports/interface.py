@@ -1,17 +1,178 @@
 """Public model provider and user-delivery contracts for runtime callers and adapters."""
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from enum import StrEnum
+from dataclasses import dataclass, field
 from typing import Protocol
 
+from .adapter_spec import (
+    ADAPTER_PROVIDERS,
+    DEFAULT_ADAPTER_PROVIDER,
+    AdapterSpec,
+    is_adapter_platform,
+    is_adapter_provider,
+    split_legacy_launch_rows,
+)
+from .adapter_contracts import (
+    AgentIdentitySnapshot,
+    ClaimReceiptV1,
+    ManagementAuthorizationRefV1,
+    OrganizationAuthorizationLeaseV1,
+    OrgRef,
+)
 from .model_projection import binding_directory, execution_directory, write_settings
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+from .platform.values import (
+    AdapterInstanceRef,
+    AudienceSnapshot,
+    ChatRef,
+    DingTalkProvenanceV1,
+    DiscordProvenanceV1,
+    FrozenJsonMap,
+    FrozenJsonV1,
+    IMessageProvenanceV1,
+    MailAddressV1,
+    MailEnvelopeV1,
+    MailProvenanceV1,
+    MailRecipientV1,
+    MatrixProvenanceV1,
+    NativeAlias,
+    PlatformRefsV1,
+    PlatformScopeV1,
+    PlatformUnknownV1,
+    PrincipalRef,
+    QQProvenanceV1,
+    SlackProvenanceV1,
+    SourceProvenance,
+    TelegramProvenanceV1,
+    WeComAppProvenanceV1,
+    WeComBotProvenanceV1,
+    WeixinProvenanceV1,
+    WhatsAppProvenanceV1,
+    canonical_json_v1,
+    freeze_json_v1,
+    frozen_json_digest_v1,
+)
+from .platform.content import (
+    AttachmentBlock,
+    AttachmentHandle,
+    AuthorizedByteStream,
+    ChatContext,
+    ChatMessage,
+    MentionBlock,
+    ReplyReference,
+    RichTextBlock,
+    TextBlock,
+    UnsupportedNativeBlock,
+)
+from .platform.intents import (
+    IntentCapability,
+    IntentV1,
+)
+from .platform.driver import (
+    AdapterCloseOutcome,
+    AdapterHealth,
+    AuthorizedChatTarget,
+    CapabilityFactV1,
+    CapabilitySnapshot,
+    CustodyReceipt,
+    HydratedEvent,
+    IngressObservation,
+    IngressSink,
+    IngressUnit,
+    NativeCheckpoint,
+    NativeSubmissionOutcome,
+    NativeTargetResolution,
+    NormalizedIngress,
+    OnboardingAttempt,
+    OnboardingPreflight,
+    OperationDraft,
+    OperationDraftNode,
+    PlatformEventEnvelope,
+    RuntimeSession,
+    SealedProviderMediaRef,
+    VerifiedCallbackRequest,
+    VerifiedPlatformIdentity,
+)
+from .platform.receipts import (
+    ChatAuthorizationResourceV1,
+    InstanceAuthorizationResourceV1,
+    MailDeliveryObservation,
+    MailboxEpochV1,
+    OperationNode,
+    PartSubmission,
+    RequiredAuthorizationV1,
+    ServiceAuthorizationRefV1,
+    SmtpRecipientSubmission,
+    SmtpTransactionReceipt,
+    TargetReceipt,
+    derive_target_receipt,
+    reconcile_part_indexes,
+    retry_part_indexes,
+)
+from .platform.transport.effects import (
+    HttpEffectAttempt,
+    NativeMediaAuthority,
+    NativeMediaDenied,
+    PlatformTransportEffects,
+    TransportResourcePort,
+)
+from .platform.transport.types import (
+    HttpAccepted,
+    HttpEffectObservation,
+    HttpEffectState,
+    HttpRequestPhase,
+    NativeMediaScope,
+    ResourceCloseOutcome,
+    ResourceCloseState,
+    SealedNativeMedia,
+    WebSocketCloseObservation,
+    WebSocketCloseOrigin,
+    WebSocketLocalClose,
+)
 from .storage import (
     OwnerFileSnapshot,
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
+    StorageError,
     SpaceProtectedDocument,
     SpaceProtectedSection,
+)
+from .tailnet import (
+    AllLocal,
+    AuthoritySeed,
+    Binding,
+    BindingKind,
+    CreateReceipt,
+    DeviceKeyMaterial,
+    InviteGrant,
+    InviteReceipt,
+    JoinEntry,
+    JoinReceipt,
+    JoinStage,
+    MemberRecord,
+    MembershipSnapshot,
+    Op,
+    PreparedSpaceImport,
+    Readiness,
+    RedeemInvite,
+    ResumeReceipt,
+    RootSpace,
+    Scope,
+    SnapshotSource,
+    StatusSelection,
+    SubSpace,
+    TailnetBindPort,
+    TailnetCreatePort,
+    TailnetDeviceKeyPort,
+    TailnetError,
+    TailnetInvitePort,
+    TailnetJoinPort,
+    TailnetPort,
+    TailnetRow,
+    TailnetStatusPort,
+    UserCell,
 )
 from .user_delivery import (
     FencedBeforeAdmission,
@@ -35,9 +196,10 @@ PI_CONNECTION_KEY_ENV = "MOBE_PI_CONNECTION_KEY"
 class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, *, gateway_status: int | None = None) -> None:
         super().__init__(reason)
         self.reason = reason
+        self.gateway_status = gateway_status
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +208,38 @@ class ModelExecution:
     gateway_url: str
 
 
+@dataclass(frozen=True, slots=True)
+class DecisionModelExecution(ModelExecution):
+    gateway_key: str = field(repr=False)
+
+
+class ChatSpeaker(StrEnum):
+    SYSTEM = "system"
+    USER = "user"
+    ASSISTANT = "assistant"
+
+
+@dataclass(frozen=True, slots=True)
+class ChatTurn:
+    speaker: ChatSpeaker
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChatCompletion:
+    text: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+
+
 class ModelProviderPort(Protocol):
+    def complete_chat(
+        self, model_id: str, messages: Sequence[ChatTurn], *, temperature: float = 0.2,
+    ) -> ChatCompletion:
+        """Complete a chat using a logical model selected by the runtime."""
+        ...
+
     def list_models(self) -> tuple[str, ...]:
         """Read exact logical IDs without starting the gateway.
 
@@ -55,16 +248,39 @@ class ModelProviderPort(Protocol):
         """
         ...
 
+    def probe_decision_model(self, model_id: str) -> None:
+        """Verify one selected decision model by making one inference through the gateway."""
+        ...
+
+    def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
+        """Validate this selection and return the private worker inputs."""
+        ...
+
     def prepare_model(self, model_id: str) -> ModelExecution:
         """Ensure the gateway is serving this logical ID and return launch inputs."""
         ...
 
 
 __all__ = [
+    "AgentIdentitySnapshot",
+    "ClaimReceiptV1",
+    "ManagementAuthorizationRefV1",
+    "OrganizationAuthorizationLeaseV1",
+    "OrgRef",
+    "ADAPTER_PROVIDERS",
+    "DEFAULT_ADAPTER_PROVIDER",
+    "AdapterSpec",
+    "is_adapter_platform",
+    "is_adapter_provider",
+    "split_legacy_launch_rows",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TerminalEvidence",
     "ModelExecution",
+    "ChatCompletion",
+    "ChatSpeaker",
+    "ChatTurn",
+    "DecisionModelExecution",
     "binding_directory",
     "execution_directory",
     "write_settings",
@@ -75,8 +291,42 @@ __all__ = [
     "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "StorageError",
     "SpaceProtectedDocument",
     "SpaceProtectedSection",
+    "AllLocal",
+    "AuthoritySeed",
+    "Binding",
+    "BindingKind",
+    "CreateReceipt",
+    "DeviceKeyMaterial",
+    "InviteGrant",
+    "InviteReceipt",
+    "JoinEntry",
+    "JoinReceipt",
+    "JoinStage",
+    "MemberRecord",
+    "MembershipSnapshot",
+    "Op",
+    "PreparedSpaceImport",
+    "Readiness",
+    "RedeemInvite",
+    "ResumeReceipt",
+    "RootSpace",
+    "Scope",
+    "SnapshotSource",
+    "StatusSelection",
+    "SubSpace",
+    "TailnetBindPort",
+    "TailnetCreatePort",
+    "TailnetDeviceKeyPort",
+    "TailnetError",
+    "TailnetInvitePort",
+    "TailnetJoinPort",
+    "TailnetPort",
+    "TailnetRow",
+    "TailnetStatusPort",
+    "UserCell",
     "FencedBeforeAdmission",
     "HandoffError",
     "ReceivingJournal",
@@ -89,4 +339,98 @@ __all__ = [
     "UserDeliveryTarget",
     "is_user_target",
     "optional_receipt_text",
+    "AdapterInstanceRef",
+    "AudienceSnapshot",
+    "ChatRef",
+    "DingTalkProvenanceV1",
+    "DiscordProvenanceV1",
+    "FrozenJsonMap",
+    "FrozenJsonV1",
+    "IMessageProvenanceV1",
+    "MailAddressV1",
+    "MailEnvelopeV1",
+    "MailProvenanceV1",
+    "MailRecipientV1",
+    "MatrixProvenanceV1",
+    "NativeAlias",
+    "PlatformRefsV1",
+    "PlatformScopeV1",
+    "PlatformUnknownV1",
+    "PrincipalRef",
+    "QQProvenanceV1",
+    "SlackProvenanceV1",
+    "SourceProvenance",
+    "TelegramProvenanceV1",
+    "WeComAppProvenanceV1",
+    "WeComBotProvenanceV1",
+    "WeixinProvenanceV1",
+    "WhatsAppProvenanceV1",
+    "canonical_json_v1",
+    "freeze_json_v1",
+    "frozen_json_digest_v1",
+    "AttachmentBlock",
+    "AttachmentHandle",
+    "AuthorizedByteStream",
+    "ChatContext",
+    "ChatMessage",
+    "MentionBlock",
+    "ReplyReference",
+    "RichTextBlock",
+    "TextBlock",
+    "UnsupportedNativeBlock",
+    "IntentCapability",
+    "IntentV1",
+    "AdapterCloseOutcome",
+    "AdapterHealth",
+    "AuthorizedChatTarget",
+    "CapabilityFactV1",
+    "CapabilitySnapshot",
+    "CustodyReceipt",
+    "HydratedEvent",
+    "IngressObservation",
+    "IngressSink",
+    "IngressUnit",
+    "NativeCheckpoint",
+    "NativeSubmissionOutcome",
+    "NativeTargetResolution",
+    "NormalizedIngress",
+    "OnboardingAttempt",
+    "OnboardingPreflight",
+    "OperationDraft",
+    "OperationDraftNode",
+    "PlatformEventEnvelope",
+    "RuntimeSession",
+    "SealedProviderMediaRef",
+    "VerifiedCallbackRequest",
+    "VerifiedPlatformIdentity",
+    "ChatAuthorizationResourceV1",
+    "InstanceAuthorizationResourceV1",
+    "MailDeliveryObservation",
+    "MailboxEpochV1",
+    "OperationNode",
+    "PartSubmission",
+    "RequiredAuthorizationV1",
+    "ServiceAuthorizationRefV1",
+    "SmtpRecipientSubmission",
+    "SmtpTransactionReceipt",
+    "TargetReceipt",
+    "derive_target_receipt",
+    "reconcile_part_indexes",
+    "retry_part_indexes",
+    "HttpAccepted",
+    "HttpEffectAttempt",
+    "HttpEffectObservation",
+    "HttpEffectState",
+    "HttpRequestPhase",
+    "NativeMediaAuthority",
+    "NativeMediaDenied",
+    "NativeMediaScope",
+    "PlatformTransportEffects",
+    "ResourceCloseOutcome",
+    "ResourceCloseState",
+    "SealedNativeMedia",
+    "TransportResourcePort",
+    "WebSocketCloseObservation",
+    "WebSocketCloseOrigin",
+    "WebSocketLocalClose",
 ]

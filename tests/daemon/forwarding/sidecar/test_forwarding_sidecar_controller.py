@@ -14,6 +14,7 @@ from mobe.core.edge.services.forwarding import (
 )
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.daemon.forwarding.launch_home import direct_sidecar_home
 from tests.support.windows_suite.host import pid_alive
 
 
@@ -32,7 +33,7 @@ def _slots(tmp_path: Path) -> list[str]:
 
 def _up(tmp_path: Path) -> dict[str, object]:
     return {
-        "v": 7, "requestId": "up-fixture",
+        "v": FORWARD_PROTOCOL_VERSION, "requestId": "up-fixture",
         "op": "up",
         "keyFile": str(tmp_path / "device-key.json"),
         "membershipStore": str(tmp_path / 'membership.json'),
@@ -136,11 +137,12 @@ def test_derive_client_key_rejects_uncorrelated_v5_reply(
             "FAKE_FORWARD_RECEIPT": str(receipt),
             "FAKE_FORWARD_DERIVE_REQUEST_ID": reply_id,
         },
-        timeout=0.1,
     )
     try:
-        with pytest.raises(ForwardingSidecarError, match="response timed out"):
-            controller.derive_client_key("nodekey:" + "b" * 64)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(controller, "_timeout", 0.1)
+            with pytest.raises(ForwardingSidecarError, match="response timed out"):
+                controller.derive_client_key("nodekey:" + "b" * 64)
     finally:
         controller.close()
 
@@ -314,7 +316,7 @@ def test_daemon_starts_the_configured_candidate_sidecar_and_dials_the_slot_set(
 ) -> None:
     from mobe.core.edge.services.forwarding.slots import slot_endpoints
 
-    home = tmp_path / "home"
+    home = direct_sidecar_home(tmp_path)
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
@@ -352,7 +354,7 @@ def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
 ) -> None:
     from mobe.core.edge.services.forwarding.slots import slot_endpoints
 
-    home = tmp_path / "home"
+    home = direct_sidecar_home(tmp_path)
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", '["/missing/candidate","forward"]')
     monkeypatch.setenv("MOBE_FORWARDING_UP", json.dumps(_up(tmp_path)))
@@ -385,6 +387,7 @@ def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
     # (the relaunch timer is cancelled by _close; how many of its attempts
     # landed before that is timing and not asserted here).
     assert names[0] == "zenoh.forwarding.start_failed"
+    assert events[0][1]["errorType"] == "FileNotFoundError"
     assert "zenoh.forwarding.restarting" in names
     restarting = [
         fields for event, fields in events if event == "zenoh.forwarding.restarting"

@@ -100,7 +100,7 @@
           "company_domain",
           "glossary_company_entry"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "LICENSE": {
@@ -130,7 +130,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 9
+        "count": 5
       }
     },
     "ROADMAP.md": {
@@ -218,14 +218,6 @@
           "company_domain"
         ],
         "count": 1
-      }
-    },
-    "contract/daemon-request/openapi.json": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 18
       }
     },
     "contract/daemon-request/pi-model-connections.md": {
@@ -365,14 +357,6 @@
           "external_repo"
         ],
         "count": 1
-      }
-    },
-    "contract/wire/org-invite-short-link.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "contract/wire/trajectory.schema.json": {
@@ -834,7 +818,7 @@
           "company_domain",
           "forgejo_hosts"
         ],
-        "count": 4
+        "count": 3
       }
     },
     "docs/design/design-user-proxy-harness.md": {
@@ -1438,12 +1422,6 @@
           "forgejo_history"
         ],
         "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "docs/guides/cutover-runbook.md": {
@@ -1520,31 +1498,17 @@
       }
     },
     "docs/guides/operator-guide.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 3
-      },
       "harness-bridge": {
         "categories": [
           "external_repo",
           "forgejo_history",
           "retired_package"
         ],
-        "count": 5
+        "count": 2
       },
       "hyprial": {
         "categories": [
           "retired_package"
-        ],
-        "count": 1
-      }
-    },
-    "docs/guides/upgrade-tracks.md": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
         ],
         "count": 1
       }
@@ -1557,13 +1521,6 @@
           "github_org"
         ],
         "count": 2
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain",
-          "forgejo_hosts"
-        ],
-        "count": 4
       }
     },
     "docs/i18n/README.zh-CN.md": {
@@ -1585,7 +1542,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 9
+        "count": 6
       }
     },
     "docs/reference/ci-native-conformance-routing.md": {
@@ -1643,45 +1600,13 @@
         "count": 1
       }
     },
-    "edge/mobe-dl/README.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
-    "edge/mobe-dl/src/index.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "edge/mobe-dl/test/index.test.ts": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 23
-      }
-    },
     "edge/mobe-dl/wrangler.toml": {
       "hyprial": {
         "categories": [
           "company_domain",
           "deployed_infrastructure"
         ],
-        "count": 4
-      }
-    },
-    "gui/docs/org/interaction-design.zh-CN.md": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
+        "count": 2
       }
     },
     "gui/docs/org/prd.zh-CN.md": {
@@ -1689,7 +1614,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "gui/docs/theming.zh-CN.md": {
@@ -1700,82 +1625,12 @@
         "count": 1
       }
     },
-    "gui/src/dev/contract-mock/contract.generated.json": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 8
-      }
-    },
-    "gui/src/dev/org/fixture-data.ts": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "gui/src/features/onboarding/impl/assets/README.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
     "gui/tests/auth-client.test.ts": {
       "hyprial": {
         "categories": [
           "company_domain"
         ],
         "count": 3
-      }
-    },
-    "gui/tests/modules/dev04/org-request-lifecycle.test.tsx": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 17
-      }
-    },
-    "gui/tests/modules/dev04/org-unavailable-notify.test.tsx": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "gui/tests/native-host.test.tsx": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 3
-      }
-    },
-    "install.ps1": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "install.sh": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "packaging/clients/README.md": {
@@ -1868,35 +1723,6 @@
         "count": 1
       }
     },
-    "scripts/ci/github_publish.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 4
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "scripts/ci/r2_upload.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "scripts/ops/README.md": {
       "hyprial": {
         "categories": [
@@ -1934,94 +1760,10 @@
         "count": 2
       }
     },
-    "scripts/verify/README.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
     "scripts/verify/devcheck.sh": {
       "Hyprial": {
         "categories": [
           "github_org"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/intggate.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/onbranch.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/postmerge.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/premerge.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      }
-    },
-    "scripts/verify/tagaccept.sh": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
         ],
         "count": 1
       }
@@ -2087,15 +1829,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 3
-      }
-    },
-    "src/mobe/core/app/invites/shortlink.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
+        "count": 1
       }
     },
     "src/mobe/core/app/operations/service/__init__.py": {
@@ -2139,14 +1873,6 @@
         "count": 5
       }
     },
-    "src/mobe/core/domain/cells/kinds/org/org_directory/invite.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "src/mobe/core/domain/cells/kinds/user/device/binding/profile.py": {
       "hyprial": {
         "categories": [
@@ -2161,14 +1887,6 @@
           "company_domain"
         ],
         "count": 1
-      }
-    },
-    "src/mobe/core/edge/api/request_catalog/org/examples.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 5
       }
     },
     "src/mobe/core/runtime/agent/home/readiness_checks/path_identity.py": {
@@ -2193,7 +1911,7 @@
           "forgejo_hosts",
           "github_org"
         ],
-        "count": 2
+        "count": 1
       },
       "harness-bridge": {
         "categories": [
@@ -2204,20 +1922,6 @@
       "hyprial": {
         "categories": [
           "forgejo_hosts"
-        ],
-        "count": 1
-      }
-    },
-    "src/mobe/skills/mobe-ops/SKILL.md": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "company_domain"
         ],
         "count": 1
       }
@@ -2280,28 +1984,12 @@
         "count": 1
       }
     },
-    "tests/daemon/ipc/contracts/org/test_org_write_specs.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 15
-      }
-    },
     "tests/daemon/network/test_network_profile.py": {
       "hyprial": {
         "categories": [
           "company_domain"
         ],
-        "count": 7
-      }
-    },
-    "tests/daemon/org/network/test_org_network_service.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
+        "count": 4
       }
     },
     "tests/daemon/upgrade/test_steps.py": {
@@ -2311,22 +1999,6 @@
           "reverse_dns"
         ],
         "count": 10
-      }
-    },
-    "tests/daemon/workers/test_worker_proxy.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
-      }
-    },
-    "tests/daemon/workers/test_worker_proxy_codex_seam.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 2
       }
     },
     "tests/fixtures/agent_home_p20/tool-profile/gitconfig": {
@@ -2443,14 +2115,6 @@
         "count": 1
       }
     },
-    "tests/identity/org_directory/test_invite.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "tests/integration/actor_preservation/orgfs/test_actor_preserved_uri_construction_guard.py": {
       "hyprial": {
         "categories": [
@@ -2488,14 +2152,6 @@
       }
     },
     "tests/kernel/addressing/test_uri_construction_guard.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "tests/shell/cli/agents/claude/test_profile.py": {
       "hyprial": {
         "categories": [
           "company_domain"
@@ -2559,33 +2215,12 @@
         "count": 1
       }
     },
-    "tests/shell/cli/installation/test_cli_autoupdate.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts",
-          "github_org"
-        ],
-        "count": 7
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 2
-      }
-    },
     "tests/shell/cli/installation/test_cli_version.py": {
       "Hyprial": {
         "categories": [
           "github_org"
         ],
-        "count": 2
+        "count": 1
       }
     },
     "tests/shell/cli/lifecycle/service/test_daemon_service_cli.py": {
@@ -2624,22 +2259,6 @@
           "forgejo_history"
         ],
         "count": 2
-      }
-    },
-    "tests/shell/invites/test_invite_short_cli.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 4
-      }
-    },
-    "tests/shell/invites/test_shortlink.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 5
       }
     },
     "tests/shell/packaging/test_gui_build_hook_public_remote.py": {
@@ -2694,44 +2313,6 @@
         "count": 1
       }
     },
-    "tests/shell/updates/general/resolution/support.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 3
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      }
-    },
-    "tests/shell/updates/general/resolution/test_sources_tracks.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 6
-      },
-      "harness-bridge": {
-        "categories": [
-          "external_repo",
-          "forgejo_history"
-        ],
-        "count": 8
-      }
-    },
-    "tests/shell/upgrades/test_upgrade_isolation_guards.py": {
-      "Hyprial": {
-        "categories": [
-          "github_org"
-        ],
-        "count": 1
-      }
-    },
     "tests/support/ci/attach/test_wheel_assets.py": {
       "Hyprial": {
         "categories": [
@@ -2757,20 +2338,13 @@
       }
     },
     "tests/tooling/architecture/rename/test_repository_rename.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history",
-          "github_org"
-        ],
-        "count": 2
-      },
       "harness-bridge": {
         "categories": [
           "external_repo",
           "forgejo_history",
           "retired_package"
         ],
-        "count": 3
+        "count": 2
       },
       "hyprial": {
         "categories": [
@@ -2843,7 +2417,7 @@
         "categories": [
           "company_domain"
         ],
-        "count": 5
+        "count": 2
       }
     },
     "tests/tooling/ops/macos/test_macos_native_actor.py": {
@@ -2890,22 +2464,6 @@
           "forgejo_hosts"
         ],
         "count": 6
-      }
-    },
-    "tests/tooling/release/install/test_installers.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
-    "tests/tooling/release/install/test_transport.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
       }
     },
     "tests/tooling/release/install/test_wheels.py": {

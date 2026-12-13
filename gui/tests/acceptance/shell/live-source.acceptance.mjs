@@ -3,9 +3,12 @@
  * - Cases L (`mobe gui dev --gui-home`) and L-plain
  *   (`mobe gui --live-source --gui-home`) run over a detached temporary Git
  *   worktree of HEAD with `node_modules` symlinked to this checkout's, rewrite
- *   one label of `RailFrame.tsx` on disk, and verify HMR/reload updates the
- *   open page within 10 s without a second launch grant on the host's public
- *   origin.
+ *   one label on disk, and verify HMR/reload updates the open page within 10 s
+ *   without a second launch grant on the host's public origin.
+ * - The label is the ＋ button of the shell's sidebar toolbar
+ *   (`app/shell/Sidebar.tsx`; GUI rework F, 2026-12-09 — before it the rail
+ *   label of the deleted `components/RailFrame.tsx`). The worktree is of HEAD,
+ *   so the case exercises the committed tree only.
  * - Case L-daemon runs `mobe gui dev --gui-home` over the isolated real
  *   daemon and verifies `/docs` and "Try it out" return 200 without leaking
  *   credentials.
@@ -70,7 +73,8 @@ async function runLiveSourceBrowser(gui, guiHome, { layer }) {
     await page.goto(gui.launchUrl, { waitUntil: 'load' });
     await page.locator(CONNECTED_READY).waitFor();
     await waitFor(async () => !(await exists(gui.handoffPath)), 'consumed handoff removal', 10_000);
-    await page.getByRole('button', { name: /^聊天/ }).waitFor();
+    await page.locator('.app-frame[data-shell-page="chat"]').waitFor();
+    await page.getByRole('button', { name: '新建', exact: true }).waitFor();
     if (layer) {
       await page.locator('[data-dev-tools][data-dev-tools-source="backend"]').waitFor({ state: 'attached' });
     } else {
@@ -88,12 +92,13 @@ async function runLiveSourceBrowser(gui, guiHome, { layer }) {
     if (layer) assert.equal(typeof opened[0].devTools, 'object');
     else assert.equal(Object.hasOwn(opened[0], 'devTools'), false);
     const navigated = navigations;
-    const file = join(guiHome, 'src', 'components', 'RailFrame.tsx');
+    const file = join(guiHome, 'src', 'app', 'shell', 'Sidebar.tsx');
     const source = await readFile(file, 'utf8');
-    assert.equal(source.split("label: '聊天'").length, 2, 'the rail label is defined once');
+    const PROBE = 'icon="plus" label="新建"';
+    assert.equal(source.split(PROBE).length, 2, 'the ＋ button label is defined once');
     const started = Date.now();
-    await writeFile(file, source.replace("label: '聊天'", "label: '聊天热更'"));
-    await page.getByRole('button', { name: /^聊天热更/ }).waitFor({ timeout: 10_000 });
+    await writeFile(file, source.replace(PROBE, 'icon="plus" label="新建热更"'));
+    await page.getByRole('button', { name: '新建热更', exact: true }).waitFor({ timeout: 10_000 });
     const elapsedMs = Date.now() - started;
     await page.locator(CONNECTED_READY).waitFor();
     const granted = requests.filter((entry) => entry.path === '/daemon/session' && entry.grant);

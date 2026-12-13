@@ -14,7 +14,6 @@ import pytest
 from typer.testing import CliRunner
 
 import mobe.core.app.configuration.network_profile as network_profile
-import mobe.core.app.login.flow as login
 from mobe.core.app.configuration import identity as daemon_identity
 from mobe.core.app.configuration.home_guard import (
     ActiveDaemonHeartbeat,
@@ -23,6 +22,7 @@ from mobe.core.app.configuration.home_guard import (
     keepalive_duration_from_environment,
 )
 from mobe.core.edge.api.mcp.channel.ownership import _OwnerProcessStatus
+from mobe.identity import identity_credential_path
 from mobe.kernel import (
     MOBEHomeNotInitialized,
     PrivateAccessUnsupported,
@@ -146,7 +146,7 @@ def test_default_home_consumers_share_the_new_home_without_runtime_fallback(
     current = (tmp_path / ".mobe").resolve()
     env: dict[str, str] = {}
 
-    assert login.credential_path(env).parents[1] == current
+    assert identity_credential_path(env).parents[1] == current
     assert configured_mobe_home(env)[0] == current
     assert daemon_identity._settings_path(env, None).parent == current
     assert network_profile.profile_path(env).parent == current

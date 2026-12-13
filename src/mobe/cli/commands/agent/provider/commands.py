@@ -30,6 +30,7 @@ from typing import Any
 
 import typer
 from mobe.cli.commands.common.groups import group
+from mobe.cli.commands.common.support import OWNER_KEY_WORKER_ENV as OWNER_KEY_WORKER_ENV, require_operator_shell
 
 from mobe.error import codes
 from mobe.cli.output import CliResult, warn
@@ -173,22 +174,13 @@ def _addressed_actor(services: Any) -> str:
     return actor
 
 
-OWNER_KEY_WORKER_ENV = (
-    "MOBE_WORKER_ACTOR",
-    "MOBE_WORKER_SESSION_REF",
-    "MOBE_MANAGED_WORKER",
-)
 OWNER_SECRET_CAP_BYTES = 16384
 OWNER_KEY_NOT_LISTED_CODE = codes.PROVIDER_KEY_NOT_FOUND
 
 
 def refuse_owner_key_in_worker_shell(services: Any, *, command_label: str = "provider key") -> None:
     """Refuse an owner-key command before any IPC when a worker owns this shell."""
-    if any(os.environ.get(name) for name in OWNER_KEY_WORKER_ENV):
-        raise services.CliError(
-            codes.CALLER_NOT_AUTHORIZED,
-            f"{command_label} commands require the operator's own shell",
-        )
+    require_operator_shell(services, command_label)
 
 
 def read_owner_secret(services: Any, *, requested: bool, flag: str) -> str:
@@ -289,10 +281,6 @@ def agent_provider_login(
     One-shot, not a refresh loop: when the seeded login expires or breaks, log
     in again with the vendor CLI and re-run this command with --force.
 
-    Revoke: mobe agent provider logout <provider> --actor <NAME> removes the
-    seeded files from the agent home (the agent keeps what its harness already
-    loaded until it restarts). To invalidate the copied token itself, log out
-    with the vendor's own CLI as well.
     """
     services = get_services()
 
@@ -383,7 +371,13 @@ def seed_agent(
             **({"makeDefault": True} if make_default else {}),
         },
     )
-    return _with_revoke_hint(seeded, provider, actor)
+    return {
+        **dict(seeded),
+        "note": (
+            "seeded, not validated; when it expires, log in again with the "
+            "vendor CLI and re-run with --force"
+        ),
+    }
 
 
 @provider_app.command("default")
@@ -414,50 +408,6 @@ def agent_provider_default(
         return result
 
     services.runtime.execute(operation, json_output=json_output)
-
-
-@provider_app.command("logout")
-def agent_provider_logout(
-    provider: str = typer.Argument(..., help="Harness: claude, codex, pi, or agy (the native login files are per harness)."),
-    actor: str | None = typer.Option(
-        None,
-        "--actor",
-        help="Agent to revoke. Defaults to the agent this shell is running as.",
-    ),
-    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
-) -> None:
-    """Revoke a seeded provider login: remove its files from the agent home.
-
-    Only the files that provider's harness reads are removed; the operator's
-    own host login is untouched. A running agent keeps what its harness already
-    loaded until it restarts. To invalidate the copied token itself, also log
-    out with the vendor's own CLI.
-    """
-    services = get_services()
-
-    def operation() -> Any:
-        services = get_services()
-        target = actor or _addressed_actor(services)
-        return services.runtime.request(
-            "agent.provider.logout", {"actor": target, "provider": provider}
-        )
-
-    services.runtime.execute(operation, json_output=json_output)
-
-
-def revoke_command(provider: str, actor: str) -> str:
-    return f"mobe agent provider logout {provider} --actor {actor}"
-
-
-def _with_revoke_hint(seeded: Any, provider: str, actor: str) -> dict[str, Any]:
-    return {
-        **dict(seeded),
-        "revoke": revoke_command(provider, actor),
-        "note": (
-            "seeded, not validated; when it expires, log in again with the "
-            "vendor CLI and re-run with --force"
-        ),
-    }
 
 
 def seed_new_agent(
@@ -544,7 +494,6 @@ def seed_new_agent(
                 "state": "seeded",
                 "provider": default,
                 "files": seeded.get("files", []),
-                "revoke": seeded["revoke"],
             }
     if seed["state"] != "seeded":
         warn(

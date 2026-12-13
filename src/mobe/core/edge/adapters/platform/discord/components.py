@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
-from ..common.transport import WebSocketCloseOrigin
+from mobe.core.runtime.ports import WebSocketCloseOrigin
 
 RESUME_CLOSE_CODES = frozenset({4000, 4001, 4002, 4005, 4008})
 IDENTIFY_CLOSE_CODES = frozenset({4003, 4007, 4009})

@@ -163,14 +163,14 @@ def test_an_ownerless_home_assembles_no_port_and_stays_not_ready(
 def test_known_problem_kp120_env_owner_without_login_is_not_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Registered known problem KP-120, pinned as it is today, not as desired.
+    """Registered known problem KP-120a, pinned as it is today, not as desired.
 
     With ``MOBE_OWNER`` set the daemon serves an owner from the environment,
     but a home with no login has no owner in its identity snapshot, so the
     serving assembly installs no account port and a repeated
     ``mobe logout`` (one ``auth.logout``) is refused with DAEMON_NOT_READY
     instead of an idempotent not-logged-in.  Change this test together with
-    the KP-120 entry when the owner decides the behaviour.
+    the KP-120a entry when the owner decides the behaviour.
     """
 
     monkeypatch.setenv("MOBE_OWNER", "alice")

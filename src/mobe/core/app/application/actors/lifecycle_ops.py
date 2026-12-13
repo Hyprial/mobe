@@ -1,4 +1,4 @@
-"""Lifecycle manager start/step execution and the lifecycle.start/down IPC families.
+"""Lifecycle manager start/step execution, the internal start funnel and ``down``.
 
 The agent.start orchestration (``_ipc_agent_start``) and its B2-2/B2-3
 decision records live in the sibling ``agent_start`` package; this mixin
@@ -10,6 +10,15 @@ cell document when the worker-channel factory reads them.  The hook is
 bounded and never fails the start.  Once the launch settles it nudges member
 reconcile for the agent's cell (``nudge_member_reconcile``), so a member that
 failed on missing local facts adopts the harness this start just ran.
+
+S9 items C and E (owner rulings 2026-12-09): the public ``lifecycle.start``
+and ``lifecycle.resume.preflight`` are deleted; ``_ipc_lifecycle_start`` is
+now only the daemon-internal funnel behind ``agent.start``, the routine
+coordinator and member handover.  It keeps its name and ``method`` argument
+so those callers and the start-walk inventory scan stay unchanged; the
+argument no longer selects behaviour.  ``replaceInteractive``, its incumbent
+stop and ``_compensate_replace`` are deleted: a mode switch is ``agent stop``
+followed by ``agent start --resume``.
 """
 
 from __future__ import annotations
@@ -20,7 +29,6 @@ from typing import Any, TYPE_CHECKING
 from uuid import uuid4
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from mobe.identity import (
-    RUNTIME_INTERACTIVE,
     AgentError,
     HandoverNotice,
 )
@@ -172,18 +180,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._agent_session_domains.confirm_agent_lifecycle_receipt
             ),
         )
-        session_port = AtomicLifecycleDomainPort(
-            domain="session",
-            router=router,
-            generation=lambda: self._agent_session_domains.session.generation,
-            version=lambda: self._agent_session_domains.session.version,
-            submit_domain=self._agent_session_domains.session.submit,
-            wait_domain=self._agent_session_domains.wait_session_lifecycle,
-            retire_receipt=self._agent_session_domains.retire_session_lifecycle_receipt,
-            confirm_receipt_retired=(
-                self._agent_session_domains.confirm_session_lifecycle_receipt
-            ),
-        )
         harness_port = HarnessLifecycleDomainPort(
             failure_control=harnesses.fail_lifecycle,
             domain="harness",
@@ -263,7 +259,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         )
         manager = LifecycleCoordinator(
             self.state_db,
-            LifecyclePorts(agent_port, session_port, harness_port, route_port),
+            LifecyclePorts(agent_port, harness_port, route_port),
             router,
             event_sink=self._lifecycle_thread_event,
             live_resource=self._harness_resource_is_live,
@@ -274,7 +270,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             actor_host=self._agent_session_domains.actor_hosts.host_for("lifecycle"),
         )
         self._lifecycle_router = router
-        self._lifecycle_domain_ports = (agent_port, session_port, harness_port)
+        self._lifecycle_domain_ports = (agent_port, harness_port)
         self._route_registration = route_port
         self._routes = RouteRegistrationClient(route_port, router)
         self._lifecycle_manager = manager
@@ -412,7 +408,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._ensure_agent(
                     operation.target.actor if launch.member in (None, launch.name) else launch.name,
                     harness=launch.harness,
-                    interactive=(not launch.headless) or (operation.target.session is not None),
+                    interactive=not launch.headless,
                     cwd=launch.cwd,
                     args=launch.args,
                     provider=launch.model_provider,
@@ -539,25 +535,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             "lastError": manager.last_error,
         }
 
-    def _compensate_replace(
-        self, actor_uri: str, spec: HarnessLaunchSpec
-    ) -> None:
-        """Best effort: remove a failed switch's headless intent/binding."""
-
-        try:
-            self.desired_state.remove_harness(spec.harness, spec.name, member=spec.member)
-        except Exception as error:  # noqa: BLE001 - preserve the start failure
-            self._log(
-                "warn",
-                "agents",
-                "agent.switch.compensation_failed",
-                actor=actor_uri,
-                harness=spec.harness,
-                agent_name=spec.name,
-                detail=str(error)[:300],
-            )
-        self._agent_liveness.release(actor_uri)
-
     def _create_record_before_start(
         self, spec: HarnessLaunchSpec, *, fenced: bool = False
     ) -> None:
@@ -617,8 +594,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         handover_sources: tuple[tuple[str, str | None], ...] = (),
         handover_entity_token: str | None = None,
     ) -> Any:
-        resume_preflight = method == "lifecycle.resume.preflight"
-        if not resume_preflight and params.get("executionRuntime") is not None:
+        if params.get("executionRuntime") is not None:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
                 "executionRuntime is unsupported; smolvm runtime has been retired",
@@ -693,24 +669,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if expected_entity_token is not None and (registered_agent is None or registered_agent.entity_token != expected_entity_token):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
         spec = replace(spec, args=effective_args)
-        if resume_preflight:
-            resume_ref = _required_string(params.get("sessionRef"), "sessionRef")
-            self._require_resumable_session(spec, resume_ref)
-            existing_agent = registered_agent
-            if existing_agent is None:
-                raise DaemonRequestError(
-                    ipc_errors.AGENT_NOT_FOUND,
-                    f"cannot resume {harness} session {resume_ref!r}: "
-                    f"no existing agent named {name!r}",
-                )
-            return {
-                "ok": True,
-                "resumable": True,
-                "harness": harness,
-                "name": name,
-                "sessionRef": resume_ref,
-                "agentSnapshot": existing_agent.to_json(),
-            }
         if "sessionRef" not in params:
             # A managed restart reuses the desired spec but lifecycle.start
             # rebuilds it from the IPC payload.  Keep a session ref learned
@@ -732,12 +690,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 "start cannot create a foreign-owner entity; use transfer receive",
             )
         resume_ref = spec.session_ref if "sessionRef" in params else None
-        if params.get("replaceInteractive") is True and resume_ref is None:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                "replaceInteractive requires sessionRef; a switch must preserve "
-                "the conversation",
-            )
         if resume_ref is not None:
             self._require_resumable_session(spec, resume_ref)
         home_receipt = self._prepare_managed_agent_home(registered_agent)
@@ -771,29 +723,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 entity_token=agent_for_restore.entity_token,
                 suppressed=False,
             )
-        replaced_interactive = False
-        if params.get("replaceInteractive") is True:
-            incumbent = self._agent_liveness.live_binding(actor_uri)
-            if incumbent is not None and incumbent.runtime == RUNTIME_INTERACTIVE:
-                # The caller explicitly asked for this actor's interactive
-                # connector to step aside.  The daemon proves the carrier's
-                # PID/birth fence, signals it, and waits for exit before the
-                # route is unregistered; the same sessionRef then follows into
-                # the headless start below.
-                self._stop_agent_runtime(
-                    actor_uri, keep=None, terminate_interactive=True
-                )
-                self._agent_liveness.release(actor_uri)
-                replaced_interactive = True
-                self._log(
-                    "info",
-                    "agents",
-                    "agent.binding.replaced",
-                    actor=actor_uri,
-                    previousRuntime=incumbent.runtime,
-                    previousSessionId=incumbent.session_id,
-                    harness=harness,
-                )
+        if resume_ref is not None and not spec.headless:
+            self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
@@ -808,8 +739,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             ))
             result = self._run_lifecycle_operation(operation)
         except DaemonRequestError as start_error:
-            if replaced_interactive:
-                self._compensate_replace(actor_uri, spec)
             raise self._start_failure_with_harness_error(spec, start_error) from start_error
         established_ref = resume_ref
         if resume_ref is not None:
@@ -825,12 +754,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     **({"stopped_undo": operation} if retained_stopped_launch is not None else {}),
                 )
             except DaemonRequestError as resume_error:
-                if replaced_interactive:
-                    self._compensate_replace(actor_uri, spec)
                 raise self._start_failure_with_harness_error(
                     spec, resume_error, last_error=last_error
                 ) from resume_error
         readiness_confirmed = self._observe_start_readiness(spec.harness, name, member=spec.member)
+        self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec))
         if readiness_confirmed and handover_sources:
             from .agent_start.orchestrator import confirm_member_handover
             confirm_member_handover(self, spec, operation_id, handover_entity_token, handover_sources)

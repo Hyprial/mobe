@@ -1,6 +1,14 @@
 # Decision record (W2B-1, 2026-11-21):
 # - Derives _accept_reserve_fd_supported from mobe.kernel.local_ipc_path_limit()
 #   is not None (POSIX AF_UNIX socket accept reserve vs Windows named pipe).
+# Decision record (C1 A, 2026-12-08):
+# - The account sign-in status read joins auth.operation.get as a parked read:
+#   its deadline is waitSeconds + 15 for 0 < waitSeconds <= 900, else the default.
+# - It also runs under a request cancellation, so a client that disconnects
+#   ends the daemon's wait.
+# Decision record (2026-12-10):
+# - The credential probe request was removed, so the sign-in status read is
+#   the only cancellable request.
 """The Unix-socket IPC server: accept loop, client workers, response framing and timed handling."""
 
 from __future__ import annotations
@@ -54,6 +62,10 @@ _IPC_ACCEPT_RETRY_MAX = 1.0
 _IPC_CLIENT_IDLE_TIMEOUT = 15.0
 
 _IPC_REQUEST_TIMEOUT = 90.0
+
+_PARKED_READS = frozenset({"auth.operation.get", "user.provider.login.status"})
+
+_CANCELLABLE_REQUESTS = frozenset({"user.provider.login.status"})
 
 _IPC_RESPONSE_WRITE_TIMEOUT = 15.0
 
@@ -587,12 +599,12 @@ class _IpcServerMixin:
         }
 
     @staticmethod
-    def _auth_operation_get_timeout(line: bytes) -> float | None:
+    def _parked_read_timeout(line: bytes) -> float | None:
         try:
             request = json.loads(line)
         except (UnicodeDecodeError, json.JSONDecodeError):
             return None
-        if not isinstance(request, dict) or request.get("method") != "auth.operation.get":
+        if not isinstance(request, dict) or request.get("method") not in _PARKED_READS:
             return None
         params = request.get("params")
         if not isinstance(params, dict):
@@ -626,7 +638,7 @@ class _IpcServerMixin:
         def invoke() -> None:
             self._ipc_peer.pid = peer_pid
             try:
-                if method == "agent.secret.provider-test":
+                if method in _CANCELLABLE_REQUESTS:
                     with request_cancellation(cancellation):
                         result.response = self._response(line) if handler is None else handler()
                 else:
@@ -643,15 +655,13 @@ class _IpcServerMixin:
             daemon=True,
         ).start()
         wait_timeout = (
-            self._auth_operation_get_timeout(line)
-            if method == "auth.operation.get"
-            else None
+            self._parked_read_timeout(line) if method in _PARKED_READS else None
         )
         timeout = (
             wait_timeout
             if wait_timeout is not None
             else MEMBERSHIP_BUDGETS["join-ipc"].seconds
-            if method in {"org.join", "org.execute"}
+            if method == "org.join"
             else TELEPORT_BUDGET.ipc_seconds
             if method == "teleport.run"
             else _IPC_REQUEST_TIMEOUT

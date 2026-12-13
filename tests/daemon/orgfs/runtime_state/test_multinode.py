@@ -27,8 +27,14 @@ def _space(peers: Peers, *names: str) -> tuple[list[Peer], str]:
     for node in nodes[1:]:
         owner.fs.invite(space.space_id, node.author, "rw")
     for node in nodes[1:]:
+        eventually(lambda node=node: _assert_announced(node, space.space_id, owner.node_id))
         assert node.fs.join(space.space_id) == space
     return nodes, space.space_id
+
+
+def _assert_announced(peer: Peer, space_id: str, holder: str) -> None:
+    assert peer.runtime is not None
+    assert holder in peer.runtime._holder_snapshot(space_id)
 
 
 def _same(nodes: list[Peer], space_id: str) -> None:

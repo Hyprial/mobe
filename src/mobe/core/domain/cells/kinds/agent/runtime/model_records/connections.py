@@ -1,8 +1,9 @@
 """Versioned local model connections share the Secret record and its write lock.
 
-Connection identity is unrelated to model-vendor names and model identifiers. Only
-an explicit configuration write migrates a legacy route. Launch admission is
-separate; this record does not grant a credential or enable a harness mode.
+Connection identity is unrelated to model-vendor names and model identifiers. The
+daemon reads saved connections and preserves them across key rotation; it no longer
+creates, edits or migrates them. Launch admission is separate; this record does not
+grant a credential or enable a harness mode.
 """
 
 from __future__ import annotations
@@ -48,7 +49,7 @@ def integer(value: object, minimum: int = 0) -> int:
 def validate_key(value: object) -> None:
     if (not isinstance(value, str) or not 1 <= len(value) <= 16384
             or any(not 33 <= ord(char) <= 126 for char in value)):
-        raise InvalidConnection("model connection requires a usable saved field")
+        raise ValueError("model connection requires a usable saved field")
 
 
 def configuration(value: object) -> dict[str, object]:
@@ -106,11 +107,3 @@ class ModelConnection:
         configuration({key: value[key] for key in ("version", "endpoint", "protocol", "profile", "preset")})
         return cls(value["endpoint"], value["protocol"], value["profile"],
                    value["connectionRef"], value["configRevision"], value["preset"]["id"], value["preset"]["version"])
-
-
-class ConnectionConflict(ValueError):
-    """The stored connection changed since the operator read its revision."""
-
-
-class InvalidConnection(ValueError):
-    """A new connection lacks a usable credential; no replacement is written."""

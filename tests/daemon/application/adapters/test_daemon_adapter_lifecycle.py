@@ -174,7 +174,7 @@ def test_provider_lifecycle_rejects_lark_without_persisting_desired_state(
     app._presence = object()  # type: ignore[assignment]
 
     with pytest.raises(DaemonRequestError, match="mobe adapter start") as failure:
-        app.handle("lifecycle.start", {"provider": "lark", "name": "wrong-seam"})
+        app._ipc_lifecycle_start("lifecycle.start", {"provider": "lark", "name": "wrong-seam"})  # noqa: SLF001
 
     assert failure.value.code == "USE_ADAPTER_COMMAND"
     assert app.desired_state.load().harnesses == ()

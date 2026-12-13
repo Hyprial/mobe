@@ -6,6 +6,9 @@ Decision record:
   on another actor never keeps a dead actor's claim alive.
 - Lock ordering: ``_origin_session_current`` reads only the leaf-lock session
   projection (``read_sessions()``) and never calls back into inbox.
+- S9 layer F (2026-12-09) deleted the SessionActor and its projection, so
+  ``_origin_session_current`` is always False and a session origin claim
+  never stays live through it; the inbox callback keeps its signature.
 - Non-holding readers (local principal and ``worker-ref`` without an active
   headless claim) yield to other holders without minting new claims.
 - I5-3B P1 fixes: interactive admission is fail-closed when ``_cell_delivery``
@@ -52,20 +55,9 @@ class _OriginCustodyMixin:
     """Application helper mixin; state owner is DaemonApplication."""
 
     def _origin_session_current(self, actor: str, session_ref: str) -> bool:
-        """Leaf-lock read proving ``(actor, session_ref)`` still holds a session."""
+        """No session projection exists, so no ``(actor, session_ref)`` holds one."""
 
-        domains = getattr(self, "_agent_session_domains", None)
-        if domains is None:
-            return False
-        session_domain = getattr(domains, "session", None)
-        reader = getattr(session_domain, "read_sessions", None)
-        if not callable(reader):
-            return False
-        return any(
-            session.session_ref == session_ref
-            and _same_actor_or_owner_relocated(session.actor, actor)
-            for session in reader()
-        )
+        return False
 
     def _classify_origin_claimant(
         self, caller: Any, params: Mapping[str, object]

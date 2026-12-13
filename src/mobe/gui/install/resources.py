@@ -13,8 +13,10 @@ intranet host).  The build hook accepts it through
 ``MOBE_BUILD_SOURCE_REMOTE`` and nothing else
 (``validate_build_source_remote``); the release-side wheel verifiers load this
 file by path and refuse any other ``sourceRemote``.  The snapshot stamp writer
-in ``scripts/ci/github_publish.py`` keeps its own literal, pinned equal to this
-constant by ``tests/shell/packaging/test_gui_build_hook_public_remote.py``.
+retired with the Forgejo publish line on 2026-12-11; its literal was the third
+definition pinned by ``tests/shell/packaging/test_gui_build_hook_public_remote.py``
+and left no replacement assertion, because the stamp reader never compares the
+stamp remote with this constant.
 
 This module must stay standard-library only: the release scripts load it by
 path outside the project environment, under the publish runner's system

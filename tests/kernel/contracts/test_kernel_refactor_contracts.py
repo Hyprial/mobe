@@ -55,6 +55,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "DrainReport",
         "ExpectedActorError",
         "STATE_AUTHORITY",
+        "release_off_turn",
     ),
     "mobe.core.engine.contracts": ("ActorSpec", "AdmissionResult"),
     "mobe.core.engine.effects": ("EffectCompleted", "EffectLane", "EffectRequest"),
@@ -103,6 +104,12 @@ _LAZY_EXPORTS_BY_MODULE = {
         "usage_refreshed_payload",
         "worker_cleanup_complete_event_payload",
     ),
+    "mobe.kernel.impl.contracts.daemon.request_declarations": (
+        "daemon_request_declarations",
+        "daemon_request_examples",
+    ),
+    "mobe.kernel.impl.contracts.json_schema": ("SchemaValidator",),
+    "mobe.kernel.impl.ipc.gui_host": ("GuiRuntimeHost",),
 }
 
 

@@ -1,3 +1,13 @@
+# Decision record (KP-404, 2026-12-09):
+# - Owner-side background sync pulls (such as requester-ahead pull-back when
+#   the member syncs from the owner, or maintain/rerun background sweeps) run
+#   through the same sync pull path as an explicit owner.sync_from("node-member").
+# - When a background pull already imported the birth records before the
+#   explicit sync_from call, sync_from returns 0; both paths therefore verify
+#   convergence with one _eventually(lambda: _assert_true(... == BIRTH_TEXT))
+#   check (retrying on OrgFsError / AssertionError) instead of asserting
+#   imported > 0, while keeping every atomic-birth projection and follow-up
+#   mutation assertion unchanged.
 """Cross-node document births must project as one atomic ``created`` version.
 
 Defect archive: hq notes/defect-work-item-birth-2026-10-09.md.  A member's
@@ -22,6 +32,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRunti
 from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 
 from ..support import (
+    _assert_true,
     _eventually,
     _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
@@ -60,10 +71,13 @@ def _bind_pair(tmp_path, monkeypatch: pytest.MonkeyPatch):
     return owner, member, owner_transport, member_transport
 
 
-def test_sync_pull_birth_is_one_created_version_with_content(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The production trigger: anti-entropy pages deliver tree before content."""
+def _run_sync_pull_birth(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    trigger_background_pull: bool = False,
+) -> int:
+    """Exercise sync-pull atomic birth and return explicit sync_from import count."""
 
     owner, member, owner_transport, member_transport = _bind_pair(tmp_path, monkeypatch)
     try:
@@ -86,10 +100,19 @@ def test_sync_pull_birth_is_one_created_version_with_content(
             (len(BIRTH_TEXT.encode()), "created")
         ], "origin-side birth must stay one atomic created version"
 
+        if trigger_background_pull:
+            member._meshes[space.space_id].sync_from("node-owner")
+            _eventually(
+                lambda: _assert_true(
+                    owner.facade.read_text(space.space_id, node_ref)[0] == BIRTH_TEXT
+                )
+            )
+
         imported = owner._meshes[space.space_id].sync_from("node-member")
-        assert imported > 0
         _eventually(
-            lambda: owner.facade.read_text(space.space_id, node_ref)[0] == BIRTH_TEXT
+            lambda: _assert_true(
+                owner.facade.read_text(space.space_id, node_ref)[0] == BIRTH_TEXT
+            )
         )
         assert _change_sizes(owner, space.space_id, created.node_id) == [
             (len(BIRTH_TEXT.encode()), "created")
@@ -115,11 +138,31 @@ def test_sync_pull_birth_is_one_created_version_with_content(
             (len(BIRTH_TEXT.encode()), "created"),
             (len(REVISED_TEXT.encode()), "modified"),
         ]
+        return imported
     finally:
         member.close()
         owner.close()
         member_transport.close()
         owner_transport.close()
+
+
+def test_sync_pull_birth_is_one_created_version_with_content(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The production trigger: anti-entropy pages deliver tree before content."""
+
+    _run_sync_pull_birth(tmp_path, monkeypatch)
+
+
+def test_sync_pull_birth_after_background_pull_is_one_created_version_with_content(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KP-404: requester-ahead background sync pull before explicit sync_from."""
+
+    imported = _run_sync_pull_birth(
+        tmp_path, monkeypatch, trigger_background_pull=True
+    )
+    assert imported == 0
 
 
 def test_live_push_birth_is_one_created_version_with_content(

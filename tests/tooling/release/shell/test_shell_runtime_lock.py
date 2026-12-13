@@ -1,4 +1,11 @@
-"""shell-6.md §D.4 6c-1: the python-build-standalone lock of the macOS package."""
+"""shell-6.md §D.4 6c-1: the python-build-standalone lock of the desktop packages.
+
+History: originally locked macOS arm64 and Linux x86-64 only (no Windows target).
+Owner lifted "Windows 不排期" on 2026-11-21 and ordered five-platform packaging
+(including Windows x86-64 NSIS in S3) on 2026-12-09, so ``runtime-lock.json``
+now locks ``aarch64-apple-darwin``, ``x86_64-unknown-linux-gnu``, and
+``x86_64-pc-windows-msvc``.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +27,11 @@ def _lock() -> dict:
 def test_lock_names_a_verified_pbs_asset_per_target() -> None:
     stage = load("stage_runtime")
     lock = stage.load_lock(LOCK)
-    assert set(lock["targets"]) == {"aarch64-apple-darwin", "x86_64-unknown-linux-gnu"}
+    assert set(lock["targets"]) == {
+        "aarch64-apple-darwin",
+        "x86_64-unknown-linux-gnu",
+        "x86_64-pc-windows-msvc",
+    }
     for target, entry in lock["targets"].items():
         assert entry["url"].startswith(f"{PBS_PREFIX}{lock['pbsTag']}/")
         asset = entry["url"].rsplit("/", 1)[1].replace("%2B", "+")
@@ -36,9 +47,10 @@ def test_macos_entry_is_the_arm64_wheel_tag() -> None:
     assert entry["pythonPlatform"] == "aarch64-apple-darwin"
 
 
-def test_no_windows_target() -> None:
-    names = " ".join(_lock()["targets"]).lower()
-    assert "windows" not in names and "msvc" not in names
+def test_windows_entry_is_the_amd64_wheel_tag() -> None:
+    entry = _lock()["targets"]["x86_64-pc-windows-msvc"]
+    assert entry["wheelPlatform"] == "win_amd64"
+    assert entry["pythonPlatform"] == "x86_64-pc-windows-msvc"
 
 
 @pytest.mark.parametrize(

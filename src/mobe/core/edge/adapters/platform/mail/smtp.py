@@ -9,7 +9,7 @@ import smtplib
 import ssl
 from collections.abc import Callable, Mapping, Sequence
 
-from ..contracts import SmtpRecipientSubmission, SmtpTransactionReceipt
+from mobe.core.runtime.ports import SmtpRecipientSubmission, SmtpTransactionReceipt
 from .models import MailConnectionConfig, MailCredentialResolver, MailCredentials
 from .state import MailStateStore
 

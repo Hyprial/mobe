@@ -37,10 +37,10 @@ export function validateOrgName(raw: string): string | null {
   return null;
 }
 
-export function validateAccount(raw: string): string | null {
-  return raw.trim() ? null : '请填写成员账号';
-}
-
 export function validateInviteLink(raw: string): string | null {
   return raw.trim() ? null : '请粘贴邀请链接';
+}
+
+export function validateOrgAddress(raw: string): string | null {
+  return raw.trim() ? null : '请粘贴组织地址';
 }

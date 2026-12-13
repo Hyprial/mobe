@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-from mobe.core.edge.adapters.platform.contracts import AdapterCloseOutcome, AdapterHealth
+from mobe.core.runtime.ports import AdapterCloseOutcome, AdapterHealth
 
 
 class LifecycleConflict(ValueError):

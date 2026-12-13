@@ -3,7 +3,7 @@
 #   on the daemon's `ActorHostRegistry.host_for("org-cell")` and stopped when
 #   left, deleted, unknown or detached on shutdown.
 # - Wraps existing `OrgNetworkService` operations (create, repair, invite, join,
-#   execute, leave, remove, delete, network,
+#   leave, remove, delete, network,
 #   publish_self, process_leave_requests) without changing external payloads or
 #   error codes.
 # - Uses non-blocking `actor.tell(...)` plus bounded `Event.wait(timeout=...)`
@@ -17,6 +17,12 @@
 #   `spaceId`, not by a post-delete ownership snapshot: a `deleted` marker
 #   makes the org read as not writable, and `retire_owner_org_cell` only
 #   touches the cell keyed by this node's own authority.
+# - org_leave spans two turns (KP-213 runtime guard, 2026-12-08): the first
+#   validates and persists the confirmed departure as `orgfs-pending`; the
+#   departure notice (a sidecar round trip) and the replica discard (blob
+#   authority calls, effect lane joins) run on the caller's thread between
+#   the turns; the second turn records `complete`. The caller still gets
+#   `complete` from one org.leave call.
 """Per-org ``OrgCellActor`` wrapping org membership/network services and roster state."""
 
 from __future__ import annotations
@@ -31,7 +37,6 @@ from typing import Any
 
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     snapshot_sub_org_status,
-    verify_parent_chain_confirmed_member,
 )
 from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     OrgCellRoster,
@@ -321,21 +326,27 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_invite(self, user: str) -> dict[str, Any]:
+    def org_invite(self) -> dict[str, Any]:
         def _op() -> dict[str, Any]:
-            pre_snap = self._refresh_snapshot()
-            if pre_snap.writable and pre_snap.space_id is not None:
-                from mobe.core.app.composition.cells import cell_runtime
+            result = self._service_factory().invite(self._org)
+            self._refresh_snapshot()
+            return result
 
-                verify_parent_chain_confirmed_member(
-                    self._app,
-                    runtime=cell_runtime(self._app),
-                    org=self._org,
-                    space_id=pre_snap.space_id,
-                    uid_ref=None,
-                    username=user.removeprefix("user:").strip(),
-                )
-            result = self._service_factory().invite(self._org, user)
+        return self._dispatch(_op)
+
+    def org_request_policy_prepare(self, accept: bool) -> Any:
+        def _op() -> Any:
+            return self._service_factory().prepare_request_policy_set(self._org, accept)
+
+        return self._dispatch(_op)
+
+    def org_request_policy_commit(
+        self, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
+    ) -> dict[str, Any]:
+        def _op() -> dict[str, Any]:
+            result = self._service_factory().commit_request_policy_set(
+                self._org, accept, issuer=issuer, mailbox_id=mailbox_id
+            )
             self._refresh_snapshot()
             return result
 
@@ -350,15 +361,6 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_execute(self, link: str) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            service = self._service_factory()
-            result = service.execute(link)
-            self._refresh_snapshot(retired=False)
-            return result
-
-        return self._dispatch(_op)
-
     def org_leave(
         self,
         *,
@@ -366,17 +368,28 @@ class OrgCellActor:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            result = self._service_factory().leave(
+        def _prepare() -> dict[str, Any]:
+            result = self._service_factory().leave_prepare(
                 self._org,
                 confirmed=confirmed,
                 operation_id=operation_id,
                 device_ids=device_ids,
             )
-            self._refresh_snapshot(retired=result.get("phase") == "complete")
+            if result.get("phase") != "orgfs-pending":
+                self._refresh_snapshot(retired=result.get("phase") == "complete")
             return result
 
-        return self._dispatch(_op)
+        result = self._dispatch(_prepare)
+        if result.get("phase") != "orgfs-pending":
+            return result
+        self._service_factory().leave_settle(self._org, result["operationId"])
+
+        def _complete() -> dict[str, Any]:
+            receipt = self._service_factory().leave_complete(self._org, result["operationId"])
+            self._refresh_snapshot(retired=True)
+            return receipt
+
+        return self._dispatch(_complete)
 
     def org_remove(
         self,

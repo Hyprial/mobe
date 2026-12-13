@@ -26,11 +26,11 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.sealed_envelope import SealedEnvelope as SealedEnvelope
     from mobe.core.domain.cells.kinds.user.user_key import UserKey as UserKey
     from mobe.core.domain.cells.kinds.user.user_key.encryption import EncryptionKey as EncryptionKey
-    from mobe.core.domain.cells.adapter_contracts import AgentIdentitySnapshot as AgentIdentitySnapshot
-    from mobe.core.domain.cells.adapter_contracts import ClaimReceiptV1 as ClaimReceiptV1
-    from mobe.core.domain.cells.adapter_contracts import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
-    from mobe.core.domain.cells.adapter_contracts import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
-    from mobe.core.domain.cells.adapter_contracts import OrgRef as OrgRef
+    from mobe.core.runtime.ports import AgentIdentitySnapshot as AgentIdentitySnapshot
+    from mobe.core.runtime.ports import ClaimReceiptV1 as ClaimReceiptV1
+    from mobe.core.runtime.ports import ManagementAuthorizationRefV1 as ManagementAuthorizationRefV1
+    from mobe.core.runtime.ports import OrganizationAuthorizationLeaseV1 as OrganizationAuthorizationLeaseV1
+    from mobe.core.runtime.ports import OrgRef as OrgRef
     from mobe.core.domain.cells.authorization import AuthorizationMechanism as AuthorizationMechanism
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_NAMESPACE as BINDING_URI_NAMESPACE
     from mobe.core.domain.cells.kinds.user.device import BINDING_URI_PREFIX as BINDING_URI_PREFIX
@@ -198,6 +198,29 @@ if TYPE_CHECKING:
         LEGACY_USER_KEYS_DIR as LEGACY_USER_KEYS_DIR,
         OnboardingSubject as OnboardingSubject,
     )
+    from mobe.core.domain.cells.kinds.user.interface import (
+        MailboxCapabilityMissing as MailboxCapabilityMissing,
+        MailboxClosed as MailboxClosed,
+        MailboxClosedError as MailboxClosedError,
+        MailboxConflict as MailboxConflict,
+        MailboxCreated as MailboxCreated,
+        MailboxError as MailboxError,
+        MailboxHttpRequest as MailboxHttpRequest,
+        MailboxNotFound as MailboxNotFound,
+        MailboxNotLoggedIn as MailboxNotLoggedIn,
+        MailboxPrincipal as MailboxPrincipal,
+        MailboxPrincipalMismatch as MailboxPrincipalMismatch,
+        MailboxRateLimited as MailboxRateLimited,
+        MailboxReplyReceipt as MailboxReplyReceipt,
+        MailboxRequestItem as MailboxRequestItem,
+        MailboxRequestPage as MailboxRequestPage,
+        MailboxRequestReceipt as MailboxRequestReceipt,
+        MailboxRequestView as MailboxRequestView,
+        MailboxUnauthorized as MailboxUnauthorized,
+        MailboxUnavailable as MailboxUnavailable,
+        MailboxWireContract as MailboxWireContract,
+        OrgRequestMailboxPort as OrgRequestMailboxPort,
+    )
     from mobe.core.domain.cells.kinds.user.onboarding.logout import (
         LOGIN_ARTIFACT_LABELS as LOGIN_ARTIFACT_LABELS, LOGIN_SETTINGS_FIELDS as LOGIN_SETTINGS_FIELDS, LogoutArtifacts as LogoutArtifacts, LogoutCredentialUnreadable as LogoutCredentialUnreadable,
         LogoutError as LogoutError, LogoutPartialRemoval as LogoutPartialRemoval, LogoutPermissionDenied as LogoutPermissionDenied, LogoutSettingsUnreadable as LogoutSettingsUnreadable,
@@ -304,16 +327,11 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.users.store._store import UserStore as UserStore
     from mobe.core.domain.cells.kinds.user.users.store._base import UserStoreError as UserStoreError
     from mobe.core.domain.cells.kinds.agent.runtime.visibility import VisibilityError as VisibilityError
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import (
-        WORKER_PROXY_FIELDS as WORKER_PROXY_FIELDS, WORKER_PROXY_SETTINGS_KEY as WORKER_PROXY_SETTINGS_KEY,
-    )
     from mobe.core.app.pac.pac_errors import (
         WORKFLOW_REMOTE_OWNER_UNSUPPORTED as WORKFLOW_REMOTE_OWNER_UNSUPPORTED, WORKFLOW_WORKER_RECEIPT_MISMATCH as WORKFLOW_WORKER_RECEIPT_MISMATCH,
     )
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import WorkerProxyError as WorkerProxyError
     from mobe.core.domain.cells.kinds.user.device import address_path as address_path
     from mobe.core.domain.cells.kinds.agent.runtime.context import agent_home_mode as agent_home_mode
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import ambient_proxy_absent as ambient_proxy_absent
     from mobe.core.runtime.agent.home.environment import apply_runtime_environment_profile as apply_runtime_environment_profile
     from mobe.core.runtime.agent.home.readiness import (
         ReadinessError as ReadinessError, ToolDeclaration as ToolDeclaration, assess_agent_readiness as assess_agent_readiness, parse_tool_declaration as parse_tool_declaration,
@@ -323,7 +341,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.environment import resolve_agent_secrets as resolve_agent_secrets
     from mobe.core.runtime.agent.home.native_credential import (
         NativeCredentialError as NativeCredentialError, NATIVE_CREDENTIAL_FILES as NATIVE_CREDENTIAL_FILES, install_native_credential as install_native_credential, install_native_credential_set as
-        install_native_credential_set, inspect_native_credentials as inspect_native_credentials, remove_native_credentials as remove_native_credentials, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
+        install_native_credential_set, native_secrets_root as native_secrets_root, prepare_legacy_claude_native_root as
         prepare_legacy_claude_native_root,
     )
     from mobe.core.domain.cells.kinds.org.org_directory import bootstrap_yaml as bootstrap_yaml
@@ -345,9 +363,8 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.agent.runtime.visibility import explain_target as explain_target
     from mobe.core.app.identity.impl.identity_slug import identity_slug as identity_slug
     from mobe.core.domain.cells.kinds.org.org_directory import (
-        invite_deep_link as invite_deep_link, invite_https_url as invite_https_url, is_org_acl_space as is_org_acl_space, is_org_directory_space as is_org_directory_space,
+        invite_deep_link as invite_deep_link, is_org_acl_space as is_org_acl_space, is_org_directory_space as is_org_directory_space,
     )
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import launch_worker_proxy_route as launch_worker_proxy_route
     from mobe.core.domain.cells.kinds.agent.migration.entry import load_packaged_support_matrix as load_packaged_support_matrix
     from mobe.core.domain.cells.kinds.agent.runtime.visibility import may_send as may_send
     from mobe.core.domain.cells.kinds.agent.registry._base import (
@@ -365,7 +382,6 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.device import (
         read_device_record as read_device_record, read_machine_binding as read_machine_binding,
     )
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import read_worker_proxy as read_worker_proxy
     from mobe.core.domain.cells.kinds.agent.runtime.capabilities import runtime_capabilities as runtime_capabilities
     from mobe.core.domain.cells.kinds.agent.runtime.context import shared_credential_status as shared_credential_status
     from mobe.core.runtime.agent.home.provisioner import snapshot_home_payload as snapshot_home_payload
@@ -380,7 +396,6 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.device import (
         write_device_record as write_device_record, write_machine_binding as write_machine_binding,
     )
-    from mobe.core.domain.cells.kinds.agent.state.worker_proxy import write_worker_proxy_field as write_worker_proxy_field
     from mobe.core.domain.cells.kinds.agent.addressing import (
         id_form_minting as id_form_minting, name_taken_remedy as name_taken_remedy,
         official_agent_uri as official_agent_uri, resolve_local_actor as resolve_local_actor,
@@ -405,6 +420,9 @@ __all__ = [
     'IdentityCredentialService', 'IdentityError', 'IdentityPublicState', 'IdentityRecordError', 'IdentitySnapshot', 'IdentityTransactionBusy', 'IdentityTransactionLock', 'IdentityWorkerError',
     'IdentityWorkerProtocolError', 'IdentityWorkerUnavailable', 'OnboardingSubject', 'InvalidAgentNameError', 'InviteError', 'InviteLink', 'LEAVES_DIR', 'LEGACY_BUSINESS_DATABASES', 'LEGACY_BUSINESS_TEXT_FILES', 'LEGACY_DEVICE_STATE_FILES', 'LEGACY_UNBOUND_REASON', 'LEGACY_USER_KEYS_DIR', 'LOGIN_ARTIFACT_LABELS', 'LOGIN_FILENAME', 'LOGIN_SETTINGS_FIELDS',
     'LogoutArtifacts', 'LogoutCredentialUnreadable', 'LogoutError', 'LogoutPartialRemoval', 'LogoutPermissionDenied', 'LogoutSettingsUnreadable', 'MachineBinding',
+    'MailboxCapabilityMissing', 'MailboxClosed', 'MailboxClosedError', 'MailboxConflict', 'MailboxCreated', 'MailboxError', 'MailboxHttpRequest', 'MailboxNotFound', 'MailboxNotLoggedIn',
+    'MailboxPrincipal', 'MailboxPrincipalMismatch', 'MailboxRateLimited', 'MailboxReplyReceipt', 'MailboxRequestItem',
+    'MailboxRequestPage', 'MailboxRequestReceipt', 'MailboxRequestView', 'MailboxUnauthorized', 'MailboxUnavailable', 'MailboxWireContract', 'OrgRequestMailboxPort',
     'MigrationAuthorizationWindow', 'MigrationPreflightManifest', 'NATIVE_CREDENTIAL_FILES', 'NativeCredentialError', 'ORG_META_DOC', 'ORG_SPACE_PREFIX', 'OrgPolicy',
     'PAC_EDGE_EXISTS', 'PAC_EDGE_INVALID', 'PAC_EVENTS_RESYNC', 'PAC_EVENT_ENVELOPE_INVALID', 'PAC_EVENT_TYPE_UNKNOWN', 'PAC_EXPANSION_ALREADY_BOUND', 'PAC_EXPANSION_INVALID',
     'PAC_EXPANSION_POLICY_UNAVAILABLE', 'PAC_EXPANSION_SYSTEM_NODE', 'PAC_FLAG_ALREADY_SET', 'PAC_FLAG_NOT_OWNER', 'PAC_FLAG_NOT_SET', 'PAC_GRAPH_CLOSED', 'PAC_GRAPH_EXISTS',
@@ -418,22 +436,22 @@ __all__ = [
     'RetireAgentSessionRefsCommand', 'RevokeAgentCapabilityCommand', 'RevokeAgentSecretCommand', 'RollbackRetiredAgentSessionRefsCommand', 'RuntimeCapability', 'RuntimeCapabilityError', 'RuntimeCapabilityStore', 'RuntimeHomePreparers',
     'SECRETS_DIRNAME', 'SEE_ACTORS', 'SEND_TO', 'SecretEvent', 'SecretResolutionError', 'SecretResolver', 'SecretSource', 'SetHarnessArgsCommand', 'SetRestoreDispositionCommand', 'SettleAgentDestroyCommand',
     'SharedCredentialBinding', 'StoredSecret', 'ToolDeclaration', 'USER_NOT_FOUND', 'UnblockAgentCommand', 'UpdateAgentCommand', 'UserHomeError',
-    'UserStore', 'UserStoreError', 'VisibilityError', 'WORKER_COMMANDS', 'WORKER_PROXY_FIELDS', 'WORKER_PROXY_SETTINGS_KEY',
-    'WORKFLOW_REMOTE_OWNER_UNSUPPORTED', 'WORKFLOW_WORKER_RECEIPT_MISMATCH', 'WorkerProxyError', 'WorkerSessionBinding', 'address_path', 'agent_config_digest', 'agent_home_mode',
-    'agent_id_for_entity_token', 'agent_secret_store_exists', 'ambient_proxy_absent', 'apply_runtime_environment_profile', 'assess_agent_readiness',
+    'UserStore', 'UserStoreError', 'VisibilityError', 'WORKER_COMMANDS',
+    'WORKFLOW_REMOTE_OWNER_UNSUPPORTED', 'WORKFLOW_WORKER_RECEIPT_MISMATCH', 'WorkerSessionBinding', 'address_path', 'agent_config_digest', 'agent_home_mode',
+    'agent_id_for_entity_token', 'agent_secret_store_exists', 'apply_runtime_environment_profile', 'assess_agent_readiness',
     'bootstrap_yaml', 'check_org_context', 'check_shared_path', 'compose_worker_child_launch', 'consume_rotation_event',
     'decode_invite', 'default_bootstrap', 'default_role_grants_document', 'create_user_provider', 'delete_user_provider', 'derived_proxy_environment', 'desired_generation', 'device_key_path', 'device_record_path',
     'directory_device_path', 'directory_owner_principal', 'encode_invite', 'explain', 'explain_target', 'id_form_minting', 'identity_credential_path', 'identity_slug', 'inspect_logout_artifacts',
-    'install_native_credential', 'install_native_credential_set', 'inspect_native_credentials', 'invite_deep_link', 'invite_https_url', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger', 'launch_worker_proxy_route',
+    'install_native_credential', 'install_native_credential_set', 'invite_deep_link', 'is_inactive', 'is_org_acl_space', 'is_org_directory_space', 'JoinIdentityError', 'JoinTokenLedger',
     'load_packaged_support_matrix', 'machine_binding_path', 'machine_fingerprint', 'mark_first_published', 'may_send', 'migrate_legacy_agent_keep_list', 'name_taken_remedy', 'native_secrets_root', 'node_owner_or_none',
     'home_account_conflict_message', 'legacy_business_data_present', 'normalize_capabilities', 'normalize_harness_args', 'normalize_issuer', 'official_agent_uri', 'option_value', 'org_from_space_name', 'org_space_name', 'parse_bootstrap_yaml', 'parse_principal', 'parse_protected_directory_doc_id',
     'parse_protected_directory_node_id', 'parse_tool_declaration', 'preflight_codex_credential', 'prepare_legacy_claude_native_root', 'principal_kind', 'principal_matches_local_actor',
     'protected_directory_author_allowed', 'protected_directory_doc_id', 'protected_directory_node_id', 'read_device_record', 'read_user_provider_value', 'read_home_binding', 'read_identity_admission', 'read_identity_credential',
-    'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'read_worker_proxy', 'remove_logout_artifacts', 'remove_native_credentials',
+    'read_identity_snapshot', 'read_login_generation', 'read_onboarding_identity', 'read_onboarding_subject', 'read_machine_binding', 'read_settings_identity', 'read_settings_identity_metadata', 'read_settings_username', 'remove_logout_artifacts',
     'reserve_identity_generation', 'resolve_agent_runtime_context', 'capture_native_auth_launch', 'resolve_agent_secrets', 'resolve_agent_tool_profile', 'resolve_local_actor', 'resolve_node_owner', 'resolve_node_user_id', 'role_grants_from_document', 'runtime_capabilities',
     'update_user_provider_field_if_digest',
     'secret_environment_name_is_allowed', 'secret_fingerprint', 'settings_path', 'shared_credential_status', 'snapshot_home_payload', 'validate_oidc_join', 'validate_shared_credential_binding',
     'validate_shared_credential_environment', 'verify_native_projection', 'visible_targets', 'whitelist_replacement_environment', 'worker_session_binding', 'write_device_record',
-    'write_identity_credential', 'write_machine_binding', 'write_settings_identity', 'write_settings_owner', 'write_worker_proxy_field',
+    'write_identity_credential', 'write_machine_binding', 'write_settings_identity', 'write_settings_owner',
     'AgentIdentitySnapshot', 'AuthorizationMechanism', 'BINDING_URI_NAMESPACE', 'BINDING_URI_PREFIX', 'CLAIM_FIELDS', 'ClaimReceiptV1', 'ClientTlsMaterial', 'DEVICE_CERTIFICATE_ROUTE', 'DeviceAuthorityConfig', 'DeviceTransportClient', 'ENVELOPE_VERSION', 'EncryptionKey', 'MAX_REQUEST_BYTES', 'MAX_RESPONSE_BYTES', 'ManagementAuthorizationRefV1', 'OUTCOME_NOT_SENT', 'OUTCOME_REJECTED', 'OUTCOME_UNKNOWN', 'OrgMembership', 'OrgRef', 'OrganizationAuthorizationLeaseV1', 'PROFILE', 'ProviderKeys', 'RETIRE_BINDING_ROUTE', 'SealedEnvelope', 'StagedTransportCredential', 'TailnetAuthorityBinding', 'TailnetAuthorityPin', 'TailnetCredentialAssociation', 'TailnetCredentialContext', 'TailnetCredentialError', 'TailnetCredentialOperation', 'TailnetCredentialWorkflow', 'TailnetCredentials', 'TailnetMember', 'TailnetMembership', 'TransportClientError', 'TransportCredential', 'TransportCredentialError', 'UserKey', 'binding_claims', 'binding_digest', 'binding_uri', 'canonical_binding_bytes', 'commit_transport_credential', 'load_client_tls_material', 'protected_section_for_path', 'read_transport_credential', 'retire_transport_credential', 'stage_transport_credential', 'transport_credential_status', 'validate_enrollment_response', 'verify_certificate_binding'
 ]

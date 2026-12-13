@@ -16,7 +16,6 @@ from mobe.core.app.lifecycle.lifecycle_receipts  import (
     AtomicLifecycleMutationPort,
     HarnessLifecycleMutationPort,
     RouteLifecycleMutationPort,
-    SessionLifecycleMutationPort,
 )
 from mobe.kernel import LifecycleMutationRequest
 from mobe.core.edge.adapters.transport.network.route_ports  import (
@@ -41,21 +40,11 @@ class LifecycleState(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class SessionLifecycleSpec:
-    cwd: str
-    command: tuple[str, ...]
-    source: str
-    session_ref: str
-    runtime: str = "claude_interactive"
-
-
-@dataclass(frozen=True, slots=True)
 class LifecycleSpec:
     agent_name: str
     actor: str
     harness: HarnessLaunchProjection
     route: RouteSpec
-    session: SessionLifecycleSpec | None = None
     interruption_reason: str | None = None
     expected_entity_token: str | None = None
     keep_intent: bool = False
@@ -126,7 +115,6 @@ class LifecycleResult:
 @dataclass(frozen=True, slots=True)
 class LifecyclePorts:
     agent: AgentLifecycleMutationPort
-    session: SessionLifecycleMutationPort
     harness: HarnessLifecycleMutationPort
     route: RouteLifecycleMutationPort
 
@@ -141,7 +129,7 @@ class LifecycleDomainPort:
 
     def __init__(
         self,
-        domain: Literal["agent", "session", "harness"],
+        domain: Literal["agent", "harness"],
         commands: AtomicLifecycleMutationPort,
         *,
         generation: Callable[[], int],

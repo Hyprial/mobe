@@ -7,7 +7,6 @@ ensure reads and writes nothing replicated.
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 
 import pytest
@@ -16,15 +15,8 @@ from mobe.core.app.application import DaemonRequestError
 from mobe.core.domain.cells.agent_templates import template_cell_params
 from mobe.core.app.bootstrap.names import require_agent_name_available
 from mobe.core.domain.cells.runtime.agents import HARNESS_ROLE, agent_cell_spec
-from mobe.core.domain.cells.user_agent import (
-    CREATED,
-    PRESENT,
-    USER_AGENT_NAME,
-    local_user_agent,
-    local_user_agent_address,
-    run_user_agent_ensure,
-    schedule_user_agent_ensure,
-)
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent, local_user_agent_address
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.identity import agent_id_for_entity_token
 from tests.identity.agents.registry.entity.support import (
     NODE,
@@ -38,17 +30,17 @@ from tests.identity.agents.registry.entity.support import (
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
     enable_routines(app, tmp_path)
-    assert run_user_agent_ensure(app) == CREATED
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     return app, agent
 
 
-def test_an_existing_owner_gets_the_user_agent_at_the_next_start(tmp_path: Path) -> None:
+def test_retained_user_agent_lookup_preserves_an_existing_record(tmp_path: Path) -> None:
     app, agent = _ensured(tmp_path)
 
-    assert run_user_agent_ensure(app) == PRESENT
     assert local_user_agent_address(app.agents) == agent.uri
+    assert app.agents.list() == (agent,)
     assert agent.uri == f"agent:{OWNER}:{NODE}:{agent.agent_id}"
     assert getattr(app, "_orgfs_runtime", None) is None
 
@@ -61,7 +53,8 @@ def test_no_harness_spec_no_process_and_no_default_routine(tmp_path: Path) -> No
     assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
     listed = app.handle("agent.list", {})
     row = app.handle("agent.get", {"name": agent.uri})["agent"]
-    assert row["capabilities"] == {"template": "user"}
+    assert agent.capabilities == row["capabilities"] == {"template": "user"}
+    assert listed["agents"] == []
     assert agent.uri not in listed["agentsWithoutRoutine"]
 
 
@@ -76,28 +69,6 @@ def test_the_agent_cell_has_no_member_and_its_role_is_user(tmp_path: Path) -> No
         "agent.role": "user",
         "agent.template": "user",
     }
-
-
-def test_a_scheduled_ensure_runs_off_the_caller_thread(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    done = threading.Event()
-    original = app.agents.create
-
-    def create(*args, **kwargs):  # type: ignore[no-untyped-def]
-        try:
-            return original(*args, **kwargs)
-        finally:
-            done.set()
-
-    app.agents.create = create  # type: ignore[method-assign]
-    schedule_user_agent_ensure(app, "test")
-
-    assert done.wait(10.0)
-    state = app._user_agent_ensure_state
-    thread = state["thread"]
-    if thread is not None:
-        thread.join(10.0)
-    assert local_user_agent(app.agents.list(), OWNER) is not None
 
 
 @pytest.mark.parametrize(
@@ -132,11 +103,10 @@ def _start_attempts(uri: str) -> list[tuple[str, dict[str, object]]]:
     attempts: list[tuple[str, dict[str, object]]] = []
     for name in (USER_AGENT_NAME, uri):
         attempts += [
-            ("agent.start.preflight", {"name": name, "harness": "codex"}),
             ("agent.create", {"name": name, "existing": "reuse", "harness": "codex"}),
             ("agent.start", {"name": name, "harness": "codex"}),
-            ("lifecycle.start", {"provider": "codex", "name": name, "headless": True,
-                                 "cwd": "/work"}),
+            ("funnel", {"provider": "codex", "name": name, "headless": True,
+                        "cwd": "/work"}),
             ("agent.attach", {"name": name}),
         ]
     return attempts
@@ -147,7 +117,10 @@ def test_no_entrance_binds_a_harness_to_the_user_agent(tmp_path: Path) -> None:
 
     for method, params in _start_attempts(agent.uri):
         with pytest.raises(DaemonRequestError) as raised:
-            app.handle(method, params)
+            if method == "funnel":
+                app._ipc_lifecycle_start("lifecycle.start", params)  # noqa: SLF001
+            else:
+                app.handle(method, params)
         assert raised.value.code in {
             "INVALID_ARGUMENT", "INVALID_AGENT_NAME", "AGENT_EXISTS", "USER_AGENT_IMMUTABLE",
         }, (
@@ -188,7 +161,7 @@ def test_the_user_agent_cannot_be_destroyed(tmp_path: Path) -> None:
     assert app.agents.get(agent.uri) is not None
 
 
-def test_the_restore_gate_schedules_the_ensure_after_ready(
+def test_owner_agent_inventory_and_routines_after_restore(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app = application(tmp_path)
@@ -209,13 +182,13 @@ def test_the_restore_gate_schedules_the_ensure_after_ready(
 
     monkeypatch.setattr(app, "_log", record)
 
+    enable_routines(app, tmp_path)
     app._restore_then_open_gate(lambda operation, _phase: operation())
+    assert app._restore_done.is_set() and "daemon.ready" in events
+    assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
 
-    thread = app._user_agent_ensure_state["thread"]
-    if thread is not None:
-        thread.join(10.0)
-    assert events.index("daemon.ready") < events.index("user_agent.created")
-    assert local_user_agent(app.agents.list(), OWNER) is not None
+    assert not hasattr(app, "_user_agent_ensure_state")
+    assert app.agents.list() == ()
 
 
 def test_agent_create_cannot_choose_the_entity_token(tmp_path: Path) -> None:
@@ -245,7 +218,6 @@ def _admin_attempts(target: str) -> list[tuple[str, dict[str, object]]]:
         ("agent.harness-args.clear", {"name": target, "harness": "codex",
                                       "expectedHarnessArgs": {}}),
         ("agent.provider.login", {"actor": target, "provider": "anthropic"}),
-        ("agent.provider.logout", {"actor": target}),
         ("agent.secret.grant", {"actor": target, "grantId": "g-1", "source": "agent-private",
                                 "entryId": "e-1", "fieldName": "f",
                                 "environmentNames": ["X"], "revision": 1}),

@@ -22,7 +22,6 @@ from mobe.core.domain.messaging.conversations import (
     RecordDraft,
     RecordEntry,
     RecordRef,
-    SegmentStore,
     conversation_attribution,
     conversation_cell_id,
     conversation_key,
@@ -77,20 +76,14 @@ def test_the_conversation_cell_id_is_keyed_under_the_local_owner() -> None:
     assert conversation_cell_id("user:other", THREAD, "conv-1") != expected
 
 
-def test_the_id_path_and_line_are_pinned_to_the_values_before_the_storage_split() -> None:
-    """Literal values computed on dev while ``conversation`` was still a kind.
-
-    The demotion of ``conversation`` to a storage category must not move one
-    byte of the derived id, the segment path or the entry line.
-    """
+def test_direct_block_path_and_stable_record_id() -> None:
+    from mobe.core.domain.messaging.conversations.record.blocks import block_path
 
     authority = "user:op"
     thread = "t.pxx3qyijyb3ilfqxxysycmbz4m"
     cell = conversation_cell_id(authority, thread, "conversation-1")
     assert cell == "c.awde2cjxr4gzrrbjxmrngt7cgq"
-    store = SegmentStore(fs=lambda: None, space_for=lambda _a: None, writer="node-1")
-    assert store.directory(cell) == f"cells/conversation/{cell}/rec-node-1"
-    assert store.segment_path(cell, 0) == f"cells/conversation/{cell}/rec-node-1/000000.jsonl"
+    assert block_path(cell) == f"conversations/{cell}.blocks"
     sha = "a" * 64
     entry = RecordEntry(
         key=entry_key("inbox", 3, sha),
@@ -112,7 +105,7 @@ def test_the_id_path_and_line_are_pinned_to_the_values_before_the_storage_split(
         '{"body":"eyJtZXNzYWdlIjoibS0xIn0="'
         f',"cellId":"{cell}","conversationId":"conversation-1","createdAtMs":1000'
         ',"format":"mobe-conversation-record/v1","intent":"request"'
-        f',"key":"inbox:3:{sha}","messageClass":"interaction","messageId":"m-1"'
+        f',"key":"inbox:3:{sha}","kind":"message","messageClass":"interaction","messageId":"m-1"'
         f',"payloadSha256":"{sha}","position":3,"recipient":"agent:op:node-1:reader"'
         ',"recordedAtMs":1700000000000,"redacted":false'
         ',"sender":"agent:op:node-1:driver","source":"inbox"'

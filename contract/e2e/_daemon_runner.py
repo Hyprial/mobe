@@ -610,7 +610,27 @@ class IsolatedDaemon:
                 "MOBE_NETWORK_ISOLATED does not close: " + "; ".join(problems)
             )
 
+    def use_committed_tailcat_identity(self, owner: str, user_id: str, issuer: str) -> None:
+        if not self.tailcat_forwarding:
+            raise ValueError("committed Tailcat identity requires a forwarding test home")
+        self._tailcat_identity = (owner, user_id, issuer)
+        self.env.pop("MOBE_USER_ID", None)
+        self.env.pop("MOBE_OWNER", None)
+        if not self._has_test_binding(self.root / "home"):
+            raise AssertionError("Tailcat fixture home lacks the expected committed identity")
+
     def _has_test_binding(self, home: Path) -> bool:
+        identity = getattr(self, "_tailcat_identity", None)
+        if identity is not None:
+            from mobe.core.app.configuration.identity import bound_user_uid
+            from mobe.identity import resolve_node_owner, resolve_node_user_id
+
+            owner, user_id, issuer = identity
+            return (self.tailcat_forwarding and not self.env.get("MOBE_USER_ID")
+                    and self.env.get("MOBE_HOME") == str(home)
+                    and resolve_node_owner(self.env, mobe_home=home) == owner
+                    and resolve_node_user_id(self.env, mobe_home=home) == user_id
+                    and bound_user_uid(home, owner, user_id, issuer) is not None)
         if (not self._committed_test_identity or self.env.get("MOBE_USER_ID")
                 or self.env.get("MOBE_NETWORK_ISOLATED") != "1" or self.env.get("MOBE_HOME") != str(home)):
             return False

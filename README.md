@@ -99,10 +99,9 @@ agent sessions.
 
 ### One-line install (recommended)
 
-Before running these commands, check that the installer and the track's
+The stable track currently serves mobe 0.5.6. Before running these commands,
+check that the installer and the track's
 [`SHA256SUMS`](https://dl.hyprial.com/wheel/stable/SHA256SUMS) are for `mobe`.
-If they still target an older CLI, the mobe wheel is not yet available on that
-track.
 
 macOS and Linux:
 
@@ -135,8 +134,11 @@ uv first into `~/.local/bin` without editing your shell profile. When you see
 curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 ```
 
-After installation, `mobe daemon upgrade` keeps the tool up to date. Automatic upgrades are
-off until you run `mobe config set autoUpgrade true`.
+An install made this way upgrades itself on the track you chose: the daemon checks twice a
+day, installs a newer verified wheel, and restarts once no agent turn is open. Turn that off
+with `mobe config set autoUpgrade false`; upgrade by hand with `mobe daemon upgrade`; switch
+tracks with `mobe config set updateTrack <track>` (moving to an older track never downgrades
+unless you run `mobe daemon upgrade --allow-downgrade`).
 
 ### Platform support
 
@@ -149,18 +151,28 @@ off until you run `mobe config set autoUpgrade true`.
 ### Other ways to install
 
 <details>
+<summary>Install stable from PyPI with uv</summary>
+
+```bash
+uv tool install mobe==0.5.6
+```
+
+PyPI installs are developer installs and do not upgrade themselves. Upgrade explicitly
+with `uv tool upgrade mobe`; `mobe daemon upgrade` only prints this package-manager hint.
+
+</details>
+
+<details>
 <summary>Install from the public repository with uv</summary>
 
 This follows the `internal` track tag on the public release repository.
-Use it only once that tag points to a mobe version:
 
 ```bash
 uv tool install git+https://github.com/Hyprial/mobe.git@internal
-mobe daemon upgrade --tag internal
 ```
 
-The second command reinstalls with the dependency pins from that commit's `uv.lock`.
-This path builds from source, so it also needs Node.js 24+ with npm (for the web GUI) and
+This is a developer install: it does not upgrade itself, and `mobe daemon upgrade` only
+tells you to reinstall from source. This path builds from source, so it also needs Node.js 24+ with npm (for the web GUI) and
 Go 1.27 (for the Tailcat sidecar). The one-line installer needs neither.
 
 A source install builds the wheel on your machine. Once a commit carries the native actor engine
@@ -308,6 +320,34 @@ contribute through a coding agent.
 Please do not report security problems in public issues. Contact a maintainer through a private
 channel, and include only the minimum redacted evidence needed to reproduce the problem. Never
 attach real credentials or production data.
+
+## 🙏 Acknowledgements
+
+mobe builds on the work of many open-source maintainers and contributors. Thank you.
+
+- **Core runtime**
+  - [Python](https://www.python.org/), [JSONSchema](https://github.com/python-jsonschema/jsonschema), [PyYAML](https://github.com/yaml/pyyaml), [filelock](https://github.com/tox-dev/filelock) and [packaging](https://github.com/pypa/packaging) — the language runtime, validation, configuration, process locking and version handling.
+  - [Zenoh](https://github.com/eclipse-zenoh/zenoh-python) — peer-to-peer transport and presence.
+  - [PyCRDT](https://github.com/y-crdt/pycrdt) — replicated document state for OrgFS.
+  - [PyCasbin](https://github.com/casbin/pycasbin) — authorization and access control.
+  - [cryptography](https://github.com/pyca/cryptography) — cryptographic keys and secure messaging.
+  - [Model Context Protocol Python SDK](https://github.com/modelcontextprotocol/python-sdk) and [TypeSafe SDK](https://github.com/typesafe-ai/typesafe-sdk-python) — harness-facing tools and typed AI capabilities.
+  - [Typer](https://github.com/fastapi/typer) and [Rich](https://github.com/Textualize/rich) — the command-line interface and terminal output.
+- **Networking**
+  - [Tailcat](https://github.com/tailscale/tailcat), [Tailscale](https://github.com/tailscale/tailscale) and [WireGuard](https://github.com/tailscale/wireguard-go) — device connectivity and forwarding in the bundled sidecar.
+  - [HTTPX](https://github.com/encode/httpx) and [WebSockets](https://github.com/python-websockets/websockets) — HTTP and realtime clients.
+  - [FastAPI](https://github.com/fastapi/fastapi), [Uvicorn](https://github.com/Kludex/uvicorn) and [httptools](https://github.com/MagicStack/httptools) — HTTP services and protocol handling.
+  - [Lark OpenAPI SDK](https://github.com/larksuite/oapi-sdk-python) — the Lark platform adapter.
+- **GUI and desktop**
+  - [React](https://react.dev/), [Radix UI](https://github.com/radix-ui/primitives), [shadcn/ui](https://github.com/shadcn-ui/ui) and [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss) — the shared web interface.
+  - [Phosphor Icons](https://github.com/phosphor-icons/react), [Geist](https://github.com/vercel/geist-font) and [Noto Sans SC](https://fontsource.org/) — interface icons and multilingual typography.
+  - [Swagger UI](https://github.com/swagger-api/swagger-ui) — the bundled API documentation viewer.
+  - [Tauri](https://github.com/tauri-apps/tauri) — the native desktop and mobile shell.
+  - [PyO3](https://github.com/pyo3/pyo3), [Ractor](https://github.com/slawlor/ractor) and [Tokio](https://github.com/tokio-rs/tokio) — the native actor engine and its Python bindings.
+- **Tooling and operations**
+  - [hc (herdr-core)](https://github.com/herdrdev/herdr-core) — persistent terminals for interactive agents.
+  - [magpie](https://github.com/yetone/magpie) — the local model gateway and provider routing.
+  - [uv](https://github.com/astral-sh/uv) and [python-build-standalone](https://github.com/astral-sh/python-build-standalone) — Python installation, package management and redistributable CPython runtimes.
 
 ## 📄 License
 

@@ -1,15 +1,21 @@
 """Adapter migration is a schema boundary, not a worker-kind exception."""
+import ast
 import json
+from pathlib import Path
 
 import pytest
 
+from mobe.core.edge.adapters.platform import spec
 from mobe.core.edge.adapters.platform.spec import (
     ADAPTER_PROVIDERS,
     DEFAULT_ADAPTER_PROVIDER,
     AdapterSpec,
 )
+from mobe.core.runtime import ports as runtime_ports
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 from mobe.kernel import DECLARED_HARNESSES, DesiredStateError
+
+RUNTIME_ROOT = Path(runtime_ports.__file__).parents[1]
 
 
 def legacy_document(version=1):
@@ -96,3 +102,17 @@ def test_default_adapter_registry_enables_only_lark():
             DesiredState.from_json({"schemaVersion": 3, "providers": [],
                                     "interactiveSessions": [],
                                     "adapters": [{"provider": platform, "name": "X"}]})
+
+
+def test_runtime_reads_the_adapter_record_from_its_own_ports():
+    """Runtime owns the adapter record; the edge platform module re-exports the same class."""
+    assert spec.AdapterSpec is runtime_ports.AdapterSpec
+    assert spec.split_legacy_launch_rows is runtime_ports.split_legacy_launch_rows
+    edge_faces = {"mobe.core.edge.adapters.platform.spec", "mobe.core.edge.adapters.platform.interface"}
+    offenders = sorted(
+        str(path.relative_to(RUNTIME_ROOT))
+        for path in RUNTIME_ROOT.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom) and node.module in edge_faces
+    )
+    assert offenders == []

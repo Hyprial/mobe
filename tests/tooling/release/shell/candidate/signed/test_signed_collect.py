@@ -95,7 +95,7 @@ def test_a_successful_signed_run_collects_exactly_the_verified_files(tmp_path: P
     assert SHA1 not in result.stdout and "identity <identity> (given, not printed)" in result.stdout
 
 
-@pytest.mark.parametrize("failing", ["sign_preflight", "wheel", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
+@pytest.mark.parametrize("failing", ["sign_preflight", "stage", "build_app", "verify_bundle", "sign", "verify_signed", "smoke_sigterm", "smoke_kill9", "verified_mismatch"])
 def test_a_failed_signed_run_leaves_only_text_and_evidence(tmp_path: Path, failing: str) -> None:
     repo, head, path = _setup(tmp_path)
     result = run_script(repo, _signed(head), path, {"FAKE_FAIL": failing})
@@ -259,3 +259,14 @@ def test_without_the_switch_verify_bundle_runs_the_archive_scan_and_fails_with_i
     failed = run_script(repo, [], path, {"FAKE_FAIL": "archives"})
     assert failed.returncode == 1
     assert _summary(failed.stdout)["verify_bundle"] == "FAILED"
+
+
+@pytest.mark.parametrize("key", ["seed_verified_mismatch", "verified_seed_mismatch"])
+def test_seed_evidence_mismatch_prevents_collection(tmp_path: Path, key: str) -> None:
+    repo, head, path = _setup(tmp_path)
+    result = run_script(repo, _signed(head), path, {"FAKE_FAIL": key})
+    assert result.returncode == 1
+    assert _summary(result.stdout)["collect"] == "FAILED"
+    assert "seedSha256" in result.stdout
+    assert not list(_out(repo).glob("*.dmg"))
+    assert not (_out(repo) / "SHA256SUMS").exists()

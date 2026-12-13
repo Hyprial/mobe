@@ -1,6 +1,9 @@
 """Create-only owner files and their committed OrgFS writer metadata."""
 
 from collections.abc import Iterator
+from pathlib import Path
+
+from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
 from mobe.core.runtime.ports.interface import OwnerFileSnapshot
 from ..api import OrgFs, OrgFsError
@@ -36,3 +39,25 @@ class OrgFsDeviceRecordStore:
                 raise
             return (self._read(space_id, node.node_id) for node in copies)
         return None
+
+
+class PrivateApprovalFiles:
+    """Immutable local files corroborating the signed operations in OrgFS."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self.directory = state_dir / "owner-device-approvals"
+
+    def files(self) -> Iterator[tuple[str, bytes]]:
+        try:
+            secure_private_directory(self.directory)
+        except FileNotFoundError:
+            return
+        for path in self.directory.glob("*.json"):
+            data, _ = read_private_file(path, max_bytes=65536)
+            yield path.name, data
+
+    def create(self, name: str, content: bytes) -> None:
+        secure_private_directory(self.directory, create=not self.directory.exists())
+        path = self.directory / name
+        if not path.exists():
+            write_private_file_atomic(path, content, exclusive=True)

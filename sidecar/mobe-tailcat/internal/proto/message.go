@@ -121,6 +121,8 @@ type Command struct {
 	RemotePort       int
 	RecordGeneration int
 	LocalPort        int
+	MailboxSeal      *MailboxSealCommand
+	MailboxOpen      *MailboxOpenCommand
 }
 
 // PeerMapping is one entry of the peers array on state events: the
@@ -208,17 +210,29 @@ type Event struct {
 	Op                  string                `json:"op,omitempty"`
 	Data                json.RawMessage       `json:"data,omitempty"`
 	Readiness           *membership.Readiness `json:"readiness,omitempty"`
-	TailnetID           string                `json:"tailnetId,omitempty"`
-	Revision            *uint64               `json:"revision,omitempty"`
+	TailnetID             string                `json:"tailnetId,omitempty"`
+	Revision              *uint64               `json:"revision,omitempty"`
+	AuthorityServerPublic string                `json:"authorityServerPublic,omitempty"`
+	Ciphertext            string                `json:"ciphertext,omitempty"`
+	ExpiresAtMs           *int64                `json:"expiresAtMs,omitempty"`
+	Payload               string                `json:"payload,omitempty"`
 }
 
 // Capabilities is the fixed capability list announced on hello.
-var Capabilities = []string{
-	"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
-	"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1",
-	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
-	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
-	"mobile-expose-v1",
+var Capabilities = capabilities(Version)
+
+func capabilities(version int) []string {
+	control := "tailnet-control-v1"
+	if version == membership.DecisionProtocolVersion {
+		control = "tailnet-control-v2"
+	}
+	return []string{
+		"map-peer", "unmap-peer", "expose", "unexpose", "peer-key",
+		"tailnet-membership-v1", control, "unix-inbound-v1",
+		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
+		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
+		"mobile-expose-v1",
+	}
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -403,6 +417,10 @@ func ParseCommand(line []byte) (Command, error) {
 		return parseMobileExpose(line, raw)
 	case "mobile-unexpose":
 		return parseMobileUnexpose(line, raw)
+	case "mailbox-seal":
+		return parseMailboxSeal(line, raw)
+	case "mailbox-open":
+		return parseMailboxOpen(line, raw)
 	case "unexpose":
 		if err := onlyKeys(raw, "v", "op", "requestId", "port"); err != nil {
 			return Command{}, err
@@ -781,6 +799,9 @@ var eventFields = map[string][]string{
 	"error":              {"code", "message", "requestId", "op", "data"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
+	"org-member-admit":   {"requestId", "data"},
+	"mailbox-sealed":     {"requestId", "authorityServerPublic", "ciphertext"},
+	"mailbox-opened":     {"requestId", "expiresAtMs", "payload"},
 	"readiness":          {"readiness"},
 	"exited":             {},
 }
@@ -834,6 +855,12 @@ func ParseEvent(line []byte) (Event, error) {
 			return Event{}, ProtocolError("invalid membership result")
 		}
 	}
+	if name == "org-member-admit" {
+		var admit membership.MemberAdmitParams
+		if event.RequestID == "" || membership.DecodeFields(event.Data, &admit) != nil || !admit.Valid() {
+			return Event{}, ProtocolError("invalid org-member-admit event")
+		}
+	}
 	if name == "readiness" || (name == "state" && event.Readiness != nil) {
 		var r membership.Readiness
 		if membership.DecodeFields(raw["readiness"], &r) != nil {
@@ -860,6 +887,11 @@ func ParseEvent(line []byte) (Event, error) {
 	}
 	if name == "mobile-exposed" || name == "mobile-unexposed" {
 		if err := validateMobileEvent(event); err != nil {
+			return Event{}, err
+		}
+	}
+	if name == "mailbox-sealed" || name == "mailbox-opened" {
+		if err := validateMailboxEvent(raw, event); err != nil {
 			return Event{}, err
 		}
 	}

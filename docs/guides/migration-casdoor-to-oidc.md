@@ -11,7 +11,7 @@ Casdoor 已退役。识别到 `settings.json` 中的旧 `identityMode: "casdoor"
 
 1. 停止该组织运行旧版本的节点，保留原 home 作归档。安装新版本并为每个节点选择一个新的私有 `MOBE_HOME`。
 2. 各节点在选定的新 home 依次运行 `mobe init` 和 `mobe login`，走完设备初始化，确认设备取得新证书。按需要重新配置本机资源。
-3. 组织 owner 先在新 home 执行 `mobe org create <组织名>`，建立组织的邀请权威、目录空间和 ACL 空间。owner 再用 `mobe org invite <组织名> --user <用户>` 为成员生成新链接。成员在各自的新 home 执行 `mobe org join <邀请链接>`。参见 [OrgFS 迁移指南的组织目录与 ACL 空间](migration-orgfs-minimal.md#7-org-目录空间与-acl-空间)。
+3. 组织 owner 先在新 home 执行 `mobe org create <组织名>`，建立组织的邀请权威、目录空间和 ACL 空间。owner 再用 `mobe org invite <组织名>` 为成员生成新链接。成员在各自的新 home 执行 `mobe org join <邀请链接>`。参见 [OrgFS 迁移指南的组织目录与 ACL 空间](migration-orgfs-minimal.md#7-org-目录空间与-acl-空间)。
 4. 恢复所需的导出数据，使用同一版本验证组织访问、设备连接和消息往返，再恢复常规运行。
 
 ## 更新调用方

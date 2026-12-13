@@ -10,9 +10,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import DaemonRequestError, ipc_errors
-
-from ...registry import BoundMethod
 from .examples import CELL_EXAMPLES
 from .specs import (
     AGENT_CELL_GET,
@@ -23,41 +20,6 @@ from .specs import (
 )
 
 JsonObject = dict[str, Any]
-
-
-def _require_local_operator(
-    app: Any,
-    params: Mapping[str, Any],
-    trusted_message_origin: str | None,
-) -> None:
-    bind_check = getattr(app, "_identity_binding_operator", None)
-    if callable(bind_check):
-        operator, _caller_pid = bind_check(
-            dict(params),
-            trusted_message_origin=trusted_message_origin,
-        )
-        if not operator:
-            raise DaemonRequestError(
-                ipc_errors.CALLER_NOT_AUTHORIZED,
-                "only the host local operator may update an agent cell",
-            )
-        return
-    if trusted_message_origin not in (None, "ipc") or any(
-        field in params for field in ("actor", "sessionRef")
-    ):
-        raise DaemonRequestError(
-            ipc_errors.CALLER_NOT_AUTHORIZED,
-            "only the host local operator may update an agent cell",
-        )
-
-
-def _admit_local_operator(
-    app: Any,
-    params: Mapping[str, Any],
-    *,
-    trusted_message_origin: str | None = None,
-) -> None:
-    _require_local_operator(app, params, trusted_message_origin)
 
 
 def cell_get(
@@ -79,21 +41,16 @@ def cell_update(
     *,
     trusted_message_origin: str | None = None,
 ) -> JsonObject:
-    """Handle ``agent.cell.update`` for the local operator with CAS revision check."""
+    """Handle ``agent.cell.update`` with CAS revision check."""
 
     from mobe.core.app.application.actors.cell_admin import update_agent_cell
 
-    _require_local_operator(app, params, trusted_message_origin)
     return update_agent_cell(app, params, trusted_message_origin=trusted_message_origin)
 
 
 CELL_BINDINGS = (
     (AGENT_CELL_GET_SPEC, cell_get),
-    BoundMethod(
-        AGENT_CELL_UPDATE_SPEC,
-        cell_update,
-        preauthorize=_admit_local_operator,
-    ),
+    (AGENT_CELL_UPDATE_SPEC, cell_update),
 )
 
 __all__ = [

@@ -1,7 +1,3 @@
-import type {
-  FirstRunStep,
-  ModelConnectionMethod,
-} from '../../state/types';
 import type { LinkedSession, SessionAction, Viewer } from './session-types';
 import {
   EXTERNAL_INVITE_CODE,
@@ -9,30 +5,8 @@ import {
   OWNER_INVITE_CODE,
 } from './session-types';
 
-const STEP_IDS: readonly FirstRunStep[] = [
-  'account',
-  'model',
-  'conversation',
-];
-
-const DEFAULT_AGENT_ID = 'agent-squire';
 const OWNER_NAME = '创建者';
 const INVITEE_NAME = '受邀成员';
-const FIRST_MESSAGE = '你好';
-const AGENT_REPLY = '你好，今天的安排已经整理好了。';
-
-const MODEL_LABELS: Readonly<Record<'service-a' | 'service-b', string>> = {
-  'service-a': '模型服务 A',
-  'service-b': '模型服务 B',
-};
-
-function stepNumber(step: FirstRunStep): 1 | 2 | 3 {
-  return (STEP_IDS.indexOf(step) + 1) as 1 | 2 | 3;
-}
-
-function stepId(step: number): FirstRunStep {
-  return STEP_IDS[step - 1] ?? 'account';
-}
 
 function touch(session: LinkedSession): number {
   return session.revision + 1;
@@ -55,235 +29,7 @@ export function sessionReducer(
   action: SessionAction,
 ): LinkedSession {
   switch (action.type) {
-    case 'first-run-select-provider': {
-      if (session.firstRun.status !== 'in_progress') {
-        return session;
-      }
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: { ...session.firstRun, provider: action.provider },
-      };
-    }
-
-    case 'first-run-select-model-method': {
-      if (session.firstRun.status !== 'in_progress') {
-        return session;
-      }
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: { ...session.firstRun, modelMethod: action.method },
-      };
-    }
-
-    case 'first-run-submit': {
-      if (
-        session.firstRun.status === 'completed' ||
-        stepId(session.firstRun.step) !== action.step
-      ) {
-        return session;
-      }
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: {
-          ...session.firstRun,
-          pending: true,
-          error: null,
-          progress: 0,
-          accountLabel:
-            action.step === 'account'
-              ? (session.firstRun.accountLabel ?? '演示账号')
-              : session.firstRun.accountLabel,
-        },
-      };
-    }
-
-    case 'first-run-fail': {
-      if (session.firstRun.status === 'completed') {
-        return session;
-      }
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: {
-          ...session.firstRun,
-          pending: false,
-          error: action.message,
-          progress: 0,
-        },
-      };
-    }
-
-    case 'first-run-retry':
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: { ...session.firstRun, pending: false, error: null, progress: 0 },
-      };
-
-    case 'first-run-back': {
-      if (session.firstRun.status === 'completed' || session.firstRun.step === 1) {
-        return session;
-      }
-      return {
-        ...session,
-        revision: touch(session),
-        firstRun: {
-          ...session.firstRun,
-          step: (session.firstRun.step - 1) as 1 | 2 | 3,
-          error: null,
-          progress: 0,
-        },
-      };
-    }
-
-    case 'first-run-succeed': {
-      if (session.firstRun.status === 'completed') {
-        return session;
-      }
-      if (stepId(session.firstRun.step) !== action.step) {
-        return session;
-      }
-
-      if (action.step === 'account') {
-        return {
-          ...session,
-          revision: touch(session),
-          firstRun: { ...session.firstRun, pending: false, step: 2, error: null, progress: 0 },
-        };
-      }
-
-      if (action.step === 'model') {
-        const provider = session.firstRun.provider ?? 'service-a';
-        const label = MODEL_LABELS[provider];
-        const existing = session.modelServices.find(
-          (service) => service.id === 'model-1',
-        );
-        const skipSeed = session.modelServiceSeed === 'empty';
-        return {
-          ...session,
-          revision: touch(session),
-          modelServices: existing || skipSeed
-            ? session.modelServices
-            : [
-                {
-                  id: 'model-1',
-                  label,
-                  state: 'connected',
-                  isDefault: true,
-                  method: session.firstRun.modelMethod ?? 'account',
-                },
-              ],
-          firstRun: {
-            ...session.firstRun,
-            pending: false,
-            step: 3,
-            modelServiceId: skipSeed ? null : 'model-1',
-            error: null,
-            progress: 0,
-          },
-        };
-      }
-
-      const targetAgentId = session.agents[0]?.id ?? DEFAULT_AGENT_ID;
-      const machineSeq = session.seq.machine + 1;
-      const messageSeq = session.seq.message + 1;
-      const messages = action.previewOnly || session.messages.some((message) => message.id === 'msg-1')
-        ? session.messages
-        : [
-            {
-              id: nextId('msg', messageSeq),
-              agentId: targetAgentId,
-              author: 'me' as const,
-              text: FIRST_MESSAGE,
-              state: 'sent' as const,
-            },
-            {
-              id: nextId('msg', messageSeq + 1),
-              agentId: targetAgentId,
-              author: 'agent' as const,
-              text: AGENT_REPLY,
-              state: 'sent' as const,
-            },
-            ...session.messages,
-          ];
-      const machines = session.machines.some((machine) => machine.isThisComputer)
-        ? session.machines
-        : [
-            {
-              id: nextId('machine', machineSeq),
-              label: session.devices.local.host,
-              os: session.devices.local.os,
-              joinedAt: '2026-10-20 09:30',
-              isThisComputer: true,
-              status: 'online' as const,
-            },
-            ...session.machines,
-          ];
-      return {
-        ...session,
-        revision: touch(session),
-        messages,
-        machines,
-        seq: {
-          ...session.seq,
-          message: action.previewOnly ? session.seq.message : Math.max(session.seq.message + 2, messageSeq + 1),
-          machine: Math.max(session.seq.machine + 1, machineSeq),
-        },
-        firstRun: {
-          ...session.firstRun,
-          pending: false,
-          step: 3,
-          status: 'completed',
-          error: null,
-          progress: 100,
-        },
-        lastResult: action.previewOnly ? '模拟首次设置：草稿待发送，真实回复未确认' : '首次设置已完成',
-      };
-    }
-
-    case 'first-run-complete': {
-      if (session.firstRun.status === 'completed') return session;
-      const machineSeq = session.seq.machine + 1;
-      const machines = session.machines.some((machine) => machine.isThisComputer)
-        ? session.machines
-        : [
-            {
-              id: nextId('machine', machineSeq),
-              label: session.devices.local.host,
-              os: session.devices.local.os,
-              joinedAt: '2026-10-20 09:30',
-              isThisComputer: true,
-              status: 'online' as const,
-            },
-            ...session.machines,
-          ];
-      return {
-        ...session,
-        revision: touch(session),
-        machines,
-        seq: {
-          ...session.seq,
-          machine: Math.max(session.seq.machine + 1, machineSeq),
-        },
-        firstRun: {
-          ...session.firstRun,
-          pending: false,
-          step: 3,
-          status: 'completed',
-          error: null,
-          progress: 100,
-        },
-        lastResult: '首次设置已完成',
-      };
-    }
-
     case 'model-add': {
-      if (session.firstRun.status !== 'completed') {
-        return session;
-      }
       if (!action.label.trim()) {
         return session;
       }
@@ -368,9 +114,6 @@ export function sessionReducer(
       };
 
     case 'agent-add': {
-      if (session.firstRun.status !== 'completed') {
-        return session;
-      }
       if (!action.id.trim() || !action.name.trim()) {
         return session;
       }
@@ -395,9 +138,6 @@ export function sessionReducer(
     }
 
     case 'agent-create': {
-      if (session.firstRun.status !== 'completed') {
-        return session;
-      }
       if (!action.draft.displayName.trim() || !action.draft.role.trim()) {
         return session;
       }
@@ -491,21 +231,21 @@ export function sessionReducer(
         return {
           ...session,
           revision: touch(session),
-          firstRun: { ...session.firstRun, error: INVALID_CODE },
+          orgJoinError: INVALID_CODE,
         };
       }
       if (code !== EXTERNAL_INVITE_CODE && code !== OWNER_INVITE_CODE) {
         return {
           ...session,
           revision: touch(session),
-          firstRun: { ...session.firstRun, error: INVALID_CODE },
+          orgJoinError: INVALID_CODE,
         };
       }
       if (code === OWNER_INVITE_CODE && session.org?.inviteCode !== OWNER_INVITE_CODE) {
         return {
           ...session,
           revision: touch(session),
-          firstRun: { ...session.firstRun, error: INVALID_CODE },
+          orgJoinError: INVALID_CODE,
         };
       }
       const org =
@@ -531,7 +271,7 @@ export function sessionReducer(
             invite.code === code ? { ...invite, state: 'accepted' as const } : invite,
           ),
           communication: 'available',
-          firstRun: { ...session.firstRun, error: null },
+          orgJoinError: null,
         },
         viewer === 'owner' ? '已加入组织' : '已加入组织',
       );
@@ -586,18 +326,4 @@ export function sessionReducer(
     default:
       return session;
   }
-}
-
-/** Exposed for selectors that map steps both ways. */
-export const SESSION_STEP_IDS = STEP_IDS;
-export function sessionStepNumber(step: FirstRunStep): 1 | 2 | 3 {
-  return stepNumber(step);
-}
-export function sessionStepId(step: number): FirstRunStep {
-  return stepId(step);
-}
-export function modelLabelOf(
-  provider: ModelConnectionMethod | 'service-a' | 'service-b' | null,
-): string {
-  return provider === 'service-b' ? MODEL_LABELS['service-b'] : MODEL_LABELS['service-a'];
 }

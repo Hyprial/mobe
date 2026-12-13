@@ -302,6 +302,25 @@ describe('HTTP OpenAPI client generator', () => {
     expect(() => collectMethods(drifted)).toThrowError(/UNSAFE_RETRY/);
   });
 
+  it('passes a declared call deadline plus the browser margin as the default budget, overridable by the caller', () => {
+    const declared = structuredClone(fixture);
+    declared.paths['/daemon/request/agent.provider.logout'].post['x-mobe-timeout-seconds'] = 60;
+    const index = renderClient(declared).files['index.ts'];
+
+    expect(index).toContain(
+      "transport.invoke<AgentProviderLogoutResult>('agent.provider.logout', params, { budgetMs: 70000, ...options, retry: 'never' });",
+    );
+    expect(index).toContain("transport.invoke<AgentSecretListResult>('agent.secret.list', params, { ...options, retry:");
+    expect(renderClient(fixture).files).toEqual(renderClient(structuredClone(fixture)).files);
+  });
+
+  it.each([0, 121, 1.5, '60', true, null])('rejects a call deadline of %j', (value) => {
+    const drifted = structuredClone(fixture);
+    drifted.paths['/daemon/request/demo.ping'].post['x-mobe-timeout-seconds'] = value;
+
+    expect(() => collectMethods(drifted)).toThrowError(/INVALID_TIMEOUT/);
+  });
+
   it('refuses an empty contract instead of generating a silent empty client', () => {
     expect(() => collectMethods({ openapi: '3.1.0', paths: {} })).toThrowError(/NO_METHODS/);
   });

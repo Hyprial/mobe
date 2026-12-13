@@ -22,7 +22,8 @@ import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, TextReadSnapshot
 from mobe.core.domain.cells.service_grants.consumer import LEDGER_RELPATH, GrantConsumer, entry_id_for_grant
 from mobe.core.domain.cells.service_grants.consumer import keys as keys_module
-from mobe.identity import SecretResolver, read_user_provider_value
+from mobe.identity import read_user_provider_value
+from tests.support.identity.saved_models import seed_model_connection
 from tests.daemon.service_grants.consumer.support import (
     KEY_FIELD,
     ORG,
@@ -321,14 +322,15 @@ def test_entry_edited_by_the_user_is_not_deleted_on_withdrawal(world: dict[str, 
 
 
 def test_a_key_bound_to_a_model_connection_is_still_owned_and_taken_back(world: dict[str, Any]) -> None:
-    """The recipient's own third step rewrites the entry; the Key in it is still the granted one."""
+    """An entry rewritten into a saved model connection is still owned; the Key in it is still the granted one."""
 
     grant_id = grant_key(world)
     entry_id = entry_id_for_grant(ORG, "alice", grant_id)
     alice = grantor(world, world["clock"])
     source = consumer(world)
     source.refresh()
-    SecretResolver(world["bob_home"], None).configure_model_connection(  # type: ignore[arg-type]
+    seed_model_connection(
+        world["bob_home"],
         entry_id,
         field_name=KEY_FIELD,
         connection={
@@ -337,7 +339,6 @@ def test_a_key_bound_to_a_model_connection_is_still_owned_and_taken_back(world: 
             "protocol": "openai-completions",
             "profile": "openai-chat-completions/v1",
         },
-        expected_revision=0,
     )
     bound = (providers_dir(world["bob_home"]) / f"{entry_id}.json").read_bytes()
 

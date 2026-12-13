@@ -1,123 +1,161 @@
-import { useEffect, useRef, useState } from 'react';
-import { Notice } from '../../../../components/primitives';
-import { ORG_COPY, zh } from '../domain/copy';
-import type { OrgPerson, RemovalPreview } from '../domain/types';
-import { resultMessage, type WorkspaceApi } from '../workspace/api';
-import { useBusy } from '../workspace/controls';
-import { OrgDialog } from './OrgDialog';
-import { RemovalPreviewView, RemovalStages } from './RemovalPreviewView';
-
-/**
- * 移除成员（P16）：预览 → 确认。后端报告预览已变化时重新展示最新预览并要求再次确认，
- * 不重用旧确认；提交后显示“已提交，等待处理”，不立即从列表删除。
+/*
+ * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4 成员名册, §3 移出成员, P16):
+ * - 移出组织 reads the `org.remove` preview once on open (affected devices, tailnet, managing device, impact,
+ *   preview version), then the owner types the organisation's name and confirms. The data layer submits only the
+ *   preview's `operationId` and `deviceIds` with the tailnet revision; the dialog never builds them.
+ * - A stale confirmation shows the latest preview, marks newly affected devices, clears the typed name and asks
+ *   for another confirmation (再次确认移除); the old confirmation is never reused.
+ * - A confirmed removal reads 已提交，等待处理 with its stages; the roster changes only on an event or refresh.
+ * - Inside a sub-organisation removal frees only that seat; the dialog says so.
+ * - Reads and writes go through the gateway labelled with the pressed control, so an unavailable result is one
+ *   toast and closes the dialog. A reply after the dialog closed is dropped; an in-flight ref blocks double clicks.
+ *   An unknown confirmation retires the preview and instructs the owner to verify the roster.
  */
-export function RemoveMemberDialog({
-  api,
-  orgId,
-  person,
-  onClose,
-}: {
-  readonly api: WorkspaceApi;
+import { useEffect, useId, useRef, useState } from 'react';
+import { Dialog, Field, Notice } from '../../../../components/primitives';
+import { useOrgDomain } from '../domain/context';
+import { ORG_COPY } from '../domain/copy';
+import type { RemovalPreview } from '../domain/types';
+import { RemovalPreviewView, RemovalStages } from './RemovalPreviewView';
+import './org-dialogs.css';
+
+export interface RemoveMemberDialogProps {
   readonly orgId: string;
-  readonly person: OrgPerson;
+  readonly orgName: string;
+  readonly person: { readonly id: string; readonly name: string };
+  readonly subSeat: boolean;
+  readonly onSubmitted: (text: string) => void;
   readonly onClose: () => void;
-}) {
+}
+
+export const SUB_SEAT_NOTE = '这是子组织：移出只释放这个子组织的席位，对方仍是根组织成员。';
+
+export function RemoveMemberDialog({ orgId, orgName, person, subSeat, onSubmitted, onClose }: RemoveMemberDialogProps) {
+  const domain = useOrgDomain();
+  const fieldId = useId();
   const [preview, setPreview] = useState<RemovalPreview | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
-  const [changed, setChanged] = useState(false);
-  // 预览变化时保留上一次的预览，用来标出新出现的设备。
   const [previous, setPrevious] = useState<RemovalPreview | null>(null);
+  const [changed, setChanged] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [unknown, setUnknown] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const { busy, run } = useBusy();
-  const leadRef = useRef<HTMLParagraphElement>(null);
-
+  const [busy, setBusy] = useState(false);
+  const requested = useRef(false);
+  const inFlight = useRef(false);
+  const alive = useRef(true);
   const confirmLabel = changed ? '再次确认移除' : '确认移除';
+  const matches = typed.trim() === orgName;
 
-  async function loadPreview(subject: string = ORG_COPY.removeMember): Promise<void> {
-    const result = await api.labelled(subject).previewRemoveMember(orgId, person.id);
-    if (result.kind === 'unavailable') {
-      onClose();
-    } else if (result.kind === 'ok') {
-      setPreview(result.value);
-    } else {
-      setMessage(resultMessage(result));
-    }
-  }
+  const loadPreview = async (subject: string) => {
+    const result = await domain.labelled(subject).previewRemoveMember(orgId, person.id);
+    if (!alive.current) return;
+    if (result.kind === 'unavailable') onClose();
+    else if (result.kind === 'ok') setPreview(result.value);
+    else if (result.kind === 'failed' || result.kind === 'skipped') setMessage(result.message);
+  };
 
   useEffect(() => {
-    void loadPreview();
-    // 只在打开时读取一次预览。
+    alive.current = true;
+    if (!requested.current) {
+      requested.current = true;
+      void loadPreview('移出组织');
+    }
+    return () => {
+      alive.current = false;
+    };
   }, []);
 
-  async function confirm(): Promise<void> {
-    if (!preview) return;
-    const result = await run(() => api.labelled(confirmLabel).removeMember(orgId, person.id, preview.revision));
-    if (!result || result.kind === 'unavailable') return;
-    if (result.kind === 'failed' && result.code === 'stale') {
-      setChanged(true);
-      setPrevious(preview);
-      setPreview(null);
-      await loadPreview(confirmLabel);
-      leadRef.current?.focus();
-      return;
+  const confirm = async () => {
+    if (inFlight.current || preview === null || !matches) return;
+    inFlight.current = true;
+    setBusy(true);
+    setMessage(null);
+    try {
+      const result = await domain.labelled(confirmLabel).removeMember(orgId, person.id, preview.revision);
+      if (!alive.current || result.kind === 'unavailable') return;
+      if (result.kind === 'failed' && result.code === 'stale') {
+        setChanged(true);
+        setPrevious(preview);
+        setPreview(null);
+        setTyped('');
+        await loadPreview(confirmLabel);
+        return;
+      }
+      if (result.kind === 'ok' || result.kind === 'submitted') {
+        setSubmitted(true);
+        onSubmitted(`移出 ${person.name}：${ORG_COPY.submitted}`);
+        return;
+      }
+      if (result.kind === 'failed' && result.unknown) {
+        setUnknown(true);
+        setPreview(null);
+        setTyped('');
+        setMessage(ORG_COPY.removeUnknown);
+        return;
+      }
+      setMessage(result.message ?? null);
+    } finally {
+      inFlight.current = false;
+      if (alive.current) setBusy(false);
     }
-    if (result.kind === 'submitted' || result.kind === 'ok') {
-      setSubmitted(true);
-      api.notify(`${ORG_COPY.removeMember}：${ORG_COPY.submitted}`);
-      return;
-    }
-    setMessage(resultMessage(result));
+  };
+
+  const dismiss = () => {
+    if (!inFlight.current) onClose();
+  };
+
+  if (submitted) {
+    return (
+      <Dialog
+        open
+        title={`已提交：移出 ${person.name}`}
+        onClose={onClose}
+        closeLabel="关闭"
+        className="org-manage-dialog"
+        actions={[{ label: '知道了', variant: 'primary', onClick: onClose }]}
+      >
+        <p role="status">{ORG_COPY.submitted}</p>
+        <RemovalStages />
+        <p className="org-manage-dialog__note">名册收到事件或刷新后才更新，不会立即删除这一行。</p>
+      </Dialog>
+    );
   }
 
   return (
-    <OrgDialog
-      title={submitted ? zh`已提交：移除成员 ${person.displayName}` : zh`移除成员 ${person.displayName}？`}
-      description={submitted ? undefined : '确认后才移除；超时不会自动重试。'}
-      onClose={onClose}
-      initialFocusRef={leadRef}
-      devUi="DEV-UI-ORG-004"
-      actions={
-        submitted
-          ? [{ label: '知道了', variant: 'primary', onClick: onClose }]
-          : [
-              { label: '取消', onClick: onClose },
-              {
-                label: busy ? ORG_COPY.processing : confirmLabel,
-                variant: 'danger',
-                loading: busy,
-                disabled: preview === null,
-                onClick: () => void confirm(),
-              },
-            ]
-      }
+    <Dialog
+      open
+      title={`把 ${person.name} 移出 ${orgName}？`}
+      description="确认后才移出；超时不会自动重试。"
+      onClose={dismiss}
+      closeLabel="关闭"
+      className="org-manage-dialog"
+      actions={[
+        { label: '取消', onClick: dismiss, disabled: busy },
+        {
+          label: confirmLabel,
+          variant: 'danger',
+          loading: busy,
+          disabled: busy || preview === null || !matches,
+          onClick: () => void confirm(),
+        },
+      ]}
     >
-      <p
-        ref={leadRef}
-        tabIndex={-1}
-        className={submitted ? 'org-dialog__lead org-dialog__lead--submitted' : 'org-dialog__lead'}
-      >
-        {submitted ? ORG_COPY.submitted : '移除预览'}
-      </p>
-      {changed && !submitted ? (
-        <Notice tone="warning" role="alert">
-          {ORG_COPY.previewChanged}
-        </Notice>
-      ) : null}
-      {submitted ? (
-        <>
-          <RemovalStages />
-          <p className="org-muted">列表收到事件或刷新后才更新，不会立即删除这一行。</p>
-        </>
-      ) : preview ? (
-        <RemovalPreviewView preview={preview} previous={previous} />
-      ) : !message ? (
-        <p role="status">正在读取移除预览…</p>
-      ) : null}
-      {message ? (
-        <Notice tone="warning" role="alert">
-          {message}
-        </Notice>
-      ) : null}
-    </OrgDialog>
+      {subSeat ? <Notice tone="info">{SUB_SEAT_NOTE}</Notice> : null}
+      {changed && !unknown ? <Notice tone="warning" role="alert">{ORG_COPY.previewChanged}</Notice> : null}
+      {preview ? <RemovalPreviewView preview={preview} previous={previous} /> : message === null ? <p role="status">正在读取移出预览…</p> : null}
+      <Field label="输入组织名确认" htmlFor={fieldId} hint={ORG_COPY.typeNameToConfirm(orgName)} required>
+        <input
+          id={fieldId}
+          className="org-manage-dialog__input"
+          value={typed}
+          autoComplete="off"
+          spellCheck={false}
+          disabled={busy}
+          onChange={(event) => setTyped(event.target.value)}
+        />
+      </Field>
+      {message ? <Notice tone={unknown ? 'warning' : 'danger'} role="alert">{message}</Notice> : null}
+    </Dialog>
   );
 }

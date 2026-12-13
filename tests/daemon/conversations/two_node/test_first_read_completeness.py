@@ -1,54 +1,7 @@
-"""``conversations.history`` on a second node while the record is still syncing.
+"""Two joined owner homes can have different content availability.
 
-Ruling ``docs/design/conversation-history-first-read-2026-12-01.md``: a
-node that joined its owner's home has the catalog at once and the content
-later, so the first read of a conversation may meet a segment it knows of
-but cannot read yet.  The daemon answers what it has confirmed and says
-whether that page can be confirmed complete (``pageCompleteness``).
-
-Decision notes (2026-12-01, first read):
-
-- Two real OrgFS nodes of one owner (``support.start_pair``).  Node A
-  writes with the real ``SegmentStore`` and ``GroupLog``; node B is a
-  golden daemon whose conversation placement reads B's OrgFS runtime.
-- The pending state is made by a delivery gate, not by timing.  B joins
-  and waits until every document's content is local; the gate then answers
-  ``ORGFS_CONTENT_PENDING`` for the named segment paths until it is
-  released.  A read that meets the gate is therefore pending for as long
-  as the test wants, which a real sync cannot promise (it delivers a few
-  milliseconds after the join).
-- The gate raises exactly what the facade raises for a document whose
-  content has not arrived, on both ``read_text`` and ``read_text_snapshot``,
-  so no reader can tell it from the real thing.  A test that never saw the
-  gate refuse has proven nothing about the pending path, so each one
-  asserts the refusals.  The same gate can fail a read with another OrgFS
-  error instead (``broken``), which makes a record read error.
-- Two segments of one document are two writer ids: both append paths write
-  only their own writer's tail segment.  The segment that carries the
-  confirmed metadata and the segment that is held are therefore written by
-  different writers, under the real append discipline.
-- The reader daemon mints agents in id form, because a group's members
-  must be ``a.<id>`` ids.  A direct cell is therefore derived from the
-  daemon's own agent addresses and its entries name those addresses.
-- A group's ``created`` and ``member-added`` are written by node A naming
-  the id the reader daemon minted, so the reader is a current member.
-- Who may stand for "a member who sees a page still syncing" is decided by
-  the fold, not by the test: ``conversations.members.remove`` never removes
-  a manager and a manager never leaves
-  (``tests/daemon/conversations/groups/test_group_model.py``), so the
-  creator's standing survives any entry a held segment may carry.  An
-  ordinary member can be removed by exactly such an entry: while a segment
-  is held that member's standing is unknown, not confirmed.  The positive
-  group cases are therefore read by the creator; an ordinary member is the
-  negative case, with the held segment carrying his removal.  An unknown
-  standing is never asserted to be a refusal: the assertion is that
-  nothing restricted is revealed and that, once the log is complete again,
-  the answer follows the standing the complete log shows.
-- The same page a real daemon answered is handed to the real CLI command
-  with only the daemon request port replaced, so the CLI cases read what
-  the daemon really says, not a hand-written copy of it.
-- ``known_cells`` is asserted at one unchanged clock: an answer that only
-  becomes right once 30 seconds pass is not the contract.
+Hold one replica at the facade to prove that list and history expose only
+confirmed blocks. A missing creation or removal must not broaden access.
 """
 
 from __future__ import annotations
@@ -64,12 +17,13 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application import DaemonRequestError
+from mobe.core.app.composition.cells.spaces import OWNER_HOME_KIND, OWNER_HOME_NAME
 from mobe.core.app.composition.conversations import compose_conversation_recorder
 from mobe.core.app.composition.conversations.placement import (
     OwnerHomeGroupPlacement,
     OwnerHomePlacement,
 )
-from mobe.core.domain.messaging.conversations import ConversationDocuments, SegmentStore
+from mobe.core.domain.messaging.conversations import ConversationDocuments, BlockStore
 from mobe.core.domain.messaging.conversations.document import SWEEP_S
 from mobe.core.domain.messaging.conversations.groups import (
     CLASS_INTERACTION,
@@ -113,6 +67,7 @@ class Gate:
 
     def __init__(self, inner: Any) -> None:
         self.inner = inner
+        self.writers: dict[str, str] = {}
         self.held: set[str] = set()
         self.broken: set[str] = set()
         self.refused: list[str] = []
@@ -123,17 +78,17 @@ class Gate:
     def _check(self, path: str) -> None:
         if path in self.held:
             self.refused.append(path)
-            raise OrgFsError(ORGFS_CONTENT_PENDING, {"message": "segment still syncing"})
+            raise OrgFsError(ORGFS_CONTENT_PENDING, {"message": "file still syncing"})
         if path in self.broken:
             self.refused.append(path)
-            raise OrgFsError(UNAVAILABLE, {"message": "segment cannot be read"})
+            raise OrgFsError(UNAVAILABLE, {"message": "file cannot be read"})
 
     def read_text(self, space: str, path: str) -> Any:
-        self._check(path)
+        self._check(f"{self.writers.get(space, NODE_A)}:{path}")
         return self.inner.read_text(space, path)
 
     def read_text_snapshot(self, space: str, path: str) -> Any:
-        self._check(path)
+        self._check(f"{self.writers.get(space, NODE_A)}:{path}")
         return self.inner.read_text_snapshot(space, path)
 
     def hold(self, path: str) -> str:
@@ -172,14 +127,28 @@ class Pair:
     home: str
     delivered: bool = False
 
+    def writer_home(self, writer: str) -> str:
+        """Use distinct joined owner homes to hold one document replica independently."""
+
+        if writer == NODE_A:
+            return self.home
+        for space, source in self.gate.writers.items():
+            if writer == source:
+                return space
+        space = self.a.fs.create_space(OWNER_HOME_NAME).space_id
+        self.a.fs.update_space_meta(space, {"kind": OWNER_HOME_KIND})
+        self.gate.writers[space] = writer
+        return space
+
     def deliver(self) -> str:
         """Node B joins node A's home and waits until every document's content is local."""
 
         assert self.delivered is False, "deliver after every write and before the gate holds"
         self.delivered = True
-        announce_until_held(self.a, self.home, self.b)
-        self.b.fs.join(self.home)
-        content_arrived(self.b, self.home)
+        for space in (self.home, *self.gate.writers):
+            announce_until_held(self.a, space, self.b)
+            self.b.fs.join(space)
+            content_arrived(self.b, space)
         return self.home
 
     def invoke(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -254,7 +223,7 @@ def pair(tmp_path, golden_daemon, monkeypatch) -> Iterator[Pair]:
 
     A test writes on node A, then calls ``deliver`` once: B joins the home
     and waits for every document's content.  Only after that may the gate
-    hold or break a segment, so "held" never depends on when a real sync
+    hold or break a file, so "held" never depends on when a real sync
     delivers.
     """
 
@@ -297,13 +266,13 @@ def _lines(cell: str, thread: str, alpha: str, beta: str, *messages: tuple[str, 
 
 
 def _write_direct(pair: Pair, cell: str, entries: list[Any], writer: str) -> None:
-    SegmentStore(
-        fs=lambda: pair.a.fs, space_for=lambda _owner: pair.home, writer=writer
-    ).append(OWNER, cell, entries, 0)
+    BlockStore(
+        fs=lambda: pair.a.fs, space_for=lambda _owner: pair.writer_home(writer)
+    ).append(OWNER, cell, entries)
 
 
 def _record_segment(cell: str, writer: str) -> str:
-    return f"cells/conversation/{cell}/rec-{writer}/000000.jsonl"
+    return f"{writer}:conversations/{cell}.blocks"
 
 
 def _write_group(pair: Pair, group: str, entries: list[GroupEntry], writer: str) -> None:
@@ -314,13 +283,15 @@ def _write_group(pair: Pair, group: str, entries: list[GroupEntry], writer: str)
         ),
         fs=pair.a.fs,
     )
-    GroupLog(placement=OwnerHomeGroupPlacement(placement, OWNER), writer=writer).append(
-        group, entries
-    )
+    class Placement(OwnerHomeGroupPlacement):
+        def write_space(self):
+            return pair.writer_home(writer)
+
+    GroupLog(placement=Placement(placement, OWNER)).append(group, entries)
 
 
 def _group_segment(group: str, writer: str) -> str:
-    return f"conversations/{group}/log-{writer}/000000.jsonl"
+    return f"{writer}:conversations/{group}.blocks"
 
 
 def _new_group(label: str) -> str:
@@ -403,12 +374,12 @@ def _listed(page: dict[str, Any], conversation: str) -> dict[str, Any] | None:
     return next((head for head in page["conversations"] if head["conversationId"] == conversation), None)
 
 
-def test_a_direct_conversation_whose_later_segment_is_held_says_syncing(pair: Pair) -> None:
-    """AC1 (direct): the real first packet, no cursor, while the segment with ``m1`` syncs.
+def test_a_direct_conversation_whose_later_file_is_held_says_syncing(pair: Pair) -> None:
+    """AC1 (direct): the real first packet, no cursor, while the file with ``m1`` syncs.
 
     The first packet is the whole tail the caller opens the conversation
     with.  What it has confirmed it answers; the same request again, with
-    the very same parameters, has ``m1`` once the segment is released.
+    the very same parameters, has ``m1`` once the file is released.
     """
 
     direct = Direct(pair)
@@ -437,13 +408,13 @@ def test_a_direct_conversation_whose_later_segment_is_held_says_syncing(pair: Pa
     assert same_again["pageCompleteness"] == COMPLETE
 
 
-def test_a_group_whose_message_segment_is_held_is_enterable_and_says_syncing(pair: Pair) -> None:
-    """AC1 (group): the real first packet, no cursor, with its message segment still syncing.
+def test_a_group_whose_message_file_is_held_is_enterable_and_says_syncing(pair: Pair) -> None:
+    """AC1 (group): the real first packet, no cursor, with its message file still syncing.
 
     The directory is enterable: the list names the group with its title and
     members.  Its first page holds the membership entries and no message,
     and says so as syncing rather than as an empty history.  The same
-    request again has ``m1`` once the segment is released.
+    request again has ``m1`` once the file is released.
     """
 
     group = _new_group("first-read-group")
@@ -476,7 +447,7 @@ def test_a_group_whose_message_segment_is_held_is_enterable_and_says_syncing(pai
     assert same_again["pageCompleteness"] == COMPLETE
 
 
-def test_a_group_whose_created_segment_is_held_is_not_found_and_not_listed(pair: Pair) -> None:
+def test_a_group_whose_created_file_is_held_is_not_found_and_not_listed(pair: Pair) -> None:
     """AC1 (group): the tree names the group, but ``created`` itself has not arrived."""
 
     group = _new_group("first-read-created-held")
@@ -531,7 +502,7 @@ def _reader_documents(pair: Pair) -> ConversationDocuments:
 
 
 def test_read_cell_reports_the_entries_it_has_and_what_is_still_pending(pair: Pair) -> None:
-    """``read_cell`` answers the confirmed entries and names the segment still syncing."""
+    """``read_cell`` answers the confirmed entries and names the file still syncing."""
 
     direct = Direct(pair)
     direct.write("seed", AT, NODE_A)
@@ -553,7 +524,7 @@ def test_read_cell_reports_the_entries_it_has_and_what_is_still_pending(pair: Pa
     assert after.pending is False
 
 
-def test_read_cell_is_not_pending_for_a_conversation_whose_every_segment_is_local(pair: Pair) -> None:
+def test_read_cell_is_not_pending_for_a_conversation_whose_every_file_is_local(pair: Pair) -> None:
     """Nothing held: the same reader says so, which tells a stuck ``True`` from a real one."""
 
     direct = Direct(pair)
@@ -569,8 +540,8 @@ def test_read_cell_is_not_pending_for_a_conversation_whose_every_segment_is_loca
     assert read.pending is False
 
 
-def test_a_released_segment_is_known_again_without_waiting_for_the_sweep(pair: Pair) -> None:
-    """``known_cells`` retries a segment it last met pending, at once and not after ``SWEEP_S``.
+def test_a_released_file_is_known_again_without_waiting_for_the_sweep(pair: Pair) -> None:
+    """``known_cells`` retries a file it last met pending, at once and not after ``SWEEP_S``.
 
     The clock is never moved by the test.  The read taken while the gate
     was shut is the control: the same clock, the same reader, and ``m1``
@@ -602,12 +573,12 @@ def _reader_group_log(pair: Pair) -> GroupLog:
     """The reader daemon's group log over the same placement its requests read."""
 
     return GroupLog(
-        placement=OwnerHomeGroupPlacement(pair.app._conversation_placement, OWNER), writer="reader",
+        placement=OwnerHomeGroupPlacement(pair.app._conversation_placement, OWNER),
     )
 
 
 def test_read_status_reports_the_entries_it_has_and_what_is_still_pending(pair: Pair) -> None:
-    """``GroupLog.read_status`` answers the confirmed entries and names a pending segment."""
+    """``GroupLog.read_status`` answers the confirmed entries and names a pending file."""
 
     group = _new_group("first-read-read-status")
     _write_group(pair, group, _opening(pair, group), NODE_A)
@@ -885,10 +856,10 @@ def _kept_secret(pair: Pair) -> tuple[str, ...]:
     return ("release", "private", '"m1"', _added_id(pair, "beta"), "beta")
 
 
-def test_a_member_removed_by_a_held_segment_is_not_confirmed_while_it_is_held(pair: Pair) -> None:
-    """AC3 (d): the held segment carries ``alpha``'s removal, so his standing is unknown meanwhile.
+def test_a_member_removed_by_a_held_file_is_not_confirmed_while_it_is_held(pair: Pair) -> None:
+    """AC3 (d): the held file carries ``alpha``'s removal, so his standing is unknown meanwhile.
 
-    While the segment is held nothing of the group may reach him through
+    While the file is held nothing of the group may reach him through
     ``history``, ``get`` or ``list``: not its title, members, messages, nor
     the entries that name other members.  How the daemon words a standing it
     cannot confirm is its own choice, so no particular refusal is asserted.
@@ -922,7 +893,7 @@ def test_a_member_removed_by_a_held_segment_is_not_confirmed_while_it_is_held(pa
 
 
 class HeldElsewhere:
-    """Another direct conversation and another group, each with a segment the gate holds."""
+    """Another direct conversation and another group, each with a file the gate holds."""
 
     def __init__(self, pair: Pair, reader: Direct) -> None:
         self.direct = _another(pair, reader, pair.address("gamma"))
@@ -940,7 +911,7 @@ class HeldElsewhere:
 
 
 def test_another_conversation_still_syncing_does_not_reach_this_one(pair: Pair) -> None:
-    """AC3 (e): a pending segment elsewhere leaves this direct conversation and this group complete."""
+    """AC3 (e): a pending file elsewhere leaves this direct conversation and this group complete."""
 
     reader = Direct(pair)
     reader.write("seed", AT, NODE_A)

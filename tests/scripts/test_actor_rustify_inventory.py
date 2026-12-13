@@ -93,6 +93,10 @@
 #   311c23045b to org/cell_actor/actor.py. OrgCellActor._settle_undelivered
 #   releases waiters for admitted commands the mailbox could not deliver by
 #   settling them with unavailable: undelivered_sink 11->12, total 76->77.
+# - S9 layer F (2026-12-09) deletes the SessionActor package
+#   (runtime/harness/session_actor/), whose actor.py held one ActorSpec site
+#   and one undelivered sink: actor_spec 56->55, undelivered_sink 12->11,
+#   total 77->75. No other kind changes and no site is added.
 """Pins the actor-rustify P1 inventory counts and determinism contract."""
 
 from __future__ import annotations
@@ -116,16 +120,16 @@ SPEC.loader.exec_module(MODULE)
 
 EXPECTED_COUNTS = {
     "actor_runtime": 0,
-    "actor_spec": 56,
+    "actor_spec": 55,
     "effect_lane": 0,
     "effect_lane_generic": 0,
     "effect_lane_variant": 1,
     "generation_scheduler": 1,
-    "undelivered_sink": 11,
+    "undelivered_sink": 10,
     "event_sink_runtime": 0,
     "expected_actor_error": 6,
 }
-EXPECTED_SITE_TOTAL = 75
+EXPECTED_SITE_TOTAL = 73
 
 ADDED_UNDELIVERED_SINK_PATHS = (
     "src/mobe/core/domain/cells/kinds/org/cell_actor/actor.py",
@@ -203,7 +207,6 @@ def test_undelivered_sink_files_match_p1_scope(report: dict[str, object]) -> Non
         "src/mobe/core/edge/adapters/platform/lark/outbound/gateway.py",
         "src/mobe/core/edge/adapters/transport/network/routing/session_route_coordinator.py",
         "src/mobe/core/runtime/harness/actor/actor.py",
-        "src/mobe/core/runtime/harness/session_actor/actor.py",
         *ADDED_UNDELIVERED_SINK_PATHS,
     }
 

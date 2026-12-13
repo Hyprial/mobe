@@ -12,6 +12,7 @@ from tests.daemon.harnesses.pi.connections.support import options, running, rese
 from tests.daemon.harnesses.pi.connections.test_requests import upstream, prompt
 from .test_connection import configured as configured, compose
 from .test_destroy import app as app
+from tests.support.identity.saved_models import seed_model_connection
 from tests.identity.agents.home.roots.lifecycle.support import (
     _isolated_environment as _isolated_environment,
 )
@@ -102,10 +103,11 @@ def test_saved_connection_real_pi_emits_exact_endpoint_key_and_model(
     app, resolver, channel, _, cell = configured
     agent = app.agents.require("worker")
     with upstream() as (endpoint, requests):
-        resolver.configure_model_connection(
+        seed_model_connection(
+            resolver.mobe_home,
             "gateway",
             field_name="key",
-            expected_revision=1,
+            revision=2,
             connection={
                 "version": 1,
                 "endpoint": endpoint,

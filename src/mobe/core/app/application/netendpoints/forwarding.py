@@ -18,16 +18,33 @@
 # - The enforcer is a forwarding concern that reads the org directory, so the
 #   inputs it needs are taken from the same public places the service grant
 #   IPC handler takes them from.
+#
+# Decision notes (KP-370, 2026-12-11):
+# - A join runs inside its org cell actor's turn and waits, bounded, for the
+#   forwarding-reconcile cadence to redial. That cadence therefore must never
+#   take an org cell actor: when it also published the org directory through
+#   the same actor, the publication queued behind the join and the join's wait
+#   could only end by timing out (staging, 10038 ms against the 10 s cap).
+# - The forwarding reconcile keeps slot binding, the endpoint read and the
+#   redial, none of which takes an org actor. Degraded-redemption retry,
+#   directory publication, leave processing and the service-admission offer
+#   are best-effort org upkeep and run on their own org-maintenance cadence,
+#   which only the maintenance tick submits and nothing waits on.
+# - Raising the cap was rejected: the other end of the cycle is the org
+#   actor's 30 s call timeout, so a larger cap only makes the join stall longer.
 """Forwarding sidecar operations: supervisor start, exposure warnings, redial and status."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import hashlib
 import json
 import os
+from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
-from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, ipc_errors
+from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
@@ -49,7 +66,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 if TYPE_CHECKING:
-    pass
+    from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
 
 
@@ -57,6 +74,16 @@ if TYPE_CHECKING:
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
+
+
+def _project_forwarding_environment(
+    home: Path,
+    source: Mapping[str, str],
+) -> dict[str, str]:
+    """Project one home's daemon proxy policy into a managed sidecar environment."""
+
+    snapshot = DaemonProxy.for_home(home, environ=source).snapshot()
+    return snapshot.child_environment(source, opt_in=True)
 
 
 def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
@@ -114,6 +141,11 @@ class _ForwardingOpsMixin:
             on_slots_reported=lambda ids: record_tcp_slot_ports(self, ids),
             up_slots=lambda: slot_store_for_app(self).specs(),
             on_installed=getattr(self, "_service_admission_installed", None),
+            admission_source=getattr(self, "_serve_org_admission", None),
+            org_member_admitter=getattr(self, "_admit_org_member", None),
+            launch_environ=lambda source: _project_forwarding_environment(
+                self.mobe_home, source
+            ),
         )
         self._forwarding_supervisor = supervisor
         supervisor.ensure_started()
@@ -167,6 +199,46 @@ class _ForwardingOpsMixin:
                 "tailcat.identity-reissued",
                 **event,
             )
+
+    def _serve_org_admission(self, tailnet_id: str, space_id: str, requester: str) -> dict[str, object] | None:
+        from .org_admission import serve_org_admission
+
+        return serve_org_admission(self, tailnet_id, space_id, requester)
+
+    def _admit_org_member(
+        self,
+        tailnet_id: str,
+        space_id: str,
+        invite_id: str,
+        owner: str,
+        device_id: str,
+        peer: str,
+    ) -> str:
+        from .org_admission import admit_org_member
+
+        return admit_org_member(
+            self,
+            tailnet_id=tailnet_id,
+            space_id=space_id,
+            invite_id=invite_id,
+            owner=owner,
+            device_id=device_id,
+            peer=peer,
+        )
+
+    def refresh_org_admission(self, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
+        from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+        from .org_admission import refresh_org_admission
+
+        try:
+            return refresh_org_admission(self, directory_id, space_id)
+        except ForwardingSidecarError as error:
+            raise OrgFsError("unavailable", {
+                "reason": "admission-authority-unavailable", "sidecarCode": error.code,
+            }) from error
+        except TimeoutError as error:
+            raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"}) from error
 
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.
@@ -285,6 +357,16 @@ class _ForwardingOpsMixin:
         value = counters.get("map_peer_remap", 0)
         return {"map_peer_remap": value if isinstance(value, int) else 0}
 
+    def _require_tailnet_service(self):
+        existing = getattr(self, "_tailnet_service", None)
+        if existing is not None:
+            return existing
+        from mobe.core.app.composition.tailnet import build_tailnet_service
+
+        service = build_tailnet_service(self)
+        self._tailnet_service = service
+        return service
+
     def _forwarding_status_json(self) -> dict[str, object]:
         """The forwarding half's verdict for status/ps -- never silently absent.
 
@@ -327,16 +409,20 @@ class _ForwardingOpsMixin:
             }
             if self._forwarding_unavailable is not None:
                 off["unavailable"] = self._forwarding_unavailable
-            from mobe.core.edge.services.forwarding.membership.projection import readiness_for_app
-            off['readiness'] = readiness_for_app(self)
+            off["readiness"] = self._require_tailnet_service().readiness(
+                zenoh_active=getattr(self, "_transport", None) is not None,
+                orgfs_active=getattr(getattr(self, "_orgfs_runtime", None), "_session", None) is not None,
+            )
             off["exposures"] = exposures
             off["connectionTelemetry"] = {
                 "state": "unavailable",
                 "reason": "capability-absent",
             }
             return off
-        from mobe.core.edge.services.forwarding.membership.projection import readiness_for_app
-        status['readiness'] = readiness_for_app(self)
+        status["readiness"] = self._require_tailnet_service().readiness(
+            zenoh_active=getattr(self, "_transport", None) is not None,
+            orgfs_active=getattr(getattr(self, "_orgfs_runtime", None), "_session", None) is not None,
+        )
         status["policy"] = policy
         status["counters"] = self._forwarding_diagnostic_counters()
         effective = self._forwarding_effective
@@ -423,7 +509,13 @@ class _ForwardingOpsMixin:
             }
         return status
 
-    def _reconcile_forwarding_endpoints(self) -> None:
+    def _run_org_maintenance(self) -> None:
+        """Best-effort org upkeep, run on the org-maintenance cadence only.
+
+        Directory publication and leave processing take org cell actors, so
+        they never run on the forwarding cadence a join waits on (KP-370).
+        """
+
         try:
             self._retry_degraded_redemption_throttled()
             self._publish_org_directory_if_address_changed()
@@ -432,6 +524,8 @@ class _ForwardingOpsMixin:
         offer_tick = getattr(self, "_offer_service_admission_tick", None)
         if callable(offer_tick):
             offer_tick()
+
+    def _reconcile_forwarding_endpoints(self) -> None:
         backend = self._forwarding_backend()
         if backend is None:
             return
@@ -481,23 +575,98 @@ class _ForwardingOpsMixin:
 
         process_leave_requests_for_app(self)
 
-    def _retry_degraded_redemption_throttled(self) -> None:
-        """Finish a degraded pending invite redemption once its backoff allows.
+    def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
+        return ForwardingSidecarSupervisor.org_leave_authority_pin(self.mobe_home, tailnet_id)
 
-        The backoff and the durable record live in
-        ``membership.migration``; this only binds them to the app.
-        """
+    def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
+        ForwardingSidecarSupervisor.org_leave_clear_redemption(self.mobe_home, tailnet_id)
 
-        from mobe.core.edge.services.forwarding.membership.migration import (
-            retry_degraded_redemption,
+    def _detach_zenoh_tailnet(self, tailnet_id: str) -> None:
+        """Remove a detaching tailnet's endpoints and force Zenoh rebuild."""
+        backend = self._forwarding_backend() if hasattr(self, "_forwarding_backend") else None
+        remaining_forwarding: tuple[str, ...] = ()
+        remaining_endpoint_peers: dict[str, str] = {}
+        if backend is not None:
+            if getattr(backend, "slot_mode", False):
+                if getattr(self, "_forwarding_supervisor", None) is not None:
+                    reconcile_slot_bindings(
+                        self, reason="detach", exclude_tailnet_id=tailnet_id
+                    )
+                    by_index = backend.slot_locators()
+                    remaining_assignments = slot_store_for_app(self).assignments
+                    remaining_endpoint_peers = {
+                        peer: by_index[slot]
+                        for peer, slot in sorted(remaining_assignments.items())
+                        if slot in by_index
+                    }
+                remaining_forwarding = backend.list_reachable_endpoints()
+            else:
+                remaining_forwarding = backend.list_reachable_endpoints()
+        configured = getattr(self, "_connect_configured", ())
+        discovered = getattr(self, "_connect_discovered", ())
+        connect = merge_endpoints(configured, remaining_forwarding, discovered)
+        transport = getattr(self, "_transport", None)
+        if transport is None:
+            self._forwarding_effective = remaining_forwarding
+            self._forwarding_dialed = remaining_forwarding
+            self._forwarding_redial_attempted = None
+            self.zenoh_connect = connect
+            return
+        started_at = time.monotonic()
+        transport.reconfigure_connect(connect)
+        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
+        if callable(set_endpoint_peers):
+            set_endpoint_peers(remaining_endpoint_peers)
+        self._forwarding_effective = remaining_forwarding
+        self._forwarding_dialed = remaining_forwarding
+        self._forwarding_redial_attempted = None
+        self.zenoh_connect = connect
+        self._log(
+            "info",
+            "zenoh",
+            "zenoh.forwarding.detached",
+            tailnetId=tailnet_id,
+            action="rebuilt",
+            dialed=list(remaining_forwarding),
+            connect=len(connect),
+            durationMs=int((time.monotonic() - started_at) * 1000),
         )
 
-        retry_degraded_redemption(self)
+    def _retry_degraded_redemption_throttled(
+        self,
+        *,
+        deadline: float | None = None,
+        now_ms: int | None = None,
+    ) -> bool:
+        """Finish a degraded pending invite redemption once its backoff allows.
+
+        Delegates to the per-home TailnetService so bounded backoff, durable
+        receipt handling, logging, and deadlines live in one owner.
+        """
+
+        if (
+            getattr(self, "_tailnet_service", None) is None
+            and getattr(self, "mobe_home", None) is None
+        ):
+            return False
+        service = _ForwardingOpsMixin._require_tailnet_service(self)
+        effective_deadline = (
+            MEMBERSHIP_BUDGETS["invite-redeem"].seconds
+            if deadline is None
+            else deadline
+        )
+        return bool(
+            service.retry_degraded_redemption(
+                deadline=effective_deadline,
+                now_ms=now_ms,
+                log=getattr(self, "_log", None),
+            )
+        )
 
     def _membership_redemption_projection(self) -> dict[str, object] | None:
         """The degraded-redemption record for the ``ps`` daemon block."""
 
-        from mobe.core.edge.services.forwarding.membership.migration import (
+        from mobe.core.edge.services.tailnet import (
             read_degraded_redemption,
         )
 
@@ -626,12 +795,40 @@ class _ForwardingOpsMixin:
             ):
                 cadence = BoundedCadence(
                     "forwarding-reconcile",
-                    lambda _observed_at_ms: self._reconcile_forwarding_endpoints(),
+                    lambda observed_at_ms: self._run_forwarding_cadence_step(observed_at_ms),
                     self._on_forwarding_tick_completed,
                     actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
                 )
                 self._forwarding_cadence = cadence
             return cadence
+
+    def _submit_org_maintenance(self) -> None:
+        """Hand one org upkeep pass to its own cadence; never runs it inline."""
+
+        with self._forwarding_reconcile_requests.guard:
+            cadence = getattr(self, "_org_maintenance_cadence", None)
+            stopping = getattr(self, "stop_event", None)
+            if cadence is None and not (stopping is not None and stopping.is_set()):
+                cadence = BoundedCadence(
+                    "org-maintenance",
+                    lambda _observed_at_ms: self._run_org_maintenance(),
+                    self._on_org_maintenance_completed,
+                    actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
+                )
+                self._org_maintenance_cadence = cadence
+        if cadence is None:
+            return
+        if cadence.submit(int(time.monotonic() * 1000)) is AdmissionResult.OVERLOADED:
+            self._log("warn", "daemon", "org.maintenance_overloaded")
+
+    def _on_org_maintenance_completed(self, completion: CadenceCompleted[None]) -> None:
+        if completion.error is not None:
+            self._log(
+                "error", "daemon", "org.maintenance_failed",
+                errorType=completion.error,
+                detail=completion.detail or completion.error,
+                durationMs=completion.duration_ms,
+            )
 
     def _on_forwarding_tick_completed(
         self, completion: CadenceCompleted[None]
@@ -674,6 +871,89 @@ class _ForwardingOpsMixin:
             )
         return True
 
+    def _run_forwarding_cadence_step(self, observed_at_ms: int) -> None:
+        """Execute serialized detach actions before any tick reconcile on the cadence."""
+        actions = self._forwarding_reconcile_requests.take_actions()
+        if actions:
+            max_action_ms = max(item.requested_at_ms for item in actions)
+            for item in actions:
+                assert item.action is not None
+                started_at = time.monotonic()
+                try:
+                    outcome = item.action()
+                except BaseException as error:
+                    if item.waiter is not None:
+                        item.waiter.ok = False
+                        item.waiter.exception = error
+                        item.waiter.done.set()
+                    self._log(
+                        "warn", "org", item.event,
+                        ok=False,
+                        code=getattr(error, "code", type(error).__name__),
+                        durationMs=int((time.monotonic() - started_at) * 1000),
+                        **item.fields,
+                    )
+                else:
+                    if item.waiter is not None:
+                        item.waiter.ok = True
+                        item.waiter.result = outcome
+                        item.waiter.done.set()
+                    self._log(
+                        "info", "org", item.event,
+                        ok=True,
+                        code=None,
+                        durationMs=int((time.monotonic() - started_at) * 1000),
+                        **item.fields,
+                    )
+            if (
+                observed_at_ms <= max_action_ms
+                and self._forwarding_reconcile_requests.pending() == 0
+            ):
+                return
+        self._reconcile_forwarding_endpoints()
+
+    def _run_forwarding_detach(
+        self, action: Any, *, timeout: float = 30.0, **fields: Any
+    ) -> Any:
+        """Run Zenoh detach and tailnet-forget on the existing forwarding cadence."""
+        cadence = self._ensure_forwarding_cadence(require_supervisor=False)
+        if cadence is None:
+            raise ForwardingSidecarError(
+                "forwarding cadence is closing",
+                code="FORWARDING_UNAVAILABLE",
+            )
+        waiter = ReconcileWaiter()
+        observed_at_ms = self._forwarding_reconcile_requests.record(
+            "org-leave-detach", waiter=waiter, action=action, **fields
+        )
+        admission = cadence.submit(observed_at_ms)
+        if admission is AdmissionResult.CLOSED:
+            closing_error = ForwardingSidecarError(
+                "forwarding cadence is closing",
+                code="FORWARDING_UNAVAILABLE",
+            )
+            self._forwarding_reconcile_requests.fail_actions(closing_error)
+            raise closing_error
+        if admission is AdmissionResult.OVERLOADED:
+            self._log(
+                "warn", "daemon", "forwarding.reconcile_request_deferred",
+                reason="org-leave-detach", admission=admission.value,
+            )
+        if not waiter.done.wait(timeout):
+            raise ForwardingSidecarError(
+                f"forwarding detach did not complete within {timeout:g}s",
+                code=ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+                details={"reason": "org-leave-detach", "timeoutSeconds": timeout},
+            )
+        if not waiter.ok:
+            if waiter.exception is not None:
+                raise waiter.exception
+            raise ForwardingSidecarError(
+                f"forwarding detach failed: {waiter.detail}",
+                code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+            )
+        return waiter.result
+
     def _await_forwarding_reconcile(
         self, reason: str, *, timeout: float, **fields: Any
     ) -> None:
@@ -692,9 +972,11 @@ class _ForwardingOpsMixin:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} did not complete within {timeout:g}s",
                 code=ipc_errors.FORWARDING_RECONCILE_TIMEOUT,
+                details={"reason": reason, "timeoutSeconds": timeout},
             )
         if not waiter.ok:
             raise ForwardingSidecarError(
                 f"forwarding reconcile for {reason} failed: {waiter.detail}",
                 code=waiter.code or ipc_errors.FORWARDING_RECONCILE_FAILED,
+                details=None if waiter.code else {"reason": reason},
             )

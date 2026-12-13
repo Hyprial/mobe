@@ -1,4 +1,9 @@
-"""Guard the operator guide and runnable agent-secret acceptance checklist."""
+"""Guard the operator guide and runnable agent-secret acceptance checklist.
+
+Acceptance 4 and 5, and the launch-side halves of 6, 8 and 8b, were observed
+only through the retired interactive secret materializer (S9 D, 2026-12-09);
+the guide maps them to KP-239 instead of a runnable node.
+"""
 
 from __future__ import annotations
 
@@ -24,19 +29,11 @@ ACCEPTANCE_NODES = {
         "tests/identity/agents/secret_storage/test_secret_store.py::"
         "test_acceptance_3_rotate_changes_current_fingerprint_and_keeps_history",
     ),
-    "4": (
-        "tests/identity/agents/home/migration/test_sqlite_secret_launch.py::"
-        "test_acceptance_4_remove_stops_injection_and_keeps_events",
-    ),
-    "5": (
-        "tests/identity/agents/home/migration/test_sqlite_secret_launch.py::"
-        "test_acceptance_5_sql_row_without_write_event_is_rejected",
-    ),
+    "4": (),
+    "5": (),
     "6": (
         "tests/identity/agents/configuration/test_agent_secret_identity_policy.py::"
         "test_wp1_reserved_name_rejection_carries_the_required_event",
-        "tests/identity/agents/home/migration/test_sqlite_secret_launch.py::"
-        "test_acceptance_6_reserved_sql_row_is_never_injected",
     ),
     "7": (
         "tests/shell/cli/agents/secret/test_commands.py::"
@@ -47,14 +44,10 @@ ACCEPTANCE_NODES = {
     "8": (
         "tests/shell/cli/agents/secret/test_commands.py::"
         "test_revoke_flow_records_assertion_and_idempotently_resumes",
-        "tests/identity/agents/home/migration/test_sqlite_secret_launch.py::"
-        "test_acceptance_8_remote_revoke_remains_materializable_until_remove",
     ),
     "8b": (
         "tests/shell/cli/agents/secret/test_commands.py::"
         "test_list_and_history_expose_incomplete_remote_revoke",
-        "tests/identity/agents/home/migration/test_sqlite_secret_launch.py::"
-        "test_acceptance_8b_event_and_table_reads_agree_remote_only_is_present",
     ),
     "9": (
         "tests/identity/agents/secret_storage/test_secret_store.py::"
@@ -134,6 +127,10 @@ def test_acceptance_1_through_9_are_mapped_in_order_to_runnable_nodes() -> None:
     text = _guide()
     mapped = re.findall(r"^\| (1|2|3|4|5|6|7|8|8b|9) \|", text, re.MULTILINE)
     assert mapped == ["1", "2", "3", "4", "5", "6", "7", "8", "8b", "9"]
+
+    unmapped = re.findall(r"^\| (4|5) \| 无（[^|]*KP-239）", text, re.MULTILINE)
+    assert unmapped == ["4", "5"]
+    assert "test_sqlite_secret_launch.py" not in text
 
     cursor = -1
     for acceptance in mapped:

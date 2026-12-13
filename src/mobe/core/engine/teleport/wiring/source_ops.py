@@ -6,10 +6,10 @@
 #   They moved here, behaviour unchanged, when the legacy transfer surface
 #   was removed; the helpers keep their refusal texts because the adapter
 #   forwards them inside ``TELEPORT_RUNTIME_UNSUPPORTED``.
-# - A name is resolved against both desired-state tables.  Exactly one table
-#   may speak for it: a managed headless worker, or a CLI-hosted interactive
-#   session (refused by the preflight, never by this module).  A name in both
-#   is an ambiguity, never a silent first-table pick.
+# - A name is resolved against the managed harness table.  The
+#   interactive_sessions table it was also checked against is deleted
+#   (S9 layer F, 2026-12-09), so a CLI-hosted interactive session can no
+#   longer speak for a name.
 # - The restart is deliberately not strict: it restores the operator's
 #   pre-teleport state on the machine where the session files never left, so
 #   a dead session ref degrades to the ordinary cold-start fallback.
@@ -19,21 +19,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from mobe.kernel import HarnessLaunchSpec, agent_uri_actor
+from mobe.kernel import HarnessLaunchSpec
 
 ENTRYPOINT_HEADLESS = "headless"
-ENTRYPOINT_TUI = "tui"
-
-_SESSION_RUNTIME_HARNESSES = frozenset({"claude", "pi", "codex"})
-_SESSION_SOURCE_HARNESSES = {
-    "claude-channel": "claude",
-    "pi-extension": "pi",
-    "codex-app-server": "codex",
-}
 
 
 class AdmissionRefusal(ValueError):
@@ -50,28 +41,13 @@ class SourceTarget:
     spec: HarnessLaunchSpec | None = None
 
 
-def _session_harness(session: Any) -> str | None:
-    runtime = (session.runtime or "").split("_", 1)[0]
-    if runtime in _SESSION_RUNTIME_HARNESSES:
-        return runtime
-    return _SESSION_SOURCE_HARNESSES.get(session.source)
-
-
-def _session_local_name(
-    session: Any, local_name: Callable[[str], str | None] | None
-) -> str:
-    resolved = None if local_name is None else local_name(session.actor)
-    return resolved or agent_uri_actor(session.actor) or session.actor
-
-
 def resolve_source_target(
     state: Any,
     *,
     name: str,
     harness: str | None = None,
-    local_name: Callable[[str], str | None] | None = None,
 ) -> SourceTarget:
-    """Resolve ``name`` across both tables; fail loudly on an ambiguity."""
+    """Resolve ``name`` in the harness table; fail loudly on an ambiguity."""
 
     from mobe.core.runtime.harness.capabilities import DECLARED_HARNESSES
 
@@ -82,35 +58,16 @@ def resolve_source_target(
         and spec.harness in DECLARED_HARNESSES
         and (harness is None or spec.harness == harness)
     ]
-    session_matches = [
-        session
-        for session in state.interactive_sessions
-        if _session_local_name(session, local_name) == name
-        and (harness is None or _session_harness(session) == harness)
-    ]
-    if harness_matches and session_matches:
-        raise AdmissionRefusal(
-            f"{name!r} is registered in both managed harnesses and interactive "
-            "sessions on this node; refusing instead of choosing one -- stop "
-            "or rename one side and retry"
-        )
     if len(harness_matches) > 1:
         raise AdmissionRefusal(
             f"more than one managed harness named {name!r}; "
             "pass --harness to disambiguate"
         )
-    if session_matches:
-        resolved = _session_harness(session_matches[0])
-        if resolved is None:
-            raise AdmissionRefusal(
-                f"interactive session {name!r} does not name a transferable harness"
-            )
-        return SourceTarget(name, resolved, ENTRYPOINT_TUI)
     if harness_matches:
         spec = harness_matches[0]
         return SourceTarget(name, spec.harness, ENTRYPOINT_HEADLESS, spec)
     raise AdmissionRefusal(
-        f"no managed harness or interactive session named {name!r} in desired state"
+        f"no managed harness named {name!r} in desired state"
     )
 
 
@@ -128,7 +85,6 @@ def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
             app.desired_state.load(),
             name=name,
             harness=harness,
-            local_name=app.agents.local_actor,
         )
     except AdmissionRefusal as error:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error

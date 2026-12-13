@@ -106,6 +106,7 @@ def test_restart_before_periodic_sync_resumes_established_native_ref(
         "daemon",
         "run",
     ]
+    harness.pin_harness("claude", [sys.executable, str(Path(__file__).with_name("fake_claude_cli.py"))])
     try:
         harness.start_daemon(command=command)
         harness.ipc("agent.create", {"name": "restart-worker", "cwd": str(work)})
@@ -116,13 +117,8 @@ def test_restart_before_periodic_sync_resumes_established_native_ref(
         credential.write_text("TEST_CLAUDE_CREDENTIAL_NOT_A_SECRET\n")
         credential.chmod(0o600)
         harness.ipc(
-            "lifecycle.start",
-            {
-                "provider": "claude",
-                "name": "restart-worker",
-                "headless": True,
-                "cwd": str(work),
-            },
+            "agent.start",
+            {"name": "restart-worker", "harness": "claude", "cwd": str(work)},
         )
         deadline = time.monotonic() + 10
         while not capture.exists() and time.monotonic() < deadline:

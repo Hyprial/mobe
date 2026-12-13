@@ -20,7 +20,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from mobe.core.app.configuration.network_profile import NetworkProfile
-from mobe.core.app.login.flow import credential_path, read_login_credential
+from mobe.identity import identity_credential_path, read_identity_credential
 
 CLIENT_ID = "mobe"
 FIRST_REFRESH = "rt-0"
@@ -161,23 +161,23 @@ class RotatingIssuer:
 def seed_home(tmp_path: Path, issuer: str, *, generation: int = 3) -> Path:
     """A private home whose credential holds ``FIRST_REFRESH``."""
 
-    from mobe.core.app.login.flow import (
+    from mobe.identity import (
         CREDENTIAL_VERSION,
-        LoginCredential,
-        _write_credential,
+        IdentityCredential,
+        write_identity_credential,
     )
 
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
-    _write_credential(
-        LoginCredential(
+    write_identity_credential(
+        IdentityCredential(
             version=CREDENTIAL_VERSION,
             issuer=issuer,
             refresh_token=FIRST_REFRESH,
             obtained_at="2026-12-01T00:00:00+00:00",
             identity_generation=generation,
         ),
-        credential_path({"MOBE_HOME": str(home)}, mobe_home=home),
+        identity_credential_path({"MOBE_HOME": str(home)}, mobe_home=home),
     )
     return home
 
@@ -187,4 +187,4 @@ def env_for(home: Path) -> dict[str, str]:
 
 
 def local_refresh(home: Path) -> str:
-    return read_login_credential(env_for(home), mobe_home=home).refresh_token
+    return read_identity_credential(env_for(home), mobe_home=home).refresh_token

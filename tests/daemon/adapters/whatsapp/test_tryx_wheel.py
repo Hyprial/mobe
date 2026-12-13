@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.platform.contracts import NativeSubmissionOutcome, freeze_json_v1
+from mobe.core.runtime.ports.platform import NativeSubmissionOutcome, freeze_json_v1
 from mobe.core.edge.adapters.platform.worker.wire import WorkerIdentity
 
 from .support import instance, operation

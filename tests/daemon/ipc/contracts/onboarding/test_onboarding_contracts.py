@@ -54,11 +54,6 @@ NAMES = frozenset(
         "onboarding.initialize",
         "auth.logout",
         "auth.relogin",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
     }
 )
 WRITES = frozenset(
@@ -69,23 +64,9 @@ WRITES = frozenset(
         "onboarding.initialize",
         "auth.logout",
         "auth.relogin",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
     }
 )
 BOOTSTRAP_ONLY = frozenset({"onboarding.device.ensure", "onboarding.initialize"})
-SERVING_ONLY = frozenset(
-    {
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
-    }
-)
 
 # Plan section 3.1 error groups.  These are asserted as exact sets: an
 # undeclared internal code can never travel on the wire, and a code the plan
@@ -169,30 +150,6 @@ _LOGOUT_ERRORS = frozenset(
     }
 )
 _RELOGIN_ERRORS = _BEGIN_ERRORS - {REGISTRATION_UNAVAILABLE}
-_FIRST_RUN_ERRORS = frozenset(
-    {
-        ipc_errors.INVALID_ARGUMENT,
-        ipc_errors.CALLER_NOT_AUTHORIZED,
-        ipc_errors.IDENTITY_UNBOUND,
-        "FIRST_RUN_SUBJECT_REQUIRED",
-        "FIRST_RUN_CONFIGURATION_CHANGED",
-        "FIRST_RUN_REPLY_UNVERIFIED",
-        "FIRST_RUN_ATTEMPT_CONFLICT",
-        "FIRST_RUN_ATTEMPT_STALE",
-        "FIRST_RUN_ATTEMPT_NOT_FOUND",
-        "FIRST_RUN_ATTEMPT_NOT_BOUND",
-        "FIRST_RUN_REVISION_CONFLICT",
-        "FIRST_RUN_OPERATION_KEY_CONFLICT",
-        "FIRST_RUN_STORE_UNAVAILABLE",
-        "FIRST_RUN_STORE_CORRUPT",
-        "FIRST_RUN_STORE_WRITE_FAILED",
-        "FIRST_RUN_STORE_COMMIT_UNCONFIRMED",
-        ipc_errors.STALE_DAEMON_GENERATION,
-        ipc_errors.DAEMON_NOT_READY,
-        ipc_errors.DAEMON_ERROR,
-    }
-)
-
 ERROR_GROUPS = {
     "onboarding.status": _READ_ERRORS,
     "auth.login.begin": _BEGIN_ERRORS,
@@ -202,11 +159,6 @@ ERROR_GROUPS = {
     "onboarding.initialize": _INITIALIZE_ERRORS,
     "auth.logout": _LOGOUT_ERRORS,
     "auth.relogin": _RELOGIN_ERRORS,
-    "onboarding.firstRun.begin": _FIRST_RUN_ERRORS,
-    "onboarding.firstRun.bind": _FIRST_RUN_ERRORS,
-    "onboarding.firstRun.confirm": _FIRST_RUN_ERRORS,
-    "onboarding.firstRun.cancel": _FIRST_RUN_ERRORS,
-    "onboarding.firstRun.skip": _FIRST_RUN_ERRORS,
 }
 
 PAIRS = {
@@ -242,13 +194,6 @@ PAIRS = {
         ("serving", "local-operator"),
         ("serving", "local-gui"),
     ),
-    **{
-        name: (
-            ("serving", "local-operator"),
-            ("serving", "local-gui"),
-        )
-        for name in SERVING_ONLY
-    },
 }
 
 
@@ -283,7 +228,7 @@ def registry() -> MethodRegistry:
     )
 
 
-def test_declares_exactly_the_thirteen_onboarding_methods(registry: MethodRegistry) -> None:
+def test_declares_exactly_the_eight_onboarding_methods(registry: MethodRegistry) -> None:
     assert set(registry.names) == NAMES
     assert [spec.name for spec in ONBOARDING_SPECS] == [
         "onboarding.status",
@@ -294,11 +239,6 @@ def test_declares_exactly_the_thirteen_onboarding_methods(registry: MethodRegist
         "onboarding.initialize",
         "auth.logout",
         "auth.relogin",
-        "onboarding.firstRun.begin",
-        "onboarding.firstRun.bind",
-        "onboarding.firstRun.confirm",
-        "onboarding.firstRun.cancel",
-        "onboarding.firstRun.skip",
     ]
 
 
@@ -327,8 +267,6 @@ def test_declarations_use_the_phase_and_retry_profile(
         assert spec.phase_caller.pairs == PAIRS[spec.name]
         assert not spec.phase_caller.allows("serving", "local-bootstrap")
         assert not spec.phase_caller.allows("bootstrap", "local-gui")
-        if spec.name in SERVING_ONLY:
-            assert not spec.phase_caller.allows("bootstrap", "local-bootstrap")
 
 
 def test_phase_caller_is_an_explicit_pair_set_not_a_cartesian_product() -> None:
@@ -337,11 +275,6 @@ def test_phase_caller_is_an_explicit_pair_set_not_a_cartesian_product() -> None:
         assert constraint is not None
         assert not constraint.allows("serving", "local-bootstrap")
         assert not constraint.allows("bootstrap", "local-gui")
-        if spec.name in SERVING_ONLY:
-            assert not constraint.allows("bootstrap", "local-bootstrap")
-            assert constraint.allows("serving", "local-gui")
-            assert constraint.allows("serving", "local-operator")
-            continue
         assert constraint.allows("bootstrap", "local-bootstrap")
         if spec.name not in BOOTSTRAP_ONLY:
             assert constraint.allows("serving", "local-gui")
@@ -645,3 +578,86 @@ def test_existing_declarations_without_the_optional_field_are_unchanged() -> Non
 def test_phase_caller_rejects_empty_unknown_old_or_duplicate_pairs(pairs) -> None:
     with pytest.raises(MethodSpecError):
         PhaseCallerSpec(pairs=pairs)
+
+
+@pytest.mark.parametrize("device_id", ["a", "mbp", "p-a", "d.0123456789abcdef0123456789abcdef"])
+def test_device_id_schema_accepts_short_host_name_ids(device_id: str) -> None:
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import (
+        AUTH_GET_RESULT,
+        DEVICE_ID,
+        DEVICE_RESULT,
+    )
+
+    assert DEVICE_ID["minLength"] == 1
+    assert Draft202012Validator(DEVICE_ID).is_valid(device_id)
+    assert not Draft202012Validator(DEVICE_ID).is_valid("")
+    assert not Draft202012Validator(DEVICE_ID).is_valid("-bad")
+    assert Draft202012Validator(DEVICE_RESULT).is_valid(
+        {
+            "ok": True,
+            "operationId": "op-0123456789abcdef",
+            "receiptId": "rcpt-0123456789abcdef",
+            "identityCommitted": True,
+            "deviceReady": True,
+            "deviceId": device_id,
+            "retryable": False,
+        }
+    )
+    assert Draft202012Validator(AUTH_GET_RESULT).is_valid(
+        {
+            "ok": True,
+            "operation": {
+                "operationId": "op-0123456789abcdef",
+                "kind": "login",
+                "state": "authenticated",
+                "owner": "alice",
+                "receiptId": "rcpt-0123456789abcdef",
+                "verification": None,
+                "completion": {
+                    "stage": "serving",
+                    "identity": {
+                        "mode": "oidc",
+                        "issuer": "https://issuer.example.test",
+                        "source": "profile",
+                    },
+                    "device": {
+                        "ready": True,
+                        "deviceId": device_id,
+                        "keyGeneration": 1,
+                        "userKey": {"state": "unbound", "code": "USER_KEY_UNBOUND"},
+                        "error": None,
+                        "retry": None,
+                    },
+                    "failure": None,
+                },
+            },
+        }
+    )
+
+
+def test_device_id_schema_matches_kernel_rule_on_shared_samples() -> None:
+    """Confirm ``DEVICE_ID`` matches ``is_valid_device_id`` on shared samples."""
+    from pathlib import Path
+
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import DEVICE_ID
+    from mobe.kernel import SchemaValidator, is_valid_device_id
+
+    samples_path = (
+        Path(__file__).resolve().parents[5]
+        / "contract"
+        / "service-connect"
+        / "device-id-samples.json"
+    )
+    samples = json.loads(samples_path.read_text(encoding="utf-8"))["samples"]
+    labels = {sample["label"] for sample in samples}
+    assert "trailing-newline" in labels
+    validator = SchemaValidator(DEVICE_ID)
+    compared = 0
+    for sample in samples:
+        candidate = sample["id"]
+        expected = sample["valid"]
+        label = sample["label"]
+        assert is_valid_device_id(candidate) is expected, label
+        assert validator.is_valid(candidate) is expected, label
+        compared += 1
+    assert compared == len(samples)

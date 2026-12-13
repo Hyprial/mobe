@@ -8,6 +8,11 @@ distinguish a missing record from an unreadable, corrupt, or residual identity
 record and never coerce or clean one; the legacy lenient CLI reader remains for
 compatibility.  This module never reads an OIDC credential or touches the
 network.
+
+Decision 2026-12-08: the lenient ``node_owner_or_none`` reader moved to
+``mobe.kernel`` so clients can read the owner without importing core.  It is
+imported here because ``resolve_node_owner`` calls it, and it stays in
+``__all__`` because the identity face map still names this module.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from mobe.kernel import atomic_json_write
 from mobe.kernel import configured_mobe_home
 from mobe.kernel import is_identity_id_segment
 from mobe.kernel import is_user_id_segment
+from mobe.kernel import node_owner_or_none
 
 from .ports import (
     OIDC_IDENTITY_MODE,
@@ -56,41 +62,6 @@ def settings_path(
     """The settings file this resolution reads, from the same env mapping."""
 
     return _settings_path(environ, mobe_home)
-
-
-def _settings_owner(path: Path) -> str | None:
-    try:
-        record = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return None
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError(f"cannot parse {path}: {error}") from error
-    if not isinstance(record, dict):
-        raise ValueError(f"cannot parse {path}: top level is not an object")
-    owner = record.get("owner")
-    if owner is None:
-        return None
-    if not isinstance(owner, str) or not owner.strip():
-        raise ValueError(f"{path} owner must be a non-empty string; got {owner!r}")
-    return owner.strip()
-
-
-def node_owner_or_none(
-    environ: Mapping[str, str] | None = None,
-    *,
-    mobe_home: Path | None = None,
-) -> str | None:
-    """Optional node identity with the same policy as ``resolve_node_owner``."""
-
-    env = os.environ if environ is None else environ
-    owner = env.get("MOBE_OWNER", "").strip()
-    if owner and is_identity_id_segment(owner.lower()):
-        raise ValueError("MOBE_OWNER must not have an exact identity id shape")
-    if not owner:
-        owner = _settings_owner(_settings_path(env, mobe_home))
-    if owner is not None and ":" in owner:
-        raise ValueError(f"owner must not contain ':'; got {owner!r}")
-    return owner
 
 
 def _settings_user_id(path: Path) -> str | None:

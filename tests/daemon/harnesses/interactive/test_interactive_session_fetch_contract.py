@@ -1,4 +1,11 @@
-"""Shared IPC consumption contract for every interactive session carrier."""
+"""Shared IPC consumption contract for every interactive session carrier.
+
+Decisions:
+- S9 (layer 4): ``session.register`` was removed with the legacy interactive
+  mode.  Each carrier source now runs as a daemon-launched member of the
+  matching harness (``bring_member_online``); the outbox-retirement, ack,
+  completion-mode and alarm assertions are unchanged.
+"""
 
 from __future__ import annotations
 
@@ -30,7 +37,14 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daem
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
+from tests.support.members import bring_member_online
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
+
+_CARRIER_HARNESS = {
+    "claude-channel": "claude",
+    "pi-extension": "pi",
+    "codex-app-server": "codex",
+}
 
 
 class CommitWithoutReceiptTransport(MemoryDeliveryTransport):
@@ -70,7 +84,7 @@ def carrier_app(
     """A daemon with one interactive worker and one request queued for it.
 
     The request is addressed to the worker's official address, the id URI
-    its registration records, since that is the only address it reads.
+    of its agent record, since that is the only address it reads.
     """
 
     actor_name = f"{source}-worker"
@@ -103,16 +117,12 @@ def carrier_app(
     # Explicit premise (wp2.md §4.9 option a): this test is about outbox
     # retirement, not links, so a permissive gate keeps harness_reply
     # delivering instead of holding on an unbound slot (ruling 54).
-    app.handle(
-        "session.register",
-        {
-            "actor": actor_name,
-            "sessionRef": f"session-{source}",
-            "cwd": str(tmp_path),
-            "command": [source],
-            "source": source,
-            "runtime": f"{source.split('-', 1)[0]}_interactive",
-        },
+    bring_member_online(
+        app,
+        actor_name,
+        f"session-{source}",
+        harness=_CARRIER_HARNESS[source],
+        cwd=tmp_path,
     )
     actor = app.agents.require(actor_name).uri
     addresses.add(actor)

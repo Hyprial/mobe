@@ -4,6 +4,10 @@ A one-shot ``_carrier_settled_pending`` mark recorded before the fact is
 accepted or durably relayed wedges a FINAL_OBSERVED row in-process when the
 relay is full, the same liveness family the revCR2 reject identified for
 ``_carrier_turn_expired``.
+
+Decisions (S9): the carrier runs in member mode only, so the rig builds it with
+``member_carrier`` and seeds the confirmed ledger row that lets recovery keep
+the started delivery. The member carrier has no inbox hold to reopen.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from mobe.core.runtime.harness.carrier.codex_carrier_store import CodexCarrierSt
 from mobe.core.runtime.harness.carrier.interactive_carrier_runtime import (
     CarrierReconcileError,
 )
-from mobe.core.edge.adapters.harness.codex.carrier import CodexInteractiveCarrier
+from tests.daemon.harnesses.codex.whole_terminal.support import SubmissionPort, member_carrier
 from tests.daemon.harnesses.interactive.test_codex_carrier_replay import (
     ACTOR as ACTOR,
 )
@@ -63,12 +67,13 @@ def settle_rig(tmp_path, monkeypatch):
     store.record_fetched(ACTOR, SESSION, delivery(), "request")
     store.record_turn_started(ACTOR, "a", "old-turn")
     store.close()
-    carrier = CodexInteractiveCarrier(
+    port = SubmissionPort()
+    port.seed("a", delivery().message_ids, delivery().batch_cursor, turn_id="old-turn")
+    carrier = member_carrier(
         SimpleNamespace(pid=123, read_turn=lambda turn_id: FINAL_TURN),
         actor=ACTOR,
         session_ref=SESSION,
-        cwd=tmp_path,
-        command=["codex"],
+        port=port,
         daemon_request=request,
         state_path=path,
         clock=lambda: context.now,
@@ -140,7 +145,6 @@ def test_dropped_settled_fact_is_regenerated_after_pressure_relief(settle_rig, m
     carrier._carrier_facts.clear()
     carrier._settle_finals()
     wait_for(lambda: _final_row(carrier) is None)
-    assert carrier._inbox_hold_allowed()
 
 
 def test_dropped_status_unknown_fact_is_regenerated_after_pressure_relief(

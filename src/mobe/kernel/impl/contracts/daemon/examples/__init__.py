@@ -117,13 +117,15 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _validator(schema: Mapping[str, Any], where: str) -> Draft202012Validator:
+def _validator(schema: Mapping[str, Any], where: str) -> Any:
+    from ...json_schema import SchemaValidator
+
     plain = _plain(schema)
     try:
         Draft202012Validator.check_schema(plain)
     except SchemaError as error:
         raise ExampleSpecError(f"{where}: {error.message}") from error
-    return Draft202012Validator(plain, format_checker=FormatChecker())
+    return SchemaValidator(plain, format_checker=FormatChecker())
 
 
 def _require_text(value: Any, where: str) -> str:
@@ -226,7 +228,7 @@ class MethodExampleSet:
 def _check_error(
     case: MethodExample,
     declared: Mapping[str, Any],
-    data_validator: Draft202012Validator | None,
+    data_validator: Any | None,
     *,
     kind: str,
 ) -> None:

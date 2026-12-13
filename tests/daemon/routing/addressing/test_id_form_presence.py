@@ -7,13 +7,16 @@ delivery registration, headless pull key, interactive session actor and the
 shared actor-status rows -- must be that stored URI, never one composed from
 the short name.  Registry minting itself belongs to the identity lane, so
 the fixture stands in for it by storing the id URI at record creation.
+
+Decision (S9-A, 2026-12-08): the first-``session.register`` cases (id URI
+keying, turn reporting, name URI with the switch off) were deleted with the
+method; no request mints an agent from an interactive registration any more.
 """
 
 from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -135,7 +138,7 @@ def test_lifecycle_route_registration_keys_on_the_id_uri(started) -> None:
 
     lifecycle = app._lifecycle_spec(spec)
     assert lifecycle.actor == lifecycle.route.route_id == id_uri
-    app.handle("lifecycle.start", spec.to_json())
+    app._ipc_lifecycle_start("lifecycle.start", spec.to_json())  # noqa: SLF001
 
     keys = KeySpace()
     assert delivery.actors == [id_uri]
@@ -246,78 +249,3 @@ def test_name_form_is_unchanged_with_the_switch_off(
 
     assert app._canonical_harness_uri("worker") == NAME_URI
     assert app._canonical_interactive_actor("worker") == NAME_URI
-
-
-def _register_session(app, actor: str, **extra: object) -> dict[str, object]:
-    return app.handle("session.register", {
-        "actor": actor, "sessionRef": "visitor-session", "cwd": "/work",
-        "command": ["codex", "--remote"], "source": "codex-app-server",
-        "runtime": "codex_interactive", **extra,
-    })
-
-
-@pytest.mark.parametrize("spelling", ["visitor", f"agent:{OWNER}:{NODE}:visitor"])
-def test_first_session_registration_keys_the_new_agent_at_its_id_uri(
-    started, spelling: str
-) -> None:
-    app, _transport, _delivery, _id_uri = started
-    name_uri = f"agent:{OWNER}:{NODE}:visitor"
-    assert app.agents.get("visitor") is None
-
-    result = _register_session(app, spelling)
-
-    agent = app.agents.require("visitor")
-    assert agent.uri == canonical_agent_uri(OWNER, NODE, agent.agent_id)
-    assert result["actor"] == agent.uri
-    session = app._agent_session_domains.session
-    assert session.read_session(agent.uri).session_ref == "visitor-session"
-    assert session.read_session(name_uri) is None
-    assert [item.actor for item in app.desired_state.load().interactive_sessions] == [
-        agent.uri
-    ]
-    refreshed = app.handle(
-        "session.refresh", {"actor": spelling, "sessionRef": "visitor-session"}
-    )
-    assert refreshed["actor"] == agent.uri
-
-
-def test_first_session_registration_starts_turn_reporting_at_the_id_uri(
-    started,
-) -> None:
-    app, _transport, _delivery, _id_uri = started
-
-    _register_session(
-        app, "visitor", source="claude-channel", runtime="claude_interactive",
-        channelConfirmed=True, turnReporting=True,
-    )
-
-    agent = app.agents.require("visitor")
-    assert app._interactive_turn_stats[agent.uri].session_ref == "visitor-session"
-    assert f"agent:{OWNER}:{NODE}:visitor" not in app._interactive_turn_stats
-
-
-def test_first_session_registration_keeps_the_name_uri_with_the_switch_off(
-    tmp_path: Path, request, monkeypatch
-) -> None:
-    monkeypatch.setattr(addressing, "ID_FORM_MINTING", False)
-    app = _isolated_application(
-        state_dir=tmp_path / "state",
-        socket_path=tmp_path / "daemon.sock",
-        node_id=NODE,
-        owner=OWNER,
-        network_isolated=True,
-    )
-    request.addfinalizer(lambda: _close_application(app))
-    app._inbox = _Inbox()  # type: ignore[assignment]
-    app._presence = _Presence()  # type: ignore[assignment]
-    app._harnesses = SimpleNamespace(status=lambda: ())  # type: ignore[assignment]
-    name_uri = f"agent:{OWNER}:{NODE}:visitor"
-
-    result = _register_session(app, name_uri)
-
-    assert app.agents.require("visitor").uri == name_uri
-    assert result["actor"] == name_uri
-    assert app._agent_session_domains.session.read_session(name_uri) is not None
-    assert [item.actor for item in app.desired_state.load().interactive_sessions] == [
-        name_uri
-    ]

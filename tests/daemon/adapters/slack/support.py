@@ -6,7 +6,7 @@ import json
 from dataclasses import dataclass
 from types import SimpleNamespace
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports.platform import (
     AdapterInstanceRef,
     AuthorizedChatTarget,
     AudienceSnapshot,

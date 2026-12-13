@@ -8,8 +8,8 @@ from tests.daemon.application.adapters.test_daemon_adapter_reload import _applic
 
 
 @pytest.fixture
-def app(tmp_path):
-    value = _application(tmp_path)
+def app(tmp_path, actor_host):
+    value = _application(tmp_path, actor_host=actor_host)
     value.handle("adapter.register", {
         "provider": "lark", "name": "demo", "appId": "cli_test", "appSecret": "synthetic-only",
     })
@@ -61,7 +61,6 @@ def test_failed_observation_is_not_misreported_as_no_permissions(app, observatio
 
 
 @pytest.mark.parametrize("params,origin,code", [
-    ({"name": "demo"}, "worker", "CALLER_NOT_AUTHORIZED"),
     ({"name": "demo", "actor": "forged"}, None, "INVALID_ARGUMENT"),
     ({"name": "absent"}, None, "ADAPTER_NOT_FOUND"),
 ])
@@ -73,7 +72,7 @@ def test_admission_precedes_scope_client(app, monkeypatch, params, origin, code)
 
 
 def test_real_http_reads_observation_without_scope_application(app, observations, tmp_path):
-    from mobe.core.edge.api.request_http.server import RequestHttpServer
+    from mobe.gui.request.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
     discovery = _fake_request_once([])

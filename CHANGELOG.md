@@ -10,6 +10,92 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.6] - 2026-12-11
+
+### Fixed
+
+- GUI 账号页登出不再受 15 秒默认调用期限限制：`auth.logout` 在方法声明中声明 45 秒调用期限，`request_http`、GUI 会话 host 与生成的浏览器客户端分别等待 45、50、55 秒；此前三层都用 15 秒默认值，而向 issuer 撤销 refresh token 本身最长就要 30 秒。CLI 的 `mobe logout` 不受影响（#599）。
+- GUI 聊天中的动态引用在动态功能不可用时（真实 daemon 上动态入口隐藏）不再点击后静默回到聊天：现在给出「动态」不可用提示并停留在原会话；动态功能可用时照常打开目标（#608）。
+- 发布后的 public-install 检查改为按 `installKind` 为 `developer-index` 且 `skipReason` 含 `uv tool upgrade mobe` 判定 PyPI 安装的升级提示；此前比对的是 0.5.5.7 改写前的提示原文，5 个平台全部误报失败（#613）。
+
+### Removed
+
+- 退役 5 个旧 provider-key 请求方法（`agent.provider.logout`、`agent.provider.allow`、`agent.provider.revoke`、`agent.provider.status`、`agent.secret.provider-write`）与 6 个 CLI 命令（`mobe agent provider grant-key`、`mobe agent provider allow`、`mobe agent provider revoke`、`mobe agent provider status`、`mobe agent provider logout`、`mobe agent secret provider-write`），`mobe agent provider login` 的帮助与 login/create 回执不再提示 logout；保留 `agent.provider.login`、`agent.provider.default`、Secret 的 grant/list/revoke/provider-list 与顶层 `mobe provider`（#590）。
+
+### Upgrade notes
+
+- 已退役的 5 个 provider-key 请求方法现在返回 `METHOD_NOT_FOUND`，已删除的 6 个 CLI 命令不再可用（#590）。删除原生凭据文件不再有对应的 daemon 方法或 CLI 命令；导入与替换原生凭据仍用 `mobe agent provider login`。已保存的记录无需迁移。
+
+## [0.5.5.7] - 2026-12-10
+
+### Added
+
+- 组织请求信箱（#547，KP-367、KP-368、KP-369）：支持成员通过公开组织地址向权威设备申请加入组织（地址只含公开信息，不含 PSK 或传输密钥）；新增 daemon 方法 `org.address`、`org.request_policy.set`、`org.request`，`org.network` 新增 `acceptRequests` 映射，新增错误码 `ORG_REQUEST_OWNER_UNSUPPORTED`；sidecar 新增 `mailbox-seal` / `mailbox-open` 与 `invite-create` 可选 `boundOwner`/`boundSubject`/`boundClientPublic` 字段；CLI 新增 `mobe org address`、`mobe org request`、`mobe org request-policy set --accept|--closed`；请求端持久保存恢复与已加入记录以支持跨重启与超时后重放（重做后 GUI 的地址、开关与申请界面见 #591）。
+- 通讯录与组织邀请能力（#569）：新增通讯录共享目录与 `identity.users.add` 本机用户登记（#560、#563），以及不需要对方账号的组织邀请入口（#556）；`agent.cell.update` 声明 `responsibility` 参数（1–500 字符字符串，#482）。
+- GUI 共享组织页恢复申请加入组织：管理页「基础信息」在有邀请权限时显示组织地址（可复制）与「接受申请」开关（经 `org.request_policy.set` 写入并回显）；「加入或创建组织」对话框新增「申请加入」页签，`REQUEST_PENDING` 显示倒计时，`ORG_REQUESTS_CLOSED` 显示说明且不提供重试，结果未知时保留地址并提供「再次查询」；`mobe gui` 与 `mobe gui dev` 复用同一实现（#591）。
+
+### Changed
+
+- GUI 替换为重做后的原型（#569，含新外壳、侧栏、主题、头像与路由 #486/#499/#504，组织入口与管理 #532，Agent 创建/编辑与模型绑定 #541/#558/#562/#566/#567，统一会话视图 #557/#561，通讯录 #560/#563，设备与设置 #508/#509，动态与通知界面 #507）；为新界面在请求目录中声明但尚未实现的方法调用返回 `METHOD_NOT_FOUND`（`data.reason=DECLARED_ONLY`，#482）。
+- 调用期限改由方法声明 `timeoutSeconds`（1–120 秒整数，OpenAPI 导出 `x-mobe-timeout-seconds`）决定，替换固定 15 秒上限：`request_http` 使用 `min(timeoutSeconds, 120)`，GUI 会话 host 使用 `timeoutSeconds + 5` 秒，生成客户端使用 `(timeoutSeconds + 10) * 1000` 毫秒；未声明方法保持原默认期限；`org.join` 与 `org.request` 均声明 60 秒。
+- E2E 文档：记录共享 staging 测试账号与 IMAP 凭据说明（#587）。
+
+### Fixed
+
+- user-key 签发方的多行 challenge（以 `\n` 分隔）不再被 `IssuerClient.challenge` 误判为 `ISSUER_RESPONSE_INVALID`，其余控制字符与孤立代理项继续拒绝（#583）。
+- `mobe logout` 向 issuer 撤销 refresh token 的总期限（覆盖锁等待、discovery 与撤销请求）由 3 秒改为与登录侧相同的 30 秒；此前离 issuer 较远时撤销会超时，回执为 `issuerRevocation: unreachable`，本地凭据已删除而服务端 refresh token 留到过期（#592）。
+- 安装态 GUI 验收脚本 `scripts/verify/verify_installed_gui.py` 的落地页选择器更新为 `section.chat-view[data-page="chat"]`，对齐 #569 新壳已登录会话视图并避免误命中未登录页（#588）。
+- user-key 绑定成功时 `mobe login` 不再以 `DAEMON_ERROR` 退出：`ensure_login_binding` 成功时直接产出 `code: null`（此前产出空串，不符合 `auth.operation.get` 结果 schema 对 `device.userKey.code`「非空字符串或 `null`」的要求），三条完成投影统一传递 `str | None`（#586）。
+- 签发方撤销当前 user-key 后，`mobe login` 不再一直停在未绑定、本地 key 仍记为 `bound`：challenge 因吊销失败时改为查询一次绑定，确认绑定已不存在后保存签发方的撤销文档并把当前 key 记为已退役，下一次登录换新 key 重新绑定；查询失败或仍有绑定时照旧报告原错误（#596）。
+- GUI 会话 host 读取 daemon 方法目录时，显式的 `timeoutSeconds: null` 不再被当作未声明而沿用默认期限，改为以 `UPSTREAM_CONTRACT_MISMATCH` 拒绝；字段缺失仍用默认期限，给出的值须为 1–120 的整数（#594）。
+- 脚本安装（install.sh / install.ps1）不再被当作本地安装源而报 `UPGRADE_LOCAL_SOURCE`（#595，KP-426）：手动升级与定时升级沿用安装时选定的轨道，从该轨道的 `SHA256SUMS` 选出本平台唯一的 wheel，校验 SHA-256 后交给 uv 安装并原子更新安装回执；`mobe config set updateTrack` 可切换轨道，向低版本切轨需显式 `--allow-downgrade`；定时升级默认开启，安装后在没有打开的 turn 与排队消息时才自动重启（交互式 Claude 成员的进行中回合不在判断内，见 KP-427）；已安装但尚未切到新版时，`mobe daemon upgrade status` 给出 `restartRequired: true` 与 `restartHint: "mobe daemon restart"`，新 daemon 启动后核对自身版本再清除该标记。开发者安装（PyPI 索引、git、本地 checkout 或 wheel）由自己的包管理器升级，`mobe daemon upgrade` 只返回提示（KP-253）。
+- systemd 用户 unit 的 `StandardOutput=` / `StandardError=` 不再给 `append:` 路径加引号：此前 systemd 把引号当作路径的一部分，报 `path is not absolute` 并丢弃这两项设置，daemon 的 stdout/stderr 日志文件从未生成；现在路径原样写出、`%` 写作 `%%`，含换行、非 UTF-8 文本或首尾空白的路径在写入 unit 前即被拒绝（#600）。
+- `org.request` 不再受写死的 5 秒期限限制：此前 issuer discovery、token 请求与信箱 POST 共用 5 秒，issuer 较慢时报 `SERVICE_UNAVAILABLE` 或要求重新登录；现在从请求进入 daemon 起按方法声明的 60 秒期限减 3 秒余量（共 57 秒）统一计时，各步骤上限为 `derive-key` 5 秒、`mailbox-post` 20 秒、`mailbox-read` 20 秒、`open-reply` 5 秒，可用 `MOBE_ORG_REQUEST_<STEP>_SECONDS` 覆盖；失败时 `SERVICE_UNAVAILABLE` 附带 `{phase, reason}` 并记一条 `org.request.failed` 告警；同一登录会话复用 discovery 结果与访问令牌（#602）。
+- 确认删除组织后不再以 `BAD_REQUEST "Invalid membership command."` 失败：membership 通道补登 `tailnet-shutdown` 与 `tailnet-forget`，此前组织已标记删除，但 tailnet 未关闭也未遗忘（#602）。
+
+### Removed
+
+- GUI 退役旧 Agent 列表、详情、表单及逐 Agent 凭据页签，Key 改在设备页管理（#569 / #564）。
+- 退役 10 个旧 daemon 请求方法：`agent.provider.auth.list`、`message.history`（替代方法 `conversations.history`）、`agent.secret.provider-configure`、`agent.secret.provider-test`、`org.execute`（`org.join` 别名）、`onboarding.firstRun.begin`、`onboarding.firstRun.bind`、`onboarding.firstRun.cancel`、`onboarding.firstRun.confirm`、`onboarding.firstRun.skip`；保留 `onboarding.initialize`、`onboarding.device.ensure` 与 `onboarding.status` 的 `firstRun`/`firstRunAttempt` 字段（#589）。
+- `mobe daemon upgrade` 退役 Git 标签升级路径：删除 `--tag`、`--source`、`--ref` 选项与 `lsRemoteTimeoutSeconds` 配置项，`daemon upgrade status` 不再报告 `dependencyLock`（#595）。
+
+### Upgrade notes
+
+- 已退役的 10 个旧请求方法（#589）现在返回 `METHOD_NOT_FOUND`，调用方改用替代方法（例如 `message.history` 改用 `conversations.history`，`org.execute` 改用 `org.join`）。
+- 0.5.5.6 及更早版本的脚本安装用户，需要按原轨道（`MOBE_TRACK`）重跑一次安装脚本；之后手动升级与定时升级才会沿用该轨道（#595）。
+- 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）里，定时升级只安装新版本、不会自动重启（KP-429）：`mobe daemon upgrade status` 显示 `restartRequired: true` 时先试 `mobe daemon restart`；若它也因缺少服务管理器而失败，请在空闲时依次执行 `mobe daemon stop`、`mobe daemon start`，并以 daemon 自报的版本确认升级完成。
+- 已装旧版 systemd 用户 unit 的 Linux 用户（包括已装 0.5.5.7 nightly 的用户），升级后 unit 不会自动重写，daemon 日志文件仍不生成；请运行 `mobe doctor --fix`（或 `mobe init`）重写 unit（#600）。
+
+## [0.5.5.6] - 2026-12-10
+
+### Added
+
+- provider 与模型网关授权：新增顶层 `mobe provider` 命令与 `user.provider.*` 接入 Magpie gateway（含登录等待停放并移除 `workerProxy.*`，#480）；`network.expose` 支持声明 `exposure kind`（`model-gateway`，#367），支持按种类签发与撤销跨设备 `service grant` 及接收端托管 provider 生命周期（#328、#384、#417、#428、#476）；agent teleport 改为停止态落地且不迁移凭据（#352）。
+- 组织与 User Cell：支持无指定收件人的单次组织邀请（#527）、成员本地离开与 OrgFS 准入描述（#475）、加入证明（`JoinProof`）签发与校验（#379、#393），以及首台设备配对、签名设备投递与按参与者 owner 选择会话空间（#293、#322、#438、#444–#447、#494）。
+- 移动客户端准入与转发：补齐 host 侧 `mobile binding`、配对授权、准入线与 Tailcat 转发支持（#371、#375、#377、#382、#389、#392、#430）。
+- 模型配置：`agent.model.configure` 除已保存的连接外，新增接受按 harness、模式、精确模型名选择的网关目录模型，覆盖 Pi、Claude、Codex 的无界面和交互模式，目录缺失在持久写前返回 `TARGET_NOT_FOUND`（#546）；无界面 Jev 经 Magpie gateway 绑定，配置时以一次最小 `POST /v1/systemone` 推理校验，网关拒绝时保留原绑定且仅携带脱敏后的数字 `gatewayStatus`（#530）；`agent.model.configure`、`agent.model.status` 与 `agent.model.cancel` 可返回对应的绑定。
+- user-key 签发方与绑定核心：新增 user-key 签发方客户端（`challenge`、`bind`、`lookup`）、按 `owner + issuer + subject` 隔离的持久绑定与吊销状态，以及本机 Ed25519 key 的登录绑定核心（#534，含 #551）；本版尚无 CLI 或 skill 入口。
+
+### Changed
+
+- 交互成员统一经私有 core 成员终端管理（#511）：`ps.interactiveSessions` 保持键与类型为 `[]`，`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 为零值；成员重启后旧 launch 的会话引用返回 `SESSION_SUPERSEDED`；Claude 交互成员的 `PERMISSION_SET` 改为经启动参数的降级支持；`agent.start` 显式声明网关准入拒绝码 `SERVICE_UNAVAILABLE` 与 `TARGET_NOT_FOUND`。
+- 登出与刷新编排：登出增加远端吊销编排与跨代幂等重放（#413、#415）；刷新令牌改为单飞持锁，避免并发重放与未落盘轮换覆盖（KP-270、KP-271，#376）。
+
+### Fixed
+
+- PAC 与 routine：routine 的 `pac-journal` 源仅快照已激活且未关闭的任务图，避免已关闭图占满 worker 饿死定时任务（KP-410，#528）。
+- 交互成员与载体：修复 Codex 交互成员终端退出后旧载体零间隔重复注册及成员卡在 `TERMINAL_STILL_FINISHING` 无法停启（KP-309，#518、#524）、codex-cli `session_index.jsonl` 在原生根被拒（KP-310，#516）、成员 turn 回执按 id 形 agent URI 解析 hooks 配置路径失败（KP-311，#515）、Pi 成员 keep 消息在 daemon 换代后不再注入（KP-300，#511）、Codex turn report 被拒后无限重试（KP-301，#511），以及交互成员刚退出立即复用误报 `AGENT_ALREADY_RUNNING`（KP-281、KP-298，#419、#454）。
+- 运行时、传输与诊断：修复 `HarnessRuntimeActor.close_runtime` 在结算超时时提前关闭持久化通道导致回执滞留（KP-402，#533）、effect lane 等待不再阻塞 actor 回合（KP-214，#535）、`service-connect` 失败泄漏 scheduler 线程（KP-341，#500）、强制 DERP 下 Tailcat 重绑后关闭挂起（KP-260，#345）、Lark 历史权限受限时保持实时回复流转（KP-420，#529），以及 `mobe doctor` 非 ok 行缺 `action`、日志路径固定与异常日志行崩溃（KP-285、KP-289、KP-294、KP-295，#423、#427、#439）。
+
+### Removed
+
+- 托管邀请短链服务退役（#506）：删除 `org.invite` 的 `short`、`shortLinkReason`、`SHORT_LINK_*` 原因码与 daemon 侧短链签发路径，统一仅使用 `mobe://join#v2…` 长邀请链接；见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
+- 旧交互会话子系统退役（S9，#511）：删除 `session.*`、`agent.runtime-launch.*`、`lifecycle.start`、`agent.start.preflight`、`agent.resume.restore`、CLI 交互前台启动器、交互转无界面就地切换、`interactive_sessions` 与 `pending_session_agent_effects` 两张表及 `INTERACTIVE_CARRIER_STOP_FAILED`，交互成员统一由 `agent.start` 管理；本机 IPC 取消旧调用方身份分类（R29）。见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
+
+### Upgrade notes
+
+- 升级前先让现有交互会话 agent 空闲或停止，避免新版本打开 store 删除旧会话表时丢弃未完成会话 effect；从 agent 注册表之前的版本升级需先经 `0.5.5.5` 再升 `0.5.5.6`（已在 `0.5.5.5` 运行的 home 可直接升级）；升级前启动的旧 Claude Channel 需经 `mobe agent start` 重新启动为成员终端。详见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
+
 ## [0.5.5.5] - 2026-12-05
 
 ### Changed
@@ -654,7 +740,14 @@ All notable changes to mobe are documented here.
 自 v0.4.6 起的 dev 工作（含深模块仓库重构，见 [docs/design/refactor-plan-deep-modules-2026-10-01.md](docs/design/refactor-plan-deep-modules-2026-10-01.md)）；
 条目随下次发版归档。
 
+### Removed
+- 托管邀请短链服务退役（owner 2026-12-09）：删除 daemon 侧短链签发路径（`core/app/invites/shortlink.py`、`core/app/application/invites/`、`IdentityCredentialPort.mint_invite_short_link` 及 `OidcClient.post_text`）、`org.invite` 应答中的 `short` 与 `shortLinkReason` 字段、`SHORT_LINK_*` 原因码、CLI 的 `org.invite.short_link_unavailable` stderr 提示与短链优先展示、GUI 邀请弹窗中的短链展示，以及 `contract/wire/org-invite-short-link.md`。`org.invite` 与 `org.join` 继续只使用 `mobe://join#v2…` 长链接；历史托管 `/j/…` 短链不再解析。无迁移代码，见[迁移说明](docs/guides/migration-invite-short-link-retired.md)。
+
 ### Changed
+- `ps` 的 `interactiveSessions` 保留键、位置与类型，恒为 `[]`；`daemon.ipcStats.sessionActor` 与 `sessionPersistenceIo` 恒为零值，desired-state IO 的其余通道计入 `ipcStats.runtime`；恢复摘要的 `missing_interactive` 恒为空。
+- 成员重新启动后，旧 launch 的会话引用返回 `SESSION_SUPERSEDED`，旧载体不再重试；从未签发的引用仍为 `STALE_SESSION`。没有新增或删除错误码。
+- Claude 交互成员的 `PERMISSION_SET` 由不支持改为经启动参数的降级支持：没有确认握手，`allow` 表示 TUI 不再询问而非上限，策略变化要重启 TUI。
+- `agent.start` 声明模型网关拒绝准入时早已产生的 `SERVICE_UNAVAILABLE`（`phase: admission`、`reason: gateway-unavailable`）与 `TARGET_NOT_FOUND`（`reason: model-not-found`）：此前只有已删的 `lifecycle.start` 原样返回，`agent.start` 把它们报成 `DAEMON_ERROR`。没有新增或删除错误码，`contract/daemon-request/openapi.json` 已重生。
 - daemon: 受管无界面 claude worker 不再被内置规则禁止执行 `mobe agent stop`（`WORKER_CLI_DENY_TOOLS` 去掉该项；
   `agent destroy`、`daemon`、`init`、`org`、`daemon upgrade` 等其余禁令不变）。依据 Allen 2026-11-04 18:08 的裁定
   （经 hq-manager 转述、hr-steward 转达；Allen 18:06 亦说明 2026-10-17 裁定的 "infra controlled window" 指的是
@@ -696,8 +789,13 @@ All notable changes to mobe are documented here.
   超过本地文件名上限，导致 `mobe org invite` 失败。本地文档文件与 replica 文档目录
   改为按 id 的哈希命名（`docs/h-<hash>.loro`，replica 下为 `h-<hash>/`），id 本身写在文件头
   或 `.docid` 里。id 编码与线上协议不变。
+- Pi 成员：一条被 harness 判为 keep 的消息，在 daemon 重启（epoch 变更）后会再注入一次。此前扩展的后继捕获排除了已捕获过的批次，这条消息不再交给 Pi，扩展还在每次轮询时开一个空 turn（KP-300）。
+- Codex 成员：daemon 以已声明的错误码拒绝的 turn report（例如成员已被接替）不再无限重试并挡住后面的 report，而是记录后丢弃；daemon 未确认的 report 连续重试 8 次后丢弃。unavailable ack 的日志 stage 由过时的 `message.status` 改为 `message.ack`（KP-301）。
 
 ### Upgrade notes
+- **升级前先让会话 agent 空闲/停止，否则未完成 effect 丢失。** 新 daemon 打开 store 时删除两张旧会话表并丢弃未完成的会话 agent effect。步骤见[迁移说明](docs/guides/migration-interactive-sessions-retired.md#1-升级前必须做的事)。
+- 从 agent 注册表之前的版本升级，须先升到中间版本 0.5.5.5，再升本版。已在 0.5.5.5 或之后版本上运行过的 home 可直接升级。
+- 升级前启动、仍在运行的旧 Claude Channel 会得到 `METHOD_NOT_FOUND`。成员经 `mobe agent start <harness> --name <名>` 重新起。
 - ⚠️ **产品改名为 mobe；这是一次破坏性升级，没有迁移**（Allen 2026-12-03，
   [设计记录](docs/design/product-rename-mobe-2026-12-03.md)）。命令、Python 包、仓库、配置目录、
   服务单元、环境变量、Zenoh key、签名域与全部持久化标识都换了名字。
@@ -726,6 +824,7 @@ All notable changes to mobe are documented here.
   以 StoreError（invalid document id）明确报错，而不是把文档当作不存在。
 
 ### Removed
+- 旧交互会话子系统（S9，owner 2026-12-09 逐项批准）。交互 agent 只由 daemon 以成员终端启动。删除 `session.register`、`session.register_guarded`、`session.unregister`、`session.heartbeat`、`session.refresh`、`session.turn.started`、`session.turn.ended`、已发布的 `session.turn.refresh`（载体改用成员私有的 `agent.member.turn.refresh`，`contract/daemon-request/openapi.json` 已重生）、`agent.runtime-launch.{acquire,custody,release}` 与冻结的启动方法 `lifecycle.start`、`lifecycle.resume.preflight`、`agent.start.preflight`、`agent.resume.restore`（受管启动只经 `agent.start`），调用返回 `METHOD_NOT_FOUND`，不留垫片。交互转无界面的就地切换（`replaceInteractive` 及其 PID/出生栅栏与补偿）删除，换模式先 `mobe agent stop` 再 `mobe agent start --resume`。Claude Channel、Pi 扩展与交互 Codex 载体只剩成员模式。CLI 的三个交互前台启动器与 `materialize_agent_secret_environment` 删除（现行授权读取路径的核对缺口见 KP-239）。`interactive_sessions` 与 `pending_session_agent_effects` 两张表、SessionActor 与升级桥 `_import_legacy_session_agents` 删除，KP-238 随之关闭。只由就地切换产出的错误码 `INTERACTIVE_CARRIER_STOP_FAILED` 从注册表删除（负责人 2026-12-09 批准删除已无产出点的错误码；它不在 openapi 与 GUI 生成客户端中）。载体与 daemon 的版本不一致只经成员握手 `agent.member.carrier.hello` 的 `ready: false` 呈现（Claude Channel 的工具调用得到 `MCP_CHANNEL_STALE`）；`doctor` 的 `mcp-channel-generation` 检查读取恒为空的 `interactiveSessions`，不再报告（成员视图的失配信号见 KP-307，发版后排期）。本机 IPC 不再把调用方分成 agent 与运维者（R29）：读写 user agent cell、`agent.cell.update`、adapter 管理、`agent.harness-args.set|clear`、成员终端 attach 与删除预览的本地拒绝删除，`agent.cell.get` / `agent.cell.update` 的契约去掉已无产出点的 `USER_AGENT_IMMUTABLE` / `CALLER_NOT_AUTHORIZED`；daemon worker 仍只能经 `worker.channel.request` 的 15 方法信封调用，模型密钥相关的三处同类拒绝随模型网关改造删除（KP-130）。无迁移代码，见[迁移说明](docs/guides/migration-interactive-sessions-retired.md)。
 - 移除 Kernel 的五个 PAC dispatch Python 导出及旧 `operation_key` pickle 定义路径。外部 Python 使用方见 [迁移指南](docs/guides/migration-kernel-pac-dispatch-vocabulary.md)。
 - ⚠️ **破坏性变更**：整条删除 `agent host-invite`（owner 裁定 2026-11-21：不再使用；
   teleport 只允许同一用户的 host 之间迁移）。删除 CLI 命令 `mobe agent host-invite`、

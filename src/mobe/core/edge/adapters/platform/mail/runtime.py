@@ -12,7 +12,7 @@ from collections.abc import Callable
 from email import policy
 from email.parser import BytesHeaderParser
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
     AdapterHealth,
     AdapterInstanceRef,

@@ -15,7 +15,6 @@ from mobe.core.app.autoupdate.alert import (
 from .support import (
     _fail_launch_writing_log,
     _fake_upgrade,
-    _locked_constraints as _locked_constraints,
     _read_failure_marker,
     _start_failed_entry,
 )

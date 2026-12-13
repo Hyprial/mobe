@@ -55,6 +55,16 @@ verification URL and the user code are written to the terminal
 (`/dev/tty`); tokens are never printed. A run without a terminal, an
 invalid profile, or the production issuer gives `RESULT BLOCKED`.
 
+Before starting `mobe login`, the runner sets `MOBE_FORWARDING=off` and
+sets both `daemon.node_id` and `MOBE_NODE_ID` to a device-shaped
+identifier (`d.<32 hex chars>`, matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`
+and 1–200 characters). The login-time daemon inherits the runner's loopback
+TCP listener — where default `auto` forwarding fails serving start with
+`FORWARDING_TARGET_INVALID` — and a minted-form id matches production
+devices. After login commits the
+identity, the login-time daemon stops and post-login setup restarts it
+with `MOBE_FORWARDING=on` and a private Unix listener.
+
 The login client must be `mobe`, and `--client-id` defaults to it. Once
 slice C wires the org join proof, mint always requests the proof client
 `mobe`, and a credential issued to another client cannot mint (KP-272).
@@ -81,7 +91,7 @@ still carry only public codes.
    Zenoh listener as the forwarding inbound target, and the pinned sidecar
    binary.  Wait for both Tailcat address files (bounded).
 4. Alice: `mobe org create group-demo --json` (device published), then
-   `mobe org invite group-demo --user bob --json`; take the https link.
+   `mobe org invite group-demo --json`; take the `mobe://join#v3.` link.
 5. Bob: `mobe org join - --json` with the link on stdin; require
    `ok` and `org=demo` with every bootstrap step reporting `ok`.
 6. Verify, all with bounded waits:
@@ -102,7 +112,7 @@ still carry only public codes.
 
 ## Assertions
 
-- `org create` publishes alice's device; `org invite` returns the https
+- `org create` publishes alice's device; `org invite` returns the single-use
   link form; `org join` decodes it and runs the full bootstrap
   (connect-inviter → join-org → register-device → connect-members).
 - The directory on BOTH nodes converges to exactly devices `a` and `b` —
@@ -117,3 +127,5 @@ still carry only public codes.
   counts; with alice stopped it returns an empty answer rather than success.
 - The scenario emits exactly one terminal PASS, FAIL, or BLOCKED result
   and leaves no daemon, sidecar, or labrelay process behind.
+
+In loopback mode a third disposable device submits the consumed link and must receive `INVITE_CONSUMED`. The evidence records only this code.

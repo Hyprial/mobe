@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 from dataclasses import dataclass
 
-from mobe.core.edge.adapters.platform.contracts import (
+from mobe.core.runtime.ports import (
     CustodyReceipt,
     IngressObservation,
     NativeAlias,

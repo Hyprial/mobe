@@ -20,9 +20,11 @@ future store implementations from having to import the tree engine.
 
 from __future__ import annotations
 
+
 from dataclasses import dataclass, field
 from typing import Callable, Literal, Mapping, Protocol
 
+from mobe.core.runtime.ports import SpaceMember, SpaceMembersSnapshot, StorageError
 from mobe.kernel import ipc_errors
 
 NodeRef = str
@@ -35,17 +37,8 @@ OWNER_HOME_KIND = "mobe-owner-home"
 OWNER_HOME_NAME = "mobe-home"
 
 
-class OrgFsError(Exception):
-    """A stable, wire-compatible orgfs error."""
-
-    code: str
-    details: dict[str, object]
-
-    def __init__(self, code: str, details: dict[str, object] | None = None) -> None:
-        self.code = code
-        self.details = dict(details or {})
-        self.message = str(self.details.pop("message", None) or code)
-        super().__init__(code if self.message == code else f"{code}: {self.message}")
+class OrgFsError(StorageError):
+    """A storage error in the OrgFS vocabulary."""
 
 
 def require_space_owner(author: str, space: SpaceInfo) -> None:
@@ -188,9 +181,17 @@ class OrgFs(Protocol):
         self, space_id: str, user: str, mode: MemberMode = "rw"
     ) -> MemberInfo: ...
 
-    def remove_member(self, space_id: str, user: str) -> None: ...
+    def invite_if_member_row(
+        self, space_id: str, user: str, mode: MemberMode, *, expected: SpaceMember | None, added_at: str,
+    ) -> SpaceMember:
+        """Create an exact new generation if the committed row is absent or matches a tombstone."""
+        ...
+
+    def remove_member(self, space_id: str, user: str, *, expected: SpaceMember | None = None) -> None: ...
 
     def members(self, space_id: str) -> tuple[MemberInfo, ...]: ...
+
+    def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
 
     def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo: ...
 
@@ -221,6 +222,7 @@ class OrgFs(Protocol):
         base_version: str | None = None,
         expect_version: str | None = None,
         create_only: bool = False,
+        blocks: bool = False,
     ) -> NodeInfo: ...
 
     def read_bytes(self, space_id: str, node: NodeRef) -> bytes: ...

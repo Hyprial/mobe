@@ -1,55 +1,42 @@
-"""Additional B acceptance: external custody, binding fences and bounded mounts."""
+"""Additional B acceptance: external custody, binding fences and bounded mounts.
+
+S9 layer F, 2026-12-09: the SessionActor is deleted.  The external-terminal
+test now makes its interactive binding through the AgentActor
+(``liveness.bind``); the session registration, its process pid and lease token,
+and the session-row and owner-fence checks are retired with the row.  Custody,
+the no-secret projection, observer cancel/close and the binding/launcher
+invariants are unchanged.
+"""
 
 import dataclasses
-import subprocess
-import sys
 from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.composition.cell_observation import CellObservationView
-from mobe.core.app.operations.session_ports import RegisterSessionCommand, SessionMutationCompleted
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION
 from tests.daemon.cells.observability.mount.test_mount import composed as composed, registered, settle, Process
 from mobe.core.app.lifecycle_manager import LifecycleOperation
 from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
 from mobe.kernel import HarnessLaunchSpec
 
 
-def test_external_terminal_remains_external_and_session_fence_is_unchanged(composed):
+def test_external_terminal_remains_external_and_binding_is_unchanged(composed):
     app, launcher, *_ = composed
     actor = app.agents.create("terminal").uri
     domains = app._agent_session_domains
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-    try:
-        domains.call_session(RegisterSessionCommand(
-            "register-external", actor, "/tmp", ("claude",), "claude-channel",
-            "private-session", channel_confirmed=True,
-            channel_protocol_version=CHANNEL_PROTOCOL_VERSION,
-            channel_lease_token="lease-not-for-diagnostics-0123456789",
-            process_pid=child.pid,
-        ), SessionMutationCompleted)
-        before = domains.session.read_session(actor)
-        binding = domains.agent.read_binding(actor)
-        cell = domains.cells.snapshot(actor)
-        assert cell.custody == "external"
-        assert cell.binding_revision == binding.revision
-        assert "private-session" not in repr(dataclasses.asdict(cell))
-        assert "lease-not-for-diagnostics" not in repr(dataclasses.asdict(cell))
-        assert str(child.pid) not in repr(dataclasses.asdict(cell))
-        domains.session.assert_owner(actor, "private-session")
-        opened = domains.cells.open(actor)
-        domains.cells.cancel(opened.observer_id)
-        assert domains.cells.observe(actor, observer_id=opened.observer_id).status == "closed"
-        domains.cells.close()
-        assert child.poll() is None
-        assert domains.session.read_session(actor) == before
-        assert domains.agent.read_binding(actor) == binding
-        domains.session.assert_owner(actor, "private-session")
-        assert launcher.starts == 0
-    finally:
-        child.terminate()
-        child.wait(timeout=3)
+    domains.liveness.bind(actor, harness="claude", runtime="interactive",
+                          session_id="private-session")
+    binding = domains.agent.read_binding(actor)
+    cell = domains.cells.snapshot(actor)
+    assert cell.custody == "external"
+    assert cell.binding_revision == binding.revision
+    assert "private-session" not in repr(dataclasses.asdict(cell))
+    opened = domains.cells.open(actor)
+    domains.cells.cancel(opened.observer_id)
+    assert domains.cells.observe(actor, observer_id=opened.observer_id).status == "closed"
+    domains.cells.close()
+    assert domains.agent.read_binding(actor) == binding
+    assert launcher.starts == 0
 
 
 def test_new_binding_cannot_adopt_old_running_source(composed):
@@ -83,7 +70,7 @@ def test_bounded_mount_eviction_releases_only_observers():
                 observation_entity_token=f"secret-{name}", observation_binding_revision=1)
                for name, process in zip(entities, processes)}
     projection.publish(records, 1)
-    cells = CellObservationView(agents, SimpleNamespace(read_session=lambda _: None), "host", capacity=1)
+    cells = CellObservationView(agents, "host", capacity=1)
     cells.attach_harnesses(projection)
     try:
         a = cells.snapshot(entities["a"].uri)
@@ -107,4 +94,4 @@ def test_foreign_canonical_uri_does_not_resolve_by_short_name(composed):
     assert cells.snapshot("agent:other:node:worker") is None
     assert cells.snapshot("worker") is None
     with pytest.raises(ValueError, match="capacity"):
-        CellObservationView(None, None, "host", capacity=0)
+        CellObservationView(None, "host", capacity=0)

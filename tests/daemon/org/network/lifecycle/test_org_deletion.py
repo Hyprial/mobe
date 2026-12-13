@@ -27,7 +27,7 @@ from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import re
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import ORG_META_DOC, DirectoryDevice
 
-from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
+from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key, member
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -81,6 +81,12 @@ def _service(
         "now": lambda: NOW,
     }
     defaults.update(overrides)
+    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+        defaults["tailnet"] = make_tailnet_service(
+            home,
+            rpc=defaults["membership_request"],
+            own_address=defaults.get("read_own_address"),
+        )
     return OrgNetworkService(
         fs=runtime.facade,
         home=home,
@@ -351,7 +357,7 @@ def test_invite_and_remove_on_a_deleted_org_are_refused(
     _confirm_delete(service, "group-acme")
 
     with pytest.raises(OrgNetworkError) as invited:
-        service.invite("group-acme", f"user:{BOB}")
+        service.invite("group-acme")
     assert invited.value.code == "ORG_ALREADY_DELETED"
     with pytest.raises(OrgNetworkError) as removed:
         service.remove("group-acme", f"user:{BOB}", confirmed=True, operation_id="x", device_ids=["node-b"])

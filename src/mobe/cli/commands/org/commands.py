@@ -172,8 +172,16 @@ def org_repair(
 
 # -- member subcommands (bodies in ``org/member``) ---------------------------
 
+request_policy_app = group(
+    help="Manage whether an organization accepts one-step join requests."
+)
+request_policy_app.command("set")(member_commands.org_request_policy_set)
+
 org_app.command("invite")(member_commands.org_invite)
 org_app.command("join")(member_commands.org_join)
+org_app.command("address")(member_commands.org_address)
+org_app.command("request")(member_commands.org_request)
+org_app.add_typer(request_policy_app, name="request-policy")
 org_app.command("leave")(member_commands.org_leave)
 org_app.command("remove")(member_commands.org_remove)
 group_app.command("invite")(member_commands.org_invite)
@@ -190,6 +198,20 @@ def _read_link_argument(link: str) -> str:
     if not text:
         raise services.CliError(
             codes.INVALID_ARGUMENT, "empty invite link"
+        )
+    return text
+
+
+def _read_address_argument(address: str) -> str:
+    """The shareable organization address from the argument, or stdin for '-'."""
+    services = get_services()
+
+    text = address
+    if text == "-":
+        text = sys.stdin.read().strip()
+    if not text.strip():
+        raise services.CliError(
+            codes.INVALID_ARGUMENT, "empty organization address"
         )
     return text
 

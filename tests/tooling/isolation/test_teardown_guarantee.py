@@ -240,6 +240,7 @@ def test_every_close_budget_in_the_source_is_declared_in_the_guarantee() -> None
             "home-lease",
             "operator-alarms",
             "service-connect",
+            "org-request-mailbox-worker",
         }
     )
     assert spent_here == declared_here, (
@@ -277,6 +278,9 @@ def test_every_close_budget_in_the_source_is_declared_in_the_guarantee() -> None
     )
     assert 'dict(_CLOSE_STEP_BUDGETS)["service-connect"]' in source, (
         "_close must spend the registered service-connect budget by name"
+    )
+    assert 'dict(_CLOSE_STEP_BUDGETS)["org-request-mailbox-worker"]' in source, (
+        "_close must spend the registered org request mailbox budget by name"
     )
 
     # `home-lease` is spent inside `_close_home_lease`; pin that exact call so

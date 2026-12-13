@@ -1,4 +1,11 @@
-"""Shared real-actor fixtures for I5-3 inbox origin custody tests."""
+"""Shared real-actor fixtures for I5-3 inbox origin custody tests.
+
+Decision (S9-A, the legacy ``session.*`` IPC methods are deleted):
+``register_session`` and ``unregister_session`` are gone with
+``session.register`` and ``session.unregister``.  Decision (S9 layer F,
+2026-12-09): the stored interactive session rows are deleted too, so no
+helper seeds one.
+"""
 
 from __future__ import annotations
 
@@ -16,7 +23,7 @@ from mobe.core.domain.messaging.inbox import (
     MemoryDeliveryTransport,
 )
 from mobe.core.app.runtime import DaemonEventBridge
-from mobe.kernel import HarnessLaunchSpec
+from tests.support.members import bring_member_online
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
@@ -176,31 +183,6 @@ def close_app(app: DaemonApplication, facade: DeliveryCustodyFacade) -> None:
         app._close_home_lease()
 
 
-def register_session(app: DaemonApplication, actor: str, session_ref: str) -> str:
-    result = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-            "cwd": f"/work/{actor}",
-            "command": ["claude"],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    return str(result["actor"])
-
-
-def unregister_session(app: DaemonApplication, actor: str, session_ref: str) -> None:
-    app.handle(
-        "session.unregister",
-        {
-            "actor": actor,
-            "sessionRef": session_ref,
-        },
-    )
-
-
 def register_managed_worker(
     app: DaemonApplication,
     name: str,
@@ -209,17 +191,10 @@ def register_managed_worker(
     harnesses: RecordingHarnesses,
     harness_kind: str = "codex",
 ) -> str:
-    if app.agents.get(name) is None:
-        app.handle("agent.create", {"name": name})
-    spec = HarnessLaunchSpec(
-        name=name,
-        harness=harness_kind,
-        cwd=f"/work/{name}",
-        headless=True,
-    )
-    app.desired_state.upsert_harness(spec)
-    harnesses.worker_refs[(harness_kind, name)] = worker_ref
     app._harnesses = harnesses  # type: ignore[assignment]
+    bring_member_online(
+        app, name, worker_ref, harness=harness_kind, headless=True, cwd=f"/work/{name}"
+    )
     return app.agents.require(name).uri
 
 

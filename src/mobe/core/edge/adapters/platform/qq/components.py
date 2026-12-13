@@ -14,9 +14,10 @@ from pathlib import Path
 
 import httpx
 
-from mobe.core.edge.adapters.platform.common.transport import (
-    SealedNativeMediaAuthority,
-    TransportResourceOwner,
+from mobe.core.runtime.ports import (
+    NativeMediaAuthority,
+    PlatformTransportEffects,
+    TransportResourcePort,
 )
 
 from .errors import QQMsgSeqLimit
@@ -322,12 +323,13 @@ class QQWireComponents:
     """Everything the runtime drives; owns client, sockets, token task, store."""
 
     client: httpx.AsyncClient
-    owner: TransportResourceOwner
+    owner: TransportResourcePort
+    effects: PlatformTransportEffects
     token: QQTokenManager
     rest: QQRestWire
     gateway: QQGatewaySocket
     store: QQOperationStore
-    media_authority: SealedNativeMediaAuthority
+    media_authority: NativeMediaAuthority
     loopback: QQLoopbackOverrides | None
     now_ms: Callable[[], int]
     sleep: Callable[[float], Awaitable[None]]
@@ -347,7 +349,8 @@ def build_default_components(
     app_id: str,
     client_secret: Callable[[], str],
     store_path: Path,
-    media_authority: SealedNativeMediaAuthority,
+    media_authority: NativeMediaAuthority,
+    effects: PlatformTransportEffects,
     loopback: QQLoopbackOverrides | None = None,
     now_ms: Callable[[], int] | None = None,
     sleep: Callable[[float], Awaitable[None]] | None = None,
@@ -369,7 +372,7 @@ def build_default_components(
     token_base = loopback.token_base_url if loopback else OFFICIAL_TOKEN_BASE
     api_base = loopback.api_base_url if loopback else OFFICIAL_API_BASE
     client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
-    owner = TransportResourceOwner(client, owns_client=True)
+    owner = effects.resource_owner(client, owns_client=True)
     token = QQTokenManager(
         client,
         token_url=f"{token_base}/app/getAppAccessToken",
@@ -383,14 +386,18 @@ def build_default_components(
         client,
         api_base=api_base,
         token=token,
+        effects=effects,
         allowed_presigned_hosts=loopback.allow_presigned_hosts if loopback else None,
         default_timeout=rest_timeout,
         upload_timeout=rest_upload_timeout,
     )
-    gateway = QQGatewaySocket(owner, close_timeout=gateway_close_timeout)
+    gateway = QQGatewaySocket(
+        owner, effects=effects, close_timeout=gateway_close_timeout
+    )
     return QQWireComponents(
         client=client,
         owner=owner,
+        effects=effects,
         token=token,
         rest=rest,
         gateway=gateway,

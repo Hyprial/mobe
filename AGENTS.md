@@ -60,15 +60,18 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   在原进程内换绑，GUI 进程与它的 origin 不变。`mobe init` 从不登录；无 owner 的 home 上的 `mobe login`
   是 daemon 的一个操作，CLI 必要时建 home、拉起 bootstrap daemon，其余只负责呈现（显示 URL 与用户码、打开浏览器、等待）；`--no-daemon` 已移除；一个 home
   永久绑定一个 uid（`settings.homeAccount`），同一账号的重新登录由 serving daemon 的 `auth.relogin` 驱动，
-  `--switch-account` 已删除，换账号即换 home（见 `docs/guides/migration-account-binding.md`；KP-112 已关闭）。原生壳（`clients/native/`、`packaging/clients/`，2026-11-15 起重建）
-  运行 `mobe gui --no-open --json --port 0 --stdin-stop`。
+  `--switch-account` 已删除，换账号即换 home（见 `docs/guides/migration-account-binding.md`；KP-112 已关闭）。macOS 原生壳与 CLI 共享脚本安装，
+  只以用户级 `install.json` 为安装权威。缺回执时运行内嵌的原版 `install.sh`（`/bin/sh -s`，stable 轨道），
+  即使留有工具文件也一样。回执无效或解释器不可用时提示修复。有有效回执（包括刚安装生成的回执）时，
+  每次为所选 `MOBE_HOME` 先执行幂等的 `mobe init --service --json`，成功后运行
+  `mobe gui --no-open --json --port 0 --stdin-stop`。操作约定见 [桌面打包说明](packaging/clients/README.md#launch-install-and-initialization-contract)。
 - 单一 Python host 进程（#2822：步骤 1–4 已合入 #2985、#2995、#2996）：daemon driver 下由会话 host
   在自己的进程内提供 `request_http`，`mobe gui` 只起一个 Python 子进程、一个 loopback 监听端口；launcher 不写
   `server.json` 与 `frontend-authority.json`，不给 host 传 bearer。启动记录的 `backend_pid` 为 `null`、
   `backend_endpoint` 为空串（`record_version` 仍为 1）。`contract-mock` driver 仍另起一个 Node 子进程。文件式 authority 读取与
   `MOBE_GUI_AUTHORITY_PATH` 已删除（owner 2026-11-20 批准）：host 的 authority 只来自进程内的 `on_rebound` 交接
   （daemon driver）或启动时固定的 endpoint+token（contract-mock 或一致性测试宿主），
-  `python -m mobe.core.edge.api.request_http serve` 仍存在，但只服务 `local-operator` 配置；给它 `local-gui` 配置时以 `CONFIG_INVALID` 退出码 2 拒绝（GUI 主体只由会话 host 在自己的进程内提供）。
+  `python -m mobe.gui.request.request_http serve` 仍存在，但只服务 `local-operator` 配置；给它 `local-gui` 配置时以 `CONFIG_INVALID` 退出码 2 拒绝（GUI 主体只由会话 host 在自己的进程内提供）。
 - 修改产品或测试结构时先执行 `uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py`
   与 `uv run --no-project --python 3.12 python scripts/ci/check_module_boundaries.py`；它们也是早期 CI 硬门。
 
@@ -125,20 +128,37 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 从目标分支新 head 建短分支；分支名用 `<type>/<slug>`（type 与提交类型同一套：`feat/fix/docs/test/refactor/ci/design/intg…`）；
   conventional commit（`feat/fix/docs/test/refactor: …`），每个提交可读、可测试。
   `.agents/hooks/branch-name-hint.py` 会在建分支时提醒不合规的名字（只提醒、不阻断）。
-- 单个 PR 的手写 diff 须在架构评审预算内（当前 110,000 个序列化字符）。大范围手写改动拆成
-  stacked PR，首层以 dev 为 base，每个后续 PR 以上一层分支为 base，自底向上合入。
-  架构评审使用各 PR 的实际 base 计算差异。改 base 后重新运行评审。
+- 需要分层的改动每条线一个集成分支 `intg/<line>`（从当前 origin/dev 切，由线主维护），层分支不以 dev 为目标；
+  不需要分层的改动照旧以 dev 为目标开一个 PR。线内的层在本地门通过后由线主直接合入 `intg/<line>`，不逐层开 PR，
+  也不等公开 CI。本地门是焦点测试加静态门：焦点集为调用改动的全部测试文件（`git grep` 调用方），不按目录选；
+  静态门为结构、模块边界（`--base-ref` 传完整 40 位 SHA）、ruff、inline `--strict`、contract-impact。
+  操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。
+- 只在关键节点开 `intg/<line>` → dev 的节点 PR：线的一个里程碑完成、别的线要依赖它、或发版切点。节点 PR
+  跑完整 CI，CI 绿后由协调者合入。手写 diff 超过架构评审预算（当前 110,000 个序列化字符）时不再要求拆分，
+  评审改为按 PR 正文的 `## Architecture` 一节审查（owner 2026-12-08）。架构评审使用节点 PR 的实际 base
+  计算差异；改 base 后重新运行评审。
+- 公开 CI（`gate`、`pr-hygiene`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
+  不跑公开 CI、不出架构评审、没有生成物复现核验，这些由线主在节点 PR 上负责。报 PR 不等 CI：本地门过了就报
+  协调者；已开着且 CI 已绿的 PR 照旧报，由协调者连续合入，下一次 dev gate 统一验证，红了在那一批里二分。
 - [声明的生成物](scripts/ci/architecture-review-generated.json) 由同一 PR 的生成器或契约输入改动复现，
-  CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
+  节点 PR 的 CI 核对生成结果与提交字节一致。这些输出不计入手写预算；新增清单路径须接受评审，合入后才生效。
   模块边界账本 `scripts/ci/module-boundary-baseline.json` 也是声明的生成物，只能用 `check_module_boundaries.py --write-pruned-baseline --base-ref <PR base 完整 SHA>` 从 base 账本剪除不再出现的行，不手改。
 - 改名、搬迁、codemod 和 import 重写等机械改动，提交 LibCST manifest，并在 PR 正文单独一行写
-  `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。CI 在实际 base 上重放，
+  `/architecture-review replay <仓库相对路径.json>`。参数见 [LibCST 工具链](docs/design/ast-migration-toolchain-2026-12-03.md#在-pr-中提交机械重放声明)。节点 PR 的 CI 在实际 base 上重放，
   逐字节核对可匹配的机械改动。架构评审对这些改动使用 AST 摘要，涵盖符号映射、import 重写计数、
-  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算。
+  模块边界和公共面变化及残余路径。残余手写 diff 仍须评审并计入预算，超预算时按声明审查。
 - PR 正文写动机、改动、验证命令与实测结果；未测项显式写 UNKNOWN 或 BLOCKED。
+- 架构评审会读的 PR（改 `src/mobe/`、声明的生成物或其清单，或带 replay 声明）正文须有 `## Architecture`
+  一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、`actor turn 等待` 五个键，各写一行（可写「无」）；
+  `pr-hygiene` 检查，编辑正文即重跑。格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。
+- actor turn 阻塞等待账本 `scripts/ci/actor-turn-waits-baseline.json` 只出不进（KP-213 CI 硬门，owner 2026-12-07）。
+  PR 新增 override 行时，architecture-review 报告与 `actor-turn-waits` status 置顶标「需 owner 确认」。
+  任何会话在合并前看到 override 行或该标记，都要停下转 owner，owner 确认后才合。所有 gh 操作用同一个
+  owner 账号，技术上分不出谁是 owner（approve 也一样），所以这是约定，不是技术隔离。合并操作步骤见
+  [intg-workflow §4](.agents/skills/intg-workflow/SKILL.md#4-remove-wip-and-hand-over)（适用于所有进 dev 的合并）。
 
 ## 失联韧性（第一原则）
 
@@ -150,8 +170,10 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 ## 仓库布局纪律
 
 - 产品源码根为 `src/mobe/`；共享网页 UI 为根 `gui/`。最小原生壳位于
-  `clients/native/`，只负责窗口、单实例和监督 `mobe gui` 子进程；不持有 GUI/backend/session/inbox
-  权威。旧 `src/gui/`、`app/src/` 与 `app/src-tauri/` 不恢复、不继续扩展。文档归 `docs/`
+  `clients/native/`，负责窗口、单实例与监督 `mobe gui` 子进程，macOS 壳还负责引导与 CLI 共享的脚本安装，
+  并为所选 home 初始化服务。壳不写安装回执，不保存服务就绪状态，也不持有 GUI/backend/session/inbox 权威。
+  回执旁的 `shell-bootstrap.lock` 只在缺回执时串行化共享同一回执的 app 首装。旧 `src/gui/`、`app/src/` 与
+  `app/src-tauri/` 不恢复、不继续扩展。文档归 `docs/`
   （design/guides/reference/domains/evidence 五桶），
   证据与复现材料归 `docs/notes/`（WORM，只追加）；脚本归 `scripts/`（ci/build/verify/archived）。
 - 根目录不新增 md 文件（白名单：README、ROADMAP、CHANGELOG、CONTRIBUTING、LICENSE、AGENTS.md、CLAUDE.md、GLOSSARY.md）。
@@ -199,6 +221,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 
 - `.agents/skills/mobe-e2e/`：daemon/provider/Lark/分发链路变更的 E2E 场景选择（发版必看，另见 ROADMAP.md）。
 - `.agents/skills/mobe-workflow/`：PAC 派单工作流。
+- `.agents/skills/intg-workflow/`：分层的线走 `intg/<line>` 集成分支、本地门后合层、节点 PR 进 dev 的流程。
 - `.agents/skills/gui-workflow/`：GUI 业务线分工与工作方式、当前启动与原生壳的指针。
 - GitHub 操作（PR、评审、CI）：用 `gh` CLI，如 `gh pr create`、`gh pr view`、`gh run list`、`gh run watch`；
   分支规则见 `docs/guides/github-branch-rules.md`，合入后核对见 `docs/guides/merge-procedure-pr-merge-guard.md`。

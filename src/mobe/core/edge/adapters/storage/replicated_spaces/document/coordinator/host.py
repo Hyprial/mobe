@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, NodeRef
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Space, _SpaceStateCommand, _SpaceStateOutcome
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Pending
-from mobe.core.runtime.ports import SpaceAdmissionSnapshot
+from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 
 if TYPE_CHECKING:
     from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
@@ -70,6 +70,15 @@ class _RepairFrontiers:
 
 
 @dataclass(frozen=True, slots=True)
+class _InviteIfMemberRow:
+    space_id: str
+    user: str
+    mode: str
+    expected: SpaceMember | None
+    added_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class _UpdateSpaceMeta:
     space_id: str
     values: Mapping[str, object]
@@ -86,10 +95,13 @@ class _InstallAdmissionSnapshot:
     space_id: str
     snapshot: SpaceAdmissionSnapshot
     expected_version: int | None
+    replica: bool
 
 
 _STATE_METHODS = frozenset({
+    "invite_if_member_row",
     "apply_remote", "blob_arrived", "install_admission_snapshot", "remove", "repair_frontiers", "update_space_meta",
+    "_install_replica_admission_snapshot",
 })
 
 
@@ -128,16 +140,26 @@ class StateDispatch:
             )
         if name == "remove":
             return _StateRemove(values["space_id"], values["node"], bool(values["permanent"]))
+        if name == "invite_if_member_row":
+            expected = values["expected"]
+            user, mode, added_at = values["user"], values["mode"], values["added_at"]
+            if any(type(value) is not str for value in (user, mode, added_at)) or (
+                expected is not None and type(expected) is not SpaceMember
+            ):
+                raise OrgFsError("invalid-argument")
+            return _InviteIfMemberRow(values["space_id"], user, mode, expected, added_at)
         if name == "update_space_meta":
             raw = values["values"]
             frozen = MappingProxyType(dict(raw)) if isinstance(raw, Mapping) else raw
             return _UpdateSpaceMeta(values["space_id"], frozen)
-        if name == "install_admission_snapshot":
+        if name in {"install_admission_snapshot", "_install_replica_admission_snapshot"}:
             snapshot = values["snapshot"]
             expected = values["expected_version"]
             if type(snapshot) is not SpaceAdmissionSnapshot or (expected is not None and type(expected) is not int):
                 raise OrgFsError("invalid-argument", {"reason": "invalid-admission-snapshot"})
-            return _InstallAdmissionSnapshot(values["space_id"], snapshot, expected)
+            return _InstallAdmissionSnapshot(
+                values["space_id"], snapshot, expected, name == "_install_replica_admission_snapshot",
+            )
         if name == "blob_arrived":
             return _BlobArrived(values["space_id"], str(values["digest"]))
         return _RepairFrontiers(values["space_id"], tuple(values["doc_ids"]))
@@ -158,10 +180,19 @@ class StateDispatch:
             )
         if isinstance(operation, _RepairFrontiers):
             return type(self).repair_frontiers.__wrapped__(self, operation.space_id, operation.doc_ids)
+        if isinstance(operation, _InviteIfMemberRow):
+            return type(self).invite_if_member_row.__wrapped__(
+                self, operation.space_id, operation.user, operation.mode,
+                expected=operation.expected, added_at=operation.added_at,
+            )
         if isinstance(operation, _UpdateSpaceMeta):
             return type(self).update_space_meta.__wrapped__(self, operation.space_id, operation.values)
         if isinstance(operation, _InstallAdmissionSnapshot):
-            return type(self).install_admission_snapshot.__wrapped__(
+            method = (
+                type(self)._install_replica_admission_snapshot if operation.replica
+                else type(self).install_admission_snapshot
+            )
+            return method.__wrapped__(
                 self, operation.space_id, operation.snapshot, expected_version=operation.expected_version,
             )
         if isinstance(operation, _BlobArrived):

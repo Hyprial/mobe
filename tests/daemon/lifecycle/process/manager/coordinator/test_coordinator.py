@@ -41,7 +41,7 @@ def test_coordinator_runs_independent_lifecycle_effects_while_one_waits(
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="blocked:forward:0")
     coordinator = LifecycleCoordinator(
-        tmp_path / "coordinator.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "coordinator.sqlite3", LifecyclePorts(ports, ports, ports),
         router, completion_timeout=0.05, effect_workers=2,
         actor_host=actor_host,
     )
@@ -67,7 +67,7 @@ def test_coordinator_serializes_operations_for_same_resource(
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="first:forward:0")
     coordinator = LifecycleCoordinator(
-        tmp_path / "serialized.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "serialized.sqlite3", LifecyclePorts(ports, ports, ports),
         router, completion_timeout=0.05, effect_workers=2,
         actor_host=actor_host,
     )
@@ -97,7 +97,7 @@ def test_coordinator_retains_unresolved_domain_until_late_receipt_then_compensat
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="stuck:forward:0")
     coordinator = LifecycleCoordinator(
-        tmp_path / "deadline.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "deadline.sqlite3", LifecyclePorts(ports, ports, ports),
         router, completion_timeout=0.03, operation_deadline=0.15,
         actor_host=actor_host,
     )
@@ -140,7 +140,7 @@ def test_coordinator_total_custody_bound_includes_conflicting_pending_work(
     ports = _CompletionPorts(router, block_effect_token="first:forward:0")
     coordinator = LifecycleCoordinator(
         tmp_path / "bounded.sqlite3",
-        LifecyclePorts(ports, ports, ports, ports),
+        LifecyclePorts(ports, ports, ports),
         router,
         capacity=2,
         effect_workers=1,
@@ -176,7 +176,7 @@ def test_coordinator_drain_waits_for_durable_reservation(
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
-        tmp_path / "reservation.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "reservation.sqlite3", LifecyclePorts(ports, ports, ports),
         router,
         actor_host=actor_host,
     )
@@ -215,7 +215,7 @@ def test_coordinator_preserves_conflicting_reservation_error(
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
-        tmp_path / "conflict.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "conflict.sqlite3", LifecyclePorts(ports, ports, ports),
         router,
         actor_host=actor_host,
     )
@@ -235,7 +235,7 @@ def test_coordinator_refuses_new_work_after_nonretryable_recovery_fault(
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
-        tmp_path / "recover-fault.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "recover-fault.sqlite3", LifecyclePorts(ports, ports, ports),
         router,
         actor_host=actor_host,
     )
@@ -355,7 +355,7 @@ def test_route_completion_deadline_keeps_operation_and_drain_unresolved(
     )
     manager = LifecycleProcessManager(
         tmp_path / "saga.sqlite3",
-        LifecyclePorts(domains, domains, domains, route),
+        LifecyclePorts(domains, domains, route),
         router,
         completion_timeout=0.03,
         admission_deadline=0.03,
@@ -439,7 +439,7 @@ def test_coordinator_terminal_result_precedes_owner_custody_release(tmp_path, mo
 
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
-    coordinator = LifecycleCoordinator(tmp_path / "receipt.sqlite3", LifecyclePorts(ports, ports, ports, ports), router, actor_host=actor_host)
+    coordinator = LifecycleCoordinator(tmp_path / "receipt.sqlite3", LifecyclePorts(ports, ports, ports), router, actor_host=actor_host)
     entered, release = threading.Event(), threading.Event()
     deliver = coordinator._deliver
 
@@ -470,7 +470,7 @@ def test_coordinator_stale_recovery_does_not_requeue_active_operation(tmp_path, 
 
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="active:forward:0")
-    coordinator = LifecycleCoordinator(tmp_path / "active.sqlite3", LifecyclePorts(ports, ports, ports, ports), router, completion_timeout=0.03, actor_host=actor_host)
+    coordinator = LifecycleCoordinator(tmp_path / "active.sqlite3", LifecyclePorts(ports, ports, ports), router, completion_timeout=0.03, actor_host=actor_host)
     operation = LifecycleOperation.create("active", _spec())
     processed = threading.Event()
     receive = _Mailbox.__call__
@@ -499,7 +499,7 @@ def test_coordinator_stale_recovery_cannot_resurrect_terminal_custody(tmp_path, 
 
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router, block_effect_token="done:forward:0")
-    coordinator = LifecycleCoordinator(tmp_path / "terminal.sqlite3", LifecyclePorts(ports, ports, ports, ports), router, actor_host=actor_host)
+    coordinator = LifecycleCoordinator(tmp_path / "terminal.sqlite3", LifecyclePorts(ports, ports, ports), router, actor_host=actor_host)
     operation = LifecycleOperation.create("done", _spec())
     processed, release = threading.Event(), threading.Event()
     receive = _Mailbox.__call__
@@ -556,7 +556,7 @@ def _assert_recovered_work_observed(tmp_path, monkeypatch, actor_host, *, reply_
         return fence
 
     coordinator = LifecycleCoordinator(
-        tmp_path / "reserve.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "reserve.sqlite3", LifecyclePorts(ports, ports, ports),
         router, completion_timeout=0.03, observation_fence=read_fence, actor_host=actor_host,
         reservation_timeout=0.05 if reply_times_out else 10.0,
     )
@@ -643,7 +643,7 @@ def test_coordinator_recovery_does_not_observe_a_conflicting_reservation(tmp_pat
         return ("current-instance",)
 
     coordinator = LifecycleCoordinator(
-        tmp_path / "conflict.sqlite3", LifecyclePorts(ports, ports, ports, ports),
+        tmp_path / "conflict.sqlite3", LifecyclePorts(ports, ports, ports),
         router, observation_fence=read_fence, actor_host=actor_host, reservation_timeout=10.0,
     )
     entered, release = threading.Event(), threading.Event()
@@ -729,7 +729,7 @@ def test_coordinator_retry_of_interrupted_operation_does_not_capture_a_new_fence
     router = CorrelationEventRouter()
     ports = _CompletionPorts(router)
     coordinator = LifecycleCoordinator(
-        path, LifecyclePorts(ports, ports, ports, ports), router, journal_store=store,
+        path, LifecyclePorts(ports, ports, ports), router, journal_store=store,
         observation_fence=read_fence, reservation_timeout=10.0, actor_host=actor_host,
     )
     submitter = threading.Thread(target=lambda: answers.append(coordinator.submit(operation)))

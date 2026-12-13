@@ -7,12 +7,9 @@ human wake path a SYSTEM message logs ``delivery.wake.would_suppress``
 nothing.  So in phase A the gate suppresses nothing, and the log names
 exactly what an enforcing gate would hold back.
 
-SYSTEM producers exercised on a real golden daemon (ALPHA's cell binds the
-golden adapter, so a ``user:op`` send is pushed to its chat, I3/I7a), each
-through its
-production entry:
-a PAC notification to ``user:op`` through the PAC notification IO
-(``dispatch`` message id), the operator alarm and the OrgFS resident-replica
+SYSTEM producers exercised on a real golden daemon include PAC notifications
+to the bound UID from a recorded service sender and a registered agent,
+the operator alarm and the OrgFS resident-replica
 owner notice (daemon notices, observed at their site before they are
 logged), and a dispatch-id request received by the custody inbox for a
 ``user:`` recipient (``inbox.receive``).  R2 (owner ruling 2026-11-19): the
@@ -20,9 +17,8 @@ two owner watchdogs only log their notice and reach no wake path, so they
 are not observed at all.
 
 INTERACTION controls that reach the gate and must log nothing: a run
-report with an ordinary id (``user.workflow``), an ordinary-id
-request received by the custody inbox for ``user:op`` (``inbox.receive``)
-and an agent's ``message.send`` to ``user:op`` (``user.send``).  A
+report with an ordinary id, an ordinary-id request received by the custody
+inbox and an agent's ``message.send`` to the bound UID (``inbox.receive``). A
 spy on ``ObserveWakeGate.observe`` shows that each of them was asked, so
 their absence from the log is a class decision, not a missing call.
 
@@ -40,11 +36,15 @@ from typing import Any
 
 from mobe.core.domain.messaging.delivery import WOULD_SUPPRESS_EVENT, ObserveWakeGate
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+from mobe.core.domain.pac.actors.daemon import DaemonPacNotificationSender
 from mobe.kernel import DISPATCH_MESSAGE_PREFIX
-from tests.daemon.acceptance.acceptance_support import capture_logs, send
+from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
+from tests.daemon.acceptance.acceptance_support import capture_logs, send_params
+from tests.support.identity.cell_runtime import owner_authority
 from tests.support.golden.app import (
     ALPHA,
     OWNER_USER,
+    OWNER_TARGET,
     GoldenDaemon,
     golden_daemon as golden_daemon,
 )
@@ -61,7 +61,7 @@ def _received(app: Any, clock_ms: int, message_id: str = RECEIVED_ID) -> Any:
             message_id=message_id,
             conversation_id="pac-golden",
             sender=DISPATCHER,
-            recipient=OWNER_USER,
+            recipient=OWNER_TARGET,
             payload=json.dumps({"message": "graph finished"}).encode(),
             intent="request",
             lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
@@ -105,11 +105,11 @@ def _alarm_and_notice(daemon: GoldenDaemon, logs: Any) -> list[str]:
 
 
 def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
-    golden_daemon, monkeypatch
+    bound_sender, golden_daemon, monkeypatch
 ) -> None:
     logs = capture_logs(monkeypatch)
     asked = _asked_paths(monkeypatch)
-    daemon = golden_daemon()
+    daemon = golden_daemon(bound_owner=True)
     app = daemon.app
     from tests.support.golden.app import ADAPTER
     from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
@@ -118,41 +118,53 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
     edit_gateway(app, defaultRoute="dm")
     install_cell(app, push_cell(alpha, {alpha.uri: ("harness", None), "im": ("adapter", ADAPTER)}))
 
-    notified = app._pac_notification_io.deliver(
-        effect_id="pac-effect-1",
-        sender=DISPATCHER,
-        target=OWNER_USER,
-        conversation_id="pac-golden",
-        text="PAC graph golden finished",
-        summary="PAC graph golden finished",
-    )
+    pac = DaemonPacNotificationSender(app)
+    notices = {
+        pac.send(
+            recipient=OWNER_TARGET, sender=sender, conversation_id="pac-golden",
+            idempotency_key=f"pac-effect-{index}", text="PAC graph golden finished",
+            summary="PAC graph golden finished",
+        ): sender
+        for index, sender in enumerate((DISPATCHER, ALPHA))
+    }
+    assert len(notices) == 2 and all(key.startswith(DISPATCH_MESSAGE_PREFIX) for key in notices)
+    assert {
+        row.message_id: row.sender for row in app._inbox.pending_messages(OWNER_TARGET)
+        if row.message_id in notices
+    } == notices
     quota = app._quota_watchdog_deliver("quota-alert-1", "quota is low")
     inbox_alert = app._inbox_watchdog_deliver(
         "inbox-alert-1", "mail collection stalled"
     )
     received = _received(app, daemon.clock.ms())
 
-    interaction = send(app, ALPHA, OWNER_USER, "to-owner")
+    interaction = bound_sender(app, send_params(ALPHA, "to-owner"))
     assert interaction["deliveries"][0]["accepted"] is True
     assert (
-        app._deliver_report_to_user(OWNER_USER, "run report", REPORT_ID, ALPHA) is True
+        app._deliver_report_to_user(OWNER_TARGET, "run report", REPORT_ID, ALPHA) is True
     )
     ordinary = _received(app, daemon.clock.ms(), ORDINARY_RECEIVED_ID)
     assert ordinary.accepted is True and ordinary.wake is True
     alarm_id, notice_id = _alarm_and_notice(daemon, logs)
 
-    assert notified.message_id.startswith(DISPATCH_MESSAGE_PREFIX)
     assert quota.delivered is True and inbox_alert.delivered is True
     assert received.accepted is True and received.wake is True
     watchdog_ids = {
         _logged_id(logs, "quota_watchdog.notice"), _logged_id(logs, "inbox_watchdog.notice"),
     }
     assert daemon.user_delivery.requests == []
+    remote = owner_authority("remote")
+    remote_id = DISPATCH_MESSAGE_PREFIX + "remote-wake"
+    assert app._deliver_report_to_user(remote, "remote PAC report", remote_id, ALPHA)
+    remote_request, = daemon.user_delivery.requests
+    assert (remote_request.message_id, remote_request.sender, remote_request.owner) == (
+        remote_id, ALPHA, remote.removeprefix("user:"),
+    )
 
     observed = logs.named(WOULD_SUPPRESS_EVENT)
     by_id = {str(record["messageId"]): record for record in observed}
-    assert len(by_id) == len(observed), "one observation per message"
-    assert set(by_id) == {notified.message_id, RECEIVED_ID, alarm_id, notice_id}
+    assert len(by_id) == len(observed), [(record["messageId"], record["path"]) for record in observed]
+    assert set(by_id) == {*notices, RECEIVED_ID, alarm_id, notice_id, remote_id}
     assert not watchdog_ids & set(asked)
     assert {by_id[message_id]["path"] for message_id in by_id} == {
         "user.workflow",
@@ -160,8 +172,9 @@ def test_system_messages_are_logged_as_would_suppress_and_still_delivered(
         "user.orgfs-owner-notice",
         "inbox.receive",
     }
-    assert asked[interaction["messageId"]] == "user.send"
-    assert asked[REPORT_ID] == "user.workflow"
+    assert asked[interaction["messageId"]] == "inbox.receive"
+    assert asked[remote_id] == "user.workflow"
+    assert asked[REPORT_ID] == "inbox.receive"
     assert asked[ORDINARY_RECEIVED_ID] == "inbox.receive"
     for record in observed:
         assert record["mode"] == "observe" and record["messageClass"] == "system", (

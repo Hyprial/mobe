@@ -363,7 +363,6 @@ if [ "$ok" = 1 ]; then
   OUTDIR="${VERIFY_OUTDIR:-}"
   if [ -z "$OUTDIR" ] || [ ! -d "$OUTDIR" ]; then
     echo "⛔ DEPENDENCY MISSING: VERIFY_OUTDIR — payload output directory not given or not a directory ('${OUTDIR:-<unset>}')." >&2
-    echo "   ⇒ render with VERIFY_OUTDIR=<dir> (premerge.sh reads the same variable ⇒ same directory).  exit 3" >&2
     exit 3
   fi
   PAY="$OUTDIR/merge_p${N}.json"; CO="$OUTDIR/merge_p${N}.coords"
@@ -401,7 +400,6 @@ PYEOF
   #    pre-merge re-read could not tell "dev moved since render". Write a sidecar with the render-time coordinates
   #    (the merge endpoint would reject unknown fields, so it must live OUTSIDE the payload).
   printf '%s\n%s\n' "$HEAD" "$DEV" > "$CO"
-  echo "     (+ $CO: the render-time head/dev, for premerge.sh)"
 else
   echo "== 7 payload NOT rendered (verdict was ${VERDICTWORD:-not READY}) -- a stale payload must never be reused"
 fi

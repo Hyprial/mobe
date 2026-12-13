@@ -14,8 +14,8 @@ describe('linked session boundaries', () => {
     render(createElement(DevPreviewApp));
 
     await user.click(screen.getByTestId('dev-tools-fab'));
-    await user.click(await screen.findByRole('button', { name: '已登录 · init' }));
-    await user.click(screen.getByRole('button', { name: '未登录 · init' }));
+    await user.selectOptions(await screen.findByLabelText('J2 场景'), 'm05');
+    await user.selectOptions(await screen.findByLabelText('J3 场景'), 'm07');
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(localStorage.length).toBe(0);
@@ -27,7 +27,7 @@ describe('linked session boundaries', () => {
     const first = createInitialSession();
     const second = createInitialSession();
     expect(first.org).toBeNull();
-    expect(first.firstRun.status).toBe('in_progress');
+    expect(first.modelServices).toHaveLength(0);
     expect(second).toEqual(first);
     expect(first).not.toBe(second);
   });
@@ -52,18 +52,14 @@ describe('linked session boundaries', () => {
     const withoutService = createInitialSession();
     expect(withoutService.modelServices).toHaveLength(0);
     expect(selectChatTargets(withoutService)[0].availability).toBe('needs-connection');
-    let state = sessionReducer(withoutService, { type: 'first-run-submit', step: 'account' });
-    state = sessionReducer(state, { type: 'first-run-succeed', step: 'account' });
-    state = sessionReducer(state, { type: 'first-run-submit', step: 'model' });
-    state = sessionReducer(state, { type: 'first-run-succeed', step: 'model' });
-    expect(state.firstRun.step).toBe(3);
+    const state = sessionReducer(withoutService, { type: 'model-add', label: '模型服务 A', method: 'account' });
     expect(selectChatTargets(state)[0].availability).toBe('available');
     expect(state.agents).toHaveLength(1);
     expect(state.agents[0].id).toBe('agent-squire');
     expect(state.agents[0].modelServiceId).toBe('model-1');
   });
 
-  it('lets the message connection authorize the baseline agent without a first run', () => {
+  it('lets the message connection authorize the baseline agent before any model service exists', () => {
     const session = createInitialSession();
     const authorized = sessionReducer(session, { type: 'feishu-authorize', agentId: 'agent-squire' });
     expect(authorized.messageConnection).toBe('connected');

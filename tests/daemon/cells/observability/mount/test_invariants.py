@@ -37,7 +37,7 @@ def test_mount_reads_preserve_pending_message_sender_grants_and_home(composed, t
             assert domains.cells.snapshot(spec.actor) == first
             assert domains.cells.observe(spec.actor).current == first.lifecycle
         domains.cells.close()
-        fresh = CellObservationView(domains.agent, domains.session, "node")
+        fresh = CellObservationView(domains.agent, "node")
         try:
             fresh.attach_harnesses(harness.projection)
             recovered = fresh.snapshot(spec.actor)

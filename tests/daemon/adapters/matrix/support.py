@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 
-from mobe.core.edge.adapters.platform.contracts import AdapterInstanceRef
+from mobe.core.runtime.ports.platform import AdapterInstanceRef
 
 
 def instance(generation: int = 3) -> AdapterInstanceRef:

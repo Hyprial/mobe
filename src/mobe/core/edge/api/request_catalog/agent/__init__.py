@@ -25,9 +25,7 @@ Decision record (M-01, 2026-10-31)
   number, a string or null, so the handler keeps raising the legacy
   ``INVALID_ARGUMENT`` text for booleans, containers and non-positive values.
   ``excludeWf`` is read with ``is True`` by the handler, so any JSON value is
-  admitted and only ``true`` filters.  ``includeUserAgent`` (UA1f) follows
-  the same rule: only ``true`` adds the user agent's row, so the default
-  result stays what it was before the user agent existed.  Unknown keys stay admitted too: the
+  admitted and only ``true`` filters. Unknown keys stay admitted: the
   legacy handlers ignored them, and closing the object would silently reject
   callers that work today.  The MethodSpec ABI forbids a literal
   ``additionalProperties: true``, so the open allowance is spelled as an
@@ -58,9 +56,11 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .admin import BINDINGS as ADMIN_BINDINGS
 from .cell import CELL_BINDINGS
 from .entity import agent_status_row, translated_agent_errors
 from .harness_args import BINDINGS as HARNESS_ARGS_BINDINGS
+from .migration import BINDINGS as MIGRATION_BINDINGS
 
 JsonObject = dict[str, Any]
 
@@ -77,6 +77,18 @@ PARTIAL_MIGRATED_METHODS = frozenset(
         "agent.harness-args.clear",
         "agent.cell.get",
         "agent.cell.update",
+        "agent.get",
+        "agent.readiness",
+        "agent.grant",
+        "agent.grants",
+        "agent.revoke",
+        "agent.unblock",
+        "agent.restore-policy",
+        "agent.restore-threshold",
+        "agent.config.rebind",
+        "agent.migrate.preflight",
+        "agent.migrate.execute",
+        "agent.migrate.rollback",
     }
 )
 
@@ -97,16 +109,6 @@ _AGENT_LIST_PARAMS = {
     "properties": {
         "inactiveSince": {"type": ["number", "string", "null"]},
         "excludeWf": _ANY_JSON,
-        "includeUserAgent": {
-            **_ANY_JSON,
-            "description": (
-                "Only true adds this machine's user agent (the owner's own "
-                "agent, no harness) to agents, marked userAgent: true and "
-                "userActor: user:<owner>; omitted or any other value hides "
-                "it. It is never in agentsWithoutRoutine nor in an "
-                "inactiveSince listing."
-            ),
-        },
     },
     "additionalProperties": _ANY_JSON,
 }
@@ -330,6 +332,8 @@ AGENT_BINDINGS = (
     (AGENT_SECRET_LIST_SPEC, agent_secret_list, _secret_list_param_error),
     *HARNESS_ARGS_BINDINGS,
     *CELL_BINDINGS,
+    *ADMIN_BINDINGS,
+    *MIGRATION_BINDINGS,
 )
 
 __all__ = [

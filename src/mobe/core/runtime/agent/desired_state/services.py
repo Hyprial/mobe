@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from mobe.kernel import DesiredStateError
+from mobe.kernel import DesiredStateError, is_valid_device_id
 
 _NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}\Z")
 
@@ -67,6 +67,13 @@ def _name(value: object, label: str) -> str:
     value = _string(value, label)
     if _NAME.fullmatch(value) is None:
         raise DesiredStateError(f"{label} must be a safe service name")
+    return value
+
+
+def _device_id(value: object, label: str) -> str:
+    value = _string(value, label)
+    if not is_valid_device_id(value):
+        raise DesiredStateError(f"{label} must be a valid device id")
     return value
 
 
@@ -160,7 +167,7 @@ class ServiceRegistryEntry:
             raise TypeError(f"{label}.env must be a string mapping")
         return cls(
             _name(record["name"], f"{label}.name"),
-            _name(record["deviceId"], f"{label}.deviceId"),
+            _device_id(record["deviceId"], f"{label}.deviceId"),
             record["remotePort"],
             record["protocol"],
             _local_entry_port(record["localPort"], f"{label}.localPort"),

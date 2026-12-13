@@ -17,9 +17,9 @@
 #   the evidence path is what is in question: --out, its .unfinished
 #   sibling, --evidence and --root-parent resolved inside the input app, the
 #   app inside --out, .unfinished or --evidence, an --evidence that already
-#   exists. The app may sit under --root-parent: the launch check creates and
-#   removes only its own mkdtemp directory there (the default /tmp would
-#   otherwise refuse every app under /tmp). There is no ad-hoc fallback:
+#   exists. --root-parent remains an accepted caller-interface argument, but
+#   signing and verification never launch the app; explicit smoke stages own
+#   launch checks. There is no ad-hoc fallback:
 #   the only identity ever passed to `codesign --sign` is the 40-hex SHA-1
 #   given or discovered, and an identity that is not a valid "Developer ID
 #   Application" identity in `security find-identity -v -p codesigning` is
@@ -56,22 +56,29 @@
 #   own with `codesign --force --options runtime --timestamp --sign <sha1>`;
 #   `--deep` is never used to sign (only to verify). The main executable of
 #   the app (and of any nested bundle with a Contents/Info.plist) is left to
-#   its bundle's signature: signing it by path would seal the bundle before
-#   the manifest is regenerated. Nested bundles (.app .framework .bundle
-#   .xpc .appex .plugin) are signed after their contents because they are
-#   shallower; the measured Tauri bundle has none.
+#   its bundle's signature, which is applied after the nested contents. Nested
+#   bundles (.app .framework .bundle .xpc .appex .plugin) are signed after their
+#   contents because they are shallower; a thin app with no inner Mach-O is valid.
 # - Entitlements: none. Decision 2026-11-19: start with none and add one only
-#   for a measured failure, each with its reason here. The milestone-1 run on
-#   the packaging Mac (hardened runtime on every Mach-O, verify_runtime's
-#   launch of the bundled interpreter, both launch smokes) needed none.
-# - Runtime manifest: verified against the files before anything else
-#   (refusal), and on the copy. After inner signing it is regenerated: the
-#   file set, every mode and every key other than `files` must be identical
-#   and the set of files whose SHA-256 changed must equal the set of signed
-#   files under the runtime, which may not be empty (the file set is
-#   stage_runtime.manifest_files); then verify_runtime.check_manifest must report
-#   nothing. Written like stage_runtime.py (indent 2, sorted keys, trailing
-#   newline, mode 0644). Only then is the app bundle signed, sealing it.
+#   for a measured failure, each with its reason here. Explicit smoke stages
+#   remain responsible for measuring signed-app launch behavior.
+# - Bootstrap manifest and offline seed (KP-433, macOS arm64 only): the staged
+#   handoff carries bootstrap-manifest.json beside the app (only the canonical
+#   direct-candidate app may fall back to dist/shell-macos-work). It must
+#   contain exactly sourceCommit (nonempty), track stable, installerSha256
+#   equal to the real root install.sh, seedSha256 equal to the SHA-256 of
+#   Contents/Resources/offline-seed/SHA256SUMS and target aarch64-apple-darwin.
+#   Preflight checks the offline-seed tree (regular files and directories only,
+#   arm64 Mach-Os, macOS arm64/universal2/any wheel tags, no unexpanded .whl
+#   files, no legacy runtime) and verifies its inventory through the repository
+#   packaging/clients/offline_seed/inventory.py module without importing or
+#   executing bundled payload code. After nested Mach-O signing (sign-inner)
+#   and before signing the outer app (sign-app), seal-seed re-seals
+#   offline-seed via the repository inventory module, checks inputs.json stayed
+#   unchanged, and updates only seedSha256 in the emitted bootstrap-manifest.json;
+#   final inventory integrity is re-verified after outer signing, after
+#   Gatekeeper, inside the read-only mounted DMG and in --verify-only /
+#   --extract-to (signing/seed.py).
 # - Before any notarization request: `codesign --verify --deep --strict` of
 #   the app, an audit of every signed Mach-O and the app with `codesign -dvv`
 #   (a Developer ID Application authority, the app's Team ID, the `runtime`
@@ -80,10 +87,8 @@
 #   Apple Root CA), the app's extracted chain must be three certificates, the
 #   leaf with the given SHA-1 and the root with the SHA-256 of Apple Root CA
 #   (APPLE_ROOT_SHA256, a public certificate; the intermediate is checked by
-#   name only, Apple has issued more than one generation), and verify_runtime.run launches the
-#   signed bundled interpreter (hardened runtime breaks extension loading
-#   there first). Notarization requests are the scarce resource, so all of
-#   this is proven locally first.
+#   name only, Apple has issued more than one generation). Notarization requests
+#   are the scarce resource, so all signature checks are proven locally first.
 # - Archives (signing/archives.py, also run by the ad-hoc packaging path):
 #   zip-family archives are opened and their members checked for Mach-O;
 #   tar, gzip, bzip2, xz, zstd, xar and static libraries are refused by
@@ -103,9 +108,8 @@
 #   ticket covers the copied app on a first launch without network. Last,
 #   the final dmg is attached (`hdiutil attach -readonly -nobrowse
 #   -noautoopen -mountpoint work/mnt`) and the app a user gets from it is
-#   checked: `codesign --verify --deep --strict`, `stapler validate`,
-#   check_manifest and `spctl --assess --type execute`; it is detached
-#   afterwards, again with -force if needed, and a dmg that cannot be
+#   checked: `codesign --verify --deep --strict`, `stapler validate` and
+#   `spctl --assess --type execute`; it is detached afterwards, again with -force if needed, and a dmg that cannot be
 #   detached fails the run. Two submissions per run. This tool does not run
 #   the launch smokes (smoke_bundle.py): the packaging script runs them
 #   against the final signed artifact.
@@ -143,9 +147,9 @@
 #   (`.VolumeIcon.icns`); it is not reproduced (known gap, cosmetic).
 # - Output naming: `mobe_<version>_aarch64-signed.dmg` (the ad-hoc build
 #   is `mobe_<version>_aarch64.dmg`), the signed app under `app/`,
-#   the regenerated runtime-manifest.json, SHA256SUMS of dmg and manifest,
-#   and BUILD-INFO.txt stating signing method, Team ID, notary submission
-#   ids and the checksums. The Team ID appears only in that generated file
+#   the unchanged bootstrap-manifest.json, SHA256SUMS of dmg and manifest,
+#   and BUILD-INFO.txt stating signing method, Team ID, source and installer
+#   pins, notary submission ids and the checksums. The Team ID appears only in that generated file
 #   and the evidence, never in this repository.
 # - Two more modes (milestone 2, 2026-11-19), `--check-only` and
 #   `--verify-only`, live in packaging/clients/signing/modes.py (its header
@@ -157,6 +161,17 @@
 #   app is copied there. The caller removes it once its own run passed. The
 #   rules on `--out` and `--extract-to` (new directories) are unchanged; it
 #   is refused where no signed copy is made. Without it nothing is written.
+# - S4b (2026-12-10): `--verify-only` may omit `--identity` and
+#   `--discover-identity` so post-lock verification runs strictly read-only
+#   without querying the signing keychain after it has been locked and removed
+#   from the user search list (still verifies Developer ID Application
+#   authority, 3-cert Apple Root CA chain, Team ID consistency across app,
+#   every Mach-O, dmg, and BUILD-INFO.txt, stapler, Gatekeeper, bootstrap
+#   metadata, exact SHA256SUMS, and quarantined final-copy). Signing and
+#   `--check-only` still require `--identity` or `--discover-identity`.
+#   `--skip-prenotarize-launch` (signing mode only, refused with `--check-only`
+#   and `--verify-only`) remains an accepted and recorded compatibility switch;
+#   no signing or verification mode launches the app.
 """Sign, notarize and staple a built mobe.app with a Developer ID (macOS arm64).
 
 Exit status 0 PASS, 1 FAIL, 2 refused; one verdict line at the end.
@@ -178,7 +193,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -186,10 +200,13 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 TOOL_PATH_ENV = "MOBE_SIGN_BUNDLE_TOOL_PATH"
-MANIFEST_NAME = "runtime-manifest.json"
+MANIFEST_NAME = "bootstrap-manifest.json"
+TARGET = "aarch64-apple-darwin"
+BOOTSTRAP_FIELDS = {"sourceCommit", "track", "installerSha256", "seedSha256", "target"}
+SHA256_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+INSTALLER = HERE.parent.parent / "install.sh"
 UNFINISHED_MARKER = "UNFINISHED.txt"
 UNFINISHED_NOTE = "NOT a release: the run that signed this has not finished; only an --out without NOT-SIGNED.txt or NOT-BUILT.txt counts\n"
-RUNTIME = Path("Contents") / "Resources" / "runtime"
 NOTARY_TIMEOUT_MINUTES = 30
 CODESIGN_TIMEOUT = 600.0
 DEFAULT_TIMEOUT = 300.0
@@ -222,12 +239,11 @@ def _load(name: str) -> Any:
     return module
 
 
-verify_runtime = _load("verify_runtime")
-stage_runtime = _load("stage_runtime")
 archives_module = _load("signing/archives")
 modes = _load("signing/modes")
 failure = _load("signing/failure")
 notary = _load("signing/notary")
+seed_module = _load("signing/seed")
 is_macho_header = archives_module.is_macho_header
 archive_kind = archives_module.archive_kind
 scan_archives = archives_module.scan_archives
@@ -380,34 +396,23 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def regenerate_manifest(runtime: Path, signed: set[str]) -> dict[str, Any]:
-    """Rewrite the runtime manifest after signing; only the signed files' hashes may change."""
+def bootstrap_manifest_path(app: Path) -> Path:
+    """Locate staged metadata beside any app; only the canonical direct candidate may use the work fallback."""
 
-    if not signed:
-        raise SignError("runtime manifest: nothing under the runtime was signed (no Mach-O found)")
-    path = runtime / MANIFEST_NAME
-    original = path.read_bytes()
-    before = json.loads(original)
-    files = stage_runtime.manifest_files(runtime)
-    old = before["files"]
-    if set(files) != set(old):
-        added, removed = sorted(set(files) - set(old)), sorted(set(old) - set(files))
-        raise SignError(f"runtime manifest: file set changed while signing (added {added[:5]}, removed {removed[:5]})")
-    modes = sorted(name for name in files if files[name]["mode"] != old[name]["mode"])
-    if modes:
-        raise SignError(f"runtime manifest: mode changed while signing: {modes[:5]}")
-    changed = {name for name in files if files[name]["sha256"] != old[name]["sha256"]}
-    if changed != signed:
-        raise SignError(f"runtime manifest: changed files are not the signed files (unexpected {sorted(changed - signed)[:5]}, unchanged {sorted(signed - changed)[:5]})")
-    after = dict(before, files=files)
-    text = json.dumps(after, indent=2, sort_keys=True) + "\n"
-    path.write_text(text, encoding="utf-8")
-    path.chmod(0o644)
-    problems, _ = verify_runtime.check_manifest(runtime)
-    if problems:
-        path.write_bytes(original)
-        raise SignError(f"runtime manifest: regenerated manifest does not verify: {problems[:5]}")
-    return {"beforeSha256": hashlib.sha256(original).hexdigest(), "afterSha256": hashlib.sha256(text.encode()).hexdigest(), "changedFiles": len(changed)}
+    beside = app.parent / MANIFEST_NAME
+    candidate = INSTALLER.parent / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle" / "macos" / "mobe.app"
+    if not os.path.lexists(beside) and app.absolute() == candidate.absolute():
+        return INSTALLER.parent / "dist" / "shell-macos-work" / MANIFEST_NAME
+    return beside
+
+
+def read_bootstrap_manifest(path: Path) -> tuple[bytes, dict[str, Any]]:
+    """Read and validate the exact bootstrap metadata, target, seed digest format and installer pin."""
+
+    return seed_module.read_bootstrap_manifest(path, INSTALLER)
+
+
+format_bootstrap_manifest = seed_module.format_bootstrap_manifest
 
 
 def developer_id_identities(tools: Tools) -> set[str]:
@@ -432,12 +437,6 @@ def discover_identity(tools: Tools) -> str:
     if len(found) != 1:
         raise Refused(f"expected exactly one valid {DEVELOPER_ID[:-1]} identity, found {len(found)}; pass --identity <sha1>")
     return next(iter(found))
-
-
-def runtime_check(runtime: Path, root_parent: Path) -> tuple[int, str, dict[str, Any]]:
-    """Launch the signed bundled interpreter in an isolated home (verify_runtime.run)."""
-
-    return verify_runtime.run(runtime, root_parent=root_parent, startup_timeout=200.0, stop_timeout=60.0, keep=False)
 
 
 def audit(tools: Tools, path: Path, label: str, *, team: str | None, runtime: bool) -> str:
@@ -465,13 +464,13 @@ def audit(tools: Tools, path: Path, label: str, *, team: str | None, runtime: bo
     return found_team
 
 
-def check_leaf(tools: Tools, app: Path, identity: str, work: Path) -> None:
-    """The app's leaf certificate must be the identity that was asked for, its root Apple Root CA."""
+def check_leaf(tools: Tools, app: Path, identity: str | None, work: Path) -> None:
+    """The app's leaf certificate must match ``identity`` when given, and its root must be Apple Root CA."""
 
     prefix = work / "cert"
     tools.must("codesign", "-d", f"--extract-certificates={prefix}", str(app))
     leaf, _, root, extra = (Path(f"{prefix}{index}") for index in range(4))
-    if not leaf.is_file() or hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != identity:
+    if not leaf.is_file() or (identity is not None and hashlib.sha1(leaf.read_bytes()).hexdigest().upper() != identity):
         raise SignError("the app's leaf certificate is not the requested identity")
     if extra.exists() or not root.is_file() or hashlib.sha256(root.read_bytes()).hexdigest() != APPLE_ROOT_SHA256:
         raise SignError("the app's certificate chain is not three certificates ending in the pinned Apple Root CA root certificate")
@@ -517,8 +516,16 @@ def detach(tools: Tools, mount: Path) -> None:
         tools.must("hdiutil", "detach", "-force", str(mount), timeout=DETACH_TIMEOUT)
 
 
-def verify_mounted(tools: Tools, dmg: Path, mount: Path, name: str) -> dict[str, Any]:
-    """Attach the final dmg read-only and check the app a user gets from it."""
+def verify_mounted(
+    tools: Tools,
+    dmg: Path,
+    mount: Path,
+    name: str,
+    *,
+    source_commit: str | None = None,
+    seed_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Attach the final dmg read-only and check the app and its offline-seed inventory."""
 
     mount.mkdir()
     tools.must("hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount), str(dmg), timeout=DEFAULT_TIMEOUT)
@@ -526,10 +533,14 @@ def verify_mounted(tools: Tools, dmg: Path, mount: Path, name: str) -> dict[str,
         app = mount / name
         tools.must("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
         tools.must("xcrun", "stapler", "validate", str(app))
-        problems, _ = verify_runtime.check_manifest(app / RUNTIME)
-        if problems:
-            raise SignError(f"runtime manifest of the app in the dmg does not verify: {problems[:5]}")
-        result = {"gatekeeper": gatekeeper(tools, "--assess", "--type", "execute", "-vv", str(app))}
+        verdict = gatekeeper(tools, "--assess", "--type", "execute", "-vv", str(app))
+        result: dict[str, Any] = {"gatekeeper": verdict}
+        if source_commit is not None and seed_sha256 is not None:
+            try:
+                seed_module.verify_seed(app, source_commit, seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
+            result["seedSha256"] = seed_sha256
     except BaseException:
         with contextlib.suppress(SignError):
             detach(tools, mount)
@@ -558,8 +569,14 @@ class Run:
         self.identity = ""
         self.version = ""
         self.team = ""
+        self.bootstrap = b""
+        self.bootstrap_source: dict[str, Any] = {}
+        self.staged_seed_sha256 = ""
+        self.staged_inputs_sha256 = ""
+        self.final_seed_sha256 = ""
+        self.seed_wheel = ""
         self.created = False
-        self.evidence: dict[str, Any] = {"tool": "sign_bundle", "verdict": None, "steps": [], "problems": [], "notary": [], "archives": None, "manifest": None, "machoSigned": 0, "entitlements": [], "tools": "overridden" if self.tools.overridden else "system"}
+        self.evidence: dict[str, Any] = {"tool": "sign_bundle", "verdict": None, "steps": [], "problems": [], "notary": [], "archives": None, "manifest": None, "seed": None, "machoSigned": 0, "entitlements": [], "tools": "overridden" if self.tools.overridden else "system"}
 
     def step(self, name: str, action: Any) -> Any:
         """Run ``action`` as a named step with its duration in the evidence, saved after it."""
@@ -623,9 +640,39 @@ class Run:
         for path in (self.out, self.unfinished):
             if os.path.lexists(path):
                 raise Refused(f"{path} already exists; remove it or choose another --out")
-        problems, _ = verify_runtime.check_manifest(self.app / RUNTIME)
-        if problems:
-            raise Refused(f"runtime manifest does not match the bundle before signing: {problems[:5]}")
+        try:
+            self.bootstrap, self.bootstrap_source = read_bootstrap_manifest(bootstrap_manifest_path(self.app))
+        except ValueError as error:
+            raise Refused(str(error)) from error
+        try:
+            staged_seed = seed_module.verify_seed(
+                self.app,
+                self.bootstrap_source["sourceCommit"],
+                self.bootstrap_source["seedSha256"],
+            )
+        except ValueError as error:
+            raise Refused(str(error)) from error
+        self.staged_seed_sha256 = staged_seed["seedSha256"]
+        self.staged_inputs_sha256 = staged_seed["inputsSha256"]
+        self.seed_wheel = staged_seed["wheel"]
+        self.evidence["manifest"] = {
+            "name": MANIFEST_NAME,
+            "sha256": hashlib.sha256(self.bootstrap).hexdigest(),
+            "stagedSha256": hashlib.sha256(self.bootstrap).hexdigest(),
+            "sourceCommit": self.bootstrap_source["sourceCommit"],
+            "track": "stable",
+            "target": self.bootstrap_source["target"],
+            "seedSha256": self.staged_seed_sha256,
+            "stagedSeedSha256": self.staged_seed_sha256,
+        }
+        self.evidence["seed"] = {
+            "stagedSeedSha256": self.staged_seed_sha256,
+            "finalSeedSha256": None,
+            "inputsSha256": self.staged_inputs_sha256,
+            "target": TARGET,
+            "wheel": self.seed_wheel,
+            "signedMachos": 0,
+        }
         info = plistlib.loads((self.app / "Contents" / "Info.plist").read_bytes())
         self.version = str(info.get("CFBundleShortVersionString", ""))
         if not VERSION_PATTERN.match(self.version):
@@ -640,15 +687,11 @@ class Run:
         work.mkdir()
         app = self.unfinished / "app" / self.app.name
         app.parent.mkdir()
-        runtime = app / RUNTIME
         dmg = self.unfinished / f"mobe_{self.version}_aarch64-signed.dmg"
         tools = self.tools
 
         def copy() -> None:
             tools.must("ditto", *DITTO_COPY, str(self.app), str(app), timeout=HDIUTIL_TIMEOUT)
-            problems, _ = verify_runtime.check_manifest(runtime)
-            if problems:
-                raise SignError(f"runtime manifest of the copy does not verify: {problems[:5]}")
 
         def archives() -> None:
             report = scan_archives(app)
@@ -662,15 +705,36 @@ class Run:
             for path in order:
                 sign(tools, self.identity, path)
             self.evidence["machoSigned"] = len(order)
+            seed_prefix = f"Contents/Resources/{seed_module.SEED_DIR_NAME}/"
+            self.evidence["seed"]["signedMachos"] = sum(
+                1 for path in order if path.relative_to(app).as_posix().startswith(seed_prefix)
+            )
             say(f"signed {len(order)} inner items")
             return order
+
+        def seal_seed_step() -> None:
+            try:
+                sealed = seed_module.seal_seed(
+                    app,
+                    self.bootstrap_source["sourceCommit"],
+                    expected_inputs_sha256=self.staged_inputs_sha256,
+                )
+            except (OSError, ValueError) as error:
+                raise SignError(str(error)) from error
+            self.final_seed_sha256 = sealed["finalSeedSha256"]
+            self.bootstrap_source = {**self.bootstrap_source, "seedSha256": self.final_seed_sha256}
+            self.bootstrap = format_bootstrap_manifest(self.bootstrap_source)
+            self.evidence["seed"]["finalSeedSha256"] = self.final_seed_sha256
+            self.evidence["manifest"].update(
+                {"sha256": hashlib.sha256(self.bootstrap).hexdigest(), "seedSha256": self.final_seed_sha256}
+            )
+            say(f"re-sealed offline-seed: {self.final_seed_sha256}")
 
         self.step("copy", copy)
         self.step("archives", archives)
         self.step("test-signature", lambda: modes.probe_signature(self, sys.modules[__name__]))
         order = self.step("sign-inner", inner)
-        signed = {path.relative_to(runtime).as_posix() for path in order if path.is_relative_to(runtime) and path.is_file()}
-        self.evidence["manifest"] = self.step("manifest", lambda: regenerate_manifest(runtime, signed))
+        self.step("seal-seed", seal_seed_step)
         self.step("sign-app", lambda: sign(tools, self.identity, app))
 
         def verify() -> None:
@@ -679,19 +743,15 @@ class Run:
             for path in order:
                 audit(tools, path, path.relative_to(app).as_posix(), team=self.team, runtime=True)
             check_leaf(tools, app, self.identity, work)
+            try:
+                seed_module.verify_seed(app, self.bootstrap_source["sourceCommit"], self.final_seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
 
         self.step("verify-signatures", verify)
 
-        def launch() -> None:
-            parent = Path(tempfile.mkdtemp(prefix="hsb", dir=self.args.root_parent))
-            try:
-                code, line, _ = runtime_check(runtime, parent)
-            finally:
-                shutil.rmtree(parent, ignore_errors=True)
-            if code != 0:
-                raise SignError(f"launch check of the signed runtime failed: {line}")
-
-        self.step("runtime-launch", launch)
+        if self.args.skip_prenotarize_launch:
+            self.evidence["prenotarizeLaunchSkipped"] = True
 
         def notarize_app() -> None:
             archive = work / f"{app.stem}.zip"
@@ -727,24 +787,39 @@ class Run:
                 "dmg": gatekeeper(tools, "--assess", "--type", "open", "--context", "context:primary-signature", "-vv", str(dmg)),
             }
             tools.must("codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app))
-            problems, _ = verify_runtime.check_manifest(runtime)
-            if problems:
-                raise SignError(f"runtime manifest of the stapled app does not verify: {problems[:5]}")
+            try:
+                seed_module.verify_seed(app, self.bootstrap_source["sourceCommit"], self.final_seed_sha256)
+            except ValueError as error:
+                raise SignError(str(error)) from error
 
         self.step("gatekeeper", assess)
-        self.evidence["dmgApp"] = self.step("verify-dmg-app", lambda: verify_mounted(tools, dmg, work / "mnt", app.name))
-        self.step("collect", lambda: self.collect(work, runtime, dmg))
+        self.evidence["dmgApp"] = self.step(
+            "verify-dmg-app",
+            lambda: verify_mounted(
+                tools,
+                dmg,
+                work / "mnt",
+                app.name,
+                source_commit=self.bootstrap_source["sourceCommit"],
+                seed_sha256=self.final_seed_sha256,
+            ),
+        )
+        self.step("collect", lambda: self.collect(work, dmg))
 
-    def collect(self, work: Path, runtime: Path, dmg: Path) -> None:
-        """Write manifest copy, SHA256SUMS and BUILD-INFO.txt, then move into place."""
+    def collect(self, work: Path, dmg: Path) -> None:
+        """Write the updated bootstrap manifest, SHA256SUMS and BUILD-INFO.txt, then move into place."""
 
         shutil.rmtree(work)
         manifest = self.unfinished / MANIFEST_NAME
-        shutil.copyfile(runtime / MANIFEST_NAME, manifest)
+        manifest.write_bytes(self.bootstrap)
         manifest.chmod(0o644)
+        try:
+            read_bootstrap_manifest(manifest)
+        except ValueError as error:
+            raise SignError(str(error)) from error
         sums = "".join(f"{_sha256(path)}  {path.name}\n" for path in (dmg, manifest))
         (self.unfinished / "SHA256SUMS").write_text(sums, encoding="utf-8")
-        source = json.loads(manifest.read_text(encoding="utf-8"))
+        source = self.bootstrap_source
         notary = "".join(f"  {item['label']}: {item['id']} {item['status']}\n" for item in self.evidence["notary"])
         gate = self.evidence["gatekeeper"]
         tools = f"overridden by {TOOL_PATH_ENV} (test only, NOT a release)" if self.tools.overridden else f"system ({SYSTEM_PATH})"
@@ -756,14 +831,18 @@ class Run:
             f"team id: {self.team}\n"
             f"inner items signed: {self.evidence['machoSigned']}\n"
             f"version: {self.version}\n"
-            f"wheel: {source.get('wheel', {}).get('file', 'unknown')}\n"
-            f"source commit: {source.get('sourceCommit', 'unknown')}\n"
-            f"runtime manifest regenerated: {self.evidence['manifest']['changedFiles']} file hashes changed by signing\n"
+            f"source commit: {source['sourceCommit']}\n"
+            f"target: {source['target']}\n"
+            "bootstrap track: stable\n"
+            f"installer sha256: {source['installerSha256']}\n"
+            f"staged seed sha256: {self.staged_seed_sha256}\n"
+            f"seed sha256: {source['seedSha256']}\n"
+            "bootstrap manifest: updated seedSha256 after nested signing\n"
             "notary submissions:\n" + notary
             + "stapled: app, dmg\n"
             f"gatekeeper app: {' '.join(gate['app'])}\n"
             f"gatekeeper dmg: {' '.join(gate['dmg'])}\n"
-            f"app in the mounted dmg: verified, stapled, manifest checked, {' '.join(self.evidence['dmgApp']['gatekeeper'])}\n"
+            f"app in the mounted dmg: verified, stapled, {' '.join(self.evidence['dmgApp']['gatekeeper'])}\n"
             f"tools: {tools}\n"
             "SHA256SUMS:\n" + sums
         )
@@ -831,7 +910,7 @@ def _minutes(text: str) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, help="the built mobe.app (never modified); signing only")
-    chooser = parser.add_mutually_exclusive_group(required=True)
+    chooser = parser.add_mutually_exclusive_group()
     chooser.add_argument("--identity", help="40-hex SHA-1 of the Developer ID Application identity")
     chooser.add_argument("--discover-identity", action="store_true", help="use the single valid Developer ID Application identity")
     mode = parser.add_mutually_exclusive_group()
@@ -840,12 +919,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--notary-profile", help="notarytool keychain profile name (signing and --check-only)")
     parser.add_argument("--out", type=Path, help="output directory (must not exist; with --verify-only the finished one)")
     parser.add_argument("--evidence", type=Path, required=True, help="evidence JSON path (outside --out)")
-    parser.add_argument("--root-parent", type=Path, default=Path("/tmp"), help="short parent for the isolated launch check (AF_UNIX limit)")
+    parser.add_argument("--root-parent", type=Path, default=Path("/tmp"), help="accepted for three-stage caller compatibility; explicit smoke stages own app launch")
     parser.add_argument("--notary-timeout-minutes", type=_minutes, default=NOTARY_TIMEOUT_MINUTES, help="notarytool --wait --timeout in minutes (default 30)")
     parser.add_argument("--keep-unfinished", action="store_true", help="on failure keep <out>.unfinished marked FAILED, without its dmg")
     parser.add_argument("--extract-to", type=Path, help="--verify-only: copy the app out of the attached final dmg into this new directory and quarantine it")
     parser.add_argument("--mark-unfinished", action="store_true", help="write UNFINISHED.txt into the signed output (before its rename) or the --extract-to directory (before the copy)")
+    parser.add_argument("--skip-prenotarize-launch", action="store_true", help="accepted and recorded for three-stage caller compatibility; signing never launches the app")
     args = parser.parse_args(argv)
+    if not args.verify_only and args.identity is None and not args.discover_identity:
+        parser.error("one of the arguments --identity --discover-identity is required")
+    if args.skip_prenotarize_launch and (args.check_only or args.verify_only):
+        parser.error("--skip-prenotarize-launch is for signing only")
     if args.check_only and (args.app is not None or args.out is not None):
         parser.error("--check-only takes neither --app nor --out")
     if args.verify_only and (args.app is not None or args.out is None):

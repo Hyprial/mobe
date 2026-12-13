@@ -4,6 +4,10 @@ Business actors submit immutable operation values here instead of waiting on
 StatePersistence from their mailbox thread.  One worker preserves mutation
 ordering.  EffectLane retains every completion until the owning actor handles
 and acknowledges it, including across actor generation replacement.
+
+S9 layer F3 (2026-12-09) removed the interactive session operations; they
+were the only ones that carried the caller's cost origin into the store, so
+the origin now only labels this lane's own cost rows.
 """
 
 from __future__ import annotations
@@ -30,14 +34,8 @@ from mobe.core.app.state_persistence  import (
 
 
 class DesiredStateOperation(StrEnum):
-    APPLY_SESSION_LIFECYCLE = "apply_session_lifecycle"
     RETIRE_LIFECYCLE_RECEIPT = "retire_lifecycle_receipt"
     CONFIRM_LIFECYCLE_RECEIPT_RETIRED = "confirm_lifecycle_receipt_retired"
-    CLAIM_INTERACTIVE = "claim_interactive"
-    CLAIM_INTERACTIVE_WITH_AGENT_EFFECTS = "claim_interactive_with_agent_effects"
-    UNREGISTER_INTERACTIVE_IF_CURRENT = "unregister_interactive_if_current"
-    RECORD_SESSION_AGENT_EFFECTS = "record_session_agent_effects"
-    COMPLETE_SESSION_AGENT_EFFECT = "complete_session_agent_effect"
     APPLY_HARNESS_LIFECYCLE = "apply_harness_lifecycle"
     RECORD_HARNESS_RESTORE_SETTLEMENT = "record_harness_restore_settlement"
     CONFIRM_HARNESS_LIFECYCLE = "confirm_harness_lifecycle"
@@ -201,20 +199,7 @@ class DesiredStateIoPort:
                 args = request.args
                 if request.operation is DesiredStateOperation.SYNC_HARNESS_SESSION_REFS:
                     args = (dict(args[0]),)
-                kwargs = dict(request.kwargs)
-                if (
-                    getattr(self._store, "supports_state_cost_origin", False)
-                    and request.operation in {
-                        DesiredStateOperation.APPLY_SESSION_LIFECYCLE,
-                        DesiredStateOperation.CLAIM_INTERACTIVE,
-                        DesiredStateOperation.CLAIM_INTERACTIVE_WITH_AGENT_EFFECTS,
-                        DesiredStateOperation.UNREGISTER_INTERACTIVE_IF_CURRENT,
-                        DesiredStateOperation.RECORD_SESSION_AGENT_EFFECTS,
-                        DesiredStateOperation.COMPLETE_SESSION_AGENT_EFFECT,
-                    }
-                ):
-                    kwargs["_cost_origin"] = request.cost_origin
-                result = method(*args, **kwargs)
+                result = method(*args, **dict(request.kwargs))
             except StatePersistenceTimeout as error:
                 result = self._join_late(error.correlation_id)
             snapshot = self._store.load()

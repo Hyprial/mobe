@@ -1,22 +1,7 @@
-"""The daemon IPC dispatch router: handle(), the restore gate and the generic method families.
+"""Serve registered daemon IPC methods with restore and admission checks.
 
-S3 (implS3, 2026-11-02): the legacy branches for the registry-migrated names
-``routine.list``/``routine.status``/``workflow.list`` were dead dispatch (the
-registry gate answers first); the cleanup keeps every un-migrated sibling and
-the status ownership pre-guard narrowed accordingly.
-
-2026-11-08 single-route gate: remaining legacy handlers and rejection/policy
-branches explicitly exclude registered names. They stay after the terminating
-registry dispatch; pre-dispatch authorization and unregistered siblings retain
-their existing behavior and static network-call visibility.
-
-2026-11-17 single list (daemon-first-z4b-router-only-refusal-20261117): after
-the registry and migrated-name refusals, a name that is neither ``shutdown`` nor
-in ``ROUTER_ONLY_METHODS`` is refused ``METHOD_NOT_FOUND`` before any inline
-branch runs.  The table is the admission list the bootstrap host also reads; a
-test keeps it equal to the branches below.  ``agent.migrate.<unknown>`` and
-``routine.<unknown>`` run a parameter or ownership check before their refusal,
-so they bypass the guard and keep answering exactly as they did.
+Restore-light methods enter the registry before the restore gate. Other
+methods pass restore and admission checks first.
 """
 from __future__ import annotations
 import hashlib
@@ -24,39 +9,23 @@ import os
 from typing import Any
 from mobe import __version__
 from mobe.core.app.autoupdate import SCHEDULE
-from mobe.identity import (
-    AgentError,
-    AgentHomeError as RegistryHomeError,
-)
-from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, ipc_errors
-from mobe.kernel import (
-    canonical_user_uri,
-    DEFAULT_PEER_PORT,
-)
+from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
+from mobe.kernel import DEFAULT_PEER_PORT
 from mobe.core.edge.services.forwarding  import (
     ADMISSION_KEYS,
     ForwardingSidecarError,
     validate_exposure_target,
     validate_peer_key_address,
 )
-from mobe.core.app.composition  import (
-    DomainCommandError,
-)
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
     _required_string,
 )
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.core.edge.api.request_catalog.migration import (
-    MIGRATED_FAMILIES,
-    MIGRATED_METHODS,
-    ROUTER_ONLY_METHODS,
-)
 from mobe.kernel.interface import (
     IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT,
 )
-_NAMES_CHECKED_BEFORE_REFUSAL = ("agent.migrate.", "routine.")
 _RESTORE_GATE_LIGHT_METHODS = frozenset({"ping", "shutdown", "daemon.catalog"})
 _IPC_STATS_METHODS = frozenset(
     {
@@ -83,22 +52,14 @@ _IPC_STATS_METHODS = frozenset(
         "agent.readiness",
         "agent.rename",
         "agent.resolve",
-        "agent.resume.restore",
         "agent.restore-policy",
         "agent.restore-threshold",
         "agent.provider.login",
-        "agent.provider.logout",
         "agent.provider.default",
         "agent.revoke",
-        "agent.runtime-launch.acquire",
-        "agent.runtime-launch.custody",
-        "agent.runtime-launch.release",
         "agent.secret.grant",
         "agent.secret.list",
-        # Spelled split exactly like its dispatch site (term lint).
-        "agent.secret." + "provider-write",
         "agent.secret.revoke",
-        "agent.start.preflight",
         "agent.unblock",
         "autoupdate.status",
         "autoupdate.trigger",
@@ -109,11 +70,8 @@ _IPC_STATS_METHODS = frozenset(
         "identity.whoami",
         "identity.users.list",
         "identity.users.add",
-        "lifecycle.start",
-        "lifecycle.resume.preflight",
         "management.adapter.remove",
         "message.ack",
-        "message.history",
         "message.pending.list",
         "message.pending.batch",
         "message.pending.wait",
@@ -132,7 +90,6 @@ _IPC_STATS_METHODS = frozenset(
         "org.acl.revoke",
         "org.create",
         "org.delete",
-        "org.execute",
         "org.fetch",
         "org.invite",
         "org.join",
@@ -183,13 +140,6 @@ _IPC_STATS_METHODS = frozenset(
         "routine.resume",
         "routine.set",
         "routine.status",
-        "session.heartbeat",
-        "session.refresh",
-        "session.register",
-        "session.register_guarded",
-        "session.turn.ended",
-        "session.turn.started",
-        "session.unregister",
         "service.connect",
         "service.disconnect",
         "service.grant",
@@ -221,33 +171,58 @@ class _IpcDispatchMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     def _interactive_identity_binding_peer(self, peer_pid: object) -> bool:
-        """Match an IPC peer to an interactive PID and its birth identity."""
+        """Match an IPC peer to a persisted interactive session's process.
 
-        if isinstance(peer_pid, bool) or not isinstance(peer_pid, int):
+        The interactive_sessions table is deleted (S9 layer F), so no peer
+        matches.  R29 removed every caller except the two key management
+        modules that the magpie retirement change deletes; this check goes
+        with them.
+        """
+
+        del peer_pid
+        return False
+
+    def _is_local_operator(self, params, origin):
+        """Admit local operator IPC, not a relay, session or descendant of a managed process.
+
+        The origin and actor/sessionRef/onBehalfOf gate matches the worker
+        envelope rules.  The managed peer and ancestry walk are a process
+        topology guard: a peer descended from a member terminal this daemon
+        hosts, from any process in this home's private hc core (adopted or
+        not), or from the daemon itself, is not an operator.  R29 removed
+        caller classification by identity binding, so this check reads only
+        process topology (coordinator 2026-12-09).  Delivery retry and owner
+        device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
+        see KP-308.  The private-core rule is the ``_private_core_hosts_peer``
+        port the daemon application binds; an unbound port refuses.  The
+        rule and its threat model are in
+        ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
+        """
+        if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
             return False
-        from mobe.core.edge.api.mcp.channel import ownership
-
-        observed = ownership._read_process_identity(peer_pid)
-        if observed is None:
+        pid = getattr(getattr(self, "_ipc_peer", None), "pid", None)
+        if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
             return False
-        observed_parts = ownership._identity_components(observed)
-
-        def same_birth(recorded: str) -> bool:
-            # Component-wise, as owner liveness compares: two readers may
-            # record different scheme sets for one birth; a reused PID differs
-            # in every scheme they share.
-            recorded_parts = ownership._identity_components(recorded)
-            return any(
-                recorded_parts[scheme] == observed_parts[scheme]
-                for scheme in recorded_parts.keys() & observed_parts.keys()
-            )
-
-        return any(
-            session.process_pid == peer_pid
-            and session.process_identity is not None
-            and same_birth(session.process_identity)
-            for session in self.desired_state.load().interactive_sessions
-        )
+        connector = getattr(self, "_member_terminal_connector", None)
+        try:
+            if connector is not None and connector.owns_peer(pid):
+                return False
+        except DaemonRequestError:
+            return False
+        private_core_hosts_peer = getattr(self, "_private_core_hosts_peer", None)
+        if private_core_hosts_peer is None or private_core_hosts_peer(pid):
+            return False
+        visited = set()
+        for _ in range(64):
+            if pid in visited or pid == os.getpid():
+                return False
+            visited.add(pid)
+            pid = process_parent_pid(pid)
+            if pid is None:
+                return False
+            if pid <= 1:
+                return True
+        return False
 
     def _identity_binding_operator(
         self,
@@ -257,12 +232,14 @@ class _IpcDispatchMixin:
     ) -> tuple[bool, int | None]:
         """Apply R2i's zero-cost agent refusals before the future ancestry walk.
 
-        Only three callers are recognized as agents: daemon workers, requests
-        that carry an actor or sessionRef, and an IPC peer whose pid and birth
-        match an interactive session that registered its process (today only
-        codex app-server does; claude, pi and kimi sessions cannot be matched).
+        Two callers are recognized as agents: daemon workers and requests
+        that carry an actor or sessionRef.  The third, an IPC peer whose pid
+        and birth matched a persisted interactive session, no longer matches:
+        S9 layer F deleted that table.
         Everything else, including an agent's own shell running the CLI and a
         peer whose process cannot be read, counts as an unverified operator.
+        R29 removed every caller except the agents_admin credential module
+        that the magpie retirement change deletes; this check goes with it.
         """
 
         peer = self._ipc_peer
@@ -291,60 +268,18 @@ class _IpcDispatchMixin:
         *,
         _trusted_message_origin: str | None = None,
     ) -> Any:
-        # The phase-① probe.  Everything it reports is already in memory --
-        # it must never grow a read of desired state, an actor round trip or
-        # a lark call: it exists so 0.5s readiness pollers have something
-        # that answers while restore is still running, and becoming a new
-        # load storm would defeat the point.  `zenoh` rides along because
-        # `_start_runtime` resolves the endpoints before the socket exists,
-        # and `mobe init`'s endpoint warning reads them from this payload.
-        if method == "ping":
-            restore_done = self._restore_done.is_set()
-            return {
-                "running": True,
-                "pid": os.getpid(),
-                "epoch": self.epoch,
-                "version": __version__,
-                "nodeId": self.node_id,
-                # owner/socket keep init's spread payload at parity with the
-                # ps daemon block it used to carry; all of this is in-memory
-                # identity, resolved before the socket exists.
-                "owner": self.owner,
-                "identityMode": self.identity_mode,
-                "identityIssuer": self.identity_issuer,
-                "socket": str(self.socket_path),
-                # Three phases: "restoring" while the restore thread runs,
-                # "serving" once the gate opens, and "reconciled" once the
-                # first reconcile round holds a readiness report for every
-                # connector the restore declared -- the phase-③ event ("this
-                # round dispositioned every desired connector"), which is
-                # monotonic: later rounds update the projection but never
-                # revoke it.
-                "phase": (
-                    "restoring"
-                    if not restore_done
-                    else (
-                        "reconciled"
-                        if self._readiness_first_round.is_set()
-                        else "serving"
-                    )
-                ),
-                "restorePending": not restore_done,
-                "storageHealth": self._storage_health_status(),
-                "zenoh": {
-                    "listen": list(self.zenoh_listen),
-                    "connect": list(self.zenoh_connect),
-                    "session": self._zenoh_session_status(),
-                    "isolated": self._network_isolation_status()["effective"],
-                    "isolation": self._network_isolation_status(),
-                },
-                "forwarding": self._forwarding_status_json(),
-                "workerProxy": self._worker_proxy_status_json(),
-            }
-        if (
-            not self._restore_done.is_set()
-            and method not in _RESTORE_GATE_LIGHT_METHODS
-        ):
+        """Serve the restore-light methods before touching business state.
+
+        The catalog remains available during restore so /readyz can report it.
+        """
+        if method in _RESTORE_GATE_LIGHT_METHODS:
+            return METHOD_REGISTRY.invoke(
+                self,
+                method,
+                params,
+                trusted_message_origin=_trusted_message_origin,
+            )
+        if not self._restore_done.is_set():
             # PR #332 F4②: the minted exception IS the registered class; the
             # envelope's ``code`` is serialised from it (``_response`` reads
             # ``.code``), and every client deserialises that code back into
@@ -352,17 +287,6 @@ class _IpcDispatchMixin:
             raise ipc_errors.DaemonRestoringError(
                 "daemon is restoring its connectors; only the light methods "
                 "(ping, shutdown) are served until restore completes"
-            )
-        if method == "daemon.catalog":
-            # Read-only meta dispatch: it must answer during restore, before
-            # the business-object assertions below, and it never reads inbox,
-            # harness or presence state.  Keeping it here (not folded into the
-            # registry gate) is what allows /readyz to explain "restoring".
-            return METHOD_REGISTRY.invoke(
-                self,
-                method,
-                params,
-                trusted_message_origin=_trusted_message_origin,
             )
         if method in {
             "service.connect",
@@ -386,123 +310,47 @@ class _IpcDispatchMixin:
                 params,
                 trusted_message_origin=_trusted_message_origin,
             )
-        if method in MIGRATED_METHODS or method.split(".", 1)[0] in MIGRATED_FAMILIES:
-            # A migrated name that is not declared must not fall through to a
-            # legacy branch.  The precise set covers a partially migrated
-            # family; the family set covers a family with no legacy members.
-            raise DaemonRequestError(
-                ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
-            )
-        if (
-            method != "shutdown"
-            and method not in ROUTER_ONLY_METHODS
-            and not method.startswith(_NAMES_CHECKED_BEFORE_REFUSAL)
-        ):
-            raise DaemonRequestError(
-                ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}"
-            )
-        if method == "worker.channel.request":
-            return self._ipc_worker_channel_request(params)
-        if method == "autoupdate.trigger":
-            return self._ipc_autoupdate_trigger()
-        if method == "ps":
-            return self._ipc_ps(params)
-        if method in {"session.register", "session.register_guarded"}:
-            return self._ipc_session_register(
-                params,
-                guarded=method == "session.register_guarded",
-                verify_process_claim=_trusted_message_origin == "ipc",
-            )
-        if method == "session.turn.started":
-            return self._ipc_session_turn_started(params)
-        if method == "session.turn.ended":
-            return self._ipc_session_turn_ended(params)
-        if method == "session.refresh":
-            return self._ipc_session_refresh(params)
-        if method == "session.heartbeat":
-            return self._ipc_session_heartbeat(params)
-        if method == "session.unregister":
-            return self._ipc_session_unregister(params)
-        if method == "message.pending.list":
-            return self._ipc_message_pending_list(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "message.pending.wait":
-            return self._ipc_message_pending_wait(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method.startswith("routine.") and method not in METHOD_REGISTRY:
-            routine_caller = self._workflow_caller(params)
-            if (
-                method in {"routine.remove", "routine.set"}
-                and self._routine_service is not None
-                and routine_caller != canonical_user_uri(self.owner)
-            ):
-                current = self._routine_service.status(name=_required_string(params.get("name"), "name"))
-                if not self._routine_caller_is(routine_caller, current["owner"], current.get("actor")):
-                    raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "caller does not own this routine")
-        if method == "routine.add":
-            return self._ipc_routine_add(params)
-        if method == "routine.remove":
-            return self._ipc_routine_remove(params)
-        if method == "routine.set":
-            return self._ipc_routine_set(params)
-        if method == "dispatch.matrix.resolve":
-            return self._ipc_dispatch_matrix_resolve(params)
-        if method == "workflow.remote.current":
-            return self._ipc_workflow_remote_current(params)
-        if method in ("workflow.worker.stop", "workflow.worker.restart"):
-            return self._ipc_workflow_worker_control(method, params)
-        if method == "workflow.start":
-            return self._ipc_workflow_start(params)
-        if method == "workflow.plan":
-            return self._ipc_workflow_plan(params)
-        if method == "workflow.expansion.plan":
-            return self._ipc_workflow_expansion_plan(params)
-        if method in ("workflow.complete", "workflow.fail"):
-            return self._ipc_workflow_complete_or_fail(method, params)
-        if method in (
-            "pac.flag.set",
-            "pac.flag.reset",
-            "pac.graph.activate",
-            "pac.graph.close",
-            "pac.actor.stop",
-        ):
-            return self._ipc_pac_write(method, params)
-        if method in ("workflow.status", "workflow.node.inspect", "workflow.cancel", "workflow.history.status"):
-            return self._ipc_workflow_status_group(method, params)
-        if method == "message.reply":
-            return self._ipc_message_reply(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "message.ack":
-            return self._ipc_message_ack(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == IPC_MESSAGE_READ_BODY:
-            return self._ipc_message_read_body(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == IPC_MESSAGE_SETTLE_HINT:
-            return self._ipc_message_settle_hint(method, params, _trusted_message_origin=_trusted_message_origin)
-        if method == "outbox.prune":
-            return self._ipc_outbox_prune(params)
-        if method in {
-            "lifecycle.start",
-            "lifecycle.resume.preflight",
-        }:
-            return self._ipc_lifecycle_start(method, params)
-        if method == "down":
-            return self._ipc_down(params)
-        if method.startswith("agent.") and method not in METHOD_REGISTRY:
-            if method == "agent.config.rebind" and _trusted_message_origin == "worker":
-                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "config rebind requires local operator IPC")
-            from mobe.core.domain.cells.user_agent.admin import refuse_legacy_agent_method
-
-            refuse_legacy_agent_method(self, method, params)
-            # One boundary for the agent RPCs: the registry raises its own
-            # typed errors, and every one of them already carries the IPC code
-            # it should surface as. Translating here keeps handle()'s contract
-            # (DaemonRequestError, always) without restating those codes.
-            try:
-                return self._handle_agent(method, params)
-            except (AgentError, DomainCommandError) as error:
-                raise DaemonRequestError(error.code, str(error), data=getattr(error, "data", None)) from error
-            except RegistryHomeError as error:
-                raise DaemonRequestError(AgentError.code, str(error)) from error
-        if method == "shutdown":
-            return self._ipc_shutdown(params)
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown daemon method {method}")
+
+    def _ipc_ping(self) -> Any:
+        """Report in-memory readiness while restore is still running.
+
+        Pollers can run every 0.5 seconds. The projection uses resolved
+        identity, endpoints and cached diagnostics so it needs no desired
+        state reads, actor round trips, or Lark calls. The first reconcile
+        round advances the phase monotonically from serving to reconciled.
+        """
+        restore_done = self._restore_done.is_set()
+        return {
+            "running": True,
+            "pid": os.getpid(),
+            "epoch": self.epoch,
+            "version": __version__,
+            "nodeId": self.node_id,
+            "owner": self.owner,
+            "identityMode": self.identity_mode,
+            "identityIssuer": self.identity_issuer,
+            "socket": str(self.socket_path),
+            "phase": (
+                "restoring"
+                if not restore_done
+                else (
+                    "reconciled"
+                    if self._readiness_first_round.is_set()
+                    else "serving"
+                )
+            ),
+            "restorePending": not restore_done,
+            "storageHealth": self._storage_health_status(),
+            "zenoh": {
+                "listen": list(self.zenoh_listen),
+                "connect": list(self.zenoh_connect),
+                "session": self._zenoh_session_status(),
+                "isolated": self._network_isolation_status()["effective"],
+                "isolation": self._network_isolation_status(),
+            },
+            "forwarding": self._forwarding_status_json(),
+        }
 
     def _ipc_worker_channel_request(self, params) -> Any:
         from mobe.kernel import WorkerBinding, bound_request
@@ -562,6 +410,11 @@ class _IpcDispatchMixin:
         if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
+            )
+        if kind == MODEL_GATEWAY_KIND and proxy_protocol == "v2":
+            raise DaemonRequestError(
+                ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,
+                "a model-gateway exposure takes no PROXY preface; expose it with --proxy-protocol none",
             )
         try:
             target = validate_exposure_target(target)

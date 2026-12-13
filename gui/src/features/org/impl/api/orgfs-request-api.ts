@@ -5,16 +5,7 @@
  * - 只用生成 client；不新增传输 DTO、不解析 HTTP envelope。
  * - 只映射现有文件页真正渲染的字段；`modifiedAt`/`history` 等 daemon 没有在
  *   NodeInfo 中提供的字段返回空/未知，不按文件名或本地时钟猜。
- * - 写动作收到响应后校验失败抛 `OrgResultShapeError`（dispatch unknown），
- *   调用方不得把它当成普通失败或自动重试。
- * - 2026-11-25（orgfs-minimal D4a）：内容清除（orgfs.purge_plan/purge）退场，适配层不再提供
- *   purgePlan/purge。
- * - 2026-11-25（orgfs-minimal G）：daemon 的 `orgfs.remove` 已有可选 `permanent`（永久删除）。
- *   GUI 没有永久删除的设计，适配层的 `remove` 只做移入回收站，不发送 `permanent`。
- * - 2026-11-25（orgfs-minimal G）：`orgfs.restore` 不再有 `version`，只传节点；`recursive` 用
- *   daemon 默认值（true），文件夹恢复由 daemon 只带回与它同批删除的后代，GUI 不自己挑子项。
- * - 2026-11-25（orgfs-minimal G）：`listTrash` 去掉无人使用的 `limit`（只为已删除的旧目录恢复
- *   放大读取上限而存在），回收站列表用 daemon 默认上限。
+ * - 文件页只读列表，适配器仅保留空间、节点、成员与状态读取。
  * - `orgfs.status` 结果（`space_id, synced, holders_online, content_pending,
  *   rejected_updates`）原样透传，只校验 `space_id`；界面目前不显示这些字段。
  * - 文件树始终请求 `orgfs.ls recursive:true`（#2495 起 daemon 支持），一次拿到
@@ -23,12 +14,8 @@
 import type { OrgfsRequestClient } from './backend';
 import type {
   OrgfsLsResult,
-  OrgfsRestoreResult,
   OrgfsSpacesResult,
-  OrgfsStatResult,
   OrgfsStatusResult,
-  OrgfsTrashResult,
-  OrgfsWriteResult,
 } from '../../../../client/generated/types';
 import { OrgResultShapeError } from './org-request-api';
 
@@ -47,22 +34,8 @@ export interface OrgfsMemberView {
 export interface OrgfsRequestApi {
   listSpaces(): Promise<readonly OrgfsSpace[]>;
   listNodes(spaceId: string, path?: string): Promise<readonly OrgfsNode[]>;
-  listTrash(spaceId: string): Promise<readonly OrgfsNode[]>;
   members(spaceId: string): Promise<readonly OrgfsMemberView[]>;
   status(spaceId: string): Promise<OrgfsStatusResult>;
-  read(spaceId: string, path: string): Promise<{ readonly text: string | null; readonly version: string }>;
-  stat(spaceId: string, node: string): Promise<OrgfsNode>;
-  write(
-    spaceId: string,
-    path: string,
-    text: string,
-    baseVersion?: string,
-    createOnly?: boolean,
-  ): Promise<OrgfsNode>;
-  mkdir(spaceId: string, path: string): Promise<OrgfsNode>;
-  move(spaceId: string, from: string, to: string): Promise<OrgfsNode>;
-  remove(spaceId: string, path: string): Promise<void>;
-  restore(spaceId: string, node: string): Promise<OrgfsNode>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -90,7 +63,7 @@ function checkNode(value: unknown): OrgfsNode {
   return value as OrgfsNode;
 }
 
-function checkNodes(result: OrgfsLsResult | OrgfsTrashResult): readonly OrgfsNode[] {
+function checkNodes(result: OrgfsLsResult): readonly OrgfsNode[] {
   if (!isRecord(result) || !Array.isArray(result.nodes)) throw bad('nodes');
   return result.nodes.map(checkNode);
 }
@@ -108,18 +81,6 @@ function checkSpace(value: unknown): OrgfsSpace {
   return value as OrgfsSpace;
 }
 
-function checkWrite(result: OrgfsWriteResult): OrgfsNode {
-  return checkNode(result);
-}
-
-function checkRestore(result: OrgfsRestoreResult): OrgfsNode {
-  return checkNode(result);
-}
-
-function checkStat(result: OrgfsStatResult): OrgfsNode {
-  return checkNode(result);
-}
-
 export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestApi {
   return {
     async listSpaces() {
@@ -135,9 +96,6 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
           ...(path === undefined ? {} : { path }),
         }),
       );
-    },
-    async listTrash(spaceId) {
-      return checkNodes(await client.orgfs.trash({ spaceId }));
     },
     async members(spaceId) {
       const result = await client.orgfs.members({ spaceId });
@@ -164,45 +122,6 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
       const result = await client.orgfs.status({ spaceId });
       if (!isRecord(result) || typeof result.space_id !== 'string') throw bad('status');
       return result;
-    },
-    async read(spaceId, path) {
-      const result = await client.orgfs.read({ spaceId, path });
-      if (!isRecord(result) || !isRecord(result.node) || typeof result.node.version !== 'string') {
-        throw bad('read');
-      }
-      return {
-        text: typeof result.text === 'string' ? result.text : null,
-        version: result.node.version,
-      };
-    },
-    async stat(spaceId, node) {
-      return checkStat(await client.orgfs.stat({ spaceId, node }));
-    },
-    async write(spaceId, path, text, baseVersion, createOnly) {
-      return checkWrite(
-        await client.orgfs.write({
-          spaceId,
-          path,
-          text,
-          ...(baseVersion === undefined ? {} : { baseVersion }),
-          ...(createOnly === undefined ? {} : { createOnly }),
-        }),
-      );
-    },
-    async mkdir(spaceId, path) {
-      return checkWrite(await client.orgfs.mkdir({ spaceId, path }));
-    },
-    async move(spaceId, from, to) {
-      return checkWrite(
-        await client.orgfs.move({ spaceId, sourcePath: from, destinationPath: to }),
-      );
-    },
-    async remove(spaceId, path) {
-      const result = await client.orgfs.remove({ spaceId, path });
-      if (!isRecord(result) || result.ok !== true) throw bad('remove');
-    },
-    async restore(spaceId, node) {
-      return checkRestore(await client.orgfs.restore({ spaceId, node }));
     },
   };
 }

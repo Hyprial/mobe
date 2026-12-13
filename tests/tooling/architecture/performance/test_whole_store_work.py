@@ -1,4 +1,9 @@
-"""Reject whole-store work from paths that should be proportional to one operation."""
+"""Reject whole-store work from paths that should be proportional to one operation.
+
+S9 layer F, 2026-12-09: the interactive session rows are no longer restored, so
+``_seed_agent_bindings`` keeps only its harness loop and its R1 allowance
+shrinks from two occurrences to one.
+"""
 
 from __future__ import annotations
 
@@ -47,12 +52,11 @@ ALLOWLIST: tuple[tuple[str | int, ...], ...] = (
         1,
     ),
     # 0.5.5.2 startup restores bindings from the one desired-state document;
-    # the two loops call per-entity helpers that re-read the same snapshot.
     (
         "src/mobe/core/app/application/actors/agents_registry.py",
         "_seed_agent_bindings",
         "R1",
-        2,
+        1,
     ),
 )
 

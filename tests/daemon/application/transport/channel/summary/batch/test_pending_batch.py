@@ -37,7 +37,7 @@ from ...support import (
     LoopbackTransport,
     _close_application_domains as _close_application_domains,
     durable_application,
-    register_actor,
+    register_member,
 )
 
 
@@ -192,7 +192,7 @@ def test_registered_batch_preserves_operator_provenance_over_real_ipc(
 ) -> None:
     app = durable_application(tmp_path / "provenance")
     app.handle("agent.create", {"name": "worker-b"})
-    register_actor(app, "reader")
+    register_member(app, "reader")
     # Registered agents are addressed at their official (runtime-minted)
     # address; the URI minted from the name is retired under id-form minting.
     reader = app.agents.require("reader").uri
@@ -289,7 +289,7 @@ def test_registered_batch_preserves_ambiguous_target_error_over_real_ipc(
 
 def _ready(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = durable_application(tmp_path)
-    register_actor(app, "reader")
+    register_member(app, "reader")
     return app
 
 

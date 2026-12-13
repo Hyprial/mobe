@@ -1,8 +1,17 @@
-"""agent_entity: recovery scenarios."""
+"""agent_entity: recovery scenarios.
+
+Decision (S9-A, 2026-12-08): ``session.register`` is deleted.  The stale
+heartbeat verdict uses a live member (``bring_member_online`` with
+``live=True``).  Decision (S9 layer F, 2026-12-09): the interactive session
+table is deleted, so the shared-verdict case also uses a live member and
+pins ``ps`` ``interactiveSessions`` as always empty, and the unknown-carrier
+switch case, which needed a row's process fence, was deleted.
+"""
 
 from __future__ import annotations
 
 from tests.support.agent_destroy import destroy_agent
+from tests.support.members import bring_member_online
 from pathlib import Path
 import pytest
 import mobe.core.domain.cells.kinds.agent.addressing as addressing
@@ -25,11 +34,9 @@ from .support import (
     _close_test_applications as _close_test_applications,
     address,
     application,
-    official_uri,
     enable_routine_coordinator,
     enable_routines,
     message_for,
-    register_interactive,
     start_headless,
 )
 
@@ -384,7 +391,7 @@ def test_an_interactive_agent_goes_offline_when_its_heartbeat_goes_stale(
     app = application(tmp_path)
     clock = {"now": 0.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, URI)
+    bring_member_online(app, "foo", "session-1", live=True)
 
     assert app.handle("targets", {"kind": "agent"})["targets"][0]["status"] == "online"
 
@@ -399,7 +406,7 @@ def test_ps_and_targets_share_one_verdict(tmp_path: Path) -> None:
     app = application(tmp_path)
     clock = {"now": 0.0}
     app._clock = lambda: clock["now"]  # type: ignore[assignment]
-    register_interactive(app, URI)
+    bring_member_online(app, "foo", "session-1", live=True)
     clock["now"] += 1000.0
 
     status = app.handle("ps", {})
@@ -407,7 +414,7 @@ def test_ps_and_targets_share_one_verdict(tmp_path: Path) -> None:
 
     assert [item["actor"] for item in status["agents"]] == ["foo"]
     assert status["agents"][0]["status"] == "offline"
-    assert status["interactiveSessions"][0]["online"] is False
+    assert status["interactiveSessions"] == []
     assert targets[0]["status"] == "offline"
 
 
@@ -427,52 +434,6 @@ def test_a_remote_peer_is_still_judged_by_presence(tmp_path: Path) -> None:
             "deliverable": True,
         }
     ]
-
-
-def test_initial_unknown_carrier_state_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import mobe.core.edge.api.mcp.channel.ownership as ownership
-
-    app = application(tmp_path)
-    app.handle(
-        "session.register",
-        {
-            "actor": URI,
-            "sessionRef": "interactive-sid",
-            "cwd": "/work",
-            "command": ["pi"],
-            "source": "pi-extension",
-            "runtime": "pi_interactive",
-            "processPid": 424242,
-            "processIdentity": "carrier-birth",
-            "channelConfirmed": True,
-        },
-    )
-    class _Status:
-        value = "unknown"
-
-    old_status = ownership._owner_process_status
-    ownership._owner_process_status = lambda *_a, **_k: _Status()  # type: ignore[assignment]
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
-    try:
-        with pytest.raises(DaemonRequestError) as raised:
-            app.handle(
-                "lifecycle.start",
-                {
-                    "provider": "pi",
-                    "name": "foo",
-                    "headless": True,
-                    "cwd": "/work",
-                    "sessionRef": "resume-sid",
-                    "replaceInteractive": True,
-                },
-            )
-    finally:
-        ownership._owner_process_status = old_status
-    assert raised.value.code == "INTERACTIVE_CARRIER_STOP_FAILED"
-    binding = app._agent_liveness.binding(official_uri(app))
-    assert binding is not None and binding.runtime == "interactive"
 
 
 def test_gc_destroy_of_a_same_name_replacement_is_refused_with_the_switch_off(

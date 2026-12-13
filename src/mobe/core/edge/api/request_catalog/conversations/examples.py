@@ -64,7 +64,6 @@ _DEFAULT_HEAD = {
     "legacyConversationId": _DEFAULT_LEGACY_ID,
     "lastMessageAtMs": _DEFAULT_MESSAGE_AT_MS,
 }
-# Same message as the ``message.history`` example, plus ``messageClass``.
 _ENTRY = {
     "kind": "message",
     "messageId": "message-1",

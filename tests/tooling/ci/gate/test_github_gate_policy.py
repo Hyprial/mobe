@@ -63,8 +63,19 @@ def test_a_second_workflow_is_checked_alongside_the_gate(tree):
 def test_the_gate_is_present_and_is_the_merge_gate():
     assert policy.gate_path().is_file()
     assert GATE["name"] == "gate"
-    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "gate"}
-    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest"]
+    assert set(policy.jobs_of(GATE)) == {"static", "pytest", "actor-turn-audit", "gate"}
+    assert policy.jobs_of(GATE)["gate"]["needs"] == ["static", "pytest", "actor-turn-audit"]
+
+
+def test_every_shard_checks_its_own_turn_guard_reports_after_its_tests():
+    steps = [step for step in policy.jobs_of(GATE)["pytest"]["steps"] if isinstance(step, dict)]
+    names = [step.get("name") for step in steps]
+    guard = steps[names.index("Actor turn guard (${{ github.sha }})")]
+    assert names.index("Run the shard") + 1 == names.index(guard["name"])
+    assert "if" not in guard and "continue-on-error" not in guard
+    assert "export MOBE_TURN_GUARD=observe" in steps[names.index("Run the shard")]["run"]
+    for fragment in ("turn-waits-*.json", "actor_turn_waits.py aggregate", "actor_turn_waits.py runtime"):
+        assert fragment in guard["run"]
 
 
 def test_the_gate_sets_no_env_name_twice_in_another_case():

@@ -10,6 +10,9 @@ trigger types/branches, and absence of trigger filters) with mutation controls.
 Invariant 6 (gate-scope): only success from both ``static`` and ``pytest``
 passes. ``skipped`` (an intended skip upstream), ``cancelled``, ``failure``,
 ``timed_out``, an empty string and an unset result all fail, on every event.
+The actor turn audit job (``actor-turn-audit``) follows the same rule; its
+result is swept with the others successful. The runtime guard runs inside each
+``pytest`` shard, so it has no job result of its own.
 """
 
 from __future__ import annotations
@@ -50,7 +53,9 @@ REQUIRED_PUSH_BRANCHES = frozenset({"dev", "main"})
 REQUIRED_GATE_ENV = {
     "STATIC": "${{ needs.static.result }}",
     "PYTEST": "${{ needs.pytest.result }}",
+    "AUDIT": "${{ needs.actor-turn-audit.result }}",
 }
+ACTOR_TURN_RESULTS = ("AUDIT",)
 
 
 def gate_summary_script(document: dict[str, Any]) -> str:
@@ -76,7 +81,7 @@ def evaluate_truth_table(script: str) -> list[tuple[tuple[str | None, str | None
     bash = shutil.which("bash")
     if bash is None:
         pytest.fail("bash is required to execute the gate summary truth table")
-    base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
+    base_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "AUDIT": "success"}
     mismatches: list[tuple[tuple[str | None, str | None, str], int]] = []
     for static, pytest_res, event in itertools.product(JOB_RESULTS, JOB_RESULTS, EVENTS):
         env = dict(base_env)
@@ -194,8 +199,9 @@ def test_gate_summary_script_rejects_empty_string_values():
         "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
         "STATIC": "success",
         "PYTEST": "success",
+        "AUDIT": "success",
     }
-    for key in ("STATIC", "PYTEST"):
+    for key in ("STATIC", "PYTEST", *ACTOR_TURN_RESULTS):
         env = dict(base)
         env[key] = ""
         proc = subprocess.run(
@@ -207,6 +213,23 @@ def test_gate_summary_script_rejects_empty_string_values():
             check=False,
         )
         assert proc.returncode != 0, f"empty {key} unexpectedly passed"
+
+
+@pytest.mark.parametrize("key", ACTOR_TURN_RESULTS)
+def test_actor_turn_jobs_pass_only_on_success_on_every_event(key):
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.fail("bash is required to execute the gate summary truth table")
+    script = gate_summary_script(GATE)
+    for result, event in itertools.product(JOB_RESULTS, EVENTS):
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "EVENT": event,
+               **{name: "success" for name in REQUIRED_GATE_ENV}}
+        env.pop(key)
+        if result is not None:
+            env[key] = result
+        proc = subprocess.run([bash, "-eo", "pipefail"], input=script, text=True, capture_output=True,
+                              env=env, check=False)
+        assert (proc.returncode == 0) == (result == "success"), (key, result, event)
 
 
 def test_mutated_gate_summary_script_fails_truth_table_g02_and_g03():

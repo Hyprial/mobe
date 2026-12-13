@@ -23,7 +23,8 @@ USER = 'user:' + BOB
 def setup(runtime, home, devices=('b1', 'b2')):
     service = _service(runtime, home)
     created = service.create(ORG)
-    service.invite(ORG, USER)
+    runtime.facade.invite(created["spaceId"], USER, "rw")
+    runtime.facade.invite(created["aclSpaceId"], USER, "ro")
     table = runtime.membership_sidecar.tailnets[created['spaceId']]
     for device in devices:
         table['members'][device] = member(BOB, device)

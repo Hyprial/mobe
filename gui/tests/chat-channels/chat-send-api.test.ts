@@ -92,6 +92,24 @@ it('saves one 32-byte url-safe key before dispatch and clears it on durable acce
   expect(events[1]).toBe(`write:${CHAT_SEND_OPERATION_KEY_NAME}:${outcome.operationKey}`);
 });
 
+it.each([
+  { actor: 'user:next', generation: '1' },
+  { actor: 'user:owner', generation: '2' },
+])('keeps a reloaded tab key within its original session when the next session is %o', async (nextSession) => {
+  const { storage } = memoryStorage();
+  const { calls, port } = portFixture({ send: async () => ({}) });
+  const session = { actor: 'user:owner', generation: '1' };
+  const api = createChatSendApi(port, { storage, session, randomBytes: () => bytes32(7) });
+  const outcome = await api.send({ to: [TARGET], message: 'hello', conversationId: CONVERSATION });
+  expect(outcome.status).toBe('unknown');
+  const reloaded = createChatSendApi(port, { storage, session });
+  expect((await reloaded.recover()).status).toBe('unknown');
+  const switched = createChatSendApi(port, { storage, session: nextSession });
+  expect((await switched.recover()).status).toBe('idle');
+  expect(api.pendingOperationKey()).toBeNull();
+  expect(calls.map(call => call.method)).toEqual(['message.send', 'message.send.key_lookup']);
+});
+
 it('refuses to dispatch when the key cannot be persisted or read back verbatim', async () => {
   const throwing: ChatSendStorage = {
     getItem: () => null,
@@ -390,4 +408,39 @@ it('keeps unknown for an undeclared code, an unknown dispatch or a delivery-time
     expect(outcome.status, error.code).toBe('unknown');
     expect(values.size, error.code).toBe(1);
   }
+});
+
+it('forwards optional kind=recap and tags in message.send', async () => {
+  const { storage } = memoryStorage();
+  const dispatched: Record<string, unknown>[] = [];
+  const api = createChatSendApi({
+    async send(params) {
+      dispatched.push({ ...params });
+      return {
+        ok: true,
+        operationId: params.idempotencyKey,
+        conversationId: CONVERSATION,
+        messageId: 'm-recap-1',
+        deliveries: [{ target: TARGET, messageId: 'm-recap-1', conversationId: CONVERSATION, accepted: true, queued: false }],
+      };
+    },
+    async keyLookup() { throw new Error('unexpected lookup'); },
+  }, { storage, randomBytes: () => bytes32(12) });
+  const outcome = await api.send({
+    to: [TARGET],
+    conversationId: CONVERSATION,
+    message: '单聊小结正文',
+    kind: 'recap',
+    tags: ['design'],
+  });
+  expect(outcome.status).toBe('accepted');
+  expect(dispatched).toEqual([
+    expect.objectContaining({
+      to: [TARGET],
+      conversationId: CONVERSATION,
+      message: '单聊小结正文',
+      kind: 'recap',
+      tags: ['design'],
+    }),
+  ]);
 });

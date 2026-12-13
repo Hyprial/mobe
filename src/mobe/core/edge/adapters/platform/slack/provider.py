@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 from collections.abc import Sequence
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterInstanceRef,
     AttachmentHandle,
     AudienceSnapshot,

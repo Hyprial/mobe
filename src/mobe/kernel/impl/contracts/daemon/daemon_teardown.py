@@ -15,6 +15,7 @@ TURN_HOOK_CLOSE_TIMEOUT_SECONDS = 5.0
 # derive their windows from the same contract as the production close path.
 DAEMON_CLOSE_STEP_BUDGETS = (
     ("autoupdate", 5.0),
+    ("org-request-mailbox-worker", 5.0),
     ("maintenance-scheduler", 5.0),
     ("service-connect", 5.0),
     ("lifecycle-manager", 5.0),

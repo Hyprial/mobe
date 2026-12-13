@@ -43,7 +43,7 @@ def test_create_writes_a_private_entry_and_reads_back_through_identity(home: Pat
 
 
 def test_create_refuses_an_entry_that_already_exists_and_leaves_it_alone(home: Path) -> None:
-    SecretResolver(home, None).write_user_provider("grant.taken", {"KEY": OWNED})  # type: ignore[arg-type]
+    SecretResolver(home, None).create_user_provider("grant.taken", {"KEY": OWNED})  # type: ignore[arg-type]
     before = entry_path(home, "grant.taken").read_bytes()
 
     with pytest.raises(SecretResolutionError) as caught:
@@ -57,7 +57,7 @@ def test_create_refuses_an_entry_that_already_exists_and_leaves_it_alone(home: P
 def test_create_never_merges_a_field_into_an_existing_entry(home: Path) -> None:
     """The ordinary writer merges; create-only must not add or change anything."""
 
-    SecretResolver(home, None).write_user_provider("grant.taken", {"KEY": OWNED})  # type: ignore[arg-type]
+    SecretResolver(home, None).create_user_provider("grant.taken", {"KEY": OWNED})  # type: ignore[arg-type]
 
     with pytest.raises(SecretResolutionError):
         identity.create_user_provider(home, "grant.taken", {"OTHER": "SYNTHETIC-ADDED"})
@@ -114,16 +114,6 @@ def test_create_refuses_values_the_ordinary_writer_refuses(home: Path) -> None:
         identity.create_user_provider(home, "grant.second", {"not a field name": NEW})
 
     assert list((home / "secrets" / "providers").glob("*.json")) == []
-
-
-def test_the_ordinary_writer_still_replaces_an_existing_entry(home: Path) -> None:
-    """Existing callers are unchanged: write_user_provider still replaces whatever entry is there."""
-
-    resolver = SecretResolver(home, None)  # type: ignore[arg-type]
-    resolver.write_user_provider("gateway", {"API_KEY": OWNED})
-    resolver.write_user_provider("gateway", {"OTHER": "SYNTHETIC-OTHER"})
-
-    assert json.loads(entry_path(home, "gateway").read_bytes()) == {"OTHER": "SYNTHETIC-OTHER"}
 
 
 def test_failure_is_typed_and_names_no_path_or_value(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

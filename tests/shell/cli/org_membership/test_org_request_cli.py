@@ -1,0 +1,342 @@
+"""CLI contract tests for P2 one-step ``org.request``, ``org.address`` and ``org.request_policy.set``."""
+
+from __future__ import annotations
+
+import json
+import webbrowser
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from mobe.cli.commands.common import support as _cli_support
+from mobe.cli.commands.common.root import app as _cli_root_app
+from mobe.cli.commands.common.services import get_services as _cli_get_services
+import mobe.cli.runtime.entry  # noqa: F401
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
+from mobe.daemon import NetworkProfile
+
+
+def _isolated_env(monkeypatch, tmp_path: Path) -> Path:
+    home = tmp_path / "home"
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    monkeypatch.setenv("MOBE_HOME", str(home))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "dumb")
+    return home
+
+
+def test_org_address_calls_daemon_and_renders_shareable_address(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[tuple[str, object]] = []
+    address = "mobe-org:v1:opaque-shareable-address-token"
+
+    def request(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return {
+            "org": "group-acme",
+            "address": address,
+            "issuer": "https://issuer.example.invalid",
+            "mailboxId": "mailbox-example",
+            "authorityServerPublic": "nodekey:" + "ab" * 32,
+        }
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    for arg in ("acme", "group-acme"):
+        result = CliRunner().invoke(_cli_root_app, ["org", "address", arg, "--json"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        assert payload["ok"] is True
+        assert payload["org"] == "group-acme"
+        assert payload["address"] == address
+        assert payload["issuer"] == "https://issuer.example.invalid"
+        assert payload["mailboxId"] == "mailbox-example"
+        assert payload["authorityServerPublic"] == "nodekey:" + "ab" * 32
+
+    assert calls == [
+        ("org.address", {"org": "group-acme"}),
+        ("org.address", {"org": "group-acme"}),
+    ]
+
+    human = CliRunner().invoke(_cli_root_app, ["org", "address", "acme"])
+    assert human.exit_code == 0, human.output
+    assert address in human.stdout
+    assert human.stdout.strip() == address
+    assert "私发，勿贴群" not in human.stdout
+    assert address not in (human.stderr or "")
+
+
+def test_org_address_human_without_command_prints_only_address(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    address = "opaque-daemon-address-without-command"
+
+    def request(method, params=None, **_kwargs):
+        assert method == "org.address"
+        assert params == {"org": "group-acme"}
+        return {"org": "group-acme", "address": address}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    human = CliRunner().invoke(_cli_root_app, ["org", "address", "acme"])
+    assert human.exit_code == 0, human.output
+    assert human.stdout.strip() == address
+    assert "私发，勿贴群" not in human.stdout
+
+
+def test_org_address_rejects_invalid_org_and_bad_daemon_response(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[str] = []
+
+    def request(method, params=None, **_kwargs):
+        calls.append(method)
+        return {"org": "group-acme"}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    invalid = CliRunner().invoke(
+        _cli_root_app, ["org", "address", "group-acme-acl", "--json"]
+    )
+    assert invalid.exit_code == 1
+    assert json.loads(invalid.stdout)["code"] == "INVALID_ARGUMENT"
+    assert calls == []
+
+    bad_response = CliRunner().invoke(
+        _cli_root_app, ["org", "address", "acme", "--json"]
+    )
+    assert bad_response.exit_code == 1
+    assert json.loads(bad_response.stdout)["code"] == "INVALID_RESPONSE"
+    assert calls == ["org.address"]
+
+
+def test_org_request_joins_in_one_step_and_reuses_org_join_result(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[dict[str, object]] = []
+    join_result = {
+        "org": "group-acme",
+        "spaceId": "space-1",
+        "steps": [{"kind": "join-org", "ok": True, "detail": "joined the organization spaces"}],
+    }
+
+    def request(method, params=None, **kwargs):
+        assert kwargs["timeout"] == 120.0
+        calls.append({"method": method, "params": params})
+        return dict(join_result)
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    addresses = [
+        "mobe-org:v1:opaque-payload",
+        "raw-unparsed-address-without-client-routing",
+    ]
+    for address in addresses:
+        result = CliRunner().invoke(
+            _cli_root_app, ["org", "request", address, "--json"]
+        )
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {"ok": True, **join_result}
+        progress_event = json.loads(result.stderr.strip())
+        assert progress_event["event"] == "org-request"
+        assert "105s" in progress_event["detail"]
+
+    assert calls == [
+        {"method": "org.request", "params": {"address": address}}
+        for address in addresses
+    ]
+
+    join_human = CliRunner().invoke(_cli_root_app, ["org", "join", "v3.payload"])
+    req_human = CliRunner().invoke(_cli_root_app, ["org", "request", addresses[0]])
+    assert join_human.exit_code == 0, join_human.output
+    assert req_human.exit_code == 0, req_human.output
+    assert req_human.stdout == join_human.stdout
+
+
+def test_org_request_reads_stdin_and_rejects_empty_address(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[tuple[str, object]] = []
+
+    def request(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return {"org": "group-acme", "spaceId": "space-1", "steps": []}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    from_stdin = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "request", "-", "--json"],
+        input="mobe-org:v1:from-stdin\n",
+    )
+    assert from_stdin.exit_code == 0, from_stdin.output
+    assert calls == [("org.request", {"address": "mobe-org:v1:from-stdin"})]
+
+    calls.clear()
+    for argv, stdin in (
+        (["org", "request", "", "--json"], None),
+        (["org", "request", "   ", "--json"], None),
+        (["org", "request", "-", "--json"], "   \n"),
+    ):
+        empty = CliRunner().invoke(_cli_root_app, argv, input=stdin)
+        assert empty.exit_code == 1, (argv, empty.output)
+        assert json.loads(empty.stdout)["code"] == "INVALID_ARGUMENT"
+    assert calls == []
+
+
+def test_org_request_propagates_daemon_errors_and_never_touches_oidc(
+    monkeypatch, tmp_path: Path
+) -> None:
+    home = _isolated_env(monkeypatch, tmp_path)
+    (home / "settings.json").write_text(
+        json.dumps({"owner": "alice", "identityMode": "oidc"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        _cli_get_services(),
+        "resolve_profile",
+        lambda: (
+            NetworkProfile(org="acme", issuer="https://issuer.invalid", client_id="cid"),
+            "profile.json",
+        ),
+    )
+
+    def refuse_external(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("org request must only talk to the local daemon")
+
+    monkeypatch.setattr(OidcClient, "request_json", refuse_external)
+    monkeypatch.setattr(webbrowser, "open", refuse_external)
+
+    for code, data in (
+        ("ORG_REQUESTS_CLOSED", {"org": "group-acme"}),
+        ("RATE_LIMITED", {"retryAfterMs": 15000}),
+        ("REQUEST_PENDING", {"requestId": "request-example", "retryAfterMs": 5000}),
+        ("ORG_REQUEST_AUTHORITY_CHANGED", {"org": "group-acme"}),
+    ):
+        def failing_request(method, params=None, **_kwargs):
+            assert method == "org.request"
+            raise _cli_get_services().CliError(code, f"daemon refused: {code}", data)
+
+        monkeypatch.setattr(_cli_support, "_daemon_request", failing_request)
+        result = CliRunner().invoke(
+            _cli_root_app, ["org", "request", "mobe-org:v1:addr", "--json"]
+        )
+        assert result.exit_code == 1
+        body = json.loads(result.stdout)
+        assert body["ok"] is False
+        assert body["code"] == code
+        assert body["data"] == data
+
+
+def test_org_request_policy_set_requires_explicit_mutually_exclusive_flag(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[tuple[str, object]] = []
+
+    def request(method, params=None, **_kwargs):
+        calls.append((method, params))
+        return {"org": params["org"], "accept": params["accept"]}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    accepted = CliRunner().invoke(
+        _cli_root_app, ["org", "request-policy", "set", "acme", "--accept", "--json"]
+    )
+    assert accepted.exit_code == 0, accepted.output
+    assert json.loads(accepted.stdout) == {
+        "ok": True,
+        "org": "group-acme",
+        "accept": True,
+    }
+
+    closed = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "request-policy", "set", "group-acme", "--closed", "--json"],
+    )
+    assert closed.exit_code == 0, closed.output
+    assert json.loads(closed.stdout) == {
+        "ok": True,
+        "org": "group-acme",
+        "accept": False,
+    }
+
+    human = CliRunner().invoke(
+        _cli_root_app, ["org", "request-policy", "set", "acme", "--accept"]
+    )
+    assert human.exit_code == 0, human.output
+    assert "group-acme" in human.stdout
+    assert "true" in human.stdout
+
+    assert calls == [
+        ("org.request_policy.set", {"org": "group-acme", "accept": True}),
+        ("org.request_policy.set", {"org": "group-acme", "accept": False}),
+        ("org.request_policy.set", {"org": "group-acme", "accept": True}),
+    ]
+
+    calls.clear()
+    for bad_argv in (
+        ["org", "request-policy", "set", "acme", "--json"],
+        ["org", "request-policy", "set", "acme", "--accept", "--closed", "--json"],
+        ["org", "request-policy", "set", "group-acme-acl", "--accept", "--json"],
+    ):
+        rejected = CliRunner().invoke(_cli_root_app, bad_argv)
+        assert rejected.exit_code == 1, (bad_argv, rejected.output)
+        assert json.loads(rejected.stdout)["code"] == "INVALID_ARGUMENT"
+    assert calls == []
+
+    bare = CliRunner().invoke(_cli_root_app, ["org", "request-policy"])
+    assert bare.exit_code == 2
+    assert "set" in bare.output
+
+
+def test_org_request_policy_set_rejects_non_object_daemon_response(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_args, **_kwargs: "bad")
+
+    result = CliRunner().invoke(
+        _cli_root_app, ["org", "request-policy", "set", "acme", "--closed", "--json"]
+    )
+    assert result.exit_code == 1
+    assert json.loads(result.stdout)["code"] == "INVALID_RESPONSE"
+
+
+def test_org_cli_surface_has_p2_commands_and_no_legacy_request_options(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _isolated_env(monkeypatch, tmp_path)
+    calls: list[str] = []
+    monkeypatch.setattr(
+        _cli_support, "_daemon_request", lambda method, *_args, **_kwargs: calls.append(method)
+    )
+
+    for argv in (
+        ["org", "invite", "acme", "--request", "mobe-request:v1:old"],
+        ["org", "group", "invite", "acme", "--request", "mobe-request:v1:old"],
+    ):
+        rejected = CliRunner().invoke(_cli_root_app, argv)
+        assert rejected.exit_code == 2, (argv, rejected.output)
+    assert calls == []
+
+    invite_help = CliRunner().invoke(_cli_root_app, ["org", "invite", "--help"])
+    assert invite_help.exit_code == 0
+    assert "--request" not in invite_help.output
+
+    for argv in (
+        ["org", "address", "--help"],
+        ["org", "request", "--help"],
+        ["org", "request-policy", "--help"],
+        ["org", "request-policy", "set", "--help"],
+    ):
+        helped = CliRunner().invoke(_cli_root_app, argv)
+        assert helped.exit_code == 0, (argv, helped.output)
+        assert "mobe-request:v1" not in helped.output

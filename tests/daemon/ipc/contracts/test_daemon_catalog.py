@@ -70,7 +70,7 @@ def test_live_catalog_matches_its_declared_result_schema() -> None:
 def test_live_catalog_projects_the_ipc_param_validation_policy() -> None:
     document = daemon_catalog_handler(_App(inbox=object()), {})
     assert _entry(document, "message.send")["ipcParamValidation"] == "handler"
-    assert "ipcParamValidation" not in _entry(document, "message.history")
+    assert "ipcParamValidation" not in _entry(document, "message.query")
 
 
 def test_restore_gate_wins_before_binding_checks() -> None:

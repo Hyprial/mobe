@@ -12,6 +12,8 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 2026-11-24（channel 能力退役）：``CHANNEL_NOT_AUTHORIZED`` 退出 ``message.send`` 声明的错误，摘要随之更新。
 2026-12-03（产品改名）：摘要覆盖的文本里有产品名（``x-mobe-methods`` 键等），摘要随之更新；
 改名前的两个对象把产品名换掉之后与现在的对象逐字节相同，投影本身没有变化。
+2026-12-13（feed/recap 切片 4a 提交 1b，#746）：``message.send`` 增加可选的
+``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
 """
 
 from __future__ import annotations
@@ -30,8 +32,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "52387035335d355d4194a4f4c4771a2ccf50e92d6f13414992680abee8eae6ed"
-METHOD_ENTRY_SHA256 = "81b5a4158056abbe965048325e341e81af3cdbf396953f2992ba0defeb3d0424"
+OPERATION_SHA256 = "785b01a68a26edcbc5931a446c2b7337a2095f42a5769fc90dd2eca99cadf69f"
+METHOD_ENTRY_SHA256 = "6024121d672922e453f7b8aa541fb1e5955c78b84d4d8dea3b4af0dd0cbab94d"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -47,7 +49,7 @@ def test_the_message_send_http_projection_is_unchanged() -> None:
     schema = operation["post"]["requestBody"]["content"]["application/json"]["schema"]
 
     assert sorted(schema["properties"]) == [
-        "actor", "conversationId", "idempotencyKey", "message", "summary", "to",
+        "actor", "conversationId", "idempotencyKey", "kind", "message", "summary", "tags", "to",
     ]
     assert schema["required"] == ["to", "message", "summary", "idempotencyKey"]
     assert (_digest(operation), _digest(entry)) == (OPERATION_SHA256, METHOD_ENTRY_SHA256)

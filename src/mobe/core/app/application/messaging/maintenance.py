@@ -620,8 +620,6 @@ class _MaintenanceMixin:
                     cpu_seconds=time.thread_time() - started_cpu,
                 )
 
-        _timed("sessions.cleanup", self._clean_dead_interactive_sessions)
-        _timed("routes.expire", lambda: self._expire_stale_channel_routes(now))
         if now >= self._status_refresh_due:
             self._status_refresh_due = now + 30.0
             admission = self._request_status_refresh()
@@ -645,6 +643,7 @@ class _MaintenanceMixin:
             admission = forwarding.submit(self._forwarding_reconcile_requests.observation())
             if admission is AdmissionResult.OVERLOADED:
                 self._log("warn", "daemon", "forwarding.tick_overloaded")
+        self._submit_org_maintenance()
         self._note_forwarding_timer_tick()
         observed_at_ms = int(time.time_ns() // 1_000_000)
         cadence = self._dispatch_cadence

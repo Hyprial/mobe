@@ -24,6 +24,22 @@
  * - `startContractMockServer` is the programmatic entry for tests and the GUI
  *   harness; `runCli` is the process entry. Neither reads a daemon, a home or
  *   a credential store.
+ *
+ * Decision update (2026-12-09)
+ * - fetch and browsers refuse the WHATWG "bad ports" (6665–6669, 6000, 10080
+ *   and others), and a host whose ephemeral range covers them can hand one out
+ *   for port 0; a server there is unreachable from fetch. When port 0 binds a
+ *   refused port the server keeps it open, so the kernel cannot return it
+ *   again, and listens on port 0 once more; after `REFUSED_PORT_ATTEMPTS`
+ *   refused ports it fails with `ContractError`. Held servers are always
+ *   closed before returning. An explicit nonzero port is used as given, so the
+ *   caller keeps control of a port it chose.
+ * - `FETCH_REFUSED_PORTS` copies the Fetch standard's bad-port list, which
+ *   Node's fetch also enforces.
+ * - The retry loop is `bindAvoidingRefusedPorts`, generic over the bound
+ *   handle, so tests drive it with an injected port sequence: tests may not
+ *   create sockets themselves (`check_gui_request_paths.mjs`), and the
+ *   development host's ephemeral range never yields a refused port.
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -72,6 +88,13 @@ const METHOD_PATH = /^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$/;
 const FIXED_GET_PATHS = ['/healthz', '/mock/contract'];
 const DUPLICATE_GUARDED = ['host', 'origin', 'authorization', 'content-type', 'content-length', 'x-mobe-catalog-digest'];
 const PREFIX = '/daemon/request/';
+export const REFUSED_PORT_ATTEMPTS = 8;
+const FETCH_REFUSED_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110, 111, 113, 115,
+  117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587,
+  601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669,
+  6679, 6697, 10080,
+]);
 
 function readJson(path: string, label: string): unknown {
   try {
@@ -128,6 +151,44 @@ function readBody(request: IncomingMessage, length: number): Promise<Buffer | nu
     request.on('error', () => resolve(null));
     request.on('aborted', () => resolve(null));
   });
+}
+
+function listen(server: Server, port: number, host: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      const address = server.address();
+      resolve(typeof address === 'object' && address !== null ? address.port : 0);
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve) => server.close(() => resolve()));
+}
+
+export interface BoundPort<T> {
+  handle: T;
+  port: number;
+}
+
+export async function bindAvoidingRefusedPorts<T>(
+  requested: number,
+  bind: (port: number) => Promise<BoundPort<T>>,
+  release: (handle: T) => Promise<void>,
+): Promise<BoundPort<T>> {
+  const held: T[] = [];
+  try {
+    for (let attempt = 0; attempt < REFUSED_PORT_ATTEMPTS; attempt += 1) {
+      const bound = await bind(requested);
+      if (requested !== 0 || !FETCH_REFUSED_PORTS.has(bound.port)) return bound;
+      held.push(bound.handle);
+    }
+  } finally {
+    await Promise.all(held.map(release));
+  }
+  throw new ContractError(`port 0 landed ${REFUSED_PORT_ATTEMPTS} times on a port fetch refuses`);
 }
 
 export async function startContractMockServer(options: ContractMockServerOptions): Promise<ContractMockServer> {
@@ -240,21 +301,17 @@ export async function startContractMockServer(options: ContractMockServerOptions
   const unauthorized = (response: ServerResponse, origin: string | undefined) =>
     fail(response, origin, 401, 'HTTP_UNAUTHORIZED', 'a mock bearer token is required');
 
-  const server: Server = createServer((request, response) => {
+  const handle = (request: IncomingMessage, response: ServerResponse): void => {
     route(request, response).catch(() => {
       if (!response.headersSent) fail(response, undefined, 500, 'HTTP_INTERNAL', 'mock failed to answer');
       else response.destroy();
     });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(options.port ?? 0, host, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  const address = server.address();
-  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  };
+  const bindServer = async (requested: number): Promise<BoundPort<Server>> => {
+    const created = createServer(handle);
+    return { handle: created, port: await listen(created, requested, host) };
+  };
+  const { handle: server, port } = await bindAvoidingRefusedPorts(options.port ?? 0, bindServer, closeServer);
   const shown = host.includes(':') ? `[${host}]` : host;
   return {
     endpoint: `http://${shown}:${port}`,

@@ -1,0 +1,190 @@
+"""Contracts, data records, context and narrow block port seam for session plugins."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol
+
+from mobe.core.domain.messaging.interface import SessionBlock
+
+
+class SessionBlockPermissionError(PermissionError):
+    """Raised when the bound agent lacks speech or author-edit permission."""
+
+
+class SessionPluginTransientError(RuntimeError):
+    """Raised on retryable generation or storage unavailability."""
+
+
+class StalePluginRunError(RuntimeError):
+    """Internal signal that a newer turn or shutdown superseded this plugin run."""
+
+
+@dataclass(frozen=True, slots=True)
+class VisibleMessage:
+    block_id: str
+    author: str
+    body: str
+    created_at_ms: int
+    private: bool | None
+    kind: str = "message"
+    cursor: str | None = None
+    plugin_name: str | None = None
+
+    @property
+    def effective_cursor(self) -> str:
+        return self.cursor if self.cursor is not None else f"{int(self.created_at_ms):020d}:{self.block_id}"
+
+
+@dataclass(frozen=True, slots=True)
+class TurnCompletion:
+    agent_id: str
+    conversation_id: str
+    turn_id: str
+    delivery_ids: tuple[str, ...]
+    started_at_ms: int
+    ended_at_ms: int
+    source: str
+    sender: str = ""
+    legacy_conversation_id: str | None = None
+    event_id: str | None = None
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPluginConfig:
+    enabled: bool = True
+    min_turns: int = 1
+    min_messages: int = 1
+    min_interval_seconds: float = 0.0
+    max_input_messages: int = 40
+
+
+@dataclass(frozen=True, slots=True)
+class RecapGenerationRequest:
+    agent_id: str
+    conversation_id: str
+    previous_body: str | None
+    previous_tags: tuple[str, ...]
+    new_messages: tuple[VisibleMessage, ...]
+    config: SessionPluginConfig
+    member: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RecapDraft:
+    body: str
+    tags: tuple[str, ...] = ()
+
+
+ReadVisibleMessages = Callable[..., Sequence[VisibleMessage]]
+ReadOwnBlock = Callable[[TurnCompletion, str], SessionBlock | None]
+WriteBlock = Callable[..., SessionBlock]
+EditOwnBlock = Callable[..., SessionBlock]
+ResolveConversationId = Callable[..., str | None]
+RecapGenerator = Callable[[RecapGenerationRequest], RecapDraft | None]
+
+
+@dataclass(frozen=True, slots=True)
+class ConversationBlockPort:
+    """Narrow callable seam for authenticated agent reads and post/own-edit writes."""
+
+    read_visible_messages: ReadVisibleMessages
+    read_own_block: ReadOwnBlock
+    write_block: WriteBlock
+    edit_own_block: EditOwnBlock
+    is_private_conversation: Callable[[TurnCompletion], bool | None]
+    resolve_conversation_id: ResolveConversationId | None = None
+
+    def __post_init__(self):
+        if not callable(self.is_private_conversation):
+            raise TypeError("conversation privacy predicate required")
+
+
+class SessionContext:
+    """Host-built per-call execution context bound to one canonical agent and conversation."""
+
+    def __init__(
+        self, *, plugin_name: str, binding: TurnCompletion,
+        config: SessionPluginConfig, port: ConversationBlockPort, initial: SessionBlock | None,
+        idempotency_key: str, is_stale: Callable[[], bool],
+    ) -> None:
+        self._plugin_name = plugin_name
+        self._binding = binding
+        self.config = config
+        self._port = port
+        self._initial = initial
+        self._idempotency_key = idempotency_key
+        self._is_stale = is_stale
+
+    @property
+    def agent_id(self) -> str:
+        return self._binding.agent_id
+
+    @property
+    def conversation_id(self) -> str:
+        return self._binding.conversation_id
+
+    def _ensure_fresh(self) -> None:
+        if self._is_stale():
+            raise StalePluginRunError("session plugin run superseded or host closing")
+
+    def own_block(self, kind: str) -> SessionBlock | None:
+        self._ensure_fresh()
+        return self._initial if self._initial is not None and self._initial.kind == kind else None
+
+    def new_visible_messages(self) -> tuple[VisibleMessage, ...]:
+        self._ensure_fresh()
+        after = self._initial.covered_cursor if self._initial else None
+        raw = self._port.read_visible_messages(
+            binding=self._binding, after_cursor=after,
+        )
+        return tuple(
+            m for m in raw
+            if m.private is False and m.plugin_name is None and m.kind == "message"
+            and m.body and m.body.strip() and (after is None or m.effective_cursor > after)
+        )
+
+    def write_block(
+        self, *, kind: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None,
+    ) -> SessionBlock:
+        self._ensure_fresh()
+        written = self._port.write_block(
+            binding=self._binding, kind=kind,
+            body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
+            covered_cursor=covered_cursor, plugin_name=self._plugin_name,
+        )
+        self._ensure_fresh()
+        self._initial = written
+        return written
+
+    def edit_own_block(
+        self, *, block_id: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None,
+    ) -> SessionBlock:
+        self._ensure_fresh()
+        edited = self._port.edit_own_block(
+            binding=self._binding, block_id=block_id,
+            body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
+            covered_cursor=covered_cursor, plugin_name=self._plugin_name,
+        )
+        self._ensure_fresh()
+        self._initial = edited
+        return edited
+
+
+class SessionPlugin(Protocol):
+    """Post-turn session writer protocol."""
+
+    name: str
+
+    def on_turn_completed(self, turn: TurnCompletion, ctx: SessionContext) -> None: ...
+
+
+__all__ = [
+    "ConversationBlockPort", "EditOwnBlock", "ReadOwnBlock", "ReadVisibleMessages",
+    "RecapDraft", "RecapGenerationRequest", "RecapGenerator", "ResolveConversationId",
+    "SessionBlock", "SessionBlockPermissionError", "SessionContext", "SessionPlugin",
+    "SessionPluginConfig", "SessionPluginTransientError", "StalePluginRunError",
+    "TurnCompletion", "VisibleMessage", "WriteBlock",
+]

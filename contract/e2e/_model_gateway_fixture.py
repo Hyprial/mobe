@@ -1,0 +1,402 @@
+# Decisions (D4 E2E-033 model branch, 2026-12-08):
+# - The Magpie under test is named by MOBE_E2E_MAGPIE and never looked up on
+#   PATH, so a run cannot reach the user's own Magpie by accident. Every role
+#   runs it with the role's own HOME and XDG_CONFIG_HOME, a pinned loopback
+#   MAGPIE_ADDR, and statistics and account discovery off before its first start.
+# - The daemon reaches Magpie through a guard named `magpie` that passes only
+#   `gateway-key`: an offline gateway makes the adapter ask `magpie daemon …`,
+#   which would install or start a service in the real user service manager.
+# - The upstream is synthetic: an OpenAI-compatible loopback server whose key is
+#   random per run and protected in the evidence. It records whether each call
+#   carried that key, never the key itself.
+# - The model-gateway exposure uses --proxy-protocol none: Magpie answers 400 to a
+#   connection that starts with a PROXY v2 header (KP-223), and the probe here
+#   records that answer instead of assuming it.
+"""Isolated Magpie gateways and a synthetic model upstream for E2E-033's model branch."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+import shlex
+import signal
+import socket
+import struct
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from secrets import token_urlsafe
+from typing import Any
+
+MAGPIE_ENV = "MOBE_E2E_MAGPIE"
+MODEL = "e2e-model"
+UPSTREAM = "synthetic"
+GUARD_EXIT = 97
+SLOW_CHUNKS = 40
+SLOW_INTERVAL = 0.5
+_PROXY_V2_SIGNATURE = b"\r\n\r\n\x00\r\nQUIT\n"
+
+
+class ModelPrerequisite(RuntimeError):
+    """An authored prerequisite message safe to include in evidence."""
+
+
+def magpie_binary() -> str:
+    value = os.environ.get(MAGPIE_ENV, "").strip()
+    if not value or not Path(value).is_file() or not os.access(value, os.X_OK):
+        raise ModelPrerequisite(f"missing executable: {MAGPIE_ENV}")
+    return str(Path(value).resolve())
+
+
+def magpie_version(binary: str, env: dict[str, str]) -> str:
+    completed = subprocess.run(
+        [binary, "--version"], env=env, capture_output=True, text=True, timeout=20, check=False
+    )
+    words = completed.stdout.split()
+    if completed.returncode != 0 or len(words) != 2 or words[0] != "magpie":
+        raise ModelPrerequisite("the Magpie under test did not report its version")
+    return words[1]
+
+
+def provider_id(org: str, grantor: str, grant_id: str) -> str:
+    """The documented derivation, computed here independently of the product."""
+
+    return "mobe-grant-" + hashlib.sha256(json.dumps([org, grantor, grant_id]).encode()).hexdigest()[:24]
+
+
+def guard_role(env: dict[str, str], root: Path, binary: str, port: int) -> None:
+    """Pin a role's Magpie and put the guard first on its PATH, before anything runs."""
+
+    config = Path(env["XDG_CONFIG_HOME"]) / "magpie"
+    config.mkdir(mode=0o700, parents=True, exist_ok=True)
+    (config / "settings.json").write_text('{"noStats": true}\n', encoding="utf-8")
+    guard = root / "magpie-guard"
+    guard.mkdir(mode=0o700, exist_ok=True)
+    script = guard / "magpie"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'if [ "$1" = gateway-key ]; then exec {shlex.quote(binary)} "$@"; fi\n'
+        'echo "e2e guard: magpie $1 refused" >&2\n'
+        f"exit {GUARD_EXIT}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    env.update(
+        PATH=f"{guard}{os.pathsep}{env.get('PATH', '')}",
+        MAGPIE_ADDR=f"127.0.0.1:{port}",
+        MAGPIE_NO_STATS="1",
+        MAGPIE_NO_ACCOUNTS="1",
+        MAGPIE_NO_HANDOVER="1",
+        NO_COLOR="1",
+    )
+
+
+def _request(
+    port: int, method: str, path: str, body: dict[str, Any] | None = None, *,
+    token: str | None = None, timeout: float = 30,
+) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    headers = {"Accept": "application/json"}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    payload = None if body is None else json.dumps(body).encode()
+    if payload is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        connection.request(method, path, payload, headers)
+        response = connection.getresponse()
+        return response.status, response.read(1 << 20)
+    finally:
+        connection.close()
+
+
+def _json(data: bytes) -> dict[str, Any]:
+    try:
+        value = json.loads(data)
+    except (ValueError, RecursionError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+class SyntheticUpstream:
+    """An OpenAI-compatible loopback model whose answers prove which prompt reached it."""
+
+    def __init__(self) -> None:
+        self.key = token_urlsafe(32)
+        self.calls: list[dict[str, Any]] = []
+        upstream = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args: Any) -> None:
+                return None
+
+            def _note(self, body: dict[str, Any]) -> None:
+                upstream.calls.append({
+                    "method": self.command,
+                    "path": self.path,
+                    "model": body.get("model"),
+                    "stream": body.get("stream") is True,
+                    "authorized": self.headers.get("Authorization") == f"Bearer {upstream.key}",
+                })
+
+            def _send(self, status: int, body: dict[str, Any]) -> None:
+                data = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self) -> None:
+                self._note({})
+                if self.path.rstrip("/").endswith("/models"):
+                    self._send(200, {"object": "list", "data": [{"id": MODEL, "object": "model"}]})
+                else:
+                    self._send(404, {"error": {"message": "not found"}})
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                body = _json(self.rfile.read(length))
+                self._note(body)
+                messages = body.get("messages")
+                prompt = messages[-1].get("content") if isinstance(messages, list) and messages and isinstance(messages[-1], dict) else None
+                answer = f"e2e-033:{prompt}"
+                if body.get("stream") is not True:
+                    self._send(200, {
+                        "id": "e2e", "object": "chat.completion", "created": 0, "model": body.get("model"),
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": answer}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                    })
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                count = SLOW_CHUNKS if isinstance(prompt, str) and prompt.startswith("slow:") else 2
+                try:
+                    for index in range(count):
+                        chunk = {
+                            "id": "e2e", "object": "chat.completion.chunk", "created": 0, "model": body.get("model"),
+                            "choices": [{"index": 0, "delta": {"content": f"{answer}#{index};"}, "finish_reason": None}],
+                        }
+                        self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+                        self.wfile.flush()
+                        if count == SLOW_CHUNKS:
+                            time.sleep(SLOW_INTERVAL)
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    return
+
+        self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._server.daemon_threads = True
+        self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+        self._thread.start()
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self._server.server_address[1]}/v1"
+
+    def close(self) -> None:
+        self._server.shutdown()
+        self._server.server_close()
+        self._thread.join(timeout=10)
+
+
+class StreamWatch:
+    """Read one streaming chat in the background and report how it ended."""
+
+    def __init__(self, port: int, model: str, prompt: str) -> None:
+        self.chunks = 0
+        self.outcome = "open"
+        self.ended_at: float | None = None
+        self._thread = threading.Thread(target=self._read, args=(port, model, prompt), daemon=True)
+        self._thread.start()
+
+    def _read(self, port: int, model: str, prompt: str) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=SLOW_CHUNKS * SLOW_INTERVAL + 30)
+        try:
+            body = json.dumps({"model": model, "stream": True, "messages": [{"role": "user", "content": prompt}]})
+            connection.request("POST", "/v1/chat/completions", body.encode(), {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            if response.status != 200:
+                self.outcome = f"status-{response.status}"
+                return
+            while True:
+                line = response.readline()
+                if not line:
+                    self.outcome = "closed-before-done"
+                    return
+                if line.startswith(b"data: [DONE]"):
+                    self.outcome = "completed"
+                    return
+                if line.startswith(b"data: "):
+                    self.chunks += 1
+        except (OSError, http.client.HTTPException):
+            self.outcome = "connection-error"
+        finally:
+            self.ended_at = time.monotonic()
+            connection.close()
+
+    def join(self, timeout: float) -> None:
+        self._thread.join(timeout)
+
+
+class IsolatedMagpie:
+    """One `magpie serve` under a role's own HOME, reached only at its pinned address."""
+
+    def __init__(self, binary: str, env: dict[str, str], log: Path) -> None:
+        self.binary = binary
+        self.env = dict(env)
+        self.port = int(self.env["MAGPIE_ADDR"].rsplit(":", 1)[1])
+        self.log = log
+        self.process: subprocess.Popen[bytes] | None = None
+        self.pid: int | None = None
+
+    def start(self, timeout: float = 30) -> dict[str, Any]:
+        with self.log.open("ab") as output:
+            self.process = subprocess.Popen(
+                [self.binary, "serve"], env=self.env, stdin=subprocess.DEVNULL,
+                stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        receipt = Path(self.env["XDG_CONFIG_HOME"]) / "magpie" / "gateway.json"
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                raise ModelPrerequisite("the isolated Magpie exited during startup")
+            try:
+                status, data = _request(self.port, "GET", "/", timeout=2)
+                written = json.loads(receipt.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(0.1)
+                continue
+            served = _json(data)
+            if (
+                status == 200 and served.get("name") == "magpie" and type(served.get("pid")) is int
+                and written.get("addr") == self.env["MAGPIE_ADDR"] and written.get("pid") == served["pid"]
+            ):
+                self.pid = served["pid"]
+                return {"version": served.get("version"), "receiptMatchesPinnedAddress": True}
+            time.sleep(0.1)
+        raise ModelPrerequisite("the isolated Magpie did not write its receipt at the pinned address")
+
+    def cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [self.binary, *args], env=self.env, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+
+    def models(self) -> list[str]:
+        status, data = _request(self.port, "GET", "/v1/models")
+        rows = _json(data).get("data") if status == 200 else None
+        return [row["id"] for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)] if isinstance(rows, list) else []
+
+    def chat(self, model: str, prompt: str, timeout: float = 30) -> tuple[int, str | None]:
+        try:
+            status, data = _request(
+                self.port, "POST", "/v1/chat/completions",
+                {"model": model, "messages": [{"role": "user", "content": prompt}]}, timeout=timeout,
+            )
+        except (OSError, http.client.HTTPException):
+            return 0, None
+        choices = _json(data).get("choices") if status == 200 else None
+        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+            return status, None
+        message = choices[0].get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        return status, content if isinstance(content, str) else None
+
+    def providers(self, token: str) -> dict[str, dict[str, Any]]:
+        status, data = _request(self.port, "GET", "/v1/magpie/admin/providers", token=token)
+        rows = _json(data).get("providers") if status == 200 else None
+        if not isinstance(rows, list):
+            raise ModelPrerequisite("the isolated Magpie did not list its providers")
+        return {row["id"]: row for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)}
+
+    def stop(self, timeout: float = 15) -> bool:
+        process = self.process
+        if process is None:
+            return True
+        if process.poll() is None:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait(timeout=timeout)
+            except ProcessLookupError:
+                process.wait(timeout=timeout)
+        self.process = None
+        return True
+
+
+def proxy_v2_answer(port: int) -> str:
+    """Send one HTTP request behind a PROXY v2 header and report the status line's code."""
+
+    address = struct.pack("!4s4sHH", bytes([127, 0, 0, 1]), bytes([127, 0, 0, 1]), 40000, port)
+    header = _PROXY_V2_SIGNATURE + bytes([0x21, 0x11]) + struct.pack("!H", len(address)) + address
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as stream:
+        stream.sendall(header + b"GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+        data = b""
+        try:
+            while b"\r\n" not in data:
+                chunk = stream.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+        except OSError:
+            return "connection-error"
+    words = data.split(b"\r\n", 1)[0].split()
+    return words[1].decode("ascii", "replace") if len(words) >= 2 and words[0].startswith(b"HTTP/") else "no-http-answer"
+
+
+def files_containing(root: Path, value: str, *, exclude: tuple[Path, ...] = ()) -> list[str]:
+    """Relative paths of regular files under ``root`` that hold ``value``, outside ``exclude``."""
+
+    needle = value.encode()
+    found = []
+    for path in sorted(root.rglob("*")):
+        if any(path == skip or skip in path.parents for skip in exclude):
+            continue
+        try:
+            if path.is_file() and not path.is_symlink() and needle in path.read_bytes():
+                found.append(str(path.relative_to(root)))
+        except OSError:
+            found.append(f"unreadable:{path.relative_to(root)}")
+    return found
+
+
+def gateway_states(daemon: Any, org: str, grantor: str, grant_id: str) -> list[str]:
+    """The `service.grant.gateway.state` values one origin logged, in order."""
+
+    path = daemon.root / "state" / "logs" / "daemon.jsonl"
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    states = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            isinstance(row, dict) and row.get("event") == "service.grant.gateway.state"
+            and (row.get("org"), row.get("grantor"), row.get("grantId")) == (org, grantor, grant_id)
+            and isinstance(row.get("state"), str)
+        ):
+            states.append(row["state"])
+    return states
+
+
+def admin_token(daemon_root: Path) -> str:
+    """The management key the recipient daemon bootstrapped in its own private state."""
+
+    record = json.loads((daemon_root / "state" / "model-provider" / "admin.json").read_text(encoding="utf-8"))
+    secret = record.get("secret") if isinstance(record, dict) else None
+    if not isinstance(secret, str) or record.get("phase") != "active":
+        raise ModelPrerequisite("the recipient daemon has no active Magpie management key")
+    return secret

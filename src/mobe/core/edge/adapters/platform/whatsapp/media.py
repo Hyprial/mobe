@@ -6,7 +6,7 @@ import base64
 import json
 from dataclasses import dataclass
 
-from mobe.core.edge.adapters.platform.contracts import PartSubmission, canonical_json_v1
+from mobe.core.runtime.ports import PartSubmission, canonical_json_v1
 
 from .boundary import (
     ArtifactStatus,

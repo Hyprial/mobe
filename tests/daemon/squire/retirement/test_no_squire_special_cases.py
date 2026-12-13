@@ -13,7 +13,6 @@ import mobe
 
 SOURCE = Path(mobe.__file__).parent
 PROVIDER_GRANT_SITES = {
-    "cli/commands/agent/provider/grant_key.py": ("agent_provider_grant_key", "services.runtime.request"),
     "core/app/application/actors/agents_admin/provider_credential.py": (
         "handle_provider_login", "application._handle_agent",
     ),

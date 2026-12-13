@@ -61,6 +61,9 @@ A `list` outcome yields an inbox change:
    the persisted registration but lack a live binding until refresh succeeds.
    The refresh's own verdict decides whether re-registration is needed (G9b);
    `SESSION_SUPERSEDED` still silences both lanes immediately.
+   A `register` refused with `STALE_SESSION` is a failed register: it backs off
+   `min(5000, interval * 2^(failures-1))` like any refused register, so only
+   the first re-register after a stale read is immediate (G15).
 5. `wait` carries every id the last list returned, system notices included.
    A held wait (`held: true`) lists at once. A wait that is not held, refused
    or failed sleeps the poll interval and never spins. `METHOD_NOT_FOUND`

@@ -124,7 +124,19 @@ def test_read_records_carry_wall_cpu_category_bytes(runner: Any, tmp_path: Path)
 
 
 def test_samples_carry_usage_and_loadavg_first(runner: Any, tmp_path: Path) -> None:
-    done, probe = _run_probe(runner, tmp_path, "import time\ntime.sleep(1.3)\n")
+    done, probe = _run_probe(runner, tmp_path, r"""
+        import json, os, time
+        deadline = time.monotonic() + 10
+        while True:
+            with open(os.environ["AT01_PROBE_EVIDENCE"], encoding="utf-8") as stream:
+                records = (json.loads(line) for line in stream if line.endswith("\n"))
+                count = sum(r["kind"] == "sample" and not r.get("final") for r in records)
+            if count >= 3:
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"expected 3 periodic samples, got {count}")
+            time.sleep(0.05)
+    """)
     assert done.returncode == 0, done.stderr
     records = _records(probe)
     assert isinstance(records[0]["loadavg"], list) and len(records[0]["loadavg"]) == 3

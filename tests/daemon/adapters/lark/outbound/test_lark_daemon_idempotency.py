@@ -18,10 +18,12 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkStateStore,
 )
 from mobe.core.edge.adapters.platform.lark.worker.daemon_link import _Harness
+from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
 from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
 from mobe.core.domain.messaging.inbox.service import InboxService
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from mobe.core.app.composition.platform_workers.lark import LARK_WORKER_ALARMS
 
 
 class _LoopbackTransport:
@@ -155,7 +157,7 @@ class _Routes:
 
 
 def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
-    tmp_path: Path,
+    tmp_path: Path, actor_host,
 ) -> None:
     transport = _LoopbackTransport()
     inbox = InboxService(tmp_path / "inbox.sqlite3", transport)
@@ -194,20 +196,20 @@ def test_lark_reconcile_after_lost_daemon_response_creates_one_durable_message(
         first = LarkAdapter(
             state=LarkStateStore(state_path),
             lark=_Lark(message),
-            harness=_Harness(app.socket_path),
+            harness=_Harness(app.socket_path, summarize=summary_from_text),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        )
+        actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
         outcome = first.handle_inbound(message)
         assert outcome.status == "error"
 
         recovered = LarkAdapter(
             state=LarkStateStore(state_path),
             lark=_Lark(message),
-            harness=_Harness(app.socket_path),
+            harness=_Harness(app.socket_path, summarize=summary_from_text),
             routes=_Routes(target),
             channel_actor_id="adapter:lark:test",
-        )
+        actor_host=actor_host, alarms=LARK_WORKER_ALARMS)
         report = recovered.reconcile_recent(
             lookback_seconds=900, now_ms=1_720_000_005_000
         )

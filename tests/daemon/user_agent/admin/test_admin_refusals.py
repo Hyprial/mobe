@@ -12,17 +12,29 @@ named ``agent``, ``actor``, ``name``, ``target``, ``owner``, ``to`` or
 depth of its params schema (``properties``, ``items``, ``oneOf``,
 ``anyOf``, ``allOf``, ``additionalProperties``), and for every legacy
 non-``agent.*`` method: ``REFUSED_OTHER`` refuse the user agent
-as the target of administration in their handlers, ``REFUSED_OTHER_LEGACY``
-(no spec) refuse to bind a session to it; ``OTHER_NOT_A_TARGET``
+as the target of administration in their handlers; ``OTHER_NOT_A_TARGET``
 take no agent to administer (the param is the caller, an adapter, a user, a
 host or a graph actor) or are covered elsewhere (the name gate, the work
-refusals of ``test_work_refusals``, the harness requirement of
-``onboarding.firstRun.begin`` in ``test_first_run_refusal``).  A new method in that shape fails the
+refusals of ``test_work_refusals``).  A new method in that shape fails the
 guard until it is classified.
 
 Widening the match to any depth and to those names (PR 2941 second review)
 surfaced no new method; it surfaced these params of methods already
-classified, each with its reason in ``DEEP_PARAMS``.
+classified, each with its reason in ``DEEP_PARAMS``.  Its only entry, the
+``agentUri`` of ``onboarding.firstRun.begin``, left with that method
+(2026-12-10), so the map is empty and any newly matched param fails.
+
+Decision (S9-A, 2026-12-08): the seven legacy interactive-session methods
+left the router and ``scripts/ci/legacy-method-baseline.json``, so the
+legacy-only refused list (``session.register``/``register_guarded``) and the
+five session entries of ``OTHER_NOT_A_TARGET`` left these lists with them;
+the lists stay exact against the current method set.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start``,
+``lifecycle.resume.preflight``, ``agent.start.preflight`` and
+``agent.resume.restore`` left the router and the legacy baseline, so they left
+``REFUSED_LEGACY``, ``NAME_GATED`` and ``OTHER_NOT_A_TARGET``; the internal
+start funnel keeps the name gate (``test_session_refusals``).
 """
 
 from __future__ import annotations
@@ -36,7 +48,8 @@ import pytest
 
 from mobe.core.app.application import DaemonRequestError
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent, run_user_agent_ensure
+from mobe.core.domain.cells.user_agent import USER_AGENT_NAME, local_user_agent
+from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.domain.cells.user_agent import admin
 from mobe.kernel import ipc_errors
 from tests.identity.agents.registry.entity.support import (
@@ -52,37 +65,30 @@ CODE = "USER_AGENT_IMMUTABLE"
 REFUSED_CATALOG = frozenset({
     "agent.model.configure", "agent.model.cancel",
     "agent.attach", "agent.destroy.preview",
-    "agent.detach", "agent.harness-args.clear",
-    "agent.harness-args.set", "agent.provider.allow", "agent.provider.login",
-    "agent.provider.logout", "agent.rename", "agent.secret.grant",
-    "agent.start", "agent.stop",
+    "agent.detach", "agent.grant", "agent.harness-args.clear",
+    "agent.harness-args.set", "agent.provider.login",
+    "agent.rename", "agent.restore-policy", "agent.secret.grant",
+    "agent.start", "agent.stop", "agent.unblock",
+    "agent.config.rebind", "agent.migrate.execute",
+    "agent.migrate.preflight", "agent.migrate.rollback",
 })
-REFUSED_LEGACY = frozenset({
-    "agent.config.rebind", "agent.grant", "agent.migrate.execute",
-    "agent.migrate.preflight", "agent.migrate.rollback", "agent.restore-policy",
-    "agent.resume.restore", "agent.unblock",
-})
-REVOKES = frozenset({"agent.provider.revoke", "agent.revoke", "agent.secret.revoke"})
+REFUSED_LEGACY = frozenset()
+REVOKES = frozenset({"agent.revoke", "agent.secret.revoke"})
 """Allowed on purpose: revocation only removes (``test_revoke_allowed``)."""
-NAME_GATED = frozenset({"agent.create", "agent.start.preflight"})
+NAME_GATED = frozenset({"agent.create"})
 ALLOWED = REVOKES | frozenset({
     "agent.tui.attach",
     "agent.model.status",
     "agent.destroy",
     "agent.get", "agent.grant.check", "agent.grant.visibility", "agent.grants",
     "agent.harness-args.get", "agent.harness-args.validate", "agent.home-census",
-    "agent.list", "agent.provider.auth.list", "agent.provider.default",
-    "agent.provider.status", "agent.readiness", "agent.resolve", "agent.restore-threshold",
-    "agent.runtime-launch.acquire", "agent.runtime-launch.custody",
-    "agent.runtime-launch.release", "agent.secret.list", "agent.secret.provider-configure",
-    "agent.secret.provider-list", "agent.secret.provider-test",
-    "agent.secret." + "provider-write",
+    "agent.library.list", "agent.list", "agent.provider.default",
+    "agent.readiness", "agent.resolve", "agent.restore-threshold",
+    "agent.secret.list", "agent.secret.provider-list",
 }) | admin.CELL_DOCUMENT_EXEMPT
 REFUSED_OTHER = frozenset({
     "org.acl.grant", "teleport.run",
 })
-REFUSED_OTHER_LEGACY = frozenset({"session.register", "session.register_guarded"})
-"""Legacy router methods (no spec) that refuse the user agent: ``test_session_refusals``."""
 _GROUP_WHY = (
     "its only target-like param is the caller alias ``actor``; a user-agent member "
     "resolves to the owner and is never administered"
@@ -99,6 +105,46 @@ GROUP_NOT_A_TARGET = {
     ),
 }
 """The group conversation methods (slice GC2) in ``OTHER_NOT_A_TARGET``, and why."""
+_CALLER_WHY = (
+    "its only target-like param is the caller alias ``actor``; it identifies the caller, "
+    "not an agent to administer"
+)
+DECLARED_NOT_A_TARGET = {
+    "dispatch.matrix.resolve": (
+        "selects a dispatch tier by the workflow's declared agent name; it does not administer that agent"
+    ),
+    "workflow.worker.stop": (
+        "actor is the caller and actorName selects a PAC graph worker; it does not administer an Agent record"
+    ),
+    "workflow.worker.restart": (
+        "actor is the caller and actorName selects a PAC graph worker; it does not administer an Agent record"
+    ),
+    "workflow.start": "actor identifies the caller who starts a PAC graph",
+    "workflow.plan": "actor identifies the caller whose PAC plan is being admitted",
+    "workflow.expansion.plan": "actor identifies the caller preparing a PAC graph expansion",
+    "workflow.complete": "actor identifies the caller settling a PAC graph node",
+    "workflow.fail": "actor identifies the caller settling a PAC graph node",
+    "conversations.find": (
+        "finds the default private conversation with ``target`` and reads only; "
+        "it administers no agent, and ``actor`` is the caller alias"
+    ),
+    "conversations.block.edit": "edits the caller's own conversation block; " + _CALLER_WHY,
+    "conversations.members.publish.set": "toggles a conversation member's publish whitelist flag; " + _CALLER_WHY,
+    "conversations.read.mark": "marks the caller's read position; " + _CALLER_WHY,
+    "conversations.title.set": "renames a conversation; " + _CALLER_WHY,
+    "conversations.unread.list": "lists the caller's unread conversations; " + _CALLER_WHY,
+    "feed.blocks.publish": "toggles publish state on a recap block; " + _CALLER_WHY,
+    "feed.blocks.list": "lists readable published recap blocks; " + _CALLER_WHY,
+    "feed.blocks.get": "reads one published recap block; " + _CALLER_WHY,
+    "feed.blocks.like.set": "toggles the caller's like reaction on a block; " + _CALLER_WHY,
+    "feed.blocks.save.set": "toggles the caller's personal save mark on a block; " + _CALLER_WHY,
+    "feed.blocks.read": "marks readable feed blocks/replies read for the caller; " + _CALLER_WHY,
+    "feed.blocks.related.list": "lists reply/mention events related to the caller; " + _CALLER_WHY,
+    "feed.blocks.status": "reads unread feed counts for the caller; " + _CALLER_WHY,
+    "feed.blocks.replies.list": "lists replies to a published recap block; " + _CALLER_WHY,
+    "feed.blocks.ref.resolve": "resolves a mobe://feed reference for the caller; " + _CALLER_WHY,
+}
+"""The declared-only conversation methods (GUI rework) in ``OTHER_NOT_A_TARGET``, and why."""
 OTHER_NOT_A_TARGET = frozenset({
     "adapter.authorization.begin", "adapter.authorization.operation",
     "adapter.authorization.status", "adapter.identities.list", "adapter.identities.sync",
@@ -108,7 +154,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "adapter.start", "adapter.status", "adapter.stop",
     "conversations.history", "conversations.list", "identity.users.add",
     "identity.whoami", "management.adapter.remove.preview",
-    "message.history", "message.member_delivery.retry", "message.pending.batch", "message.query",
+    "message.member_delivery.retry", "message.pending.batch", "message.query",
     "message.send", "message.send.key_lookup", "message.send.lookup", "message.status",
     "network.expose", "org.acl.ls", "org.acl.revoke", "orgfs.checkout", "orgfs.create", "orgfs.export",
     "orgfs.import", "orgfs.invite", "orgfs.join", "orgfs.ls",
@@ -118,22 +164,17 @@ OTHER_NOT_A_TARGET = frozenset({
     "orgfs.trash", "orgfs.watch", "orgfs.write", "progress.list",
     "routine.audit", "routine.list", "routine.pause", "routine.plan", "routine.resume",
     "routine.status", "service.connect", "service.disconnect", "service.grant", "service.guide",
-    "session.turn.refresh", "targets", "userKey.sign", "workflow.history.list",
+    "targets", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
-    "autoupdate.trigger", "dispatch.matrix.resolve", "down",
-    "lifecycle.resume.preflight", "lifecycle.start",
-    "message.ack", "message.pending.list", "onboarding.firstRun.begin",
+    "down",
+    "message.ack", "message.pending.list",
     "message.pending.wait", "message.read_body", "message.reply", "message.settle_hint",
-    "outbox.prune", "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
-    "pac.graph.activate", "pac.graph.close", "ping", "ps", "routine.add",
-    "routine.remove", "routine.set", "session.heartbeat", "session.refresh",
-    "session.turn.ended",
-    "session.turn.started", "session.unregister", "shutdown", "worker.channel.request",
-    "workflow.cancel", "workflow.complete", "workflow.expansion.plan", "workflow.fail",
-    "workflow.history.status", "workflow.node.inspect", "workflow.plan",
-    "workflow.remote.current", "workflow.start", "workflow.status",
-    "workflow.worker.restart", "workflow.worker.stop",
-}) | frozenset(GROUP_NOT_A_TARGET)
+    "pac.actor.stop", "pac.flag.reset", "pac.flag.set",
+    "pac.graph.activate", "pac.graph.close", "routine.add",
+    "routine.remove", "routine.set", "worker.channel.request",
+    "workflow.cancel", "workflow.history.status", "workflow.node.inspect",
+    "workflow.status",
+}) | frozenset(GROUP_NOT_A_TARGET) | frozenset(DECLARED_NOT_A_TARGET)
 ALLOWED_TARGETS = {
     "message.member_delivery.retry": "requires an original pending native delivery; it does not create a member for the user agent",
     "org.acl.revoke": "removes a grant (an older build may have written one for the user "
@@ -142,11 +183,7 @@ ALLOWED_TARGETS = {
 """``OTHER_NOT_A_TARGET`` methods that do name an agent and are allowed on purpose."""
 _TARGET_KEYS = frozenset({"agent", "actor", "name", "target", "owner", "to", "recipient"})
 _TARGET_SUFFIX = re.compile(r"(?:Agent|Actor|Uri|URI)$")
-DEEP_PARAMS = {
-    ("onboarding.firstRun.begin", "agentUri"): "the first-run agent must have a harness and "
-    "one credential; the user agent has neither and is refused before any write "
-    "(``test_first_run_refusal``)",
-}
+DEEP_PARAMS: dict[tuple[str, str], str] = {}
 """Params the depth/name widening matched beyond the top-level six, and why each is fine."""
 
 
@@ -213,12 +250,11 @@ def _other_methods_naming_a_target() -> set[str]:
 
 def test_every_other_method_naming_a_target_is_classified() -> None:
     every = _other_methods_naming_a_target()
-    refused = REFUSED_OTHER | REFUSED_OTHER_LEGACY
+    refused = REFUSED_OTHER
     assert not refused & OTHER_NOT_A_TARGET, "a method sits in two lists"
     unclassified = every - refused - OTHER_NOT_A_TARGET
     assert unclassified == set(), f"classify these for the user agent: {sorted(unclassified)}"
     assert refused | OTHER_NOT_A_TARGET <= every
-    assert not REFUSED_OTHER_LEGACY & set(METHOD_REGISTRY.names)
 
 
 def test_every_deep_or_suffixed_target_param_has_a_reason() -> None:
@@ -285,17 +321,21 @@ def test_the_code_refuses_exactly_the_listed_methods() -> None:
 def test_the_handler_refused_methods_are_exactly_these() -> None:
     assert admin.HANDLER_REFUSED == {
         "agent.harness-args.clear", "agent.harness-args.set",
-        "agent.provider.login", "agent.provider.logout",
+        "agent.provider.login", "agent.restore-policy",
     }
     assert admin.HANDLER_REFUSED <= REFUSED_CATALOG
 
 
 def test_every_refused_catalog_method_declares_the_code() -> None:
     for name in REFUSED_CATALOG:
-        declared = {error.code for error in METHOD_REGISTRY.get(name).spec.errors}
+        binding = METHOD_REGISTRY.get(name)
+        assert binding is not None, name
+        declared = {error.code for error in binding.spec.errors}
         assert CODE in declared, name
     for name in REVOKES & set(METHOD_REGISTRY.names):
-        declared = {error.code for error in METHOD_REGISTRY.get(name).spec.errors}
+        binding = METHOD_REGISTRY.get(name)
+        assert binding is not None, name
+        declared = {error.code for error in binding.spec.errors}
         assert CODE not in declared, name
     assert getattr(ipc_errors, "USER_AGENT_IMMUTABLE", None) == CODE
 
@@ -303,7 +343,7 @@ def test_every_refused_catalog_method_declares_the_code() -> None:
 def _ensured(tmp_path: Path):  # type: ignore[no-untyped-def]
     app = application(tmp_path)
     enable_routines(app, tmp_path)
-    assert run_user_agent_ensure(app) == "created"
+    install_retained_user_agent(app)
     agent = local_user_agent(app.agents.list(), OWNER)
     assert agent is not None
     app.handle("agent.create", {"name": "plain"})
@@ -326,9 +366,7 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
                                      "expectedHarnessArgs": {}},
         "agent.harness-args.set": {"name": target, "harness": "codex", "args": ["--x"],
                                    "expectedHarnessArgs": {}},
-        "agent.provider.allow": {"agent": target, "provider": "deepseek"},
         "agent.provider.login": {"actor": target, "provider": "anthropic"},
-        "agent.provider.logout": {"actor": target},
         "agent.rename": {"name": target, "displayName": "me"},
         "agent.secret.grant": {"actor": target, "grantId": "g-1", "entryId": "e-1",
                                "fieldName": "f", "environmentNames": ["X"], "revision": 1},
@@ -342,7 +380,6 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
         "agent.migrate.rollback": {"agent": target, "migrationId": "m-1",
                                    "authorizationWindow": {}},
         "agent.restore-policy": {"name": target, "policy": "always"},
-        "agent.resume.restore": {"name": target, "expected": {}, "replacement": {}},
         "agent.unblock": {"name": target},
     }
 
@@ -407,8 +444,6 @@ def test_an_unauthorized_caller_keeps_its_authorization_refusal(tmp_path: Path) 
             mismatched[(method, origin)] = (ordinary, mine)
 
     assert {("agent.destroy.preview", "worker", False),
-            ("agent.harness-args.set", "worker", False),
-            ("agent.harness-args.clear", "worker", False),
             ("agent.provider.login", "worker", True)} <= authorization_refused
     assert mismatched == {}
 

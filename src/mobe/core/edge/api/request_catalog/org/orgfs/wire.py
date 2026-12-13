@@ -127,6 +127,25 @@ LAYOUT_UNSUPPORTED_ERRORS = (
     ),
 )
 
+ORG_SPACE_MEMBERSHIP_DATA = {
+    "type": "object",
+    "properties": {
+        "method": {"type": "string", "enum": ["orgfs.invite", "orgfs.remove_member"]},
+        "org": String,
+        "use": {"type": "string", "enum": ["org.invite", "org.remove"]},
+    },
+    "required": ["method", "org", "use"],
+    "additionalProperties": False,
+}
+
+ORG_SPACE_MEMBERSHIP_ERRORS = (
+    MethodError(
+        ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG,
+        ORG_SPACE_MEMBERSHIP_DATA,
+        description="an org directory space changes members only through the org method named in use",
+    ),
+)
+
 #: Error data is an object owned by the producer.  The contract freezes the
 #: error code; it deliberately does not freeze every diagnostic field, because
 #: one code (for example ``invalid-argument``) carries different fields from

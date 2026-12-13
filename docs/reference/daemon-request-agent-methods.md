@@ -22,7 +22,6 @@ that mention them supersede the older "no display name" notes.
 | `mobe agent secret ls` | `agent.secret.list` | read | `safe` | projected | yes: `grants: []` with a reason | existing agent handler |
 | `mobe agent provider default` | `agent.provider.default` | mixed read/write (`--clear`) | `never` | projected | yes: `provider: null` (unconfigured) | existing provider handler |
 | `mobe agent provider login` | `agent.provider.login` | write | `never` | projected | no: the write returns receipts or fails; must state the reason | existing provider handler |
-| `mobe agent provider logout` | `agent.provider.logout` | write | `never` | projected | yes: `removed: []`/`absent` with a reason | existing provider handler |
 | `mobe agent rename` | `agent.rename` | write | `never` | not exposed (`http_exposed=False` until the HTTP write admission lands) | no: answers the renamed agent row or fails with a declared code | `request_catalog/agent/rename.py` -> `app.agents.rename` |
 
 All six are audience `local-operator` + `bound-agent`. The target `actor` is a
@@ -50,7 +49,6 @@ independent files.
 | `getDefault()` | `{}` | `provider: string \| null` | plain provider or `null` | `null` is the unconfigured state. `previous`, `credentialSource`, `defaultCredential` exist but are not used by the current view. |
 | `listGrants(actor)` | `{actor}` | `grants[].grantId`, `.source`, `.fieldName`, `.environmentNames` | `AgentGrant {id,source,field,environments}` | `source` is an enum (`user-provider`, `agent-private`, `agent-shared`). Omitted `actor` is a valid all-agent query but is not used by this adapter. |
 | `login(actor,provider,files)` | `{actor,provider,files}` plus optional `force`, `setupToken`, `makeDefault` | `ok`, `actor`, `provider`, `credentialSource`, `files[]`, `default` | success/failure only | `files` is a non-empty list of `{filename, contentBase64}`. The UI needs an explicit input; there is no production credential-picker or upstream OAuth flow. Never send a real credential to the mock. |
-| `logout(actor,provider)` | `{actor,provider}` | `ok`, `actor`, `provider`, `removed[]`, `absent[]` | success/failure only | The adapter checks `actor`/`provider`; `removed`/`absent` may drive a later message. |
 
 `agent.provider.default --clear` is a contract/HTTP write branch. The current
 frontend has no clear button; verify it at the API/mock layer and do not add a
@@ -64,7 +62,6 @@ UI control just to satisfy the matrix.
 | `agent.secret.list` | one grant row | no grants | `actor` wrong JSON type | handler-level actor validation | unknown agent |
 | `agent.provider.default` | configured provider | unconfigured (`provider: null`) | non-object body (the object schema accepts every object) | legacy provider value/combination rejected by handler | provider unsupported / target unauthorized |
 | `agent.provider.login` | file receipts | not applicable (reason required) | non-object body (the object schema accepts every object) | missing/invalid file, actor or `makeDefault` (handler) | credential exists / unsafe path / target unauthorized |
-| `agent.provider.logout` | removed files | nothing removed (`absent`) | `actor`/`provider` wrong JSON type | actor-first requiredness rejected by handler | provider unsupported / unsafe path / target unauthorized |
 | `agent.rename` | renamed agent row | not applicable | missing/empty/non-string `name` or `displayName`, extra key | `INVALID_AGENT_NAME` | `AGENT_NOT_FOUND` / `AGENT_EXISTS` / `AGENT_ERROR` |
 
 The validation boundary is declared, not inferred from `INVALID_ARGUMENT`:

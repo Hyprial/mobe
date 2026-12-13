@@ -555,6 +555,6 @@ def test_the_fixed_0_5_5_3_4_blockers_stay_out_of_the_baseline() -> None:
         ("src/mobe/cli/commands/common/daemon_start.py", "W004"),
         ("src/mobe/core/app/upgrade/runner.py", "W007"),
         ("src/mobe/core/app/upgrade/steps/mcp_entry.py", "W007"),
-        ("src/mobe/core/edge/api/request_http/config.py", "W001"),
+        ("src/mobe/gui/request/request_http/config.py", "W001"),
     ]:
         assert blocked not in keys, blocked

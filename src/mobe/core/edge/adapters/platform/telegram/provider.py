@@ -8,7 +8,6 @@ import time
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
-from ..common.transport import HttpEffectState, ResourceCloseOutcome, ResourceCloseState
 from .contracts import (
     TelegramCredentialResolver,
     TelegramCredentials,
@@ -19,8 +18,11 @@ from .contracts import (
 from .errors import TelegramPollRetry
 from .transport import TelegramSendOutcome
 
-from ..contracts import (
+from mobe.core.runtime.ports import (
     AdapterCloseOutcome,
+    HttpEffectState,
+    ResourceCloseOutcome,
+    ResourceCloseState,
     AdapterHealth,
     AdapterInstanceRef,
     AttachmentHandle,

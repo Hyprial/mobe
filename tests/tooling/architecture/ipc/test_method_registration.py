@@ -44,6 +44,15 @@ class MethodRegistrationTests(unittest.TestCase):
                 return None
             """,
         )
+        self.http_regex = 're.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")'
+        self.http_app = self.write(
+            GATE.HTTP_APP,
+            f"import re\n_METHOD_PATH = {self.http_regex}\n",
+        )
+        self.http_projection = self.write(
+            next(path for path in GATE.HTTP_NAME_PATTERNS if path != GATE.HTTP_APP),
+            f"import re\n_METHOD_NAME = {self.http_regex}\n",
+        )
         self.baseline = self.root / GATE.BASELINE_RELATIVE_PATH
 
     def write(self, path, source):
@@ -100,9 +109,9 @@ class MethodRegistrationTests(unittest.TestCase):
         self.assertFalse(GATE._reviewed_registry_subscript(f"{old_root}/request_catalog/registry.py", lookup))
 
     def test_moved_http_validators_are_not_ipc_dispatch_but_nearby_routes_are(self):
-        app = "src/mobe/core/edge/api/request_http/app.py"
-        projection = "src/mobe/core/edge/api/http_contract/projection.py"
-        regex = 're.compile(r"^[a-z][A-Za-z0-9]*(?:[._-][A-Za-z0-9]+)*$")'
+        app = GATE.HTTP_APP
+        projection = next(path for path in GATE.HTTP_NAME_PATTERNS if path != app)
+        regex = self.http_regex
         http = f"""\
         import re
         _METHOD_PATH = {regex}
@@ -140,6 +149,27 @@ class MethodRegistrationTests(unittest.TestCase):
         self.assertIn(f"unresolved-method-comparison:{app}", GATE.collect(self.root)["unsupported"])
         self.write(app, http.replace(regex, "load_methods()"))
         self.assertIn(f"unresolved-method-table:{app}", GATE.collect(self.root)["unsupported"])
+
+    def test_missing_http_validator_files_fail_instead_of_silently_skipping(self):
+        projection = next(path for path in GATE.HTTP_NAME_PATTERNS if path != GATE.HTTP_APP)
+        self.http_app.unlink()
+        self.http_projection.unlink()
+        self.write(
+            "src/mobe/core/edge/api/request_http/app.py",
+            "def handle(method):\n    if method == 'probe.http':\n        return None\n",
+        )
+        self.baseline.parent.mkdir(parents=True, exist_ok=True)
+        self.baseline.write_text(json.dumps({"version": 1, "methods": [], "prefixes": []}))
+
+        report = GATE.check(self.root, self.baseline)
+
+        self.assertEqual(report["status"], "FAIL", report)
+        self.assertIn(f"missing-http-validator:{GATE.HTTP_APP}", {
+            row.get("form") for row in report["violations"]
+        })
+        self.assertIn(f"missing-http-validator:{projection}", {
+            row.get("form") for row in report["violations"]
+        })
 
     def test_old_router_cannot_stand_in_for_missing_core_router(self):
         self.router.unlink()
@@ -202,13 +232,8 @@ class MethodRegistrationTests(unittest.TestCase):
                               report["violations"], report)
 
     def compiled_handle(self):
-        from mobe.core.edge.api.ipc.router import _NAMES_CHECKED_BEFORE_REFUSAL
+        from mobe.core.edge.api.ipc.router import _RESTORE_GATE_LIGHT_METHODS
         from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
-        from mobe.core.edge.api.request_catalog.migration import (
-            MIGRATED_FAMILIES,
-            MIGRATED_METHODS,
-            ROUTER_ONLY_METHODS,
-        )
         from mobe.kernel import (
             DaemonRequestError,
             IPC_MESSAGE_READ_BODY,
@@ -232,10 +257,7 @@ class MethodRegistrationTests(unittest.TestCase):
         module.body.append(function)
         namespace = {
             "METHOD_REGISTRY": RegistryProbe(),
-            "MIGRATED_FAMILIES": MIGRATED_FAMILIES,
-            "MIGRATED_METHODS": MIGRATED_METHODS,
-            "ROUTER_ONLY_METHODS": ROUTER_ONLY_METHODS,
-            "_NAMES_CHECKED_BEFORE_REFUSAL": _NAMES_CHECKED_BEFORE_REFUSAL,
+            "_RESTORE_GATE_LIGHT_METHODS": _RESTORE_GATE_LIGHT_METHODS,
             "DaemonRequestError": DaemonRequestError,
             "ipc_errors": ipc_errors,
             "canonical_user_uri": lambda owner: f"user:{owner}",
@@ -263,15 +285,13 @@ class MethodRegistrationTests(unittest.TestCase):
                     ("registry", method, params, {"trusted_message_origin": "worker"}),
                 )
 
-    def test_unregistered_legacy_routes_keep_authorization_and_unknown_rejection(self):
+    def test_unregistered_routes_return_method_not_found(self):
         from mobe.kernel import DaemonRequestError, ipc_errors
 
         handle, app = self.compiled_handle()
-        app._handle_agent = lambda method, params: ("legacy-agent", method)
         with self.assertRaises(DaemonRequestError) as retired:
             handle(app, "work.unregistered", {})
         self.assertEqual(retired.exception.code, ipc_errors.METHOD_NOT_FOUND)
-        self.assertEqual(handle(app, "agent.get", {}), ("legacy-agent", "agent.get"))
         with self.assertRaises(DaemonRequestError) as unlisted:
             handle(app, "agent.unregistered", {})
         self.assertEqual(unlisted.exception.code, ipc_errors.METHOD_NOT_FOUND)
@@ -279,21 +299,9 @@ class MethodRegistrationTests(unittest.TestCase):
             handle(app, "orgfs.unregistered", {})
         self.assertEqual(unknown.exception.code, ipc_errors.METHOD_NOT_FOUND)
 
-        app.owner = "owner"
-        app._workflow_caller = lambda params: "user:intruder"
-        app._routine_service = SimpleNamespace(
-            status=lambda **kwargs: {"owner": "user:owner", "actor": "actor"}
-        )
-        app._routine_caller_is = lambda *args: False
-        calls = []
-        app._ipc_routine_set = lambda params: calls.append(params) or "updated"
-        with self.assertRaises(DaemonRequestError) as denied:
-            handle(app, "routine.set", {"name": "routine"})
-        self.assertEqual(denied.exception.code, ipc_errors.CALLER_NOT_AUTHORIZED)
-        self.assertEqual(calls, [])
-        app._workflow_caller = lambda params: "user:owner"
-        self.assertEqual(handle(app, "routine.set", {"name": "routine"}), "updated")
-        self.assertEqual(calls, [{"name": "routine"}])
+        with self.assertRaises(DaemonRequestError) as unknown_routine:
+            handle(app, "routine.bogus", {})
+        self.assertEqual(unknown_routine.exception.code, ipc_errors.METHOD_NOT_FOUND)
 
     def test_a_registered_router_branch_is_rejected_as_a_shadow(self):
         self.router.write_text("def handle(method):\n    return None\n")

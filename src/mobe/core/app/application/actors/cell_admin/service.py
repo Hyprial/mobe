@@ -20,10 +20,14 @@
 #   already holds it and an ordinary cell can never take it.  The rule keys on
 #   the agent record (template capability) as well as the cell param, so a
 #   user agent cell whose template seed has not landed yet fails closed.
-# - Only the local operator reads the user agent cell (it names the owner's
-#   adapters and routes); any other caller is answered
-#   ``USER_AGENT_IMMUTABLE``.  The caller kind is the router's identity
-#   binding check, the same one that admits ``agent.cell.update``.
+# Decision record (R29, owner 2026-11-27, hc terminal backend design):
+# - Local IPC no longer classifies the caller as agent or operator.  On the
+#   same OS user a peer pid cannot tell an agent's own shell from the
+#   operator, and the harness tool permissions bound what an AI does.  The
+#   reader refusal for the user agent cell and the operator check that
+#   admitted ``agent.cell.update`` are deleted; neither method declares those
+#   errors any more.  Daemon workers reach neither method: the
+#   ``worker.channel.request`` envelope admits only its 15-method allowlist.
 """Cell editing core service for ``agent.cell.get`` and ``agent.cell.update``."""
 
 from __future__ import annotations
@@ -345,18 +349,6 @@ def _refuse_user_template(changes: Mapping[str, Any]) -> None:
         )
 
 
-def _local_operator(
-    app: Any, params: Mapping[str, Any], trusted_message_origin: str | None,
-) -> bool:
-    bind_check = getattr(app, "_identity_binding_operator", None)
-    if callable(bind_check):
-        operator, _caller_pid = bind_check(
-            dict(params), trusted_message_origin=trusted_message_origin,
-        )
-        return bool(operator)
-    return trusted_message_origin in (None, "ipc")
-
-
 def get_agent_cell(
     app: Any,
     params: Mapping[str, Any],
@@ -378,12 +370,6 @@ def get_agent_cell(
     agent = _resolve_agent(app, name)
     runtime = getattr(app, "_cell_runtime", None)
     cell = _require_agent_cell(runtime, agent)
-    if _is_user_agent_cell(agent, cell) and not _local_operator(app, params, trusted_message_origin):
-        raise DaemonRequestError(
-            ipc_errors.USER_AGENT_IMMUTABLE,
-            f"only the host local operator may inspect the cell of {name!r}: it is "
-            "the owner's user agent",
-        )
     actor_registry = getattr(app, "_cell_actor_registry", None)
     snapshot = (
         actor_registry.snapshot(cell.cell_id)

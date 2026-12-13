@@ -101,6 +101,7 @@ def build_service(app: Any) -> ServiceGrantService:
         store=store,
         home=home,
         owner=owner,
+        bound_grantor=getattr(app, "_bound_grantor", None),
         local_device_id=device_id,
         lookup_exposure=lambda port: _lookup_exposure(app, port),
         logger=logger,

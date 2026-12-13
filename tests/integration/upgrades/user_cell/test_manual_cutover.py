@@ -141,12 +141,12 @@ def check_unknown(home, sample):
             ).fetchall()
 
 
-def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure):
+def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure, actor_host):
     gateway = SimpleNamespace(list_chats_page=lambda **_: ((), None))
     monkeypatch.setattr(
         identities, "configured_identity_gateway", lambda *a, **kw: ("fixture", gateway)
     )
-    app = open_adapter_application(home.parent, home, home / "state")
+    app = open_adapter_application(home.parent, home, home / "state", actor_host=actor_host)
     try:
         agents = app.agents.list()
         registry = sample["inventory"]["registry"]
@@ -184,7 +184,7 @@ def inspect_route_and_registry(home, sample, monkeypatch, *, reconfigure):
 
 
 @pytest.mark.parametrize("case", ["delivered", "unknown", "guest"])
-def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
+def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch, actor_host):
     source = tmp_path / "old"
     source.mkdir(mode=0o700)
     home = source / "home"
@@ -214,7 +214,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
     assert file_inventory(working) == expected
     if case == "delivered":
         check_delivered(working, sample)
-        inspect_route_and_registry(working, sample, monkeypatch, reconfigure=True)
+        inspect_route_and_registry(working, sample, monkeypatch, reconfigure=True, actor_host=actor_host)
         journal = Path("state/user-push-attempts.sqlite3")
         destination = {
             "device": "d." + sample["inventory"]["device"]["deviceUid"],
@@ -231,7 +231,7 @@ def test_cold_cutover_and_rollback(case, tmp_path, monkeypatch):
     assert hashlib.sha256(after.read_bytes()).hexdigest() == after_digest
     if case == "delivered":
         check_delivered(rolled_back, sample)
-        inspect_route_and_registry(rolled_back, sample, monkeypatch, reconfigure=False)
+        inspect_route_and_registry(rolled_back, sample, monkeypatch, reconfigure=False, actor_host=actor_host)
         [old_gateway] = json.loads((rolled_back / "channels.json").read_text())[
             "gateways"
         ]

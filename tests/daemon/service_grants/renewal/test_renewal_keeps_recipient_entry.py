@@ -15,8 +15,9 @@ from typing import Iterator
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.runtime import model_records
 from mobe.core.domain.cells.service_grants.consumer import entry_id_for_grant
-from mobe.identity import SecretResolver, read_user_provider_value
+from mobe.identity import read_user_provider_value
 from tests.daemon.service_grants.consumer.support import write_user_provider
 from tests.daemon.service_grants.renewal._world import (
     BOB_NODE,
@@ -55,8 +56,8 @@ def test_a_renewal_keeps_the_recipients_entry_and_updates_its_key(world: World, 
     try:
         manager.handle("service.connect", {"name": "magpie"})
         assert read_user_provider_value(bob, entry_id, "KEY") == SECRET
-        SecretResolver(bob, None).write_user_provider(  # type: ignore[arg-type]
-            entry_id, {"KEY": SECRET, "BASE_URL": "http://127.0.0.1:9/v1"}
+        model_records.write(
+            bob / "secrets" / "providers" / f"{entry_id}.json", {"KEY": SECRET, "BASE_URL": "http://127.0.0.1:9/v1"}
         )
         before = {row["name"]: row for row in manager.handle("service.list", {})["services"]}
 
@@ -82,5 +83,39 @@ def test_a_renewal_keeps_the_recipients_entry_and_updates_its_key(world: World, 
         world.clock[0] += DAY_MS // 2 + 1
         source.refresh()
         assert read_user_provider_value(bob, entry_id, "KEY") == ROTATED
+    finally:
+        manager.close(2.0)
+
+
+def test_recipient_returning_after_cleanup_withdraws_only_the_old_source(world: World, actor_host) -> None:
+    grants = world.grants()
+    shared = dict(org=ORG, port=PORT, device="@members", name="shared")
+    unaffected = grants.grant(**shared)["grant"]["grantId"]
+    old = grants.grant(
+        org=ORG, port=PORT, device=BOB_NODE.slug, name="private-cache",
+        credential={"entryId": "gateway", "fieldName": "API_KEY"},
+    )["grant"]["grantId"]
+    bob = world.homes["bob"]
+    entry = entry_id_for_grant(ORG, "alice", old)
+    world.consumer().refresh()
+    assert read_user_provider_value(bob, entry, "KEY") == SECRET
+
+    grants.revoke(org=ORG, grant_id=old)
+    world.clock[0] += 7 * DAY_MS + 1
+    assert grants.grant(**shared)["grant"]["grantId"] == unaffected
+    assert {row["grantId"] for row in world.grant_docs()} == {unaffected}
+    assert read_user_provider_value(bob, entry, "KEY") == SECRET
+
+    restarted = world.consumer()
+    restarted.refresh()
+    assert not (bob / "secrets" / "providers" / f"{entry}.json").exists()
+    assert {row.name for row in restarted.entries()} == {"shared"}
+    withdrawn = world.recorder.of("service.grant.withdrawn")
+    assert [(row["grantId"], row["reason"]) for row in withdrawn] == [(old, "grant-removed")]
+    manager, controller = world.manager(restarted, actor_host)
+    try:
+        connected = manager.handle("service.connect", {"name": "shared"})
+        assert connected["service"]["state"] == "listening"
+        assert controller.calls[0][0] == "map"
     finally:
         manager.close(2.0)

@@ -26,10 +26,9 @@ from mobe.core.edge.services.service_connect import ServiceManager
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
 from mobe.identity import DeviceRecord, write_device_record
-from mobe.kernel import atomic_json_write
+from tests.daemon.service_grants.binding import bound_grantor
 from tests.daemon.service_connect.support import FakeController, FakeStatePort, ManualScheduler
 from tests.daemon.service_grants.consumer.support import (
-    ISSUER,
     Recorder,
     device_uid,
     write_user_provider,
@@ -45,7 +44,7 @@ from tests.daemon.service_grants.enforcement._support import (
     Device,
     Harness,
 )
-from tests.support.tailnet_membership import key
+from tests.support.tailnet_membership import key, make_tailnet_service
 
 SECRET = "SYNTHETIC-RENEWAL-KEY-0123456789"
 ROTATED = "SYNTHETIC-RENEWAL-KEY-ROTATED-9876543210"
@@ -67,15 +66,6 @@ class World(Harness):
         self.caches: dict[str, EncryptionKeyCache] = {}
         for member in MEMBERS:
             home = self.homes[member.owner]
-            atomic_json_write(
-                home / "settings.json",
-                {
-                    "owner": member.owner,
-                    "identityMode": "oidc",
-                    "identityIssuer": ISSUER,
-                    "userId": f"subject-{member.owner}",
-                },
-            )
             write_device_record(
                 home,
                 DeviceRecord(
@@ -97,15 +87,21 @@ class World(Harness):
         self.recorder = Recorder()
 
     def publisher(self, member: Device) -> OrgNetworkService:
+        rpc = self.membership.for_device(
+            member.owner, member.device_id
+        ).membership_request
         return OrgNetworkService(
             fs=self.fs,
             home=self.homes[member.owner],
             node_id=member.device_id,
             owner=member.owner,
             store=self.store,
-            membership_request=self.membership.for_device(
-                member.owner, member.device_id
-            ).membership_request,
+            membership_request=rpc,
+            tailnet=make_tailnet_service(
+                self.homes[member.owner],
+                rpc=rpc,
+                own_address=lambda: tailcat_address(member),
+            ),
             invalid_devices=InvalidDeviceQuarantine(),
             derive_client_key=lambda server: key(f"derive|{server}"),
             read_own_address=lambda: tailcat_address(member),
@@ -123,6 +119,7 @@ class World(Harness):
             store=self.store,
             home=self.homes[member.owner],
             owner=member.owner,
+            bound_grantor=bound_grantor(self.homes[member.owner], member.owner),
             local_device_id=member.device_id,
             lookup_exposure=lambda port: ExposureRef.find(self.exposures.list(), port),
             now_ms=lambda: self.clock[0],

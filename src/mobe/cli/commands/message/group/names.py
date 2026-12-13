@@ -30,9 +30,6 @@ def is_member_id(value: str) -> bool:
 
 
 def _agent_member_id(row: Mapping[str, Any]) -> str | None:
-    if row.get("userAgent") is True:
-        user_actor = row.get("userActor")
-        return user_actor if isinstance(user_actor, str) and user_actor else None
     agent_id = row.get("agentId")
     return agent_id if isinstance(agent_id, str) and agent_id else None
 
@@ -42,7 +39,7 @@ def resolve_reply_mentions(services: Any, values: Sequence[str]) -> list[str]:
 
     if not values or all(is_member_id(value) for value in values):
         return list(values)
-    answer = services.runtime.request("agent.list", {"includeUserAgent": True})
+    answer = services.runtime.request("agent.list", {})
     rows = answer.get("agents") if isinstance(answer, Mapping) else None
     candidates = [row for row in rows or [] if isinstance(row, Mapping)]
     resolved: list[str] = []

@@ -17,13 +17,12 @@ from collections.abc import Callable
 from typing import Any
 
 from mobe.identity import OnboardingSubject
-from mobe.kernel import canonical_user_uri, is_user_id_segment
+from mobe.kernel import OnboardingGatewayError, canonical_user_uri, is_user_id_segment
 
 from mobe.core.app.application.onboarding.account_lifecycle import (
     _SERVING_CALLERS,
     _require_context,
 )
-from mobe.core.app.application.onboarding.errors import OnboardingGatewayError
 from mobe.core.app.onboarding.first_run import (
     FirstRunStoreError,
     FirstRunVerificationError,
@@ -80,7 +79,8 @@ class FirstRunAttemptPort:
         attempt = self._call(
             lambda: self._service.bind(
                 subject,
-                trusted_sender=canonical_user_uri(owner),
+                trusted_sender=_sender(subject.user_id),
+                legacy_sender=canonical_user_uri(owner) if owner else None,
                 attempt_id=attempt_id,
                 expected_revision=expected_revision,
                 operation_key=operation_key,

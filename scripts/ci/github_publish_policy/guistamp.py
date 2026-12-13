@@ -1,4 +1,11 @@
-"""The publish-side GUI provenance stamp for checkout-free wheel builds.
+"""The GUI provenance stamp for checkout-free wheel builds (fixture writer).
+
+Retired as a publish step on 2026-12-11: the Forgejo publish line that called
+this writer was deleted (its bytes live on in git history).  This module stays
+as the fixture writer for the live reader's tests
+(``tests/shell/packaging/test_gui_build_hook_snapshot_stamp.py`` and
+``test_gui_build_hook_public_remote.py``); the reader in
+``src/mobe/gui_build_hook.py`` still validates stamps on snapshot trees.
 
 Decisions (2026-11-03, infra-ops/release-0.5.5.3.2, brief ``publish-gui``):
 
@@ -16,12 +23,13 @@ Decisions (2026-11-03, infra-ops/release-0.5.5.3.2, brief ``publish-gui``):
   publish step's pristine re-extraction reproduces it byte-for-byte (a pure
   function of the pinned revision) -- keeping the 2026-10-08 purity gate
   exact.
-* The remote is the publish target remote (``DEFAULT_TARGET_REMOTE`` in
-  ``scripts/ci/github_publish.py``), never the builder's
-  ``remote.origin.url``: that origin is the builder's intranet Git host,
-  which would trip the intranet-identifier
+* The remote the stamp records was the retired publisher's target remote,
+  never the builder's ``remote.origin.url``: that origin is the builder's
+  intranet Git host, which would trip the intranet-identifier
   gate in the snapshot and leak infrastructure naming into the wheel's
-  ``release.json``, which no publish gate scans.
+  ``release.json``, which no publish gate scans.  The reader does not compare
+  the stamp remote with ``PUBLIC_SOURCE_REMOTE``; it only refuses remotes
+  carrying credentials or query data.
 * The retired ``src/gui`` stamp (``mobe.gui-source/v1`` at
   ``src/mobe/gui-source.json``) also recorded the commit timestamp and
   executable bits; no current consumer reads either, so this schema keeps
@@ -30,9 +38,8 @@ Decisions (2026-11-03, infra-ops/release-0.5.5.3.2, brief ``publish-gui``):
   and refuses files the stamp does not cover, so GUI inputs cannot drift
   between the scanned snapshot and the wheel build.
 
-This module is stdlib-only and pure (no subprocess): the caller in
-``github_publish.py`` resolves the commit id, and CI may run this under the
-container's system python3 before any uv environment exists.
+This module is stdlib-only and pure (no subprocess): the caller resolves the
+commit id, so the tests can run it before any uv environment exists.
 """
 
 from __future__ import annotations

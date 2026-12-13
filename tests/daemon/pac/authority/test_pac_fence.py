@@ -14,6 +14,16 @@ The verified principal is the address the registry record stores, the
 first and authors the permitted cell under that official address
 (``_official``); the callers keep presenting the name-composed ``KANBAN``,
 which the daemon canonicalizes at the boundary.
+
+Decision (S9-A, 2026-12-08): callers come online as members
+(``bring_member_online``); a newer member session supersedes the older ref.
+Decision (S9 layer F, 2026-12-09): the liveness-release case acted on a
+persisted interactive session row, which is deleted, and was deleted with
+it.  A member's principal is its harness-authority session ref, which a
+liveness release does not revoke.  The real-daemon interactive CLI principal
+e2e (``tests/integration/pac/principal``) stood on a stored Codex
+interactive_sessions row and was deleted with the table; the member principal
+is pinned in-process here until a real member e2e covers it.
 """
 
 from __future__ import annotations
@@ -29,6 +39,7 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.domain.pac.graphs.edits import add_node, create_graph
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.members import bring_member_online
 
 OWNER = "acme"
 MACHINE = "mobe-node"
@@ -85,18 +96,9 @@ def _official(app: DaemonApplication, actor: str) -> str:
 
 
 def _register_session(app: DaemonApplication, actor: str, ref: str) -> None:
-    registered = app.handle(
-        "session.register",
-        {
-            "actor": actor,
-            "sessionRef": ref,
-            "cwd": "/work",
-            "command": ["mobe-test-carrier", "--actor", actor],
-            "source": "claude-channel",
-            "channelConfirmed": True,
-        },
-    )
-    assert isinstance(registered, dict) and registered.get("actor"), registered
+    """Put ``actor`` online as an interactive member whose session is ``ref``."""
+
+    bring_member_online(app, actor.rsplit(":", 1)[-1], ref, cwd="/work")
 
 
 def _call(app: DaemonApplication, method: str, **params: Any) -> Any:
@@ -201,23 +203,6 @@ def test_workflow_rejects_forged_or_stale_interactive_binding_as_unverified(
     assert _code(denied) == "PAC_PRINCIPAL_UNVERIFIED"
 
 
-def test_workflow_rejects_registered_session_after_liveness_release(
-    app: DaemonApplication,
-) -> None:
-    _register_session(app, KANBAN, "session-1")
-    app._agent_liveness.release(KANBAN)
-
-    denied = _call(
-        app,
-        "workflow.plan",
-        yaml="version: 2\nname: no-op\nnodes: []\n",
-        actor=KANBAN,
-        sessionRef="session-1",
-    )
-
-    assert _code(denied) == "PAC_PRINCIPAL_UNVERIFIED"
-
-
 def test_workflow_keeps_managed_worker_session_authority(
     app: DaemonApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -256,7 +241,7 @@ def test_unregistered_session_ref_is_not_authorized(graph) -> None:
 
 def test_old_generation_session_ref_is_rejected(graph) -> None:
     """mobe-developer acceptance 1: the binding is checked against the LIVE
-    session registry.  After a superseding register, the OLD sessionRef must
+    session registry.  After a superseding session, the OLD sessionRef must
     be refused -- env is not just a place to store the --actor string."""
     app, store, graph_id = graph
     _register_session(app, KANBAN, "session-old")

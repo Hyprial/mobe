@@ -1,4 +1,12 @@
-"""agent_entity: lifecycle scenarios."""
+"""agent_entity: lifecycle scenarios.
+
+Decision (S9 layer C/E, 2026-12-09): ``lifecycle.start``,
+``lifecycle.resume.preflight``, ``agent.start.preflight`` and
+``agent.resume.restore`` are deleted from the wire.  Launch scenarios drive the
+internal funnel ``_ipc_lifecycle_start``; the foreign-owner refusal is pinned on
+the funnel and on ``agent.start``; the restore and resume-preflight cases are
+deleted with their methods.
+"""
 
 from __future__ import annotations
 
@@ -57,7 +65,7 @@ def test_default_routine_renderer_preserves_name_substitution():
     assert spec.actor == URI
 
 
-@pytest.mark.parametrize("method", ["lifecycle.start", "agent.start.preflight"])
+@pytest.mark.parametrize("method", ["funnel", "agent.start"])
 def test_foreign_owner_legacy_hosted_agent_cannot_start(
     tmp_path: Path, method: str
 ) -> None:
@@ -68,11 +76,14 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
             "UPDATE agents SET hosted_by = 'host-invite' WHERE actor = 'legacy'"
         )
     params = {"name": "legacy", "harness": "pi"}
-    if method == "lifecycle.start":
-        params.update(provider="pi", headless=True, cwd="/work")
 
     with pytest.raises(DaemonRequestError) as failure:
-        app.handle(method, params)
+        if method == "funnel":
+            app._ipc_lifecycle_start(  # noqa: SLF001
+                "lifecycle.start", {**params, "provider": "pi", "headless": True, "cwd": "/work"},
+            )
+        else:
+            app.handle(method, {**params, "cwd": str(tmp_path)})
 
     assert failure.value.code == "INVALID_ARGUMENT"
     assert app.desired_state.load().harnesses == ()
@@ -83,7 +94,7 @@ def test_local_owner_transfer_received_agent_still_starts(tmp_path: Path) -> Non
     app = application(tmp_path)
     app.agents.create_transfer_hosted("local", pinned_owner=app.owner)
 
-    result = app.handle(
+    result = app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {"name": "local", "provider": "pi", "headless": True, "cwd": "/work"},
     )
@@ -480,7 +491,7 @@ def test_explicit_start_args_win_and_stored_args_are_deduplicated(
     app = application(tmp_path)
     _stored_harness_args(app, "foo", ["--approve", "--model", "stored"])
 
-    app.handle(
+    app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {
             "provider": "pi",
@@ -536,7 +547,7 @@ def test_explicit_codex_short_option_still_wins(tmp_path: Path) -> None:
         preferred_harness="codex",
     )
 
-    app.handle(
+    app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
         {
             "provider": "codex",
@@ -622,35 +633,6 @@ def test_runtime_save_does_not_overwrite_concurrent_stored_args(tmp_path: Path) 
         start_headless(app, "claude", "foo")
         assert _desired_args(app, "foo") == ("--permission-mode", mode)
         app.handle("down", {"target": "foo"})
-
-
-def test_refused_resume_restores_current_stored_args(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    app.agents.create("foo", preferred_harness="claude")
-    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as database, database:
-        database.execute("UPDATE agents SET harness_args = ? WHERE actor = 'foo'", (json.dumps({"claude": ["--permission-mode", "auto"]}),))
-    created = app.handle("agent.create", {
-        "name": "foo", "existing": "reuse", "harness": "claude",
-        "runtime": "headless", "cwd": "/work", "includeResumeSnapshot": True,
-    })
-    app.handle("agent.resume.restore", {
-        "name": "foo", "expected": created["resumeSnapshot"],
-        "replacement": created["resumePreviousSnapshot"],
-    })
-    start_headless(app, "claude", "foo")
-    assert _desired_args(app, "foo") == ("--permission-mode", "auto")
-
-
-def test_resume_preflight_returns_current_stored_args(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    app = application(tmp_path)
-    app.agents.create("foo", preferred_harness="claude")
-    with closing(sqlite3.connect(tmp_path / "agents.sqlite3")) as database, database:
-        database.execute("UPDATE agents SET harness_args = ? WHERE actor = 'foo'", (json.dumps({"claude": ["--permission-mode", "auto"]}),))
-    monkeypatch.setattr(app, "_require_resumable_session", lambda *_args: None)
-    result = app.handle("lifecycle.resume.preflight", {
-        "provider": "claude", "name": "foo", "headless": True, "sessionRef": "isolated-session",
-    })
-    assert result["agentSnapshot"]["harnessArgs"] == {"claude": ["--permission-mode", "auto"]}
 
 
 def test_the_stop_remedy_named_for_an_id_address_stops_the_running_agent(

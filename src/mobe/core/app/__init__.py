@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from mobe.core.app.api import StreamingHarnessProcess as StreamingHarnessProcess
     from mobe.core.runtime.agent.desired_state import DesiredState as DesiredState
     from mobe.core.runtime.agent.desired_state import DesiredStateStore as DesiredStateStore
-    from mobe.core.runtime.agent.desired_state import InteractiveSession as InteractiveSession
     from mobe.core.runtime.agent.desired_state import ZenohEndpoints as ZenohEndpoints
     from mobe.kernel import DesiredStateError as DesiredStateError
     from mobe.kernel import HarnessLaunchSpec as HarnessLaunchSpec
@@ -43,7 +42,6 @@ _EXPORTS = {
     'StreamingHarnessProcess': ('mobe.core.app.api', 'StreamingHarnessProcess'),
     'DesiredState': ('mobe.core.runtime.agent.desired_state', 'DesiredState'),
     'DesiredStateStore': ('mobe.core.runtime.agent.desired_state', 'DesiredStateStore'),
-    'InteractiveSession': ('mobe.core.runtime.agent.desired_state', 'InteractiveSession'),
     'ZenohEndpoints': ('mobe.core.runtime.agent.desired_state', 'ZenohEndpoints'),
     'DesiredStateError': ('mobe.kernel', 'DesiredStateError'),
     'HarnessLaunchSpec': ('mobe.kernel', 'HarnessLaunchSpec'),
@@ -63,7 +61,6 @@ __all__ = [
     "DesiredState",
     "DesiredStateError",
     "DesiredStateStore",
-    "InteractiveSession",
     "ManagedHarnessProcess",
     "HarnessDelivery",
     "HarnessLaunchSpec",

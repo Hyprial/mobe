@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..common.transport import HttpEffectObservation
+from mobe.core.runtime.ports import HttpEffectObservation
 
 
 @dataclass(frozen=True, slots=True)

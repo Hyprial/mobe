@@ -17,6 +17,10 @@ The fix has two halves, each pinned here:
 
 T3 pins that threading the state down changes no output byte: the rows are
 identical to the per-lookup-loading shape on the same fixture.
+
+S9 layer F (2026-12-09) deleted the interactive_sessions table, so the T3
+reference no longer carries the session source or the claude-channel lease
+verdict; it mirrors the daemon's registry/target liveness alone.
 """
 
 from __future__ import annotations
@@ -277,18 +281,7 @@ def test_t3_threaded_state_changes_no_snapshot_byte(
 
     threaded = app._actor_status_snapshot()
 
-    desired = app.desired_state.load()
-    sessions = {session.actor: session for session in desired.interactive_sessions}
-
     def status_for_actor(actor: str, online: frozenset[str]) -> str:
-        session = sessions.get(actor)
-        if (
-            session is not None
-            and session.source == "claude-channel"
-            and session.channel_lease_digest is not None
-            and not app._channel_alive(session, app._clock())
-        ):
-            return "offline"
         agent = app.agents.get(actor)
         if agent is not None:
             return app._registered_agent_status(agent)
@@ -298,14 +291,6 @@ def test_t3_threaded_state_changes_no_snapshot_byte(
         owner=app.owner,
         node_id=app.node_id,
         connectors=app._harnesses.status(),
-        interactive_sessions=(
-            {
-                "actor": session.actor,
-                "runtime": session.runtime,
-                "source": session.source,
-            }
-            for session in desired.interactive_sessions
-        ),
         registered_actors=(agent.uri for agent in app.agents.list()),
         registered_names={agent.actor: agent.uri for agent in app.agents.list()},
         presence_actors=app._presence.online_actors(),

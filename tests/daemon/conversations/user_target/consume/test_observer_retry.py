@@ -244,6 +244,8 @@ def test_binding_recovery_finds_pending_rows_evicted_from_the_bounded_retry_buff
 
 
 def test_binding_lost_at_ack_leaves_intact_row_pending_until_binding_returns(golden_daemon, monkeypatch):
+    from mobe.core.domain.messaging.conversations.record.recorder import OBSERVER_ATTEMPT_MAX
+
     booted = boot_with_bound_owner(golden_daemon, monkeypatch)
     app, recorder = booted.app, booted.recorder
     _drain(recorder)
@@ -259,8 +261,11 @@ def test_binding_lost_at_ack_leaves_intact_row_pending_until_binding_returns(gol
 
     with monkeypatch.context() as change:
         change.setattr(app, "handle", logout_at_ack)
-        assert recorder.run_once().failed
-    assert _pending(app) == [reply_id]
+        events = _log_events(change, recorder)
+        for _ in range(OBSERVER_ATTEMPT_MAX + 1):
+            assert recorder.run_once().failed
+            assert _pending(app) == [reply_id]
+        assert not any(event == "conversation.observer_gave_up" for event, _ in events)
     _drain(recorder)
     assert _pending(app) == []
 

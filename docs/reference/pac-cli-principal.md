@@ -33,19 +33,27 @@ are claims that only become authenticated after the daemon matches the exact
 
 ## Carrier map
 
-- Shared interactive file publication and environment construction:
-  `src/mobe/cli/commands/agent/runtime/interactive.py:48-78`.
-- Pi publishes the known ref before spawn and injects the file-backed binding:
-  `src/mobe/cli/commands/agent/runtime/sessions.py:232-242`.
-- Claude does the same for its known native session:
-  `src/mobe/cli/commands/agent/runtime/claude.py:164-166,414-418`.
-- Codex injects the actor and file path into both app-server and remote-TUI
-  environment before spawn, then atomically publishes the discovered thread
-  ref after daemon registration:
-  `src/mobe/cli/commands/agent/runtime/sessions.py:634-644,799`.
+Interactive members are started by the daemon in member terminals
+(`agent.start`); the retired CLI front launchers no longer carry the binding.
+
+- Shared member environment: the launcher projects the agent's launch
+  environment through `project_interactive_environment`
+  (`src/mobe/core/runtime/harness/runtime/interactive_env.py`), and the
+  member-terminal connector adds the harness program's own entries
+  (`src/mobe/core/app/terminals/connector/__init__.py`).
+- Pi writes the known ref into its private generation directory before spawn
+  and passes it with the member config: `prepare_launch` in
+  `src/mobe/core/app/terminals/connector/prepare.py`.
+- Claude writes the known native session to the generation's `session-ref`
+  file and injects the file-backed binding: `prepare_claude_terminal` in
+  `src/mobe/core/edge/adapters/harness/claude/terminal.py`.
+- Codex drops the direct ref, injects the file path into the app-server pair,
+  and publishes the confirmed thread ref after it is verified:
+  `prepare_codex_terminals` in
+  `src/mobe/core/edge/adapters/harness/codex/interface/__init__.py`.
 - Headless Claude, Codex, and Pi retain their direct binding. The common source
   is `WorkerChannel.identity_environment` in
-  `src/mobe/core/runtime/harness/turn_delivery/channel/worker_channel.py:99-121`.
+  `src/mobe/core/runtime/harness/turn_delivery/channel/worker_channel.py`.
 
 The file-backed form avoids exposing a discovered interactive ref as a process
 argument and supports Codex, whose ref is unavailable when its processes are

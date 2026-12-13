@@ -106,7 +106,7 @@ credentials that are not needed in the report.
 
 4. Confirm the dedicated E2E App, bot, user account, and test chat named in
    the preconditions of `contract/e2e/04-feishu-roundtrip.md` exist
-   and are approved. The dedicated test App is `alicesmith-mobe-e2e`
+   and are approved. The dedicated test App is `mobe-e2e`
    (`cli_<e2e-test-app>`; the id is in `contract/e2e/feishu/settings.py`). **The shared test target is the App's multi-
    member group chat selected by the gateway's `py-test` route**: any
    developer can join it, so E2E runs are
@@ -123,6 +123,18 @@ credentials that are not needed in the report.
    `mac-studio-feishu` — are a red line: never point any test, adapter, or
    daemon at them under any circumstances.** A missing account, credential,
    scope, or chat is a blocked scenario, not a skipped green one.
+
+   Local credential files for the test App: the gateway named `mobe-e2e` in
+   `~/.mobe/channels.json` and `~/.mobe/secrets/lark-mobe-e2e.json` (a setup
+   from before the App name lost its personal handle renames both). The
+   runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
+   another path. The controlled run is
+   `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
+   `lark-e2e` runner. Dispatch manually from `dev` with `-f sha=<dev SHA>`;
+   the `lark-e2e` environment only allows deployments from `dev` and does not
+   require reviewer approval. Its credentials are not exposed to PR or fork
+   workflows. See `docs/guides/e2e-lark-runner.md`. Exit code 2 is BLOCKED and
+   the job is red: report it as BLOCKED, never as PASS or skipped.
 
    Media refs are directed pulls. A direct label carries
    `ref:<message-id>/<key>`; a merge-forward child carries
@@ -474,7 +486,7 @@ tokens can remain valid until expiry. It requires confirmation before the
 request (`--yes` for noninteractive/JSON use) and is an idempotent
 `not-logged-in` success when state is absent (a missing home starts nothing).
 With `MOBE_OWNER` set and no login left, a repeated logout answers
-`DAEMON_NOT_READY` (known-problems KP-120). Test these behaviors only with
+`DAEMON_NOT_READY` (known-problems [KP-120a](../../../docs/reference/known-problems.md#kp-120a-mobe_owner-设置时已登出的-home-上-mobe-logout-答-daemon_not_ready)). Test these behaviors only with
 synthetic sentinels in a disposable home. Do not apply any login or logout flow
 to a production home during testing.
 
@@ -709,39 +721,26 @@ RUN STATE. These are fixture/CLI checks only. Codex whole-TUI
 foreground coverage is E2, and each real permission adapter needs E3
 evidence; no D test may close those gates or native ractor acceptance.
 
-Slice E1 adds the interactive current-run refresh (`session.turn.refresh`, see
-`contract/daemon-lifecycle/interactive-turn-refresh.md`). Run
+Slice E1 adds the interactive current-run refresh. Since S9 layer B
+(2026-12-09) it travels only on the private member relay as
+`agent.member.turn.refresh` (see
+`contract/daemon-lifecycle/interactive-turn-refresh.md`); the published
+`session.turn.refresh` returns `METHOD_NOT_FOUND`. Run
 `NO_PROXY=127.0.0.1,localhost,::1 uv run pytest tests/daemon/harnesses/carrier/turns
-tests/daemon/channels/adapters tests/daemon/harnesses/pi/extension` plus the
-isolated lifecycle contract. Required properties: a turn lost during a
-disconnect is replaced by the reconnect refresh without new inbox traffic or an
-extra model turn; initial idle, failed start, queued preparation, duplicate and
-stale producer sequences, daemon restart, old channel lease and an old daemon
-without the method are covered; a refresh publishes no `turn.*` event and reads,
-settles or acks nothing. Two recovery properties are mandatory and were
-regressions in the first E1 review: an accepted refresh acknowledges a contact
-gap recorded after a missed lease TTL (heartbeat alone must not), and a
-transient refresh failure leaves a bounded retry obligation that ordinary
-polling services while a deterministic `METHOD_NOT_FOUND` is cached instead of
-retried. Also require: a rejected/duplicate producer sequence cannot clear a
-new gap; boot-A → boot-B → late boot-A is rejected with `retired_producer`
-even when its sequence is higher, both before and after a TTL gap; bounded
-producer-history exhaustion stays unknown until a new mount fence rather than
-evicting retired identities; identical registration, counter reset and unregister
-must not erase observation fences. Include `test_fence_resets.py` for both Pi and
-Claude. Do not persist the run ledger across daemon restart: refreshes must carry
-the confirmed `daemonEpoch`; missing/old epochs or unconfirmed sessions return
-`stale_daemon_epoch` without clearing either gap. A typed stale-epoch rejection
-keeps the carrier's bounded retry obligation. Legacy start/end receipts cannot
-clear either gap. A gap created during snapshot admission survives the older statement;
-a successful session refresh to a new daemon epoch invalidates an unsupported
-cache without registering again; and same-epoch TTL recovery closes the gap
-through ordinary heartbeats, once per recovery, without a new turn or consuming
-read. Hold a heartbeat snapshot in flight while the poll lane runs: there must
-be no second snapshot or diagnostic wait in the poll lane. Change the confirmed
-epoch during that flight; the old success/refusal must not settle or disable the
-new epoch's obligation. The additive heartbeat `observationGap` hint requests the
-snapshot; the heartbeat itself never clears the gap. Coverage is negotiated: a carrier without
+tests/daemon/channels/adapters tests/daemon/harnesses/pi/extension
+tests/daemon/ipc/retired_launch` plus the isolated lifecycle contract
+(`contract/daemon-lifecycle/run.py`). Required properties: the refresh replaces
+the open set after a disconnect, a lost end pulse or a daemon restart without
+new inbox traffic or an extra model turn, and never reopens a report id the
+inbox already ended; actor, member or sessionRef outside the launch binding and
+a superseded producer return `SESSION_SUPERSEDED`; a carrier without a ready
+hello returns `STALE_SESSION`; an old `daemonEpoch` returns `applied:false` with
+`stale_daemon_epoch`; duplicate or older sequences return `stale_sequence`;
+boot-A → boot-B → late boot-A is rejected with `retired_producer` even when its
+sequence is higher; bounded producer-history exhaustion stays unknown until a
+new mount fence rather than evicting retired identities. A refresh publishes no
+`turn.*` event and settles or acks nothing. Do not persist the run ledger across
+daemon restart. Coverage is negotiated: a carrier without
 `capabilities.wholeSessionTurns=true` stays `carrier-deliveries`
 (unknown/partial), never whole-session idle. The shipped Pi extension runs
 against a fake daemon socket here — that is protocol evidence only. An attended
@@ -767,7 +766,7 @@ Operator envs and defaults for local message bodies in `inbox.sqlite3`:
   acked (inbox) or settled (sender copy), and `delivery.bodyRetentionMs`
   has passed. That value comes from owner-authored agent cells
   (min-combined, clamped 1 h..365 d), and defaults to 7 days.
-  `message.read_body` and `message.history` answer byte-identically after
+  `message.read_body` and `conversations.history` answer byte-identically after
   the release, because they read the body back from the record.
   `message.send.lookup` never reads the body: it compares the stored
   `body_text_sha256`, which the release keeps, so it answers the same too.
@@ -858,12 +857,12 @@ passing.
 | E2E-002 pending survives daemon restart | `uv run python contract/e2e/run-daemon-restart-survival.py` | Isolated. Stable `messageId`, fresh `deliveryId`, FIFO preserved, acknowledged history not replayed. |
 | E2E-003 pin survives daemon restart | `uv run python contract/e2e/run-pin-restart-survival.py` | Isolated. Pin persisted per conversation, unchanged across restart, historical reply root does not change the DM key, stale pin surfaced without silent reroute. |
 | E2E-004 Feishu user/adapter roundtrip | `uv run python contract/e2e/run-feishu-roundtrip.py` | `[REAL ENV]` verified user, dedicated approved App, dedicated chat. Eight-step live flow plus the deterministic negative provider case: custody before `OnIt`, native reply with routing headers, `OnIt` cleared only after acceptance, follow-up and gateway-restart routing through the durable reply index, silent plaintext-free replay, provider failure retains `OnIt`, no secret emitted. |
-| E2E-005 uv install/upgrade/uninstall | `uv run python contract/e2e/run-uv-install-flow.py` | Isolated sources/tools/home and local bare remote. Requires explicit MOBE_TAILCAT_BINARY prebuilt input; missing is BLOCKED. Prove installed wheel-side sidecar location, executable/version and no identity writes, then source upgrade/track/no-fallback/dependency-lock and uninstall. Never touches ambient tools or real dev; fixture packaging is not all-platform native acceptance. |
+| E2E-005 uv install/upgrade/uninstall | `uv run python contract/e2e/run-uv-install-flow.py` | Isolated sources/tools/home and local bare remote. Requires explicit MOBE_TAILCAT_BINARY prebuilt input; missing is BLOCKED. Prove installed wheel-side sidecar location, executable/version and no identity writes, then source upgrade/track/no-fallback/dependency-lock and uninstall. Never touches ambient tools or real dev; fixture packaging is not all-platform native acceptance. **2026-12-10:** upgrades moved to the install-script channel; this runner still drives the removed git-tag upgrade (`--source`/`--ref`/`--tag`, `resolvedTag`) and fails at its upgrade step until it is reworked (KP-428). The script-channel upgrade is checked by its own isolated real run (`docs/guides/upgrade-tracks.md`). |
 | E2E-006 resident providers | `uv run python contract/e2e/run-resident-providers.py` | `[REAL ENV]` authenticated `pi`, `codex`, and `claude` with the documented models. Provider passthrough persisted, roundtrip and correlated reply per resident, desired-state recovery after each daemon restart, same established Claude session resumed. A missing target must fail worker startup. |
 | E2E-007 four Lark adapters | `uv run python contract/e2e/run-four-lark-adapters.py` | Isolated. Secret-safe migration dry-run/apply and desired-state recovery. The worker emits only a fake WebSocket-ready frame: the runner's daemon status projection proves migration, handshake, and supervisor recovery, not real Lark credentials, event delivery, stream health, or adapter usability. |
 | E2E-008 CC TUI worker | `uv run python contract/e2e/run-cc-tui-worker.py --attended --smoke` | `[REAL ENV]` controlled layer-2 smoke: a logged-in Claude Code CLI starts, attaches, registers with `channelConfirmed=true`, exits, and releases session visibility. **This row is gating** (promoted 2026-08-19 after the CC >=2.1.227 channel-contract break proved it catches real regressions; its CI form does not depend on reply delivery). If it ever goes red, a matching production signature means an incident gets filed — never waive it back to non-gating. The full `--attended` flow exercises wake/read/reply/ack/FIFO behavior for manual diagnostics and forensics; it is not the controlled release gate. |
 | E2E-009 clean first run creates no agent | `uv run python contract/e2e/run-first-run-no-agent.py` | Isolated: init, a repeated init and a daemon restart create no agent, adapter, route or pin, and every retired `init onboarding` command and old step id exits 2. No App credential, model reply or human action is involved. CI gate: `run-isolated-gate.py` in the credential-free `e2e-macos-isolated.yml`; it is not part of the credentialed gate's verdict. |
-| E2E-010 same-interpreter upgrade continuity | `uv run python contract/e2e/run-upgrade-continuity.py` | Isolated deployment from `v0.5.1`, the oldest supported build with upgrade-safe channel logging; fetch read-only (`MOBE_E2E_UPGRADE_FROM` overrides). Explicitly pin `UV_PYTHON` to the initial interpreter, assert its minor version is unchanged and the held-open old channel survives, then prove restart, adapter/session recovery, FIFO, fresh delivery IDs and no replay. Separate named pre-v0.5.1 and cross-minor known-limitation runners assert their expected failures and are not continuity passes. Follow `10-upgrade-continuity.md` for the forward-case/promotion triggers after the interpreter fix ships. |
+| E2E-010 same-interpreter upgrade continuity | `uv run python contract/e2e/run-upgrade-continuity.py` | Isolated deployment from `v0.5.1`, the oldest supported build with upgrade-safe channel logging; fetch read-only (`MOBE_E2E_UPGRADE_FROM` overrides). Explicitly pin `UV_PYTHON` to the initial interpreter, assert its minor version is unchanged and the held-open old channel survives, then prove restart, adapter/session recovery, FIFO, fresh delivery IDs and no replay. Separate named pre-v0.5.1 and cross-minor known-limitation runners assert their expected failures and are not continuity passes. Follow `10-upgrade-continuity.md` for the forward-case/promotion triggers after the interpreter fix ships. **2026-12-10:** upgrades moved to the install-script channel; this runner still drives the removed git-tag upgrade (`--source`/`--ref`/`--tag`, `resolvedTag`) and fails at its upgrade step until it is reworked (KP-428). The script-channel upgrade is checked by its own isolated real run (`docs/guides/upgrade-tracks.md`). |
 | E2E-011 Lark App onboarding | `uv run python contract/e2e/run-lark-app-onboarding.py` | Executable through the PTY, scope/event declaration, verification-URL, persistence, daemon-load, negative-name, and secret-safety seams. Real App creation stops at the human device-authorization boundary and is `BLOCKED` without attended approval. |
 | E2E-012 Codex app-server worker | `uv run python contract/e2e/run-codex-worker.py` | `[REAL ENV]` authenticated Codex. Public CLI launch, exact desired state, OS process visibility, correlated reply/ack, daemon recovery with a fresh child PID, post-restart roundtrip, and fresh app-server thread. |
 | E2E-013 all-harness lifecycle | `uv run python contract/e2e/run-all-harness-lifecycle.py` | `[REAL ENV]` authenticated Claude, Pi, and Codex plus the dedicated test App for the Lark leg. Cross-harness launch/roundtrip, effective config, busy FIFO, identity-preserving harness/model switch, crash recovery, native attachment/reply delivery, and down/no-resurrection lifecycle. |
@@ -915,7 +914,7 @@ chmod them or erase drift as an automatic repair. An authorized operator uses
 ### Stored harness arguments across starts
 
 For stored launch-argument changes, run
-`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/shell/cli/agents/claude/test_launch.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
+`uv run pytest tests/identity/agents/registry/entity/test_lifecycle.py tests/daemon/harnesses/interactive/claude_connector/test_launch.py tests/kernel/contracts/test_harness_args_policy.py tests/identity/agents/registry/test_agent_read_port.py tests/shell/cli/agents/test_cli_headless_resume.py tests/daemon/application/transport/channel/sessions/test_guarded_resume.py`.
 Include out-of-band writes in both directions, a projection-refresh control,
 runtime session bookkeeping, resume preflight/rollback snapshots, explicit-option precedence and invalid permission
 modes. Runtime metadata updates preserve current stored arguments; launch reads

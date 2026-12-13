@@ -1,0 +1,269 @@
+{
+  "id": "UpdateConclusion",
+  "title": "已有回复后，讨论并更新结论",
+  "fps": 25,
+  "width": 1920,
+  "height": 1080,
+  "duration_s": 108,
+  "focus_mode": "none",
+  "camera": [
+    {
+      "frame": 0,
+      "zoom": 1,
+      "centerX": 0.5,
+      "centerY": 0.5,
+      "easing": "linear"
+    }
+  ],
+  "primary_actor": "Alice",
+  "secondary_actor": "小周",
+  "acceptance": [
+    "X01",
+    "X02",
+    "X03",
+    "X07",
+    "X08"
+  ],
+  "context_checks": [
+    "X05",
+    "X06",
+    "D03",
+    "D04"
+  ],
+  "scenes": [
+    {
+      "id": "update-01",
+      "from_s": 0,
+      "to_s": 6,
+      "start_event": "recording.start",
+      "actor": "Alice",
+      "title": "原帖保留 Code 的 2 天估计",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-02",
+      "from_s": 6,
+      "to_s": 15,
+      "start_event": "zhou.reply.visible",
+      "actor": "Alice",
+      "title": "小周从另一真实页面补充联调，Alice 看见留言",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-03",
+      "from_s": 15,
+      "to_s": 28,
+      "start_event": "ordinary.open",
+      "actor": "Alice",
+      "title": "Alice 普通评论回应原小结",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-04",
+      "from_s": 28,
+      "to_s": 42,
+      "start_event": "direct.open",
+      "actor": "Alice",
+      "title": "Alice 定向回复小周，保留作者与原话",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-05",
+      "from_s": 42,
+      "to_s": 50,
+      "start_event": "quote.navigate",
+      "actor": "Alice",
+      "title": "点击引用，定位群里的小周原话，再回原帖",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-06",
+      "from_s": 50,
+      "to_s": 67,
+      "start_event": "revision.open",
+      "actor": "Alice",
+      "title": "Alice 在原帖请求 Research 按 3 天重整",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-07",
+      "from_s": 67,
+      "to_s": 78,
+      "start_event": "new_card.visible",
+      "actor": "Alice",
+      "title": "群里显示未发布的新卡，原帖仍为 2 天",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-08",
+      "from_s": 78,
+      "to_s": 87,
+      "start_event": "new_card.publish",
+      "actor": "Alice",
+      "title": "Alice 手动发布新卡",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-09",
+      "from_s": 87,
+      "to_s": 97,
+      "start_event": "successor.visible",
+      "actor": "Alice",
+      "title": "新动态注明接续来源，能回到原帖",
+      "focus_mode": "none"
+    },
+    {
+      "id": "update-10",
+      "from_s": 97,
+      "to_s": 108,
+      "start_event": "original.preserved",
+      "actor": "Alice",
+      "title": "原帖的 2 天与全部旧回复仍在",
+      "focus_mode": "none"
+    }
+  ],
+  "captions": [
+    {
+      "from_s": 0,
+      "to_s": 5,
+      "event": "recording.start",
+      "duration_s": 5,
+      "text": "原小结记录：\nCode 预估 2 天。"
+    },
+    {
+      "from_s": 6,
+      "to_s": 13,
+      "event": "zhou.reply.visible",
+      "duration_s": 7,
+      "text": "小周补充联调，\n建议改为 3 天。"
+    },
+    {
+      "from_s": 15,
+      "to_s": 22,
+      "event": "ordinary.open",
+      "duration_s": 7,
+      "text": "Alice 先回应小结，\n没有自动回复小周。"
+    },
+    {
+      "from_s": 28,
+      "to_s": 36,
+      "event": "direct.open",
+      "duration_s": 8,
+      "text": "这次明确回复小周，\n输入区保留小周原话。"
+    },
+    {
+      "from_s": 42,
+      "to_s": 48,
+      "event": "quote.navigate",
+      "duration_s": 6,
+      "text": "点击引用，\n回到群里的小周原话。"
+    },
+    {
+      "from_s": 50,
+      "to_s": 59,
+      "event": "revision.open",
+      "duration_s": 9,
+      "text": "在原帖请 Research\n按 3 天重新整理。"
+    },
+    {
+      "from_s": 67,
+      "to_s": 75,
+      "event": "new_card.visible",
+      "duration_s": 8,
+      "text": "Research 给出新小结，\n尚未发布成动态。"
+    },
+    {
+      "from_s": 78,
+      "to_s": 85,
+      "event": "new_card.publish",
+      "duration_s": 7,
+      "text": "Alice 从新卡手动发布，\n原帖保持原样。"
+    },
+    {
+      "from_s": 87,
+      "to_s": 94,
+      "event": "successor.visible",
+      "duration_s": 7,
+      "text": "新动态注明接续来源，\n可以回到原帖。"
+    },
+    {
+      "from_s": 97,
+      "to_s": 105,
+      "event": "original.preserved",
+      "duration_s": 8,
+      "text": "原帖仍是 2 天，\n旧回复也留在这里。"
+    }
+  ],
+  "dialogue": {
+    "zhou": "还需要补充联调，原来的 2 天不够，建议改为 3 天。",
+    "ordinary": "原小结先保留。评审时把实现和联调范围一起确认。",
+    "direct": "收到，联调纳入排期，按 3 天重新整理。",
+    "revision": "@Research 请重新整理：实现与联调合计 3 天，明早评审时间不变。"
+  },
+  "contracts": {
+    "source_conversation_id": "design",
+    "source_card_id": "seed:design:11",
+    "original_estimate": "2 天",
+    "updated_estimate": "3 天",
+    "require_original_post_unchanged": true,
+    "require_manual_publish": true,
+    "require_successor_navigation_to_original": true
+  },
+  "handoff": "Alice 的真实页面连续全屏录制。小周从同一组织的另一个真实页面评论；镜头不切换到小周。",
+  "gate": "正式录制必须提供独立验收通过、明确准拍且与输入 HTML SHA256 相同的审批文件。预演不产生视频资产。",
+  "prototype_sha256": "1ffaa7a13229073af1357f8b4158d2ab6fde7bee538508bcb32f58c498575fbf",
+  "caption_style": {
+    "x": 1520,
+    "y": 820,
+    "width": 380,
+    "height": 120,
+    "fontSize": 28,
+    "fontFamily": "Source Han Sans CN",
+    "fontStyle": "normal",
+    "fontWeight": 400,
+    "color": "#ffffff",
+    "backgroundColor": "rgba(30,36,32,0.9215686274509803)",
+    "borderRadius": 16,
+    "paddingLeft": 22,
+    "paddingRight": 22,
+    "paddingTop": 15,
+    "paddingBottom": 15,
+    "lineHeight": 45,
+    "letterSpacing": 0,
+    "textAlign": "left",
+    "whiteSpace": "pre",
+    "textX": 1542,
+    "textY": 835,
+    "textAnchor": "left-ascender",
+    "fontAscent": 25,
+    "fontDescent": 4,
+    "baselines": [
+      860,
+      905
+    ],
+    "originalRasterInclusiveEdges": true
+  },
+  "readability_holds": {
+    "quote_target": {
+      "return_at_s": 47.8,
+      "minimum_readable_s": 4.8
+    },
+    "new_unpublished_card": {
+      "settle_before_scroll_ms": 1200,
+      "settle_after_scroll_ms": 400,
+      "viewport_and_scroll_clip_ratio_min": 0.98,
+      "recheck_after_s": [
+        2,
+        5
+      ]
+    },
+    "successor": {
+      "open_at_s": 87,
+      "return_at_s": 93
+    },
+    "original": {
+      "verify_at_s": 97,
+      "end_at_s": 108
+    }
+  }
+}

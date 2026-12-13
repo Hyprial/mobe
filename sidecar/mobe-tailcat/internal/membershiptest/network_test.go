@@ -39,7 +39,9 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 		t.Fatal(err)
 	}
 	cfg := engine.UpConfig{KeyFile: keyFile, MembershipStore: filepath.Join(dir, "tailnet", "membership.json"), Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"), AddressFile: filepath.Join(dir, "address"), DERP: derp, Slots: []string{filepath.Join(dir, "slot-00"), filepath.Join(dir, "slot-a"), filepath.Join(dir, "slot-b"), filepath.Join(dir, "slot-c")}}
-	e := &engine.Engine{}
+	e := &engine.Engine{
+		MemberAdmit: func(context.Context, membership.MemberAdmitParams) error { return nil },
+	}
 	if _, _, err := e.Up(context.Background(), cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -261,9 +263,9 @@ func TestFreshInviteAllowsAuthorityDialBeforeRefresh(t *testing.T) {
 	initNode(t, a, a, "tn", []membership.Member{a.row})
 	announce(t, a, "tn", "initial-announce")
 	var invite struct {
-		Invite membership.InviteV2 `json:"invite"`
+		Invite membership.InviteV3 `json:"invite"`
 	}
-	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "invite-b", TailnetID: "tn", Owner: b.row.Owner, ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &invite)
+	json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "invite-b", TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli()}), &invite)
 	call(t, b, "invite-redeem", membership.RedeemParams{OperationID: "redeem-b", Invite: invite.Invite})
 	// The authority can win lexical dial ordering. Its key for the new
 	// server must be in the returned roster, not delayed until the 60s tick.
@@ -281,9 +283,9 @@ func TestFreshInviteAndThreeServerSharedPool(t *testing.T) {
 	for _, id := range []string{"b", "c", "d"} {
 		n := start(t, id, derp)
 		var invite struct {
-			Invite membership.InviteV2 `json:"invite"`
+			Invite membership.InviteV3 `json:"invite"`
 		}
-		json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "invite-" + id, TailnetID: "tn", Owner: n.row.Owner, ExpiresAtMs: time.Now().Add(50 * time.Minute).UnixMilli()}), &invite)
+		json.Unmarshal(call(t, a, "invite-create", membership.CreateParams{OperationID: "invite-" + id, TailnetID: "tn", SpaceID: "tn", ExpiresAtMs: time.Now().Add(50 * time.Minute).UnixMilli()}), &invite)
 		p := membership.RedeemParams{OperationID: "redeem-" + id, Invite: invite.Invite}
 		call(t, n, "invite-redeem", p)
 		call(t, n, "invite-redeem", p)

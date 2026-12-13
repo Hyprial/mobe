@@ -12,8 +12,8 @@ from tests.daemon.application.adapters.test_daemon_adapter_reload import _applic
 
 
 @pytest.fixture
-def registration_app(tmp_path):
-    app = _application(tmp_path)
+def registration_app(tmp_path, actor_host):
+    app = _application(tmp_path, actor_host=actor_host)
     try:
         yield app
     finally:
@@ -54,7 +54,6 @@ def test_duplicate_registration_never_overwrites_credentials(registration_app):
 
 
 @pytest.mark.parametrize("patch,origin,code", [
-    ({}, "worker", "CALLER_NOT_AUTHORIZED"),
     ({"actor": "forged"}, None, "INVALID_ARGUMENT"),
     ({"force": True}, None, "INVALID_ARGUMENT"),
     ({"provider": "whatsapp"}, None, "INVALID_ARGUMENT"),
@@ -64,6 +63,12 @@ def test_registration_admits_before_touching_files(registration_app, monkeypatch
     with pytest.raises(DaemonRequestError) as error:
         registration_app.handle("adapter.register", {**request(), **patch}, _trusted_message_origin=origin)
     assert error.value.code == code
+
+
+def test_registration_does_not_classify_a_worker_origin(registration_app):
+    result = registration_app.handle("adapter.register", request(), _trusted_message_origin="worker")
+    assert result["configured"] is True
+    assert registration_app.handle("adapter.list", {})["adapters"][0]["name"] == "demo"
 
 
 def test_invalid_name_is_rejected_without_creating_files(registration_app):
@@ -117,7 +122,7 @@ def test_registration_declares_http_write_without_retry():
 
 
 def test_real_http_registration_then_list(registration_app, tmp_path, monkeypatch):
-    from mobe.core.edge.api.request_http.server import RequestHttpServer
+    from mobe.gui.request.request_http.server import RequestHttpServer
     from tests.shell.request_http.test_agent_reference import _config, _fake_request_once, _post
 
     calls = []

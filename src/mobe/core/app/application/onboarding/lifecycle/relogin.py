@@ -56,9 +56,8 @@ from mobe.identity import (
     read_home_binding,
     read_identity_snapshot,
 )
-from mobe.kernel import ipc_errors
+from mobe.kernel import OnboardingGatewayError, ipc_errors
 
-from ..errors import OnboardingGatewayError
 
 SERVING_PERMIT_SECONDS = 600
 _DEFAULT_INTERVAL_SECONDS = 5

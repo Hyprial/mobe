@@ -35,7 +35,7 @@ func (c *budgetConn) Close() error {
 	return err
 }
 
-func redeemWithExchangeMargin(t *testing.T, b *node, invite membership.InviteV2) {
+func redeemWithExchangeMargin(t *testing.T, b *node, invite membership.InviteV3) {
 	t.Helper()
 	material, err := keys.Load(b.cfg.KeyFile)
 	if err != nil {

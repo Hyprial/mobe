@@ -1,12 +1,6 @@
 import type {
   AgentDraft,
 } from '../../features/agents';
-import type {
-  FirstRunMode,
-  FirstRunStep,
-  ModelConnectionMethod,
-  ModelProvider,
-} from '../../state/types';
 
 /** Development-only demo identities. */
 export type Viewer = 'owner' | 'invitee';
@@ -53,19 +47,7 @@ export interface SessionMachine {
 export interface LinkedSession {
   readonly revision: number;
   readonly activeViewer: Viewer;
-  readonly firstRun: {
-    readonly step: 1 | 2 | 3;
-    readonly status: 'in_progress' | 'completed';
-    /** Mirrors the product page's pending state so its step timers run. */
-    readonly pending: boolean;
-    readonly accountLabel: string | null;
-    readonly modelServiceId: string | null;
-    readonly provider: ModelProvider | null;
-    readonly modelMethod: ModelConnectionMethod | null;
-    readonly mode: FirstRunMode;
-    readonly progress: number;
-    readonly error: string | null;
-  };
+  readonly orgJoinError: string | null;
   readonly modelServices: readonly {
     readonly id: string;
     readonly label: string;
@@ -95,14 +77,6 @@ export interface LinkedSession {
 }
 
 export type SessionAction =
-  | { readonly type: 'first-run-select-provider'; readonly provider: ModelProvider }
-  | { readonly type: 'first-run-select-model-method'; readonly method: ModelConnectionMethod }
-  | { readonly type: 'first-run-submit'; readonly step: FirstRunStep }
-  | { readonly type: 'first-run-complete' }
-  | { readonly type: 'first-run-succeed'; readonly step: FirstRunStep; readonly previewOnly?: boolean }
-  | { readonly type: 'first-run-fail'; readonly step: FirstRunStep; readonly message: string }
-  | { readonly type: 'first-run-retry' }
-  | { readonly type: 'first-run-back' }
   | {
       readonly type: 'model-add';
       readonly label: string;

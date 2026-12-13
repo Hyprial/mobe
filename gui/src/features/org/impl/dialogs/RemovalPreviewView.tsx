@@ -1,29 +1,32 @@
 import { Stepper, type StepDefinition } from '../../../../components/primitives';
-import type { RemovalPreview } from '../domain/types';
+import { ORG_COPY } from '../domain/copy';
+import type { LeavePreview, RemovalPreview } from '../domain/types';
 
 /**
- * 移除成员与离开组织共用的预览：受影响的设备、tailnet、authority、断连影响。
+ * 移除成员与离开组织共用的预览：受影响的设备、tailnet、authority，以及影响说明。
  * 预览变化后重新读取时传入上一次的预览，新出现的设备单独标出，便于核对。
+ * 离开组织的预览没有修订号（本机离开不改 tailnet），不显示“预览版本”一行，
+ * 影响一行标为“离开影响”；移除成员的预览标为“断连影响”。
  */
 export function RemovalPreviewView({
   preview,
   previous,
 }: {
-  readonly preview: RemovalPreview;
-  readonly previous?: RemovalPreview | null;
+  readonly preview: RemovalPreview | LeavePreview;
+  readonly previous?: RemovalPreview | LeavePreview | null;
 }) {
   const isNew = (device: string) => Boolean(previous) && !previous?.devices.includes(device);
   return (
-    <dl className="org-facts">
+    <dl className="org-manage-dialog__facts">
       <div>
         <dt>受影响的设备</dt>
         <dd>
           {preview.devices.length > 0 ? (
-            <ul className="org-device-list">
+            <ul className="org-manage-dialog__devices">
               {preview.devices.map((device) => (
                 <li key={device}>
                   {device}
-                  {isNew(device) ? <span className="org-tag org-tag--warning">新出现</span> : null}
+                  {isNew(device) ? <span className="org-manage-dialog__tag">新出现</span> : null}
                 </li>
               ))}
             </ul>
@@ -41,13 +44,15 @@ export function RemovalPreviewView({
         <dd>{preview.authority}</dd>
       </div>
       <div>
-        <dt>断连影响</dt>
+        <dt>{'revision' in preview ? ORG_COPY.removalImpactLabel : ORG_COPY.leaveImpactLabel}</dt>
         <dd>{preview.impact}</dd>
       </div>
-      <div>
-        <dt>预览版本</dt>
-        <dd>{preview.revision}</dd>
-      </div>
+      {'revision' in preview ? (
+        <div>
+          <dt>预览版本</dt>
+          <dd>{preview.revision}</dd>
+        </div>
+      ) : null}
     </dl>
   );
 }
@@ -61,5 +66,5 @@ export function RemovalStages() {
     label,
     status: index === 0 ? 'completed' : index === 1 ? 'active' : 'pending',
   }));
-  return <Stepper steps={steps} currentId="stage-1" ariaLabel="处理阶段" className="org-stepper org-stepper--rows" />;
+  return <Stepper steps={steps} currentId="stage-1" ariaLabel="处理阶段" className="org-manage-dialog__stages" />;
 }
