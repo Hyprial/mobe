@@ -262,6 +262,17 @@ def read_issuance_state(
     return data
 
 
+def matches_invitation_issuance(home: Path, row: dict[str, str]) -> bool:
+    saved = read_issuance_state(home, row["spaceId"], row["generation"])
+    if saved is None:
+        return "boundSubject" not in row
+    return (
+        saved.get("inviteStored") is True and saved.get("storedInviteId") == row["inviteId"]
+        and saved.get("tailnetId") == row["tailnetId"] and saved.get("sub") == row.get("boundSubject")
+        and saved.get("preferredUsername") == row["owner"] and saved.get("devicePublicKey") == row["peer"]
+    )
+
+
 def write_issuance_state(home: Path, record: Mapping[str, Any]) -> dict[str, Any]:
     payload = {"version": _STORE_VERSION, **dict(record)}
     _write_json(
@@ -276,6 +287,7 @@ __all__ = [
     "check_24h_quota",
     "deterministic_operation_id",
     "mailbox_space_lock",
+    "matches_invitation_issuance",
     "read_issuance_state",
     "read_private_mailbox",
     "read_request_record",

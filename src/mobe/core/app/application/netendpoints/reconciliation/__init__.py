@@ -6,8 +6,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from mobe.core.domain.cells.kinds.org.interface import AdmissionSeats
-from mobe.core.domain.cells.kinds.org.network.request.operations import (
+from mobe.core.domain.cells.kinds.org.interface import (
+    AdmissionSeats,
     matches_invitation_issuance,
 )
 from mobe.core.runtime.ports import AllLocal, Op, RootSpace, TailnetPort

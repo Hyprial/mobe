@@ -2,9 +2,7 @@
 
 import pytest
 
-from mobe.core.domain.cells.kinds.org.network.request.operations import (
-    matches_invitation_issuance,
-)
+from mobe.core.domain.cells.kinds.org.interface import matches_invitation_issuance
 from mobe.core.domain.cells.kinds.org.network.request.store import write_issuance_state
 
 
