@@ -115,7 +115,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		}
 		return data, err
 	}
-	if r.Op == "invite-create" || (r.Op == "tailnet-shutdown" && tn != nil && !isAuthority(tn.Authority, m.self)) {
+	if r.Op == "invite-create" || r.Op == "invite-withdraw" || (r.Op == "tailnet-shutdown" && tn != nil && !isAuthority(tn.Authority, m.self)) {
 		m.mu.Unlock()
 		return nil, fail("AUTHORITY_REQUIRED")
 	}
@@ -467,6 +467,24 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		}
 		sort.Strings(p.DeviceIDs)
 		result = RevokeResult{id, current.Revision, p.DeviceIDs, backup, "lease-bounded"}
+	case "invite-withdraw":
+		if remote || current == nil || !isAuthority(current.Authority, m.self) {
+			return nil, fail("AUTHORITY_REQUIRED")
+		}
+		var p WithdrawParams
+		json.Unmarshal(r.Params, &p)
+		out, err := withdrawIssued(current, p, next.Operations[p.Generation])
+		if err != nil {
+			return nil, err
+		}
+		data, err := bounded(out)
+		if err != nil || tn.Invites[p.InviteID].State == "revoked" {
+			return data, err
+		}
+		if err := m.commit(next); err != nil {
+			return nil, err
+		}
+		return data, nil
 	case "invite-create":
 		if remote || current == nil || !isAuthority(current.Authority, m.self) {
 			return nil, fail("AUTHORITY_REQUIRED")
@@ -647,6 +665,39 @@ func (rows InvitationRecords) CheckCreateReplay(generation string, invite Invite
 	}
 	_, err := record.decision(invite.TailnetID, invite.InviteID)
 	return err
+}
+
+func withdrawIssued(tn *Tailnet, p WithdrawParams, issuance Receipt) (WithdrawResult, error) {
+	inv, ok := tn.Invites[p.InviteID]
+	if !ok || inv.SpaceID == "" {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if inv.State == "claimed" || inv.State == InviteStateRedeemed || inv.DeviceID != "" {
+		return WithdrawResult{}, fail("INVITE_CONSUMED")
+	}
+	row := InvitationRecord{Invite: inv, Generation: p.Generation}
+	rows := InvitationRecords{inv.InviteID: row}
+	if issuance.Op != "invite-create" || issuance.TailnetID != tn.TailnetID ||
+		!validDecisionReceipt(&storedTailnet[InvitationRecord]{Invites: rows}, issuance) {
+		return WithdrawResult{}, fail("INVITE_GENERATION_MISMATCH")
+	}
+	if inv.State == "revoked" {
+		row.State = InviteStateWithdrawn
+		return row.withdrawResult(tn.TailnetID), nil
+	}
+	if inv.State != InviteStateIssued {
+		return WithdrawResult{}, fail("INVITE_INVALID")
+	}
+	if row.expired(time.Now().UnixMilli()) {
+		return WithdrawResult{}, fail("INVITE_EXPIRED")
+	}
+	out, err := rows.Withdraw(tn.TailnetID, inv.InviteID, p.Generation)
+	if err != nil {
+		return WithdrawResult{}, err
+	}
+	inv.State = "revoked"
+	tn.Invites[inv.InviteID] = inv
+	return out, nil
 }
 
 func (rows InvitationRecords) Withdraw(tailnetID, inviteID, generation string) (WithdrawResult, error) {

@@ -639,7 +639,8 @@ def test_one_page_per_unambiguous_authority_and_no_v7_dispatch(authority):
     app._process_org_leave_requests_throttled = Mock()
     _ForwardingOpsMixin._run_org_maintenance(app)
     assert not hasattr(app, "_invitation_cursors")
-    assert not {"invite-decisions", "invite-withdraw"}.intersection(MEMBERSHIP_BUDGETS)
+    assert "invite-decisions" not in MEMBERSHIP_BUDGETS
+    assert "invite-withdraw" in MEMBERSHIP_BUDGETS
     sidecar = app._forwarding_supervisor
     assert sidecar.calls == []
     sidecar.seed("other")

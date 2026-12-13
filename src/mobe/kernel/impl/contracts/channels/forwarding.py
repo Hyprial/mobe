@@ -48,6 +48,7 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "membership-init": MembershipBudget(10.0, ("membership-init",)),
     "membership-status": MembershipBudget(10.0, ("membership-status",)),
     "invite-create": MembershipBudget(10.0, ("invite-create",)),
+    "invite-withdraw": MembershipBudget(10.0, ("invite-withdraw",)),
     "authority-repin": MembershipBudget(10.0, ("authority-repin",)),
     "tailnet-shutdown": MembershipBudget(10.0, ("tailnet-shutdown",)),
     "tailnet-forget": MembershipBudget(10.0, ("tailnet-forget",)),
@@ -63,7 +64,6 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
 DECISION_MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     **MEMBERSHIP_BUDGETS,
     "invite-decisions": MembershipBudget(10.0, ("invite-decisions",)),
-    "invite-withdraw": MembershipBudget(10.0, ("invite-withdraw",)),
 })
 MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
 

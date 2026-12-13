@@ -30,11 +30,11 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
-    "membership-status", "invite-create", "invite-redeem", "authority-repin", "org-admission-fetch",
+    "membership-status", "invite-create", "invite-withdraw", "invite-redeem", "authority-repin", "org-admission-fetch",
     "tailnet-shutdown", "tailnet-forget",
 })
 CAPABILITIES = frozenset({"tailnet-membership-v1", "tailnet-control-v1", "unix-inbound-v1"})
-DECISION_OPERATIONS = OPERATIONS | {"invite-decisions", "invite-withdraw"}
+DECISION_OPERATIONS = OPERATIONS | {"invite-decisions"}
 DECISION_CAPABILITIES = (CAPABILITIES - {"tailnet-control-v1"}) | {"tailnet-control-v2"}
 CONTROL_FRAME_MAX_BYTES = 1 << 20
 _ADMIT_DATA_KEYS = frozenset({"tailnetId", "spaceId", "inviteId", "owner", "deviceId", "peer"})

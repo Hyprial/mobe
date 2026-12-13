@@ -347,6 +347,9 @@ func validLegacyInvites(tn *Tailnet) bool {
 }
 
 func validLegacyReceipt(_ *Tailnet, r Receipt) bool {
+	if r.Op == "invite-withdraw" {
+		return false
+	}
 	return ValidateResult(r.Op, r.Result) == nil || (r.Op == "invite-create" && validateLegacyInviteCreateResult(r.Result) == nil)
 }
 
@@ -578,6 +581,12 @@ func ValidateResult(op string, data []byte) error {
 			return fail("BAD_REQUEST")
 		}
 		return nil
+	case "invite-withdraw":
+		var out WithdrawResult
+		if decodeFields(data, &out, true) != nil || !validWithdrawResult(out) {
+			return fail("BAD_REQUEST")
+		}
+		return nil
 	case "invite-create":
 		var out struct {
 			Invite InviteV3 `json:"invite"`
@@ -625,7 +634,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp:
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-withdraw", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp:
 		return true
 	}
 	return false
@@ -643,21 +652,14 @@ func ParseDecisionCommand(data []byte) (Request, error) {
 }
 
 func ValidateDecisionResult(op string, data []byte) error {
-	switch op {
-	case "invite-decisions":
+	if op == "invite-decisions" {
 		var out InviteDecisionsResult
 		if decodeFields(data, &out, true) != nil || !validInviteDecisionsResult(out) {
 			return fail("BAD_REQUEST")
 		}
-	case "invite-withdraw":
-		var out WithdrawResult
-		if decodeFields(data, &out, true) != nil || !validWithdrawResult(out) {
-			return fail("BAD_REQUEST")
-		}
-	default:
-		return ValidateResult(op, data)
+		return nil
 	}
-	return nil
+	return ValidateResult(op, data)
 }
 
 func parseVersion(data []byte, remote bool, version int) (Request, error) {
@@ -666,7 +668,8 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	if err := requireFields(data, reflect.TypeOf(Request{}), decisions); err != nil {
+	exact := decisions || r.Op == "invite-withdraw"
+	if err := requireFields(data, reflect.TypeOf(Request{}), exact); err != nil {
 		return r, err
 	}
 	var envelope map[string]json.RawMessage
@@ -684,7 +687,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		}
 		return r, fail(code)
 	}
-	decisionOp := decisions && (r.Op == "invite-decisions" || r.Op == "invite-withdraw")
+	decisionOp := decisions && r.Op == "invite-decisions"
 	if (!decisionOp && !IsOp(r.Op)) || !ID(r.RequestID, 128) {
 		return r, fail("BAD_REQUEST")
 	}
@@ -731,7 +734,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	case admissionFetchOp:
 		p = &AdmissionFetchParams{}
 	}
-	if err := decodeFields(r.Params, p, decisions); err != nil {
+	if err := decodeFields(r.Params, p, exact); err != nil {
 		return r, err
 	}
 	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
@@ -745,7 +748,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	}
 	var fields map[string]json.RawMessage
 	json.Unmarshal(r.Params, &fields)
-	if decisions {
+	if exact {
 		switch params := p.(type) {
 		case *CreateParams:
 			bound := fields["boundOwner"] != nil || fields["boundSubject"] != nil || fields["boundClientPublic"] != nil

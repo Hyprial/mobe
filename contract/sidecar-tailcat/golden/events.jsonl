@@ -37,3 +37,4 @@
 {"v":7,"event":"membership-result","requestId":"tailnet-forget-left-1","op":"tailnet-forget","data":{"forgotten":true,"tailnetId":"org-space"}}
 {"v":7,"event":"error","code":"LAST_AUTHORITY_REFUSED","message":"Membership operation failed.","requestId":"tailnet-forget-left-authority-1","op":"tailnet-forget"}
 {"v":7,"event":"exited"}
+{"v":7,"event":"membership-result","requestId":"withdraw","op":"invite-withdraw","data":{"tailnetId":"org-space","spaceId":"org-space","inviteId":"issued-1","generation":"invite-1","state":"withdrawn","withdrawn":true,"consumed":false,"owner":"","deviceId":"","peer":"","masterPublic":"","serverPublic":""}}
