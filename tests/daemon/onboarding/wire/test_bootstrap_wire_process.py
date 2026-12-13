@@ -8,6 +8,7 @@ service unit or production daemon.
 
 from __future__ import annotations
 
+import json
 import select
 import signal
 import subprocess
@@ -144,3 +145,33 @@ def test_local_operator_can_set_proxy_before_login_and_read_after_restart(root):
     finally:
         again.send_signal(signal.SIGTERM)
         _finish(again)
+
+
+def test_proxy_cli_on_bootstrap_socket(root):
+    env = isolated_environment(root.root)
+    env.pop("MOBE_OWNER", None)
+    env.update(MOBE_HOME=str(root.home), HARNESS_STATE_DIR=str(root.state))
+
+    def cli(*args, stdin="", code=0):
+        result = subprocess.run(
+            [sys.executable, "-m", "mobe.cli", "daemon", "proxy", *args, "--json"],
+            env=env, input=stdin, capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == code, result.stdout
+        assert "ambient.example" not in result.stdout
+        return json.loads(result.stdout)
+
+    process = _launch(root)
+    try:
+        assert cli("show")["source"] == "environment"
+        result = cli("set", "custom", "--stdin", "--no-proxy", ".example.org", stdin="http://localhost:3128\n")
+        assert result["revision"] == 1
+        assert cli("show") == result
+        stale = cli("set", "off", "--expected-revision", "0", code=1)
+        assert stale["code"] == "PROXY_REVISION_CONFLICT"
+        assert cli("reset") == {
+            "ok": True, "mode": "auto", "revision": 2, "source": "environment", "noProxy": [],
+        }
+    finally:
+        process.send_signal(signal.SIGTERM)
+        _finish(process)
