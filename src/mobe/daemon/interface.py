@@ -118,7 +118,7 @@ _FACADE_EXPORTS = {
     'DEFAULT_PROFILE': ('mobe.core.app.configuration.network_profile', 'DEFAULT_PROFILE'),
     'DaemonApplication': ('mobe.core.app.application', 'DaemonApplication'),
     'TailnetMaintenance': ('mobe.core.edge.services.forwarding.membership.maintenance', 'TailnetMaintenance'),
-    'OfflineMembership': ('mobe.core.edge.services.forwarding.membership.hardening.offline', 'OfflineMembership'),
+    'OfflineMembership': ('mobe.core.edge.services.tailnet', 'OfflineMembership'),
     'read_start_failures': ('mobe.core.app.application.start_backoff', 'read_start_failures'),
     'read_degraded_redemption': ('mobe.core.edge.services.tailnet', 'read_degraded_redemption'),
     'DaemonOwnershipBusy': ('mobe.kernel', 'DaemonOwnershipBusy'),

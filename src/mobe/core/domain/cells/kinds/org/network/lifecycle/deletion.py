@@ -77,6 +77,15 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from mobe.core.runtime.ports import (
+    AllLocal,
+    DeleteConfirmation,
+    LocalReferences,
+    Op,
+    RootSpace,
+    SubSpace,
+    TailnetError,
+)
 from mobe.kernel import atomic_json_write
 
 from .sub_orgs import (
@@ -130,14 +139,34 @@ def _refuse_live_sub_orgs(service: Any, org: str, space_id: str) -> None:
 
 
 def _tailnet_table(service: Any, space_id: str) -> dict[str, Any] | None:
+    from ..service import OrgNetworkError
+
     if service._network_isolated:
         return None
-    status = service._tailnet_call("membership-status", {})
-    rows = status.get("tailnets") if isinstance(status, dict) else None
-    for row in rows or []:
-        if isinstance(row, dict) and row.get("tailnetId") == space_id:
-            return row
-    return None
+    snapshot = service._tailnet_status(AllLocal())
+    if snapshot.source == "unavailable":
+        raise OrgNetworkError(
+            "MEMBERSHIP_NOT_INITIALIZED",
+            "Tailnet sidecar unavailable.",
+        )
+    row = snapshot.tailnet(space_id)
+    return row.to_dict() if row is not None else None
+
+
+def other_tailnet_ids(service: Any, *, exclude_org: str) -> tuple[str, ...]:
+    from ..create.sub_org import effective_tailnet_id
+
+    refs: list[str] = []
+    for other in service._orgs():
+        if other == exclude_org:
+            continue
+        other_space = service._require_space(other)
+        refs.append(
+            effective_tailnet_id(
+                service._fs, service._home, other, space_id=other_space.space_id
+            )
+        )
+    return tuple(refs)
 
 
 def _binding(tailnet: dict[str, Any] | None) -> dict[str, Any]:
@@ -217,24 +246,6 @@ def _public(operation: dict[str, Any]) -> dict[str, Any]:
     if record is not None:
         result["deletedRecord"] = record
     return result
-
-
-def _forget_tailnet(service: Any, space_id: str, operation_id: str) -> dict[str, Any]:
-    from ..service import OrgNetworkError
-
-    try:
-        return service._tailnet_call(
-            "tailnet-forget",
-            {
-                "operationId": f"forget-{operation_id}",
-                "tailnetId": space_id,
-                "orgDeleted": True,
-            },
-        )
-    except OrgNetworkError as error:
-        if error.code == "MEMBERSHIP_NOT_INITIALIZED":
-            return {"tailnetId": space_id, "forgotten": True, "absent": True}
-        raise
 
 
 def _validate_confirmation(
@@ -367,7 +378,6 @@ def execute_confirmed_deletion(
 
     from ..service import OrgNetworkError
     from ..state import finish_org_create
-    from mobe.core.runtime.ports import RootSpace
 
     path = deletion_journal_path(service._home, org)
     space_id = operation["spaceId"]
@@ -391,22 +401,45 @@ def execute_confirmed_deletion(
         _durable_write(path, operation)
     if operation["phase"] == "tailnet-pending":
         if operation.get("inheritedTailnet") is not None:
+            if getattr(service, "_tailnet", None) is not None:
+                service._tailnet_port().destroy(
+                    service._bind_scope(
+                        SubSpace(
+                            space_id=space_id,
+                            root_space_id=operation["inheritedTailnet"],
+                        )
+                    ),
+                    None,
+                    Op(operation_id=operation["operationId"]),
+                )
             operation["tailnetShutdown"] = None
             operation["revokedMembers"] = revoke_sub_org_members(
                 service, org, space_id
             )
         elif operation.get("expectedRevision") is not None:
+            target = service._bind_scope(RootSpace(space_id=space_id))
+            confirmation = DeleteConfirmation(
+                expected_revision=operation["expectedRevision"],
+                authority_device_id=operation.get("authorityDeviceId") or "",
+                device_ids=tuple(operation.get("deviceIds") or ()),
+                reason="org-delete",
+                confirmed=True,
+            )
+            op = Op(
+                operation_id=operation["operationId"],
+                deadline=service._membership_deadline("tailnet-shutdown"),
+            )
             try:
-                operation["tailnetShutdown"] = service._tailnet_call(
-                    "tailnet-shutdown",
-                    {
-                        "operationId": operation["operationId"],
-                        "tailnetId": space_id,
-                        "expectedRevision": operation["expectedRevision"],
-                        "confirmed": True,
-                        "reason": "org-delete",
-                    },
-                )
+                service._prepare_tailnet()
+                receipt = service._tailnet_port().destroy(target, confirmation, op)
+                operation["tailnetShutdown"] = receipt.to_result_dict()
+            except TailnetError as error:
+                wrapped = OrgNetworkError(error.code, str(error), error.details)
+                if wrapped.code == "REVISION_CONFLICT":
+                    operation["phase"] = "revision-conflict"
+                    operation["confirmed"] = False
+                    _durable_write(path, operation)
+                raise wrapped from error
             except OrgNetworkError as error:
                 if error.code == "REVISION_CONFLICT":
                     operation["phase"] = "revision-conflict"
@@ -414,6 +447,12 @@ def execute_confirmed_deletion(
                     _durable_write(path, operation)
                 raise
         else:
+            if getattr(service, "_tailnet", None) is not None:
+                service._tailnet_port().destroy(
+                    service._bind_scope(RootSpace(space_id=space_id)),
+                    None,
+                    Op(operation_id=operation["operationId"]),
+                )
             operation["tailnetShutdown"] = None
         operation["phase"] = "cleanup-pending"
         _durable_write(path, operation)
@@ -473,6 +512,7 @@ def depart_deleted_org(service: Any, org: str, space: Any) -> dict[str, Any] | N
     removal path.
     """
 
+    from ..binding import OrgFsError
     from ..service import OrgNetworkError
     from ..state import add_left_org
 
@@ -498,16 +538,34 @@ def depart_deleted_org(service: Any, org: str, space: Any) -> dict[str, Any] | N
             f"(see {MIGRATION_DOC})",
         )
     add_left_org(service._home, org)
-    if inherited_tailnet(service, org, space.space_id) is not None:
-        return {
-            "org": org,
-            "spaceId": space.space_id,
-            "phase": "complete",
-            "reason": "org-deleted",
-        }
     try:
-        _forget_tailnet(service, space.space_id, f"leave-{uuid.uuid4().hex}")
-    except OrgNetworkError as error:
+        inherited = inherited_tailnet(service, org, space.space_id)
+        if inherited is not None:
+            if getattr(service, "_tailnet", None) is not None:
+                service._tailnet_port().leave(
+                    service._bind_scope(
+                        SubSpace(space_id=space.space_id, root_space_id=inherited)
+                    ),
+                    "deleted",
+                    LocalReferences(),
+                    Op(operation_id=f"forget-leave-{uuid.uuid4().hex}"),
+                    clear_local_state=False,
+                )
+        elif not service._network_isolated:
+            other_refs = other_tailnet_ids(service, exclude_org=org)
+            if space.space_id not in other_refs:
+                service._prepare_tailnet()
+            service._tailnet_port().leave(
+                service._bind_scope(RootSpace(space_id=space.space_id)),
+                "deleted",
+                LocalReferences(other_tailnet_ids=other_refs),
+                Op(
+                    operation_id=f"forget-leave-{uuid.uuid4().hex}",
+                    deadline=service._membership_deadline("tailnet-forget"),
+                ),
+                clear_local_state=True,
+            )
+    except (OrgFsError, OrgNetworkError, TailnetError) as error:
         service._log(
             "warn",
             "org",
@@ -557,5 +615,6 @@ __all__ = [
     "deleted_org_record_path",
     "delete_org",
     "depart_deleted_org",
+    "other_tailnet_ids",
     "refuse_resurrected_org",
 ]

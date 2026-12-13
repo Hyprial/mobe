@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.ports import CellRuntimePort
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from ..network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.state import org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name

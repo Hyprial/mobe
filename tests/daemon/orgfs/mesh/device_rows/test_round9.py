@@ -213,7 +213,6 @@ def test_r9_removed_member_rows_are_inert_for_devices_people_and_peers(
             node_id="observer",
             owner=OWNER,
             invalid_devices=InvalidDeviceQuarantine(),
-            membership_request=sidecar.membership_request,
             tailnet=make_tailnet_service(home, rpc=sidecar.membership_request),
         )
         assert service.directory_peers() == {"alice-device": peer["address"]}

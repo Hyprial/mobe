@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from mobe.core.edge.services.forwarding.membership.settings import tailnet_settings
+from ..maintenance import tailnet_settings
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
     AllLocal,

@@ -1,4 +1,6 @@
-"""Tailnet departure lifecycle helpers (leave and revoke)."""
+"""Tailnet departure lifecycle helpers (leave, revoke, and destroy)."""
+
+from .destroy import destroy_tailnet
 
 from .journal import (
     commit_revoke,
@@ -20,6 +22,7 @@ __all__ = [
     "authority_pin",
     "clear_local_redemption",
     "commit_revoke",
+    "destroy_tailnet",
     "forget_removals",
     "identity_digest",
     "key_digests",

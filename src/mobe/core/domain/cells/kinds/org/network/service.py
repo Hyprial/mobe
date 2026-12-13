@@ -166,7 +166,6 @@ class OrgNetworkService(TailnetLifecycle):
         request_redial: Callable[[], None] | None = None,
         read_own_address: Callable[[], str | None] | None = None,
         forwarding_status: Callable[[], Mapping[str, Any] | None] | None = None,
-        membership_request: Callable[[str, dict], dict] | None = None,
         tailnet: TailnetPort | None = None,
         start_tailnet: Callable[[], None] | None = None,
         membership_timeout: float | None = None,
@@ -220,7 +219,6 @@ class OrgNetworkService(TailnetLifecycle):
         self._request_redial = request_redial
         self._read_own_address = read_own_address
         self._forwarding_status = forwarding_status
-        self._membership_request = membership_request
         self._tailnet = tailnet
         self._start_tailnet = start_tailnet
         self._membership_timeout = membership_timeout
@@ -707,7 +705,11 @@ class OrgNetworkService(TailnetLifecycle):
         if self._network_isolated and tailnet_id != space_id:
             return
         require_roster_write_authority(
-            self._tailnet_call, org, tailnet_id, inherited=tailnet_id != space_id
+            self._tailnet_status,
+            self._bind_scope,
+            org,
+            tailnet_id,
+            inherited=tailnet_id != space_id,
         )
 
     def publish_self(self) -> dict[str, Any]:

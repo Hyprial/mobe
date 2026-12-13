@@ -97,6 +97,8 @@ def _no_meta(space_id, path):
 
 
 def test_delete_error_is_actual_authorized_service_refusal(tmp_path):
+    from tests.support.tailnet_membership import make_tailnet_service
+
     service = object.__new__(OrgNetworkService)
     service._require_allows = lambda **kwargs: None
     service._home = tmp_path
@@ -104,7 +106,10 @@ def test_delete_error_is_actual_authorized_service_refusal(tmp_path):
     service._network_isolated = False
     service._require_space = lambda org: SimpleNamespace(space_id="space-mobe-dev")
     service._org_state = lambda org: "deleted"
-    service._tailnet_raw_call = lambda op, params: {"tailnets": []}
+    service._tailnet = make_tailnet_service(tmp_path, rpc=lambda op, params: {"tailnets": []})
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
     service._store = SimpleNamespace(orgs=lambda: [])
     service._fs = SimpleNamespace(read_text=_no_meta)
     case = example("org.delete", "already-deleted")
@@ -150,7 +155,6 @@ def test_repair_examples_match_real_recovery_and_create(tmp_path):
         node_id="node-1",
         owner="alice",
         invalid_devices=InvalidDeviceQuarantine(),
-        membership_request=rpc,
         tailnet=make_tailnet_service(tmp_path, rpc=rpc),
     )
     case = example("org.repair", "repairable-candidate")

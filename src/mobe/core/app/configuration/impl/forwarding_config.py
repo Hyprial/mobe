@@ -102,7 +102,7 @@ def daemon_forwarding_environment(
     from mobe.core.edge.adapters.transport.network.tailcat import TailcatSidecarError, locate_tailcat_sidecar
     from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, validate_managed_inbound_target
     from mobe.core.edge.services.forwarding.slots.store import SlotAssignments
-    from mobe.core.edge.services.forwarding.membership.settings import tailnet_settings
+    from mobe.core.edge.services.tailnet import tailnet_settings
 
     try:
         target = validate_managed_inbound_target(raw_target)

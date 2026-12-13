@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.settings import pin_authority
+from mobe.core.edge.services.tailnet import pin_authority
 from mobe.core.edge.services.tailnet import (
     EXPIRED_REDEMPTION_TEXT,
     TailnetService,

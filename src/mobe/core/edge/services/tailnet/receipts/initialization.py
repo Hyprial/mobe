@@ -14,11 +14,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from mobe.core.edge.services.forwarding.membership.hardening.rows import (
-    parse_updated_at,
-)
-from mobe.core.edge.services.forwarding.membership.settings import (
+from ..maintenance import (
     durable_json_write as atomic_json_write,
+    parse_updated_at,
     pin_authority,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError

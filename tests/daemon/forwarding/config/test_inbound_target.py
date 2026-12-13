@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 import mobe.core.edge.services.forwarding.policy as policy
-from mobe.core.edge.services.forwarding.membership import settings
+from mobe.core.edge.services.tailnet.maintenance import settings
 from mobe.core.edge.services.forwarding.policy import (
     ForwardingSidecarError,
     inbound_listener_from_target,

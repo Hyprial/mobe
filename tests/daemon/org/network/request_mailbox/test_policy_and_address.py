@@ -273,7 +273,6 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         invalid_devices=InvalidDeviceDiagnostics(),
         map_peer=lambda _p, _a: 41000,
         read_own_address=lambda: authority.local["address"],
-        membership_request=tracked_membership_request,
         tailnet=make_tailnet_service(
             owner_home,
             rpc=tracked_membership_request,
@@ -322,7 +321,6 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         invalid_devices=InvalidDeviceDiagnostics(),
         map_peer=lambda _p, _a: 41000,
         read_own_address=lambda: member_sidecar.local["address"],
-        membership_request=member_sidecar.membership_request,
         tailnet=make_tailnet_service(
             member_home,
             rpc=member_sidecar.membership_request,
@@ -458,7 +456,6 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             invalid_devices=InvalidDeviceDiagnostics(),
             map_peer=lambda _p, _a: 41000,
             read_own_address=lambda: authority.local["address"],
-            membership_request=authority.membership_request,
             tailnet=make_tailnet_service(
                 owner_home,
                 rpc=authority.membership_request,
@@ -529,7 +526,6 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             invalid_devices=InvalidDeviceDiagnostics(),
             map_peer=lambda _p, _a: 41000,
             read_own_address=lambda: authority.local["address"],
-            membership_request=authority.membership_request,
             tailnet=make_tailnet_service(
                 owner_home,
                 rpc=authority.membership_request,
@@ -591,7 +587,6 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 invalid_devices=InvalidDeviceDiagnostics(),
                 map_peer=lambda _p, _a: 41000,
                 read_own_address=lambda: authority.local["address"],
-                membership_request=status_fn,
                 tailnet=make_tailnet_service(
                     owner_home,
                     rpc=status_fn,
@@ -677,7 +672,6 @@ def test_policy_operation_lock_serializes_concurrent_enable_and_close(
         invalid_devices=InvalidDeviceDiagnostics(),
         map_peer=lambda _p, _a: 41000,
         read_own_address=lambda: authority.local["address"],
-        membership_request=authority.membership_request,
         tailnet=make_tailnet_service(
             owner_home,
             rpc=authority.membership_request,

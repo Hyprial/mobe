@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.edge.services.forwarding.membership import (
-    offline_rows,
-    space_skip_reason,
-)
 from mobe.core.edge.services.tailnet import (
     TailnetService,
+    offline_rows,
+    space_skip_reason,
     startup_exclusions,
     validate_managed_listeners,
 )

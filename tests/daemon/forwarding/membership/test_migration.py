@@ -1,5 +1,5 @@
 from mobe.core.edge.services import tailnet
-from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+from mobe.core.edge.services.tailnet import durable_json_write
 from mobe.core.edge.services.tailnet import TailnetService, degraded_redemption_path
 from mobe.core.runtime.ports import Op, RedeemInvite, ResumeReceipt, RootSpace
 from mobe.core.app.composition.tailnet.startup import build_tailnet_service, migrate_for_app
@@ -34,7 +34,7 @@ def test_legacy_missing_derived_map_is_migration_only():
 
 
 def test_ambiguous_authority_requires_explicit_pin():
-    from mobe.core.edge.services.forwarding.membership.hardening.authority import select_authority
+    from mobe.core.edge.services.tailnet import select_authority
     rows = [dict(row(), masterPublic='m'), dict(row('two'), masterPublic='n')]
     with pytest.raises(ForwardingSidecarError) as exc:
         select_authority(rows, owner='alice', pin=None)

@@ -337,10 +337,11 @@ def _service(
         "now": lambda: TEST_NOW,
     }
     defaults.update(overrides)
-    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+    membership_rpc = defaults.pop("membership_request", None)
+    if "tailnet" not in defaults and membership_rpc is not None:
         defaults["tailnet"] = make_tailnet_service(
             home,
-            rpc=defaults["membership_request"],
+            rpc=membership_rpc,
             own_address=defaults.get("read_own_address"),
         )
     return OrgNetworkService(

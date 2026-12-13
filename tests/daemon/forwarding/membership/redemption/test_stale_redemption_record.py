@@ -18,7 +18,7 @@ from mobe.core.app.composition.tailnet.startup import build_tailnet_service, mig
 from mobe.core.edge.services import tailnet
 from mobe.core.edge.services.tailnet import EXPIRED_REDEMPTION_TEXT, degraded_redemption_path
 from mobe.core.edge.services.tailnet.lifecycle import join as tailnet_join
-from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+from mobe.core.edge.services.tailnet import durable_json_write
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 
 

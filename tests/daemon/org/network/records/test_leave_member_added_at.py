@@ -72,7 +72,6 @@ def _service(
         home=home,
         node_id=node_id,
         owner=owner,
-        membership_request=sidecar.membership_request,
         tailnet=make_tailnet_service(
             home,
             rpc=sidecar.membership_request,

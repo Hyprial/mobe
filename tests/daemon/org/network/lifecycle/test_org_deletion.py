@@ -22,7 +22,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.domain.cells.kinds.org.network.state import begin_org_create
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import ORG_META_DOC, DirectoryDevice
 
@@ -80,10 +80,11 @@ def _service(
         "now": lambda: NOW,
     }
     defaults.update(overrides)
-    if "tailnet" not in defaults and defaults.get("membership_request") is not None:
+    membership_rpc = defaults.pop("membership_request", None)
+    if "tailnet" not in defaults and membership_rpc is not None:
         defaults["tailnet"] = make_tailnet_service(
             home,
-            rpc=defaults["membership_request"],
+            rpc=membership_rpc,
             own_address=defaults.get("read_own_address"),
         )
     return OrgNetworkService(

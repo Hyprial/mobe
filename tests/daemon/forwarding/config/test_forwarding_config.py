@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.configuration.impl.forwarding_config import ForwardingConfigurationError, daemon_forwarding_environment
-from mobe.core.edge.services.forwarding.membership.settings import private_inbound
+from mobe.core.edge.services.tailnet import private_inbound
 from mobe.core.edge.services.forwarding.slots import slot_pool_size, slot_socket_paths
 from mobe.core.edge.adapters.transport.network.tailcat import BINARY_ENV
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, device_key_path, write_device_record

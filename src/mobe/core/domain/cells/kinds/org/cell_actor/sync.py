@@ -22,7 +22,7 @@ from mobe.core.domain.cells.model import (
 )
 from mobe.core.domain.cells.org.params import MAX_ORG_MEMBERS
 from mobe.core.domain.cells.ports import CellRuntimePort, CellSpec
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from ..network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     compute_sub_org_roster_status,
     read_sub_org_cell_binding,

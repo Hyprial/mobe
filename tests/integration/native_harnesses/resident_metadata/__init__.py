@@ -338,6 +338,14 @@ HISTORICAL_ROWS = frozenset(
         "core/edge/api/request_catalog/feed/examples.py",
         "core/app/composition/cell_delivery/records.py",
         "daemon/impl/forwarding/membership/removal.py",
+        "daemon/impl/forwarding/membership/hardening/__init__.py",
+        "daemon/impl/forwarding/membership/hardening/authority.py",
+        "daemon/impl/forwarding/membership/hardening/left_orgs.py",
+        "daemon/impl/forwarding/membership/hardening/offline.py",
+        "daemon/impl/forwarding/membership/hardening/rows.py",
+        "daemon/impl/forwarding/membership/hardening/spaces.py",
+        "daemon/impl/forwarding/membership/hardening/store.py",
+        "daemon/impl/forwarding/membership/settings.py",
     }
 )
 

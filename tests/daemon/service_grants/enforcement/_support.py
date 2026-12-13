@@ -156,7 +156,6 @@ class Harness:
             node_id=member.device_id,
             owner=member.owner,
             store=self.store,
-            membership_request=rpc,
             tailnet=make_tailnet_service(
                 self.homes[member.owner],
                 rpc=rpc,

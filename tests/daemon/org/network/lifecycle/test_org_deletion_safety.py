@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 

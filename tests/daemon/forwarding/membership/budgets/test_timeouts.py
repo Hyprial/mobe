@@ -61,10 +61,16 @@ def test_wire_timeout_reports_operation_leg_and_effective_budget(monkeypatch, op
     def failed_request(op, params):
         raise raised.value
 
+    from pathlib import Path
+    from mobe.core.edge.services.tailnet import TailnetService
+
     service = object.__new__(OrgNetworkService)
-    service._membership_request = failed_request
+    service._tailnet = TailnetService(home=Path("."), rpc=failed_request)
+    service._start_tailnet = None
+    service._membership_timeout = None
+    service._join_budget = None
     with pytest.raises(OrgNetworkError) as wrapped:
-        service._tailnet_call(op, {})
+        service._tailnet_status()
     assert _translate(wrapped.value).data == raised.value.details
 
 
@@ -115,15 +121,22 @@ def test_ipc_actor_wire_complete_three_proxy_exchanges(
         if actor
         else controller
     )
+    from mobe.core.edge.services.tailnet import TailnetService
+
     app = SimpleNamespace(
         mobe_home=tmp_path, node_id="node", owner="owner",
         _require_orgfs_runtime=lambda: SimpleNamespace(facade=object()),
         _start_forwarding_supervisor=lambda: None,
         _forwarding_supervisor=owner,
+        _tailnet_service=TailnetService(home=tmp_path, get_supervisor=lambda: owner),
     )
     try:
         service = _request_service(app)
-        assert service._membership_request("invite-redeem", {}) == {"ok": True}
-        assert service._membership_request("member-announce", {}) == {"ok": True}
+        assert service._tailnet._rpc.request(
+            "invite-redeem", {}, deadline=service._membership_deadline("invite-redeem")
+        ) == {"ok": True}
+        assert service._tailnet._rpc.request(
+            "member-announce", {}, deadline=service._membership_deadline("member-announce")
+        ) == {"ok": True}
     finally:
         owner.close()

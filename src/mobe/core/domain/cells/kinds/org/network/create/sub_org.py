@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from ..state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_directory_space
 from mobe.core.domain.cells.kinds.org.network.lifecycle.authority import authority_devices
 from mobe.core.domain.cells.kinds.org.network.policy import roles_from_space
@@ -913,7 +913,7 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
     items: list[dict[str, Any]] = []
     orgs = service._orgs()
     authority = (
-        authority_devices(service._tailnet_call, service._log, service._node_id)
+        authority_devices(service._tailnet_status, service._log, service._node_id)
         if orgs
         else {}
     )

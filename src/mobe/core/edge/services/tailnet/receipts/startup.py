@@ -8,15 +8,13 @@ from pathlib import Path
 from typing import Any
 import uuid
 
-from mobe.core.edge.services.forwarding.membership.hardening.authority import (
-    select_authority,
-)
-from mobe.core.edge.services.forwarding.membership.hardening.spaces import (
+from ..maintenance import (
     SKIP_NO_ROWS,
     SKIP_SPACE_MISSING,
+    select_authority,
+    store_tailnets,
+    tailnet_settings,
 )
-from mobe.core.edge.services.forwarding.membership.hardening.store import store_tailnets
-from mobe.core.edge.services.forwarding.membership.settings import tailnet_settings
 from mobe.core.edge.services.forwarding.policy import (
     ForwardingSidecarError,
     is_managed_private_inbound_listener,

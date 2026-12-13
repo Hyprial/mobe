@@ -82,7 +82,7 @@ def sidecar_row(row: dict) -> dict:
 def legacy_pending_receipt(node, space, rows, *, authority_device, last_error=None):
     """Write a receipt exactly as 0.5.5.1 left it: params replayed verbatim on every start."""
     import hashlib
-    from mobe.core.edge.services.forwarding.membership.settings import durable_json_write
+    from mobe.core.edge.services.tailnet import durable_json_write
     members = [sidecar_row(row) for row in rows]
     authority = next(row for row in members if row['deviceId'] == authority_device)
     params = {'operationId': 'migration-' + hashlib.sha256(space.encode()).hexdigest(),

@@ -7,13 +7,17 @@
 #   them into TailnetPort with immutable typed inputs and receipts.
 # Decision record (tailnet-module-unification slice 3, 2026-12-13):
 # - Composes TailnetLeavePort and TailnetRevokePort into TailnetPort.
+# Decision record (tailnet-module-unification slice 4, 2026-12-13):
+# - Adds narrow TailnetAdmissionPort (fetch_admission_description) and composes
+#   TailnetDestroyPort and TailnetAdmissionPort into TailnetPort.
 """Runtime Protocols for the unified daemon tailnet lifecycle module."""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, Protocol
 
-from .departure import TailnetLeavePort, TailnetRevokePort
+from .departure import TailnetDestroyPort, TailnetLeavePort, TailnetRevokePort
 
 from .types import (
     AuthoritySeed,
@@ -125,6 +129,17 @@ class TailnetJoinPort(Protocol):
     ) -> JoinReceipt: ...
 
 
+class TailnetAdmissionPort(Protocol):
+    """Authorized read-only fetch of a committed space admission description."""
+
+    def fetch_admission_description(
+        self,
+        target: Binding,
+        space_id: str,
+        deadline: float | None = None,
+    ) -> Mapping[str, Any]: ...
+
+
 class TailnetPort(
     TailnetBindPort,
     TailnetStatusPort,
@@ -133,14 +148,18 @@ class TailnetPort(
     TailnetJoinPort,
     TailnetLeavePort,
     TailnetRevokePort,
+    TailnetDestroyPort,
+    TailnetAdmissionPort,
     Protocol,
 ):
     """Combined tailnet capability surface injected into org/app callers."""
 
 
 __all__ = [
+    "TailnetAdmissionPort",
     "TailnetBindPort",
     "TailnetCreatePort",
+    "TailnetDestroyPort",
     "TailnetDeviceKeyPort",
     "TailnetInvitePort",
     "TailnetJoinPort",

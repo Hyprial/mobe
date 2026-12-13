@@ -22,7 +22,7 @@ import time
 from typing import Any
 import uuid
 
-from mobe.core.edge.services.forwarding.membership.settings import (
+from ..maintenance import (
     durable_json_write,
     pin_authority,
     tailnet_settings,

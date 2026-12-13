@@ -20,7 +20,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
-from mobe.core.edge.services.forwarding.membership.hardening.left_orgs import read_left_orgs
+from mobe.core.domain.cells.kinds.org.network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.domain.cells.kinds.org.org_directory import ORG_META_DOC, DirectoryDevice
 
@@ -89,7 +89,6 @@ def _service(
         home=home,
         node_id=node_id,
         owner=owner,
-        membership_request=sidecar.membership_request,
         tailnet=make_tailnet_service(
             home,
             rpc=sidecar.membership_request,

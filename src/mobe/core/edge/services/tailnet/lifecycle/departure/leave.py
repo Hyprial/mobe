@@ -15,7 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mobe.core.edge.services.forwarding.membership.settings import tailnet_settings
+from ...maintenance import tailnet_settings
 from mobe.core.runtime.ports import (
     Binding,
     LeaveReason,
