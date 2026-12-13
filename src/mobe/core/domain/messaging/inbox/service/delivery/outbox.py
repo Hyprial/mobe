@@ -152,13 +152,6 @@ class InboxServiceOutboxMixin:
         )
         self._prune_system_notices_locked(keep_message_id=notice.message_id)
         return cursor
-    def _has_system_notice(self, message_id: str) -> bool:
-        return (
-            self._db.execute(
-                "SELECT 1 FROM system_notices WHERE message_id = ?", (message_id,)
-            ).fetchone()
-            is not None
-        )
     @_synchronized
     def system_notices(self, recipient: str) -> tuple[InboxMessage, ...]:
         rows = self._db.execute(

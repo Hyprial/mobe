@@ -7,13 +7,13 @@ import json
 
 import pytest
 
-from mobe.core.app.composition.cell_delivery.records import OwnerDeviceRecords
 from mobe.core.app.composition.cells.spaces import CellSpaces, OWNER_HOME_KIND, OWNER_HOME_NAME
-from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
+from mobe.core.domain.cells.kinds.user.interface import DeviceEvent, OwnerDeviceRecords
 from mobe.core.domain.cells.kinds.user.user_key import crypto
 from mobe.core.domain.cells.model import CellError
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsDeviceRecordStore
 from tests.daemon.orgfs.mesh.replication.state_support import open_state_peers
 
 OWNER = CellIdentity("user:u.12345678-1234-4321-8123-123456789abc", "https://id.example", "user:alice", True)
@@ -58,7 +58,13 @@ class OwnerOperations:
         return identity == self.identity and self.required <= records <= self.authorized
 
     def store(self, fs):
-        return OwnerDeviceRecords(fs, OWNER, authorize_write=self.write, verify_history=self.verify)
+        return OwnerDeviceRecords(
+            OrgFsDeviceRecordStore(fs),
+            OWNER,
+            spaces=CellSpaces(fs),
+            authorize_write=self.write,
+            verify_history=self.verify,
+        )
 
 
 def test_reads_union_and_writes_only_the_lowest_private_space():
@@ -106,7 +112,6 @@ def test_old_orgfs_device_file_reopens_and_new_writes_keep_its_bytes():
 
 
 def test_domain_rechecks_home_membership_before_approving_a_projection():
-    from mobe.core.domain.cells.kinds.user.interface import OwnerDeviceRecords as DeviceHistory
     from mobe.core.domain.cells.ports import SpaceRef
 
     first = SpaceRef("a", OWNER.writer, "owner-home")
@@ -126,7 +131,7 @@ def test_domain_rechecks_home_membership_before_approving_a_projection():
 
     operations = OwnerOperations()
     projection = ChangedMembership()
-    records = DeviceHistory(projection, OWNER, spaces=projection, authorize_write=operations.write,
+    records = OwnerDeviceRecords(projection, OWNER, spaces=projection, authorize_write=operations.write,
                             verify_history=lambda *_: pytest.fail("partial history was submitted"))
     with pytest.raises(CellError) as refused:
         records.registry()
