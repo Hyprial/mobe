@@ -518,7 +518,7 @@ EXAMPLES = (
                 "not-a-feed-ref",
                 "a web address is not a mobe feed reference",
                 {"ref": "https://example.com/feed/1"},
-                "FEED_REF_INVALID",
+                ipc_errors.FEED_REF_INVALID,
                 "the reference is not a mobe feed reference",
                 {"ref": "https://example.com/feed/1"},
             ),

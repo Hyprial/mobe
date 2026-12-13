@@ -40,6 +40,9 @@ would send a PROXY v2 preface, because Magpie answers such a connection with 400
 Decision (feed/recap #746 Slice 3, 2026-12-13): BLOCK_NOT_FOUND and
 BLOCK_NOT_PUBLISHABLE join the frozen set as ``conversations.block.edit`` and
 ``feed.blocks.publish`` become live daemon handlers.
+
+Decision (feed/recap #746 Slice 4c, 2026-12-13): FEED_REF_INVALID joins the
+frozen set as ``feed.blocks.ref.resolve`` becomes a live daemon handler.
 """
 
 from __future__ import annotations
@@ -113,6 +116,7 @@ FROZEN_CODES = frozenset(
         "CONVERSATION_NOT_MEMBER",
         "BLOCK_NOT_FOUND",
         "BLOCK_NOT_PUBLISHABLE",
+        "FEED_REF_INVALID",
         "AGENT_NOT_FOUND",
         "INVALID_AGENT_NAME",
         "AGENT_SECRET_RESOLUTION_FAILED",
