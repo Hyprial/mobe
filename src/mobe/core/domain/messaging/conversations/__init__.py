@@ -13,12 +13,17 @@ ports, cells and OrgFS, never the inbox engine or composition;
 (``conversations.read``: heads, list cursors, the thread filter and the queue
 threads) is pure and is what ``conversations.*`` consumes.
 Since plan slice RM1 the record is the read model of ``conversations.*``:
-``ConversationDocuments`` reads a conversation's record segments as one
-document and ``conversations.merge`` folds it with the queue rows the
+``ConversationDocuments`` reads each conversation file and ``conversations.merge`` folds it with the queue rows the
 record lacks.
 """
 
 from mobe.core.domain.messaging.conversations.bodies import ConversationBodies
+from mobe.core.domain.messaging.conversations.record.blocks import (
+    ENTRY_MAX_BYTES, block_path, read_blocks, update_blocks,
+)
+from mobe.core.domain.messaging.conversations.record.kinds import (
+    direct_metadata, posted_block, recap_fields,
+)
 from mobe.core.domain.messaging.conversations.document import ConversationDocuments
 from mobe.core.domain.messaging.conversations.keys import (
     DIRECT_KINDS,
@@ -67,7 +72,7 @@ from mobe.core.domain.messaging.conversations.record import (
     RecordUnavailable,
     Redaction,
     RetentionFor,
-    SegmentStore,
+    BlockStore,
     ThreadIdFor,
     conversation_attribution,
     conversation_cell_id,
@@ -79,6 +84,13 @@ from mobe.core.domain.messaging.conversations.record import (
 )
 
 __all__ = [
+    "ENTRY_MAX_BYTES",
+    "block_path",
+    "direct_metadata",
+    "posted_block",
+    "read_blocks",
+    "recap_fields",
+    "update_blocks",
     "CONVERSATION_KIND",
     "DIRECT_KINDS",
     "DIRECT_SEED_TAG",
@@ -104,7 +116,7 @@ __all__ = [
     "RecordUnavailable",
     "Redaction",
     "RetentionFor",
-    "SegmentStore",
+    "BlockStore",
     "ThreadIdFor",
     "conversation_attribution",
     "conversation_cell_id",

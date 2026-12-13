@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from mobe.core.domain.messaging.conversations.record.contracts import RecordRef, parse_segment
+from mobe.core.domain.messaging.conversations.record.contracts import RecordEntry, RecordRef
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from tests.support.golden.app import NODE, OWNER_USER
 
@@ -68,7 +68,8 @@ def check_archived_bodies(home: Path, message_id: str) -> list[str]:
                 ref = RecordRef.parse(address)
                 assert ref is not None
                 content, _ = store.facade.read_text(ref.space_id, ref.path)
-                entry = parse_segment(content)[ref.key]
+                entry = next(item for line in content.splitlines()
+                             if (item := RecordEntry.from_line(line)) is not None and item.key == ref.key)
                 assert (entry.message_id, entry.source, entry.sender, entry.recipient, entry.conversation_id) == (
                     message_id, table, sender, recipient, conv,
                 )

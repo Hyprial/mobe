@@ -115,8 +115,8 @@ def test_interaction_rows_are_recorded_read_back_and_then_granted(app, tmp_path)
     assert {line["cellId"] for line in lines} == {CELL}
     bodies = inbox_bodies(_database(app))
     assert all(bodies[m]["granted"] and not bodies[m]["dropped"] for m in ("m-1", "m-2"))
-    written = fs.listdir(home, "cells/conversation")
-    assert [node.name for node in written] == [CELL]
+    written = fs.listdir(home, "conversations")
+    assert [node.name for node in written] == [f"{CELL}.blocks"]
     assert not any(node.name.endswith(".json") for node in written)
 
 

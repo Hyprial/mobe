@@ -109,9 +109,9 @@ def _recorded_messages(fs: Any) -> set[str]:
     assert space is not None, "no owner-home space was created"
     lines = [
         line
-        for cell in fs.listdir(space, "cells/conversation")
-        if cell.kind == "dir"
-        for line in record_lines(fs, space, cell.name)
+        for cell in fs.listdir(space, "conversations")
+        if cell.kind == "doc" and cell.name.endswith(".blocks")
+        for line in record_lines(fs, space, cell.name.removesuffix(".blocks"))
     ]
     return {
         str(json.loads(base64.b64decode(line["body"])).get("message"))

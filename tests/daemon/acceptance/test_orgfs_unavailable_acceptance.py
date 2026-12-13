@@ -138,13 +138,13 @@ def test_messages_flow_with_orgfs_down_and_records_catch_up(
     assert (caught_up.recorded, caught_up.granted) == (owed, owed)
     space = home_space(cells.inner)
     assert space is not None
-    entries = cells.inner.listdir(space, "cells/conversation")
-    assert all(cell.kind == "dir" for cell in entries)
+    entries = cells.inner.listdir(space, "conversations")
+    assert all(cell.kind == "doc" and cell.name.endswith(".blocks") for cell in entries)
     recorded = {
         line.get("messageId")
         for cell in entries
-        if cell.kind == "dir"
-        for line in record_lines(cells.inner, space, cell.name)
+        if cell.kind == "doc" and cell.name.endswith(".blocks")
+        for line in record_lines(cells.inner, space, cell.name.removesuffix(".blocks"))
     }
     assert {request, reply_id, from_user, to_user} <= recorded
     granted = body_columns(app)
