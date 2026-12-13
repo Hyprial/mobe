@@ -76,7 +76,6 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED: 403,
     ipc_errors.STALE_SESSION: 403,
     ipc_errors.SESSION_SUPERSEDED: 403,
-    ipc_errors.INVALID_SESSION_SOURCE: 403,
 }
 
 #: Codes a safe-read client may retry after backoff (the server itself never

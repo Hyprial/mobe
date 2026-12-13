@@ -149,7 +149,6 @@ _ERRORS = (
     MethodError(ipc_errors.SENDER_NOT_AUTHENTICATED, _CLAIMED_IDENTITY),
     MethodError(ipc_errors.STALE_SESSION),
     MethodError(ipc_errors.SESSION_SUPERSEDED),
-    MethodError(ipc_errors.INVALID_SESSION_SOURCE),
 )
 
 PENDING_BATCH_SPEC = MethodSpec(

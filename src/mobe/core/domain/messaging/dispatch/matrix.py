@@ -28,7 +28,6 @@ from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mobe.kernel import ipc_errors
 
 if TYPE_CHECKING:
     from mobe.identity import RuntimeCapability
@@ -194,33 +193,6 @@ class LaunchChoice:
             "probes": [r.to_json() for r in self.readings],
             "selected": candidate_json(self.selected),
             "probed": self.probed,
-        }
-
-
-class NoCapableHarness(RuntimeError):
-    """Retained for the stable IPC error code; selection no longer raises it.
-
-    A static tier pool always yields its first candidate, so "not capable" is
-    not a selection outcome any more.  The class (and its code) stay because
-    callers and the error-code registry still name it; removing the code would
-    be a wire-contract change unrelated to this policy.
-    """
-
-    code = ipc_errors.DISPATCH_NO_CAPABLE_HARNESS
-
-    def __init__(
-        self,
-        tier: str,
-        readings: tuple[ProbeReading, ...],
-        *,
-        candidates: tuple[Candidate, ...] | None = None,
-    ):
-        super().__init__(f"no capable harness for tier {tier!r}")
-        self.data = {
-            "tier": tier,
-            "candidates": [candidate_json(c) for c in (candidates or TIERS[tier])],
-            "probes": [r.to_json() for r in readings],
-            "selected": None,
         }
 
 

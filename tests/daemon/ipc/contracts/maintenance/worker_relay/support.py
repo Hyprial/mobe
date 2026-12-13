@@ -68,7 +68,6 @@ REACHABLE_INNER_ERRORS = frozenset(
         ipc_errors.ENFORCEMENT_SCOPE_INVALID,
         ipc_errors.INBOX_BATCH_SPILL_UNAVAILABLE,
         ipc_errors.INVALID_AGENT_NAME,
-        ipc_errors.INVALID_SESSION_SOURCE,
         ipc_errors.MESSAGE_BODY_UNAVAILABLE,
         ipc_errors.MESSAGE_REPLY_RESOURCES_UNSUPPORTED,
         ipc_errors.MESSAGE_REPLY_UNAVAILABLE,
