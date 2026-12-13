@@ -584,14 +584,17 @@ the record, there is no separate list.
   method is implemented; implementing it replaces the binding and keeps the
   declaration.
 
-The declared-only methods are `conversations.block.edit`,
-`conversations.members.publish.set`, `conversations.recaps.list`,
+The declared-only methods are `conversations.recaps.list`,
 `conversations.recap.status`, `conversations.recap.request`,
 `conversations.recap.tags.add`, `conversations.unread.list`,
 `conversations.read.mark`, `conversations.title.set`, `conversations.find`,
-the `feed.*`, `feed.blocks.*`, `notifications.*` and `avatar.*` families, `agent.library.list`,
-`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
-and `autoupdate.history`.
+the `notifications.*` and `avatar.*` families, `agent.library.list`,
+`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`,
+`autoupdate.history` and the ten original post-based feed operations.
+
+Of the new block operations, `conversations.block.edit`,
+`conversations.members.publish.set` and `feed.blocks.publish` are live.
+The other nine `feed.blocks.*` operations are declared only.
 
 Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
 `avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a

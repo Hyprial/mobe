@@ -22,7 +22,22 @@ from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, block_path, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import (
-    direct_metadata, posted_block, recap_fields,
+    BlockEdit,
+    BlockOverlays,
+    BlockPublish,
+    EMPTY_OVERLAYS,
+    PublishRight,
+    apply_block_overlay,
+    direct_metadata,
+    edit_key,
+    effective_can_publish,
+    merge_overlays,
+    parse_block_overlays,
+    posted_block,
+    publish_key,
+    publish_right_key,
+    recap_fields,
+    tags_for,
 )
 from mobe.core.domain.messaging.conversations.document import ConversationDocuments
 from mobe.core.domain.messaging.conversations.keys import (
@@ -84,12 +99,25 @@ from mobe.core.domain.messaging.conversations.record import (
 )
 
 __all__ = [
+    "BlockEdit",
+    "BlockOverlays",
+    "BlockPublish",
+    "EMPTY_OVERLAYS",
     "ENTRY_MAX_BYTES",
+    "PublishRight",
+    "apply_block_overlay",
     "block_path",
     "direct_metadata",
+    "edit_key",
+    "effective_can_publish",
+    "merge_overlays",
+    "parse_block_overlays",
     "posted_block",
+    "publish_key",
+    "publish_right_key",
     "read_blocks",
     "recap_fields",
+    "tags_for",
     "update_blocks",
     "CONVERSATION_KIND",
     "DIRECT_KINDS",
