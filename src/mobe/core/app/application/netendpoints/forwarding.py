@@ -43,7 +43,7 @@ import os
 from pathlib import Path
 import time
 from typing import TYPE_CHECKING, Any
-from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, ipc_errors
+from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.correlation.bounded_cadence import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
@@ -632,18 +632,36 @@ class _ForwardingOpsMixin:
             durationMs=int((time.monotonic() - started_at) * 1000),
         )
 
-    def _retry_degraded_redemption_throttled(self) -> None:
+    def _retry_degraded_redemption_throttled(
+        self,
+        *,
+        deadline: float | None = None,
+        now_ms: int | None = None,
+    ) -> bool:
         """Finish a degraded pending invite redemption once its backoff allows.
 
-        The backoff and the durable record live in
-        ``membership.migration``; this only binds them to the app.
+        Delegates to the per-home TailnetService so bounded backoff, durable
+        receipt handling, logging, and deadlines live in one owner.
         """
 
-        from mobe.core.edge.services.forwarding.membership.migration import (
-            retry_degraded_redemption,
+        if (
+            getattr(self, "_tailnet_service", None) is None
+            and getattr(self, "mobe_home", None) is None
+        ):
+            return False
+        service = _ForwardingOpsMixin._require_tailnet_service(self)
+        effective_deadline = (
+            MEMBERSHIP_BUDGETS["invite-redeem"].seconds
+            if deadline is None
+            else deadline
         )
-
-        retry_degraded_redemption(self)
+        return bool(
+            service.retry_degraded_redemption(
+                deadline=effective_deadline,
+                now_ms=now_ms,
+                log=getattr(self, "_log", None),
+            )
+        )
 
     def _membership_redemption_projection(self) -> dict[str, object] | None:
         """The degraded-redemption record for the ``ps`` daemon block."""

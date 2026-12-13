@@ -6,9 +6,11 @@ from __future__ import annotations
 import json
 from types import SimpleNamespace
 
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
+from mobe.core.app.composition.tailnet import build_tailnet_service
 from mobe.core.edge.services import tailnet
 from mobe.core.edge.services.tailnet import degraded_redemption_path
-from mobe.core.edge.services.forwarding.membership import migration
+from mobe.core.edge.services.tailnet.lifecycle import join as tailnet_join
 
 
 def _receipt(home, tailnet_id: str, invite_id: str, code: str | None) -> None:
@@ -31,7 +33,9 @@ def _app(home, calls: list[str]):
         calls.append(op)
         raise AssertionError('a stale invite must not be replayed')
 
-    return SimpleNamespace(mobe_home=home, _forwarding_supervisor=SimpleNamespace(membership_request=rpc))
+    app = SimpleNamespace(mobe_home=home, _forwarding_supervisor=SimpleNamespace(membership_request=rpc))
+    app._tailnet_service = build_tailnet_service(app)
+    return app
 
 
 def test_a_retryable_record_over_a_stale_receipt_turns_stale_after_one_tick(tmp_path, monkeypatch):
@@ -46,16 +50,26 @@ def test_a_retryable_record_over_a_stale_receipt_turns_stale_after_one_tick(tmp_
     calls: list[str] = []
     app = _app(tmp_path, calls)
 
-    migration.retry_degraded_redemption(app)
+    _ForwardingOpsMixin._retry_degraded_redemption_throttled(app)
     held = tailnet.read_degraded_redemption(tmp_path)
     assert held['code'] == 'INVITE_EXPIRED' and held['retryable'] is False
     assert held['nextAttemptAtMs'] is None
 
     reads = []
-    original = tailnet.read_receipts
-    monkeypatch.setattr(tailnet, 'read_receipts', lambda home: reads.append(1) or original(home))
+    original_read_receipt = tailnet_join.read_receipt
+    original_read_receipts = tailnet_join.read_receipts
+    monkeypatch.setattr(
+        tailnet_join,
+        'read_receipt',
+        lambda home, tailnet_id: reads.append(('one', tailnet_id)) or original_read_receipt(home, tailnet_id),
+    )
+    monkeypatch.setattr(
+        tailnet_join,
+        'read_receipts',
+        lambda home: reads.append(('all', home)) or original_read_receipts(home),
+    )
     for _ in range(20):
-        migration.retry_degraded_redemption(app)
+        _ForwardingOpsMixin._retry_degraded_redemption_throttled(app)
     assert reads == [] and calls == []
 
 
@@ -79,8 +93,9 @@ def test_a_record_written_before_retryable_existed_is_read_by_its_code(tmp_path,
     assert record['retryable'] is False and record['nextAttemptAtMs'] is None
 
     reads = []
-    monkeypatch.setattr(tailnet, 'read_receipts', lambda home: reads.append(1) or {})
-    migration.retry_degraded_redemption(_app(tmp_path, []))
+    monkeypatch.setattr(tailnet_join, 'read_receipt', lambda home, tailnet_id: reads.append(tailnet_id) or None)
+    monkeypatch.setattr(tailnet_join, 'read_receipts', lambda home: reads.append(home) or {})
+    _ForwardingOpsMixin._retry_degraded_redemption_throttled(_app(tmp_path, []))
     assert reads == []
 
     path.write_text(json.dumps({'tailnetId': 'space', 'inviteId': 'old', 'code': 'AUTHORITY_UNREACHABLE',

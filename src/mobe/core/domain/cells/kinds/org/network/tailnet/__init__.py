@@ -13,6 +13,10 @@
 #   and tailnet creation route through the injected per-home TailnetPort
 #   (mobe.core.runtime.ports).  Old resolve and inline initialization/seed
 #   branches are removed; attach/detach/revoke remain until slices 2-3.
+# - 2026-12-12, tailnet-module-unification slice 2: org join redemption and
+#   ACL-resume paths route through TailnetPort.join with root or inherited
+#   sub-space bindings while preserving join budgets, durable token consume
+#   ordering, and attach-backed peer mapping + redial.
 """Org lifecycle operations over the injected tailnet port and transitional hooks."""
 from __future__ import annotations
 
@@ -30,6 +34,8 @@ from mobe.core.runtime.ports import (
     AuthoritySeed,
     Binding,
     Op,
+    RedeemInvite,
+    ResumeReceipt,
     RootSpace,
     SubSpace,
     TailnetError,
@@ -57,10 +63,10 @@ class TailnetLifecycle:
         if self._start_tailnet is not None:
             self._start_tailnet()
 
-    def _status_deadline(self, deadline=None):
+    def _membership_deadline(self, leg: str, deadline=None) -> float | None:
         bound = self._membership_timeout if deadline is None else deadline
         if self._join_budget is not None:
-            return self._join_budget.remaining("membership-status", bound)
+            return self._join_budget.remaining(leg, bound)
         return bound
 
     def _tailnet_raw_call(self, op, params):
@@ -69,7 +75,7 @@ class TailnetLifecycle:
                 raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
             self._prepare_tailnet()
             selection = self._bind_scope(RootSpace(params["tailnetId"])) if params.get("tailnetId") else AllLocal()
-            snapshot = self._tailnet.status(selection, deadline=self._status_deadline())
+            snapshot = self._tailnet.status(selection, deadline=self._membership_deadline("membership-status"))
             if snapshot.source == "unavailable":
                 raise ForwardingSidecarError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
             return snapshot.to_dict()
@@ -99,7 +105,7 @@ class TailnetLifecycle:
         target = AllLocal() if selection is None else selection
         try:
             self._prepare_tailnet()
-            bound = self._status_deadline(deadline)
+            bound = self._membership_deadline("membership-status", deadline)
             return self._tailnet_port().status(
                 target,
                 deadline=bound,
@@ -257,43 +263,57 @@ class TailnetLifecycle:
     def _resolve_join_target(self, parsed) -> Binding:
         from ..create.sub_org import link_tailnet_id
 
-        return self._bind_scope(RootSpace(space_id=link_tailnet_id(parsed)))
+        tailnet_id = link_tailnet_id(parsed)
+        if parsed.space_id != tailnet_id:
+            return self._bind_scope(SubSpace(parsed.space_id, tailnet_id))
+        return self._bind_scope(RootSpace(tailnet_id))
 
     def _redeem_tailnet(self, parsed):
         from ..service import OrgNetworkError
 
-        target = self._resolve_join_target(parsed)
         try:
-            return attach(
+            target = self._resolve_join_target(parsed)
+            self._prepare_tailnet()
+            return self._tailnet_port().join(
                 target,
-                invite=parsed.tailnet,
-                home=self._home,
-                rpc=self._tailnet_raw_call,
+                RedeemInvite(invite=parsed.tailnet),
+                Op(
+                    operation_id="redeem-" + parsed.tailnet["inviteId"],
+                    deadline=self._membership_deadline("invite-redeem"),
+                ),
             )
         except TailnetError as error:
             raise OrgNetworkError(error.code, str(error), error.details) from error
 
-    def _attach_tailnet(
-        self, parsed, *, resuming=False, on_redeemed=None, before_announce=None
-    ):
+    def _attach_tailnet(self, parsed, *, resuming=False, on_redeemed=None):
         from ..service import OrgNetworkError
 
-        target = self._resolve_join_target(parsed)
-
-        def _do_announce(tailnet_id):
-            if before_announce is not None:
-                before_announce()
-            return self._announce_tailnet(tailnet_id)
-
+        port = self._tailnet_port()
         try:
-            return attach(
-                target,
-                invite=parsed.tailnet,
-                home=self._home,
-                rpc=self._tailnet_raw_call,
-                resuming=resuming,
-                on_redeemed=on_redeemed,
-                announce=_do_announce,
+            if resuming:
+                target = self._resolve_join_target(parsed)
+                self._prepare_tailnet()
+                invite_id = parsed.tailnet["inviteId"]
+                return port.join(
+                    target,
+                    ResumeReceipt(
+                        invite_id=invite_id,
+                        expected_stage="complete",
+                        announce=True,
+                        address=self._own_address(),
+                    ),
+                    Op(
+                        operation_id="resume-" + invite_id,
+                        deadline=self._membership_deadline("member-announce"),
+                    ),
+                )
+            receipt = self._redeem_tailnet(parsed)
+            if on_redeemed is not None:
+                on_redeemed()
+            return port.announce_join(
+                receipt,
+                address=self._own_address(),
+                deadline=self._membership_deadline("member-announce"),
             )
         except TailnetError as error:
             raise OrgNetworkError(error.code, str(error), error.details) from error
@@ -305,8 +325,6 @@ class TailnetLifecycle:
         try:
             return attach(
                 target,
-                invite=None,
-                resuming=True,
                 peers=reader,
                 map_peer=lambda peer, address: self._require_map_peer()(peer, address),
                 redial=self._request_redial,
@@ -318,22 +336,7 @@ class TailnetLifecycle:
         return self._connect_tailnet_peers(self._resolve_join_target(link))
 
     def _connect_org_peers(self, org):
-        from ..create.sub_org import effective_tailnet_id
-
-        space_id = self._require_space(org).space_id
-        tailnet_id = effective_tailnet_id(self._fs, self._home, org, space_id=space_id)
-        return self._connect_tailnet_peers(self._bind_scope(RootSpace(space_id=tailnet_id)))
-
-    def _announce_tailnet(self, tailnet_id):
-        return self._tailnet_call(
-            "member-announce",
-            {
-                "operationId": uuid.uuid4().hex,
-                "tailnetId": tailnet_id,
-                "address": self._own_address() or "",
-                "clientPublicByServer": {},
-            },
-        )
+        return self._connect_tailnet_peers(self._resolve_membership_target(org))
 
     def _tailnet_candidates(self, tailnet_id=None):
         from ..service import OrgNetworkError
@@ -342,7 +345,7 @@ class TailnetLifecycle:
             self._prepare_tailnet()
             return self._tailnet_port().candidates(
                 tailnet_id=tailnet_id,
-                deadline=self._status_deadline(),
+                deadline=self._membership_deadline("membership-status"),
             )
         except TailnetError as error:
             raise OrgNetworkError(error.code, str(error), error.details) from error
