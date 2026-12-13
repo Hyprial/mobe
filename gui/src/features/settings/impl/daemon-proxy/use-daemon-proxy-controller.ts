@@ -6,7 +6,8 @@
  * - Rejects/clears `@` in endpoint and exclusions before dispatch; verifies write postconditions
  *   (mode, revision in [expected, expected+1], same-revision unchanged fields), preserving draft
  *   with Reload and no success toast on mismatch/conflict/unknown outcome.
- * - Keeps Test on useNotifyUnavailable and renders a single source hint in the mode field.
+ * - N7: explicit daemon.proxy.test on saved revision only (no auto-dispatch/retry/draft save/toasts),
+ *   fenced by generation token, validated against bound revision, cleared on edit/reload/write/error/close.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { methodRefusal } from '../../../../client';
@@ -14,10 +15,12 @@ import { useNotify, useNotifyUnavailable } from '../../../../components/notifica
 import {
   DaemonProxyRequestError,
   matchesWritePostcondition,
+  validateTestResult,
   type DaemonProxyApi,
   type DaemonProxyMode,
   type DaemonProxySetInput,
   type DaemonProxySettings,
+  type DaemonProxyTestResult,
 } from '../api/daemon-proxy-api';
 
 export const MODE_OPTIONS: readonly { readonly id: DaemonProxyMode; readonly label: string; readonly hint: string }[] = [
@@ -26,9 +29,9 @@ export const MODE_OPTIONS: readonly { readonly id: DaemonProxyMode; readonly lab
   { id: 'custom', label: '自定义', hint: '使用下方 HTTP 代理地址。' },
 ];
 
-type BusyKind = 'idle' | 'loading' | 'saving' | 'resetting';
+type BusyKind = 'idle' | 'loading' | 'saving' | 'resetting' | 'testing';
 interface Feedback {
-  readonly kind: 'read-error' | 'conflict' | 'outcome-unknown' | 'write-error';
+  readonly kind: 'read-error' | 'conflict' | 'outcome-unknown' | 'write-error' | 'test-error';
   readonly tone: 'warning' | 'danger';
   readonly message: string;
   readonly offerReload: boolean;
@@ -75,6 +78,28 @@ function writeErrorFeedback(error: unknown, action: 'save' | 'reset', mode: Daem
   return { kind: 'write-error', tone: 'danger', message: msg, offerReload: canReload && err.code !== 'INVALID_ARGUMENT' && err.code !== 'CALLER_NOT_AUTHORIZED' };
 }
 
+const TEST_ERRORS: Readonly<Record<string, string>> = {
+  DAEMON_PROXY_RESULT_INVALID: '连接测试返回结果异常或与当前已保存修订不一致，请重新读取设置后再试。',
+  CALLER_NOT_AUTHORIZED: '当前会话没有测试本机代理连接的权限，请在本机操作入口重试。',
+  SERVICE_UNAVAILABLE: '当前无法执行连接测试（可能处于网络隔离、策略未生效或本机已有测试正在进行），请稍后重试。',
+  INVALID_ARGUMENT: '连接测试请求参数无效，请重新读取设置后再试。',
+};
+
+function testErrorFeedback(error: unknown, canReload: boolean): Feedback {
+  const err = error instanceof DaemonProxyRequestError ? error : null;
+  if (err?.code === 'PROXY_REVISION_CONFLICT') {
+    const rev = err.currentRevision !== null ? `（当前修订 #${err.currentRevision}）` : '';
+    return { kind: 'conflict', tone: 'warning', message: `代理设置已在其他位置更新${rev}，请先重新读取最新设置后再测试。`, offerReload: canReload };
+  }
+  const code = err?.code ?? '';
+  return {
+    kind: 'test-error',
+    tone: 'danger',
+    message: TEST_ERRORS[code] ?? '连接测试请求未能完成，未自动重试，请稍后重试。',
+    offerReload: canReload && (code === 'DAEMON_PROXY_RESULT_INVALID' || code === 'SERVICE_UNAVAILABLE' || code === 'INVALID_ARGUMENT'),
+  };
+}
+
 export function useDaemonProxyController({ open, api }: { readonly open: boolean; readonly api?: DaemonProxyApi }) {
   const notify = useNotify();
   const notifyUnavailable = useNotifyUnavailable();
@@ -86,6 +111,7 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
   const [noProxyError, setNoProxyError] = useState<string | undefined>(undefined);
   const [busyKind, setBusyKind] = useState<BusyKind>('idle');
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [testResult, setTestResult] = useState<DaemonProxyTestResult | null>(null);
 
   const genRef = useRef(0);
   const inFlightRef = useRef(false);
@@ -101,6 +127,7 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
     setEndpointError(undefined);
     setNoProxyError(undefined);
     setFeedback(null);
+    setTestResult(null);
   }, []);
 
   const runRead = useCallback((getPort: NonNullable<DaemonProxyApi['get']>) => {
@@ -111,6 +138,7 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
     inFlightRef.current = true;
     setBusyKind('loading');
     setFeedback(null);
+    setTestResult(null);
     void getPort(ac.signal).then(
       (res) => {
         if (token !== genRef.current || ac.signal.aborted) return;
@@ -143,11 +171,13 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
 
   const selectMode = useCallback((next: DaemonProxyMode) => {
     setMode(next);
+    setTestResult(null);
     if (next !== 'custom') setEndpointError(undefined);
   }, []);
 
   const rejectCredentialPaste = useCallback((target: 'endpoint' | 'noProxy', v: string) => {
     if (!hasAt(v)) return false;
+    setTestResult(null);
     if (target === 'endpoint') { setEndpoint(''); setEndpointError(ENDPOINT_AT_ERR); }
     else { setNoProxyText(''); setNoProxyError(NO_PROXY_AT_ERR); }
     return true;
@@ -155,11 +185,13 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
   const changeEndpoint = useCallback((v: string) => {
     if (rejectCredentialPaste('endpoint', v)) return;
     setEndpoint(v);
+    setTestResult(null);
     setEndpointError((p) => (p ? undefined : p));
   }, [rejectCredentialPaste]);
   const changeNoProxyText = useCallback((v: string) => {
     if (rejectCredentialPaste('noProxy', v)) return;
     setNoProxyText(v);
+    setTestResult(null);
     setNoProxyError((p) => (p ? undefined : p));
   }, [rejectCredentialPaste]);
 
@@ -170,6 +202,9 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
   const writeDisabled =
     busyKind !== 'idle' ||
     (Boolean(api?.set) && ((Boolean(api?.get) && saved === null) || feedback?.kind === 'conflict' || feedback?.kind === 'outcome-unknown'));
+  const testDisabled =
+    busyKind !== 'idle' ||
+    (Boolean(api?.test) && ((Boolean(api?.get) && saved === null) || feedback?.kind === 'conflict' || feedback?.kind === 'outcome-unknown'));
 
   const submit = useCallback((action: 'save' | 'reset') => {
     if (inFlightRef.current) return;
@@ -198,6 +233,7 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
     inFlightRef.current = true;
     setBusyKind(action === 'reset' ? 'resetting' : 'saving');
     setFeedback(null);
+    setTestResult(null);
     setEndpointError(undefined);
     setNoProxyError(undefined);
     void api.set(payload).then(
@@ -225,7 +261,36 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
 
   const save = useCallback(() => submit('save'), [submit]);
   const reset = useCallback(() => submit('reset'), [submit]);
-  const testConnection = useCallback(() => notifyUnavailable('测试代理连接', { source: 'daemon-proxy-test' }), [notifyUnavailable]);
+  const testConnection = useCallback(() => {
+    if (inFlightRef.current || busyKind !== 'idle') return;
+    if (!api?.test) { notifyUnavailable('测试代理连接', api?.testRefusal ?? { source: 'daemon-proxy-test' }); return; }
+    if (!api.get && saved === null) { notifyUnavailable('测试代理连接', api.getRefusal ?? { source: 'daemon-proxy-test' }); return; }
+    if (testDisabled || saved === null) return;
+    const expectedRevision = saved.revision;
+    const token = genRef.current;
+    inFlightRef.current = true;
+    setBusyKind('testing');
+    setFeedback(null);
+    setTestResult(null);
+    void api.test({ expectedRevision }).then(
+      (res) => {
+        if (token !== genRef.current) return;
+        inFlightRef.current = false;
+        setBusyKind('idle');
+        const checked = validateTestResult(res, expectedRevision);
+        if (!checked) setFeedback(testErrorFeedback(new DaemonProxyRequestError('DAEMON_PROXY_RESULT_INVALID', 'test', 'dispatched', 'daemon.proxy.test'), Boolean(api.get)));
+        else setTestResult(checked);
+      },
+      (err: unknown) => {
+        if (token !== genRef.current) return;
+        inFlightRef.current = false;
+        setBusyKind('idle');
+        const refusal = methodRefusal(err);
+        if (refusal) notifyUnavailable('测试代理连接', refusal);
+        else setFeedback(testErrorFeedback(err, Boolean(api.get)));
+      },
+    );
+  }, [api, busyKind, notifyUnavailable, saved, testDisabled]);
 
   const statusSummary = busyKind === 'loading' ? '正在读取…'
     : saved !== null ? `${MODE_LABELS[saved.mode]} · 修订 #${saved.revision}`
@@ -236,7 +301,8 @@ export function useDaemonProxyController({ open, api }: { readonly open: boolean
     : (MODE_OPTIONS.find((o) => o.id === mode)?.hint ?? UNREAD_HINT);
 
   return {
-    statusSummary, mode, modeHint, endpoint, noProxyText, endpointError, noProxyError, busyKind, feedback, writeDisabled,
+    statusSummary, savedRevision: saved?.revision ?? null, mode, modeHint, endpoint, noProxyText,
+    endpointError, noProxyError, busyKind, feedback, testResult, writeDisabled, testDisabled,
     selectMode, changeEndpoint, rejectCredentialPaste, changeNoProxyText, reload, save, reset, testConnection,
   };
 }

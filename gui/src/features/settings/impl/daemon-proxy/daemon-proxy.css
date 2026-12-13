@@ -195,6 +195,26 @@
   font-size: var(--ui-text-xs);
 }
 
+.daemon-proxy-test-slot { min-width: 0; }
+.daemon-proxy-test-slot:empty { display: none; }
+.daemon-proxy-test-progress, .daemon-proxy-test-verdict { padding: var(--ui-space-2) var(--ui-space-3); min-width: 0; }
+.daemon-proxy-test-result, .daemon-proxy-legs { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-space-2); min-width: 0; }
+.daemon-proxy-legs { margin: 0; padding: 0; list-style: none; }
+.daemon-proxy-test-summary, .daemon-proxy-test-meta { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--ui-text-xs); line-height: var(--ui-leading-normal); }
+.daemon-proxy-test-meta { margin-top: var(--ui-space-1); color: var(--ui-ink-3); }
+.daemon-proxy-leg { display: grid; gap: var(--ui-space-1); padding: var(--ui-space-2) var(--ui-space-3); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); background: var(--ui-ground-2); min-width: 0; }
+.daemon-proxy-leg__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ui-space-1) var(--ui-space-2); min-width: 0; }
+.daemon-proxy-leg__label { color: var(--ui-ink-1); font-size: var(--ui-text-sm); font-weight: var(--ui-weight-medium); line-height: var(--ui-leading-normal); min-width: 0; overflow-wrap: anywhere; }
+.daemon-proxy-leg__status { display: inline-flex; align-items: center; padding: 2px var(--ui-space-2); border-radius: var(--ui-radius-pill); font-size: var(--ui-text-xs); font-weight: var(--ui-weight-medium); line-height: var(--ui-leading-tight); }
+.daemon-proxy-leg__status--ok { background: var(--ui-positive-wash); color: var(--ui-positive-ink); }
+.daemon-proxy-leg__status--warn { background: var(--ui-warning-wash); color: var(--ui-warning); }
+.daemon-proxy-leg__status--fail { background: var(--ui-danger-wash); color: var(--ui-danger-ink); }
+.daemon-proxy-leg__facts { display: flex; flex-wrap: wrap; gap: var(--ui-space-1) var(--ui-space-3); margin: 0; min-width: 0; }
+.daemon-proxy-leg__fact { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-space-1); min-width: 0; max-width: 100%; font-size: var(--ui-text-xs); line-height: var(--ui-leading-normal); }
+.daemon-proxy-leg__fact dt { color: var(--ui-ink-3); }
+.daemon-proxy-leg__fact dd { margin: 0; color: var(--ui-ink-1); min-width: 0; overflow-wrap: anywhere; }
+.daemon-proxy-leg__mono { font-family: var(--ui-font-mono); overflow-wrap: anywhere; }
+
 .daemon-proxy-prelogin-actions {
   display: flex;
   flex-wrap: wrap;
