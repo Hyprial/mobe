@@ -48,15 +48,19 @@ const WIDTHS = [
   { name: 'desktop', width: 1440, height: 900 },
   { name: 'phone', width: 390, height: 844 },
 ];
-const RELEASE = 'p.releasesharedaaaaaaaaaaaaa';
-const DESIGN = 'p.bobdesignaaaaaaaaaaaaaaaaa';
-const RELEASE_REF = 'mobe://space-mobe-dev/feed/p.releasesharedaaaaaaaaaaaaa';
+const GROUP_ID = 'g.5nwm5tv7i6fkxiryphjufinzvu';
+const DIRECT_ID = 'c.conversationoneaaaaaaaaaaa';
+const RELEASE_BLOCK = '5d0b7c1e-2f4a-5b8c-9d3e-6a1f0b2c4d5e';
+const DIRECT_BLOCK = 'recap-direct-design-01';
+const RELEASE = `${GROUP_ID}/${RELEASE_BLOCK}`;
+const DESIGN = `${DIRECT_ID}/${DIRECT_BLOCK}`;
+const RELEASE_REF = `mobe://feed/${GROUP_ID}/${RELEASE_BLOCK}`;
 const REAUTH = 'Lark on studio needs authorizing again.';
 
 const shellPage = (page, name) => page.locator(`.app-frame[data-shell-page="${name}"]`);
 const pageRoot = (page) => page.locator('.app-main > .ui-shell-page');
 const feedPage = (page) => page.locator('[data-page="feed"]');
-const card = (page, postId) => feedPage(page).locator(`[data-post-id="${postId}"]`);
+const card = (page, blockKey) => feedPage(page).locator(`[data-block-key="${blockKey}"]`);
 const sidebar = (page) => page.locator('.app-sidebar');
 const BACK = /^(返回对话|返回|返回设备页)$/;
 
@@ -114,6 +118,7 @@ function watchRequests(page, origin) {
     calls.push({ method: decodeURIComponent(url.pathname.slice('/daemon/request/'.length)), body: request.postData() ?? '' });
   });
   return {
+    all: () => calls.map((call) => call.method),
     of: (method) => calls.filter((call) => call.method === method).map((call) => JSON.parse(call.body || '{}')),
   };
 }
@@ -122,18 +127,18 @@ async function feedFlows(page, requests, label) {
   const result = {};
   await openFeed(page);
   await card(page, RELEASE).waitFor();
-  result.cards = await feedPage(page).locator('[data-post-id]').count();
+  result.cards = await feedPage(page).locator('[data-block-key]').count();
   await snap(page, `${label}-06-feed`);
 
   await card(page, DESIGN).getByRole('button', { name: '只看 #design 的动态', exact: true }).click();
   const clear = pageRoot(page).getByRole('button', { name: '退出筛选', exact: true });
   await clear.waitFor();
-  result.tagRequest = requests.of('feed.list').at(-1)?.tag ?? null;
+  result.tagRequest = requests.of('feed.blocks.list').at(-1)?.tag ?? null;
   result.tagTitle = (await pageRoot(page).locator('h1').first().innerText()).includes('design');
   await snap(page, `${label}-153-tag-filter`);
   await clear.click();
   await clear.waitFor({ state: 'hidden' });
-  result.clearedRequestHasTag = Object.hasOwn(requests.of('feed.list').at(-1) ?? {}, 'tag');
+  result.clearedRequestHasTag = Object.hasOwn(requests.of('feed.blocks.list').at(-1) ?? {}, 'tag');
 
   await card(page, RELEASE).getByRole('button', { name: /^评论/ }).click();
   const composer = card(page, RELEASE).getByLabel('续写这段对话', { exact: true });
@@ -160,19 +165,19 @@ async function feedFlows(page, requests, label) {
 
   await selectList(page, '我赞过的');
   await feedPage(page).getByRole('link', { name: /^查看原动态：/ }).first().waitFor();
-  result.likedCards = await feedPage(page).locator('[data-post-id]').count();
+  result.likedCards = await feedPage(page).locator('[data-block-key]').count();
   await snap(page, `${label}-154-liked`);
   await card(page, RELEASE).getByRole('button', { name: /^喜欢/ }).click();
-  await waitFor(async () => (await feedPage(page).locator('[data-post-id]').count()) === 0, 'liked list emptied', 10_000);
-  result.likedEmpty = await feedPage(page).locator('[data-post-id]').count();
-  result.unlike = requests.of('feed.like.set').at(-1) ?? null;
+  await waitFor(async () => (await feedPage(page).locator('[data-block-key]').count()) === 0, 'liked list emptied', 10_000);
+  result.likedEmpty = await feedPage(page).locator('[data-block-key]').count();
+  result.unlike = requests.of('feed.blocks.like.set').at(-1) ?? null;
   await feedPage(page).getByText('暂无符合筛选的动态。').waitFor();
   const showAll = feedPage(page).getByRole('button', { name: '查看全部动态' });
   result.likedShowAll = await showAll.isVisible();
   await snap(page, `${label}-liked-empty`);
   await showAll.click();
-  await waitFor(async () => (await feedPage(page).locator('[data-post-id]').count()) > 0, 'show all lists posts again', 10_000);
-  result.showAllCards = await feedPage(page).locator('[data-post-id]').count();
+  await waitFor(async () => (await feedPage(page).locator('[data-block-key]').count()) > 0, 'show all lists posts again', 10_000);
+  result.showAllCards = await feedPage(page).locator('[data-block-key]').count();
   return result;
 }
 
@@ -231,7 +236,7 @@ async function runViewport(page, context, origin, requests, viewport) {
   await sidebar(page).getByRole('button', { name: '搜索', exact: true }).click();
   const search = page.getByRole('searchbox', { name: '搜索对话', exact: true });
   await search.focus();
-  const resolved = page.waitForResponse(response => response.url() === origin + '/daemon/request/feed.ref.resolve');
+  const resolved = page.waitForResponse(response => response.url() === origin + '/daemon/request/feed.blocks.ref.resolve');
   await search.evaluate((input, ref) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData('text/plain', ref);
@@ -239,9 +244,11 @@ async function runViewport(page, context, origin, requests, viewport) {
   }, RELEASE_REF);
   const resolution = await resolved;
   assert.equal(resolution.status(), 200);
-  assert.equal((await resolution.json()).result.postId, RELEASE);
-  assert.deepEqual(requests.of('feed.ref.resolve').at(-1), { ref: RELEASE_REF });
-  await feedPage(page).locator(`[data-post-id="${RELEASE}"].feed-card--target`).waitFor();
+  const resolvedResult = (await resolution.json()).result;
+  assert.equal(resolvedResult.conversationId, GROUP_ID);
+  assert.equal(resolvedResult.blockId, RELEASE_BLOCK);
+  assert.deepEqual(requests.of('feed.blocks.ref.resolve').at(-1), { ref: RELEASE_REF });
+  await feedPage(page).locator(`[data-block-key="${RELEASE}"].feed-card--target`).waitFor();
   const feed = await feedFlows(page, requests, viewport.name);
   const notifications = await notificationFlows(page, viewport.name);
   const share = await shareFlows(page, context, origin, viewport.name);
@@ -262,6 +269,10 @@ async function runFeedBrowser(handoffPath, launchUrl, origin) {
     await waitFor(async () => !(await exists(handoffPath)), 'consumed handoff removal', 10_000);
     const results = {};
     for (const viewport of WIDTHS) results[viewport.name] = await runViewport(page, context, origin, requests, viewport);
+    const legacyCalls = requests.all().filter(
+      (name) => (/^feed\./.test(name) && !/^feed\.blocks\./.test(name)) || /^conversations\.recaps?\./.test(name),
+    );
+    assert.deepEqual(legacyCalls, []);
     assert.deepEqual(errors, []);
     return results;
   } finally {
@@ -282,18 +293,18 @@ test('actual CLI Contract Mock feed and notifications at 1440 and 390', { timeou
       const results = await runFeedBrowser(gui.handoffPath, gui.launchUrl, gui.origin);
       for (const viewport of WIDTHS) {
         const result = results[viewport.name];
-        assert.equal(result.feed.cards, 3, viewport.name);
+        assert.equal(result.feed.cards, 2, viewport.name);
         assert.equal(result.feed.tagRequest, 'design', viewport.name);
         assert.equal(result.feed.tagTitle, true, viewport.name);
         assert.equal(result.feed.clearedRequestHasTag, false, viewport.name);
         assert.equal(result.feed.posts, 1, viewport.name);
-        assert.equal(result.feed.postedTo, 'g.5nwm5tv7i6fkxiryphjufinzvu', viewport.name);
+        assert.equal(result.feed.postedTo, GROUP_ID, viewport.name);
         assert.equal(result.feed.relatedFocused, true, viewport.name);
         assert.equal(result.feed.likedCards, 1, viewport.name);
         assert.equal(result.feed.likedEmpty, 0, viewport.name);
         assert.equal(result.feed.likedShowAll, true, viewport.name);
-        assert.equal(result.feed.showAllCards, 3, viewport.name);
-        assert.deepEqual(result.feed.unlike, { postId: RELEASE, liked: false }, viewport.name);
+        assert.equal(result.feed.showAllCards, 2, viewport.name);
+        assert.deepEqual(result.feed.unlike, { conversationId: GROUP_ID, blockId: RELEASE_BLOCK, liked: false }, viewport.name);
         assert.equal(result.notifications.page, true, viewport.name);
         assert.equal(result.notifications.device, true, viewport.name);
         assert.equal(result.share.copied, RELEASE_REF, viewport.name);

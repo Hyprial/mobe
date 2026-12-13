@@ -45,7 +45,7 @@ export function viewedOrg(ctx: FeedContext): string | null {
 }
 
 function servedFeed(ctx: Pick<FeedContext, 'ports' | 'canCall'>): FeedApi | undefined {
-  return ctx.canCall('feed.list') ? ctx.ports?.feed : undefined;
+  return ctx.canCall('feed.blocks.list') ? ctx.ports?.feed : undefined;
 }
 
 function servedNotifications(ctx: Pick<FeedContext, 'ports' | 'canCall'>): NotificationsPort | undefined {

@@ -1,40 +1,34 @@
 /**
- * Decision record (GUI rework P5, 2026-12-09; P5-plan §2):
+ * Decision record (GUI rework P5, 2026-12-09; conversation recap blocks #746, 2026-12-13):
  * - The feed's public face. The route module `app/routes/feed.tsx` builds the port and renders the page from
- *   here; P1 takes the publish adapter, `feedRoute` and the reference recognisers from here.
+ *   here; chat consumes `createFeedBlocksApiFromClient`, `feedRoute` and live-block reference recognisers from here.
  * - Nothing here imports `features/notifications`; the two features only meet in the route module.
  */
 export {
-  FEED_PUBLISH_COPY,
-  createFeedApiFromClient,
-  type FeedApi,
-  type FeedApiOptions,
-  type FeedPublishIntent,
-  type FeedPublishOutcome,
-} from './impl/daemon-api/feed-api';
-export { FEED_COPY, type FeedReadOutcome, type FeedWriteOutcome } from './impl/daemon-api/feed-outcomes';
-export { feedRoute, type FeedList } from './impl/model/feed-filter';
-export { findFeedRefs, isFeedRef } from './impl/model/feed-ref';
-export { refreshFeedStatus, useFeedEntryBadge } from './impl/model/feed-store';
+  createFeedBlocksApiFromClient as createFeedApiFromClient,
+  createFeedBlocksApiFromClient,
+  type FeedBlocksApi as FeedApi,
+  type FeedBlocksApi,
+  type FeedBlocksApiOptions as FeedApiOptions,
+  type FeedBlocksApiOptions,
+  type FeedPublishAnswer,
+  type FeedPublishRequest,
+} from './impl/blocks/feed-blocks-api';
+export { FEED_COPY, type FeedReadOutcome, type FeedWriteOutcome } from './impl/blocks/feed-blocks-outcomes';
+export { feedBlockKey, feedRoute, type FeedList } from './impl/blocks/feed-blocks-filter';
+export { findFeedRefs, isFeedRef } from './impl/blocks/feed-blocks-ref';
+export { refreshFeedStatus, useFeedEntryBadge } from './impl/blocks/feed-blocks-store';
 export type {
   FeedActions,
   FeedCardViewModel,
   FeedRelatedItemViewModel,
   FeedRepliesViewModel,
   FeedViewModel,
-} from './impl/model/feed-view-model';
-export { FeedView } from './impl/view/FeedView';
+} from './impl/blocks/feed-blocks-view-model';
+export { FeedBlockView as FeedView } from './impl/blocks/view/FeedBlockView';
 export {
-  useFeedController,
+  useFeedBlocksController as useFeedController,
   type FeedClipboard,
   type FeedControllerInput,
-} from './impl/use-feed-controller';
-export type { FeedReplyIntent, FeedReplyOutcome, FeedReplyPort } from './impl/use-feed-reply';
-export {
-  createFeedBlocksApiFromClient,
-  type FeedBlocksApi,
-  type FeedBlocksApiOptions,
-  type FeedPublishAnswer,
-  type FeedPublishRequest,
-} from './impl/blocks/feed-blocks-api';
-export { feedBlockKey } from './impl/blocks/feed-blocks-filter';
+} from './impl/blocks/use-feed-blocks-controller';
+export type { FeedReplyIntent, FeedReplyOutcome, FeedReplyPort } from './impl/blocks/use-feed-blocks-reply';
