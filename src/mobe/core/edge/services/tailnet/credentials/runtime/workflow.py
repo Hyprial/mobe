@@ -1,3 +1,8 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/runtime/workflow.py.
+# - Reads local device records via mobe.identity.read_device_record; preserves
+#   any existing active.json state rather than guessing its interpretation in
+#   this preparation-only increment.
 """Durable enroll preparation only; no mutation or successful issue is implied."""
 
 import base64
@@ -8,7 +13,8 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from ...store import read_device_record
+from mobe.identity import read_device_record
+
 from ..ports import TailnetCredentialError, TailnetMembership
 from .journal import Journal, VERSION, observe
 from .ports import FrozenTransport, MemberProjection, integer
@@ -106,8 +112,6 @@ class Runtime:
     def read(self):
         if self._active() is None:
             return None
-        # No generation has been produced by this preparation-only increment.
-        # Preserve any existing state rather than guessing its interpretation.
         fail("TAILNET_RUNTIME_NOT_READY", "read")
 
     @public_gate

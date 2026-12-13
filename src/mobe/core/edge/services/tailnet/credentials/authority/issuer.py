@@ -1,3 +1,7 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/authority/issuer.py.
+# - Any partial prior initialization artifact is treated as evidence of an
+#   uncertain CA and refuses creation of a replacement CA.
 """Per-tailnet local CA material. Never replace an uncertain existing CA."""
 
 from dataclasses import asdict
@@ -51,7 +55,6 @@ def ensure(slot, pin, port):
     manifest_path = (*state, "material.json")
     raw = slot.read(manifest_path)
     if raw is None:
-        # A partial prior initialization is evidence, never permission to create a new CA.
         evidence = (*paths.values(), (*slot.state, "descriptor.json"), (*slot.state, "active.json"),
                     (*state, "store.json"), (*state, "store.sqlite3"),
                     (*state, "store.sqlite3-journal"), (*state, "store.sqlite3-wal"), (*state, "store.sqlite3-shm"))

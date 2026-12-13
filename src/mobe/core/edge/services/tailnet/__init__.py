@@ -10,8 +10,24 @@
 #   read_left_orgs, offline_rows, space_skip_reason, select_authority,
 #   dedupe_rows, validate_row) on the declared tailnet public face without
 #   exposing repin on online TailnetPort.
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Exposes per-tailnet credential workflow and runtime symbols relocated from
+#   core/domain/cells/kinds/user/device/tailnet/ to credentials/ so mobe.identity
+#   and identity_facade/types consume the declared tailnet public face.
 """Unified daemon tailnet lifecycle module public face."""
 
+from .credentials import (
+    TailnetAuthorityBinding,
+    TailnetAuthorityPin,
+    TailnetCredentialAssociation,
+    TailnetCredentialContext,
+    TailnetCredentialError,
+    TailnetCredentialOperation,
+    TailnetCredentialWorkflow,
+    TailnetCredentials,
+    TailnetMember,
+    TailnetMembership,
+)
 from .lifecycle import (
     TailnetService,
     active_members,
@@ -62,6 +78,16 @@ __all__ = [
     "EXPIRED_REDEMPTION_TEXT",
     "LEFT_ORGS_RELPATH",
     "OfflineMembership",
+    "TailnetAuthorityBinding",
+    "TailnetAuthorityPin",
+    "TailnetCredentialAssociation",
+    "TailnetCredentialContext",
+    "TailnetCredentialError",
+    "TailnetCredentialOperation",
+    "TailnetCredentialWorkflow",
+    "TailnetCredentials",
+    "TailnetMember",
+    "TailnetMembership",
     "TailnetRepinEngine",
     "TailnetService",
     "active_members",

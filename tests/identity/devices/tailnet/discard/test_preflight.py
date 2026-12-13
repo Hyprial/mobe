@@ -185,3 +185,33 @@ def test_directory_type_and_mode_are_checked(tmp_path, target, kind):
         path.rename(moved)
         path.symlink_to(moved, target_is_directory=True)
     denied_without_mutation(w, h, tmp_path)
+
+
+def test_unsupported_algorithm_key_parser_failure_preserves_staging_conflict_and_files(
+    tmp_path, monkeypatch
+):
+    from cryptography.exceptions import UnsupportedAlgorithm
+    from cryptography.hazmat.primitives import serialization
+
+    detail = "synthetic unsupported algorithm detail"
+    w = Context(tmp_path).workflow()
+    h = stage(w)
+    key, enrollment = targets(tmp_path, w, h)
+    before = inventory(tmp_path)
+
+    def unsupported(*_args, **_kwargs):
+        raise UnsupportedAlgorithm(detail)
+
+    monkeypatch.setattr(serialization, "load_pem_private_key", unsupported)
+    with pytest.raises(TransportCredentialError) as caught:
+        w.discard_staged(h, confirmed=True)
+    error = caught.value
+    assert error.code == "TRANSPORT_STAGING_CONFLICT"
+    assert str(error) == "transport staging key is unreadable"
+    assert detail not in str(error)
+    assert detail not in repr(error)
+    assert error.__context__ is None
+    assert error.__cause__ is None
+    assert key.is_file()
+    assert enrollment.is_file()
+    assert inventory(tmp_path) == before

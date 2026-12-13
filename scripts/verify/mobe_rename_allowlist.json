@@ -1881,14 +1881,6 @@
         "count": 1
       }
     },
-    "src/mobe/core/domain/cells/kinds/user/device/tailnet/authority/profile.py": {
-      "hyprial": {
-        "categories": [
-          "company_domain"
-        ],
-        "count": 1
-      }
-    },
     "src/mobe/core/runtime/agent/home/readiness_checks/path_identity.py": {
       "hyprial": {
         "categories": [

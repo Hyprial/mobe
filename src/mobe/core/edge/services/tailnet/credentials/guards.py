@@ -2,13 +2,14 @@
 
 from functools import wraps
 
-from ..store import read_device_record
-from ..transport_credential import TransportCredentialError, _read_local_device_file
-from ..client import (
+from mobe.identity import (
     DeviceAuthorityConfig,
     TransportClientError,
+    TransportCredentialError,
     load_client_tls_material,
+    read_device_record,
 )
+
 from .ports import (
     TailnetAuthorityBinding,
     TailnetAuthorityPin,
@@ -17,6 +18,7 @@ from .ports import (
     TailnetMember,
     TailnetMembership,
 )
+from .staging import read_safe_optional_file_beneath
 
 
 def fail(code, phase, outcome="NOT_SENT"):
@@ -27,7 +29,10 @@ def fresh(home, tailnet_id, context, *, phase, op=None):
     outcome = op.outcome if op else "NOT_SENT"
     try:
         record = read_device_record(
-            home, file_reader=lambda path: _read_local_device_file(home, path)
+            home,
+            file_reader=lambda path: read_safe_optional_file_beneath(
+                path, root=home, mode=0o600
+            ),
         )
         s = context.membership(tailnet_id)
         pin = s.authority_pin

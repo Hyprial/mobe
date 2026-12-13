@@ -54,16 +54,16 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.user.device import canonical_binding_bytes as canonical_binding_bytes
     from mobe.core.domain.cells.kinds.user.device import load_client_tls_material as load_client_tls_material
     from mobe.core.domain.cells.kinds.user.device import verify_certificate_binding as verify_certificate_binding
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetAuthorityBinding as TailnetAuthorityBinding
-    from mobe.core.domain.cells.kinds.user.device.tailnet.runtime import TailnetCredentials as TailnetCredentials
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetAuthorityPin as TailnetAuthorityPin
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetCredentialAssociation as TailnetCredentialAssociation
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetCredentialContext as TailnetCredentialContext
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetCredentialError as TailnetCredentialError
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetMember as TailnetMember
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetMembership as TailnetMembership
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetCredentialOperation as TailnetCredentialOperation
-    from mobe.core.domain.cells.kinds.user.device.tailnet import TailnetCredentialWorkflow as TailnetCredentialWorkflow
+    from mobe.core.edge.services.tailnet import TailnetAuthorityBinding as TailnetAuthorityBinding
+    from mobe.core.edge.services.tailnet import TailnetCredentials as TailnetCredentials
+    from mobe.core.edge.services.tailnet import TailnetAuthorityPin as TailnetAuthorityPin
+    from mobe.core.edge.services.tailnet import TailnetCredentialAssociation as TailnetCredentialAssociation
+    from mobe.core.edge.services.tailnet import TailnetCredentialContext as TailnetCredentialContext
+    from mobe.core.edge.services.tailnet import TailnetCredentialError as TailnetCredentialError
+    from mobe.core.edge.services.tailnet import TailnetMember as TailnetMember
+    from mobe.core.edge.services.tailnet import TailnetMembership as TailnetMembership
+    from mobe.core.edge.services.tailnet import TailnetCredentialOperation as TailnetCredentialOperation
+    from mobe.core.edge.services.tailnet import TailnetCredentialWorkflow as TailnetCredentialWorkflow
     from mobe.core.domain.cells.kinds.user.device import StagedTransportCredential as StagedTransportCredential
     from mobe.core.domain.cells.kinds.user.device import TransportCredential as TransportCredential
     from mobe.core.domain.cells.kinds.user.device import TransportCredentialError as TransportCredentialError

@@ -1,3 +1,8 @@
+# Decision record (tailnet-module-unification slice 5, 2026-12-13):
+# - Relocated from core/domain/cells/kinds/user/device/tailnet/runtime/__init__.py.
+# - Bootstrap verifies freshness both before and after the bounded socket exchange;
+#   peer_member/handle reject untrusted connections until an unforgeable adapter
+#   connection capability is provided.
 """Tailnet-scoped credential runtime public facade."""
 
 from ..ports import TailnetCredentialError
@@ -41,7 +46,6 @@ class TailnetCredentials:
                 descriptor, _, _ = ensure(runtime._slot, target.authority, remote_port)
             else:
                 descriptor = bootstrap(self._dial, target, tailnet_id)
-            # Freshness must still hold after the bounded socket exchange.
             _, after = runtime._fresh()
             if after.authority_pin != target.authority:
                 fail("TAILNET_AUTHORITY_DESCRIPTOR_CONFLICT", "bootstrap")
@@ -64,7 +68,6 @@ class TailnetCredentials:
 
     def peer_member(self, connection, *, tailnet_id):
         text(tailnet_id)
-        # The future adapter's unforgeable connection capability is not present.
         raise TailnetCredentialError("TAILNET_CONNECTION_UNTRUSTED", phase="peer")
 
     def handle(self, *, connection, tailnet_id, route, request_body):

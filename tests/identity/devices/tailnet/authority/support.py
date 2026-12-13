@@ -52,7 +52,7 @@ def call(context, raw):
 
     Not a remote adapter or caller-supplied trusted identity.
     """
-    from mobe.core.domain.cells.kinds.user.device.tailnet.authority.service import local
+    from mobe.core.edge.services.tailnet.credentials.authority.service import local
     descriptor = context.provision()
     runtime = context.runtime()
     with runtime._slot.locked():
