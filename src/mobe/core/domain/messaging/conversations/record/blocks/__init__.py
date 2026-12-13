@@ -114,10 +114,10 @@ def _commit_blocks(
 
 def conversation_orgs(placement) -> tuple[set[str], dict[str, str]]:
     """Resolve the current joined organizations and their conversation documents."""
-    provider = getattr(placement, "org_spaces", None)
-    if not callable(provider):
-        raise RecordUnavailable("missing-org-provider")
-    spaces = provider()
+    org_spaces = getattr(placement, "org_spaces", None)
+    if not callable(org_spaces):
+        raise RecordUnavailable("missing-org-spaces")
+    spaces = org_spaces()
     fs = placement.read_fs()
     owners = {}
     for org, ref in spaces.items():
