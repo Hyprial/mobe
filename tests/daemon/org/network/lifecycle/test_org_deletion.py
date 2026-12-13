@@ -15,7 +15,6 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.domain.cells.kinds.org.network.directory import (
     InvalidDeviceQuarantine,
@@ -308,11 +307,7 @@ def test_delete_cleans_pending_removal_journals(
     service = _service(runtime, home)
     service.create("group-acme")
     _seed_member(runtime, "group-acme")
-    space_id = _space_id(runtime, "group-acme")
-    journal = RemovalJournal(
-        home, runtime.membership_sidecar.membership_request, local_device=NODE_ID
-    )
-    pending = journal.remove(space_id, BOB, confirmed=False, upper=lambda: None)
+    pending = service.remove("group-acme", f"user:{BOB}", confirmed=False)
     assert pending["phase"] in ("pending-confirmation", "pending-authority")
     assert list((home / "tailnet/removals").glob("*.json"))
 

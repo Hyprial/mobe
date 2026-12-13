@@ -2,11 +2,15 @@
 # - Confirmed self-leave runs in orgfs -> zenoh -> tailnet order outside the
 #   org cell actor turn: write self-authored leave request and flush its
 #   single broadcast, discard local OrgFS copies and record leftOrgs, then
-#   detach Zenoh and send tailnet-forget {left: true} via the slice 2
-#   membership surface.
+#   detach Zenoh and send tailnet-forget {left: true}.
 # - No authority ACK wait, outbox, retries or durable queue; offline publish
 #   is accepted by design (KP-373). Existing orgfs-pending journals resume
 #   idempotently across crashes or already-forgotten sidecar memberships.
+# Decision record (tailnet-module-unification slice 3, 2026-12-13):
+# - Routes status lookup, authority pin inspection, tailnet-forget, and
+#   exclusive local redemption cleanup through TailnetStatusPort and
+#   TailnetLeavePort without duplicating cleanup between leave_settle and
+#   leave_complete.
 """Confirmation and local recovery for a member's own departure."""
 
 from __future__ import annotations
@@ -17,6 +21,7 @@ from pathlib import Path
 from typing import Any
 import uuid
 
+from mobe.core.runtime.ports import LocalReferences, Op, TailnetError
 from mobe.identity import ACTION_LEAVE, RESOURCE_ORG_SELF, directory_owner_principal, org_space_name
 from mobe.kernel import atomic_json_write, fsync_directory
 
@@ -80,21 +85,23 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
     target = service._resolve_leave_target(org, space_id=space.space_id)
     tailnet_id = target.tailnet_id
     try:
-        status = service._tailnet_call("membership-status", {})
+        snapshot = service._tailnet_status(target)
     except OrgNetworkError:
-        status = {"tailnets": []}
-    tailnet = next((row for row in status["tailnets"] if row["tailnetId"] == tailnet_id), {})
-    pinned = service._leave_authority_pin(tailnet_id) if service._leave_authority_pin and tailnet_id else None
-    live = tailnet.get("authorityDeviceId")
-    if service._node_id in (live, pinned) or tailnet.get("role") == "authority":
+        tailnet = None
+    else:
+        tailnet = snapshot.tailnet(tailnet_id) if tailnet_id else None
+    pinned = service._tailnet_port().authority_pin(target) if tailnet_id else None
+    live = tailnet.authority_device_id if tailnet is not None else None
+    role = tailnet.role if tailnet is not None else None
+    if service._node_id in (live, pinned) or role == "authority":
         raise OrgNetworkError("LAST_AUTHORITY_REFUSED", "Transfer the pinned Tailnet authority before leaving.")
     authority = live or pinned
     if not isinstance(authority, str) or not authority or (live and pinned and live != pinned):
         raise OrgNetworkError("AUTHORITY_REQUIRED", "No consistent local Tailnet authority binding for this organization.")
     device_ids = [
-        row["deviceId"] for row in tailnet.get("members", ())
-        if tailnet_id == space.space_id and row["deviceId"] == service._node_id
-        and row["state"] == "active"
+        row.device_id for row in (tailnet.members if tailnet is not None else ())
+        if tailnet_id == space.space_id and row.device_id == service._node_id
+        and row.state == "active"
     ]
     other_tailnets = _other_tailnet_ids(service, exclude_org=org)
     tailnet_unchanged = (
@@ -189,12 +196,49 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
     add_left_org(service._home, receipt["org"])
     target = _leave_target_from_operation(service, receipt, binding)
     other_tailnets = _other_tailnet_ids(service, exclude_org=receipt["org"])
-    detached = service._detach_tailnet(
-        target,
-        operation_id=receipt["operationId"],
-        other_tailnet_ids=other_tailnets,
-        clear_local_state=service._leave_clear_redemption,
+    references = LocalReferences(other_tailnet_ids=other_tailnets)
+    exclusive_root = (
+        target.kind == "root"
+        and target.owns_network
+        and bool(target.tailnet_id)
+        and target.tailnet_id not in references.other_tailnet_ids
     )
+    op = Op(
+        operation_id=receipt["operationId"],
+        deadline=service._membership_deadline("tailnet-forget"),
+    )
+
+    def _run_detach_and_forget():
+        rebuild = getattr(service, "_detach_zenoh", None)
+        if callable(rebuild):
+            rebuild(target.tailnet_id)
+        service._prepare_tailnet()
+        return service._tailnet_port().leave(
+            target,
+            "local",
+            references,
+            op,
+            clear_local_state=True,
+        )
+
+    runner = getattr(service, "_run_detach", None)
+    try:
+        if exclusive_root:
+            detached = (
+                runner(_run_detach_and_forget, tailnetId=target.tailnet_id)
+                if callable(runner)
+                else _run_detach_and_forget()
+            )
+        else:
+            detached = service._tailnet_port().leave(
+                target,
+                "local",
+                references,
+                op,
+                clear_local_state=True,
+            )
+    except TailnetError as error:
+        raise OrgNetworkError(error.code, str(error), error.details) from error
     if receipt.get("tailnetUnchanged") != detached.tailnet_unchanged:
         updated = {**receipt, "tailnetUnchanged": detached.tailnet_unchanged}
         _save(path, {**operation, "receipt": updated})
@@ -204,28 +248,22 @@ def complete_leave(service: Any, org: str, operation_id: str) -> dict[str, Any]:
     """Record a settled departure as complete."""
     path, operation = _pending(service, org, operation_id)
     receipt = operation["receipt"]
+    binding = operation["binding"]
     if receipt["phase"] == "complete":
         return receipt
     if receipt["phase"] != "orgfs-pending":
         _stale()
     add_left_org(service._home, receipt["org"])
-    _clear_exclusive_redemption(service, receipt)
+    if receipt.get("tailnetUnchanged") is True:
+        target = _leave_target_from_operation(service, receipt, binding)
+        other_tailnets = _other_tailnet_ids(service, exclude_org=receipt["org"])
+        service._tailnet_port().clear_local_redemption(
+            target,
+            LocalReferences(other_tailnet_ids=other_tailnets),
+        )
     receipt = {**receipt, "phase": "complete"}
     _save(path, {**operation, "receipt": receipt})
     return receipt
-
-
-def _clear_exclusive_redemption(service: Any, receipt: dict[str, Any]) -> None:
-    if service._leave_clear_redemption is None:
-        return
-    tailnet_id = receipt["tailnetId"]
-    if not tailnet_id:
-        return
-    for org in service._orgs():
-        space = service._require_space(org)
-        if effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id) == tailnet_id:
-            return
-    service._leave_clear_redemption(tailnet_id)
 
 
 def leave_org(

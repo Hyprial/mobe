@@ -30,7 +30,6 @@ from mobe.core.domain.cells.kinds.org.network.service import (
 )
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.services.forwarding.membership.removal import RemovalJournal
 
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
@@ -267,15 +266,15 @@ def test_authority_sweep_resumes_after_unhandled_revoke_exception(
     orig_request = sidecar.membership_request
     attempts = 0
 
-    def fail_once_on_revoke(op: str, params: dict[str, Any]) -> dict[str, Any]:
+    def fail_once_on_revoke(op: str, params: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         nonlocal attempts
         if op == "member-revoke":
             attempts += 1
             if attempts == 1:
                 raise TimeoutError("lost reply")
-        return orig_request(op, params)
+        return orig_request(op, params, timeout=timeout)
 
-    monkeypatch.setattr(service, "_membership_request", fail_once_on_revoke)
+    monkeypatch.setattr(service._tailnet._rpc, "_rpc", fail_once_on_revoke)
 
     with pytest.raises(TimeoutError, match="lost reply"):
         service.process_leave_requests(ROOT_ORG)
@@ -315,9 +314,7 @@ def test_authority_sweep_completes_despite_stale_pending_confirmation_journal(
     else:
         sidecar.tailnets[space_id]["members"]["node-b"] = member(BOB, "node-b")
 
-    legacy_preview = RemovalJournal(
-        home, sidecar.membership_request, local_device="node-a", operator=OWNER
-    ).remove(space_id, BOB, confirmed=False, upper=lambda: None, reason="operator-removal")
+    legacy_preview = service.remove(ROOT_ORG, f"user:{BOB}", confirmed=False)
     assert legacy_preview["phase"] == "pending-confirmation"
     assert legacy_preview["reason"] == "operator-removal"
 

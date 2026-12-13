@@ -106,7 +106,7 @@ def test_removal_examples_match_real_journal(tmp_path, monkeypatch):
     import uuid
 
     monkeypatch.setattr(
-        "mobe.core.edge.services.forwarding.membership.removal.uuid.uuid4",
+        "mobe.core.edge.services.tailnet.lifecycle.departure.journal.uuid.uuid4",
         lambda: uuid.UUID(int=1),
     )
     case = example("org.remove", "pending-confirmation")
@@ -275,8 +275,6 @@ def _leave_service(tmp_path, local, table):
         service._fs = fs
         service._store = OrgFsDirectoryStore(fs)
         service._log = lambda *_args, **_fields: None
-        service._leave_authority_pin = None
-        service._leave_clear_redemption = None
         service._detach_zenoh = None
         service._discard_member_replicas = None
         del service._require_space

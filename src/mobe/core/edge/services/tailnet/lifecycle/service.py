@@ -8,30 +8,42 @@
 # Decision record (tailnet-module-unification slice 2, 2026-12-12):
 # - Exposes immutable typed invite, join, and bounded-backoff degraded
 #   redemption retry on TailnetService with zero upward calls or callbacks.
+# Decision record (tailnet-module-unification slice 3, 2026-12-13):
+# - Exposes TailnetLeavePort (leave, authority_pin, clear_local_redemption)
+#   and TailnetRevokePort (revoke_devices, prepare_revoke, commit_revoke,
+#   mark_revoke_projected, pending_self_leaves, forget_removals) delegating
+#   into lifecycle/departure/ without adding direct files to lifecycle/.
 """Single per-home daemon tailnet lifecycle service."""
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
     AllLocal,
     AuthoritySeed,
     Binding,
+    ConfirmedDevices,
     CreateReceipt,
     DeviceKeyMaterial,
     InviteGrant,
     InviteReceipt,
     JoinEntry,
     JoinReceipt,
+    LeaveReason,
+    LeaveReceipt,
+    LocalReferences,
     MembershipSnapshot,
     Op,
     PreparedSpaceImport,
     Readiness,
+    RevokePlan,
+    RevokeReceipt,
+    RevokeRequest,
     RootSpace,
     Scope,
     StatusSelection,
@@ -42,6 +54,17 @@ from ..receipts import plan_startup_imports, replay_startup_receipts
 from ..sidecar import DeviceKeyReader, SidecarRpc
 from .bind import bind as bind_scope_impl
 from .create import create_tailnet
+from .departure import (
+    authority_pin as authority_pin_impl,
+    clear_local_redemption as clear_local_redemption_impl,
+    commit_revoke as commit_revoke_impl,
+    forget_removals as forget_removals_impl,
+    leave_tailnet,
+    mark_revoke_projected as mark_revoke_projected_impl,
+    pending_self_leaves as pending_self_leaves_impl,
+    prepare_revoke as prepare_revoke_impl,
+    revoke_devices as revoke_devices_impl,
+)
 from .invite import invite_tailnet
 from .join import (
     announce_join as announce_join_impl,
@@ -229,6 +252,133 @@ class TailnetService:
             receipt, address=address, deadline=deadline, keys=self._keys, rpc=self._rpc,
         )
 
+    def leave(
+        self,
+        target: Binding,
+        reason: LeaveReason,
+        references: LocalReferences,
+        op: Op,
+        *,
+        clear_local_state: bool = True,
+    ) -> LeaveReceipt:
+        return leave_tailnet(
+            home=self._home,
+            target=target,
+            reason=reason,
+            references=references,
+            op=op,
+            rpc=self._rpc,
+            clear_local_state=clear_local_state,
+        )
+
+    def authority_pin(self, target: Binding) -> str | None:
+        return authority_pin_impl(home=self._home, target=target)
+
+    def clear_local_redemption(
+        self,
+        target: Binding,
+        references: LocalReferences,
+    ) -> bool:
+        return clear_local_redemption_impl(
+            home=self._home,
+            target=target,
+            references=references,
+        )
+
+    def revoke_devices(
+        self,
+        target: Binding,
+        selection: ConfirmedDevices,
+        op: Op,
+    ) -> RevokeReceipt:
+        return revoke_devices_impl(
+            target=target,
+            selection=selection,
+            op=op,
+            rpc=self._rpc,
+        )
+
+    def prepare_revoke(
+        self,
+        target: Binding,
+        request: RevokeRequest,
+        *,
+        confirmed: bool,
+        operation_id: str | None,
+        device_ids: tuple[str, ...] | None,
+        seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
+        local_device: str,
+        operator: str,
+        track_projection: bool = True,
+        require_seat: bool = False,
+        deadline: float | None = None,
+    ) -> RevokePlan:
+        return prepare_revoke_impl(
+            home=self._home,
+            rpc=self._rpc,
+            target=target,
+            request=request,
+            confirmed=confirmed,
+            operation_id=operation_id,
+            device_ids=device_ids,
+            seat_snapshot=seat_snapshot,
+            local_device=local_device,
+            operator=operator,
+            track_projection=track_projection,
+            require_seat=require_seat,
+            deadline=deadline,
+        )
+
+    def commit_revoke(
+        self,
+        target: Binding,
+        plan: RevokePlan,
+        *,
+        upper_receipt: Literal["committed", "preserved"],
+        local_device: str,
+        operator: str,
+        seat_snapshot: Mapping[str, Mapping[str, Any]] | None = None,
+        deadline: float | None = None,
+    ) -> RevokeReceipt:
+        return commit_revoke_impl(
+            home=self._home,
+            rpc=self._rpc,
+            target=target,
+            plan=plan,
+            upper_receipt=upper_receipt,
+            local_device=local_device,
+            operator=operator,
+            seat_snapshot=seat_snapshot,
+            deadline=deadline,
+        )
+
+    def mark_revoke_projected(
+        self,
+        target: Binding,
+        receipt: RevokePlan | RevokeReceipt,
+        *,
+        seat_snapshot: Mapping[str, Mapping[str, Any]],
+        local_device: str,
+        operator: str,
+        deadline: float | None = None,
+    ) -> RevokeReceipt:
+        return mark_revoke_projected_impl(
+            home=self._home,
+            rpc=self._rpc,
+            target=target,
+            receipt=receipt,
+            seat_snapshot=seat_snapshot,
+            local_device=local_device,
+            operator=operator,
+            deadline=deadline,
+        )
+
+    def pending_self_leaves(self, target: Binding) -> tuple[str, ...]:
+        return pending_self_leaves_impl(home=self._home, target=target)
+
+    def forget_removals(self, target: Binding) -> int:
+        return forget_removals_impl(home=self._home, target=target)
+
     def retry_degraded_redemption(
         self,
         *,
@@ -293,17 +443,18 @@ class TailnetService:
     def revoke_withdrawn_device(
         self, tailnet_id: str, device_id: str, revision: int, op: Op
     ) -> None:
-        self._rpc.request(
-            "member-revoke",
-            {
-                "operationId": op.operation_id,
-                "tailnetId": tailnet_id,
-                "deviceIds": [device_id],
-                "expectedRevision": revision,
-                "confirmed": True,
-                "reason": "invite-withdrawn",
-            },
-            deadline=op.deadline,
+        self.revoke_devices(
+            self.bind(RootSpace(space_id=tailnet_id)),
+            ConfirmedDevices(
+                device_ids=(device_id,),
+                expected_revision=revision,
+                authority_device_id="",
+                target_identity_digests={},
+                target_key_digests=(),
+                reason="invite-withdrawn",
+                confirmed=True,
+            ),
+            op,
         )
 
     def candidates(

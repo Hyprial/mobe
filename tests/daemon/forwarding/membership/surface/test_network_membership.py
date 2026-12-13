@@ -9,20 +9,20 @@ import pytest
 
 from mobe.core.edge.services.forwarding.membership import (
     AttachReceipt,
-    DetachReceipt,
-    RemovalJournal,
-    RevokeReceipt,
     attach,
-    detach,
-    revoke,
 )
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.tailnet import TailnetService, bind
 from mobe.core.runtime.ports import (
     Binding,
+    ConfirmedDevices,
     JoinReceipt,
+    LeaveReceipt,
+    LocalReferences,
     Op,
     RedeemInvite,
+    RevokeReceipt,
+    RevokeRequest,
     RootSpace,
     SubSpace,
     UserCell,
@@ -187,95 +187,78 @@ def test_attach_uses_inherited_tailnet_and_leaves_personal_target_idle() -> None
     ) == AttachReceipt(target=personal)
 
 
-def test_detach_root_runs_zenoh_before_tailnet_forget_and_local_cleanup() -> None:
+def test_leave_port_root_forgets_left_and_clears_local_state(tmp_path: Path) -> None:
     events: list[tuple[Any, ...]] = []
 
     def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
         events.append(("rpc", op, dict(params)))
         return {"tailnetId": params["tailnetId"], "forgotten": True}
 
+    service = TailnetService(home=tmp_path, rpc=rpc)
     target = bind(RootSpace(space_id="space-root"))
-    receipt = detach(
+    receipt = service.leave(
         target,
-        operation_id="op-leave-1",
-        rpc=rpc,
-        rebuild_zenoh=lambda tailnet_id: events.append(("zenoh", tailnet_id)),
-        other_tailnet_ids=("space-other", None),
-        clear_local_state=lambda tailnet_id: events.append(("clear", tailnet_id)),
+        "local",
+        LocalReferences(other_tailnet_ids=("space-other",)),
+        Op(operation_id="op-leave-1"),
+        clear_local_state=True,
     )
 
-    assert receipt == DetachReceipt(
+    assert receipt == LeaveReceipt(
         target=target,
-        tailnet_unchanged=False,
-        zenoh_rebuilt=True,
-        tailnet_forgotten=True,
         operation_id="op-leave-1",
+        reason="local",
+        tailnet_unchanged=False,
+        tailnet_forgotten=True,
+        absent=False,
+        cleared_local_state=True,
         result={"tailnetId": "space-root", "forgotten": True},
     )
     assert events == [
-        ("zenoh", "space-root"),
         (
             "rpc",
             "tailnet-forget",
             {"operationId": "op-leave-1", "tailnetId": "space-root", "left": True},
         ),
-        ("clear", "space-root"),
     ]
 
 
-def test_detach_requires_zenoh_rebuild_callback_for_last_owned_root() -> None:
-    target = bind(RootSpace(space_id="space-root"))
-    with pytest.raises(ValueError, match="rebuild_zenoh"):
-        detach(
-            target,
-            operation_id="op-missing-rebuild",
-            rpc=lambda _op, _params: pytest.fail("rpc must not run without rebuild_zenoh"),
-        )
-
-
-def test_detach_treats_missing_tailnet_as_completed_and_propagates_authority_refusal() -> None:
-    cleared: list[str] = []
-    rebuilt: list[str] = []
+def test_leave_port_treats_missing_tailnet_as_absent_and_propagates_authority_refusal(
+    tmp_path: Path,
+) -> None:
     target = bind(RootSpace(space_id="space-root"))
 
     def missing_rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
         raise ForwardingSidecarError("absent", code="MEMBERSHIP_NOT_INITIALIZED")
 
-    receipt = detach(
+    receipt = TailnetService(home=tmp_path, rpc=missing_rpc).leave(
         target,
-        operation_id="op-absent",
-        rpc=missing_rpc,
-        rebuild_zenoh=rebuilt.append,
-        clear_local_state=cleared.append,
+        "local",
+        LocalReferences(),
+        Op(operation_id="op-absent"),
     )
-    assert receipt == DetachReceipt(
+    assert receipt == LeaveReceipt(
         target=target,
-        tailnet_unchanged=False,
-        zenoh_rebuilt=True,
-        tailnet_forgotten=True,
         operation_id="op-absent",
+        reason="local",
+        tailnet_unchanged=False,
+        tailnet_forgotten=True,
+        absent=True,
+        cleared_local_state=True,
         result={"tailnetId": "space-root", "forgotten": True, "absent": True},
     )
-    assert rebuilt == ["space-root"]
-    assert cleared == ["space-root"]
-
-    cleared.clear()
-    rebuilt.clear()
 
     def refused_rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
         raise ForwardingSidecarError("authority refused", code="LAST_AUTHORITY_REFUSED")
 
     with pytest.raises(ForwardingSidecarError) as caught:
-        detach(
+        TailnetService(home=tmp_path, rpc=refused_rpc).leave(
             target,
-            operation_id="op-auth",
-            rpc=refused_rpc,
-            rebuild_zenoh=rebuilt.append,
-            clear_local_state=cleared.append,
+            "local",
+            LocalReferences(),
+            Op(operation_id="op-auth"),
         )
     assert caught.value.code == "LAST_AUTHORITY_REFUSED"
-    assert rebuilt == ["space-root"]
-    assert cleared == []
 
 
 @pytest.mark.parametrize(
@@ -286,50 +269,67 @@ def test_detach_treats_missing_tailnet_as_completed_and_propagates_authority_ref
             bind(SubSpace(space_id="space-dept", root_space_id="space-root", parent_space_id="space-root")),
             (),
         ),
-        (bind(UserCell(uid="u.alice")), ()),
+        (bind(UserCell(uid="u.alice")), (subject_cell_id("user", "u.alice"),)),
     ],
 )
-def test_detach_is_noop_when_shared_sub_or_personal(
-    target: Binding, other_tailnets: tuple[str, ...]
+def test_leave_port_is_noop_when_shared_or_inherited_subspace(
+    tmp_path: Path, target: Binding, other_tailnets: tuple[str, ...]
 ) -> None:
-    receipt = detach(
+    receipt = TailnetService(
+        home=tmp_path,
+        rpc=lambda _op, _params: pytest.fail("no-op leave must not call rpc"),
+    ).leave(
         target,
-        operation_id="op-noop",
-        rpc=None,
-        rebuild_zenoh=None,
-        other_tailnet_ids=other_tailnets,
-        clear_local_state=lambda _tid: pytest.fail("no-op detach must not clear state"),
+        "local",
+        LocalReferences(other_tailnet_ids=other_tailnets),
+        Op(operation_id="op-noop"),
     )
-    assert receipt == DetachReceipt(
+    assert receipt == LeaveReceipt(
         target=target,
-        tailnet_unchanged=True,
-        zenoh_rebuilt=False,
-        tailnet_forgotten=False,
         operation_id="op-noop",
+        reason="local",
+        tailnet_unchanged=True,
+        tailnet_forgotten=False,
+        absent=False,
+        cleared_local_state=False,
         result=None,
     )
 
 
-def test_revoke_root_single_and_multi_device_and_empty_noop() -> None:
+def test_revoke_devices_root_single_multi_and_empty_noop(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
         calls.append((op, dict(params)))
         return {"revision": 4, "propagation": "lease-bounded"}
 
+    service = TailnetService(home=tmp_path, rpc=rpc)
     target = bind(RootSpace(space_id="space-root"))
-    one = revoke(
+    one = service.revoke_devices(
         target,
-        "dev-1",
-        operation_id="op-rev-1",
-        rpc=rpc,
-        expected_revision=3,
+        ConfirmedDevices(
+            device_ids=("dev-1",),
+            expected_revision=3,
+            authority_device_id="local",
+            target_identity_digests={"dev-1": "d1"},
+            target_key_digests=("k1",),
+        ),
+        Op(operation_id="op-rev-1"),
     )
     assert one == RevokeReceipt(
         target=target,
         operation_id="op-rev-1",
+        owner="",
+        phase="complete",
+        confirmed=True,
         device_ids=("dev-1",),
+        expected_revision=3,
+        authority_device_id="local",
+        role="authority",
+        reason="operator-removal",
         tailnet_unchanged=False,
+        target_identity_digests={"dev-1": "d1"},
+        target_key_digests=("k1",),
         result={"revision": 4, "propagation": "lease-bounded"},
     )
     assert calls[-1] == (
@@ -344,66 +344,69 @@ def test_revoke_root_single_and_multi_device_and_empty_noop() -> None:
         },
     )
 
-    many = revoke(
+    many = service.revoke_devices(
         target,
-        ["dev-1", "dev-2"],
-        operation_id="op-rev-2",
-        rpc=rpc,
-        expected_revision=4,
-        reason="self-leave",
+        ConfirmedDevices(
+            device_ids=("dev-1", "dev-2"),
+            expected_revision=4,
+            authority_device_id="local",
+            target_identity_digests={"dev-1": "d1", "dev-2": "d2"},
+            target_key_digests=("k1", "k2"),
+            reason="self-leave",
+        ),
+        Op(operation_id="op-rev-2"),
     )
     assert many.device_ids == ("dev-1", "dev-2")
     assert calls[-1][1]["deviceIds"] == ["dev-1", "dev-2"]
     assert calls[-1][1]["reason"] == "self-leave"
 
-    empty = revoke(target, (), operation_id="op-empty", rpc=rpc)
-    assert empty == RevokeReceipt(
-        target=target,
-        operation_id="op-empty",
-        device_ids=(),
-        tailnet_unchanged=True,
-        result=None,
+    empty = service.revoke_devices(
+        target,
+        ConfirmedDevices(
+            device_ids=(),
+            expected_revision=4,
+            authority_device_id="local",
+            target_identity_digests={},
+            target_key_digests=(),
+        ),
+        Op(operation_id="op-empty"),
     )
+    assert empty.tailnet_unchanged is True
+    assert empty.device_ids == ()
+    assert empty.result is None
     assert len(calls) == 2
 
 
-@pytest.mark.parametrize(
-    "target",
-    [
-        bind(SubSpace(space_id="space-dept", root_space_id="space-root", parent_space_id="space-root")),
-        bind(UserCell(uid="u.alice")),
-    ],
-)
-def test_revoke_is_noop_for_sub_and_personal_targets(target: Binding) -> None:
-    receipt = revoke(
-        target,
-        "dev-1",
-        operation_id="op-sub",
+def test_revoke_devices_is_noop_for_subspace(tmp_path: Path) -> None:
+    target = bind(
+        SubSpace(
+            space_id="space-dept",
+            root_space_id="space-root",
+            parent_space_id="space-root",
+        )
+    )
+    receipt = TailnetService(
+        home=tmp_path,
         rpc=lambda _op, _params: pytest.fail("no-op revoke must not call rpc"),
+    ).revoke_devices(
+        target,
+        ConfirmedDevices(
+            device_ids=("dev-1",),
+            expected_revision=1,
+            authority_device_id="local",
+            target_identity_digests={"dev-1": "d1"},
+            target_key_digests=("k1",),
+        ),
+        Op(operation_id="op-sub"),
     )
-    assert receipt == RevokeReceipt(
-        target=target,
-        operation_id="op-sub",
-        device_ids=(),
-        tailnet_unchanged=True,
-        result=None,
-    )
+    assert receipt.tailnet_unchanged is True
+    assert receipt.device_ids == ()
+    assert receipt.result is None
 
 
-def test_removal_journal_routes_member_revoke_through_surface(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_revoke_journal_routes_member_revoke_through_tailnet_port(
+    tmp_path: Path,
 ) -> None:
-    from mobe.core.edge.services.forwarding.membership import removal as removal_module
-
-    routed: list[tuple[Binding, tuple[str, ...], str]] = []
-    real_revoke = removal_module.revoke
-
-    def spy_revoke(target: Binding, device_id: Any, **kwargs: Any) -> RevokeReceipt:
-        receipt = real_revoke(target, device_id, **kwargs)
-        routed.append((target, receipt.device_ids, kwargs["operation_id"]))
-        return receipt
-
-    monkeypatch.setattr(removal_module, "revoke", spy_revoke)
     calls: list[str] = []
 
     def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -431,27 +434,42 @@ def test_removal_journal_routes_member_revoke_through_surface(
         assert op == "member-revoke"
         return {"revision": 3, "propagation": "lease-bounded"}
 
-    journal = RemovalJournal(tmp_path, rpc, local_device="local")
-    preview = journal.remove(
-        "space-root", "bob", confirmed=False, upper=lambda: calls.append("orgfs")
+    service = TailnetService(home=tmp_path, rpc=rpc)
+    target = service.bind(RootSpace(space_id="space-root"))
+    preview = service.prepare_revoke(
+        target,
+        RevokeRequest(owner="bob"),
+        confirmed=False,
+        operation_id=None,
+        device_ids=None,
+        seat_snapshot=None,
+        local_device="local",
+        operator="local",
     )
-    result = journal.remove(
-        "space-root",
-        "bob",
+    prepared = service.prepare_revoke(
+        target,
+        RevokeRequest(owner="bob"),
         confirmed=True,
-        upper=lambda: calls.append("orgfs"),
-        **confirmation(preview),
+        operation_id=preview.operation_id,
+        device_ids=preview.device_ids,
+        seat_snapshot=None,
+        local_device="local",
+        operator="local",
+    )
+    assert prepared.phase == "orgfs-pending"
+    calls.append("orgfs")
+    result = service.commit_revoke(
+        target,
+        prepared,
+        upper_receipt="committed",
+        local_device="local",
+        operator="local",
     )
 
-    assert result["phase"] == "complete"
+    assert result.phase == "complete"
     assert calls == ["membership-status", "membership-status", "orgfs", "member-revoke"]
-    assert routed == [
-        (
-            bind(RootSpace(space_id="space-root")),
-            ("b1",),
-            preview["operationId"],
-        )
-    ]
+    assert result.operation_id == preview.operation_id
+    assert result.device_ids == ("b1",)
 
 
 def _seed_home(home: Path) -> Path:

@@ -27,7 +27,6 @@ from mobe.kernel import (
     SupervisionPolicy,
 )
 from .mailbox import ForwardingMailboxMixin
-from .membership.removal import ForwardingOrgLeaveMixin
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints, ForwardingExposureControl
 
 from .authority import ExposureControl
@@ -257,7 +256,7 @@ def _environment_controller(
     return ForwardingSidecarController.from_environment(environ, on_exit=on_exit)
 
 
-class ForwardingSidecarSupervisor(ForwardingOrgLeaveMixin, ForwardingMailboxMixin):
+class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
     """Bounded-relaunch owner for the environment-configured sidecar process.
 
     A sidecar that dies once used to mean forwarding stayed down until the
