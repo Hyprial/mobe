@@ -38,7 +38,6 @@ from typing import Any
 from mobe.kernel import (
     PrivateAccessUnsupported,
     append_private_file,
-    inspect_private_file,
     read_private_file,
     secure_private_directory,
 )
@@ -125,10 +124,6 @@ def _open_partition(state_dir: Path, *, create: bool) -> Path | None:
     if not create and not directory.exists():
         return None
     return secure_private_directory(directory, create=create)
-
-
-def _check_log(path: Path) -> None:
-    inspect_private_file(path)
 
 
 def append_receipt(state_dir: str | PathLike[str], row: dict[str, Any]) -> None:

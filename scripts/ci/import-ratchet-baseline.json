@@ -144,7 +144,7 @@
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"UPGRADE_FAILED","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"UPGRADE_INSTALLED","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"UPGRADE_UNCONFIRMED","count":2},
-    {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"restore_followup_budget_seconds","count":2},
+    {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"restore_followup_budget_seconds","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"run_self_check","count":1},
     {"path":"src/mobe/cli/commands/upgrade/commands.py","module":"mobe.daemon","symbol":"updates","count":2},
     {"path":"src/mobe/cli/commands/workflow/control.py","module":"mobe.biz","symbol":"actor_owner","count":1},

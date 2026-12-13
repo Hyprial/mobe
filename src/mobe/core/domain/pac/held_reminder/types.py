@@ -28,7 +28,6 @@ DEFAULT_REPEAT_WINDOW_MS = 24 * HOUR_MS
 _ENABLED_ENV = "MOBE_PAC_HELD_REMINDER"
 _THRESHOLD_ENV = "MOBE_PAC_HELD_REMINDER_THRESHOLD_SECONDS"
 
-_TRUTHY = frozenset({"1", "true", "on", "yes"})
 _FALSY = frozenset({"0", "false", "off", "no"})
 
 

@@ -295,12 +295,6 @@ def _terminate_process(process: Any) -> None:
     return _lifecycle._terminate_process(process)
 
 
-def _child_output(json_output: bool) -> tuple[Any, Any]:
-    from .backend import handoff as _handoff
-
-    return _handoff.child_output(json_output)
-
-
 def _child_environment(
     source: Mapping[str, str],
     *,
@@ -318,18 +312,6 @@ def _assert_port_free(host: str, port: int) -> None:
     from .backend import handoff as _handoff
 
     return _handoff.assert_port_free(host, port)
-
-
-def _frontend_url(host: str, port: int) -> str:
-    from .backend import handoff as _handoff
-
-    return _handoff.frontend_url(host, port)
-
-
-def _join_url(base: str, path: str) -> str:
-    from .backend import handoff as _handoff
-
-    return _handoff.join_url(base, path)
 
 
 def parse_action(value: str | None) -> str:

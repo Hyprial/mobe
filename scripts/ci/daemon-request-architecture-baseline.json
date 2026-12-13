@@ -810,7 +810,7 @@
       "kind": "backend-import",
       "path": "src/mobe/cli/commands/upgrade/commands.py",
       "subject": "mobe.daemon:restore_followup_budget_seconds",
-      "count": 2
+      "count": 1
     },
     {
       "kind": "backend-import",
@@ -1350,12 +1350,6 @@
       "kind": "request-fanout",
       "path": "src/mobe/cli/commands/fs/commands.py",
       "subject": "fs_resolve",
-      "count": 2
-    },
-    {
-      "kind": "request-fanout",
-      "path": "src/mobe/cli/commands/message/observe/outbox.py",
-      "subject": "message_outbox.operation",
       "count": 2
     },
     {
