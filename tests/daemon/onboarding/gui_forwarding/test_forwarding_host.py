@@ -34,6 +34,7 @@ CALLABLE_BOOTSTRAP = (
     "auth.relogin",
     "daemon.proxy.get",
     "daemon.proxy.set",
+    "daemon.proxy.test",
     "onboarding.device.ensure",
     "onboarding.initialize",
     "onboarding.status",
@@ -169,6 +170,7 @@ def test_the_forwarded_catalog_marks_phase_unavailable_methods_not_ready(tmp_pat
         by_name = {item["name"]: item for item in forwarded["methods"]}
         assert by_name["daemon.proxy.get"]["state"] == "available"
         assert by_name["daemon.proxy.set"]["state"] == "available"
+        assert by_name["daemon.proxy.test"]["state"] == "available"
         assert by_name["onboarding.status"]["state"] == "available"
         assert by_name["onboarding.initialize"]["state"] == "available"
         assert by_name["agent.list"]["state"] == "not-ready"

@@ -365,12 +365,14 @@ class DaemonApplication(
             == _SENDER_AUTH_ENFORCE
         )
         self._ipc_peer, self._gui_transport = threading.local(), None
-        self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
         self.zenoh_listen = zenoh_listen
         self.zenoh_connect = zenoh_connect
         #: Set by from_environment when MOBE_NETWORK_ISOLATED is on: no
         #: path off this machine (see _isolated_endpoints for the inventory).
         self.network_isolated = False
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=lambda: self.network_isolated
+        )
         #: What startup ACTUALLY did on the network paths the switch governs,
         #: recorded where each decision is made -- so `ps` reports the
         #: effective state, not an echo of the environment variable.

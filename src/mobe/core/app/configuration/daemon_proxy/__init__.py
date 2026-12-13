@@ -50,7 +50,8 @@ class DaemonProxy:
         environ: Mapping[str, str],
         system: Callable[[], Mapping[str, str]],
     ) -> None:
-        self._store = ProxyStore(home, normalize=normalize)
+        self._home = Path(home)
+        self._store = ProxyStore(self._home, normalize=normalize)
         self._environ = environ
         self._system = system
 
@@ -109,3 +110,11 @@ class DaemonProxy:
         if expected_revision is not None and settings["revision"] != expected_revision:
             raise RevisionConflict(settings["revision"])
         return self._resolve(settings)
+
+    def test(self, *, expected_revision: int) -> dict[str, Any]:
+        """Probe direct and selected routes once for the saved revision."""
+        from . import probe
+
+        revision = probe.validate_expected_revision(expected_revision)
+        snapshot = self.snapshot(expected_revision=revision)
+        return probe.run_link_test(self._home, revision=revision, snapshot=snapshot)

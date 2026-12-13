@@ -94,7 +94,7 @@ Decision: n2-bootstrap-proxy-admission-20261212.  ``_WireApplication`` binds the
 admitted home as ``mobe_home``, exposes the serving ``_is_local_operator`` check
 unchanged with ``terminals.private_core_hosts_peer``, and holds a thread-local
 ``_ipc_peer``; ``BootstrapWireHost`` forwards the admitted peer pid and ``"ipc"``
-origin only for ``daemon.proxy.get`` and ``daemon.proxy.set``.
+origin only for ``daemon.proxy.get``, ``daemon.proxy.set`` and ``daemon.proxy.test``.
 """
 
 from __future__ import annotations
@@ -127,7 +127,7 @@ from mobe.kernel import (
 )
 
 from .. import _OnboardingAssemblyMixin
-from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, WIRE_POLICY, BootstrapDispatcher
+from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
 from .peer import own_uid
 
 STOP = "stop"
@@ -175,6 +175,8 @@ class _WireApplication(_OnboardingAssemblyMixin):
     _private_core_hosts_peer = private_core_hosts_peer
 
     def __init__(self, state_dir: Path, *, mobe_home: Path | None = None) -> None:
+        from mobe.core.app.application.netendpoints.endpoints import network_isolated_from_environment
+
         self._state_dir = Path(state_dir)
         self.mobe_home = (
             Path(mobe_home)
@@ -186,7 +188,9 @@ class _WireApplication(_OnboardingAssemblyMixin):
             )
         )
         self._ipc_peer = threading.local()
-        self.daemon_proxy = DaemonProxyRequests(DaemonProxy.for_home(self.mobe_home))
+        self.daemon_proxy = DaemonProxyRequests(
+            DaemonProxy.for_home(self.mobe_home), network_isolated=network_isolated_from_environment
+        )
         self._logger: Logger | None = None
 
     def _is_local_operator(
@@ -582,6 +586,13 @@ class BootstrapWireHost:
                 result = self._shutdown(params)
                 frame = self._encode({"version": 1, "id": request_id, "result": result})
                 return _Reply(frame, self.request_stop)
+            if method == PROXY_TEST_METHOD:
+                result = self._dispatcher.call(
+                    method, params,
+                    trusted_message_origin="ipc" if peer is not None else None,
+                    peer_pid=peer.pid if peer is not None else None,
+                )
+                return _Reply(self._encode({"version": 1, "id": request_id, "result": result}))
             seconds = self._dispatcher.wait_seconds(method, params)
             if seconds > 0:
                 with self._parking() as parked:

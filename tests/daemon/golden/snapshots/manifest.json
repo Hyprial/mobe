@@ -461,6 +461,10 @@
    "covered": false,
    "reason": "Isolated bootstrap wire and store tests cover admission, revision conflicts, persistence, and restart."
   },
+  "daemon.proxy.test": {
+   "covered": false,
+   "reason": "The link probe returns transient network observations. Offline probe and bootstrap tests cover verdicts and revision checks."
+  },
   "daemon.restart": {
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."

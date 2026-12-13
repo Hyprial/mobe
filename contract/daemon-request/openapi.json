@@ -45657,6 +45657,913 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/daemon.proxy.test": {
+      "post": {
+        "operationId": "daemon.proxy.test",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "denied": {
+                  "description": "Reject callers other than an admitted local operator.",
+                  "summary": "denied",
+                  "value": {
+                    "expectedRevision": 3
+                  }
+                },
+                "direct-ok": {
+                  "description": "Run a link test when the saved revision resolves to direct transport.",
+                  "summary": "direct-ok",
+                  "value": {
+                    "expectedRevision": 0
+                  }
+                },
+                "proxy-bypassed": {
+                  "description": "Report bypassed when the proxied leg succeeds without an observed proxy tunnel.",
+                  "summary": "proxy-bypassed",
+                  "value": {
+                    "expectedRevision": 5
+                  }
+                },
+                "proxy-failed-direct-ok": {
+                  "description": "Report verdict failed when the proxied leg fails even if the direct control succeeds.",
+                  "summary": "proxy-failed-direct-ok",
+                  "value": {
+                    "expectedRevision": 4
+                  }
+                },
+                "proxy-same-exit": {
+                  "description": "Report same_exit for matching exits over a verified proxy; exitAddress is optional.",
+                  "summary": "proxy-same-exit",
+                  "value": {
+                    "expectedRevision": 2
+                  }
+                },
+                "proxy-working": {
+                  "description": "Verify a custom proxy at revision 3 with verified tunnel transport and no IP literals.",
+                  "summary": "proxy-working",
+                  "value": {
+                    "expectedRevision": 3
+                  }
+                },
+                "proxy-working-control-failed": {
+                  "description": "Keep a direct control failure visible while reporting working for a verified proxy leg.",
+                  "summary": "proxy-working-control-failed",
+                  "value": {
+                    "expectedRevision": 6
+                  }
+                },
+                "revision-conflict": {
+                  "description": "Reject a link test for a stale expectedRevision and return currentRevision only.",
+                  "summary": "revision-conflict",
+                  "value": {
+                    "expectedRevision": 0
+                  }
+                },
+                "unavailable": {
+                  "description": "Report an unavailable policy, unreadable store, or concurrent test on the same home.",
+                  "summary": "unavailable",
+                  "value": {
+                    "expectedRevision": 3
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "expectedRevision": 3
+                  },
+                  {
+                    "expectedRevision": 0
+                  },
+                  {
+                    "expectedRevision": 2
+                  },
+                  {
+                    "expectedRevision": 4
+                  },
+                  {
+                    "expectedRevision": 5
+                  },
+                  {
+                    "expectedRevision": 6
+                  },
+                  {
+                    "expectedRevision": 0
+                  },
+                  {
+                    "expectedRevision": 3
+                  },
+                  {
+                    "expectedRevision": 3
+                  }
+                ],
+                "properties": {
+                  "expectedRevision": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedRevision"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "direct": {
+                        "elapsedMs": 90,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "revision": 3,
+                      "route": "proxy",
+                      "through": {
+                        "elapsedMs": 145,
+                        "location": "SG",
+                        "status": "ok",
+                        "usedProxy": true
+                      },
+                      "verdict": "working"
+                    },
+                    {
+                      "direct": {
+                        "elapsedMs": 85,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "revision": 0,
+                      "route": "direct",
+                      "verdict": "direct"
+                    },
+                    {
+                      "direct": {
+                        "elapsedMs": 88,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "revision": 2,
+                      "route": "proxy",
+                      "through": {
+                        "elapsedMs": 132,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": true
+                      },
+                      "verdict": "same_exit"
+                    },
+                    {
+                      "direct": {
+                        "elapsedMs": 82,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "revision": 4,
+                      "route": "proxy",
+                      "through": {
+                        "elapsedMs": 5000,
+                        "status": "timeout",
+                        "usedProxy": true
+                      },
+                      "verdict": "failed"
+                    },
+                    {
+                      "direct": {
+                        "elapsedMs": 80,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "revision": 5,
+                      "route": "proxy",
+                      "through": {
+                        "elapsedMs": 84,
+                        "location": "US",
+                        "status": "ok",
+                        "usedProxy": false
+                      },
+                      "verdict": "bypassed"
+                    },
+                    {
+                      "direct": {
+                        "elapsedMs": 120,
+                        "status": "network_error",
+                        "usedProxy": false
+                      },
+                      "revision": 6,
+                      "route": "proxy",
+                      "through": {
+                        "elapsedMs": 160,
+                        "location": "SG",
+                        "status": "ok",
+                        "usedProxy": true
+                      },
+                      "verdict": "working"
+                    }
+                  ],
+                  "oneOf": [
+                    {
+                      "not": {
+                        "required": [
+                          "through"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "direct": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "route": {
+                          "const": "direct"
+                        },
+                        "verdict": {
+                          "const": "direct"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "not": {
+                        "required": [
+                          "through"
+                        ],
+                        "type": "object"
+                      },
+                      "properties": {
+                        "direct": {
+                          "properties": {
+                            "status": {
+                              "enum": [
+                                "timeout",
+                                "tls_error",
+                                "http_error",
+                                "invalid_response",
+                                "network_error"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "route": {
+                          "const": "direct"
+                        },
+                        "verdict": {
+                          "const": "failed"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "route": {
+                          "const": "proxy"
+                        },
+                        "through": {
+                          "properties": {
+                            "status": {
+                              "enum": [
+                                "timeout",
+                                "tls_error",
+                                "http_error",
+                                "invalid_response",
+                                "network_error"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "verdict": {
+                          "const": "failed"
+                        }
+                      },
+                      "required": [
+                        "through"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "route": {
+                          "const": "proxy"
+                        },
+                        "through": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            },
+                            "usedProxy": {
+                              "const": false
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "verdict": {
+                          "const": "bypassed"
+                        }
+                      },
+                      "required": [
+                        "through"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "route": {
+                          "const": "proxy"
+                        },
+                        "through": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            },
+                            "usedProxy": {
+                              "const": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "verdict": {
+                          "const": "working"
+                        }
+                      },
+                      "required": [
+                        "through"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "properties": {
+                        "direct": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "route": {
+                          "const": "proxy"
+                        },
+                        "through": {
+                          "properties": {
+                            "status": {
+                              "const": "ok"
+                            },
+                            "usedProxy": {
+                              "const": true
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "verdict": {
+                          "const": "same_exit"
+                        }
+                      },
+                      "required": [
+                        "through"
+                      ],
+                      "type": "object"
+                    }
+                  ],
+                  "properties": {
+                    "direct": {
+                      "additionalProperties": false,
+                      "if": {
+                        "properties": {
+                          "status": {
+                            "enum": [
+                              "timeout",
+                              "tls_error",
+                              "http_error",
+                              "invalid_response",
+                              "network_error"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "properties": {
+                        "elapsedMs": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "exitAddress": {
+                          "maxLength": 45,
+                          "minLength": 3,
+                          "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$",
+                          "type": "string"
+                        },
+                        "location": {
+                          "pattern": "^[A-Z]{2}$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "ok",
+                            "timeout",
+                            "tls_error",
+                            "http_error",
+                            "invalid_response",
+                            "network_error"
+                          ],
+                          "type": "string"
+                        },
+                        "usedProxy": {
+                          "const": false,
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "elapsedMs",
+                        "usedProxy"
+                      ],
+                      "then": {
+                        "allOf": [
+                          {
+                            "not": {
+                              "required": [
+                                "exitAddress"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "not": {
+                              "required": [
+                                "location"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "object"
+                    },
+                    "revision": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "route": {
+                      "enum": [
+                        "direct",
+                        "proxy"
+                      ],
+                      "type": "string"
+                    },
+                    "through": {
+                      "additionalProperties": false,
+                      "if": {
+                        "properties": {
+                          "status": {
+                            "enum": [
+                              "timeout",
+                              "tls_error",
+                              "http_error",
+                              "invalid_response",
+                              "network_error"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "properties": {
+                        "elapsedMs": {
+                          "maximum": 5000,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "exitAddress": {
+                          "maxLength": 45,
+                          "minLength": 3,
+                          "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$",
+                          "type": "string"
+                        },
+                        "location": {
+                          "pattern": "^[A-Z]{2}$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "ok",
+                            "timeout",
+                            "tls_error",
+                            "http_error",
+                            "invalid_response",
+                            "network_error"
+                          ],
+                          "type": "string"
+                        },
+                        "usedProxy": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "elapsedMs",
+                        "usedProxy"
+                      ],
+                      "then": {
+                        "allOf": [
+                          {
+                            "not": {
+                              "required": [
+                                "exitAddress"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "object"
+                          },
+                          {
+                            "not": {
+                              "required": [
+                                "location"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "object"
+                          }
+                        ]
+                      },
+                      "type": "object"
+                    },
+                    "verdict": {
+                      "enum": [
+                        "direct",
+                        "working",
+                        "same_exit",
+                        "bypassed",
+                        "failed"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "revision",
+                    "route",
+                    "direct",
+                    "verdict"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "daemon.proxy.test result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "PROXY_REVISION_CONFLICT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "currentRevision": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "currentRevision"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.proxy: daemon.proxy.test",
+        "tags": [
+          "daemon.proxy"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A completed link test always returns a route, direct leg, and verdict."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Verify a custom proxy at revision 3 with verified tunnel transport and no IP literals.",
+            "kind": "success",
+            "name": "proxy-working",
+            "params": {
+              "expectedRevision": 3
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 90,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "revision": 3,
+              "route": "proxy",
+              "through": {
+                "elapsedMs": 145,
+                "location": "SG",
+                "status": "ok",
+                "usedProxy": true
+              },
+              "verdict": "working"
+            }
+          },
+          {
+            "description": "Run a link test when the saved revision resolves to direct transport.",
+            "kind": "success",
+            "name": "direct-ok",
+            "params": {
+              "expectedRevision": 0
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 85,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "revision": 0,
+              "route": "direct",
+              "verdict": "direct"
+            }
+          },
+          {
+            "description": "Report same_exit for matching exits over a verified proxy; exitAddress is optional.",
+            "kind": "success",
+            "name": "proxy-same-exit",
+            "params": {
+              "expectedRevision": 2
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 88,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "revision": 2,
+              "route": "proxy",
+              "through": {
+                "elapsedMs": 132,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": true
+              },
+              "verdict": "same_exit"
+            }
+          },
+          {
+            "description": "Report verdict failed when the proxied leg fails even if the direct control succeeds.",
+            "kind": "success",
+            "name": "proxy-failed-direct-ok",
+            "params": {
+              "expectedRevision": 4
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 82,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "revision": 4,
+              "route": "proxy",
+              "through": {
+                "elapsedMs": 5000,
+                "status": "timeout",
+                "usedProxy": true
+              },
+              "verdict": "failed"
+            }
+          },
+          {
+            "description": "Report bypassed when the proxied leg succeeds without an observed proxy tunnel.",
+            "kind": "success",
+            "name": "proxy-bypassed",
+            "params": {
+              "expectedRevision": 5
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 80,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "revision": 5,
+              "route": "proxy",
+              "through": {
+                "elapsedMs": 84,
+                "location": "US",
+                "status": "ok",
+                "usedProxy": false
+              },
+              "verdict": "bypassed"
+            }
+          },
+          {
+            "description": "Keep a direct control failure visible while reporting working for a verified proxy leg.",
+            "kind": "success",
+            "name": "proxy-working-control-failed",
+            "params": {
+              "expectedRevision": 6
+            },
+            "result": {
+              "direct": {
+                "elapsedMs": 120,
+                "status": "network_error",
+                "usedProxy": false
+              },
+              "revision": 6,
+              "route": "proxy",
+              "through": {
+                "elapsedMs": 160,
+                "location": "SG",
+                "status": "ok",
+                "usedProxy": true
+              },
+              "verdict": "working"
+            }
+          },
+          {
+            "description": "Reject caller-supplied destinations on daemon.proxy.test.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "daemon.proxy.test params do not match the declared schema at <root>"
+            },
+            "kind": "invalid-params",
+            "name": "caller-url-rejected",
+            "params": {
+              "expectedRevision": 3,
+              "url": "https://example.test"
+            }
+          },
+          {
+            "description": "Reject a link test for a stale expectedRevision and return currentRevision only.",
+            "error": {
+              "code": "PROXY_REVISION_CONFLICT",
+              "data": {
+                "currentRevision": 3
+              },
+              "message": "Daemon proxy settings changed. Reload and try again."
+            },
+            "kind": "domain-error",
+            "name": "revision-conflict",
+            "params": {
+              "expectedRevision": 0
+            }
+          },
+          {
+            "description": "Reject callers other than an admitted local operator.",
+            "error": {
+              "code": "CALLER_NOT_AUTHORIZED",
+              "message": "Daemon proxy methods require an admitted local operator."
+            },
+            "kind": "domain-error",
+            "name": "denied",
+            "params": {
+              "expectedRevision": 3
+            }
+          },
+          {
+            "description": "Report an unavailable policy, unreadable store, or concurrent test on the same home.",
+            "error": {
+              "code": "SERVICE_UNAVAILABLE",
+              "message": "Daemon proxy test is unavailable."
+            },
+            "kind": "domain-error",
+            "name": "unavailable",
+            "params": {
+              "expectedRevision": 3
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/daemon.restart": {
       "post": {
         "operationId": "daemon.restart",
@@ -145027,6 +145934,643 @@
             "expectedRevision": 0,
             "mode": "off",
             "noProxy": []
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "Only an admitted local operator may test daemon proxy settings."
+        },
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": "Request parameters do not match the declared schema."
+        },
+        {
+          "code": "PROXY_REVISION_CONFLICT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "currentRevision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "currentRevision"
+            ],
+            "type": "object"
+          },
+          "description": "Daemon proxy settings changed since the expected revision."
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "Daemon proxy test is unavailable or another test is already running for this home."
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": "Daemon proxy operation failed."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "daemon-proxy-test"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "daemon.proxy.test",
+      "owner": "daemon.proxy",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "expectedRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "expectedRevision"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "not": {
+              "required": [
+                "through"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "direct": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  }
+                },
+                "type": "object"
+              },
+              "route": {
+                "const": "direct"
+              },
+              "verdict": {
+                "const": "direct"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "not": {
+              "required": [
+                "through"
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "direct": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "timeout",
+                      "tls_error",
+                      "http_error",
+                      "invalid_response",
+                      "network_error"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "route": {
+                "const": "direct"
+              },
+              "verdict": {
+                "const": "failed"
+              }
+            },
+            "type": "object"
+          },
+          {
+            "properties": {
+              "route": {
+                "const": "proxy"
+              },
+              "through": {
+                "properties": {
+                  "status": {
+                    "enum": [
+                      "timeout",
+                      "tls_error",
+                      "http_error",
+                      "invalid_response",
+                      "network_error"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "verdict": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "through"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "route": {
+                "const": "proxy"
+              },
+              "through": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  },
+                  "usedProxy": {
+                    "const": false
+                  }
+                },
+                "type": "object"
+              },
+              "verdict": {
+                "const": "bypassed"
+              }
+            },
+            "required": [
+              "through"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "route": {
+                "const": "proxy"
+              },
+              "through": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  },
+                  "usedProxy": {
+                    "const": true
+                  }
+                },
+                "type": "object"
+              },
+              "verdict": {
+                "const": "working"
+              }
+            },
+            "required": [
+              "through"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "direct": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  }
+                },
+                "type": "object"
+              },
+              "route": {
+                "const": "proxy"
+              },
+              "through": {
+                "properties": {
+                  "status": {
+                    "const": "ok"
+                  },
+                  "usedProxy": {
+                    "const": true
+                  }
+                },
+                "type": "object"
+              },
+              "verdict": {
+                "const": "same_exit"
+              }
+            },
+            "required": [
+              "through"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "direct": {
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "timeout",
+                    "tls_error",
+                    "http_error",
+                    "invalid_response",
+                    "network_error"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "properties": {
+              "elapsedMs": {
+                "maximum": 5000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "exitAddress": {
+                "maxLength": 45,
+                "minLength": 3,
+                "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$",
+                "type": "string"
+              },
+              "location": {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "ok",
+                  "timeout",
+                  "tls_error",
+                  "http_error",
+                  "invalid_response",
+                  "network_error"
+                ],
+                "type": "string"
+              },
+              "usedProxy": {
+                "const": false,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "status",
+              "elapsedMs",
+              "usedProxy"
+            ],
+            "then": {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "exitAddress"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                {
+                  "not": {
+                    "required": [
+                      "location"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "route": {
+            "enum": [
+              "direct",
+              "proxy"
+            ],
+            "type": "string"
+          },
+          "through": {
+            "additionalProperties": false,
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "timeout",
+                    "tls_error",
+                    "http_error",
+                    "invalid_response",
+                    "network_error"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "properties": {
+              "elapsedMs": {
+                "maximum": 5000,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "exitAddress": {
+                "maxLength": 45,
+                "minLength": 3,
+                "pattern": "^(?:(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])|[0-9a-fA-F]*:[0-9a-fA-F]*:[0-9a-fA-F:.]*)$",
+                "type": "string"
+              },
+              "location": {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "ok",
+                  "timeout",
+                  "tls_error",
+                  "http_error",
+                  "invalid_response",
+                  "network_error"
+                ],
+                "type": "string"
+              },
+              "usedProxy": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "status",
+              "elapsedMs",
+              "usedProxy"
+            ],
+            "then": {
+              "allOf": [
+                {
+                  "not": {
+                    "required": [
+                      "exitAddress"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "object"
+                },
+                {
+                  "not": {
+                    "required": [
+                      "location"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "verdict": {
+            "enum": [
+              "direct",
+              "working",
+              "same_exit",
+              "bypassed",
+              "failed"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "route",
+          "direct",
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A completed link test always returns a route, direct leg, and verdict."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Verify a custom proxy at revision 3 with verified tunnel transport and no IP literals.",
+          "kind": "success",
+          "name": "proxy-working",
+          "params": {
+            "expectedRevision": 3
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 90,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 3,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 145,
+              "location": "SG",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "working"
+          }
+        },
+        {
+          "description": "Run a link test when the saved revision resolves to direct transport.",
+          "kind": "success",
+          "name": "direct-ok",
+          "params": {
+            "expectedRevision": 0
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 85,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 0,
+            "route": "direct",
+            "verdict": "direct"
+          }
+        },
+        {
+          "description": "Report same_exit for matching exits over a verified proxy; exitAddress is optional.",
+          "kind": "success",
+          "name": "proxy-same-exit",
+          "params": {
+            "expectedRevision": 2
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 88,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 2,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 132,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "same_exit"
+          }
+        },
+        {
+          "description": "Report verdict failed when the proxied leg fails even if the direct control succeeds.",
+          "kind": "success",
+          "name": "proxy-failed-direct-ok",
+          "params": {
+            "expectedRevision": 4
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 82,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 4,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 5000,
+              "status": "timeout",
+              "usedProxy": true
+            },
+            "verdict": "failed"
+          }
+        },
+        {
+          "description": "Report bypassed when the proxied leg succeeds without an observed proxy tunnel.",
+          "kind": "success",
+          "name": "proxy-bypassed",
+          "params": {
+            "expectedRevision": 5
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 80,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "revision": 5,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 84,
+              "location": "US",
+              "status": "ok",
+              "usedProxy": false
+            },
+            "verdict": "bypassed"
+          }
+        },
+        {
+          "description": "Keep a direct control failure visible while reporting working for a verified proxy leg.",
+          "kind": "success",
+          "name": "proxy-working-control-failed",
+          "params": {
+            "expectedRevision": 6
+          },
+          "result": {
+            "direct": {
+              "elapsedMs": 120,
+              "status": "network_error",
+              "usedProxy": false
+            },
+            "revision": 6,
+            "route": "proxy",
+            "through": {
+              "elapsedMs": 160,
+              "location": "SG",
+              "status": "ok",
+              "usedProxy": true
+            },
+            "verdict": "working"
+          }
+        },
+        {
+          "description": "Reject caller-supplied destinations on daemon.proxy.test.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "daemon.proxy.test params do not match the declared schema at <root>"
+          },
+          "kind": "invalid-params",
+          "name": "caller-url-rejected",
+          "params": {
+            "expectedRevision": 3,
+            "url": "https://example.test"
+          }
+        },
+        {
+          "description": "Reject a link test for a stale expectedRevision and return currentRevision only.",
+          "error": {
+            "code": "PROXY_REVISION_CONFLICT",
+            "data": {
+              "currentRevision": 3
+            },
+            "message": "Daemon proxy settings changed. Reload and try again."
+          },
+          "kind": "domain-error",
+          "name": "revision-conflict",
+          "params": {
+            "expectedRevision": 0
+          }
+        },
+        {
+          "description": "Reject callers other than an admitted local operator.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Daemon proxy methods require an admitted local operator."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "expectedRevision": 3
+          }
+        },
+        {
+          "description": "Report an unavailable policy, unreadable store, or concurrent test on the same home.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Daemon proxy test is unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "expectedRevision": 3
           }
         }
       ]
