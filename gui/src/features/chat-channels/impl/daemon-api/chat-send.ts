@@ -91,6 +91,8 @@ export interface ChatSendParams {
   readonly summary: string;
   readonly conversationId?: string;
   readonly idempotencyKey: string;
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
 }
 
 /** Frozen contract v1: the generated `message.send` / `message.send.key_lookup`. */
@@ -103,8 +105,9 @@ export interface ChatSendIntent {
   readonly to: readonly string[];
   readonly message: string;
   readonly summary?: string;
-  /** Omitted for a first message: the daemon names the default conversation. */
   readonly conversationId?: string;
+  readonly kind?: 'message' | 'recap';
+  readonly tags?: readonly string[];
 }
 
 export type ChatSendRefusal =
@@ -266,11 +269,16 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
     const message = typeof intent.message === 'string' ? intent.message : '';
     if (message.trim().length === 0) return null;
     if (intent.conversationId !== undefined && !conversationIdOf(intent.conversationId)) return null;
+    if (intent.kind !== undefined && intent.kind !== 'message' && intent.kind !== 'recap') return null;
+    if (intent.tags !== undefined && (!Array.isArray(intent.tags) || !intent.tags.every(nonEmpty))) return null;
     const summary = (intent.summary ?? summaryOf(message)).trim();
     if (summary.length === 0) return null;
+    const tags = intent.tags && intent.tags.length > 0 ? [...intent.tags] : undefined;
     return {
       to: [intent.to[0]], message, summary,
       ...(intent.conversationId === undefined ? {} : { conversationId: intent.conversationId }),
+      ...(intent.kind === undefined ? {} : { kind: intent.kind }),
+      ...(tags === undefined ? {} : { tags }),
       idempotencyKey: '',
     };
   }

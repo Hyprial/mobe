@@ -246,6 +246,7 @@ def test_join_keeps_no_holder_and_not_a_member_data(
             app: Any,
             params: dict[str, Any],
             *,
+            declared_errors,
             code: str = code,
             data: dict[str, Any] = data,
         ) -> dict[str, Any]:

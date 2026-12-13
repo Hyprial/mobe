@@ -25,17 +25,8 @@ from mobe.cli.commands.common.support import require_operator_shell
 from mobe.cli.output import CliResult
 from mobe.error import codes
 
-_ENDPOINT_CAP_BYTES = 512
-
 proxy_app = group(help="Inspect and configure this home's daemon proxy.")
 proxy_set_app = group(help="Configure this home's daemon proxy mode and exclusions.")
-
-
-def _safe_field(value: object, limit: int) -> bool:
-    return (
-        isinstance(value, str) and 0 < len(value) <= limit and value.isascii()
-        and value.isprintable() and not any(c in value for c in "@?#")
-    )
 
 
 def _validate_proxy_result(services: Any, result: object) -> dict[str, Any]:
@@ -43,25 +34,16 @@ def _validate_proxy_result(services: Any, result: object) -> dict[str, Any]:
     if not isinstance(result, dict):
         raise invalid
     fields = {"revision", "mode", "source", "noProxy"}
-    sources = {
-        "auto": ("direct", "environment", "system", "unavailable"),
-        "off": ("direct",),
-        "custom": ("custom",),
-    }
-    mode, revision = result.get("mode"), result.get("revision")
-    if type(revision) is not int or not 0 <= revision < 2**53:
-        raise invalid
-    if not isinstance(mode, str) or result.get("source") not in sources.get(mode, ()):
-        raise invalid
-    if mode == "custom":
+    if result.get("mode") == "custom":
         fields.add("endpoint")
-        address = result.get("endpoint")
-        if not _safe_field(address, _ENDPOINT_CAP_BYTES) or not address.startswith("http://"):
+        if not isinstance(result.get("endpoint"), str):
             raise invalid
-    entries = result.get("noProxy")
-    if set(result) != fields or not isinstance(entries, list) or len(entries) > 128:
+    if set(result) != fields or type(result["revision"]) is not int:
         raise invalid
-    if not all(_safe_field(entry, 255) for entry in entries):
+    if not isinstance(result["mode"], str) or not isinstance(result["source"], str):
+        raise invalid
+    entries = result["noProxy"]
+    if not isinstance(entries, list) or not all(isinstance(entry, str) for entry in entries):
         raise invalid
     return result
 
@@ -105,35 +87,14 @@ def _read_endpoint_stdin(services: Any, *, from_stdin: bool) -> str:
             "custom proxy endpoint must be piped to stdin; a terminal is refused",
         )
     stream = getattr(sys.stdin, "buffer", None)
-    if stream is not None:
-        raw = stream.read(_ENDPOINT_CAP_BYTES + 3)
-    else:
-        raw = sys.stdin.read(_ENDPOINT_CAP_BYTES + 3).encode(
-            "utf-8", "surrogatepass"
-        )
-    if raw.endswith(b"\r\n"):
-        raw = raw[:-2]
-    elif raw.endswith(b"\n"):
-        raw = raw[:-1]
-    if (
-        not raw
-        or not raw.strip()
-        or len(raw) > _ENDPOINT_CAP_BYTES
-        or b"@" in raw
-        or b"\n" in raw
-        or b"\r" in raw
-    ):
-        raise services.CliError(
-            codes.INVALID_ARGUMENT,
-            f"stdin must hold one credential-free proxy endpoint line of at most {_ENDPOINT_CAP_BYTES} bytes",
-        )
     try:
-        return raw.decode("utf-8")
+        text = sys.stdin.read() if stream is None else stream.read().decode("utf-8")
     except UnicodeDecodeError:
         raise services.CliError(
             codes.INVALID_ARGUMENT,
             "custom proxy endpoint on stdin must be valid UTF-8",
         ) from None
+    return text[:-2] if text.endswith("\r\n") else text.removesuffix("\n")
 
 
 def _get_proxy_state(services: Any) -> dict[str, Any]:
@@ -142,22 +103,18 @@ def _get_proxy_state(services: Any) -> dict[str, Any]:
 
 
 def _set_proxy_state(services: Any, params: dict[str, Any]) -> dict[str, Any]:
-    previous = None
-    if params["expectedRevision"] is None:
-        previous = _get_proxy_state(services)
-        params["expectedRevision"] = previous["revision"]
     expected = params["expectedRevision"]
-    reply = services.runtime.request("daemon.proxy.set", params)
-    saved = _validate_proxy_result(services, reply)
-    if (
-        saved["mode"] != params["mode"]
-        or saved["revision"] not in (expected, expected + 1)
-        or (not params["noProxy"] and saved["noProxy"])
-        or (
-            previous is not None and saved["revision"] == expected
-            and any(previous.get(k) != saved.get(k) for k in ("mode", "endpoint", "noProxy"))
-        )
-    ):
+    if expected is None:
+        expected = _get_proxy_state(services)["revision"]
+        params["expectedRevision"] = expected
+    try:
+        reply = services.runtime.request("daemon.proxy.set", params)
+        saved = _validate_proxy_result(services, reply)
+    except services.CliError as error:
+        if error.code not in ("INVALID_RESPONSE", "INVALID_JSON"):
+            raise
+        saved = None
+    if saved is None or saved["revision"] not in (expected, expected + 1):
         raise services.CliError(
             codes.SUBMIT_OUTCOME_UNKNOWN,
             "Could not confirm the saved settings. Run mobe daemon proxy show before retrying.",
@@ -183,8 +140,6 @@ def _run_proxy_set(
             if from_stdin is not None
             else None
         )
-        if any("@" in entry for entry in no_proxy or []):
-            raise services.CliError(codes.INVALID_ARGUMENT, "Exclusions cannot contain credentials.")
         params: dict[str, Any] = {
             "expectedRevision": expected_revision,
             "mode": mode,

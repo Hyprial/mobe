@@ -57,38 +57,54 @@ def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
 def update_blocks(
     fs: Any, space: str, conversation_id: str, change: Callable[[BlockMap], None],
 ) -> BlockMap:
-    """Change only the addressed map keys, with a local snapshot precondition."""
+    """Reapply the change to fresh state on a concurrent document update.
+
+    The callback must check authorization against each snapshot. It may be
+    called again before a commit, so it cannot cause external effects.
+    """
 
     path = block_path(conversation_id)
     with _FILE_LOCK:
-        try:
-            snapshot = fs.read_text_snapshot(space, path)
-        except StorageError as error:
-            if error.code != "unknown-doc":
-                raise
-            before: BlockMap = {}
-            version = None
-        else:
-            before = decode_blocks(snapshot.content)
-            version = snapshot.version
-        values = before.copy()
-        change(values)
-        if values == before:
-            return before
-        if version is None:
+        for _ in range(2):
             try:
-                fs.mkdir(space, ROOT)
+                return _commit_blocks(fs, space, conversation_id, path, change)
             except StorageError as error:
-                if error.code != "invalid-argument":
+                if error.code != "stale-write":
                     raise
-        fs.write_text(
-            space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
-            blocks=True, expect_version=version, create_only=version is None,
-        )
-        stored = read_blocks(fs, space, conversation_id)
-        if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
-            raise RecordUnavailable("block-read-back-mismatch")
-        return stored
+        return _commit_blocks(fs, space, conversation_id, path, change)
+
+
+def _commit_blocks(
+    fs: Any, space: str, conversation_id: str, path: str, change: Callable[[BlockMap], None],
+) -> BlockMap:
+    try:
+        snapshot = fs.read_text_snapshot(space, path)
+    except StorageError as error:
+        if error.code != "unknown-doc":
+            raise
+        before: BlockMap = {}
+        version = None
+    else:
+        before = decode_blocks(snapshot.content)
+        version = snapshot.version
+    values = before.copy()
+    change(values)
+    if values == before:
+        return before
+    if version is None:
+        try:
+            fs.mkdir(space, ROOT)
+        except StorageError as error:
+            if error.code != "invalid-argument":
+                raise
+    fs.write_text(
+        space, path, json.dumps(values, ensure_ascii=False, separators=(",", ":"), sort_keys=True),
+        blocks=True, expect_version=version, create_only=version is None,
+    )
+    stored = read_blocks(fs, space, conversation_id)
+    if any(stored.get(k) != v for k, v in values.items() if before.get(k) != v):
+        raise RecordUnavailable("block-read-back-mismatch")
+    return stored
 
 
 def append_blocks(fs: Any, space: str, conversation_id: str, items: BlockMap) -> BlockMap:

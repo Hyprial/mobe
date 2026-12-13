@@ -70,6 +70,8 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.members.add": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.remove": frozenset({RETIRED, SUPERSEDED}),
     "conversations.post": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.block.edit": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.members.publish.set": frozenset({RETIRED, SUPERSEDED}),
     "conversations.find": frozenset({RETIRED, SUPERSEDED}),
     "conversations.read.mark": frozenset({RETIRED, SUPERSEDED}),
     "conversations.recap.request": frozenset({RETIRED, SUPERSEDED}),
@@ -78,6 +80,7 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.recaps.list": frozenset({RETIRED, SUPERSEDED}),
     "conversations.title.set": frozenset({RETIRED, SUPERSEDED}),
     "conversations.unread.list": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.publish": frozenset({RETIRED, SUPERSEDED}),
 }
 
 _DATA_SCHEMA = {

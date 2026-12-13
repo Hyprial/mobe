@@ -102,6 +102,7 @@ def _member(member_id: str, name: str, at: int, *, address: str | None = None) -
         "kind": "user" if address is None else "agent",
         "displayName": name,
         "manager": address is None,
+        "canPublish": address is None,
         "joinedAtMs": at,
         "addedBy": OPERATOR,
     }

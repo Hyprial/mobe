@@ -874,8 +874,11 @@ def test_successful_sync_logs_one_summary_line(tmp_path) -> None:
         assert imported == 0
         assert_summary(rows, 0, "debug")
 
+        assert owner.facade.flush_broadcasts(space.space_id)
         bus.drop_updates = True
         owner.facade.write_text(space.space_id, "missed.txt", "pulled later")
+        assert owner.facade.flush_broadcasts(space.space_id)
+        assert bus.dropped > 0
         bus.drop_updates = False
         imported, rows = pull_with_summary(mesh)
         assert imported > 0

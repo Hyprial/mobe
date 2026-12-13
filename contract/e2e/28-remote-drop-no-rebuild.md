@@ -15,6 +15,13 @@ and every relay leg stay inside the disposable loopback topology. Peer
 discovery, gossip, and usage fetches stay disabled through the existing
 Tailcat-forwarding isolation guard.
 
+Only the authority uses a committed loopback identity. The [Org Cell ownership
+rule](../../docs/design/org-cell-2026-12-03.md) requires a trusted mapping from
+the OrgFS writer to the authority UID. The fixture commits the matching issuer,
+UID and owner in the authority's disposable home so its owner cell is writable.
+The joiner uses the unrestricted one-time link without an account binding.
+Neither daemon contacts a live identity service.
+
 Run the checkout's Python environment explicitly:
 
 ```sh
