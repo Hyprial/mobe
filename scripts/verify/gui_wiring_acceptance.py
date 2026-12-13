@@ -61,8 +61,8 @@ FLOWS = (
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "shell/settings.acceptance.mjs")),
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "agents/lark-unbind.acceptance.mjs")),
     ), "provider 真实 Magpie 联调未包含，单独 BLOCKED"),
-    Flow("ACC-6", "declared-only 页面不可用（全部 45 项）", "BLOCKED", "动态与通知 23 项运行 ACC-6-feed，其余 22 项由 GUI15 验收"),
-    Flow("ACC-6-feed", "动态与通知 23 项不可用能力", "RUNNABLE", "", (
+    Flow("ACC-6", "declared-only 页面不可用（全部 42 项）", "BLOCKED", "动态与通知 22 项运行 ACC-6-feed，其余 20 项由 GUI15 验收"),
+    Flow("ACC-6-feed", "动态与通知 22 项不可用能力", "RUNNABLE", "", (
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "feed/feed-unavailable.acceptance.mjs")),
     )),
 )
@@ -71,14 +71,14 @@ FLOWS = (
 def unavailable_flow(root: Path, registered: tuple[Flow, ...]) -> Flow:
     feed = next((flow for flow in registered if flow.ident == "ACC-6-feed"), None)
     if feed and feed.commands and all((root / cmd[-1]).is_file() for cmd in feed.commands):
-        feed = replace(feed, observation="23 declared-only IPC refusals")
+        feed = replace(feed, observation="22 declared-only IPC refusals")
     else:
-        feed = Flow("ACC-6-feed", "动态与通知 23 项不可用能力", "BLOCKED", "等待 GUI14 合入 ACC-6-feed 验收入口")
+        feed = Flow("ACC-6-feed", "动态与通知 22 项不可用能力", "BLOCKED", "等待 GUI14 合入 ACC-6-feed 验收入口")
     path = ACCEPTANCE / "shell/remaining-unavailable.acceptance.mjs"
-    remaining = Flow("ACC-6-remaining", "账号、设备、Agent 与会话 22 项不可用能力", "RUNNABLE", "", (
+    remaining = Flow("ACC-6-remaining", "账号、设备、Agent 与会话 20 项不可用能力", "RUNNABLE", "", (
         ("node", "--test", "--test-concurrency=1", str(path)),
-    ), observation="PASS ACC-6 remaining: 22 declared-only")
-    return Flow("ACC-6", "全部 45 项 declared-only 能力", feed.state, feed.reason, parts=(feed, remaining))
+    ), observation="PASS ACC-6 remaining: 20 declared-only")
+    return Flow("ACC-6", "全部 42 项 declared-only 能力", feed.state, feed.reason, parts=(feed, remaining))
 
 
 def top_level_flows() -> Iterator[Flow]:

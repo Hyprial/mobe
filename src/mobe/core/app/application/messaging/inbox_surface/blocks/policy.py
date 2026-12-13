@@ -9,6 +9,7 @@ Decision notes (feed/recap Slice 3, #746 §2 & §4, 2026-12-13):
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -28,7 +29,6 @@ from mobe.core.domain.messaging.interface import (
 from mobe.core.runtime.ports.interface import StorageError
 from mobe.kernel import (
     DaemonRequestError,
-    ORGFS_CONTENT_PENDING,
     ipc_errors,
     is_group_id_segment,
     parse_agent_uri,
@@ -52,6 +52,8 @@ class ResolvedBlock:
     base_message: str
     base_tags: tuple[str, ...]
     created_at_ms: int
+    redacted: bool = False
+    body_omitted: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,18 +132,34 @@ def not_authorized(message: str) -> DaemonRequestError:
     return DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, message)
 
 
-def write_overlay(app: Any, conversation_id: str, key: str, value: str) -> None:
+def require_overlay_size(value: str) -> None:
     if len(value.encode("utf-8")) > ENTRY_MAX_BYTES:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "block overlay exceeds size limit")
+
+
+def mutate_overlay(
+    app: Any,
+    conversation_id: str,
+    make_change: Callable[[BlockOverlays], Callable[[dict[str, str]], None]],
+) -> None:
+    """Run a pure ``update_blocks`` callback with other-space overlays merged."""
+
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
         raise _unavailable()
+    authority = _conversation_authority(app)
     try:
         fs = homes.fs()
-        space = homes.write_space(_conversation_authority(app))
+        space = homes.write_space(authority)
         if not space:
             raise _unavailable()
-        update_blocks(fs, space, conversation_id, lambda values: values.__setitem__(key, value))
+        other_sets = [
+            parse_block_overlays(read_blocks(fs, other, conversation_id))
+            for other in homes.read_spaces(fs, authority)
+            if other != space
+        ]
+        other_overlays = merge_overlays(other_sets) if other_sets else EMPTY_OVERLAYS
+        update_blocks(fs, space, conversation_id, make_change(other_overlays))
     except (RecordUnavailable, StorageError):
         raise _unavailable() from None
 
@@ -152,19 +170,19 @@ def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:
         raise _unavailable()
     try:
         fs = homes.read_fs()
-        sets: list[BlockOverlays] = []
-        for space in homes.read_spaces(fs, _conversation_authority(app)):
-            try:
-                sets.append(parse_block_overlays(read_blocks(fs, space, conversation_id)))
-            except StorageError as error:
-                if error.code != ORGFS_CONTENT_PENDING:
-                    raise
+        sets = [
+            parse_block_overlays(read_blocks(fs, space, conversation_id))
+            for space in homes.read_spaces(fs, _conversation_authority(app))
+        ]
         return merge_overlays(sets) if sets else EMPTY_OVERLAYS
     except (RecordUnavailable, StorageError):
         raise _unavailable() from None
 
 
-def _direct_block(app: Any, conv_id: str, mid: str, sender: str, payload: bytes, at_ms: int) -> ResolvedBlock:
+def _direct_block(
+    app: Any, conv_id: str, mid: str, sender: str, payload: bytes, at_ms: int,
+    *, redacted: bool = False, body_omitted: str | None = None,
+) -> ResolvedBlock:
     meta = direct_metadata(payload)
     try:
         parsed = json.loads(payload)
@@ -174,6 +192,7 @@ def _direct_block(app: Any, conv_id: str, mid: str, sender: str, payload: bytes,
     return ResolvedBlock(
         conv_id, mid, "recap" if meta else "message", principal_for_address(app, sender),
         text, tuple(meta.get("tags", ())) if meta else (), at_ms,
+        redacted=redacted, body_omitted=body_omitted,
     )
 
 
@@ -207,7 +226,13 @@ def load_direct(
     blocks: dict[str, ResolvedBlock] = {}
     for entry in read.entries:
         members.update(p for ep in (entry.sender, entry.recipient) if (p := principal_for_address(app, ep)))
-        blocks.setdefault(entry.message_id, _direct_block(app, cell_id, entry.message_id, entry.sender, entry.body, entry.created_at_ms))
+        blocks.setdefault(
+            entry.message_id,
+            _direct_block(
+                app, cell_id, entry.message_id, entry.sender, entry.body, entry.created_at_ms,
+                redacted=bool(entry.redacted), body_omitted=entry.body_omitted,
+            ),
+        )
     for row in _queue_rows_for_direct(app, cell_id, caller_subject):
         members.update(p for ep in (row.sender, row.recipient) if (p := principal_for_address(app, ep)))
         if row.message_id not in blocks:
@@ -232,7 +257,11 @@ def load_member_block(
             raise not_member(conversation_id)
         block = next(
             (
-                ResolvedBlock(conversation_id, e.entry_id, e.kind, e.sender, e.body.decode("utf-8", errors="replace"), tuple(e.tags), e.created_at_ms)
+                ResolvedBlock(
+                    conversation_id, e.entry_id, e.kind, e.sender,
+                    e.body.decode("utf-8", errors="replace"), tuple(e.tags), e.created_at_ms,
+                    redacted=e.body_omitted is not None, body_omitted=e.body_omitted,
+                )
                 for e in read.entries if e.entry_id == block_id and e.system is None
             ),
             None,

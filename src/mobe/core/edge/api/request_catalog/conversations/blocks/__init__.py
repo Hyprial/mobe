@@ -12,20 +12,22 @@ Decision notes (feed/recap slice 4a commit 2, #746 §2 & §4, 2026-12-13):
 - ``conversations.members.publish.set`` is the owner-managed publish whitelist
   toggle (``canPublish`` on a conversation member).  Target-value write without
   an idempotency key; only the conversation owner may call it.
-- Both methods stay ``DeclaredOnly`` (``unsupported`` / ``DECLARED_ONLY``)
-  until Slice 3 lands their real handlers.
+- Both methods are bound to live handlers in ``inbox_surface.blocks`` via
+  ``DaemonApplication`` (Slice 3, 2026-12-13); they are no longer
+  ``DeclaredOnly``.
 """
 
 from __future__ import annotations
 
-from mobe.kernel import ipc_errors
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
 
 from ...daemon.declared import (
     AT_MS,
     STRING,
     UNAVAILABLE_ERROR,
-    declared_bindings,
-    declared_spec,
     domain_error,
     obj,
     text,
@@ -35,6 +37,7 @@ from ..group_schema import CONVERSATION_ID, TAG, TAGS
 
 OWNER = "daemon.conversations"
 AUDIENCE = ("local-operator", "bound-agent")
+JsonObject = dict[str, Any]
 
 
 def _params(*optional: str, **properties: object) -> dict:
@@ -65,9 +68,20 @@ _COMMON = (*CALLER_ERRORS, NOT_FOUND, NOT_MEMBER, UNAVAILABLE_ERROR)
 
 
 def _spec(name: str, params: dict, result: dict, errors: tuple = (), *, mutates: bool = True):
-    return declared_spec(
-        name, OWNER, params, result, (*_COMMON, *errors), mutates=mutates,
-        scope="conversation-blocks", audience=AUDIENCE, http=_HTTP,
+    return MethodSpec(
+        name=name,
+        owner=OWNER,
+        params_schema=params,
+        result_schema=result,
+        errors=(*_COMMON, *errors),
+        mode="unary",
+        mutates=mutates,
+        retry="never" if mutates else "safe",
+        audience=AUDIENCE,
+        http_exposed=True,
+        http_binding=_HTTP,
+        confirmation="none",
+        idempotency=IdempotencySpec(mode="never" if mutates else "safe", scope="conversation-blocks"),
     )
 
 
@@ -102,8 +116,28 @@ MEMBERS_PUBLISH_SET_SPEC = _spec(
     (NOT_AUTHORIZED,),
 )
 
+
+def conversations_block_edit(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app._ipc_conversations_block_edit(
+        dict(params), _trusted_message_origin=trusted_message_origin
+    )
+
+
+def conversations_members_publish_set(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app._ipc_conversations_members_publish_set(
+        dict(params), _trusted_message_origin=trusted_message_origin
+    )
+
+
 SPECS = (BLOCK_EDIT_SPEC, MEMBERS_PUBLISH_SET_SPEC)
-BINDINGS = declared_bindings(*SPECS)
+BINDINGS = (
+    (BLOCK_EDIT_SPEC, conversations_block_edit),
+    (MEMBERS_PUBLISH_SET_SPEC, conversations_members_publish_set),
+)
 
 __all__ = [
     "BINDINGS",
@@ -118,4 +152,6 @@ __all__ = [
     "SPECS",
     "TAG",
     "TAGS",
+    "conversations_block_edit",
+    "conversations_members_publish_set",
 ]

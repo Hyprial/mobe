@@ -238,13 +238,24 @@ def effective_can_publish(member_id: str, *, is_owner: bool, joined_at_ms: int, 
     return right.can_publish if right is not None and right.joined_at_ms == joined_at_ms else is_owner
 
 
-def apply_block_overlay(entry: dict[str, Any], *, block_id: str, kind: str, overlays: BlockOverlays | None) -> dict[str, Any]:
+def apply_block_overlay(
+    entry: dict[str, Any],
+    *,
+    block_id: str,
+    kind: str,
+    overlays: BlockOverlays | None,
+    author: str | None,
+) -> dict[str, Any]:
     if overlays is None:
         return entry
-    if edit := overlays.edits.get(block_id):
+    if (
+        (edit := overlays.edits.get(block_id)) is not None
+        and not entry.get("bodyOmitted")
+        and author is not None
+        and edit.author == author
+    ):
         entry["message"] = edit.message
         entry["editedAtMs"] = edit.edited_at_ms
-        entry.pop("bodyOmitted", None)
         if kind == "recap" and edit.tags is not None:
             entry["tags"] = list(edit.tags)
     if kind == "recap" and (pub := overlays.publishes.get(block_id)):
