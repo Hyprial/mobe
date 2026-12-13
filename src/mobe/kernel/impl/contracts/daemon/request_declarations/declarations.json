@@ -11569,6 +11569,25 @@
     }
    },
    {
+    "description": "producer: daemon/impl/orgfs/document/operations/spaces.py:FacadeSpaces.members; the owner of group-mobe-dev",
+    "kind": "success",
+    "name": "mobe-dev-members",
+    "params": {
+     "spaceId": "space-mobe-dev"
+    },
+    "result": {
+     "members": [
+      {
+       "added_at": "2026-11-03T09:04:00Z",
+       "added_by": "user:alice",
+       "mode": "rw",
+       "space_id": "space-mobe-dev",
+       "user": "user:alice"
+      }
+     ]
+    }
+   },
+   {
     "description": "request_http/app.py:_read_params rejects a non-object before dispatch",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -12228,6 +12247,12 @@
        "name": "example-space",
        "owner": "user:example",
        "space_id": "b363d762-a06e-496d-94d0-e4695b66e206"
+      },
+      {
+       "created_at": "2026-11-03T09:04:00Z",
+       "name": "group-mobe-dev",
+       "owner": "user:alice",
+       "space_id": "space-mobe-dev"
       }
      ]
     }
