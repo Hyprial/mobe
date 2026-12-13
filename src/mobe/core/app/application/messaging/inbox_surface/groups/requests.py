@@ -60,7 +60,7 @@ from mobe.core.domain.messaging.interface import (
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
 
-from ..history import _conversation_authority
+from ..history import conversation_authority
 from .members import Candidate, caller_member_id, owner_candidate, owner_member_id, resolve_member
 
 _ENTRY_NAMESPACE = uuid.UUID("6b1f3c58-2f0e-5d6a-9c41-3e8d7a0b5c21")
@@ -72,7 +72,7 @@ def group_log(app: Any) -> GroupLog:
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
         raise _unavailable()
-    placement = OwnerHomeGroupPlacement(homes, _conversation_authority(app))
+    placement = OwnerHomeGroupPlacement(homes, conversation_authority(app))
     return GroupLog(placement=placement)
 
 
@@ -113,6 +113,15 @@ def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]
             ipc_errors.CONVERSATION_NOT_FOUND, "no such group conversation",
             {"conversationId": group_id},
         )
+    return read, state
+
+
+def read_group_for_blocks(app: Any, group_id: str) -> tuple[GroupRead, GroupState]:
+    """Return a complete group and its membership for block operations."""
+
+    read, state = _existing_read(group_log(app), group_id)
+    if read.pending:
+        raise _unavailable()
     return read, state
 
 
@@ -327,4 +336,4 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     return _members_json(group_id, fold_group(after.entries), entry_id, after.overlays)
 
 
-__all__ = ["add_member", "create_group", "get_group", "group_log", "remove_member"]
+__all__ = ["add_member", "create_group", "get_group", "group_log", "read_group_for_blocks", "remove_member"]

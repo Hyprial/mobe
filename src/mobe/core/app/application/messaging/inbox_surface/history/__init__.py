@@ -252,7 +252,7 @@ class _MessageHistoryMixin:
             self,
             cell_id,
             keys=self._consumer_read_keys(participant),
-            authority=_conversation_authority(self),
+            authority=conversation_authority(self),
         )
         if head is not None:
             thread_id, legacy = head.thread_id, head.legacy_conversation_id
@@ -301,7 +301,7 @@ class _MessageHistoryMixin:
             self,
             keys=self._consumer_read_keys(participant),
             thread_key=_thread_key(self),
-            authority=_conversation_authority(self),
+            authority=conversation_authority(self),
         )
         return merge_head_sets(queued, recorded), available
 
@@ -318,7 +318,7 @@ class _MessageHistoryMixin:
             raise DaemonRequestError(
                 ipc_errors.DAEMON_NOT_READY, "conversation reads are not wired"
             )
-        authority = _conversation_authority(self)
+        authority = conversation_authority(self)
         thread_key = _thread_key(self)
         return merge_heads(
             conversation_heads(
@@ -381,7 +381,13 @@ def _thread_key(app: Any) -> Callable[[str, str], Any]:
     return direct_key
 
 
-def _conversation_authority(app: Any) -> str:
+def conversation_subject(app: Any, method: str, params: JsonObject, trusted_origin: str | None) -> str:
+    """Authenticate a conversation request and return the bound subject."""
+
+    return str(app._history_caller(method, params, trusted_origin).subject)
+
+
+def conversation_authority(app: Any) -> str:
     """The owner the local conversation cells are keyed under.
 
     The recorder keys a cell under the local OrgFS principal: the composed
@@ -397,6 +403,33 @@ def _conversation_authority(app: Any) -> str:
         return writer
     owner = str(app.owner)
     return owner if owner.startswith("user:") else canonical_user_uri(owner)
+
+
+def _queue_rows_for_direct(app: Any, cell_id: str, caller_subject: str | None) -> tuple[Any, ...]:
+    from mobe.core.domain.messaging.interface import thread_filtered
+
+    if not caller_subject:
+        return ()
+    try:
+        head = next((item for item in app._conversation_heads(caller_subject) if item.conversation_id == cell_id), None)
+    except DaemonRequestError:
+        return ()
+    if head is None:
+        return ()
+    filtered = thread_filtered(
+        app._aliased_read(caller_subject, head.legacy_conversation_id),
+        thread_id=head.thread_id, thread_key=_thread_key(app), batch=HISTORY_READ_LIMIT_MAX,
+    )
+    return tuple(filtered(limit=HISTORY_READ_LIMIT_MAX))
+
+
+def direct_block_sources(app: Any, cell_id: str, caller_subject: str | None) -> tuple[Any, tuple[Any, ...]]:
+    """Load one record snapshot and the caller's pending rows for block authorization."""
+
+    from .records import read_record_cell
+
+    read = read_record_cell(app, cell_id, authority=conversation_authority(app))
+    return read, () if read.pending else _queue_rows_for_direct(app, cell_id, caller_subject)
 
 
 def history_answer(
@@ -911,3 +944,6 @@ def _invalid_history_cursor() -> DaemonRequestError:
         "cursor is not a history page cursor issued for this conversation "
         "and caller",
     )
+
+
+__all__ = ["conversation_authority", "conversation_subject", "direct_block_sources", "history_answer"]

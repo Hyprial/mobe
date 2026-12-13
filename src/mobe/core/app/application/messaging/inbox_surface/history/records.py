@@ -100,6 +100,12 @@ def record_heads_for(
     return record_heads(visible, keys=keys, thread_key=thread_key), True
 
 
+def read_record_cell(app: Any, cell_id: str, *, authority: str) -> Any:
+    """Read the cell and overlays together without falling back on an incomplete record."""
+
+    return _documents(app, authority).read_cell(cell_id)
+
+
 def record_cell_for(
     app: Any,
     cell_id: str,
@@ -113,7 +119,7 @@ def record_cell_for(
     from mobe.core.domain.messaging.interface import EMPTY_OVERLAYS
 
     try:
-        read = _documents(app, authority).read_cell(cell_id)
+        read = read_record_cell(app, cell_id, authority=authority)
     except Exception as error:  # noqa: BLE001 - the history answers from the queue
         _note(app, False, str(error) or type(error).__name__)
         return (), EMPTY_OVERLAYS, False, False
@@ -136,4 +142,4 @@ def record_messages_for(
     return messages, available, pending
 
 
-__all__ = ["record_cell_for", "record_heads_for", "record_messages_for"]
+__all__ = ["read_record_cell", "record_cell_for", "record_heads_for", "record_messages_for"]

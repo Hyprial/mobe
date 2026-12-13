@@ -22,7 +22,6 @@ from mobe.core.domain.messaging.interface import (
     merge_overlays,
     parse_block_overlays,
     read_blocks,
-    thread_filtered,
     update_blocks,
 )
 from mobe.core.runtime.ports.interface import StorageError
@@ -35,10 +34,8 @@ from mobe.kernel import (
     parse_user_uri,
 )
 
-from ..groups.members import member_id_of, owner_member_id
-from ..groups.requests import _existing_read, _unavailable, group_log
-from ..history import HISTORY_READ_LIMIT_MAX, _conversation_authority, _thread_key
-from ..history.records import _documents
+from ..groups import member_id_of, owner_member_id, read_group_for_blocks
+from ..history import conversation_authority, conversation_subject, direct_block_sources
 
 _B32 = frozenset("abcdefghijklmnopqrstuvwxyz234567")
 
@@ -94,7 +91,7 @@ def principal_for_address(app: Any, address: str) -> str | None:
 def caller_principal(
     app: Any, method: str, params: dict[str, Any], trusted_origin: str | None
 ) -> tuple[str, str | None]:
-    subject = str(app._history_caller(method, params, trusted_origin).subject)
+    subject = conversation_subject(app, method, params, trusted_origin)
     return subject, principal_for_address(app, subject)
 
 
@@ -119,6 +116,10 @@ def party_json(
     return {"id": member_id, "kind": "agent", "displayName": display}
 
 
+def _block_unavailable() -> DaemonRequestError:
+    return ipc_errors.DaemonUnavailableError("conversation block storage is unavailable")
+
+
 def not_member(conversation_id: str) -> DaemonRequestError:
     return DaemonRequestError(
         ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a current member of this conversation",
@@ -135,25 +136,25 @@ def write_overlay(app: Any, conversation_id: str, key: str, value: str) -> None:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "block overlay exceeds size limit")
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
-        raise _unavailable()
+        raise _block_unavailable()
     try:
         fs = homes.fs()
-        space = homes.write_space(_conversation_authority(app))
+        space = homes.write_space(conversation_authority(app))
         if not space:
-            raise _unavailable()
+            raise _block_unavailable()
         update_blocks(fs, space, conversation_id, lambda values: values.__setitem__(key, value))
     except (RecordUnavailable, StorageError):
-        raise _unavailable() from None
+        raise _block_unavailable() from None
 
 
 def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
-        raise _unavailable()
+        raise _block_unavailable()
     try:
         fs = homes.read_fs()
         sets: list[BlockOverlays] = []
-        for space in homes.read_spaces(fs, _conversation_authority(app)):
+        for space in homes.read_spaces(fs, conversation_authority(app)):
             try:
                 sets.append(parse_block_overlays(read_blocks(fs, space, conversation_id)))
             except StorageError as error:
@@ -161,7 +162,7 @@ def read_overlays(app: Any, conversation_id: str) -> BlockOverlays:
                     raise
         return merge_overlays(sets) if sets else EMPTY_OVERLAYS
     except (RecordUnavailable, StorageError):
-        raise _unavailable() from None
+        raise _block_unavailable() from None
 
 
 def _direct_block(app: Any, conv_id: str, mid: str, sender: str, payload: bytes, at_ms: int) -> ResolvedBlock:
@@ -177,38 +178,21 @@ def _direct_block(app: Any, conv_id: str, mid: str, sender: str, payload: bytes,
     )
 
 
-def _queue_rows_for_direct(app: Any, cell_id: str, caller_subject: str | None) -> tuple[Any, ...]:
-    heads_fn, read_fn = getattr(app, "_conversation_heads", None), getattr(app, "_aliased_read", None)
-    if not caller_subject or not callable(heads_fn) or not callable(read_fn):
-        return ()
-    try:
-        head = next((item for item in heads_fn(caller_subject) if item.conversation_id == cell_id), None)
-    except DaemonRequestError:
-        return ()
-    if head is None:
-        return ()
-    filtered = thread_filtered(
-        read_fn(caller_subject, head.legacy_conversation_id),
-        thread_id=head.thread_id, thread_key=_thread_key(app), batch=HISTORY_READ_LIMIT_MAX,
-    )
-    return tuple(filtered(limit=HISTORY_READ_LIMIT_MAX))
-
-
 def load_direct(
     app: Any, cell_id: str, caller_subject: str | None
 ) -> tuple[frozenset[str], dict[str, ResolvedBlock], BlockOverlays]:
     try:
-        read = _documents(app, _conversation_authority(app)).read_cell(cell_id)
+        read, queued = direct_block_sources(app, cell_id, caller_subject)
     except (RecordUnavailable, StorageError):
-        raise _unavailable() from None
+        raise _block_unavailable() from None
     if read.pending:
-        raise _unavailable()
+        raise _block_unavailable()
     members: set[str] = set()
     blocks: dict[str, ResolvedBlock] = {}
     for entry in read.entries:
         members.update(p for ep in (entry.sender, entry.recipient) if (p := principal_for_address(app, ep)))
         blocks.setdefault(entry.message_id, _direct_block(app, cell_id, entry.message_id, entry.sender, entry.body, entry.created_at_ms))
-    for row in _queue_rows_for_direct(app, cell_id, caller_subject):
+    for row in queued:
         members.update(p for ep in (row.sender, row.recipient) if (p := principal_for_address(app, ep)))
         if row.message_id not in blocks:
             payload = row.payload if isinstance(row.payload, bytes) else str(row.payload).encode("utf-8")
@@ -224,9 +208,7 @@ def load_member_block(
     """Verify conversation existence, current membership, and block existence."""
 
     if is_group_id_segment(conversation_id):
-        read, state = _existing_read(group_log(app), conversation_id)
-        if read.pending:
-            raise _unavailable()
+        read, state = read_group_for_blocks(app, conversation_id)
         member = None if caller_id is None else state.member(caller_id)
         if member is None:
             raise not_member(conversation_id)
