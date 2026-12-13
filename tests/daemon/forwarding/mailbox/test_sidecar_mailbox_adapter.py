@@ -53,13 +53,13 @@ def emit(obj):
     sys.stdout.flush()
 
 emit({
-    "v": 7,
+    "v": 8,
     "event": "hello",
     "sidecar": "fake-mailbox",
     "tailcat": "test",
     "capabilities": [
         "tailnet-membership-v1",
-        "tailnet-control-v1",
+        "tailnet-control-v2",
         "unix-inbound-v1",
         "forwarding-request-id-v1",
         "client-key-derivation-v1",
@@ -75,7 +75,7 @@ for raw in sys.stdin:
     req_id = cmd.get("requestId")
     if op == "up":
         emit({
-            "v": 7,
+            "v": 8,
             "event": "state",
             "state": "Running",
             "requestId": req_id,
@@ -85,14 +85,14 @@ for raw in sys.stdin:
             "readiness": {"sidecar": True, "control": True, "member": True},
         })
     elif op == "down":
-        emit({"v": 7, "event": "exited"})
+        emit({"v": 8, "event": "exited"})
         break
     elif op == "derive-client-key":
         srv = cmd["serverPublic"]
         if srv == "nodekey:" + "99" * 32:
             time.sleep(0.35)
         emit({
-            "v": 7,
+            "v": 8,
             "event": "client-key-derived",
             "requestId": req_id,
             "serverPublic": srv,
@@ -104,7 +104,7 @@ for raw in sys.stdin:
             time.sleep(0.35)
         if binding["org"] == "err-org":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "error",
                 "requestId": req_id,
                 "code": "BAD_REQUEST",
@@ -113,7 +113,7 @@ for raw in sys.stdin:
             continue
         if binding["org"] == "bad-reply-org":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "mailbox-sealed",
                 "requestId": req_id,
                 "authorityServerPublic": "nodekey:" + "a1" * 32,
@@ -122,7 +122,7 @@ for raw in sys.stdin:
             })
             continue
         emit({
-            "v": 7,
+            "v": 8,
             "event": "mailbox-sealed",
             "requestId": req_id,
             "authorityServerPublic": "nodekey:" + "a1" * 32,
@@ -134,7 +134,7 @@ for raw in sys.stdin:
             time.sleep(0.35)
         if binding["org"] == "expired-org":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "error",
                 "requestId": req_id,
                 "code": "MAILBOX_BOX_EXPIRED",
@@ -143,7 +143,7 @@ for raw in sys.stdin:
             continue
         if binding["org"] == "invalid-org":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "error",
                 "requestId": req_id,
                 "code": "MAILBOX_BOX_INVALID",
@@ -152,7 +152,7 @@ for raw in sys.stdin:
             continue
         if binding["org"] == "bad-reply-org":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "mailbox-opened",
                 "requestId": req_id,
                 "expiresAtMs": 0,
@@ -160,7 +160,7 @@ for raw in sys.stdin:
             })
             continue
         emit({
-            "v": 7,
+            "v": 8,
             "event": "mailbox-opened",
             "requestId": req_id,
             "expiresAtMs": 1793076000000,
@@ -170,7 +170,7 @@ for raw in sys.stdin:
         params = cmd["params"]
         if params.get("boundOwner") == "conflict-sub":
             emit({
-                "v": 7,
+                "v": 8,
                 "event": "error",
                 "requestId": req_id,
                 "op": "invite-create",
@@ -179,7 +179,7 @@ for raw in sys.stdin:
             })
             continue
         emit({
-            "v": 7,
+            "v": 8,
             "event": "membership-result",
             "requestId": req_id,
             "op": "invite-create",

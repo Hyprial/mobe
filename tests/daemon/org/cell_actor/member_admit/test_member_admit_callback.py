@@ -1,4 +1,4 @@
-"""Red-green tests for authority-side org-member-admit callback and org-cell admission."""
+"""Application-owned admission writes and independent OrgFS description reads."""
 
 from __future__ import annotations
 
@@ -13,9 +13,8 @@ from types import SimpleNamespace
 from typing import Any
 
 from mobe.core.app.application.netendpoints import org_admission as org_admission_mod
-from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.application.netendpoints.org_admission import (
-    admit_org_member,
+    admit_org_member as reconcile_member,
     serve_org_admission,
 )
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
@@ -50,6 +49,10 @@ BOB_UID = f"u.{uid_for('user:bob@example.com')}"
 CAROL_UID = f"u.{uid_for('user:carol@example.com')}"
 PEER_1 = key("peer-1")
 PEER_2 = key("peer-2")
+
+
+def admit_org_member(app, **fields):
+    return reconcile_member(app, generation="issue-1", **fields)
 
 
 class _ForbiddenMembershipSidecar:
@@ -88,8 +91,7 @@ def _make_app(
     )
     app.network_isolated = True
     app._orgfs_runtime = runtime
-    app._serve_org_admission = lambda t, s, r: _ForwardingOpsMixin._serve_org_admission(app, t, s, r)
-    app._admit_org_member = lambda t, s, i, o, d, p: _ForwardingOpsMixin._admit_org_member(app, t, s, i, o, d, p)
+    app._serve_org_admission = lambda t, s, r: serve_org_admission(app, t, s, r)
     return app
 
 
@@ -145,18 +147,18 @@ def _sidecar_script(tmp_path: Path) -> Path:
         "from pathlib import Path\n"
         "receipt, scenario = Path(sys.argv[1]), json.loads(Path(sys.argv[2]).read_text('utf-8'))\n"
         "emit = lambda obj: print(json.dumps(obj, separators=(',', ':')), flush=True)\n"
-        "emit({'v':7,'event':'hello','sidecar':'cb','capabilities':['tailnet-membership-v1','tailnet-control-v1','unix-inbound-v1','forwarding-request-id-v1']})\n"
+        "emit({'v':8,'event':'hello','sidecar':'cb','capabilities':['tailnet-membership-v1','tailnet-control-v2','unix-inbound-v1','forwarding-request-id-v1']})\n"
         "for raw in sys.stdin:\n"
         "    msg = json.loads(raw)\n"
         "    with receipt.open('a', encoding='utf-8') as fh: fh.write(json.dumps(msg, separators=(',', ':')) + '\\n')\n"
         "    op = msg.get('op')\n"
         "    if op == 'up':\n"
-        "        emit({'v':7,'event':'state','state':'Running','requestId':msg['requestId'],'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[],'readiness':{'sidecar':True,'control':True,'member':True}})\n"
+        "        emit({'v':8,'event':'state','state':'Running','requestId':msg['requestId'],'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[],'readiness':{'sidecar':True,'control':True,'member':True}})\n"
         "        for ev in scenario.get('events', []): emit(ev)\n"
         "    elif op == 'status':\n"
-        "        emit({'v':7,'event':'state','state':'Running','requestId':msg.get('requestId'),'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[]})\n"
+        "        emit({'v':8,'event':'state','state':'Running','requestId':msg.get('requestId'),'serverPublic':'nodekey:'+'1'*64,'clientPublic':'nodekey:'+'2'*64,'peers':[],'slots':[]})\n"
         "    elif op == 'down':\n"
-        "        emit({'v':7,'event':'exited'}); break\n",
+        "        emit({'v':8,'event':'exited'}); break\n",
         encoding="utf-8",
     )
     return script
@@ -191,7 +193,7 @@ def _wait_replies(receipt: Path, count: int, timeout: float = 5.0) -> list[dict[
     raise AssertionError(f"timed out waiting for {count} callback replies")
 
 
-def test_wire_controller_and_supervisor_callback_preserve_org_admission_read(tmp_path: Path) -> None:
+def test_description_read_does_not_grant_membership(tmp_path: Path) -> None:
     app = _make_app(tmp_path)
     try:
         fs = app._orgfs_runtime.facade
@@ -202,42 +204,10 @@ def test_wire_controller_and_supervisor_callback_preserve_org_admission_read(tmp
                 {
                     "events": [
                         {
-                            "v": 7,
-                            "event": "org-member-admit",
-                            "requestId": "req-ok",
-                            "data": {
-                                "tailnetId": dir_id,
-                                "spaceId": dir_id,
-                                "inviteId": "inv-wire",
-                                "owner": BOB_UID,
-                                "deviceId": "dev-bob",
-                                "peer": PEER_1,
-                            },
-                        },
-                        {
-                            "v": 7,
+                            "v": 8,
                             "event": "org-admission-read",
                             "requestId": "req-desc",
                             "data": {"tailnetId": dir_id, "spaceId": dir_id, "requester": BOB_UID},
-                        },
-                        {
-                            "v": 7,
-                            "event": "org-member-admit",
-                            "requestId": "req-bad",
-                            "data": {"tailnetId": dir_id, "spaceId": dir_id},
-                        },
-                        {
-                            "v": 7,
-                            "event": "org-member-admit",
-                            "requestId": "req-nowrite",
-                            "data": {
-                                "tailnetId": dir_id,
-                                "spaceId": dir_id,
-                                "inviteId": "inv-owner-conflict",
-                                "owner": ALICE_OWNER,
-                                "deviceId": "dev-alice",
-                                "peer": PEER_2,
-                            },
                         },
                     ]
                 }
@@ -248,30 +218,22 @@ def test_wire_controller_and_supervisor_callback_preserve_org_admission_read(tmp
             (sys.executable, str(script), str(receipt), str(scenario)),
             _up_payload(tmp_path),
             admission_source=app._serve_org_admission,
-            org_member_admitter=app._admit_org_member,
         )
         try:
-            replies = _wait_replies(receipt, 4)
+            replies = _wait_replies(receipt, 1)
             assert ctrl.status() == ((), {})
         finally:
             ctrl.close()
         by_id = {reply["requestId"]: reply for reply in replies}
-        assert by_id["req-ok"] == {"v": 7, "op": "org-member-admitted", "requestId": "req-ok", "code": ""}
         assert by_id["req-desc"] == {
-            "v": 7,
+            "v": 8,
             "op": "org-admission-description",
             "requestId": "req-desc",
             "description": {"spaceId": dir_id, "requester": f"user:{BOB_UID}", "preserved": True},
         }
-        assert by_id["req-bad"] == {"v": 7, "op": "org-member-admitted", "requestId": "req-bad", "code": "BAD_REQUEST"}
-        assert by_id["req-nowrite"] == {
-            "v": 7,
-            "op": "org-member-admitted",
-            "requestId": "req-nowrite",
-            "code": "NO_WRITE_MEMBER_CONFLICT",
-        }
-        assert _active_modes(fs, dir_id)[f"user:{BOB_UID}"] == "rw"
-        assert _active_modes(fs, acl_id)[f"user:{BOB_UID}"] == "ro"
+        assert len(replies) == 1
+        assert f"user:{BOB_UID}" not in _active_modes(fs, dir_id)
+        assert f"user:{BOB_UID}" not in _active_modes(fs, acl_id)
         assert serve_org_admission(app, dir_id, dir_id, BOB_UID) == {
             "spaceId": dir_id,
             "requester": f"user:{BOB_UID}",
@@ -281,14 +243,14 @@ def test_wire_controller_and_supervisor_callback_preserve_org_admission_read(tmp
         _close_app(app)
 
 
-def test_supervisor_reinstalls_admitter_and_unwired_controller_fails_closed(tmp_path: Path) -> None:
+def test_supervisor_reinstalls_description_source(tmp_path: Path) -> None:
     installed, exits, timers = [], [], []
 
     class _Stub:
         def __init__(self, on_exit: Any) -> None:
             exits.append(on_exit)
 
-        def set_org_member_admitter(self, admitter: Any) -> None:
+        def set_admission_description_source(self, admitter: Any) -> None:
             installed.append((self, admitter))
 
         def status(self) -> tuple[tuple[str, ...], dict[str, str]]:
@@ -312,58 +274,24 @@ def test_supervisor_reinstalls_admitter_and_unwired_controller_fails_closed(tmp_
         def fire(self) -> None:
             self._fn(*self._args)
 
-    def admitter(t: str, s: str, i: str, o: str, d: str, p: str) -> str:
-        return ""
+    def description(t: str, s: str, requester: str) -> None:
+        return None
 
     sup = ForwardingSidecarSupervisor(
         {},
         event_log=lambda *_a, **_k: None,
         controller_factory=lambda _env, on_exit: _Stub(on_exit),
         scheduler=GenerationScheduler(timer_factory=_Timer),
-        org_member_admitter=admitter,
+        admission_source=description,
     )
     try:
         sup.ensure_started()
         exits[0](1)
         timers[0].fire()
         assert len(installed) == 2 and installed[0][0] is not installed[1][0]
-        assert all(item[1] is admitter for item in installed)
+        assert all(item[1] is description for item in installed)
     finally:
         sup.close()
-
-    script, receipt, scenario = _sidecar_script(tmp_path), tmp_path / "u.jsonl", tmp_path / "u.json"
-    scenario.write_text(
-        json.dumps(
-            {
-                "events": [
-                    {
-                        "v": 7,
-                        "event": "org-member-admit",
-                        "requestId": "req-unwired",
-                        "data": {
-                            "tailnetId": "sp",
-                            "spaceId": "sp",
-                            "inviteId": "inv",
-                            "owner": BOB_UID,
-                            "deviceId": "dev",
-                            "peer": PEER_1,
-                        },
-                    }
-                ]
-            }
-        ),
-        encoding="utf-8",
-    )
-    ctrl = ForwardingSidecarController(
-        (sys.executable, str(script), str(receipt), str(scenario)),
-        _up_payload(tmp_path),
-    )
-    try:
-        replies = _wait_replies(receipt, 1)
-    finally:
-        ctrl.close()
-    assert replies == [{"v": 7, "op": "org-member-admitted", "requestId": "req-unwired", "code": "AUTHORITY_UNREACHABLE"}]
-
 
 def test_target_already_present_in_directory_acl_owner_or_org_cell_returns_member_conflict(tmp_path: Path) -> None:
     app = _make_app(tmp_path)

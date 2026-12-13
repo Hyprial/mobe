@@ -26,11 +26,11 @@ from mobe.kernel import (
     hidden_subprocess_kwargs,
 )
 
-SIDECAR_PROTOCOL_VERSION = 7
+SIDECAR_PROTOCOL_VERSION = 8
 """The closed stdio/CLI JSON protocol version spoken by ``mobe-tailcat``."""
 
 TAILCAT_COMMIT = "b4dc28e8aa8936f0a90a41ad8293a64e3d6b645f"
-"""The Tailcat engine commit this daemon's protocol v7 client is built for."""
+"""The Tailcat engine commit this daemon's protocol v8 client is built for."""
 
 SIDECAR_BINARY_NAME = "mobe-tailcat"
 """Platform-neutral basename; use :func:`sidecar_binary_name` for a path."""

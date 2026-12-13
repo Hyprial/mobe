@@ -117,15 +117,15 @@ def _removed_seat(app, row) -> bool:
         )
 
 
-def _apply(app, service: TailnetPort, table, row) -> bool:
-    """Return whether the scan can pass this decision, including ineligible rows."""
+def _apply(app, service: TailnetPort, table, row) -> None:
+    """Apply one authority decision after checking its roster and issuance binding."""
     member = _current_member(table, row)
     if member is None or not matches_invitation_issuance(Path(app.mobe_home), row):
-        return True
+        return
     root = row["spaceId"] == table.tailnet_id
     if row["state"] == "withdrawn" or (member.state == "tombstone" and root):
         if not _withdraw_seats(app, row):
-            return False
+            return
         if root and member.state == "active" and table.revision is not None:
             operation = redemption_key(row["generation"], row["inviteId"])
             service.revoke_withdrawn_device(
@@ -134,9 +134,9 @@ def _apply(app, service: TailnetPort, table, row) -> bool:
                 table.revision,
                 Op(f"withdraw-{operation}-{table.revision}", deadline=1.0),
             )
-        return True
+        return
     if member.state != "active":
-        return True
+        return
     result = admit_org_member(
         app,
         tailnet_id=table.tailnet_id,
@@ -158,19 +158,14 @@ def _apply(app, service: TailnetPort, table, row) -> bool:
         )
     elif result:
         app._log("warn", "org", "org.invite_reconciliation_deferred", code=result)
-        return False
-    return True
 
 
 def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str:
     network = initial.tailnet_id
     rows, cursor = service.invitation_decisions(network, after)
     table = None
-    blocked = False
     for row in rows:
-        if row["state"] == "issued":
-            blocked = True
-        elif row["deviceId"]:
+        if row["state"] != "issued" and row["deviceId"]:
             if table is None:
                 target = service.bind(RootSpace(space_id=network))
                 current = service.status(target, deadline=1.0).tailnets
@@ -180,14 +175,10 @@ def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str
                 if _authority(table) != authority or table.revision < initial.revision:
                     return ""
             try:
-                if not _apply(app, service, table, row):
-                    blocked = True
+                _apply(app, service, table, row)
             except Exception:
                 app._log("warn", "org", "org.invite_reconciliation_failed")
-                blocked = True
-        if not blocked:
-            after = row["inviteId"]
-    return after if blocked else cursor
+    return cursor
 
 
 def reconcile_invitations(app: Any) -> None:

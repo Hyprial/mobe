@@ -58,13 +58,13 @@ class JoinAttempt:
             if not self.can_resume():
                 raise OrgNetworkError("INVITE_CONSUMED", "join token was already consumed")
         else:
-            self.service._join_with_retry(self.link.space_id)
+            self.service._join_with_retry(self.link.space_id, await_reconciliation=True)
             partial = self._partial_membership()
             if partial is not None:
                 atomic_json_write(self.path, partial)
                 fsync_directory(self.path.parent)
                 fsync_directory(self.path.parent.parent)
-        self.service._join_with_retry(self.link.acl_space_id)
+        self.service._join_with_retry(self.link.acl_space_id, await_reconciliation=True)
         self.path.unlink(missing_ok=True)
         fsync_directory(self.path.parent)
         self.resuming = False

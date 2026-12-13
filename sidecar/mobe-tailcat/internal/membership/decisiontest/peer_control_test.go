@@ -189,8 +189,8 @@ func TestPeerLostResponseAndReceiptIntegrity(t *testing.T) {
 func TestPeerTransportIdentityAndFailedDerivation(t *testing.T) {
 	f := newPeerFixture(t, false)
 	before := readFileBytes(t, f.path)
-	if _, err := membership.Parse(mustJSONBytes(t, f.request), true); membership.Code(err) != "PEER_UPGRADE_REQUIRED" {
-		t.Fatal("serving v7 parser accepted v2 request")
+	if _, err := membership.Parse(mustJSONBytes(t, f.request), true); err != nil {
+		t.Fatal("serving v8 parser refused v2 request")
 	}
 	wrongPeer := *f
 	wrongPeer.peer = newNodeKey()

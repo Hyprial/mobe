@@ -238,9 +238,6 @@ func validAuthority(a Authority) bool {
 func validSender(s Sender) bool {
 	return ID(s.Owner, 1024) && ID(s.DeviceID, 1024) && public(s.MasterPublic) && public(s.ServerPublic) && s.MasterPublic != s.ServerPublic && address(s.Address, s.ServerPublic, true)
 }
-func (p MemberAdmitParams) Valid() bool {
-	return ID(p.TailnetID, 1024) && ID(p.SpaceID, 1024) && ID(p.InviteID, 128) && ID(p.Owner, 1024) && ID(p.DeviceID, 1024) && public(p.Peer)
-}
 func ValidErrorCode(code string) bool {
 	if !ID(code, 128) {
 		return false
@@ -267,92 +264,12 @@ func validPeerBinding(keys map[string]string, serverPublic, peer string, s Sende
 	}
 	return true
 }
-func validateInvite(inviteID string, invite Invite, tn *Tailnet) bool {
-	if inviteID != invite.InviteID || !ID(inviteID, 128) || !ID(invite.Token, 1024) || invite.ExpiresAtMs < 0 || invite.ExpiresAtMs > MaxNumber {
-		return false
-	}
-	if invite.SpaceID == "" {
-		if !ID(invite.Owner, 1024) || invite.Peer != "" || invite.MasterPublic != "" || invite.ServerPublic != "" || invite.BoundOwner != "" || invite.BoundSubject != "" || invite.BoundClientPublic != "" {
-			return false
-		}
-		if invite.State != "issued" && invite.State != "redeemed" && invite.State != "revoked" {
-			return false
-		}
-		if invite.State == "redeemed" {
-			return ID(invite.DeviceID, 1024)
-		}
-		return invite.DeviceID == "" || ID(invite.DeviceID, 1024)
-	}
-	if !ID(invite.SpaceID, 1024) || !validInviteBinding(invite.BoundOwner, invite.BoundSubject, invite.BoundClientPublic) {
-		return false
-	}
-	allEmpty := invite.Owner == "" && invite.DeviceID == "" && invite.Peer == "" && invite.MasterPublic == "" && invite.ServerPublic == ""
-	claimValid := ID(invite.Owner, 1024) && ID(invite.DeviceID, 1024) && public(invite.Peer) && public(invite.MasterPublic) && public(invite.ServerPublic) && invite.MasterPublic != invite.ServerPublic && invite.Peer != invite.MasterPublic && invite.Peer != invite.ServerPublic
-	bindingMatchesClaim := invite.BoundOwner == "" || (invite.Owner == invite.BoundOwner && invite.Peer == invite.BoundClientPublic)
-	switch invite.State {
-	case "issued":
-		return allEmpty
-	case "claimed":
-		return claimValid && bindingMatchesClaim
-	case "redeemed":
-		if !claimValid || !bindingMatchesClaim {
-			return false
-		}
-		_, ok := tn.Members[invite.DeviceID]
-		return ok
-	case "revoked":
-		return allEmpty || (claimValid && bindingMatchesClaim)
-	default:
-		return false
-	}
-}
-func validateLegacyInviteCreateResult(data []byte) error {
-	var out struct {
-		Invite struct {
-			Version     int       `json:"version"`
-			TailnetID   string    `json:"tailnetId"`
-			Authority   Authority `json:"authority"`
-			InviteID    string    `json:"inviteId"`
-			Token       string    `json:"token"`
-			Owner       string    `json:"owner"`
-			ExpiresAtMs int64     `json:"expiresAtMs"`
-		} `json:"invite"`
-	}
-	if err := decodeParams(data, &out); err != nil {
-		return err
-	}
-	inv := out.Invite
-	if inv.Version != 2 || !ID(inv.TailnetID, 1024) || !validAuthority(inv.Authority) || !ID(inv.InviteID, 128) || !ID(inv.Token, 1024) || !ID(inv.Owner, 1024) || inv.ExpiresAtMs < 0 || inv.ExpiresAtMs > MaxNumber {
-		return fail("BAD_REQUEST")
-	}
-	return nil
-}
 func sameIdentity(m Member, s Sender) bool {
 	return m.DeviceID == s.DeviceID && m.Owner == s.Owner && m.MasterPublic == s.MasterPublic && m.ServerPublic == s.ServerPublic
 }
 func isAuthority(a Authority, s Sender) bool {
 	return a.DeviceID == s.DeviceID && a.Owner == s.Owner && a.MasterPublic == s.MasterPublic && a.ServerPublic == s.ServerPublic
 }
-func validateStore(s Store) error {
-	return validateMembership(s, validLegacyInvites, validLegacyReceipt)
-}
-
-func validLegacyInvites(tn *Tailnet) bool {
-	for id, invite := range tn.Invites {
-		if !validateInvite(id, invite, tn) {
-			return false
-		}
-	}
-	return true
-}
-
-func validLegacyReceipt(_ *Tailnet, r Receipt) bool {
-	if r.Op == "invite-withdraw" {
-		return false
-	}
-	return ValidateResult(r.Op, r.Result) == nil || (r.Op == "invite-create" && validateLegacyInviteCreateResult(r.Result) == nil)
-}
-
 func validateMembership[I any](s membershipStore[I], validInvites func(*storedTailnet[I]) bool, validReceipt func(*storedTailnet[I], Receipt) bool) error {
 	if s.SchemaVersion != 1 || s.Tailnets == nil || s.Operations == nil {
 		return fail("MEMBERSHIP_STORE_INVALID")
@@ -549,6 +466,9 @@ func integerParams(data []byte) error {
 }
 func DecodeFields(data []byte, v any) error { return decodeParams(data, v) }
 func ValidateResult(op string, data []byte) error {
+	if op == "invite-decisions" {
+		return ValidateDecisionResult(op, data)
+	}
 	var value any
 	switch op {
 	case "membership-init":
@@ -634,7 +554,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-withdraw", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", admissionFetchOp:
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp:
 		return true
 	}
 	return false
@@ -642,7 +562,7 @@ func IsOp(op string) bool {
 func Parse(data []byte, remote bool) (Request, error) {
 	version := ProtocolVersion
 	if remote {
-		version = 1
+		version = PeerVersion
 	}
 	return parseVersion(data, remote, version)
 }
@@ -659,7 +579,14 @@ func ValidateDecisionResult(op string, data []byte) error {
 		}
 		return nil
 	}
-	return ValidateResult(op, data)
+	if op == "invite-withdraw" {
+		var out WithdrawResult
+		if decodeFields(data, &out, true) != nil || !validWithdrawResult(out) {
+			return fail("BAD_REQUEST")
+		}
+		return nil
+	}
+	return fail("BAD_REQUEST")
 }
 
 func parseVersion(data []byte, remote bool, version int) (Request, error) {

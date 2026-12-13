@@ -89,10 +89,10 @@ type Exposure struct {
 
 // Sentinel errors mapped to protocol error codes by the serve layer.
 var (
-	ErrNotUp        = errors.New("engine is not up")
-	ErrAlreadyUp    = errors.New("engine is already up")
-	ErrPeerUnknown  = errors.New("unknown peer")
-	ErrPortInUse    = errors.New("port already in use")
+	ErrNotUp             = errors.New("engine is not up")
+	ErrAlreadyUp         = errors.New("engine is already up")
+	ErrPeerUnknown       = errors.New("unknown peer")
+	ErrPortInUse         = errors.New("port already in use")
 	ErrBadInput          = errors.New("bad input")
 	ErrInsecureDERP      = errors.New("DERP map must not set InsecureForTests")
 	ErrMailboxBoxInvalid = keys.ErrMailboxBoxInvalid
@@ -175,7 +175,6 @@ type Engine struct {
 	controlPairs         map[net.Conn]struct{}
 	MembershipChanged    membership.Changed
 	AdmissionDescription membership.AdmissionDescriptionProvider
-	MemberAdmit          membership.MemberAdmitProvider
 
 	serviceDialStartedForTest func(string)
 }

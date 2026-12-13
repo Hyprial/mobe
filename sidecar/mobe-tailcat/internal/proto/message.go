@@ -1,6 +1,6 @@
-// Package proto implements the mobe-tailcat stdio protocol v7:
+// Package proto implements the mobe-tailcat stdio protocol v8:
 // newline-delimited JSON commands and events. It is a closed wire
-// contract: unknown ops, unknown fields, and any version other than 7
+// contract: unknown ops, unknown fields, and any version other than 8
 // are rejected. See docs/design/tailnet-cutover-architecture-2026-10-03.md
 // §3.3 (v3 baseline),
 // docs/design/design-orgfs-requester-authentication-2026-10-08.md §3.3
@@ -799,7 +799,7 @@ var eventFields = map[string][]string{
 	"error":              {"code", "message", "requestId", "op", "data"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
-	"org-member-admit":   {"requestId", "data"},
+
 	"mailbox-sealed":     {"requestId", "authorityServerPublic", "ciphertext"},
 	"mailbox-opened":     {"requestId", "expiresAtMs", "payload"},
 	"readiness":          {"readiness"},
@@ -853,12 +853,6 @@ func ParseEvent(line []byte) (Event, error) {
 	if name == "membership-result" {
 		if event.RequestID == "" || membership.ValidateResult(event.Op, event.Data) != nil {
 			return Event{}, ProtocolError("invalid membership result")
-		}
-	}
-	if name == "org-member-admit" {
-		var admit membership.MemberAdmitParams
-		if event.RequestID == "" || membership.DecodeFields(event.Data, &admit) != nil || !admit.Valid() {
-			return Event{}, ProtocolError("invalid org-member-admit event")
 		}
 	}
 	if name == "readiness" || (name == "state" && event.Readiness != nil) {
