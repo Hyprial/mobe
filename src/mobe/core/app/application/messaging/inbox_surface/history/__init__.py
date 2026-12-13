@@ -271,13 +271,19 @@ class _MessageHistoryMixin:
             )
             if recorded:
                 read = merged_read(recorded, read, batch=HISTORY_READ_LIMIT_MAX)
+        from ..blocks import principal_for_address
+
         page = history_answer(
             params,
             read=read,
             participant=participant,
             conversation_id=cell_id,
             classed=True,
-            project=partial(_classed_entry, overlays=overlays),
+            project=partial(
+                _classed_entry,
+                overlays=overlays,
+                author_of=partial(principal_for_address, self),
+            ),
         )
         completeness = "complete"
         if not available:
@@ -895,7 +901,12 @@ def _v2_page(
     }
 
 
-def _classed_entry(message: Any, *, overlays: Any = None) -> JsonObject:
+def _classed_entry(
+    message: Any,
+    *,
+    overlays: Any = None,
+    author_of: Callable[[str], str | None] | None = None,
+) -> JsonObject:
     entry = {
         **_query_entry(message, kind="message"),
         "messageClass": message_class_of(message).value,
@@ -911,11 +922,13 @@ def _classed_entry(message: Any, *, overlays: Any = None) -> JsonObject:
     omitted = getattr(message, "body_omitted", None)
     if isinstance(omitted, str) and omitted:
         entry["bodyOmitted"] = omitted
+    expected_author = author_of(message.sender) if author_of is not None else entry.get("author")
     return apply_block_overlay(
         entry,
         block_id=message.message_id,
         kind=entry["kind"],
         overlays=overlays,
+        author=expected_author,
     )
 
 

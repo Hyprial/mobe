@@ -26,13 +26,18 @@ Decision notes (feed/recap slice 4a commit 2, #746 §4 & §5, 2026-12-13):
   ``{cleared}``.
 - ``feed.blocks.list`` keeps ``tag`` and ``conversationId`` mutually exclusive; the
   daemon enforces that rule with ``INVALID_ARGUMENT`` naming the field.
-- All ten methods remain ``DeclaredOnly`` (``unsupported`` / ``DECLARED_ONLY``)
-  until backend handlers land.
+- ``feed.blocks.publish`` is bound to its live handler in
+  ``inbox_surface.blocks`` via ``DaemonApplication`` (Slice 3, 2026-12-13);
+  the other nine ``feed.blocks.*`` methods remain ``DeclaredOnly`` until their
+  backend handlers land.
 """
 
 from __future__ import annotations
 
-from mobe.kernel import ipc_errors
+from collections.abc import Mapping
+from typing import Any
+
+from mobe.kernel import IdempotencySpec, MethodSpec, ipc_errors
 
 from ...conversations import _HTTP, _IDENTITY, CALLER_ERRORS
 from ...conversations.blocks import (
@@ -139,22 +144,22 @@ _LIST_PARAMS = obj(
 )
 _READ_ITEMS = {"type": "array", "items": BLOCK_REF, "minItems": 1, "maxItems": 50}
 
-PUBLISH_SPEC = declared_spec(
-    "feed.blocks.publish",
-    OWNER,
-    _identity_params(
+PUBLISH_SPEC = MethodSpec(
+    name="feed.blocks.publish",
+    owner=OWNER,
+    params_schema=_identity_params(
         conversationId=CONVERSATION_ID,
         blockId=STRING,
         published={"type": "boolean"},
     ),
-    obj(
+    result_schema=obj(
         conversationId=CONVERSATION_ID,
         blockId=STRING,
         published={"type": "boolean"},
         publishedBy=nullable(PARTY),
         publishedAtMs=nullable(AT_MS),
     ),
-    (
+    errors=(
         *CALLER_ERRORS,
         NOT_FOUND,
         NOT_MEMBER,
@@ -163,10 +168,14 @@ PUBLISH_SPEC = declared_spec(
         BLOCK_NOT_PUBLISHABLE_ERROR,
         UNAVAILABLE_ERROR,
     ),
+    mode="unary",
     mutates=True,
-    scope="feed",
+    retry="never",
     audience=AUDIENCE_ALL,
-    http=_HTTP,
+    http_exposed=True,
+    http_binding=_HTTP,
+    confirmation="none",
+    idempotency=IdempotencySpec(mode="never", scope="feed"),
 )
 LIST_SPEC = _spec(
     "feed.blocks.list", _LIST_PARAMS, page("items", FEED_ITEM, total=COUNT), (NOT_FOUND, ORG_NOT_JOINED),
@@ -222,10 +231,19 @@ REF_RESOLVE_SPEC = _spec(
     (REF_INVALID, NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
 
-SPECS = (
-    PUBLISH_SPEC, LIST_SPEC, GET_SPEC, LIKE_SET_SPEC, SAVE_SET_SPEC, READ_SPEC,
+def feed_blocks_publish(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> dict[str, Any]:
+    return app._ipc_feed_blocks_publish(
+        dict(params), _trusted_message_origin=trusted_message_origin
+    )
+
+
+_DECLARED_ONLY_SPECS = (
+    LIST_SPEC, GET_SPEC, LIKE_SET_SPEC, SAVE_SET_SPEC, READ_SPEC,
     RELATED_LIST_SPEC, STATUS_SPEC, REPLIES_LIST_SPEC, REF_RESOLVE_SPEC,
 )
-BINDINGS = declared_bindings(*SPECS)
+SPECS = (PUBLISH_SPEC, *_DECLARED_ONLY_SPECS)
+BINDINGS = ((PUBLISH_SPEC, feed_blocks_publish), *declared_bindings(*_DECLARED_ONLY_SPECS))
 
-__all__ = ["BINDINGS", "BLOCK_REF", "FEED_ITEM", "REF", "SPECS"]
+__all__ = ["BINDINGS", "BLOCK_REF", "FEED_ITEM", "REF", "SPECS", "feed_blocks_publish"]

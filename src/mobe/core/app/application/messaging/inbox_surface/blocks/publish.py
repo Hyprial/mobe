@@ -18,25 +18,29 @@ import time
 from typing import Any
 
 from mobe.core.domain.messaging.interface import (
+    BlockOverlays,
     BlockPublish,
     PublishRight,
     effective_can_publish,
+    merge_overlays,
+    parse_block_overlays,
     publish_key,
     publish_right_key,
 )
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
-from ..groups import owner_member_id, read_group_for_blocks
+from ..groups import fold_group_values, owner_member_id, read_group_for_blocks
 from .policy import (
     caller_principal,
     load_direct,
     load_member_block,
+    mutate_overlay,
     not_authorized,
     not_member,
     party_json,
     require_conversation_id,
     require_non_empty,
-    write_overlay,
+    require_overlay_size,
 )
 
 
@@ -56,32 +60,54 @@ def set_member_publish(
     member_id = require_non_empty(params.get("memberId"), "memberId")
     can_publish = _require_bool(params.get("canPublish"), "canPublish")
 
-    if is_group_id_segment(conversation_id):
+    is_group = is_group_id_segment(conversation_id)
+    base_entries: tuple[Any, ...] = ()
+    if is_group:
         read, state = read_group_for_blocks(app, conversation_id)
+        base_entries = read.entries
         caller_member = None if caller_id is None else state.member(caller_id)
         if caller_member is None:
             raise not_member(conversation_id)
         if not caller_member.manager:
             raise not_authorized("only the conversation owner may manage publish permissions")
-        target = state.member(member_id)
-        if target is None:
+        if state.member(member_id) is None:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "memberId is not a current member")
-        joined_at_ms, overlays = target.joined_at_ms, read.overlays
     else:
-        members, _blocks, overlays = load_direct(app, conversation_id, caller_subject)
+        members, _blocks, _overlays = load_direct(app, conversation_id, caller_subject)
+        if caller_id is None or caller_id not in members:
+            raise not_member(conversation_id)
         if caller_id != owner_member_id(app):
-            if caller_id is None or caller_id not in members:
-                raise not_member(conversation_id)
             raise not_authorized("only the conversation owner may manage publish permissions")
         if member_id not in members:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "memberId is not a current member")
-        joined_at_ms = 0
 
-    prev = overlays.publish_rights.get(member_id)
-    now_ms = time.time_ns() // 1_000_000
-    updated_at_ms = max(now_ms, (prev.updated_at_ms + 1) if prev is not None else now_ms)
-    right = PublishRight(member_id, can_publish, joined_at_ms, updated_at_ms, str(caller_id))
-    write_overlay(app, conversation_id, publish_right_key(member_id), right.to_wire())
+    def make_change(other_overlays: BlockOverlays):
+        def apply_right(values: dict[str, str]) -> None:
+            if is_group:
+                _live_entries, live_state = fold_group_values(conversation_id, values, base_entries)
+                live_caller = live_state.member(str(caller_id))
+                if live_caller is None:
+                    raise not_member(conversation_id)
+                if not live_caller.manager:
+                    raise not_authorized("only the conversation owner may manage publish permissions")
+                live_target = live_state.member(member_id)
+                if live_target is None:
+                    raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "memberId is not a current member")
+                joined_at_ms = live_target.joined_at_ms
+            else:
+                joined_at_ms = 0
+            live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            prev = live_overlays.publish_rights.get(member_id)
+            now_ms = time.time_ns() // 1_000_000
+            updated_at_ms = max(now_ms, (prev.updated_at_ms + 1) if prev is not None else now_ms)
+            right = PublishRight(member_id, can_publish, joined_at_ms, updated_at_ms, str(caller_id))
+            wire = right.to_wire()
+            require_overlay_size(wire)
+            values[publish_right_key(member_id)] = wire
+
+        return apply_right
+
+    mutate_overlay(app, conversation_id, make_change)
     return {"conversationId": conversation_id, "memberId": member_id, "canPublish": can_publish}
 
 
@@ -111,35 +137,68 @@ def publish_block(
             ipc_errors.BLOCK_NOT_PUBLISHABLE, "only recap blocks can be published to the feed",
             {"conversationId": conversation_id, "blockId": block_id},
         )
-    current = ctx.overlays.publishes.get(block_id)
-    currently_published = current is not None and current.published
-    now_ms = time.time_ns() // 1_000_000
-    updated_at_ms = max(now_ms, (current.updated_at_ms + 1) if current is not None else now_ms)
+    is_group = is_group_id_segment(conversation_id)
+    outcome: list[tuple[BlockPublish | None, Any, tuple[Any, ...]] | None] = [None]
 
-    if published:
-        if not effective_can_publish(
-            str(caller_id), is_owner=ctx.is_owner, joined_at_ms=ctx.joined_at_ms, overlays=ctx.overlays
-        ):
-            raise not_authorized("caller is not on this conversation's publish whitelist")
-        if not ctx.is_human and ctx.block.author_id != caller_id:
-            raise not_authorized("agents may only publish their own recap blocks")
-        if currently_published and current and current.published_by and current.published_at_ms is not None:
-            party = party_json(app, current.published_by, group_state=ctx.group_state, group_entries=ctx.group_entries)
-            return _publish_result(conversation_id, block_id, True, party, current.published_at_ms)
-        record = BlockPublish(block_id, True, str(caller_id), updated_at_ms, updated_at_ms)
-        write_overlay(app, conversation_id, publish_key(block_id), record.to_wire())
-        party = party_json(app, str(caller_id), group_state=ctx.group_state, group_entries=ctx.group_entries)
-        return _publish_result(conversation_id, block_id, True, party, record.published_at_ms)
+    def make_change(other_overlays: BlockOverlays):
+        def apply_publish(values: dict[str, str]) -> None:
+            outcome[0] = None
+            if is_group:
+                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries)
+                live_member = live_state.member(str(caller_id))
+                if live_member is None:
+                    raise not_member(conversation_id)
+                is_owner, joined_at_ms = live_member.manager, live_member.joined_at_ms
+                is_human = live_member.kind == "user"
+            else:
+                live_entries, live_state = (), None
+                is_owner, joined_at_ms, is_human = ctx.is_owner, ctx.joined_at_ms, ctx.is_human
+            live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            current = live_overlays.publishes.get(block_id)
+            currently_published = current is not None and current.published
+            now_ms = time.time_ns() // 1_000_000
+            updated_at_ms = max(now_ms, (current.updated_at_ms + 1) if current is not None else now_ms)
 
-    if not (
-        ctx.is_owner or caller_id == ctx.block.author_id
-        or (currently_published and current is not None and current.published_by == caller_id)
-    ):
-        raise not_authorized("only the author, publisher or owner may unpublish this block")
-    if not currently_published:
-        return _publish_result(conversation_id, block_id, False)
-    record = BlockPublish(block_id, False, None, None, updated_at_ms)
-    write_overlay(app, conversation_id, publish_key(block_id), record.to_wire())
+            if published:
+                if not effective_can_publish(
+                    str(caller_id), is_owner=is_owner, joined_at_ms=joined_at_ms, overlays=live_overlays
+                ):
+                    raise not_authorized("caller is not on this conversation's publish whitelist")
+                if not is_human and ctx.block.author_id != caller_id:
+                    raise not_authorized("agents may only publish their own recap blocks")
+                if currently_published and current and current.published_by and current.published_at_ms is not None:
+                    outcome[0] = (current, live_state, live_entries)
+                    return
+                record = BlockPublish(block_id, True, str(caller_id), updated_at_ms, updated_at_ms)
+                wire = record.to_wire()
+                require_overlay_size(wire)
+                values[publish_key(block_id)] = wire
+                outcome[0] = (record, live_state, live_entries)
+                return
+
+            if not (
+                is_owner or caller_id == ctx.block.author_id
+                or (currently_published and current is not None and current.published_by == caller_id)
+            ):
+                raise not_authorized("only the author, publisher or owner may unpublish this block")
+            if not currently_published:
+                outcome[0] = (None, live_state, live_entries)
+                return
+            record = BlockPublish(block_id, False, None, None, updated_at_ms)
+            wire = record.to_wire()
+            require_overlay_size(wire)
+            values[publish_key(block_id)] = wire
+            outcome[0] = (None, live_state, live_entries)
+
+        return apply_publish
+
+    mutate_overlay(app, conversation_id, make_change)
+    result = outcome[0]
+    assert result is not None
+    pub_record, live_state, live_entries = result
+    if pub_record is not None and pub_record.published and pub_record.published_by and pub_record.published_at_ms is not None:
+        party = party_json(app, pub_record.published_by, group_state=live_state, group_entries=live_entries)
+        return _publish_result(conversation_id, block_id, True, party, pub_record.published_at_ms)
     return _publish_result(conversation_id, block_id, False)
 
 
