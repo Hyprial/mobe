@@ -865,7 +865,7 @@ def org_join(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join
 
-    return ipc_org_join(app, dict(params))
+    return ipc_org_join(app, dict(params), declared_errors=ORG_JOIN_SPEC.errors)
 
 
 

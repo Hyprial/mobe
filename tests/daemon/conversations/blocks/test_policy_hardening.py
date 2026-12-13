@@ -23,7 +23,6 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.blocks import (
-    edit_own_block_as_agent,
     read_block_edit,
     read_block_edits,
 )
@@ -59,17 +58,16 @@ def test_partial_edits_refold_under_update_blocks_lock_without_clobbering(
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)
     recap = send(booted, group, "v1 body", "alpha", key="race-edit-1", kind="recap", tags=["t1"])
-    alpha_uri = booted.app.agents.require("alpha").uri
     real_update = policy_mod.update_blocks
     injected = {"done": False}
 
     def racing_update(fs: Any, space: str, conversation_id: str, change: Any) -> Any:
         if not injected["done"]:
             injected["done"] = True
-            edit_own_block_as_agent(
-                booted.app, agent_uri=alpha_uri, conversation_id=group, block_id=recap["messageId"],
-                tags=["t2", "synced"], plugin_name="recap", plugin_cursor="cursor-9",
-            )
+            _invoke(booted.app, "conversations.block.edit", {
+                **booted.caller("alpha"), "conversationId": group,
+                "blockId": recap["messageId"], "tags": ["t2", "synced"],
+            })
             dry_run = dict(policy_mod.read_blocks(fs, space, conversation_id))
             change(dry_run)
         return real_update(fs, space, conversation_id, change)
@@ -84,7 +82,7 @@ def test_partial_edits_refold_under_update_blocks_lock_without_clobbering(
     stored = read_block_edit(booted.app, conversation_id=group, block_id=recap["messageId"])
     assert stored is not None
     assert stored.message == "v2 body" and stored.tags == ("t2", "synced")
-    assert stored.plugin_name == "recap" and stored.plugin_cursor == "cursor-9"
+    assert stored.plugin_name is None and stored.plugin_cursor is None
 
 
 def test_concurrent_removal_and_revoke_caught_inside_update_blocks_callback(
