@@ -41,3 +41,13 @@ def test_invalid_overlays_cannot_displace_valid_entries_in_the_same_document():
     assert parse_block_overlays(doc) == BlockOverlays(
         edits={"first": edit}, publishes={"first": pub}, publish_rights={"user:member": right},
     )
+
+
+@pytest.mark.parametrize("field", ["pluginCursor", "unknownField"])
+def test_edit_with_unrecognized_fields_is_ignored_in_full(field):
+    import json
+
+    edit = BlockEdit("slot", "author", "invalid", 100, plugin_name="recap")
+    raw = json.dumps(json.loads(edit.to_wire()) | {field: "obsolete"})
+    assert BlockEdit.from_wire(raw, expected_block_id="slot") is None
+    assert parse_block_overlays({"edit:slot": raw}) == BlockOverlays()
