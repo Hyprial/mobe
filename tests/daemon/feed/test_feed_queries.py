@@ -141,6 +141,8 @@ def test_can_reply_uses_send_authorization_independently_of_publish(monkeypatch)
 def test_direct_reply_obeys_the_hosted_send_grant(monkeypatch):
     app, _, _ = _wired_app()
     original = app._authenticated_message_caller
+    peer = "user:u.ou_11111111111111111111111111111111"
+    app.conversations[DIRECT_ID].entries[0]["to"] = peer
     checks = []
 
     def session(*args, **kwargs):
@@ -156,4 +158,4 @@ def test_direct_reply_obeys_the_hosted_send_grant(monkeypatch):
     monkeypatch.setattr(app, "_visibility_identity", str, raising=False)
     monkeypatch.setattr(app, "_enforce_send_to", deny, raising=False)
     item = _call(app, "get", WORKER_ID, conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID)["item"]
-    assert not item["canReply"] and checks == [(WORKER_ID, (OWNER_ID,))]
+    assert not item["canReply"] and checks == [(WORKER_ID, (peer,))]

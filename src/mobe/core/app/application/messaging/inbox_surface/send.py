@@ -143,8 +143,10 @@ def _require_sender(app, caller):
 def _require_targets(app, caller, targets):
     for target in targets:
         _require_deliverable_send_target(target)
+    users = uid_recipients(targets)
     if caller.via == "session":
         app._enforce_send_to(app._visibility_identity(caller.sender), targets)
+    return users
 
 
 def can_send_message(app, identity, origin, cid, members, peer):
@@ -158,7 +160,8 @@ def can_send_message(app, identity, origin, cid, members, peer):
 
             require_group_sender(cid, member_id_of(app, caller.sender), members.get)
         else:
-            _require_targets(app, caller, (canonical_user_end(peer, app.agents),))
+            users = _require_targets(app, caller, (canonical_user_end(peer, app.agents),))
+            bound_inbox_target(app, users)
     except DaemonRequestError:
         return False
     return True
@@ -267,8 +270,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
             for target in targets
         )
-        _require_targets(self, caller, requested_targets)
-        user_targets = uid_recipients(requested_targets)
+        user_targets = _require_targets(self, caller, requested_targets)
         if params.get("role") is not None:
             for target in user_targets:
                 dispatch_gate(target=target, capabilities=USER_TARGET_FACTS,
