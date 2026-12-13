@@ -459,11 +459,6 @@ class AbiEngine:
     def native_handler_factory(self, name: str) -> Any:
         return self._native.native_handler_factory(name)
 
-    def _tell_internal(
-        self, handle: ActorHandle, command: object
-    ) -> AdmissionResult:
-        return self.tell(handle, command)
-
     def _snapshot(self, handle: ActorHandle) -> ActorSnapshot:
         return self.snapshot(handle)
 

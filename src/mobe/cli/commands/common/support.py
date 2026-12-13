@@ -145,12 +145,6 @@ def _state_dir() -> Path:
         Path(configured).expanduser().resolve() if configured else services._mobe_home() / "state"
     )
 
-def _endpoint_args(raw: str) -> tuple[str, ...]:
-    """Parse a CLI endpoint flag value; an empty string clears the side."""
-
-    return tuple(item.strip() for item in raw.split(",") if item.strip())
-
-
 def _socket_path() -> Path:
     # An explicit state/home root is an isolation boundary.  Agent runtimes may
     # inject HARNESS_SOCKET_PATH for their own production daemon; allowing it

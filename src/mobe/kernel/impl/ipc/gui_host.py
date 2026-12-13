@@ -145,7 +145,6 @@ ACCOUNT_METHODS = frozenset(
     }
 )
 
-_GUI_CALLERS = frozenset({"local-gui"})
 DAEMON_WATCH_SECONDS = 0.5
 PROBE_TIMEOUT_SECONDS = 2
 _PROBE_FAILURES = (DaemonRequestError, RequestPortError, OSError, TimeoutError)

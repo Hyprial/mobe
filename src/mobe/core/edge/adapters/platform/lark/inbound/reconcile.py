@@ -79,23 +79,6 @@ PENDING_SUBMISSION_REPLAY_BUDGET_SECONDS = 5.0
 # re-adding the bot fixes 232011, exactly as granting a scope fixes the
 # missing-scope case that already sits in this bucket.
 _UNREADABLE_CHAT_CODES = frozenset({232006, 232009, 232011})
-def _permanent_chat_failure_code(error: BaseException) -> int | None:
-    """The platform code when a history refusal is permanent, else None.
-
-    Classification is by SDK error code only -- never by error text, which
-    is both unlocalized and credential-bearing.  Anything unrecognized
-    (including a ``LarkApiError`` without a code) stays transient so the
-    health layer keeps failing closed.
-    """
-
-    if (
-        isinstance(error, LarkApiError)
-        and error.code in LARK_HISTORY_CODES_PERMANENT_CHAT_GONE
-    ):
-        return error.code
-    return None
-
-
 def _reconcile_error_category(error: BaseException) -> str:
     """Classify a history failure using only structured platform fields."""
     permission_denied = parse_permission_violation(error) is not None

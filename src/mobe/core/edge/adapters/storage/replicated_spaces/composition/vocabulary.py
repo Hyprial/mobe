@@ -89,25 +89,6 @@ _DirectoryCallOperation = _JoinSpace | _CheckoutSpace | _OpenSpaceMesh
 
 
 @dataclass(frozen=True, slots=True)
-class _DirectoryCall:
-    operation_id: str
-    generation: int
-    operation: _DirectoryCallOperation
-
-
-@dataclass(frozen=True, slots=True)
-class _DirectoryCallOutcome:
-    value: object = None
-    error: str | None = None
-
-
-@dataclass(slots=True)
-class _DirectoryWaiter:
-    done: threading.Event
-    value: object = None
-
-
-@dataclass(frozen=True, slots=True)
 class _LifecycleFailure:
     kind: str
     code: str

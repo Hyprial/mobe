@@ -101,14 +101,6 @@ class _FacadeEffectBatch:
 
 
 @dataclass(frozen=True, slots=True)
-class _FacadeEffectCompletion:
-    operation_id: str
-    generation: int
-    sequence: int
-    failures: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class _FacadeEffectResult:
     failures: tuple[str, ...]
 

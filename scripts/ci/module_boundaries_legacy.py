@@ -202,8 +202,6 @@ LEGACY_DIRTY_DELIVERY: tuple[IntraDirty, ...] = (
                "composition hub: composition.domains loads cells.observability.policy"),
     IntraDirty(_MESSAGING_RULE, f"{MESSAGING_DELIVERY}.sends", f"{DAEMON_IMPL}.composition", (f"{DAEMON_IMPL}.cells",),
                "composition hub: composition.domains loads cells.observability.policy"),
-    IntraDirty(_MESSAGING_RULE, f"{MESSAGING_DELIVERY}.status_queries", f"{DAEMON_IMPL}.application.actors.agents_admin",
-               _ORGFS_AND_CELLS, "agents_admin reaches the application composition root"),
     IntraDirty(_MESSAGING_RULE, f"{MESSAGING_DELIVERY}.status_queries", f"{DAEMON_IMPL}.application.actors.agents_admin.registry_ops",
                _ORGFS_AND_CELLS, "registry_ops reaches the application composition root and the composition hub"),
 )
