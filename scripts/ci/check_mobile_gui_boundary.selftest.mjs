@@ -306,6 +306,8 @@ function mutation(id, relPath, target, replacement, expectedKind, capability) {
 }
 
 const REVIEW_CASES = [
+  mutation('feed-retired-list-method', 'gui/src/app/routes/feed.tsx',
+    "ctx.canCall('feed.blocks.list')", "ctx.canCall('feed.list')", HIDDEN_PAGE),
   mutation('feed-unguarded-list', 'gui/src/app/routes/feed.tsx',
     'const feed = servedFeed(ctx);', 'const feed = ctx.ports?.feed;', HIDDEN_PAGE),
   mutation('notifications-unguarded-list', 'gui/src/app/routes/feed.tsx',
