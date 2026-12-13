@@ -244,6 +244,7 @@
 | KP-437 | 首次登录测试在驱动首次轮询前检查 `identity.polls`，偶发读到空列表 | 待修（2026-12-13）。在 dev 和 #743 上将驱动延后 250 ms，均复现第 93 行失败 |
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过 |
 | KP-439 | 开发工具浮动球在 760 和 800 px 宽时遮挡聊天页的「设备」按钮 | 已登记（2026-12-13）。仅影响启用开发工具的界面，普通发布入口不挂载该浮动球 |
+| KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过） |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开） |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试） |
@@ -3901,3 +3902,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 两棵树使用相同的 `j2=m04` 输入。按测试在按钮宽高的 20%、50%、80% 处交叉取九个点，两个宽度下开发入口的 `document.elementFromPoint` 均有 9/9 命中 `dev-tools-fab` 或其子元素。生产等价测试入口 `dist-parity` 未挂载浮动球，9/9 命中按钮。该遮挡只涉及开发工具，普通发布入口不显示浮动球。
 
 临时可将开发窗口调宽至 900 px，实测两棵树的九个点均可命中按钮。由 GUI 开发工具维护者跟进，本次只登记，保留原测试和布局。
+
+## KP-440 Service Connect 启动测试的线程快照可能计入无关计时器
+
+- 现象与范围。2026-12-13，#787 的 gate 49046520997、作业 150865137016（pytest 2，gw1）中，`tests/integration/service_connect/test_service_connect_lifecycle.py::test_present_access_record_activates_service_connect_at_startup` 的调度线程数断言通过，第 89 行检测到新增 `threading.Timer`，该分片仅此项失败。
+- 依据。用例在启动前后对整个进程的线程取差集。基线 `ca1f8f7eb1` 与头 `a398dff616` 的测试和服务启动实现相同，原生后端分别单跑该文件均为 7/7。隔离实验在两次快照之间由另一线程启动无关计时器，复现了第 89 行的失败。原 CI 日志没有计时器的创建栈，来源尚未确认。与 KP-341 检查关闭后残留调度线程的情形不同。
+- 规避与决定。待测。保留断言，同一提交单跑该文件并重跑失败作业。若再次出现，采集新增计时器的创建栈和前序用例，核实归属。由 Service Connect 测试维护者跟进。
