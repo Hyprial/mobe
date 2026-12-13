@@ -470,6 +470,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/cell_delivery/receiver/selection.py": ("resident", ("new-module: apply paired owner votes to the first UC08 receiving selection",)),
     "core/app/composition/cell_delivery/records.py": ("resident", ("new-module: persist and verify owner device events in User Cell homes",)),
     "core/app/application/netendpoints/gateway_pass.py": ("resident", ("new-module: withdraw model-gateway providers when their grant ends (D4 slice 5)",)),
+    "core/app/application/netendpoints/reconciliation/__init__.py": ("resident", ("new-module: reconcile committed Tailnet decisions into organization membership",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
     "core/domain/cells/kinds/org/network/request/__init__.py": ("resident", ("new-module: P2 BetterAuth mailbox facade and IPC handlers",)),
