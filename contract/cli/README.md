@@ -396,8 +396,12 @@ path as the settings editor.
 Use `--json` for a single machine-readable result. Repeat `--no-proxy` on
 a set command for each host, suffix or address to save. Each write replaces
 the full setting. Supply `--expected-revision` for a conditional write or
-let the command read the current revision. On conflict or an uncertain
-outcome, run `show` before deciding whether to submit another write.
+let the command read the current revision. The CLI removes one final LF or
+CRLF from piped input. The daemon validates and normalizes the address and
+exclusions. The CLI displays the returned settings when the revision advances
+by one or stays unchanged for a no-op. A malformed result or any other
+revision gives `SUBMIT_OUTCOME_UNKNOWN`. On conflict or an uncertain outcome,
+run `mobe daemon proxy show` before deciding whether to submit another write.
 
 Running `mobe daemon proxy test` explicitly requests the public check, including
 the direct control. It sends no draft or caller-supplied destination.

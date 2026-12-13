@@ -167,8 +167,15 @@ def test_proxy_cli_on_bootstrap_socket(root):
     process = _launch(root)
     try:
         assert cli("show")["source"] == "environment"
-        result = cli("set", "custom", "--stdin", "--no-proxy", ".example.org", stdin="http://localhost:3128\n")
+        custom = ("set", "custom", "--stdin", "--no-proxy", ".EXAMPLE.org", "--no-proxy", ".example.org")
+        result = cli(*custom, stdin=" HTTP://LocalHost:3128/ \n")
         assert result["revision"] == 1
+        assert result["endpoint"] == "http://localhost:3128"
+        assert result["noProxy"] == [".example.org"]
+        assert cli(*custom, "--expected-revision", "1", stdin="http://localhost:3128") == result
+        refused = cli(*custom, stdin="http://invalid@example.test:3128", code=1)
+        assert refused["code"] == "INVALID_ARGUMENT"
+        assert "invalid@example.test" not in str(refused)
         assert cli("show") == result
         isolated = cli("test", "--expected-revision", "0", code=1)
         assert isolated["code"] == "SERVICE_UNAVAILABLE"
