@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from mobe.core.domain.messaging.conversations import RecordEntry, SegmentStore, visible_messages
+from mobe.core.domain.messaging.conversations import RecordEntry, BlockStore, visible_messages
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX, SOURCE_SENDER_COPY
 from mobe.core.domain.messaging.conversations.keys import direct_key
 from tests.daemon.conversations.conversation_support import record_lines
@@ -102,9 +102,9 @@ def test_a_device_reading_only_the_document_sees_the_placeholder(
         cell_id=cell, sender=BETA, recipient=ALPHA, intent="request",
         created_at_ms=created, recorded_at_ms=created, payload_sha256=digest, body=b"",
     ).placeholder("too-large")
-    SegmentStore(
-        fs=lambda: booted.fs, space_for=lambda _authority: booted.space(), writer="node-2"
-    ).append("user:op", cell, [remote], 0)
+    BlockStore(
+        fs=lambda: booted.fs, space_for=lambda _authority: booted.space()
+    ).append("user:op", cell, [remote])
 
     merged = booted.history(ALPHA, cell)
 

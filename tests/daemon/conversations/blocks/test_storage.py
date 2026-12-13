@@ -3,7 +3,7 @@
 import json
 from dataclasses import replace
 
-from mobe.core.domain.messaging.conversations.record.blocks import BlockStore, read_blocks
+from mobe.core.domain.messaging.conversations import ConversationDocuments, BlockStore
 from tests.daemon.conversations.groups.test_group_log import (
     GROUP, OWNER, WORKER, LocalOrgFs, _log, added, created, home_space, message,
 )
@@ -40,7 +40,9 @@ def test_same_block_storage_for_group_and_direct_ignores_old_layout():
     fs.write_text(space, f"cells/conversation/{cell}/rec-left/000000.jsonl", old.to_line(), create_only=True)
     assert left.groups() == (GROUP,)
     assert [e.key for e in right.read(GROUP)] == ["e-created", added(WORKER, at=2).key, "m1"]
-    assert set(read_blocks(fs, space, cell)) == {"d1", "d2"}
+    reader = ConversationDocuments(fs=lambda: fs, spaces=lambda _: [space])
+    assert [e.message_id for e in reader.cell_entries(cell)] == ["d1", "d2"]
+    assert set(reader.known_cells()) == {cell}
 
 
 def test_sender_copy_and_inbox_share_one_body_but_keep_delivery_keys():

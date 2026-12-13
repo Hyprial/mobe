@@ -10,7 +10,7 @@ Decision notes (slice GC0):
   Its delivery queue never saw the messages, so whatever it answers comes
   from the record.
 - Node A is a bare OrgFS runtime of the same owner.  It writes the record
-  lines with the real ``SegmentStore`` into the owner home the real
+  lines with the real ``BlockStore`` into the owner home the real
   ``CellSpaces`` rule picks, under its own writer id.  A's recorder (queue
   to record) is not driven here; it is covered single-node by the RM1 tests.
 - The golden harness pins one node name for its agents, so B's agents carry
@@ -37,7 +37,8 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.conversations import compose_conversation_recorder
-from mobe.core.domain.messaging.conversations import SegmentStore
+from mobe.core.domain.messaging.conversations import BlockStore
+from mobe.core.app.composition.cells.spaces import OWNER_HOME_NAME, OWNER_HOME_KIND
 from mobe.core.domain.messaging.conversations.document import SWEEP_S
 from mobe.core.domain.messaging.conversations.keys import direct_key
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX
@@ -145,7 +146,7 @@ def test_second_node_reads_a_later_first_node_write_once_it_holds_the_home(
         content_arrived(b, home)
         _expect_complete_history(reader, cell, ["m1"])
 
-        record(a, cell, _lines(cell, "m2", 2), seq=0)
+        record(a, cell, _lines(cell, "m2", 2))
 
         eventually(lambda: _expect_complete_history(reader, cell, ["m1", "m2"]))
     finally:
@@ -161,8 +162,11 @@ def test_a_history_read_on_the_second_node_puts_the_cell_into_its_list(
         reader = _reader_daemon(golden_daemon, monkeypatch, gate)
         cell = cell_of(ALPHA, BETA, LEGACY)
         home = record(a, cell, _lines(cell, "seed", 1))
-        store = SegmentStore(fs=lambda: a.fs, space_for=lambda _owner: home, writer=a.node_id)
-        store.append(OWNER, cell, _lines(cell, "m1", 2), 1)
+        other = a.fs.create_space(OWNER_HOME_NAME).space_id
+        a.fs.update_space_meta(other, {"kind": OWNER_HOME_KIND})
+        gate.writers[other] = "other"
+        store = BlockStore(fs=lambda: a.fs, space_for=lambda _owner: other)
+        store.append(OWNER, cell, _lines(cell, "m1", 2))
         announce_until_held(a, home, b)
         assert cell not in _listed(reader)
         documents = reader._conversation_documents
@@ -172,7 +176,10 @@ def test_a_history_read_on_the_second_node_puts_the_cell_into_its_list(
 
         b.fs.join(home)
         content_arrived(b, home)
-        held = gate.hold(store.segment_path(cell, 1))
+        announce_until_held(a, other, b)
+        b.fs.join(other)
+        content_arrived(b, other)
+        held = gate.hold(f"other:conversations/{cell}.blocks")
         assert cell not in _listed(reader)
         assert gate.refused == []
 
@@ -205,7 +212,7 @@ def test_second_node_history_misses_a_lost_live_update_until_the_online_edge(
         _expect_complete_history(reader, cell, ["m1"])
 
         bus.drop_updates = True
-        record(a, cell, _lines(cell, "m2", 2), seq=0)
+        record(a, cell, _lines(cell, "m2", 2))
         eventually(lambda: updates_dropped(bus, 1))
         bus.drop_updates = False
         _expect_complete_history(reader, cell, ["m1"])

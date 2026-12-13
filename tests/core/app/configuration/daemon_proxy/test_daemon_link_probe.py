@@ -315,6 +315,19 @@ def test_validation_stale_revision_unavailable_policy_and_corrupt_store(tmp_path
         p.test(expected_revision=2)
 
 
+def test_worker_setup_failure_releases_home(tmp_path, monkeypatch):
+    def unavailable(**kwargs):
+        raise RuntimeError("cannot start workers")
+
+    service = _proxy(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(probe, "ThreadPoolExecutor", unavailable)
+        with pytest.raises(RuntimeError, match="cannot start workers"):
+            service.test(expected_revision=0)
+    _patch(monkeypatch, lambda _: _StubHTTPS(lambda r: _resp(r.full_url, _body(PUB_DIRECT_V4))))
+    assert service.test(expected_revision=0)["verdict"] == "direct"
+
+
 def test_single_active_test_per_home_across_instances_without_locks(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     entered, release, block_first = threading.Event(), threading.Event(), True
 

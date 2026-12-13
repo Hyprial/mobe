@@ -24,6 +24,18 @@ the class of its newest row, so ``conversations.list`` can name it for a
 display filter.  The class comes from ``message_class_of`` over the newest
 row's own fields (no SQL copy of the rules); the probe it classifies has an
 empty payload and a placeholder lifecycle, which no class rule reads.
+Decision note (feed/recap direct-message history cutover, 2026-12-13): on first
+open before any new writes, ``ensure_history_cutover`` records a one-time
+persisted per-source position floor in ``history_cutover`` for ``inbox``
+(``MAX(arrival_id)``), ``outbox`` (``MAX(rowid)``) and ``sender_copies``
+(``MAX(rowid)``) via ``INSERT OR IGNORE``.  History queries and the recorder
+interaction feed skip rows at or below those floors, while ``inbox.arrival_id``
+(``AUTOINCREMENT``) and floor-guarded ``rowid`` inserts on ``outbox`` and
+``sender_copies`` guarantee new post-switch rows always land above the floor
+even if all pre-switch rows are later pruned or removed.  Pre-switch queue
+history therefore neither leaks via queue fallback nor gets rerecorded while
+delivery, settlement and post-switch visibility remain intact across restarts
+without converting or deleting stored rows.
 """
 
 from __future__ import annotations
@@ -33,6 +45,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from mobe.core.domain.messaging.delivery import (
+    BODY_SOURCES,
+    SOURCE_INBOX,
+    SOURCE_SENDER_COPY,
+)
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.envelope.columns import envelope_fields
 from mobe.core.domain.messaging.inbox.envelope.rules import message_class_of
@@ -40,9 +57,74 @@ from mobe.kernel import is_thread_id_segment
 
 HistoryHydrator = Callable[[sqlite3.Row, InboxMessage], InboxMessage]
 HISTORY_PAGE_MAX = 200
-#: Read one extra row so the caller can decide whether a next page exists
-#: without a second query.
 HISTORY_READ_LIMIT_MAX = HISTORY_PAGE_MAX + 1
+SOURCE_OUTBOX = "outbox"
+
+
+def ensure_history_cutover(connection: sqlite3.Connection) -> None:
+    """Create the cutover floor table and record per-source floors once."""
+
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS history_cutover (
+               source TEXT PRIMARY KEY,
+               floor_position INTEGER NOT NULL
+           )"""
+    )
+    for source, table, column in (
+        (SOURCE_INBOX, "inbox", "arrival_id"),
+        (SOURCE_OUTBOX, "outbox", "rowid"),
+        (SOURCE_SENDER_COPY, "sender_copies", "rowid"),
+    ):
+        connection.execute(
+            f"""INSERT OR IGNORE INTO history_cutover(source, floor_position)
+                VALUES (?, COALESCE((SELECT MAX({column}) FROM {table}), 0))""",
+            (source,),
+        )
+
+
+def history_cutover_floors(connection: sqlite3.Connection) -> dict[str, int]:
+    """Return the persisted per-source history cutover floors."""
+
+    rows = connection.execute(
+        "SELECT source, floor_position FROM history_cutover"
+    ).fetchall()
+    floors = {SOURCE_INBOX: 0, SOURCE_OUTBOX: 0, SOURCE_SENDER_COPY: 0}
+    for source, position in rows:
+        key = str(source)
+        if key in floors:
+            floors[key] = int(position)
+    return floors
+
+
+def history_cutover_floor(connection: sqlite3.Connection, source: str) -> int:
+    """Return the persisted history cutover floor for one source."""
+
+    row = connection.execute(
+        "SELECT floor_position FROM history_cutover WHERE source = ?", (source,)
+    ).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+def interaction_after_floor(
+    connection: sqlite3.Connection, source: str, after: int
+) -> int:
+    """Clamp a valid non-negative interaction cursor to the cutover floor."""
+
+    if source in BODY_SOURCES and type(after) is int and after >= 0:
+        return max(after, history_cutover_floor(connection, source))
+    return after
+
+
+def interaction_position_cutover(
+    connection: sqlite3.Connection, source: str, position: int
+) -> bool:
+    """Whether *position* in *source* is at or below the cutover floor."""
+
+    return (
+        source in BODY_SOURCES
+        and type(position) is int
+        and position <= history_cutover_floor(connection, source)
+    )
 
 #: ``source_rank`` orders the three stored facts about one message id:
 #: a retained inbox copy (0) is the two-ended delivery fact; a pending outbox
@@ -68,6 +150,7 @@ WITH candidates AS (
      WHERE conversation_id = ?
        AND intent IN ('request', 'reply')
        AND (sender = ? OR recipient = ?)
+       AND arrival_id > ?
     UNION ALL
     SELECT 1 AS source_rank,
            message_id, conversation_id, sender, recipient, payload, intent,
@@ -79,6 +162,7 @@ WITH candidates AS (
      WHERE conversation_id = ?
        AND intent IN ('request', 'reply')
        AND (sender = ? OR recipient = ?)
+       AND rowid > ?
     UNION ALL
     SELECT 2 AS source_rank,
            message_id, conversation_id, sender, recipient, payload, intent,
@@ -90,6 +174,7 @@ WITH candidates AS (
      WHERE conversation_id = ?
        AND intent IN ('request', 'reply')
        AND sender = ?
+       AND rowid > ?
 )
 SELECT * FROM candidates AS candidate
  WHERE (candidate.source_rank = 0
@@ -97,15 +182,18 @@ SELECT * FROM candidates AS candidate
             AND NOT EXISTS (
                 SELECT 1 FROM inbox AS retained
                  WHERE retained.message_id = candidate.message_id
+                   AND retained.arrival_id > ?
             ))
         OR (candidate.source_rank = 2
             AND NOT EXISTS (
                 SELECT 1 FROM inbox AS retained
                  WHERE retained.message_id = candidate.message_id
+                   AND retained.arrival_id > ?
             )
             AND NOT EXISTS (
                 SELECT 1 FROM outbox AS pending
                  WHERE pending.message_id = candidate.message_id
+                   AND pending.rowid > ?
             )))
    AND (? IS NULL
         OR created_at_ms > ?
@@ -124,17 +212,23 @@ WITH candidates AS (
     SELECT 0 AS source_rank, message_id, conversation_id, sender, recipient,
            created_at_ms, thread_id, intent, idempotency_key, message_class
       FROM inbox
-     WHERE intent IN ('request', 'reply') AND (sender = ? OR recipient = ?)
+     WHERE intent IN ('request', 'reply')
+       AND (sender = ? OR recipient = ?)
+       AND arrival_id > ?
     UNION ALL
     SELECT 1 AS source_rank, message_id, conversation_id, sender, recipient,
            created_at_ms, thread_id, intent, idempotency_key, message_class
       FROM outbox
-     WHERE intent IN ('request', 'reply') AND (sender = ? OR recipient = ?)
+     WHERE intent IN ('request', 'reply')
+       AND (sender = ? OR recipient = ?)
+       AND rowid > ?
     UNION ALL
     SELECT 2 AS source_rank, message_id, conversation_id, sender, recipient,
            created_at_ms, thread_id, intent, idempotency_key, message_class
       FROM sender_copies
-     WHERE intent IN ('request', 'reply') AND sender = ?
+     WHERE intent IN ('request', 'reply')
+       AND sender = ?
+       AND rowid > ?
 ), visible AS (
     SELECT * FROM candidates AS candidate
      WHERE candidate.source_rank = 0
@@ -142,15 +236,18 @@ WITH candidates AS (
             AND NOT EXISTS (
                 SELECT 1 FROM inbox AS retained
                  WHERE retained.message_id = candidate.message_id
+                   AND retained.arrival_id > ?
             ))
         OR (candidate.source_rank = 2
             AND NOT EXISTS (
                 SELECT 1 FROM inbox AS retained
                  WHERE retained.message_id = candidate.message_id
+                   AND retained.arrival_id > ?
             )
             AND NOT EXISTS (
                 SELECT 1 FROM outbox AS pending
                  WHERE pending.message_id = candidate.message_id
+                   AND pending.rowid > ?
             ))
 ), ranked AS (
     SELECT conversation_id, sender, recipient, thread_id, created_at_ms,
@@ -226,7 +323,19 @@ def conversation_groups(
 
     if not isinstance(participant, str) or not participant:
         raise ValueError("participant must be a non-empty string")
-    rows = connection.execute(_GROUPS_QUERY, (participant,) * 5).fetchall()
+    floors = history_cutover_floors(connection)
+    inbox_floor, outbox_floor, copy_floor = (
+        floors[SOURCE_INBOX], floors[SOURCE_OUTBOX], floors[SOURCE_SENDER_COPY],
+    )
+    rows = connection.execute(
+        _GROUPS_QUERY,
+        (
+            participant, participant, inbox_floor,
+            participant, participant, outbox_floor,
+            participant, copy_floor,
+            inbox_floor, inbox_floor, outbox_floor,
+        ),
+    ).fetchall()
     return tuple(
         ConversationGroup(
             conversation_id=str(row[0]),
@@ -288,6 +397,10 @@ def conversation_messages(
         raise ValueError("after and before are mutually exclusive")
     after_ms, after_id = _history_position(after, name="after")
     before_ms, before_id = _history_position(before, name="before")
+    floors = history_cutover_floors(connection)
+    inbox_floor = floors[SOURCE_INBOX]
+    outbox_floor = floors[SOURCE_OUTBOX]
+    copy_floor = floors[SOURCE_SENDER_COPY]
 
     rows = connection.execute(
         _HISTORY_QUERY_DESC if newest_first else _HISTORY_QUERY_ASC,
@@ -295,11 +408,17 @@ def conversation_messages(
             conversation_id,
             participant,
             participant,
+            inbox_floor,
             conversation_id,
             participant,
             participant,
+            outbox_floor,
             conversation_id,
             participant,
+            copy_floor,
+            inbox_floor,
+            inbox_floor,
+            outbox_floor,
             after_ms,
             after_ms,
             after_ms,
