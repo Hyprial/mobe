@@ -46750,15 +46750,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -46772,6 +46768,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -46919,39 +47102,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -46965,7 +47115,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
@@ -47108,8 +47259,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -47265,15 +47416,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -47287,6 +47434,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -47405,39 +47739,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -47451,7 +47752,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
@@ -47525,8 +47827,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -48145,15 +48447,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -48167,6 +48465,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -48227,18 +48712,18 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "ORG_SPACE_NOT_JOINED"
+                          "const": "CONVERSATION_NOT_MEMBER"
                         },
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "org": {
+                            "conversationId": {
                               "minLength": 1,
                               "type": "string"
                             }
                           },
                           "required": [
-                            "org"
+                            "conversationId"
                           ],
                           "type": "object"
                         },
@@ -48256,22 +48741,18 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "METHOD_NOT_FOUND"
+                          "const": "ORG_SPACE_NOT_JOINED"
                         },
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "method": {
+                            "org": {
                               "minLength": 1,
                               "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
                             }
                           },
                           "required": [
-                            "method",
-                            "reason"
+                            "org"
                           ],
                           "type": "object"
                         },
@@ -48297,7 +48778,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
@@ -48633,8 +49115,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -49529,15 +50011,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -49566,7 +50044,17 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "DAEMON_UNAVAILABLE"
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -49582,24 +50070,168 @@
                       "additionalProperties": false,
                       "properties": {
                         "code": {
-                          "const": "METHOD_NOT_FOUND"
+                          "const": "AGENT_ADDRESS_RETIRED"
                         },
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "method": {
-                              "minLength": 1,
+                            "address": {
                               "type": "string"
                             },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
                             }
                           },
                           "required": [
-                            "method",
-                            "reason"
+                            "target",
+                            "agentId"
                           ],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
                         },
                         "message": {
                           "type": "string"
@@ -49623,7 +50255,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
@@ -49708,8 +50341,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -49855,15 +50488,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -49877,6 +50506,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -50024,39 +50840,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -50070,7 +50853,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
@@ -50148,8 +50932,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -50392,15 +51176,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -50414,6 +51194,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -50469,39 +51436,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -50515,7 +51449,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
@@ -50605,8 +51540,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -50859,15 +51794,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -50881,6 +51812,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -50999,39 +52117,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -51045,7 +52130,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
@@ -51140,8 +52226,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -51290,15 +52376,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -51312,6 +52394,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -51430,39 +52699,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -51476,7 +52712,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-example-gaps": {
@@ -51547,8 +52784,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -51662,15 +52899,11 @@
                               "minLength": 1,
                               "type": "string"
                             },
-                            "maxBytes": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
-                            "maxLength": {
-                              "minimum": 1,
-                              "type": "integer"
-                            },
                             "reason": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "sender": {
                               "minLength": 1,
                               "type": "string"
                             },
@@ -51684,6 +52917,193 @@
                           },
                           "required": [],
                           "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_SESSION_SOURCE"
                         },
                         "message": {
                           "type": "string"
@@ -51739,39 +53159,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -51785,7 +53172,8 @@
           "daemon.feed"
         ],
         "x-mobe-audience": [
-          "local-operator"
+          "local-operator",
+          "bound-agent"
         ],
         "x-mobe-confirmation": "none",
         "x-mobe-examples": [
@@ -51842,8 +53230,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "from"
           },
           "readiness": null
         },
@@ -145942,7 +147330,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -145955,15 +147344,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -145978,7 +147363,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -146057,33 +147537,12 @@
             "type": "object"
           },
           "description": "this device has not joined the organisation's space"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -146100,6 +147559,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "blockId": {
             "minLength": 1,
             "type": "string"
@@ -146109,10 +147573,25 @@
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
           },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
             "minLength": 1,
             "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -146450,7 +147929,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -146463,15 +147943,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -146486,7 +147962,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -146548,33 +148119,12 @@
             "type": "object"
           },
           "description": "this conversation has no block with this id"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -146591,6 +148141,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "blockId": {
             "minLength": 1,
             "type": "string"
@@ -146600,8 +148155,23 @@
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
           },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "liked": {
             "type": "boolean"
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -146712,7 +148282,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -146725,15 +148296,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -146748,7 +148315,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -146773,6 +148435,23 @@
           "description": "no readable conversation has this id"
         },
         {
+          "code": "CONVERSATION_NOT_MEMBER",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "conversationId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "conversationId"
+            ],
+            "type": "object"
+          },
+          "description": "the caller is not a current member of this conversation"
+        },
+        {
           "code": "ORG_SPACE_NOT_JOINED",
           "dataSchema": {
             "additionalProperties": false,
@@ -146788,33 +148467,12 @@
             "type": "object"
           },
           "description": "this device has not joined the organisation's space"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -146831,6 +148489,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "conversationId": {
             "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
@@ -146840,6 +148503,11 @@
             "description": "The nextCursor of the previous page.",
             "minLength": 1,
             "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           },
           "limit": {
             "maximum": 100,
@@ -146853,10 +148521,20 @@
               "saved"
             ]
           },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
             "minLength": 1,
             "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           },
           "tag": {
             "maxLength": 32,
@@ -147842,7 +149520,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -147855,15 +149534,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -147878,39 +149553,113 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -147927,6 +149676,16 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "items": {
             "items": {
               "additionalProperties": false,
@@ -147950,6 +149709,16 @@
             "maxItems": 50,
             "minItems": 1,
             "type": "array"
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -148072,7 +149841,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -148085,15 +149855,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -148108,7 +149874,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -148187,33 +150048,12 @@
             "type": "object"
           },
           "description": "this conversation has no block with this id"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -148230,10 +150070,30 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "ref": {
             "description": "A reference as FeedItem.ref spells it.",
             "minLength": 1,
             "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -148349,7 +150209,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -148362,15 +150223,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -148385,7 +150242,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -148408,33 +150360,12 @@
             "type": "object"
           },
           "description": "this device has not joined the organisation's space"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -148451,20 +150382,40 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "cursor": {
             "description": "The nextCursor of the previous page.",
             "minLength": 1,
             "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           },
           "limit": {
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
           },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
             "minLength": 1,
             "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [],
@@ -148662,7 +150613,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -148675,15 +150627,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -148698,7 +150646,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -148760,33 +150803,12 @@
             "type": "object"
           },
           "description": "this conversation has no block with this id"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -148803,6 +150825,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "blockId": {
             "minLength": 1,
             "type": "string"
@@ -148817,10 +150844,25 @@
             "minLength": 1,
             "type": "string"
           },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "limit": {
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -149024,7 +151066,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -149037,15 +151080,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -149060,7 +151099,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -149122,33 +151256,12 @@
             "type": "object"
           },
           "description": "this conversation has no block with this id"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -149165,6 +151278,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "blockId": {
             "minLength": 1,
             "type": "string"
@@ -149174,8 +151292,23 @@
             "pattern": "^[cg]\\.[a-z2-7]{26}$",
             "type": "string"
           },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "saved": {
             "type": "boolean"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [
@@ -149278,7 +151411,8 @@
     },
     {
       "audience": [
-        "local-operator"
+        "local-operator",
+        "bound-agent"
       ],
       "confirmation": "none",
       "errors": [
@@ -149291,15 +151425,11 @@
                 "minLength": 1,
                 "type": "string"
               },
-              "maxBytes": {
-                "minimum": 1,
-                "type": "integer"
-              },
-              "maxLength": {
-                "minimum": 1,
-                "type": "integer"
-              },
               "reason": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "sender": {
                 "minLength": 1,
                 "type": "string"
               },
@@ -149314,7 +151444,102 @@
             "required": [],
             "type": "object"
           },
-          "description": "params rejected"
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "INVALID_SESSION_SOURCE",
+          "dataSchema": null,
+          "description": ""
         },
         {
           "code": "DAEMON_UNAVAILABLE",
@@ -149337,33 +151562,12 @@
             "type": "object"
           },
           "description": "this device has not joined the organisation's space"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "from"
         },
         "readiness": null
       },
@@ -149380,10 +151584,30 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "onBehalfOf": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
             "minLength": 1,
             "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
           }
         },
         "required": [],

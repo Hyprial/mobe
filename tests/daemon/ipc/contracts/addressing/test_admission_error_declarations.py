@@ -81,6 +81,15 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.title.set": frozenset({RETIRED, SUPERSEDED}),
     "conversations.unread.list": frozenset({RETIRED, SUPERSEDED}),
     "feed.blocks.publish": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.list": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.get": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.like.set": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.save.set": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.read": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.related.list": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.status": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.replies.list": frozenset({RETIRED, SUPERSEDED}),
+    "feed.blocks.ref.resolve": frozenset({RETIRED, SUPERSEDED}),
 }
 
 _DATA_SCHEMA = {

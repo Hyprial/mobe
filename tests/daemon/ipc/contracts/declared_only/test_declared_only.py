@@ -54,8 +54,8 @@ FEED = {
     "feed.replies.list",
     "feed.ref.resolve",
 }
-FEED_BLOCKS_LIVE = {"feed.blocks.publish"}
-FEED_BLOCKS = {
+FEED_BLOCKS_LIVE = {
+    "feed.blocks.publish",
     "feed.blocks.list",
     "feed.blocks.get",
     "feed.blocks.like.set",
@@ -66,6 +66,7 @@ FEED_BLOCKS = {
     "feed.blocks.replies.list",
     "feed.blocks.ref.resolve",
 }
+FEED_BLOCKS: set[str] = set()
 NOTIFICATIONS = {"notifications.list", "notifications.seen", "notifications.status"}
 ACCOUNT = {
     "user.device.list",
