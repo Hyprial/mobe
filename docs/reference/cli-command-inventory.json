@@ -2570,7 +2570,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.daemon.proxy",
-      "help": "Test the saved daemon proxy route once link testing is available.",
+      "help": "Test the saved daemon proxy link against Cloudflare's public HTTPS trace.\n\nRunning this command explicitly authorizes bounded HTTPS checks to\nCloudflare's fixed public trace destination. When a proxy route is active,\nit compares the proxy leg against an independent direct control leg.\nResults are transient and are not saved.",
       "params": [
         {
           "opts": [
@@ -2582,7 +2582,7 @@
           "multiple": false,
           "hidden": false,
           "type": "int",
-          "help": "Expected saved proxy revision to test once link testing is available.",
+          "help": "Test this saved revision without first reading current settings.",
           "nargs": 1,
           "metavar": null,
           "default": null,
