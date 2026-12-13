@@ -70,6 +70,12 @@ describe('daemon proxy layout regression guard', () => {
     expect(mobileCss).toMatch(/\.daemon-proxy-dialog\s*\{[^}]*max-height\s*:[^;]*env\(safe-area-inset-bottom\)[^}]*margin-bottom\s*:[^;]*env\(safe-area-inset-bottom\)/s);
   });
 
+  it('reserves space for both sides of the focus outline inside the scrollable body', () => {
+    const body = proxyCss.match(/\.daemon-proxy-dialog\s+\.ui-dialog__body\s*\{([^}]+)\}/)?.[1];
+    expect(body).toContain('padding-inline: var(--ui-space-2)');
+    expect(body).toContain('margin-inline: calc(-1 * var(--ui-space-2))');
+  });
+
   it('styles inline feedback reload layout and disabled segmented states with tokens and wrapping', () => {
     expect(proxyCss).toContain('.daemon-proxy-segmented__option:disabled');
     expect(proxyCss).toMatch(/\.daemon-proxy-feedback\b[\s\S]*?min-width\s*:\s*0;/);
