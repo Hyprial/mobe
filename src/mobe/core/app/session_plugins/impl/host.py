@@ -69,7 +69,6 @@ class SessionPluginHost:
     def __init__(
         self, *, plugins: Sequence[SessionPlugin], conversation_port: ConversationBlockPort | None = None,
         config_reader: Callable[[str], SessionPluginConfig] | None = None,
-        binding_resolver: Callable[[HookEvent], Sequence[TurnCompletion]] | None = None,
         inbox: Any = None, logger: Callable[..., None] | None = None,
         max_workers: int = 4, max_retries: int = 2, retry_backoff_seconds: float = 0.25,
         completed_cache_size: int = 4_096, monotonic: Callable[[], float] = time.monotonic,
@@ -82,7 +81,6 @@ class SessionPluginHost:
             raise ValueError("session plugins must declare unique non-empty names")
         self._port = conversation_port
         self._config_reader = config_reader or (lambda _n: SessionPluginConfig())
-        self._binding_resolver = binding_resolver
         self._inbox = inbox
         self._logger = logger
         self._max_retries = max_retries
@@ -156,8 +154,6 @@ class SessionPluginHost:
 
     def _resolve(self, event: HookEvent, port: ConversationBlockPort) -> tuple[TurnCompletion, ...]:
         try:
-            if self._binding_resolver is not None:
-                return tuple(self._binding_resolver(event))
             return resolve_turn_bindings(
                 event, inbox=self._inbox,
                 resolve_conversation_id=port.resolve_conversation_id,

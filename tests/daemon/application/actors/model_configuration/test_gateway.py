@@ -518,6 +518,7 @@ def test_turn_generation_uses_runtime_selection_and_existing_port(gateway, setup
     calls = []
 
     def complete(model_id, messages, *, temperature):
+        assert [item.speaker.value for item in messages] == ["system", "user"]
         calls.append(model_id)
         return ChatCompletion("recap")
 

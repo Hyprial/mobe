@@ -115,7 +115,6 @@ class SessionContext:
         self.config = config
         self._port = port
         self._initial = initial
-        self._latest_visible_cursor: str | None = None
         self._idempotency_key = idempotency_key
         self._is_stale = is_stale
 
@@ -144,38 +143,33 @@ class SessionContext:
         raw = self._port.read_visible_messages(
             binding=self._binding, after_cursor=after,
         )
-        filtered = tuple(
+        return tuple(
             m for m in raw
             if m.private is False and m.plugin_name is None and m.kind == "message"
             and m.body and m.body.strip() and (after is None or m.effective_cursor > after)
         )
-        if filtered:
-            self._latest_visible_cursor = filtered[-1].effective_cursor
-        return filtered
 
     def write_block(
-        self, *, kind: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None = None,
+        self, *, kind: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None,
     ) -> SessionBlock:
         self._ensure_fresh()
-        cursor = covered_cursor if covered_cursor is not None else self._latest_visible_cursor
         written = self._port.write_block(
             binding=self._binding, kind=kind,
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
-            covered_cursor=cursor, plugin_name=self._plugin_name,
+            covered_cursor=covered_cursor, plugin_name=self._plugin_name,
         )
         self._ensure_fresh()
         self._initial = written
         return written
 
     def edit_own_block(
-        self, *, block_id: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None = None,
+        self, *, block_id: str, body: str, tags: Sequence[str] = (), covered_cursor: str | None,
     ) -> SessionBlock:
         self._ensure_fresh()
-        cursor = covered_cursor if covered_cursor is not None else self._latest_visible_cursor
         edited = self._port.edit_own_block(
             binding=self._binding, block_id=block_id,
             body=body, tags=tuple(tags), idempotency_key=self._idempotency_key,
-            covered_cursor=cursor, plugin_name=self._plugin_name,
+            covered_cursor=covered_cursor, plugin_name=self._plugin_name,
         )
         self._ensure_fresh()
         self._initial = edited

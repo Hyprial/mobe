@@ -4,11 +4,11 @@ import os
 import re
 import subprocess
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from mobe.core.runtime.ports import ChatCompletion, DecisionModelExecution, ModelExecution, ModelProviderError
+from mobe.core.runtime.ports import ChatCompletion, ChatTurn, DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
     ProcessFileLock,
@@ -132,7 +132,7 @@ class MagpieProvider:
     def complete_chat(
         self,
         model_id: str,
-        messages: Sequence[Mapping[str, str]],
+        messages: Sequence[ChatTurn],
         *,
         temperature: float = 0.2,
     ) -> ChatCompletion:
@@ -144,7 +144,7 @@ class MagpieProvider:
             token="magpie",
             payload={
                 "model": model_id,
-                "messages": [dict(item) for item in messages],
+                "messages": [{"role": item.speaker.value, "content": item.text} for item in messages],
                 "temperature": temperature,
             },
         )

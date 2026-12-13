@@ -16,7 +16,8 @@ from mobe.core.app.session_plugins import (
     SessionPluginHost,
     SessionPluginTransientError,
     TurnCompletion,
-    wire_session_plugins,
+    close_app_session_plugins,
+    wire_app_session_plugins,
 )
 from mobe.core.domain.messaging.inbox.batch.service import capture_batch
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
@@ -109,10 +110,14 @@ def test_interactive_member_turn_recovers_conversation_and_skips_unbound(
             bus=bus, config_path_for_agent=lambda _a: tmp_path / "missing.json",
             consumers={}, handler_notifier=lambda *_a, **_kw: None, member_turn_inbox=inbox,
         )
-        host = wire_session_plugins(
-            daemon_hooks=hooks, inbox=inbox, mobe_home=tmp_path, conversation_port=store.as_port(),
+        from types import SimpleNamespace
+
+        app = SimpleNamespace(mobe_home=tmp_path, _session_plugins=None, _log=None)
+        wire_app_session_plugins(
+            app, daemon_hooks=hooks, inbox=inbox, conversation_port=store.as_port(), plugins=None,
             recap_generator=lambda req: (generated.append(req.conversation_id), RecapDraft(body=f"recap:{req.conversation_id}"))[1],
         )
+        host = app._session_plugins
         try:
             hooks.observe_carrier_turn(actor=AGENT, phase="completed", at_ms=190, started_at_ms=100, delivery_id="m-a", member="author", launch_id="launch-1", report_id="rep-carrier")
             time.sleep(0.05)
@@ -281,9 +286,9 @@ def test_context_supplies_the_resolved_turn_to_each_operation() -> None:
             ctx.new_visible_messages()
             block = ctx.own_block("recap")
             if block is None:
-                ctx.write_block(kind="recap", body="first")
+                ctx.write_block(kind="recap", body="first", covered_cursor=None)
             else:
-                ctx.edit_own_block(block_id=block.block_id, body="second")
+                ctx.edit_own_block(block_id=block.block_id, body="second", covered_cursor=None)
 
     observed = replace(
         port, read_visible_messages=record(port.read_visible_messages),
@@ -345,8 +350,11 @@ def test_close_cancels_queued_turn_without_holding_the_callback_lock(monkeypatch
         host.observe(_turn_event())
         assert entered.wait(2)
         host.observe(_turn_event(conversation=CONV_B, delivery_id="d-2", turn_id="t-2"))
-        assert not host.close(0)
-        assert not blocked
+        import pytest
+        start = time.monotonic()
+        with pytest.raises(RuntimeError, match="did not drain"):
+            close_app_session_plugins(host, timeout=0)
+        assert time.monotonic() - start < 1 and not blocked
     finally:
         release.set()
     assert host.wait_idle(2) and host.close(2)
@@ -366,9 +374,9 @@ def test_host_seeds_from_current_block_before_any_plugin_reads():
             previous = ctx.own_block("recap")
             seen.append([row.body for row in rows])
             if previous:
-                ctx.edit_own_block(block_id=previous.block_id, body=rows[-1].body)
+                ctx.edit_own_block(block_id=previous.block_id, body=rows[-1].body, covered_cursor=rows[-1].effective_cursor)
             else:
-                ctx.write_block(kind="recap", body=rows[-1].body)
+                ctx.write_block(kind="recap", body=rows[-1].body, covered_cursor=rows[-1].effective_cursor)
 
     def invoke(host, n):
         store.append_message(CONV_A, block_id=f"m{n}", author=SENDER, body=str(n), created_at_ms=n)
@@ -387,3 +395,10 @@ def test_host_seeds_from_current_block_before_any_plugin_reads():
         assert seen == [["1"], ["2"], ["3"]]
     finally:
         assert first.close()
+
+
+def test_coverage_is_required_even_after_reading_messages():
+    import inspect
+
+    for method in (SessionContext.write_block, SessionContext.edit_own_block):
+        assert inspect.signature(method).parameters["covered_cursor"].default is inspect.Parameter.empty

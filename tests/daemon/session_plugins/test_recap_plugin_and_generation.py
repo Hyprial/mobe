@@ -179,7 +179,11 @@ def test_magpie_port_normalizes_text_and_usage(
     thread.start()
     monkeypatch.setenv("MAGPIE_ADDR", f"127.0.0.1:{server.server_address[1]}")
     try:
-        result = build_model_provider(tmp_path).complete_chat("provider/agent-model", [])
+        from mobe.core.runtime.ports import ChatSpeaker, ChatTurn
+
+        turns = [ChatTurn(ChatSpeaker.USER, "question")]
+        result = build_model_provider(tmp_path).complete_chat("provider/agent-model", turns)
+        assert received[0][2]["messages"] == [{"role": "user", "content": "question"}]
         assert result.text == "Done."
         assert (result.input_tokens, result.output_tokens, result.total_tokens) == (4, 2, 6)
         assert received[0][0] == "/v1/chat/completions" and received[0][1] == "Bearer magpie" and received[0][2]["model"] == "provider/agent-model"

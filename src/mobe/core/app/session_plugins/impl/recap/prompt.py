@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
+from mobe.core.runtime.ports import ChatSpeaker, ChatTurn
+
 from ..contracts import RecapDraft, RecapGenerationRequest
 
 MAX_TAGS = 8
@@ -36,7 +38,7 @@ def _normalize_tags(raw: object) -> tuple[str, ...]:
     return tuple(seen)
 
 
-def build_recap_messages(request: RecapGenerationRequest) -> list[dict[str, str]]:
+def build_recap_messages(request: RecapGenerationRequest) -> list[ChatTurn]:
     """Render chat messages for an incremental recap update."""
 
     sections: list[str] = []
@@ -54,8 +56,8 @@ def build_recap_messages(request: RecapGenerationRequest) -> list[dict[str, str]
     ]
     sections.append("New visible messages:\n" + "\n".join(lines))
     return [
-        {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "user", "content": "\n\n".join(sections)},
+        ChatTurn(ChatSpeaker.SYSTEM, _SYSTEM_PROMPT),
+        ChatTurn(ChatSpeaker.USER, "\n\n".join(sections)),
     ]
 
 

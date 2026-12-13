@@ -145,20 +145,4 @@ def resolve_turn_bindings(
     return ()
 
 
-class TurnBindingResolver:
-    def __init__(
-        self, *, inbox: Any = None, resolve_conversation_id: ResolveConversationId | None = None,
-        is_private_conversation: Callable[[str], bool | None],
-    ) -> None:
-        self._inbox = inbox
-        self._resolver = resolve_conversation_id
-        self._is_private = is_private_conversation
-
-    def __call__(self, event: HookEvent) -> tuple[TurnCompletion, ...]:
-        return resolve_turn_bindings(
-            event, inbox=self._inbox, resolve_conversation_id=self._resolver,
-            is_private_conversation=self._is_private,
-        )
-
-
-__all__ = ["TurnBindingResolver", "resolve_turn_bindings"]
+__all__ = ["resolve_turn_bindings"]

@@ -5,7 +5,7 @@ and existing quota/reply-reminder hook lanes stay in ``hooks`` and
 ``biz_hooks`` respectively.
 """
 
-from .impl.binding import TurnBindingResolver, resolve_turn_bindings
+from .impl.binding import resolve_turn_bindings
 from .impl.config import (
     DEFAULT_MAX_INPUT_MESSAGES,
     MAX_INPUT_MESSAGES_CAP,
@@ -45,10 +45,8 @@ from .impl.recap import (
 )
 from .impl.wiring import (
     SESSION_PLUGIN_CONSUMER_NAME,
-    build_default_plugins,
     close_app_session_plugins,
     wire_app_session_plugins,
-    wire_session_plugins,
 )
 
 __all__ = [
@@ -77,11 +75,9 @@ __all__ = [
     "SessionPluginConfigReader",
     "SessionPluginHost",
     "SessionPluginTransientError",
-    "TurnBindingResolver",
     "TurnCompletion",
     "VisibleMessage",
     "WriteBlock",
-    "build_default_plugins",
     "build_recap_messages",
     "close_app_session_plugins",
     "parse_recap_response",
@@ -89,5 +85,4 @@ __all__ = [
     "require_active_turn",
     "resolve_turn_bindings",
     "wire_app_session_plugins",
-    "wire_session_plugins",
 ]
