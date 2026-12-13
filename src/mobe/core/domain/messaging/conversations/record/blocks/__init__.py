@@ -56,17 +56,17 @@ def read_blocks(fs: Any, space: str, conversation_id: str) -> BlockMap:
 
 
 def update_blocks(
-    fs: Any, space: str, conversation_id: str, change: Callable[[BlockMap], None],
+    fs: Any, space: str, conversation_id: str, change: Callable[[BlockMap], None], *, retry: bool = True,
 ) -> BlockMap:
     """Reapply the change to fresh state on a concurrent document update.
 
-    The callback must check authorization against each snapshot. It may be
-    called again before a commit, so it cannot cause external effects.
+    The callback is a pure snapshot mutation. Callers that need external
+    authorization on each attempt use retry=False and retry outside the lock.
     """
 
     path = block_path(conversation_id)
     with _FILE_LOCK:
-        for _ in range(2):
+        for _ in range(2 if retry else 0):
             try:
                 return _commit_blocks(fs, space, conversation_id, path, change)
             except StorageError as error:
@@ -157,7 +157,6 @@ class ConversationReactions:
 
     def set_like(
         self, conversation_id: str, block_id: str, principal: str, liked: bool, now_ms: int,
-        *, authorize: Callable[[], None],
     ) -> set[str] | None:
         if not _principal(principal):
             raise ValueError("invalid reaction principal")
@@ -165,7 +164,6 @@ class ConversationReactions:
         def change(values: BlockMap) -> None:
             if not block_id or block_id not in values:
                 return
-            authorize()
             if (principal in _likes(values).get(block_id, ())) == liked:
                 return
             values[f"reaction:like:{block_id}:{principal}"] = json.dumps({
@@ -174,7 +172,7 @@ class ConversationReactions:
             }, sort_keys=True, separators=(",", ":"))
 
         fs, space = self._resolve()
-        stored = update_blocks(fs, space, conversation_id, change)
+        stored = update_blocks(fs, space, conversation_id, change, retry=False)
         return _likes(stored).get(block_id, set()) if block_id in stored else None
 
 

@@ -169,6 +169,11 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
     }
 
 
+def require_group_sender(group_id: str, author: str | None, member) -> None:
+    if author is None or member(author) is None:
+        raise _not_member(group_id)
+
+
 def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
                   summary: str, block: dict[str, Any]) -> dict[str, Any]:
     """``message.send`` to a group: one entry in its document."""
@@ -194,8 +199,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
-    if author is None or state.member(author) is None:
-        raise _not_member(group_id)
+    require_group_sender(group_id, author, state.member)
     mentions = _mentions(params.get("mentions"), state)
     reply_to = None
     if params.get("replyTo") is not None:
@@ -272,8 +276,7 @@ def reply_in_group(
         return stored
     if not pending:
         raise _unanswerable("pending message was not found")
-    if author is None or state.member(author) is None:
-        raise _not_member(group_id)
+    require_group_sender(group_id, author, state.member)
     group_message = _row_group_message(row)
     replied = None if group_message is None else _replied(entries, group_message)
     if replied is None:

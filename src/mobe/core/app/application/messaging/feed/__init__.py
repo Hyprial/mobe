@@ -1,4 +1,4 @@
-"""Public face of the conversation-backed daemon feed application module (slice 4c)."""
+"""Published conversation blocks."""
 
 from __future__ import annotations
 
