@@ -147,10 +147,16 @@ def _set_proxy_state(services: Any, params: dict[str, Any]) -> dict[str, Any]:
         previous = _get_proxy_state(services)
         params["expectedRevision"] = previous["revision"]
     expected = params["expectedRevision"]
-    reply = services.runtime.request("daemon.proxy.set", params)
-    saved = _validate_proxy_result(services, reply)
+    try:
+        reply = services.runtime.request("daemon.proxy.set", params)
+        saved = _validate_proxy_result(services, reply)
+    except services.CliError as error:
+        if error.code not in ("INVALID_RESPONSE", "INVALID_JSON"):
+            raise
+        saved = None
     if (
-        saved["mode"] != params["mode"]
+        saved is None
+        or saved["mode"] != params["mode"]
         or saved["revision"] not in (expected, expected + 1)
         or (not params["noProxy"] and saved["noProxy"])
         or (
