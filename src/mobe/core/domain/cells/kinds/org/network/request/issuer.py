@@ -38,6 +38,7 @@ from mobe.identity import (
     default_bootstrap,
     encode_invite,
 )
+from mobe.kernel import ipc_errors
 
 from ..binding import store_org_invite
 from ..create.sub_org import sub_org_binding, walk_parent_chain
@@ -297,7 +298,7 @@ def issue_bound_credential(
                 if saved.get("seatWithdrawal"):
                     raise OrgNetworkError("OPERATION_CONFLICT", "The seat invitation was withdrawn.")
                 if saved.get("replyBindingVersion") != REPLY_BINDING_VERSION:
-                    raise OrgNetworkError("REQUEST_EXPIRED", "Submit a fresh request using the organization address.")
+                    raise OrgNetworkError(ipc_errors.REQUEST_EXPIRED, "Submit a fresh request using the organization address.")
 
             current_seat = None
             if seat_version is not None:
