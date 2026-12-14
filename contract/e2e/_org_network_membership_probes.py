@@ -44,12 +44,9 @@ if _SIBLINGS not in sys.path:
 
 from _daemon_runner import IsolatedDaemon, free_tcp_endpoint  # noqa: E402
 from _org_network_membership_auth import (  # noqa: E402
-    LoggedInIdentity,
-    RegistryFatalFailure,
-    ScenarioFailure,
-    inspect_local_membership_state,
-    read_authority_member_state,
-    reap_bootstrap_daemon,
+    LoggedInIdentity, RegistryFatalFailure, RegistryOutcomeUnknown,
+    ScenarioFailure, TeardownOutcomeUnknown,
+    inspect_local_membership_state, read_authority_member_state, reap_bootstrap_daemon,
 )
 from _org_network_membership_unexpected import sanitize_errno  # noqa: E402
 from _service_grant_fixture import (  # noqa: E402
@@ -103,49 +100,87 @@ def elapsed_since(started: float) -> float:
     return round(max(0.0, time.monotonic() - started), 3)
 
 
+E2_REGISTRY_SERVER_ERROR_MESSAGE = "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"
+REGISTRY_TOUCHING_ORG_METHODS = frozenset({
+    "org.create", "org.request_policy.set", "org.request", "org.leave", "org.remove", "org.delete",
+})
+
+
 def is_daemon_registry_fatal(error: BaseException) -> bool:
-    """Return True when an exception indicates a fatal org-registry failure."""
+    """Return True only for fatal registry errors or E2's exact locally authored DAEMON_ERROR wrapper."""
 
     if isinstance(error, RegistryFatalFailure) or getattr(error, "stop_run", False) is True:
         return True
     if isinstance(error, RequestPortError):
         if error.code in ("ORG_REGISTRY_UNAVAILABLE", "REGISTRY_UNAVAILABLE"):
             return True
-        if error.code == "DAEMON_ERROR" and "ORG_REGISTRY_UNAVAILABLE" in str(error):
+        if error.code == "DAEMON_ERROR" and str(error) == E2_REGISTRY_SERVER_ERROR_MESSAGE:
             return True
     return False
 
 
+def is_folded_registry_org_error(error: BaseException, *, method: str | None) -> bool:
+    """Return True only for exact dispatcher-folded DAEMON_ERROR or E1 org-registry-claim unavailable."""
+
+    if not isinstance(error, RequestPortError) or method not in REGISTRY_TOUCHING_ORG_METHODS:
+        return False
+    if error.code == "DAEMON_ERROR" and error.data is None and str(error) == f"{method} handler raised an undeclared error code":
+        return True
+    return (
+        method == "org.create"
+        and error.code == "unavailable"
+        and isinstance(error.data, Mapping)
+        and error.data.get("leg") == "org-registry-claim"
+    )
+
+
+def raise_if_daemon_registry_fatal(
+    error: BaseException, *, step: str, item: str, method: str | None = None, in_teardown: bool = False,
+) -> None:
+    """Raise a sanitized stop-run error for fatal registry or exact folded/ambiguous org RPC failures."""
+
+    if getattr(error, "stop_run", False) is True:
+        if in_teardown and getattr(error, "stop_reason", None) == "registry_outcome_unknown":
+            raise TeardownOutcomeUnknown(
+                "teardown org RPC outcome unknown", step=step, item=item, code="TEARDOWN_OUTCOME_UNKNOWN",
+            ) from None
+        raise error
+    if is_daemon_registry_fatal(error):
+        raise RegistryFatalFailure(
+            "staging org-registry unavailable during daemon request", step=step, item=item, code="ORG_REGISTRY_UNAVAILABLE",
+        ) from None
+    if is_folded_registry_org_error(error, method=method):
+        if in_teardown:
+            raise TeardownOutcomeUnknown(
+                "teardown org RPC outcome unknown after folded daemon error", step=step, item=item, code="TEARDOWN_OUTCOME_UNKNOWN",
+            ) from None
+        raise RegistryOutcomeUnknown(
+            "org RPC registry outcome unknown", step=step, item=item, code="REGISTRY_OUTCOME_UNKNOWN",
+        ) from None
+
+
+def is_confirmed_delete_result(result: Any) -> bool:
+    """Return True only when a confirmed org.delete call returned an explicit completion result."""
+
+    if not isinstance(result, Mapping) or result.get("ok") is False:
+        return False
+    if "phase" in result and result.get("phase") != "complete":
+        return False
+    if "confirmed" in result and result.get("confirmed") is not True:
+        return False
+    return result.get("phase") == "complete" or result.get("ok") is True
+
+
 def daemon_request(
-    daemon: IsolatedDaemon,
-    method: str,
-    params: dict[str, Any],
-    *,
-    timeout: float = 20.0,
+    daemon: IsolatedDaemon, method: str, params: dict[str, Any], *, timeout: float = 20.0,
 ) -> dict[str, Any]:
     try:
-        result = daemon_request_once(
-            method,
-            params,
-            socket_path=daemon.root / "state" / "daemon.sock",
-            timeout=timeout,
-        )
+        result = daemon_request_once(method, params, socket_path=daemon.root / "state" / "daemon.sock", timeout=timeout)
     except RequestPortError as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during daemon request",
-                step="daemon-request",
-                item=method,
-                code="ORG_REGISTRY_UNAVAILABLE",
-            ) from None
+        raise_if_daemon_registry_fatal(error, step="daemon-request", item=method, method=method)
         raise
     if not isinstance(result, dict):
-        raise ScenarioFailure(
-            f"{method} returned non-object",
-            step="ipc",
-            item=method,
-            code="INVALID_RESPONSE",
-        )
+        raise ScenarioFailure(f"{method} returned non-object", step="ipc", item=method, code="INVALID_RESPONSE")
     return result
 
 
@@ -487,6 +522,7 @@ def join_via_org_request(
             result = daemon_request(joiner, "org.request", {"address": address}, timeout=60.0)
             return True, result, None
         except RequestPortError as error:
+            raise_if_daemon_registry_fatal(error, step="join", item="org.request", method="org.request")
             code = error.code or "UNCLASSIFIED"
             if code in ("REQUEST_PENDING", "RATE_LIMITED"):
                 delay_ms = 2000
@@ -524,6 +560,7 @@ def leave_preview_and_confirm(
             daemon, "org.leave", {"org": org}, timeout=LEAVE_CONFIRM_TIMEOUT_SECONDS,
         )
     except RequestPortError as error:
+        raise_if_daemon_registry_fatal(error, step=step, item="org.leave.preview", method="org.leave")
         raise ScenarioFailure(
             f"{step} org.leave preview failed",
             step=step,
@@ -561,6 +598,7 @@ def leave_preview_and_confirm(
             timeout=LEAVE_CONFIRM_TIMEOUT_SECONDS,
         )
     except RequestPortError as error:
+        raise_if_daemon_registry_fatal(error, step=step, item="org.leave.confirm", method="org.leave")
         raise ScenarioFailure(
             f"{step} org.leave confirm failed",
             step=step,
@@ -796,50 +834,36 @@ def configure_and_start_daemon(
 
 
 def create_accepting_root_org(
-    authority: IsolatedDaemon,
-    org_name: str,
-    *,
-    protected: set[str],
-    step: str,
+    authority: IsolatedDaemon, org_name: str, *, protected: set[str], step: str,
 ) -> tuple[str, str]:
-    created = authority.command("org", "create", org_name, "--json")
+    try:
+        created = authority.command("org", "create", org_name, "--json", exits=(0, 1))
+    except TypeError:
+        created = authority.command("org", "create", org_name, "--json")
     if created.get("ok") is not True or created.get("devicePublished") is not True:
-        err_code = str(created.get("code") or "")
-        err_msg = str(created.get("error") or "")
-        if err_code in ("ORG_REGISTRY_UNAVAILABLE", "REGISTRY_UNAVAILABLE") or (
-            err_code == "DAEMON_ERROR" and "ORG_REGISTRY_UNAVAILABLE" in err_msg
-        ):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during org create",
-                step=step,
-                item="org.create",
-                code="ORG_REGISTRY_UNAVAILABLE",
+        raw_code = created.get("code")
+        if isinstance(raw_code, str) and raw_code:
+            raise_if_daemon_registry_fatal(
+                RequestPortError(raw_code, str(created.get("error") or ""), created.get("data")),
+                step=step, item="org.create", method="org.create",
             )
-        raise ScenarioFailure(
-            "org create failed", step=step, item="org.create", code="ORG_CREATE_FAILED",
-        )
+        raise ScenarioFailure("org create failed", step=step, item="org.create", code="ORG_CREATE_FAILED")
     space_id = created.get("spaceId")
     if not isinstance(space_id, str) or not space_id:
-        raise ScenarioFailure(
-            "org create returned no spaceId", step=step, item="org.create", code="ORG_CREATE_FAILED",
-        )
+        raise ScenarioFailure("org create returned no spaceId", step=step, item="org.create", code="ORG_CREATE_FAILED")
     protected.add(space_id)
     daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": True}, timeout=30.0)
     addr_resp = daemon_request(authority, "org.address", {"org": org_name}, timeout=20.0)
     address = addr_resp.get("address")
     if not isinstance(address, str) or not address:
-        raise ScenarioFailure(
-            "org.address returned no address", step=step, item="org.address", code="ORG_ADDRESS_FAILED",
-        )
+        raise ScenarioFailure("org.address returned no address", step=step, item="org.address", code="ORG_ADDRESS_FAILED")
     protected.add(address)
     return space_id, address
 
 
 def cleanup_org_on_authority(
-    authority: IsolatedDaemon,
-    org_name: str,
-    *,
-    request_fn: Callable[..., dict[str, Any]] | None = None,
+    authority: IsolatedDaemon, org_name: str, *, step: str = "teardown",
+    best_effort: bool = False, request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     call = request_fn or daemon_request
     if not (authority.root / "state" / "daemon.sock").exists():
@@ -847,31 +871,33 @@ def cleanup_org_on_authority(
     try:
         call(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
     except Exception as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during org policy teardown",
-                step="teardown",
-                item="org.request_policy.set",
-                code="ORG_REGISTRY_UNAVAILABLE",
-            ) from None
+        raise_if_daemon_registry_fatal(error, step=step, item="org.request_policy.set", method="org.request_policy.set", in_teardown=True)
     try:
         preview = call(authority, "org.delete", {"org": org_name}, timeout=15.0)
-        op_id = preview.get("operationId")
-        if isinstance(op_id, str) and op_id:
-            call(
-                authority,
-                "org.delete",
-                {"org": org_name, "confirmed": True, "operationId": op_id},
-                timeout=30.0,
-            )
     except Exception as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during org.delete teardown",
-                step="teardown",
-                item="org.delete",
-                code="ORG_REGISTRY_UNAVAILABLE",
+        raise_if_daemon_registry_fatal(error, step=step, item="org.delete.preview", method="org.delete", in_teardown=True)
+        if not best_effort:
+            raise ScenarioFailure(
+                "org.delete preview failed on authority", step=step, item="org.delete.preview",
+                code=getattr(error, "code", None) or "ORG_DELETE_PREVIEW_FAILED",
             ) from None
+        return
+    op_id = preview.get("operationId") if isinstance(preview, Mapping) else None
+    if not isinstance(preview, Mapping) or preview.get("ok") is False or not isinstance(op_id, str) or not op_id:
+        if not best_effort:
+            raise ScenarioFailure("org.delete preview returned no operationId", step=step, item="org.delete.preview", code="ORG_DELETE_PREVIEW_FAILED")
+        return
+    try:
+        result = call(authority, "org.delete", {"org": org_name, "confirmed": True, "operationId": op_id}, timeout=30.0)
+    except Exception as error:
+        raise_if_daemon_registry_fatal(error, step=step, item="org.delete.confirm", method="org.delete", in_teardown=True)
+        raise TeardownOutcomeUnknown(
+            "confirmed org.delete did not establish its outcome", step=step, item="org.delete.confirm", code="TEARDOWN_OUTCOME_UNKNOWN",
+        ) from None
+    if not is_confirmed_delete_result(result):
+        raise TeardownOutcomeUnknown(
+            "confirmed org.delete did not return a confirmed completion result", step=step, item="org.delete.confirm", code="TEARDOWN_OUTCOME_UNKNOWN",
+        )
 
 
 def stop_daemons(daemons: Sequence[IsolatedDaemon]) -> None:

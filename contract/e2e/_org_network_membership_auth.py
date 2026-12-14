@@ -69,12 +69,9 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _org_network_membership_login_reason import (  # noqa: E402
-    format_approval_failure_detail,
-    format_edge_challenge_detail,
-    format_login_failure_detail,
-    format_login_timeout_detail,
-    is_edge_challenge,
-    is_login_registry_unavailable,
+    format_approval_failure_detail, format_edge_challenge_detail,
+    format_login_failure_detail, format_login_timeout_detail,
+    is_edge_challenge, is_login_registry_unavailable,
     reap_bootstrap_daemon as reap_bootstrap_daemon,
     start_bootstrap_daemon_for_login as _start_bootstrap_daemon_impl,
 )
@@ -127,6 +124,21 @@ class RegistryFatalFailure(ScenarioFailure):
     """Fatal registry failure (5xx, missing table, or login ORG_REGISTRY_UNAVAILABLE) that halts later segments."""
 
     stop_run: bool = True
+    stop_reason: str = "registry_unavailable"
+
+
+class TeardownOutcomeUnknown(ScenarioFailure):
+    """Ambiguous confirmed org.delete or folded teardown outcome that halts further registry work."""
+
+    stop_run: bool = True
+    stop_reason: str = "teardown_outcome_unknown"
+
+
+class RegistryOutcomeUnknown(ScenarioFailure):
+    """Folded registry-touching org RPC or claim-leg unavailable with unknown registry outcome."""
+
+    stop_run: bool = True
+    stop_reason: str = "registry_outcome_unknown"
 
 
 def unexpected_error_code(error: BaseException) -> str:
@@ -966,24 +978,14 @@ def assert_joined_membership_control(
     )
     for field_name, passed in checks:
         if not passed:
-            raise PrerequisiteUnavailable(
-                f"probe-control.{field_name} did not read joined state",
-                item=f"probe-control.{field_name}",
-            )
+            raise PrerequisiteUnavailable(f"probe-control.{field_name} did not read joined state", item=f"probe-control.{field_name}")
     return state
 
 
-def assert_authority_member_active_control(
-    authority_home: Path,
-    space_id: str,
-    device_id: str,
-) -> str:
+def assert_authority_member_active_control(authority_home: Path, space_id: str, device_id: str) -> str:
     """Positive control: verify read_authority_member_state reads 'active' before leave."""
 
     state = read_authority_member_state(authority_home, space_id, device_id)
     if state != "active":
-        raise PrerequisiteUnavailable(
-            "probe-control.authority-member-state did not read active",
-            item="probe-control.authority-member-state",
-        )
+        raise PrerequisiteUnavailable("probe-control.authority-member-state did not read active", item="probe-control.authority-member-state")
     return state

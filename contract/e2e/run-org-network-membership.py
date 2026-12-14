@@ -331,20 +331,32 @@ def _execute_staging(
                 completed[seg_name] = verdict
                 evidence[seg_name] = seg_evidence
                 if verdict.extra.get("stopRun") is True or seg_evidence.get("stopRun") is True:
+                    stop_reason = str(
+                        verdict.extra.get("stopReason")
+                        or seg_evidence.get("stopReason")
+                        or "registry_unavailable"
+                    )
+                    if stop_reason == "teardown_outcome_unknown":
+                        rem_item, rem_code = "teardown", "TEARDOWN_OUTCOME_UNKNOWN"
+                    elif stop_reason == "registry_outcome_unknown":
+                        rem_item, rem_code = "org-registry", "REGISTRY_OUTCOME_UNKNOWN"
+                    else:
+                        stop_reason = "registry_unavailable"
+                        rem_item, rem_code = "org-registry", "REGISTRY_UNAVAILABLE"
                     evidence["stoppedEarlyAfter"] = seg_name
-                    evidence["stopReason"] = "registry_unavailable"
+                    evidence["stopReason"] = stop_reason
                     for rem_name, _rem_fn in segment_runners[idx + 1 :]:
                         completed[rem_name] = SegmentVerdict(
                             rem_name,
                             "BLOCKED",
                             step="precondition",
-                            item="org-registry",
-                            code="REGISTRY_UNAVAILABLE",
+                            item=rem_item,
+                            code=rem_code,
                             detail=f"stopped-after={seg_name}",
                         )
                         evidence[rem_name] = {
                             "verdict": "BLOCKED",
-                            "code": "REGISTRY_UNAVAILABLE",
+                            "code": rem_code,
                             "stoppedAfter": seg_name,
                         }
                     break

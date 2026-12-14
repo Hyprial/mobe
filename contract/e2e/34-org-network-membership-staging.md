@@ -253,6 +253,17 @@ and raw baseline UUIDs are never emitted to logs or evidence.
     subsequent segments (`BLOCKED code=REGISTRY_UNAVAILABLE`), retains a filtered
     `cleanupIncomplete=true` evidence verdict, and still stops all owned local daemons,
     backends, and `labrelay`.
+  - If an issued confirmed `org.delete` on an owned org raises an otherwise unclassified
+    error or fails to return a confirmed completion result, or if any registry-touching
+    org RPC (`org.create`, `org.request_policy.set`, `org.request`, `org.leave`,
+    `org.remove`, `org.delete`) returns the dispatcher's exact folded `DAEMON_ERROR`
+    (`<method> handler raised an undeclared error code`, no `data`), or if `org.create`
+    returns `unavailable` with `data.leg == "org-registry-claim"`, the runner treats the
+    registry outcome as unknown and halts further registry work and subsequent segments
+    (`TEARDOWN_OUTCOME_UNKNOWN` in teardown, `REGISTRY_OUTCOME_UNKNOWN` outside teardown)
+    with `cleanupIncomplete=true` (without claiming a confirmed 5xx) while still stopping
+    all owned local processes; `org.delete` preview errors that are neither fatal nor
+    folded remain a distinct path because the confirmed delete has not executed.
   - No daemon log is preserved on a failed run (`state/daemon-launch.log` is unredacted);
     a failed run is diagnosed solely from the `RESULT` lines and the filtered
     `e2e-034-evidence-*.json` artifact.

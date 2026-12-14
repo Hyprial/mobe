@@ -40,6 +40,7 @@ from _org_network_membership_auth import (  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     LEAVE_CONFIRM_TIMEOUT_SECONDS,
     daemon_request,
+    raise_if_daemon_registry_fatal,
 )
 
 V2_ADDRESS_SCHEME = "mobe-org:v2:"
@@ -675,6 +676,7 @@ def remove_preview_and_confirm(
             timeout=LEAVE_CONFIRM_TIMEOUT_SECONDS,
         )
     except RequestPortError as error:
+        raise_if_daemon_registry_fatal(error, step=step, item="org.remove.preview", method="org.remove")
         raise ScenarioFailure(
             f"{step} org.remove preview failed",
             step=step,
@@ -718,6 +720,7 @@ def remove_preview_and_confirm(
             )
             break
         except RequestPortError as error:
+            raise_if_daemon_registry_fatal(error, step=step, item="org.remove.confirm", method="org.remove")
             code = error.code or "REMOVE_CONFIRM_FAILED"
             if code in _RETRYABLE_REMOVE_CODES and attempt + 1 < max_attempts:
                 retried = True

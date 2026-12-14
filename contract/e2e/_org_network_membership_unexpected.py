@@ -272,6 +272,7 @@ def build_segment_exception_verdict(
         )
     if isinstance(error, failure_cls):
         stop_run = getattr(error, "stop_run", False) is True
+        stop_reason = str(getattr(error, "stop_reason", "registry_unavailable") or "registry_unavailable")
         evidence["verdict"] = "FAIL"
         evidence["failedStep"] = getattr(error, "step", "execution")
         evidence["failedItem"] = getattr(error, "item", "check")
@@ -281,13 +282,16 @@ def build_segment_exception_verdict(
             evidence["detail"] = detail_val
         if stop_run:
             evidence["stopRun"] = True
+            evidence["stopReason"] = stop_reason
+            if stop_reason in ("teardown_outcome_unknown", "registry_outcome_unknown"):
+                evidence["cleanupIncomplete"] = True
         evidence["elapsedSeconds"] = elapsed
         return (
             verdict_cls(
                 segment, "FAIL", step=getattr(error, "step", "execution"),
                 item=getattr(error, "item", "check"), code=getattr(error, "code", "FAILED"),
                 detail=detail_val, elapsed_seconds=elapsed,
-                extra={"stopRun": True, "stopReason": "registry_unavailable"} if stop_run else {},
+                extra={"stopRun": True, "stopReason": stop_reason} if stop_run else {},
             ),
             evidence,
         )

@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 
 from mobe.daemon import NetworkProfile
+from mobe.kernel import RequestPortError
 
 ROOT = Path(__file__).resolve().parents[5]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
@@ -456,34 +457,21 @@ def test_approval_failures_carry_http_status_and_issuer_code_without_message(
 
 
 def test_edge_challenge_header_raises_staging_edge_challenge(
-    runner: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    auth_globals = runner["approve_device_code"].__globals__
-    default_http = auth_globals["default_http_request"]
-    ScenarioFailure = runner["ScenarioFailure"]
-
+    default_http = runner["approve_device_code"].__globals__["default_http_request"]
     headers_challenge = email.message.Message()
     headers_challenge["cf-mitigated"] = "challenge"
     headers_challenge["content-type"] = "text/html"
 
     class _ErrorOpener:
         def open(self, req: urllib.request.Request, timeout: float = 15.0) -> Any:
-            raise urllib.error.HTTPError(
-                req.full_url,
-                403,
-                "Forbidden",
-                headers_challenge,
-                io.BytesIO(b"<html>Just a moment...</html>"),
-            )
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", headers_challenge, io.BytesIO(b"<html>Just a moment...</html>"))
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _ErrorOpener())
-    with pytest.raises(ScenarioFailure) as exc_err:
+    with pytest.raises(runner["ScenarioFailure"]) as exc_err:
         default_http(f"{STAGING}/api/auth/sign-in/email", method="POST", headers={}, body=b"{}")
-    assert exc_err.value.step == "login"
-    assert exc_err.value.item == "http"
-    assert exc_err.value.code == "STAGING_EDGE_CHALLENGE"
-    assert exc_err.value.detail == "http-status=403"
+    assert (exc_err.value.step, exc_err.value.item, exc_err.value.code, exc_err.value.detail) == ("login", "http", "STAGING_EDGE_CHALLENGE", "http-status=403")
 
     headers_plain = email.message.Message()
     headers_plain["content-type"] = "application/json"
@@ -491,40 +479,21 @@ def test_edge_challenge_header_raises_staging_edge_challenge(
 
     class _PlainErrorOpener:
         def open(self, req: urllib.request.Request, timeout: float = 15.0) -> Any:
-            raise urllib.error.HTTPError(
-                req.full_url,
-                403,
-                "Forbidden",
-                headers_plain,
-                io.BytesIO(b'{"code":"EMAIL_NOT_VERIFIED"}'),
-            )
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", headers_plain, io.BytesIO(b'{"code":"EMAIL_NOT_VERIFIED"}'))
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *_a, **_kw: _PlainErrorOpener())
-    status, parsed, set_cookies = default_http(
-        f"{STAGING}/api/auth/sign-in/email",
-        method="POST",
-        headers={},
-        body=b"{}",
-    )
-    assert status == 403
-    assert parsed == {"code": "EMAIL_NOT_VERIFIED"}
-    assert set_cookies == ["session=abc; Path=/"]
+    status, parsed, set_cookies = default_http(f"{STAGING}/api/auth/sign-in/email", method="POST", headers={}, body=b"{}")
+    assert status == 403 and parsed == {"code": "EMAIL_NOT_VERIFIED"} and set_cookies == ["session=abc; Path=/"]
 
 
 def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authority_cleanup(
-    runner: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     main_globals = runner["main"].__globals__
-    core_globals = main_globals["run_s1"].__globals__
-    reg_globals = main_globals["run_s2"].__globals__
-    auth_globals = main_globals["staging_login_account"].__globals__
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
     config = runner["validate_preconditions"](env)
     labrelay_derp = {"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": True}
-
     execution_log: list[str] = []
     registry_defaults: dict[int, dict[str, Any]] = {}
     live_authorities: dict[str, Any] = {}
@@ -535,22 +504,15 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
         def _run(root: Path, executable: Path, cfg: Any, profile: Any, derp: dict[str, Any], counter: Any, protected: set[str], **kwargs: Any) -> Any:
             _ = (executable, cfg, profile, counter)
             execution_log.append(seg_name)
-            tracker = kwargs.get("default_tracker")
-            assert tracker is not None, "segment must receive shared RunDefaultTracker"
+            assert kwargs.get("default_tracker") is not None, "segment must receive shared RunDefaultTracker"
             if seg_name == "S2":
                 assert 0 not in registry_defaults, "S2 must run before any segment creates account 0 default"
-                d1_root = root / "s2-d1"
-                d2_root = root / "s2-d2"
-                d1_root.mkdir(parents=True, exist_ok=True)
-                d2_root.mkdir(parents=True, exist_ok=True)
                 winner_uuid = "11111111-1111-4111-8111-111111111111"
                 registry_defaults[0] = {"id": winner_uuid, "type": "personal", "creator": "ou_0"}
-                d2_store = d2_root / "home" / "tailnet" / "membership.json"
-                d2_store.parent.mkdir(parents=True, exist_ok=True)
-                d2_store.write_text(json.dumps({"tailnets": {winner_uuid: {"role": "authority", "members": {}}}}), encoding="utf-8")
-                d1_store = d1_root / "home" / "tailnet" / "membership.json"
-                d1_store.parent.mkdir(parents=True, exist_ok=True)
-                d1_store.write_text(json.dumps({"tailnets": {winner_uuid: {"role": "member", "members": {}}}}), encoding="utf-8")
+                for d_name, role in (("s2-d2", "authority"), ("s2-d1", "member")):
+                    st = root / d_name / "home" / "tailnet" / "membership.json"
+                    st.parent.mkdir(parents=True, exist_ok=True)
+                    st.write_text(json.dumps({"tailnets": {winner_uuid: {"role": role, "members": {}}}}), encoding="utf-8")
                 live_authorities[winner_uuid] = "s2-d2"
                 deleted_on_daemon.append(("s2-d2", winner_uuid))
                 registry_defaults.pop(0, None)
@@ -565,23 +527,15 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
         return _run
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    monkeypatch.setitem(main_globals, "_run_s2", _make_stub_segment("S2", (0,)))
-    monkeypatch.setitem(main_globals, "_run_s1", _make_stub_segment("S1", (0, 1)))
-    monkeypatch.setitem(main_globals, "_run_s3", _make_stub_segment("S3", (0, 1)))
-    monkeypatch.setitem(main_globals, "_run_s4", _make_stub_segment("S4", (0, 2)))
-    monkeypatch.setitem(main_globals, "_run_s5", _make_stub_segment("S5", (0, 1)))
-    monkeypatch.setitem(main_globals, "_run_s6", _make_stub_segment("S6", (0, 1, 2)))
+    for k, s, accs in (("_run_s2", "S2", (0,)), ("_run_s1", "S1", (0, 1)), ("_run_s3", "S3", (0, 1)), ("_run_s4", "S4", (0, 2)), ("_run_s5", "S5", (0, 1)), ("_run_s6", "S6", (0, 1, 2))):
+        monkeypatch.setitem(main_globals, k, _make_stub_segment(s, accs))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), labrelay_derp))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
-    _ = (core_globals, reg_globals, auth_globals)
 
     verdicts, evidence, _protected = main_globals["_execute_staging"](config)
-    assert execution_log == ["S2", "S1", "S3", "S4", "S5", "S6"]
-    assert [v.segment for v in verdicts] == ["S1", "S2", "S3", "S4", "S5", "S6"]
-    assert evidence.get("executionOrder") == ["S2", "S1", "S3", "S4", "S5", "S6"]
-    assert all(v.status == "PASS" for v in verdicts)
-    assert all(item["derp"] == labrelay_derp for item in login_envs)
-    assert deleted_on_daemon == [("s2-d2", "11111111-1111-4111-8111-111111111111")]
+    assert execution_log == ["S2", "S1", "S3", "S4", "S5", "S6"] and [v.segment for v in verdicts] == ["S1", "S2", "S3", "S4", "S5", "S6"]
+    assert evidence.get("executionOrder") == ["S2", "S1", "S3", "S4", "S5", "S6"] and all(v.status == "PASS" for v in verdicts)
+    assert all(item["derp"] == labrelay_derp for item in login_envs) and deleted_on_daemon == [("s2-d2", "11111111-1111-4111-8111-111111111111")]
 
     tracker = main_globals["RunDefaultTracker"]()
     preexisting_u2 = "22222222-2222-4222-8222-222222222222"
@@ -947,3 +901,92 @@ def test_s2_concurrent_login_prioritizes_fatal_registry_error_and_skips_teardown
     assert by_seg["S2"].startswith("RESULT S2 FAIL ") and "ORG_REGISTRY_UNAVAILABLE" in by_seg["S2"]
     for rem in ("S1", "S3", "S4", "S5", "S6"):
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "stopped-after=S2" in by_seg[rem]
+
+
+def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good_control(
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    env = _valid_env(tmp_path)
+    artifacts = _apply_env(monkeypatch, env, tmp_path)
+    main_globals = runner["main"].__globals__
+    core_globals = main_globals["run_s1"].__globals__
+    probes_globals = core_globals["cleanup_org_on_authority"].__globals__
+    reg_globals = core_globals["finalize_segment_teardown"].__globals__
+    later_called, stopped_daemons, default_reads, labrelay_stopped = [], [], [0], [False]
+    uid4 = "44444444-4444-4444-8444-444444444444"
+
+    class _FakeS1:
+        def __init__(self, _exe: Path, root: Path, name: str, **_kw: Any) -> None:
+            self.root, self.name, self.node_id, self.env = root, name, name, {}
+            (self.root / "state").mkdir(parents=True, exist_ok=True)
+            (self.root / "state" / "daemon.sock").write_text("", encoding="utf-8")
+        def stop(self) -> None:
+            stopped_daemons.append(self.name)
+        def wait_stopped(self) -> None:
+            return None
+
+    def _ambig_rpc(_d: Any, m: str, p: dict[str, Any], **_k: Any) -> dict[str, Any]:
+        if m == "org.request_policy.set":
+            return {"ok": True}
+        if m == "org.delete" and not p.get("confirmed"):
+            return {"phase": "pending-confirmation", "operationId": "op-ambig-1"}
+        if m == "org.delete" and p.get("confirmed") is True:
+            raise RequestPortError("ORGFS_ERROR", "local tombstone flush failed secret-ambig-99")
+        return {"ok": True}
+
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(main_globals, "_run_s2", lambda *_a, **_k: (runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}))
+    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+        monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
+    monkeypatch.setitem(core_globals, "IsolatedDaemon", _FakeS1)
+    monkeypatch.setitem(core_globals, "mint_mobe_access_token", lambda _i, acc, **_k: f"tok-am-{acc.index}")
+    monkeypatch.setitem(core_globals, "registry_get_default", lambda *_a, **_k: (default_reads.__setitem__(0, default_reads[0] + 1) or 404, None))
+    seq = [0]
+    monkeypatch.setitem(core_globals, "staging_login_account", lambda d, _p, _b, acc, **_k: SimpleNamespace(account_index=acc.index, owner=f"owner-{acc.index}", user_id=f"ou_{acc.index}", device_id=f"d.am{seq.__setitem__(0, seq[0]+1) or seq[0]:030x}", device=None))
+    monkeypatch.setitem(core_globals, "configure_and_start_daemon", lambda *_a, **_k: None)
+    monkeypatch.setitem(core_globals, "capture_home_baseline", lambda *_a, **_k: SimpleNamespace(tailnet_ids=frozenset(), org_space_ids=frozenset()))
+    monkeypatch.setitem(core_globals, "assert_target_group_absent", lambda *_a, **_k: {"targetRosterPresent": False})
+    monkeypatch.setitem(core_globals, "probe_neighbors_unreachable", lambda *_a, **_k: {"reachable": False})
+    monkeypatch.setitem(core_globals, "create_accepting_root_org", lambda *_a, **_k: (uid4, "mobe-org:v2:stub"))
+    monkeypatch.setitem(core_globals, "assert_v2_address_matches", lambda *_a, **_k: None)
+    monkeypatch.setitem(core_globals, "read_org_seat_snapshot", lambda *_a, **_k: SimpleNamespace(role="owner", added_at="t", seat_count=1, active_device_count=1))
+    monkeypatch.setitem(core_globals, "join_via_org_request", lambda *_a, **_k: (False, None, "MEMBER_CONFLICT"))
+    monkeypatch.setitem(probes_globals, "daemon_request", _ambig_rpc)
+
+    assert runner["main"]([]) == 1
+    assert later_called == [] and default_reads[0] == 2 and labrelay_stopped[0] is True
+    assert set(stopped_daemons) >= {"s1-a1", "s1-a2", "s1-b1", "s1-b2"}
+    out = capsys.readouterr().out
+    by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
+    assert by_seg["S1"].startswith("RESULT S1 FAIL ")
+    for rem in ("S3", "S4", "S5", "S6"):
+        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "TEARDOWN_OUTCOME_UNKNOWN" in by_seg[rem] and "stopped-after=S1" in by_seg[rem]
+        assert "REGISTRY_UNAVAILABLE" not in by_seg[rem]
+    ev_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
+    ev = json.loads(ev_text)
+    assert ev.get("stopReason") == "teardown_outcome_unknown" and ev["S1"].get("cleanupIncomplete") is True
+    for bad in ("secret-ambig-99", "5xx", "tok-am-0", "tok-am-1"):
+        assert bad not in out.lower() and bad not in ev_text.lower()
+
+    fake_a = _FakeS1(Path(sys.executable), tmp_path / "ctrl", "ctrl")
+    for bad_res in ({"ok": False}, {"phase": "tailnet-pending", "orgfsMarked": True}, {}):
+        with pytest.raises(runner["ScenarioFailure"]) as bad_err:
+            probes_globals["cleanup_org_on_authority"](
+                fake_a, "g-x", request_fn=lambda _d, m, p, _r=bad_res, **_k: {"operationId": "op-1"} if m == "org.delete" and not p.get("confirmed") else (_r if m == "org.delete" else {"ok": True}),
+            )
+        assert bad_err.value.code == "TEARDOWN_OUTCOME_UNKNOWN" and getattr(bad_err.value, "stop_run", False) is True
+    with pytest.raises(runner["ScenarioFailure"]) as prev_err:
+        probes_globals["cleanup_org_on_authority"](fake_a, "g-x", request_fn=lambda _d, m, p, **_k: (_ for _ in ()).throw(RequestPortError("ORG_NOT_FOUND", "gone")) if m == "org.delete" else {"ok": True})
+    assert prev_err.value.code != "TEARDOWN_OUTCOME_UNKNOWN" and getattr(prev_err.value, "stop_run", False) is False
+    probes_globals["cleanup_org_on_authority"](fake_a, "g-x", best_effort=True, request_fn=lambda _d, m, p, **_k: (_ for _ in ()).throw(RequestPortError("ORG_NOT_FOUND", "gone")) if m == "org.delete" else {"ok": True})
+    def _good_rpc(_d: Any, m: str, p: dict[str, Any], **_k: Any) -> dict[str, Any]:
+        if m == "org.delete" and not p.get("confirmed"):
+            return {"phase": "pending-confirmation", "operationId": "op-ok"}
+        if m == "org.delete":
+            return {"phase": "complete", "confirmed": True, "operationId": "op-ok"}
+        return {"ok": True}
+
+    probes_globals["cleanup_org_on_authority"](fake_a, "g-ok", request_fn=_good_rpc)
+    reg_globals["confirmed_delete_on_authority"](fake_a, "g-ok", step="td", item="del", request_fn=_good_rpc)

@@ -32,6 +32,7 @@ from _org_network_membership_auth import (  # noqa: E402
     ScenarioFailure,
     SegmentVerdict,
     StagingAccount,
+    TeardownOutcomeUnknown,
     approve_device_code,
     default_http_request,
     read_membership_store,
@@ -43,11 +44,12 @@ from _org_network_membership_login_reason import (  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     cleanup_org_on_authority,
     daemon_request,
+    is_confirmed_delete_result,
     is_daemon_registry_fatal,
+    raise_if_daemon_registry_fatal,
 )
 from _org_network_membership_topology import is_canonical_uuid4  # noqa: E402
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: E402
-from mobe.kernel import RequestPortError  # noqa: E402
 
 REGISTRY_BASE_PATH = "/api/auth/mobe/org-registry"
 TOKEN_POLL_TIMEOUT_SECONDS = 30.0
@@ -553,32 +555,20 @@ def confirmed_delete_on_authority(
     call = request_fn or daemon_request
     try:
         call(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
-    except RequestPortError as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during default org policy teardown",
-                step=step,
-                item=item,
-                code="ORG_REGISTRY_UNAVAILABLE",
-            ) from None
+    except Exception as error:
+        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.request_policy.set", in_teardown=True)
     try:
         preview = call(authority, "org.delete", {"org": org_name}, timeout=15.0)
-    except RequestPortError as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during default org delete preview",
-                step=step,
-                item=item,
-                code="ORG_REGISTRY_UNAVAILABLE",
-            ) from None
+    except Exception as error:
+        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.delete", in_teardown=True)
         raise ScenarioFailure(
             "default org delete preview failed on verified authority",
             step=step,
             item=item,
-            code=error.code or "DEFAULT_CLEANUP_FAILED",
+            code=getattr(error, "code", None) or "DEFAULT_CLEANUP_FAILED",
         ) from None
-    op_id = preview.get("operationId")
-    if not isinstance(op_id, str) or not op_id:
+    op_id = preview.get("operationId") if isinstance(preview, Mapping) else None
+    if not isinstance(preview, Mapping) or preview.get("ok") is False or not isinstance(op_id, str) or not op_id:
         raise ScenarioFailure(
             "default org delete preview returned no operationId",
             step=step,
@@ -586,26 +576,27 @@ def confirmed_delete_on_authority(
             code="DEFAULT_CLEANUP_FAILED",
         )
     try:
-        call(
+        result = call(
             authority,
             "org.delete",
             {"org": org_name, "confirmed": True, "operationId": op_id},
             timeout=30.0,
         )
-    except RequestPortError as error:
-        if is_daemon_registry_fatal(error):
-            raise RegistryFatalFailure(
-                "staging org-registry unavailable during default org delete confirm",
-                step=step,
-                item=item,
-                code="ORG_REGISTRY_UNAVAILABLE",
-            ) from None
-        raise ScenarioFailure(
-            "default org delete confirm failed on verified authority",
+    except Exception as error:
+        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.delete", in_teardown=True)
+        raise TeardownOutcomeUnknown(
+            "confirmed default org.delete did not establish its outcome",
             step=step,
             item=item,
-            code=error.code or "DEFAULT_CLEANUP_FAILED",
+            code="TEARDOWN_OUTCOME_UNKNOWN",
         ) from None
+    if not is_confirmed_delete_result(result):
+        raise TeardownOutcomeUnknown(
+            "confirmed default org.delete did not return a confirmed completion result",
+            step=step,
+            item=item,
+            code="TEARDOWN_OUTCOME_UNKNOWN",
+        )
 
 
 class RunDefaultTracker:
@@ -829,38 +820,40 @@ def _promote_teardown_fatal(
     evidence: dict[str, Any],
     fatal_err: BaseException,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    fatal_code = sanitize_upper_code(getattr(fatal_err, "code", None)) or "REGISTRY_API_FAILED"
+    stop_reason = str(getattr(fatal_err, "stop_reason", "registry_unavailable") or "registry_unavailable")
+    default_code = (
+        "TEARDOWN_OUTCOME_UNKNOWN"
+        if stop_reason == "teardown_outcome_unknown"
+        else ("REGISTRY_OUTCOME_UNKNOWN" if stop_reason == "registry_outcome_unknown" else "REGISTRY_API_FAILED")
+    )
+    fatal_code = sanitize_upper_code(getattr(fatal_err, "code", None)) or default_code
     evidence["stopRun"] = True
+    evidence["stopReason"] = stop_reason
     evidence["cleanupIncomplete"] = True
-    evidence["teardownFatalCode"] = fatal_code
+    if stop_reason in ("teardown_outcome_unknown", "registry_outcome_unknown"):
+        evidence["teardownOutcomeUnknown"] = True
+        evidence["teardownStopCode"] = fatal_code
+    else:
+        evidence["teardownFatalCode"] = fatal_code
     evidence["verdict"] = "FAIL"
     extra = dict(verdict.extra)
     extra["stopRun"] = True
-    extra["stopReason"] = "registry_unavailable"
+    extra["stopReason"] = stop_reason
     if verdict.status == "FAIL":
         return (
             SegmentVerdict(
-                segment=verdict.segment,
-                status="FAIL",
-                step=verdict.step,
-                item=verdict.item,
-                code=verdict.code,
-                detail=verdict.detail,
-                elapsed_seconds=verdict.elapsed_seconds,
-                extra=extra,
+                segment=verdict.segment, status="FAIL", step=verdict.step, item=verdict.item,
+                code=verdict.code, detail=verdict.detail, elapsed_seconds=verdict.elapsed_seconds, extra=extra,
             ),
             evidence,
         )
     return (
         SegmentVerdict(
-            segment=verdict.segment,
-            status="FAIL",
+            segment=verdict.segment, status="FAIL",
             step=str(getattr(fatal_err, "step", "teardown") or "teardown"),
             item=str(getattr(fatal_err, "item", "teardown") or "teardown"),
-            code=fatal_code,
-            detail=str(getattr(fatal_err, "detail", "") or ""),
-            elapsed_seconds=verdict.elapsed_seconds,
-            extra=extra,
+            code=fatal_code, detail=str(getattr(fatal_err, "detail", "") or ""),
+            elapsed_seconds=verdict.elapsed_seconds, extra=extra,
         ),
         evidence,
     )
@@ -878,12 +871,12 @@ def finalize_segment_teardown(
     default_groups: tuple[tuple[int, list[tuple[str, Any]]], ...] = (),
     defaults_cleaned: bool = False,
     expected_uuid: str | None = None,
-    cleanup_org_fn: Callable[[Any, str], None] = cleanup_org_on_authority,
+    cleanup_org_fn: Callable[..., None] = cleanup_org_on_authority,
     mint_fn: Callable[..., str] | None = None,
     get_default_fn: Callable[..., tuple[int, dict[str, Any] | None]] | None = None,
     request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    """Run registry-touching teardown unless a fatal registry error already fired, stopping on first fatal."""
+    """Run registry-touching teardown unless a stop-run failure already fired, stopping on first stop-run error."""
 
     already_fatal = (
         verdict.extra.get("stopRun") is True
@@ -891,32 +884,34 @@ def finalize_segment_teardown(
         or (tracker is not None and tracker.fatal_triggered)
     )
     if already_fatal:
+        existing_reason = str(verdict.extra.get("stopReason") or evidence.get("stopReason") or "registry_unavailable")
         if tracker is not None:
             tracker.record_fatal()
         has_pending_cleanup = bool(cleanup_orgs) or (not defaults_cleaned and bool(default_groups))
         if has_pending_cleanup:
             evidence["cleanupIncomplete"] = True
-            evidence["teardownSkippedAfterFatalRegistry"] = True
+            if existing_reason in ("teardown_outcome_unknown", "registry_outcome_unknown"):
+                evidence["teardownSkippedAfterUnknownOutcome"] = True
+            else:
+                evidence["teardownSkippedAfterFatalRegistry"] = True
         evidence["stopRun"] = True
+        evidence["stopReason"] = existing_reason
         if verdict.extra.get("stopRun") is not True:
             extra = dict(verdict.extra)
             extra["stopRun"] = True
-            extra["stopReason"] = "registry_unavailable"
+            extra["stopReason"] = existing_reason
             verdict = SegmentVerdict(
-                segment=verdict.segment,
-                status=verdict.status,
-                step=verdict.step,
-                item=verdict.item,
-                code=verdict.code,
-                detail=verdict.detail,
-                elapsed_seconds=verdict.elapsed_seconds,
-                extra=extra,
+                segment=verdict.segment, status=verdict.status, step=verdict.step, item=verdict.item,
+                code=verdict.code, detail=verdict.detail, elapsed_seconds=verdict.elapsed_seconds, extra=extra,
             )
         return verdict, evidence
 
     for auth_daemon, org_name in cleanup_orgs:
         try:
-            cleanup_org_fn(auth_daemon, org_name)
+            if getattr(cleanup_org_fn, "__name__", "") == "cleanup_org_on_authority":
+                cleanup_org_fn(auth_daemon, org_name, step=step, best_effort=True)
+            else:
+                cleanup_org_fn(auth_daemon, org_name)
         except Exception as error:
             if is_daemon_registry_fatal(error):
                 if tracker is not None:
