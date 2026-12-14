@@ -53,10 +53,17 @@ def _build_bound_url(issuer: str, request: MailboxHttpRequest) -> str:
     return url
 
 
-def _read_bounded(stream: Any) -> bytes:
-    data = stream.read(_MAX_RESPONSE_BYTES + 1)
+def _read_bounded(stream: Any, status: int) -> bytes:
+    try:
+        data = stream.read(_MAX_RESPONSE_BYTES + 1)
+    except TimeoutError:
+        raise MailboxUnavailable("timeout", status_code=status) from None
+    except http.client.HTTPException:
+        raise MailboxUnavailable("http-malformed", status_code=status) from None
+    except OSError:
+        raise MailboxUnavailable("network-unreachable", status_code=status) from None
     if len(data) > _MAX_RESPONSE_BYTES:
-        raise MailboxUnavailable("response-too-large")
+        raise MailboxUnavailable("response-too-large", status_code=status)
     return data
 
 
@@ -127,14 +134,14 @@ class MailboxHttpClient:
             with opener.open(wire_request, timeout=socket_timeout) as response:
                 status = int(response.status)
                 resp_headers = {k.lower(): v for k, v in response.headers.items()}
-                raw = _read_bounded(response)
+                raw = _read_bounded(response, status)
         except urllib.error.HTTPError as error:
             try:
                 status = int(error.code)
                 if 300 <= status < 400:
-                    raise MailboxUnavailable("redirect-refused") from None
+                    raise MailboxUnavailable("redirect-refused", status_code=status) from None
                 resp_headers = {k.lower(): v for k, v in error.headers.items()}
-                raw = _read_bounded(error)
+                raw = _read_bounded(error, status)
             finally:
                 error.close()
         except TimeoutError:

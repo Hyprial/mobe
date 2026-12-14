@@ -244,6 +244,10 @@ def _failure(
     failure = completion.get("failure")
     if isinstance(failure, dict):
         data["failure"] = {"code": failure.get("code"), "message": failure.get("message")}
+        if failure.get("code") == "ORG_REGISTRY_UNAVAILABLE":
+            for field in ("registryReason", "registryHttpStatus"):
+                if field in failure:
+                    data["failure"][field] = failure[field]
     if state == "failed" and isinstance(op_error, dict):
         code = op_error.get("code")
         message = op_error.get("message")

@@ -280,7 +280,10 @@ def test_verified_default_resumes_only_matching_named_intent(monkeypatch, comple
 def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):
     from functools import partial
     from threading import Lock
+    from types import SimpleNamespace
 
+    from mobe.cli.commands.common.support import CliError
+    from mobe.cli.commands.login.first_login import _failure
     from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
     from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
     from mobe.core.domain.cells.kinds.org.network.request import operations
@@ -318,7 +321,8 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
         operation = {"operationId": "synthetic-login", "state": "authenticated"}
         run = FirstLoginRun(operation)
         run.freeze(operation)
-        run.stop(raised.value.code)
+        assert raised.value.data == {"registryReason": "server-error", "registryHttpStatus": 503}
+        run.stop(raised.value.code, registry_diagnostics=raised.value.data)
         assert committed == {"org": f"group-personal-{UID}", "accept": True}
         assert calls[-1] == "policy-commit"
         assert "no such table" not in str(raised.value)
@@ -328,7 +332,13 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
         assert reply["completion"]["failure"] == {
             "code": "ORG_REGISTRY_UNAVAILABLE",
             "message": "organization discovery could not complete after sign-in",
+            "registryReason": "server-error",
+            "registryHttpStatus": 503,
         }
+        cli_error = _failure(SimpleNamespace(CliError=CliError), reply["state"], reply["completion"])
+        assert cli_error.code == "ORG_REGISTRY_UNAVAILABLE"
+        assert cli_error.data["identityCommitted"] is True
+        assert cli_error.data["failure"] == reply["completion"]["failure"]
         with pytest.raises(DaemonRequestError) as ordinary:
             admission.set_policy(f"group-personal-{UID}", True)
         assert ordinary.value.code == "DAEMON_ERROR"

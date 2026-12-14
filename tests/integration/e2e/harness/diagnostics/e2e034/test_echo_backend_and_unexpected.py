@@ -849,3 +849,36 @@ def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_pa
         assert "sentinel-pass-zero-999" not in line
 
     assert str(tmp_path) not in json.dumps(evidence_obj)
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "expected", "status"),
+    [
+        ({"registryReason": "creator-mismatch", "registryHttpStatus": 200}, "creator-mismatch", "200"),
+        ({"registryReason": "timeout"}, "timeout", None),
+        ({"registryReason": "secret-token", "registryHttpStatus": True}, "[redacted]", "[redacted]"),
+    ],
+)
+def test_staging_registry_failure_details_are_filtered(runner, tmp_path, diagnostics, expected, status):
+    from tests.integration.e2e.harness.diagnostics.test_e2e034_login_reason import (
+        _profile,
+        _staging_account,
+        _write_fake_mobe,
+    )
+
+    payload = {"ok": False, "code": "ORG_REGISTRY_UNAVAILABLE", "data": {"failure": {
+        "code": "ORG_REGISTRY_UNAVAILABLE", **diagnostics,
+    }}}
+    executable = _write_fake_mobe(tmp_path, stdout_text=json.dumps(payload), exit_code=1, emit_challenge=False)
+    daemon = runner["IsolatedDaemon"](executable, tmp_path / "registry", "s2", listen="tcp/127.0.0.1:49006")
+    with pytest.raises(runner["ScenarioFailure"]) as failure:
+        runner["staging_login_account"](
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
+        )
+    tokens = failure.value.detail.split()
+    assert f"registry-reason={expected}" in tokens
+    assert [token for token in tokens if token.startswith("registry-http-status=")] == (
+        [] if status is None else [f"registry-http-status={status}"]
+    )
+    assert "secret-token" not in failure.value.detail

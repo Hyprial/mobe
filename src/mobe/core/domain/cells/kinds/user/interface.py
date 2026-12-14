@@ -252,6 +252,16 @@ class MailboxUnavailable(MailboxError):
 
     code = "MAILBOX_UNAVAILABLE"
 
+    def __init__(
+        self,
+        detail: str,
+        *,
+        remote_error: str | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(detail, remote_error=remote_error)
+        self.status_code = status_code
+
 
 @dataclass(frozen=True, slots=True)
 class MailboxPrincipal:

@@ -627,6 +627,13 @@ truth for the device afterwards. It never carries a device code, a token, key
 material, exception text (an error is a code with a fixed message), a pid or an
 epoch; read `ping` after `stage: serving` for the latter two.
 
+When `completion.failure.code` is `ORG_REGISTRY_UNAVAILABLE`, the failure may
+include `registryReason`, a client-authored reason from a closed set, and
+`registryHttpStatus`, the integer status observed on the registry request. A
+failure before any HTTP response omits `registryHttpStatus`. The CLI preserves
+these optional fields in `data.failure`. The staging evidence formatter
+accepts only known reason values and valid HTTP status integers.
+
 `auth.operation.get` takes an optional `waitSeconds` (0 to 900). For a login the
 daemon drives, the call is parked in the daemon without holding its dispatch lock
 (`ping` and `auth.operation.cancel` are answered meanwhile) and answers when the

@@ -200,6 +200,7 @@ def test_400_429_5xx_redirect_and_timeout_fail_closed_without_secret_leak(
         with pytest.raises(OrgRegistryUnavailable) as down:
             port.claim_org(_uuid4(), org_type="group")
         assert down.value.detail == "server-error"
+        assert down.value.status_code == 503
         _assert_secret_free(down.value)
 
         server.state.next_claim_override.append(
@@ -208,12 +209,14 @@ def test_400_429_5xx_redirect_and_timeout_fail_closed_without_secret_leak(
         with pytest.raises(OrgRegistryUnavailable) as redir:
             port.claim_org(_uuid4(), org_type="group")
         assert redir.value.detail == "redirect-refused"
+        assert redir.value.status_code == 302
         _assert_secret_free(redir.value)
 
         server.state.delay_claim_seconds = 0.25
         with pytest.raises(OrgRegistryUnavailable) as timed_out:
             port.claim_org(_uuid4(), org_type="group", timeout=0.05)
         assert timed_out.value.detail == "timeout"
+        assert timed_out.value.status_code is None
         _assert_secret_free(timed_out.value)
 
 
@@ -253,6 +256,8 @@ def test_malformed_or_mismatched_payloads_fail_closed(
             "response-mismatch",
             "creator-mismatch",
         )
+        if isinstance(raised.value, OrgRegistryUnavailable):
+            assert raised.value.status_code == status
         _assert_secret_free(raised.value)
 
 

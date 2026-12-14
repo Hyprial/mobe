@@ -93,7 +93,7 @@ class FirstLoginRun:
         self._stage = "authorizing"
         self._identity: dict[str, Any] | None = None
         self._device: dict[str, Any] | None = None
-        self._failure: dict[str, str] | None = None
+        self._failure: dict[str, str | int] | None = None
         self._view: dict[str, Any] = dict(operation)
         self._frozen = False
         self._claimed = False
@@ -209,7 +209,7 @@ class FirstLoginRun:
             self._version += 1
             self._condition.notify_all()
 
-    def stop(self, code: object = None) -> None:
+    def stop(self, code: object = None, *, registry_diagnostics: object = None) -> None:
         """End the run without serving; ``code`` names why, when it is known."""
 
         with self._condition:
@@ -217,7 +217,11 @@ class FirstLoginRun:
                 return
             self._stage = "stopped"
             if code is not None:
-                self._failure = authored_error(code)
+                self._failure = {**authored_error(code)}
+                if code == OrgRegistryUnavailable.code and isinstance(registry_diagnostics, Mapping):
+                    self._failure.update(OrgRegistryUnavailable.safe_diagnostics(
+                        registry_diagnostics.get("registryReason"), registry_diagnostics.get("registryHttpStatus"),
+                    ))
             if not self._frozen:
                 self._view = {**self._view, "state": "unknown", "verification": None}
                 self._frozen = True
