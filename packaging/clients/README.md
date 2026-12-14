@@ -83,8 +83,9 @@ selected through uv. The bundle declares `bundle.macOS.minimumSystemVersion`
 `runtime-lock.json`. Build tools include Go for the sidecar, `codesign`,
 `lipo` and `hdiutil`. Building the seed requires access to pinned tools,
 the wheel build inputs and locked runtime dependencies. Legal staging is offline.
-The app bundle and DMG filename use the numeric version in `VERSION`. The
-wheel and release manifest carry the build suffix for non-stable releases.
+The macOS, Linux and Windows desktop bundles and installer filenames use the
+numeric version in `VERSION`. The wheel and release manifest carry the build
+suffix for non-stable releases.
 
 Node 24 comes from `PATH`, or from `NODE24_BIN_CANDIDATES` (by default the
 keg-only Homebrew `node@24` directory). The script does not download Node or

@@ -564,6 +564,7 @@ def cmd_combine(args: argparse.Namespace) -> int:
     short_sha = os.environ["SHORT_SHA"]
     track = os.environ["MOBE_RELEASE_TRACK"]
     version = os.environ["EXPECTED_VERSION"]
+    desktop_prefix = f"mobe_{version.split('+', 1)[0]}_"
     signing = os.environ["SIGNING_MODE"]
 
     expected_platforms: list[tuple[str, str]] = []
@@ -601,6 +602,8 @@ def cmd_combine(args: argparse.Namespace) -> int:
         verified_items = []
         for item in items:
             fname = item["filename"]
+            if platform_key in {"macos", "windows", "linux"} and not fname.startswith(desktop_prefix):
+                sys.exit(f"{platform_key} desktop artifact filename {fname!r} must start with {desktop_prefix!r}")
             fpath = src_dir / fname
             if not fpath.is_file():
                 sys.exit(f"{platform_key} missing artifact file: {fpath}")
