@@ -248,7 +248,7 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 
 ## 8. 个人 Tailnet（下一阶段）
 
-**历史设计（已被 2026-12-14 裁定取代）。** 2026-12-14 裁定以单一普通组织模型实现默认组织（初始名 `<personal-uid>`、名称可编辑、目录 UUID 不可变），并继续使用普通组织的单一 authority、名册租约、OrgFS 成员文档与 `org.request`。本节 §8.2–§8.10 中的无租约个人 Tailcat 模式、User Cell 担保链、`user.device.remove`、原 P0–P7 分片与 P-1～P-4 裁定不再实施；冻结的 P1/P2 分支不合入，[#838 个人邮箱契约](personal-tailnet-mailbox-contract-2026-12-13.md)同步作废。KP-365 改为由现有 authority 在普通组织邀请与对账路径上接纳同账号第二台设备并保留原席位与角色，在对应实现与 staging 验收完成前仍保持未关闭。现行分阶段目标方案（含 BetterAuth 组织登记 PR `#33` / 迁移 `0008`、staging 运维迁移前置、`mobe-org:v2` 不可变 UUID 地址及登录发现）见[默认组织方案](tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)，未实测项记 UNKNOWN 或 BLOCKED。以下 §8.1–§8.10 仅作历史读码与决策证据保留。
+**历史设计（已被 2026-12-14 裁定取代）。** 2026-12-14 裁定以单一普通组织模型实现默认组织（初始名 `<personal-uid>`、名称可编辑、目录 UUID 不可变），并继续使用普通组织的单一 authority、名册租约、OrgFS 成员文档与 `org.request`。本节 §8.2–§8.10 中的无租约个人 Tailcat 模式、User Cell 担保链、`user.device.remove`、原 P0–P7 分片与 P-1～P-4 裁定不再实施；冻结的 P1/P2 分支不合入，[#838 个人邮箱契约](personal-tailnet-mailbox-contract-2026-12-13.md)同步作废。KP-365 改为由现有 authority 在普通组织邀请与对账路径上接纳同账号第二台设备并保留原席位与角色，在对应实现与 staging 验收完成前仍保持未关闭。现行分阶段目标方案（含 BetterAuth 组织登记 PR `#33` / 迁移 `0008`、已核验的 staging 运维迁移、`mobe-org:v2` 不可变 UUID 地址及登录发现）见[默认组织方案](tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)，未实测项记 UNKNOWN 或 BLOCKED。以下 §8.1–§8.10 仅作历史读码与决策证据保留。
 
 owner 2026-12-11 要求统一提供个人 Tailnet。user-cell 相当于只有一个成员的 org-cell，用于两件事：
 

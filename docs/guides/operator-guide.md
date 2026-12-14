@@ -324,9 +324,9 @@ CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际�
 
 ### 组织登记上线后处理未登记的旧组织
 
-> **适用阶段说明：** 通用组织登记、登录发现与 `mobe-org:v2` 地址属于分阶段上线能力，而非当前默认生产行为。独立 BetterAuth 服务仓库的登记 PR `#33`（含新增 D1 迁移 `0008_org_registry.sql`）已面向 `dev` 开放，须先经负责人转交运维完成 staging 迁移再部署 staging，并在 staging smoke 验证通过后方进入生产窗口；mobe 客户端切换与 staging 验收按计划推进。在目标环境完成对应迁移、部署与验收前，下述登记与发现能力按未上线（UNKNOWN/BLOCKED）处理。
+> **适用阶段说明：** 独立 BetterAuth 服务仓库的登记 PR `#33` 已合入，运维已核验 staging 的 `0008_org_registry.sql` 迁移。通用组织登记、登录发现与 `mobe-org:v2` 地址的客户端上线仍以对应构建与 staging 验收为准。首次完整 E2E-034 staging 运行验证已认证登记路径；无需另作登记读取。遇到登记 5xx 或缺表错误即停止后续场景并报告过滤后的结果。客户端尚未验收的环境按 UNKNOWN/BLOCKED 处理。
 
-上线后，默认组织（初始名 `<personal-uid>`）与组组织共用同一套普通组织模型（单一 authority、OrgFS 成员与权限权威、手工邀请及 `org.request` / `org.join`）。组织名称可以编辑，而提交后的 OrgFS 目录 `spaceId`（规范 UUID4）是不可变组织身份（子组织使用自身的目录 UUID，同时继承根组织 Tailnet）。BetterAuth 登记表与人类成员索引（`org_member`）仅用于登录发现与可选的组加入地址提示；agent 成员继续只由 OrgFS 管理。
+上线后，默认组织与组组织共用同一套普通组织模型（单一 authority、OrgFS 成员与权限权威、手工邀请及 `org.request` / `org.join`）。默认组织的初始名称来自已绑定的账号 UID，例如 UUID UID 使用 `group-personal-<uid>`。提交后的 OrgFS 目录 `spaceId`（规范 UUID4）是不随显示名称变化的组织身份；子组织使用自己的目录 UUID，同时继承根组织 Tailnet。公开 CLI/GUI 改名不在本轮范围。BetterAuth 登记表与人类成员索引（`org_member`）仅用于登录发现与可选的组加入地址提示；agent 成员继续只由 OrgFS 管理。
 
 上线前已存在的旧组织不会自动回填到 BetterAuth 登记表。如果本机 `mobe org list --json` 仍能看到某个组织，但该账号在新设备登录时没有发现它，先由创建者以已提交的组织目录 `spaceId` 核对 UUID（子组织使用自己的目录 UUID），再按以下两种预期路径择一处理：
 
