@@ -219,11 +219,22 @@ def test_a_successful_build_without_a_dmg_is_an_error(tmp_path: Path) -> None:
     assert not (workspace / "candidate" / "NOT-BUILT.txt").exists()
 
 
+def test_macos_bundle_uses_the_product_version(tmp_path: Path) -> None:
+    workspace = tmp_path / "work"
+    (workspace / "clients" / "native" / "src-tauri").mkdir(parents=True)
+    (workspace / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+    log = tmp_path / "fake.log"
+    result = call("( stage_build_app )", workspace, [tools(tmp_path)], {"FAKE_LOG": str(log)})
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert '--config {"version":"1.2.3"}' in log.read_text(encoding="utf-8")
+
+
 def test_a_stale_dmg_of_an_earlier_run_is_not_collected_as_this_runs(tmp_path: Path) -> None:
     workspace = tmp_path / "work"
     bundle = workspace / "clients" / "native" / "src-tauri" / "target" / "release" / "bundle"
     (bundle / "dmg").mkdir(parents=True)
     (workspace / "clients" / "native" / "src-tauri").mkdir(parents=True, exist_ok=True)
+    (workspace / "VERSION").write_text("1.2.3\n", encoding="utf-8")
     (bundle / "dmg" / "mobe_old.dmg").write_bytes(b"old")
     result = call("( stage_build_app )", workspace, [tools(tmp_path)], {"FAKE_LOG": str(tmp_path / "fake.log"), "FAKE_NO_DMG": "1"})
     assert result.returncode == 0, result.stdout + result.stderr

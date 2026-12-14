@@ -12,6 +12,10 @@
 #   `<HOME>/.mobe`, which is not the app's home. The top-level
 #   `fallbackKilled` is everything any fallback had to stop, the one inside
 #   the daemon-stop step included.
+# - The isolated HOME cannot register a per-user launchd service. The smoke
+#   requests native bootstrap with `MOBE_SHELL_NO_SERVICE=1` and disables
+#   implicit service installation; the real CLI still initializes the home
+#   and starts its daemon.
 # - Interpreter selection happens after the isolated environment exists. A new
 #   receipt's absolute `install.tool_dir` selects exactly its `mobe/bin/python`;
 #   a present but invalid value never falls back. A legacy receipt without that
@@ -250,6 +254,8 @@ def _drive(app: Path, steps: list[Step], evidence: dict[str, Any], held: _Held, 
     root = Path(tempfile.mkdtemp(prefix="sm-", dir=root_parent))
     held.root, shells = root, held.shells
     env = verify.isolated_environment(root)
+    env["MOBE_SHELL_NO_SERVICE"] = "1"
+    env["MOBE_SERVICE_AUTOINSTALL"] = "0"
     held.interpreter = _installed_interpreter(env)
     interpreter = held.interpreter
     if app_home:

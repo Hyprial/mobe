@@ -75,6 +75,7 @@ impl Fixture {
             uv_tool_dir: None,
             xdg_data_home: None,
             user_home: Some(self.user_home.clone()),
+            install_service: true,
             install_timeout: Duration::from_secs(17),
             init_timeout: Duration::from_secs(5),
         }

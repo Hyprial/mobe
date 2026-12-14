@@ -84,12 +84,19 @@ impl std::fmt::Display for BootstrapRepair {
 
 impl std::error::Error for BootstrapRepair {}
 
-pub fn init_service_ready(exit_code: Option<i32>, output: &str) -> bool {
+pub fn init_ready(exit_code: Option<i32>, output: &str, service: bool) -> bool {
     if exit_code != Some(0) {
         return false;
     }
     serde_json::from_str::<serde_json::Value>(output)
         .ok()
-        .and_then(|record| record.get("service")?.get("ok")?.as_bool())
+        .and_then(|record| {
+            let result = if service {
+                record.get("service")?
+            } else {
+                &record
+            };
+            result.get("ok")?.as_bool()
+        })
         == Some(true)
 }

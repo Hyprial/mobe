@@ -161,6 +161,8 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             uv_tool_dir,
             xdg_data_home,
             user_home: Some(user_home),
+            install_service: std::env::var_os("MOBE_SHELL_NO_SERVICE").as_deref()
+                != Some(std::ffi::OsStr::new("1")),
             install_timeout: std::time::Duration::from_secs(15 * 60),
             init_timeout: STARTUP_TIMEOUT,
         };
