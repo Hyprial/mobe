@@ -7,9 +7,15 @@
 #   through the existing authority invite-reconciliation fixture semantics.
 # - Keeps KP-365 open until the approved P6 closure conditions in
 #   docs/design/org-network-membership-2026-12-11.md §8.7 are met; the
-#   unfinished P6 authority-sweep story (authored, endorsed device row with no
-#   invite) lives in test_guarantor_admission_rejection.py so direct
-#   invitation admission semantics are never weakened.
+#   separate guarantor-only refusal cases live in
+#   test_guarantor_admission_rejection.py.
+# - Marks only the real-sidecar test with locked posix_only("AF_UNIX-path"):
+#   the reused real-sidecar harness binds unixsock-stream / unix: inbound sockets
+#   (_real_sidecar.py:196-203), queries daemon.ps over AF_UNIX
+#   (contract/e2e/_runner_shared/ps.py:22, _daemon_runner.py:534-549), waits on
+#   fcntl.flock teardown (_daemon_runner.py:743-785), and polls labrelay stdout
+#   with select.select (run-tailcat-org-invite-join.py:292). The non-owner
+#   reconciliation regression remains unmarked and portable.
 """Personal Tailnet P0: repeatable KP-365 MEMBER_CONFLICT reproduction tests."""
 
 from __future__ import annotations
@@ -54,7 +60,7 @@ def _relative_tree(root: Path) -> list[str]:
     )
 
 
-@pytest.mark.posix_only("real Tailcat loopback sidecar uses Unix inbound sockets")
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_same_uid_second_device_org_join_returns_member_conflict_without_mutation(
     sidecar_binaries: tuple[str, str],
 ) -> None:

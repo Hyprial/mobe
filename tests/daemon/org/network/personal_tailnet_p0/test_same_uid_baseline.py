@@ -7,14 +7,21 @@
 #   sidecar positive control using the exact same org.fetch(requestMode=
 #   "neighbors") and inspect_local_membership_state probes so unreachability
 #   is never vacuous or sleep-only.
-# - Keeps today's baseline proofs as ordinary passing assertions and marks the
-#   future P1-P3 personal tailnet bootstrap expectation xfail(strict=False)
-#   with a pending story reason.
+# - Keeps today's baseline proofs as ordinary passing assertions under the
+#   2026-12-14 ordinary-organization Tailnet ruling (no personal Tailnet
+#   auto-bootstrap).
 # - Includes deterministic teardown regressions pinning that real_sidecar_pair
 #   registers each IsolatedDaemon immediately after construction, stops and
 #   waits daemons before TemporaryDirectory deletes their sockets/homes (on
 #   both normal return and partial second-daemon startup failure), and always
 #   tears down the labrelay and closes its stdio descriptors.
+# - Marks only the two real-sidecar tests with locked posix_only("AF_UNIX-path"):
+#   the reused real-sidecar harness binds unixsock-stream / unix: inbound sockets
+#   (_real_sidecar.py:196-203), queries daemon.ps over AF_UNIX
+#   (contract/e2e/_runner_shared/ps.py:22, _daemon_runner.py:534-549), waits on
+#   fcntl.flock teardown (_daemon_runner.py:743-785), and polls labrelay stdout
+#   with select.select (run-tailcat-org-invite-join.py:292). The three teardown
+#   regressions remain unmarked and portable.
 """Personal Tailnet P0: isolated same-uid baseline and reachability positive control."""
 
 from __future__ import annotations
@@ -27,7 +34,6 @@ from typing import Any
 import pytest
 
 from mobe.identity import DeviceRecord
-from mobe.kernel import subject_cell_id
 
 from . import _real_sidecar as real_sidecar_mod
 from ._real_sidecar import (
@@ -46,7 +52,7 @@ def sidecar_binaries(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str
     return resolve_sidecar_binaries(tmp_path_factory.mktemp("p0-sidecar-bin"))
 
 
-@pytest.mark.posix_only("real Tailcat loopback sidecar uses Unix inbound sockets")
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_same_uid_bootstrapped_devices_start_isolated_with_no_roster_or_reachability(
     sidecar_binaries: tuple[str, str],
 ) -> None:
@@ -120,7 +126,7 @@ def test_same_uid_bootstrapped_devices_start_isolated_with_no_roster_or_reachabi
         assert probe_ba["cleanAnswers"] >= 3
 
 
-@pytest.mark.posix_only("real Tailcat loopback sidecar uses Unix inbound sockets")
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_different_uid_org_join_reaches_both_ways_positive_control(
     sidecar_binaries: tuple[str, str],
 ) -> None:
@@ -217,37 +223,6 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         )
         assert control_a["memberReady"] is True and control_a["registeredPeerAdmitted"] is True
         assert control_b["memberReady"] is True and control_b["registeredPeerAdmitted"] is True
-
-
-@pytest.mark.posix_only("real Tailcat loopback sidecar uses Unix inbound sockets")
-@pytest.mark.xfail(
-    strict=False,
-    reason="pending: personal-tailnet-p1-p3-auto-bootstrap-for-user-cell-id",
-)
-def test_same_uid_device_bootstraps_personal_tailnet_keyed_by_user_cell_id(
-    sidecar_binaries: tuple[str, str],
-) -> None:
-    """Unfinished P1-P3 story: serving start ensures a personal tailnet keyed by user cell id."""
-
-    owner = "alice-p0-personal"
-    user_id = "ou_44444444444444448444444444444444"
-    personal_tailnet_id = subject_cell_id("user", f"u.{user_id}")
-    with real_sidecar_pair(
-        sidecar_binaries,
-        owner_a=owner,
-        user_id_a=user_id,
-        owner_b=owner,
-        user_id_b=user_id,
-    ) as (node_a, node_b, modules):
-        auth = modules["auth"]
-        state_a = auth.inspect_local_membership_state(
-            node_a.home, node_a.daemon.ps(), space_id=personal_tailnet_id
-        )
-        state_b = auth.inspect_local_membership_state(
-            node_b.home, node_b.daemon.ps(), space_id=personal_tailnet_id
-        )
-        assert state_a["rosterPresent"] is True and state_a["memberReady"] is True
-        assert state_b["rosterPresent"] is True and state_b["memberReady"] is True
 
 
 def _install_fake_teardown_harness(
