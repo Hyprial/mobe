@@ -4,10 +4,8 @@
 # - Admitted root authorities send precisely the confirmed tailnet-shutdown
 #   request and retain the closed roster (tailnet_closed=True,
 #   tailnet_forgotten=False).
-# - Inherited SubSpace bindings (owns_network=False) perform zero sidecar RPC
+# - Inherited non-owning bindings (owns_network=False) perform zero sidecar RPC
 #   and return tailnet_phase="inherited", tailnet_closed=False.
-# - Personal bindings (kind="personal") fail closed with zero sidecar RPC
-#   because no single device is authorized to destroy the whole account network.
 """Authority-side tailnet shutdown operation."""
 
 from __future__ import annotations
@@ -42,13 +40,7 @@ def destroy_tailnet(
     if not isinstance(op.operation_id, str) or not op.operation_id:
         raise ValueError("operation_id must be a non-empty string")
 
-    if target.kind == "personal":
-        raise ForwardingSidecarError(
-            "A personal device cannot destroy the whole account tailnet.",
-            code="ORG_ACTION_NOT_AUTHORIZED",
-        )
-
-    if target.kind == "sub" or not target.owns_network:
+    if not target.owns_network:
         return DestroyReceipt(
             target=target,
             operation_id=op.operation_id,

@@ -32,7 +32,7 @@ import threading
 import time
 from typing import Any
 
-from mobe.core.runtime.ports import RootSpace
+from mobe.core.runtime.ports import Scope
 from mobe.identity import (
     ACTION_INVITE,
     ACTION_READ,
@@ -134,7 +134,7 @@ def authority_server_public(service: Any, tailnet_id: str) -> str:
 
     from ..service import OrgNetworkError
 
-    snapshot = service._tailnet_status(service._bind_scope(RootSpace(space_id=tailnet_id)))
+    snapshot = service._tailnet_status(service._bind_scope(Scope(local_scope_id=tailnet_id)))
     if snapshot.source == "unavailable":
         raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
     row = snapshot.tailnet(tailnet_id)
@@ -312,7 +312,7 @@ def _require_live_mailbox_authority(service: Any, org: str, tailnet_id: str) -> 
     bind_fn = getattr(service, "_bind_scope", None)
     if not callable(status_fn) or not callable(bind_fn):
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", f"org {org!r} tailnet authority unavailable")
-    snapshot = status_fn(bind_fn(RootSpace(space_id=tailnet_id)))
+    snapshot = status_fn(bind_fn(Scope(local_scope_id=tailnet_id)))
     if snapshot.source == "unavailable":
         raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
     table = snapshot.tailnet(tailnet_id)

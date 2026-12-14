@@ -1,8 +1,7 @@
 # Organization network status contract
 
-Membership records (`agents/<owner>/<agentId>.json`), the
-personal org naming rule and their admission rules are in
-[`membership.md`](membership.md); the frozen shapes are
+Membership records (`agents/<owner>/<agentId>.json`) and their admission rules
+are in [`membership.md`](membership.md); the frozen shapes are
 `contract/fixtures/org-membership/{records,admission}.json`.
 
 `org.network` is a best-effort view with three independent panes:
@@ -180,7 +179,7 @@ A member leaving an org (`org.leave`, CLI `mobe org leave`) runs in
 Tailnet authority as `authorityDeviceId`, an `operationId` and `deviceIds`.
 `tailnetUnchanged` reflects whether local network teardown will happen: it is
 `false` when leaving a root org whose Tailnet is not referenced by any other
-joined org on this device, and `true` for a sub-org, personal target, or a
+joined org on this device, and `true` for a sub-org or a
 root org whose Tailnet is still referenced by another joined org on this
 device. For a root org `deviceIds` lists this node's active device in the
 org's Tailnet; it is `[]` when there is none and for a sub-org. A confirmation

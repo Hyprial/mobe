@@ -1,15 +1,14 @@
 # Org membership records (post-OC4 / J10 / J21 / J22)
 
-Shapes and rules for the membership storage foundation after personal-org
-removal. Frozen historical fixtures:
-`contract/fixtures/org-membership/records.json` and `admission.json`.
-Rulings: `CONTRACT-OC0-v4.md` §5, §8.1 (J10, J21, J22).
+Shapes and rules for the work-only organization membership storage foundation.
+Frozen fixtures: `contract/fixtures/org-membership/records.json` and
+`admission.json`. Rulings: `CONTRACT-OC0-v4.md` §5, §8.1 (J10, J21, J22).
 
 ## Work-only organizations and local owner storage
 
 - Only `work` organizations (`group-<slug>`) exist. A node with zero joined
   organizations has a legal empty `org.list` (`orgs: []`) and no synthetic
-  default or personal organization is created.
+  default organization is created.
 - Every agent may belong to zero or more work organizations; leaving the final
   organization is valid and leaves the agent unassigned.
 - Owner-scoped protected records (model credentials, grants, and owner-store
@@ -26,8 +25,8 @@ Rulings: `CONTRACT-OC0-v4.md` §5, §8.1 (J10, J21, J22).
 - Record: `schemaVersion`, `agent`, `owner`, `agentId`, `role` (`member`),
   `state` (`requested` | `approved` | `removed`), `addedBy`, `addedAt`, plus
   `removedBy`/`removedAt` for a tombstone. Optional migration `origin` is
-  `migrated-from-context` or `migrated-personal`; it does not grant write authority.
-  Old records without `origin` remain valid. Other unknown fields are refused.
+  `migrated-from-context`; it does not grant write authority. Old records
+  without `origin` remain valid. Other unknown fields are refused.
 - The row's `agent` URI must name its `owner`; a mismatch is refused, not
   normalized.
 - Writes are compare-and-set on the document version. Deletion is a tombstone;

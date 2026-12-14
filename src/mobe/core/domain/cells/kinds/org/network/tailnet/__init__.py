@@ -40,10 +40,8 @@ from mobe.core.runtime.ports import (
     RedeemInvite,
     ResumeReceipt,
     RevokeRequest,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
-    UserCell,
 )
 from mobe.identity import directory_owner_principal
 from mobe.kernel import ipc_errors
@@ -99,15 +97,16 @@ class TailnetLifecycle:
         port = self._tailnet_port()
         if sub_context is not None:
             binding = port.bind(
-                SubSpace(
-                    space_id=space.space_id,
-                    root_space_id=sub_context.tailnet_id,
-                    parent_space_id=sub_context.parent_space_id,
+                Scope(
+                    local_scope_id=space.space_id,
+                    tailnet_id=sub_context.tailnet_id,
+                    owns_network=False,
+                    parent_scope_id=sub_context.parent_space_id,
                 )
             )
             seed = AuthoritySeed()
         else:
-            binding = port.bind(RootSpace(space_id=space.space_id))
+            binding = port.bind(Scope(local_scope_id=space.space_id))
             roster = self._owner_cell_roster(space.name.removeprefix("group-"))
             seed = AuthoritySeed(roster=roster)
         op = Op(
@@ -139,9 +138,13 @@ class TailnetLifecycle:
         )
         if parent_org is not None or tailnet_id != resolved_space_id:
             return self._bind_scope(
-                SubSpace(space_id=resolved_space_id, root_space_id=tailnet_id)
+                Scope(
+                    local_scope_id=resolved_space_id,
+                    tailnet_id=tailnet_id,
+                    owns_network=False,
+                )
             )
-        return self._bind_scope(RootSpace(space_id=resolved_space_id))
+        return self._bind_scope(Scope(local_scope_id=resolved_space_id))
 
     def _resolve_leave_target(
         self,
@@ -150,16 +153,13 @@ class TailnetLifecycle:
         space_id=None,
         parent_org=None,
         tailnet_id=None,
-        kind=None,
+        owns_network=None,
     ) -> Binding:
-        if kind == "personal":
-            uid = space_id or self._owner
-            return self._bind_scope(UserCell(uid=uid))
         if (
-            parent_org is None
+            owns_network is None
+            and parent_org is None
             and tailnet_id is None
             and space_id is not None
-            and kind is None
         ):
             from ..create.sub_org import effective_tailnet_id, sub_org_binding
 
@@ -169,40 +169,56 @@ class TailnetLifecycle:
             tailnet_id = effective_tailnet_id(
                 self._fs, self._home, org, space_id=space_id
             )
-        if kind == "sub" or (
-            parent_org is not None and space_id is not None and tailnet_id == space_id
-        ):
-            if space_id is not None and tailnet_id is not None and tailnet_id != space_id:
+        inherited = (
+            owns_network is False
+            or parent_org is not None
+            or (
+                isinstance(tailnet_id, str)
+                and isinstance(space_id, str)
+                and tailnet_id != space_id
+            )
+        )
+        if inherited:
+            if (
+                isinstance(space_id, str)
+                and space_id
+                and isinstance(tailnet_id, str)
+                and tailnet_id
+                and tailnet_id != space_id
+            ):
                 return self._bind_scope(
-                    SubSpace(space_id=space_id, root_space_id=tailnet_id)
+                    Scope(
+                        local_scope_id=space_id,
+                        tailnet_id=tailnet_id,
+                        owns_network=False,
+                    )
                 )
-            fallback_id = tailnet_id or space_id or ""
             return Binding(
-                kind="sub",
-                local_scope_id=space_id or fallback_id,
-                network_owner_id=fallback_id,
-                tailnet_id=fallback_id,
+                local_scope_id=space_id if isinstance(space_id, str) else "",
+                network_owner_id="",
+                tailnet_id="",
                 owns_network=False,
             )
-        if parent_org is not None or (
-            tailnet_id is not None and space_id is not None and tailnet_id != space_id
-        ):
-            return self._bind_scope(
-                SubSpace(
-                    space_id=space_id or "",
-                    root_space_id=tailnet_id or "",
-                )
-            )
-        effective = space_id if isinstance(space_id, str) and space_id else (tailnet_id or "")
-        return self._bind_scope(RootSpace(space_id=effective))
+        effective = (
+            space_id
+            if isinstance(space_id, str) and space_id
+            else (tailnet_id if isinstance(tailnet_id, str) else "")
+        )
+        return self._bind_scope(Scope(local_scope_id=effective))
 
     def _resolve_join_target(self, parsed) -> Binding:
         from ..create.sub_org import link_tailnet_id
 
         tailnet_id = link_tailnet_id(parsed)
         if parsed.space_id != tailnet_id:
-            return self._bind_scope(SubSpace(parsed.space_id, tailnet_id))
-        return self._bind_scope(RootSpace(tailnet_id))
+            return self._bind_scope(
+                Scope(
+                    local_scope_id=parsed.space_id,
+                    tailnet_id=tailnet_id,
+                    owns_network=False,
+                )
+            )
+        return self._bind_scope(Scope(local_scope_id=tailnet_id))
 
     def _redeem_tailnet(self, parsed):
         from ..service import OrgNetworkError
@@ -298,7 +314,7 @@ class TailnetLifecycle:
 
     def _pending_self_leave_owners(self, tailnet_id):
         return self._tailnet_port().pending_self_leaves(
-            self._bind_scope(RootSpace(space_id=tailnet_id))
+            self._bind_scope(Scope(local_scope_id=tailnet_id))
         )
 
     def _removal(
@@ -323,13 +339,16 @@ class TailnetLifecycle:
         parent_org, _ = sub_org_binding(
             self._fs, self._home, org, space_id=space.space_id
         )
-        tailnet_id = effective_tailnet_id(
+        resolved_tailnet_id = effective_tailnet_id(
             self._fs, self._home, org, space_id=space.space_id
         )
         target = self._resolve_leave_target(
-            org, space_id=space.space_id, parent_org=parent_org, tailnet_id=tailnet_id,
+            org,
+            space_id=space.space_id,
+            parent_org=parent_org,
+            tailnet_id=resolved_tailnet_id,
         )
-        tailnet_id = target.tailnet_id
+        tailnet_id = target.tailnet_id or resolved_tailnet_id
         port = self._tailnet_port()
 
         def upper():
@@ -363,7 +382,7 @@ class TailnetLifecycle:
                 for sid in (space.space_id, acl.space_id)
             }
 
-        if not (target.kind == "root" and target.owns_network):
+        if not target.owns_network:
             self.require_roster_write_authority(org, space.space_id)
             if process_leave:
                 upper()

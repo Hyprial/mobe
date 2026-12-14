@@ -664,10 +664,10 @@ def test_mailbox_adapter_real_go_sidecar_stdio_interop(tmp_path: Path) -> None:
                 },
             )
             from mobe.core.edge.services.tailnet import TailnetService
-            from mobe.core.runtime.ports import InviteGrant, Op, RootSpace
+            from mobe.core.runtime.ports import InviteGrant, Op, Scope
 
             auth_tailnet = TailnetService(home=auth_dir, rpc=auth_ctrl.membership_request)
-            tn_target = auth_tailnet.bind(RootSpace("tn-real"))
+            tn_target = auth_tailnet.bind(Scope(local_scope_id="tn-real"))
             verified_sub = "sub-oidc-9876"
             expiry = int(time.time() * 1000) + 1_200_000
             created = auth_tailnet.invite(

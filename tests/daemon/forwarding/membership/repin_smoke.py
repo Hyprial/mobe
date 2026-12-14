@@ -18,7 +18,7 @@ from mobe.core.edge.services.forwarding.controller import ForwardingSidecarContr
 from mobe.core.edge.services.forwarding.membership.maintenance import TailnetMaintenance
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError
 from mobe.core.edge.services.tailnet import TailnetService
-from mobe.core.runtime.ports import RevokeRequest, RootSpace
+from mobe.core.runtime.ports import RevokeRequest, Scope
 from mobe.identity import address_path, device_key_path
 
 
@@ -66,7 +66,7 @@ def run(binary: Path, relay_binary: Path):
                 'members': rows, 'migration': {'source': 'directory-0.5.5',
                                               'sourceDigest': 'a' * 64, 'completed': True}})
             tailnet = TailnetService(home=root / 'old', rpc=controllers[0].membership_request)
-            space_target = tailnet.bind(RootSpace(space_id='space'))
+            space_target = tailnet.bind(Scope(local_scope_id='space'))
             upper_calls = []
 
             def run_remove(*, confirmed: bool, operation_id: str | None = None, device_ids: list[str] | None = None):

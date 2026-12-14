@@ -823,14 +823,14 @@ def _is_local_authority_space(app: Any, fs: Any, home: Path, space: Any) -> bool
 
 
 def _is_live_tailnet_authority(app: Any, tailnet_id: str) -> bool:
-    from mobe.core.runtime.ports import RootSpace
+    from mobe.core.runtime.ports import Scope
 
     tailnet = getattr(app, "_tailnet_service", None)
     node_id = getattr(app, "node_id", None)
     if tailnet is None or not isinstance(node_id, str) or not node_id:
         return False
     try:
-        snapshot = tailnet.status(tailnet.bind(RootSpace(tailnet_id)), deadline=2.0)
+        snapshot = tailnet.status(tailnet.bind(Scope(local_scope_id=tailnet_id)), deadline=2.0)
     except Exception:  # noqa: BLE001
         return False
     table = snapshot.tailnet(tailnet_id)

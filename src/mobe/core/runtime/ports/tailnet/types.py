@@ -12,6 +12,12 @@
 #   bound issuance (bound_owner, bound_subject, bound_client_public) so a
 #   partially bound grant cannot downgrade to an unbound bearer link; wire-level
 #   validation lives in core/edge/services/tailnet/.
+# Decision record (tailnet-no-divergence A2, 2026-12-14):
+# - Retired BindingKind, Binding.kind, UserCell, RootSpace, and SubSpace in
+#   favor of a single neutral topological Scope(local_scope_id, tailnet_id,
+#   owns_network, parent_scope_id) and neutral Binding without a kind field.
+# - Binding enforces owning-scope ID equality in __post_init__ so an owning
+#   binding cannot reference a distinct or empty network.
 """Cross-layer immutable value types for tailnet bind, status, create, invite, and join."""
 
 from __future__ import annotations
@@ -21,7 +27,6 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
 
-BindingKind = Literal["root", "sub", "personal"]
 SnapshotSource = Literal["sidecar", "unavailable"]
 JoinStage = Literal["any", "pending", "complete"]
 
@@ -58,45 +63,40 @@ class TailnetError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class RootSpace:
-    """Trusted committed root organization directory space scope."""
+class Scope:
+    """Neutral topological scope input for binding to a tailnet."""
 
-    space_id: str
-
-
-@dataclass(frozen=True, slots=True)
-class SubSpace:
-    """Trusted committed child or grandchild organization directory space scope."""
-
-    space_id: str
-    root_space_id: str
-    parent_space_id: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class UserCell:
-    """Trusted committed personal user-cell scope identified by uid."""
-
-    uid: str
-    cell_id: str | None = None
-
-
-Scope = RootSpace | SubSpace | UserCell
+    local_scope_id: str
+    tailnet_id: str | None = None
+    owns_network: bool = True
+    parent_scope_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Binding:
-    """Immutable scope-to-tailnet binding derived from committed metadata."""
+    """Immutable scope-to-tailnet binding derived from committed topology."""
 
-    kind: BindingKind
     local_scope_id: str
     network_owner_id: str
     tailnet_id: str
     owns_network: bool
 
+    def __post_init__(self) -> None:
+        if not isinstance(self.owns_network, bool):
+            raise TypeError("owns_network must be a bool")
+        if self.owns_network:
+            for label, value in (
+                ("local_scope_id", self.local_scope_id),
+                ("network_owner_id", self.network_owner_id),
+                ("tailnet_id", self.tailnet_id),
+            ):
+                if not isinstance(value, str) or not value or value.strip() != value:
+                    raise ValueError(f"{label} must be a non-empty trimmed string")
+            if self.local_scope_id != self.tailnet_id or self.network_owner_id != self.tailnet_id:
+                raise ValueError("owning binding must match local_scope_id, network_owner_id, and tailnet_id")
+
     def to_dict(self) -> dict[str, Any]:
         return {
-            "kind": self.kind,
             "localScopeId": self.local_scope_id,
             "networkOwnerId": self.network_owner_id,
             "tailnetId": self.tailnet_id,
@@ -390,7 +390,6 @@ __all__ = [
     "AllLocal",
     "AuthoritySeed",
     "Binding",
-    "BindingKind",
     "CreateReceipt",
     "DeviceKeyMaterial",
     "InviteGrant",
@@ -405,12 +404,9 @@ __all__ = [
     "Readiness",
     "RedeemInvite",
     "ResumeReceipt",
-    "RootSpace",
     "Scope",
     "SnapshotSource",
     "StatusSelection",
-    "SubSpace",
     "TailnetError",
     "TailnetRow",
-    "UserCell",
 ]

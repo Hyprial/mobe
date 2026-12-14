@@ -36,8 +36,7 @@ from mobe.core.runtime.ports import (
     Binding,
     InviteGrant,
     Op,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
 )
 from mobe.identity import INVITES_DIR, ORG_META_DOC, decode_invite
@@ -113,7 +112,7 @@ class _FakeTailnetPort:
         self.fail_with = fail_with
         self._by_op: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
 
-    def bind(self, scope: RootSpace | SubSpace) -> Binding:
+    def bind(self, scope: Scope) -> Binding:
         return bind_tailnet_scope(scope)
 
     def invite(self, target: Binding, grant: InviteGrant, op: Op) -> _FakeInviteReceipt:
@@ -233,7 +232,7 @@ class _SyntheticOrgService:
             raise OrgNetworkError("MEMBERSHIP_NOT_INITIALIZED", "Tailnet sidecar unavailable.")
         return self._tailnet
 
-    def _bind_scope(self, scope: RootSpace | SubSpace) -> Binding:
+    def _bind_scope(self, scope: Scope) -> Binding:
         return self._tailnet_port().bind(scope)
 
     def _prepare_tailnet(self) -> None:
@@ -327,7 +326,6 @@ def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserve
     assert len(tailnet.calls) == 2
     binding, grant, op = tailnet.calls[0]
     assert binding == Binding(
-        kind="root",
         local_scope_id=root_dir,
         network_owner_id=root_dir,
         tailnet_id=root_dir,
@@ -375,7 +373,6 @@ def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserve
     assert isinstance(sub_reply, IssuedCredentialReply)
     sub_binding, sub_grant, sub_op = tailnet.calls[-1]
     assert sub_binding == Binding(
-        kind="sub",
         local_scope_id=sub_dir,
         network_owner_id=root_dir,
         tailnet_id=root_dir,

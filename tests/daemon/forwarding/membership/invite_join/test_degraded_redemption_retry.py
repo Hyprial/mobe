@@ -19,7 +19,7 @@ from mobe.core.edge.services.tailnet import (
     receipt_path,
     record_degraded_redemption,
 )
-from mobe.core.runtime.ports import InviteGrant, Op, RootSpace
+from mobe.core.runtime.ports import InviteGrant, Op, Scope
 
 from .support import StoreOnlySidecarDouble
 
@@ -52,7 +52,7 @@ def test_retry_degraded_redemption_backoff_and_completion(tmp_path: Path) -> Non
         rpc=authority.membership_request,
         keys=authority.key_port(),
     )
-    target = auth_service.bind(RootSpace(space_id="space-root"))
+    target = auth_service.bind(Scope(local_scope_id="space-root"))
     invite = auth_service.invite(
         target,
         InviteGrant(space_id="space-root", expires_at_ms=authority.now_ms + 600_000),
@@ -111,7 +111,7 @@ def test_retry_degraded_redemption_permanent_and_unexpected_errors(tmp_path: Pat
         keys=authority.key_port(),
     )
     invite = auth_service.invite(
-        auth_service.bind(RootSpace(space_id="space-root")),
+        auth_service.bind(Scope(local_scope_id="space-root")),
         InviteGrant(space_id="space-root", expires_at_ms=authority.now_ms + 600_000),
         Op(operation_id="issue-retry-2"),
     ).to_dict()["invite"]
@@ -180,12 +180,12 @@ def test_retry_degraded_redemption_cleans_up_completed_and_holds_other_stale(
         keys=authority.key_port(),
     )
     inv_live = auth_service.invite(
-        auth_service.bind(RootSpace(space_id="space-live")),
+        auth_service.bind(Scope(local_scope_id="space-live")),
         InviteGrant(space_id="space-live", expires_at_ms=authority.now_ms + 600_000),
         Op(operation_id="issue-live"),
     ).to_dict()["invite"]
     inv_stale = auth_service.invite(
-        auth_service.bind(RootSpace(space_id="space-stale")),
+        auth_service.bind(Scope(local_scope_id="space-stale")),
         InviteGrant(space_id="space-stale", expires_at_ms=authority.now_ms + 600_000),
         Op(operation_id="issue-stale"),
     ).to_dict()["invite"]

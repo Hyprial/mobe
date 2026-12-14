@@ -3,12 +3,15 @@
 #   runtime/ports/tailnet/ declares only Protocols and immutable values.
 # - Pure validation over trusted committed metadata with zero sidecar I/O
 #   and zero mapping tables.
-"""Pure scope-to-binding resolution for root, sub/grandchild, and personal scopes."""
+# Decision record (tailnet-no-divergence A2, 2026-12-14):
+# - Accepts only the neutral Scope(local_scope_id, tailnet_id, owns_network,
+#   parent_scope_id) representation and fails closed on incomplete, self-
+#   referential, or ownership-mismatched topology inputs.
+"""Pure neutral scope-to-binding topology validation."""
 
 from __future__ import annotations
 
-from mobe.core.runtime.ports import Binding, RootSpace, Scope, SubSpace, UserCell
-from mobe.kernel import subject_cell_id
+from mobe.core.runtime.ports import Binding, Scope
 
 
 def _require_trimmed(value: object, label: str) -> str:
@@ -18,65 +21,42 @@ def _require_trimmed(value: object, label: str) -> str:
 
 
 def bind(scope: Scope) -> Binding:
-    """Resolve committed root, sub/grandchild, or personal scope to a Binding."""
-    if isinstance(scope, RootSpace):
-        space_id = _require_trimmed(scope.space_id, "space_id")
+    """Resolve one neutral topological Scope to an immutable Binding."""
+    if not isinstance(scope, Scope):
+        raise TypeError(f"unsupported tailnet scope: {type(scope).__name__}")
+    if not isinstance(scope.owns_network, bool):
+        raise TypeError("owns_network must be a bool")
+    local_scope_id = _require_trimmed(scope.local_scope_id, "local_scope_id")
+    if scope.owns_network:
+        if scope.parent_scope_id is not None:
+            raise ValueError("owning scope must not specify parent_scope_id")
+        if scope.tailnet_id is not None:
+            tailnet_id = _require_trimmed(scope.tailnet_id, "tailnet_id")
+            if tailnet_id != local_scope_id:
+                raise ValueError("owning scope tailnet_id must match local_scope_id")
+        else:
+            tailnet_id = local_scope_id
         return Binding(
-            kind="root",
-            local_scope_id=space_id,
-            network_owner_id=space_id,
-            tailnet_id=space_id,
+            local_scope_id=local_scope_id,
+            network_owner_id=tailnet_id,
+            tailnet_id=tailnet_id,
             owns_network=True,
         )
-    if isinstance(scope, SubSpace):
-        space_id = _require_trimmed(scope.space_id, "space_id")
-        root_space_id = _require_trimmed(scope.root_space_id, "root_space_id")
-        if root_space_id == space_id:
+    tailnet_id = _require_trimmed(scope.tailnet_id, "tailnet_id")
+    if tailnet_id == local_scope_id:
+        raise ValueError("inherited scope tailnet_id must differ from local_scope_id")
+    if scope.parent_scope_id is not None:
+        parent_scope_id = _require_trimmed(scope.parent_scope_id, "parent_scope_id")
+        if parent_scope_id == local_scope_id:
             raise ValueError(
-                "sub-space root_space_id must differ from its local space_id"
+                "inherited scope parent_scope_id must differ from local_scope_id"
             )
-        if scope.parent_space_id is not None:
-            parent_space_id = _require_trimmed(scope.parent_space_id, "parent_space_id")
-            if parent_space_id == space_id:
-                raise ValueError(
-                    "sub-space parent_space_id must differ from its local space_id"
-                )
-        return Binding(
-            kind="sub",
-            local_scope_id=space_id,
-            network_owner_id=root_space_id,
-            tailnet_id=root_space_id,
-            owns_network=False,
-        )
-    if isinstance(scope, UserCell):
-        raw = _require_trimmed(scope.uid, "uid")
-        if raw.startswith("user:"):
-            raw = raw.removeprefix("user:")
-        if (
-            not raw
-            or raw.strip() != raw
-            or ":" in raw
-            or any(ch.isspace() for ch in raw)
-        ):
-            raise ValueError("user cell uid must be a valid non-empty subject")
-        subject = raw if raw.startswith("u.") else f"u.{raw}"
-        if subject == "u.":
-            raise ValueError("user cell uid must contain a subject after 'u.'")
-        cell_id = subject_cell_id("user", subject)
-        if scope.cell_id is not None:
-            provided = _require_trimmed(scope.cell_id, "cell_id")
-            if provided != cell_id:
-                raise ValueError(
-                    "user cell_id does not match uid-derived subject cellId"
-                )
-        return Binding(
-            kind="personal",
-            local_scope_id=cell_id,
-            network_owner_id=cell_id,
-            tailnet_id=cell_id,
-            owns_network=True,
-        )
-    raise TypeError(f"unsupported tailnet scope: {type(scope).__name__}")
+    return Binding(
+        local_scope_id=local_scope_id,
+        network_owner_id=tailnet_id,
+        tailnet_id=tailnet_id,
+        owns_network=False,
+    )
 
 
 __all__ = ["bind"]

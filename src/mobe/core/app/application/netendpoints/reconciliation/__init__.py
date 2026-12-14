@@ -10,7 +10,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     AdmissionSeats,
     matches_invitation_issuance,
 )
-from mobe.core.runtime.ports import AllLocal, Op, RootSpace, TailnetPort
+from mobe.core.runtime.ports import AllLocal, Op, Scope, TailnetPort
 from mobe.kernel import canonical_user_uri
 
 from ..org_admission import (
@@ -167,7 +167,7 @@ def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str
     for row in rows:
         if row["state"] != "issued" and row["deviceId"]:
             if table is None:
-                target = service.bind(RootSpace(space_id=network))
+                target = service.bind(Scope(local_scope_id=network))
                 current = service.status(target, deadline=1.0).tailnets
                 if len(current) != 1 or current[0].tailnet_id != network:
                     return ""

@@ -6,7 +6,7 @@ from tests.support.tailnet_membership import confirmation, confirm_removal
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.tailnet import TailnetService
-from mobe.core.runtime.ports import RevokeRequest, RootSpace
+from mobe.core.runtime.ports import RevokeRequest, Scope
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 
@@ -156,7 +156,7 @@ def _run_port_remove(
     operation_id: str | None = None,
     device_ids: list[str] | None = None,
 ):
-    target = service.bind(RootSpace(space_id=tailnet_id))
+    target = service.bind(Scope(local_scope_id=tailnet_id))
     plan = service.prepare_revoke(
         target,
         RevokeRequest(owner=owner),

@@ -360,11 +360,8 @@ def protected_directory_author_allowed(
     use the same stable path key as ``UserStore`` and therefore compare that
     key with the authenticated author's slug.
 
-    The org-membership sections carry their own rule (design §8.1 R2):
+    The org-membership ``agents`` section carries its own rule (design §8.1 R2):
 
-    * ``agents`` in a personal org belongs to the owner's own agents, so the
-      owner writes it; the row's path principal *is* that owner, which is why
-      the plain path rule already says the right thing there.
     * ``agents`` in a work org is an *approval*: only the org owner may write
       it, even when the author owns the agent (no self-approval).
     """
@@ -679,8 +676,8 @@ def is_org_directory_space(name: object) -> bool:
 def org_from_space_name(name: str) -> str | None:
     """Inverse of :func:`org_space_name`; ``None`` when not an org space.
 
-    Personal and future non-org spaces must be ignorable, not fatal, so a
-    non-org name is a ``None`` answer rather than an error.
+    Non-org spaces must be ignorable, not fatal, so a non-org name is a
+    ``None`` answer rather than an error.
     """
     return name if is_org_directory_space(name) else None
 

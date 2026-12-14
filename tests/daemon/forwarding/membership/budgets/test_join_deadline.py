@@ -52,7 +52,7 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     from mobe.core.domain.cells.kinds.org.network.ipc import _request_service
     from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
     from mobe.core.edge.services.forwarding import slots
-    from mobe.core.runtime.ports import RootSpace
+    from mobe.core.runtime.ports import Scope
     from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 
     sidecar = FakeMembershipSidecar(owner="owner", device_id="node", now_ms=None)
@@ -72,7 +72,7 @@ def test_ipc_membership_redial_and_mapping_draw_from_shared_deadline(monkeypatch
     service = _request_service(app)
     clock = [0.0]
     service._join_budget = JoinBudget(clock=lambda: clock[0])
-    target = service._bind_scope(RootSpace("space-1"))
+    target = service._bind_scope(Scope(local_scope_id="space-1"))
     clock[0] = 100
     service._tailnet_status(target)
     service._request_redial()

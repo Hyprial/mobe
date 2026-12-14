@@ -23,17 +23,16 @@ accepted-context digest/mappings, and a SHA-256 source digest before mutation. A
 silently resets the journal. Legacy profiles, context and published OrgFS files
 are not removed or rewritten.
 
-Every known agent needs its owner's personal membership. Work-org residence is
-grandfathered only from the accepted context bytes in a space with explicit org
-metadata; match residents by unique name+node. Human `members`, publisher, current
-org and space owner are not target guesses. Unresolved or ambiguous sources are
-pending. Grandfathered rows use `origin=migrated-from-context`; personal rows use
-`origin=migrated-personal`. Existing valid rows retain their original metadata.
+Work-org residence is grandfathered only from the accepted context bytes in a
+space with explicit org metadata; match residents by unique name+node. Human
+`members`, publisher, current org and space owner are not target guesses.
+Unresolved or ambiguous sources are pending. Grandfathered rows use
+`origin=migrated-from-context`. Existing valid rows retain their original
+metadata.
 
 All writes retain protected-path admission. Only a space owner can create the
 corresponding membership. Foreign-owner records remain pending until projected;
-they are not written by impersonation. Every represented user needs a personal
-space and a visible host row; the current owner's current device must be present.
+they are not written by impersonation.
 
 Memberships use create-only writes. Never overwrite different first-writer
 values, inactive rows or tombstones.
@@ -52,8 +51,7 @@ records or changed content revisions fail instead of re-granting rights.
 
 ## Recovery and readback
 
-Entity checkpoints: `INVENTORY`, `PERSONAL_READY`, `MEMBERSHIPS_WRITTEN`,
-`VERIFIED`, `REPORTED`. Users and agents take the relevant subset. Checkpoints
+Entity checkpoints: `INVENTORY`, `MEMBERSHIPS_WRITTEN`, `VERIFIED`, `REPORTED`. Users and agents take the relevant subset. Checkpoints
 are progress, never readiness proof. Membership readback always reads OrgFS
 directly, without a profile fallback. Durable fences
 include node/document identity and the SHA-256 of the CRDT document update;

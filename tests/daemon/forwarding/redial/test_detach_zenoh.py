@@ -47,7 +47,7 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDire
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 from mobe.core.edge.services.tailnet import TailnetService, bind
-from mobe.core.runtime.ports import LocalReferences, Op, RootSpace
+from mobe.core.runtime.ports import LocalReferences, Op, Scope
 from mobe.core.edge.services.forwarding.slots import bind_peer_slot, slot_store_for_app
 from mobe.core.app.lifecycle.duplicate_watch import DuplicateInstanceWatch
 from mobe.identity import DeviceRecord, write_device_record
@@ -404,7 +404,7 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = bind(RootSpace(space_id="tn-leaving"))
+        target = bind(Scope(local_scope_id="tn-leaving"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
@@ -490,7 +490,7 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = bind(RootSpace(space_id="tn-only"))
+        target = bind(Scope(local_scope_id="tn-only"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
@@ -620,7 +620,7 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
 
         old_session = transport._session
         old_zid = str(old_session.zid())
-        target = bind(RootSpace(space_id="tn-only"))
+        target = bind(Scope(local_scope_id="tn-only"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
             target,
@@ -739,7 +739,7 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
                 time.sleep(0.25)
             return raw_rpc(op, params, timeout=timeout)
 
-        target = bind(RootSpace(space_id="tn-leave"))
+        target = bind(Scope(local_scope_id="tn-leave"))
         leave_service = TailnetService(home=app.mobe_home, rpc=raced_rpc)
 
         def run_detach():

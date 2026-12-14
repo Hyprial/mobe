@@ -279,7 +279,7 @@ def _ready_authority(status: dict[str, Any], tailnet_id: str) -> tuple[str, str]
 
 def refresh_org_admission(app: Any, directory_id: str, space_id: str) -> SpaceAdmissionSnapshot:
     """Pull a newer description after the caller synchronizes the OrgFS roster."""
-    from mobe.core.runtime.ports import RootSpace
+    from mobe.core.runtime.ports import Scope
 
     runtime = app._require_orgfs_runtime()
     fs = runtime.facade
@@ -291,7 +291,7 @@ def refresh_org_admission(app: Any, directory_id: str, space_id: str) -> SpaceAd
     tailnet = getattr(app, "_tailnet_service", None)
     if tailnet is None:
         raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
-    target = tailnet.bind(RootSpace(tailnet_id))
+    target = tailnet.bind(Scope(local_scope_id=tailnet_id))
     if getattr(app, "_forwarding_supervisor", None) is None and tailnet.status(target).source == "unavailable":
         raise OrgFsError("unavailable", {"reason": "admission-authority-unavailable"})
     reply = tailnet.fetch_admission_description(target, space_id)

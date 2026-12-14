@@ -2,7 +2,7 @@
 # - Implements TailnetLeavePort (leave, authority_pin, clear_local_redemption)
 #   inside core/edge/services/tailnet/lifecycle/departure/ without upward
 #   callbacks to OrgFS or Zenoh.
-# - Inherited SubSpace bindings (owns_network=False) or any remaining local
+# - Inherited non-owning bindings (owns_network=False) or any remaining local
 #   reference in LocalReferences produce zero sidecar RPC and zero local state
 #   cleanup.  Only an explicit sidecar MEMBERSHIP_NOT_INITIALIZED reply during
 #   tailnet-forget is treated as absent=True; an unwired/unavailable RPC seam

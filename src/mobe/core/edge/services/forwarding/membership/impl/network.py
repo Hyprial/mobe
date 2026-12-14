@@ -35,7 +35,7 @@ def attach(
     redial: Callable[[], None] | None = None,
 ) -> AttachReceipt:
     """Map peers from the root Tailnet before asking Zenoh to redial."""
-    if target.kind not in ("root", "sub") or not target.tailnet_id:
+    if not target.tailnet_id:
         return AttachReceipt(target=target)
     tailnet_id = target.tailnet_id
     mapped: list[str] = []

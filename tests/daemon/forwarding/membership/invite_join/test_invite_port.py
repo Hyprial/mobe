@@ -1,8 +1,7 @@
 # Decision record (tailnet-module-unification slice 2, 2026-12-12):
 # - Fail-first unit tests for internal immutable typed invite contracts
 #   (InviteGrant, InviteReceipt, TailnetInvitePort, TailnetPort) and
-#   TailnetService.invite over root, inherited sub/grandchild, and personal
-#   bindings.
+#   TailnetService.invite over owning and inherited neutral Scope bindings.
 # - Covers unbound and 3-field device-bound issuance (boundOwner, boundSubject,
 #   boundClientPublic), strict all-three-or-none validation, unchanged v3
 #   invitation envelope, stable operationId replay/conflict, and timeout/error
@@ -21,12 +20,10 @@ from mobe.core.runtime.ports import (
     InviteGrant,
     InviteReceipt,
     Op,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
     TailnetInvitePort,
     TailnetPort,
-    UserCell,
 )
 
 from .support import StoreOnlySidecarDouble, synth_key
@@ -110,7 +107,7 @@ def test_invite_root_unbound_returns_immutable_v3_receipt_and_replays_stably(
     sidecar = StoreOnlySidecarDouble()
     sidecar.seed("space-root")
     service = _make_service(tmp_path, sidecar)
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     expires_at = sidecar.now_ms + 600_000
     grant = InviteGrant(space_id="space-root", expires_at_ms=expires_at)
     op = Op(operation_id="invite-op-root-1", deadline=4.5)
@@ -170,10 +167,11 @@ def test_invite_inherited_sub_binding_selects_root_tailnet_and_local_scope(
     sidecar.seed("space-root")
     service = _make_service(tmp_path, sidecar)
     sub_target = service.bind(
-        SubSpace(
-            space_id="space-team",
-            root_space_id="space-root",
-            parent_space_id="space-dept",
+        Scope(
+            local_scope_id="space-team",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-dept",
         )
     )
     expires_at = sidecar.now_ms + 300_000
@@ -202,7 +200,7 @@ def test_invite_bound_sends_three_binding_fields_and_keeps_v3_envelope_unchanged
     sidecar = StoreOnlySidecarDouble()
     sidecar.seed("space-root")
     service = _make_service(tmp_path, sidecar)
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     expires_at = sidecar.now_ms + 600_000
     client_key = synth_key("derived-bob")
     grant = InviteGrant(
@@ -301,7 +299,7 @@ def test_invite_rejects_invalid_grant_before_sidecar_call(
         raise AssertionError("invalid grant must not reach sidecar")
 
     service = TailnetService(home=tmp_path, rpc=fail_rpc)
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     grant = InviteGrant(**bad_grant_kwargs)
 
     with pytest.raises(TailnetError) as err:
@@ -310,14 +308,14 @@ def test_invite_rejects_invalid_grant_before_sidecar_call(
     assert calls == []
 
 
-def test_invite_preserves_authority_required_unavailable_and_personal_binding(
+def test_invite_preserves_authority_required_unavailable_and_neutral_owning_binding(
     tmp_path: Path,
 ) -> None:
     authority = StoreOnlySidecarDouble(owner="alice", device_id="node-a")
     authority.seed("space-root")
     member = authority.for_peer(owner="bob", device_id="node-b")
     member_service = _make_service(tmp_path / "member", member)
-    target = member_service.bind(RootSpace(space_id="space-root"))
+    target = member_service.bind(Scope(local_scope_id="space-root"))
     grant = InviteGrant(space_id="space-root", expires_at_ms=authority.now_ms + 60_000)
 
     with pytest.raises(TailnetError) as auth_err:
@@ -329,20 +327,20 @@ def test_invite_preserves_authority_required_unavailable_and_personal_binding(
         unavailable_service.invite(target, grant, Op(operation_id="invite-unavail"))
     assert unavail.value.code == "MEMBERSHIP_NOT_INITIALIZED"
 
-    personal_target = member_service.bind(UserCell(uid="u.alice-1"))
-    authority.seed(personal_target.tailnet_id)
+    neutral_target = member_service.bind(Scope(local_scope_id="space-neutral"))
+    authority.seed(neutral_target.tailnet_id)
     auth_service = _make_service(tmp_path / "auth", authority)
-    personal_grant = InviteGrant(
-        space_id=personal_target.local_scope_id,
+    neutral_grant = InviteGrant(
+        space_id=neutral_target.local_scope_id,
         expires_at_ms=authority.now_ms + 60_000,
     )
-    personal_receipt = auth_service.invite(
-        personal_target,
-        personal_grant,
-        Op(operation_id="invite-personal-1"),
+    neutral_receipt = auth_service.invite(
+        neutral_target,
+        neutral_grant,
+        Op(operation_id="invite-neutral-1"),
     )
-    assert personal_receipt.target == personal_target
-    assert personal_receipt.invite["tailnetId"] == personal_target.tailnet_id
+    assert neutral_receipt.target == neutral_target
+    assert neutral_receipt.invite["tailnetId"] == neutral_target.tailnet_id
 
 
 def test_invite_validates_operation_id_and_sidecar_response(tmp_path: Path) -> None:
@@ -352,7 +350,7 @@ def test_invite_validates_operation_id_and_sidecar_response(tmp_path: Path) -> N
         return {"invite": {"version": 2, "tailnetId": "space-root"}}
 
     service = TailnetService(home=tmp_path, rpc=bad_response_rpc)
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     grant = InviteGrant(space_id="space-root", expires_at_ms=1_800_000_000_000)
 
     with pytest.raises(ValueError):

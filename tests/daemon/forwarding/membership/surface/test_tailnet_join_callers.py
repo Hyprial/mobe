@@ -13,7 +13,7 @@ from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.services.forwarding.membership import AttachReceipt
 from mobe.core.edge.services.tailnet import bind, receipt_path
-from mobe.core.runtime.ports import RedeemInvite, ResumeReceipt, RootSpace, SubSpace
+from mobe.core.runtime.ports import RedeemInvite, ResumeReceipt, Scope
 from mobe.identity import ORG_META_DOC, decode_invite
 from tests.daemon.org.network.test_org_network_service import (
     FakeFs, INVITER_ADDRESS, OWN_ADDRESS, Recorder, _create_org_spaces, _invite_link, _service,
@@ -52,7 +52,7 @@ def test_redeem_then_consume_then_announce_and_resume_without_redeeming(joining,
     parsed = decode_invite(_invite_link())
     clock = [0.0]
     service._join_budget = JoinBudget(clock=lambda: clock[0])
-    target = bind(RootSpace(ROOT))
+    target = bind(Scope(local_scope_id=ROOT))
 
     def consume() -> None:
         assert [name for name, _ in sidecar.calls] == ["membership-status", "invite-redeem"]
@@ -112,7 +112,7 @@ def test_child_scope_keeps_root_receipt_and_peer_mapping(joining, tmp_path: Path
     )
     receipt = service._redeem_tailnet(parsed)
     assert receipt.redeemed and receipt.invite_id == invite["inviteId"]
-    target = bind(SubSpace(child, ROOT))
+    target = bind(Scope(local_scope_id=child, tailnet_id=ROOT, owns_network=False))
     assert port.join.call_args.args[0] == target
     assert receipt_path(tmp_path, ROOT).exists()
     assert not receipt_path(tmp_path, child).exists()

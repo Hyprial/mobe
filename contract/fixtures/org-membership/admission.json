@@ -2,8 +2,7 @@
   "description": "Who may write a protected org-membership record (0.5.5.3 O1a).",
   "sections": {
     "agents": {
-      "work org": "author must be the space owner (an admin may approve where the role source resolves one); the agent's owner alone is refused",
-      "personal org": "author and row principal must both be the space owner"
+      "work org": "author must be the space owner (an admin may approve where the role source resolves one); the agent's owner alone is refused"
     }
   },
   "protectedDocId": {

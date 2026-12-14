@@ -65,7 +65,7 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_store_for_app,
     slot_transport,
 )
-from mobe.core.runtime.ports import LocalReferences, RootSpace
+from mobe.core.runtime.ports import LocalReferences, Scope
 if TYPE_CHECKING:
     from mobe.core.runtime.ports import SpaceAdmissionSnapshot
 
@@ -559,12 +559,12 @@ class _ForwardingOpsMixin:
 
     def _org_leave_authority_pin(self, tailnet_id: str) -> str | None:
         service = _ForwardingOpsMixin._require_tailnet_service(self)
-        return service.authority_pin(service.bind(RootSpace(space_id=tailnet_id)))
+        return service.authority_pin(service.bind(Scope(local_scope_id=tailnet_id)))
 
     def _org_leave_clear_redemption(self, tailnet_id: str) -> None:
         service = _ForwardingOpsMixin._require_tailnet_service(self)
         service.clear_local_redemption(
-            service.bind(RootSpace(space_id=tailnet_id)),
+            service.bind(Scope(local_scope_id=tailnet_id)),
             LocalReferences(),
         )
 
