@@ -1,6 +1,7 @@
 """Order authority-local seat removal against existing-member invite consumption."""
 
 from mobe.core.runtime.ports import Binding, Op, Scope, TailnetError
+from mobe.kernel import ipc_errors
 
 from ..request.issuer import replay_bound_invite
 from ..request.store import write_issuance_state
@@ -105,7 +106,7 @@ def withdraw_seat_grants(home, port, target: Binding, rows, *, now_ms, planned=(
                 settled_revision = revision
         except (OrgNetworkError, TailnetError) as error:
             code = error.code if error.code in (
-                "MEMBERSHIP_SIDECAR_TIMEOUT", "MEMBER_CONFLICT", "REVISION_CONFLICT",
+                ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT, "MEMBER_CONFLICT", "REVISION_CONFLICT",
             ) else "AUTHORITY_UNREACHABLE"
             raise OrgNetworkError(code, "Could not settle the seat invitation. Retry removal.") from error
     return settled_revision
