@@ -10,6 +10,24 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [0.5.6.1] - 2026-12-15
+
+### Added
+
+- BetterAuth 组织注册表客户端支持登记组织 UUID，并在登录后发现账号所属的组织（#869）。
+
+### Changed
+
+- Tailnet 采用统一的组织模型。个人默认组织与其他组织共用绑定和生命周期逻辑（#861、#864）。
+- 桌面发布附件保留完整四段版本号。正式 Release 附加签名的 macOS DMG、未签名的 Windows EXE，以及未签名的 Linux AppImage 和 `.deb`，并提供清单与校验和（#875、#884）。
+- 复核已知问题台账，更新处理状态、验证证据和阻塞项（#876）。
+
+### Fixed
+
+- 已有组织成员可用同一账号在第二台设备上兑换一次性邀请并保留原有角色。E2E-034 staging S1 验证通过（KP-365，#865、#888）。
+- 组织注册表发现及默认组织预留成功后，登录可在组织准入仍待处理时完成。daemon 在后台继续准入，加入失败时保留已登录状态（#882）。
+- 修复 macOS 安装包首启及冒烟检查，并收紧候选打包的发布条件（#870、#872）。
+
 ## [0.5.6] - 2026-12-11
 
 ### Fixed
