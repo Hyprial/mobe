@@ -32,43 +32,31 @@ _TERMINAL_CONFLICT_ERRORS = frozenset(
 )
 
 
-def _canonical_uid(value: str) -> str:
+def canonical_uid(value: str) -> str:
     stripped = value.strip()
     return stripped[2:] if stripped.startswith("u.") else stripped
 
 
-def _parse_org_row(
+def parse_org_row(
     raw: Any,
     *,
     expected_creator_uid: str,
+    allow_redacted: bool = False,
 ) -> OrgRegistryRecord:
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or set(raw) != {"id", "type", "creator", "createdAt", "joinAddress"}:
         raise OrgRegistryUnavailable("response-invalid")
-    org_id = raw.get("id")
-    org_type = raw.get("type")
-    creator = raw.get("creator")
-    created_at = raw.get("createdAt")
-    join_address = raw.get("joinAddress")
-    if not is_canonical_uuid4(org_id):
+    org_id = raw["id"]
+    org_type = raw["type"]
+    creator = raw["creator"]
+    created_at = raw["createdAt"]
+    join_address = raw["joinAddress"]
+    if not is_canonical_uuid4(org_id) or org_type not in ("personal", "group"):
         raise OrgRegistryUnavailable("response-invalid")
-    if org_type not in _VALID_TYPES:
-        raise OrgRegistryUnavailable("response-invalid")
-    if not isinstance(creator, str) or not creator.strip() or creator.strip() != creator:
-        raise OrgRegistryUnavailable("response-invalid")
-    if any(ord(ch) < 0x20 for ch in creator):
-        raise OrgRegistryUnavailable("response-invalid")
-    if _canonical_uid(creator) != _canonical_uid(expected_creator_uid):
+    if creator is None:
+        if not allow_redacted or (org_type == "personal" and join_address is not None):
+            raise OrgRegistryUnavailable("creator-mismatch")
+    elif not isinstance(creator, str) or canonical_uid(creator) != canonical_uid(expected_creator_uid):
         raise OrgRegistryUnavailable("creator-mismatch")
-    if type(created_at) is not int or created_at <= 0:
-        raise OrgRegistryUnavailable("response-invalid")
-    if join_address is not None:
-        if (
-            not isinstance(join_address, str)
-            or not join_address.strip()
-            or join_address.strip() != join_address
-            or any(ord(ch) < 0x20 for ch in join_address)
-        ):
-            raise OrgRegistryUnavailable("response-invalid")
     try:
         return OrgRegistryRecord(
             org_id=org_id,
@@ -111,7 +99,7 @@ class BetterAuthOrgRegistryWireContract:
         if status == 201:
             if payload.get("outcome") != "created":
                 raise OrgRegistryUnavailable("response-invalid")
-            record = _parse_org_row(
+            record = parse_org_row(
                 payload.get("org"), expected_creator_uid=expected_creator_uid
             )
             if record.org_id != requested_id or record.org_type != requested_type:
@@ -120,7 +108,7 @@ class BetterAuthOrgRegistryWireContract:
         if status == 200:
             if payload.get("outcome") != "existing":
                 raise OrgRegistryUnavailable("response-invalid")
-            record = _parse_org_row(
+            record = parse_org_row(
                 payload.get("org"), expected_creator_uid=expected_creator_uid
             )
             if record.org_id != requested_id or record.org_type != requested_type:
@@ -131,7 +119,7 @@ class BetterAuthOrgRegistryWireContract:
             if wire_error == "personal_org_exists":
                 if requested_type != "personal":
                     raise OrgRegistryUnavailable("response-invalid")
-                record = _parse_org_row(
+                record = parse_org_row(
                     payload.get("org"), expected_creator_uid=expected_creator_uid
                 )
                 if record.org_type != "personal" or record.org_id == requested_id:

@@ -366,6 +366,7 @@ class IdentityCredentialService(IdentityCredentialPort):
         resolve_principal: Callable[[], Any],
         transport: HttpTransport,
         wire_contract: Any = None,
+        validate_locator: Callable[[str, str, str], None] | None = None,
     ) -> Any:
         """Build a credential-owned ``OrgRegistryClaimPort`` bound to ``home`` and ``transport``."""
 
@@ -383,6 +384,7 @@ class IdentityCredentialService(IdentityCredentialPort):
             ),
             busy=IdentityTransactionBusy,
             wire_contract=wire_contract,
+            validate_locator=validate_locator,
         )
 
     def with_access_token(

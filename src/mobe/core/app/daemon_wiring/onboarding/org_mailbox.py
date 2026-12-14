@@ -36,7 +36,10 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
 )
 from mobe.identity import MailboxPrincipal
 from mobe.kernel import DaemonRequestError, ipc_errors
+from threading import Lock
 import time
+
+from .org_registry import OrgRegistryLifecycle
 
 
 class OrgRequestAdmission:
@@ -44,6 +47,8 @@ class OrgRequestAdmission:
         self.app = app
         self._mailbox_factory = mailbox_factory
         self._registry_claim_factory = registry_claim_factory
+        self.registry_lifecycle = OrgRegistryLifecycle(self) if registry_claim_factory else None
+        self._registry_policy_lock = Lock()
         self._request_mailboxes: dict[tuple, object] = {}
         self._registry_claims: dict[tuple, object] = {}
         self.authority_ports = RequestMailboxPorts(
@@ -89,7 +94,15 @@ class OrgRequestAdmission:
     def set_policy(self, org, accept):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
-        return ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
+        from mobe.core.domain.cells.kinds.org.interface import registry_directory_id
+
+        with self._registry_policy_lock:
+            lifecycle = self.registry_lifecycle
+            space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
+            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
+            if lifecycle is not None:
+                lifecycle.policy_committed(org, accept, space_id)
+            return result
 
     def _request_mailbox(self, bound):
         """One requester mailbox per login session, so its token cache serves every call."""
@@ -111,7 +124,7 @@ class OrgRequestAdmission:
         port = self._registry_claims.get(key)
         if port is None:
             self._registry_claims = {
-                key: self._registry_claim_factory(self.app.mobe_home, self.principal)
+                key: self._registry_claim_factory(self.app.mobe_home, lambda: bound)
             }
             port = self._registry_claims[key]
         return port

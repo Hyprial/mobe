@@ -86,6 +86,7 @@ from mobe.core.runtime.ports import (
     Scope,
     TailnetError,
 )
+from mobe.identity import org_space_name
 from mobe.kernel import atomic_json_write
 
 from .sub_orgs import (
@@ -123,6 +124,21 @@ def _read_journal(path: Path) -> dict[str, Any] | None:
 
 def _tombstone_committed(operation: dict[str, Any] | None) -> bool:
     return operation is not None and operation.get("orgfsReceipt") == "committed"
+
+
+def committed_org_deletion(
+    home: Path, org: str, *, operation_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Project the confirmed OrgFS tombstone from the ordinary deletion journal."""
+
+    operation = _read_journal(deletion_journal_path(home, org_space_name(org)))
+    if (
+        operation is None or operation.get("org") != org
+        or (operation_id is not None and operation.get("operationId") != operation_id)
+        or not _tombstone_committed(operation)
+    ):
+        return None
+    return _public(operation)
 
 
 def _refuse_live_sub_orgs(service: Any, org: str, space_id: str) -> None:

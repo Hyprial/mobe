@@ -167,7 +167,7 @@ class OrgRegistryRecord:
 
     org_id: str
     org_type: OrgRegistryType
-    creator: str
+    creator: str | None
     created_at_ms: int
     join_address: str | None = None
 
@@ -176,9 +176,14 @@ class OrgRegistryRecord:
             raise ValueError("org_id must be a canonical lowercase UUID4")
         if self.org_type not in _VALID_TYPES:
             raise ValueError("org_type must be 'personal' or 'group'")
-        _require_non_empty_text("creator", self.creator, max_len=_MAX_ID_LEN)
+        _optional_trimmed_text("creator", self.creator, max_len=_MAX_ID_LEN)
         _require_positive_int("created_at_ms", self.created_at_ms)
         _optional_trimmed_text("join_address", self.join_address, max_len=_MAX_ADDRESS_LEN)
+
+    @property
+    def is_default_for_creator(self) -> bool:
+        """Whether the row is the current account's default registration."""
+        return self.org_type == "personal" and self.creator is not None
 
 
 @dataclass(frozen=True, slots=True)

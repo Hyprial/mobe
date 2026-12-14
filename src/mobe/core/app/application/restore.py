@@ -827,6 +827,10 @@ class _RestoreMixin:
         # #1803: PAC is restored, so a held graph can be aged and reminded.
         # Its own failure is logged and never undoes a finished restore.
         self._start_held_reminder()
+        discover = getattr(self, "_organization_discovery_after_restore", None)
+        if discover is not None and not self.stop_event.is_set():
+            self._organization_discovery_after_restore = None
+            discover()
 
     def _restore_provider_auth(self) -> None:
         """Re-open broken provider-auth episodes after a daemon restart.

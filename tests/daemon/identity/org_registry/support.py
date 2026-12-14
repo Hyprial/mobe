@@ -52,6 +52,9 @@ class FakeOrgRegistryState:
     token_requests: list[dict[str, str]] = field(default_factory=list)
     claim_requests: list[dict[str, Any]] = field(default_factory=list)
     next_claim_override: list[tuple[int, Any, dict[str, str]]] = field(default_factory=list)
+    registry_response: tuple[int, Any] = field(default_factory=lambda: (200, {"orgs": []}))
+    registry_routes: dict[tuple[str, str], tuple[int, Any]] = field(default_factory=dict)
+    registry_requests: list[tuple[str, str, str, Any]] = field(default_factory=list)
     delay_claim_seconds: float = 0.0
     access_token_ttl: int = 120
     fail_token_status: int | None = None
@@ -96,6 +99,8 @@ class FakeBetterAuthOrgRegistryServer:
 
             def do_GET(self) -> None:
                 path = urlsplit(self.path).path
+                if self._registry_route("GET", path, None):
+                    return
                 if path == "/.well-known/openid-configuration":
                     self._send_json(
                         200,
@@ -114,6 +119,8 @@ class FakeBetterAuthOrgRegistryServer:
                 path = urlsplit(self.path).path
                 length = int(self.headers.get("Content-Length", "0"))
                 raw = self.rfile.read(length) if length > 0 else b""
+                if self._registry_route("POST", path, raw):
+                    return
                 if path == "/oauth2/token":
                     self._handle_token(raw)
                     return
@@ -121,6 +128,24 @@ class FakeBetterAuthOrgRegistryServer:
                     self._handle_claim(raw)
                     return
                 self._send_json(404, {"error": "not_found"})
+
+            def _registry_route(self, method: str, path: str, raw: bytes | None) -> bool:
+                outcome = state.registry_routes.get((method, path))
+                if method == "GET" and path == "/api/auth/mobe/org-registry/orgs":
+                    outcome = state.registry_response
+                if outcome is None and method == "POST" and path.endswith("/members/self"):
+                    org_id = path.split("/")[-3]
+                    if org_id in state.orgs_by_id:
+                        outcome = (201, {"orgId": org_id, "memberUid": UID, "created": True})
+                if outcome is None:
+                    return False
+                auth = self.headers.get("Authorization", "")
+                state.registry_requests.append((method, path, auth, json.loads(raw) if raw else None))
+                if auth.removeprefix("Bearer ") not in state.active_tokens:
+                    self._send_json(401, {"error": "invalid_token"})
+                else:
+                    self._send_json(*outcome)
+                return True
 
             def _handle_token(self, raw: bytes) -> None:
                 form = {
@@ -318,6 +343,7 @@ def make_registry_claim_port(
     owner: str = OWNER,
     generation: int | None = 1,
     transport: HttpTransport | None = None,
+    validate_locator=None,
 ):
     from mobe.identity import IdentityCredentialService, MailboxPrincipal
 
@@ -327,4 +353,5 @@ def make_registry_claim_port(
             issuer=issuer, uid=uid, owner=owner, generation=generation
         ),
         transport=transport or HttpTransport(),
+        validate_locator=validate_locator,
     )

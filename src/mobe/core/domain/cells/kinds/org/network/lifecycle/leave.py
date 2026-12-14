@@ -182,10 +182,10 @@ def _leave_target_from_operation(service: Any, receipt: dict[str, Any], binding:
 
 def _write_and_publish_leave_request(
     service: Any, receipt: dict[str, Any], binding: dict[str, Any]
-) -> None:
+) -> bool:
     space_id = receipt["spaceId"]
     if not any(space.space_id == space_id for space in service._fs.spaces()):
-        return
+        return False
     record: dict[str, Any] = {
         "org": receipt["org"],
         "user": service._owner,
@@ -200,11 +200,12 @@ def _write_and_publish_leave_request(
         service._store.put_leave_request(receipt["org"], service._owner, record)
     except Exception as error:
         if getattr(error, "code", None) in {"unknown-space", "not-a-member"}:
-            return
+            return False
         raise
     flush = getattr(service._fs, "flush_broadcasts", None)
     if callable(flush):
         flush(space_id, timeout=5.0)
+    return True
 
 
 def settle_leave(service: Any, org: str, operation_id: str) -> None:
@@ -219,7 +220,10 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
     if receipt["phase"] != "orgfs-pending":
         _stale()
     target = _leave_target_from_operation(service, receipt, binding)
-    _write_and_publish_leave_request(service, receipt, binding)
+    if not binding.get("requestCommitted") and _write_and_publish_leave_request(service, receipt, binding):
+        binding = {**binding, "requestCommitted": True}
+        operation = {**operation, "binding": binding}
+        _save(path, operation)
     if service._discard_member_replicas is None:
         raise OrgNetworkError("unavailable", "Local organization replica cleanup is unavailable.")
     if not isinstance(binding.get("ownsNetwork"), bool):
@@ -299,6 +303,29 @@ def complete_leave(service: Any, org: str, operation_id: str) -> dict[str, Any]:
     receipt = {**receipt, "phase": "complete"}
     _save(path, {**operation, "receipt": receipt})
     return receipt
+
+
+def committed_account_leave(home: Path, org: str, owner: str, node_id: str) -> str | None:
+    """Return the directory UUID of a completed, positively recorded human departure."""
+
+    try:
+        saved = _load(_path(home, org))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(saved, dict):
+        return None
+    receipt, binding = saved.get("receipt"), saved.get("binding")
+    if not isinstance(receipt, dict) or not isinstance(binding, dict):
+        return None
+    space_id = receipt.get("spaceId")
+    if (
+        receipt.get("phase") == "complete" and receipt.get("owner") == owner
+        and receipt.get("org") == org and binding.get("nodeId") == node_id
+        and binding.get("requestCommitted") is True and binding.get("memberAddedAt")
+        and isinstance(space_id, str)
+    ):
+        return space_id
+    return None
 
 
 def leave_org(

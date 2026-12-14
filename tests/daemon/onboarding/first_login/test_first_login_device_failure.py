@@ -197,3 +197,18 @@ def test_committed_login_has_a_zero_member_cell_before_device_readiness(open_dri
     assert cell.kind == "user" and cell.members == ()
     assert cell.authority == "user:u." + uid
     assert cell.params == {"user.issuer": ISSUER}
+
+
+def test_first_login_keeps_authenticated_receipt_while_discovery_is_pending(open_driven):
+    running = open_driven(provisioner=RecordingDevice())
+    begin_serving(running)
+    assert running.wait() == "promote"
+    controller = running.host.dispatcher.first_login
+    scheduled = []
+    controller.promoted(complete=lambda: scheduled.append("committed"), schedule_discovery=scheduled.append)
+    assert scheduled == ["committed", controller.latest()]
+    run = scheduled[1]
+    assert run.completion()["stage"] == "starting"
+    run.stop("ORG_REGISTRY_UNAVAILABLE")
+    assert run.completion()["device"]["ready"] is True
+    assert run.completion()["failure"]["code"] == "ORG_REGISTRY_UNAVAILABLE"

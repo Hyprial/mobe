@@ -46,6 +46,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.app.onboarding.lifecycle.identity import AUTH_FAILURE_MESSAGES
+from mobe.identity import OrgRegistryUnavailable
 from mobe.kernel import ipc_errors
 
 __all__ = [
@@ -65,6 +66,8 @@ _DEFAULT_CODE = ipc_errors.DAEMON_ERROR
 _GENERIC = "the first login stopped before the daemon was serving"
 _MESSAGES = {
     **AUTH_FAILURE_MESSAGES,
+    OrgRegistryUnavailable.code: "organization discovery could not complete after sign-in",
+    ipc_errors.ORG_REQUESTS_CLOSED: "the default organization has no published join locator",
     ipc_errors.DEVICE_ENSURE_FAILED: "the device could not be registered during this login",
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN: "the device registration outcome is unknown",
     ipc_errors.IDENTITY_UNBOUND: "the committed identity has no readable device record",

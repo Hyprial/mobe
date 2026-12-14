@@ -96,6 +96,7 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     lookup_owner_org_cell,
     owner_org_cell_bound,
 )
+from .lifecycle.registry import org_registry_changed, registry_teardown_failed, removed_human_uid
 
 JOIN_REDIAL_WAIT_SECONDS = 10.0
 
@@ -440,14 +441,18 @@ def ipc_org_create(app: Any, params: JsonObject) -> dict:
     parent = None if parent_value is None else _required_string(parent_value, "parent")
     actors = _org_actors(app)
     try:
+        claim = None
         if _is_isolated_unclaimed_fixture(app):
             with actors.use_org(org) as actor:
                 result = actor.org_create(parent=parent)
         else:
-            result, _claim = _run_off_turn_create_claim(
+            result, claim = _run_off_turn_create_claim(
                 app, actors, org, parent=parent, allow_existing_default=False
             )
-        return _access_changed(app, "org-create", result, org=org)
+        settled = _access_changed(app, "org-create", result, org=org)
+        if claim is not None:
+            org_registry_changed(app, "create", result)
+        return settled
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
@@ -559,7 +564,9 @@ def _join_and_settle(app: Any, link: str) -> dict:
         else:
             service = _request_service(app)
             result = service.join(link)
-        return _access_changed(app, "org-join", result, org=result.get("org"))
+        settled = _access_changed(app, "org-join", result, org=result.get("org"))
+        org_registry_changed(app, "join", result)
+        return settled
     finally:
         if org is not None:
             actors.prune_if_unowned(org)
@@ -591,7 +598,10 @@ def ipc_org_leave(app: Any, params: JsonObject) -> dict:
             complete = result.get("phase") == "complete"
             if complete:
                 with actors.retire_after_leave(actor):
-                    return _access_changed(app, "org-leave", result, org=org)
+                    settled = _access_changed(app, "org-leave", result, org=org)
+        if complete:
+            org_registry_changed(app, "leave", settled)
+            return settled
         return _access_changed(app, "org-leave", result, org=org)
     except OrgFsError as error:
         raise _translate(error) from error
@@ -607,6 +617,7 @@ def ipc_org_remove(app: Any, params: JsonObject) -> dict:
     user = _required_string(params.get("user"), "user")
     actors = _org_actors(app)
     try:
+        target = removed_human_uid(app, org, user) if params.get("confirmed") else None
         with actors.use_org(org) as actor:
             result = actor.org_remove(
                 user,
@@ -614,7 +625,9 @@ def ipc_org_remove(app: Any, params: JsonObject) -> dict:
                 operation_id=params.get('operationId'),
                 device_ids=params.get('deviceIds'),
             )
-        return _access_changed(app, "org-remove", result, org=org, user=user)
+        settled = _access_changed(app, "org-remove", result, org=org, user=user)
+        org_registry_changed(app, "remove", result, target=target)
+        return settled
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
@@ -632,10 +645,14 @@ def ipc_org_delete(app: Any, params: JsonObject) -> dict:
                 confirmed=_optional_boolean(params.get('confirmed'), 'confirmed') or False,
                 operation_id=_optional_string_param(params.get('operationId'), 'operationId'),
             )
-        return _access_changed(app, "org-delete", result, org=org)
+        settled = _access_changed(app, "org-delete", result, org=org)
+        org_registry_changed(app, "delete", result)
+        return settled
     except OrgFsError as error:
+        registry_teardown_failed(app, org, params)
         raise _translate(error) from error
     except (OrgNetworkError, ForwardingSidecarError) as error:
+        registry_teardown_failed(app, org, params)
         if isinstance(error, OrgNetworkError) and error.code == ipc_errors.ORG_ACTOR_TIMEOUT:
             raise _translate(error) from error
         raise DaemonRequestError(error.code, str(error)) from error
@@ -949,13 +966,7 @@ def directory_peers_for_app(
 
 
 def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:
-    """Schedule the forwarding reconcile through the daemon request owner.
-
-    Production 0.5.5.1.1 uses #2061's ``_request_forwarding_reconcile``:
-    record the request for ``org.<op>.reconcile`` attribution, then submit one
-    cadence tick.  Management IPC never runs the reconcile inline; before a
-    scheduler exists the request is only recorded/logged and the reply returns.
-    """
+    """Schedule forwarding reconciliation through the daemon request owner."""
 
     request = getattr(app, "_request_forwarding_reconcile", None)
     if callable(request):

@@ -95,6 +95,8 @@ def map_registry_http_status_error(
         return OrgRegistryNotLoggedIn(detail, remote_error=wire_error)
     if status == 403:
         return OrgRegistryUnauthorized("forbidden", remote_error=wire_error)
+    if status == 404 and wire_error == "org_not_found":
+        return OrgRegistryUnavailable("organization-not-registered", remote_error=wire_error)
     if status == 429:
         return OrgRegistryRateLimited(
             "rate-limited",

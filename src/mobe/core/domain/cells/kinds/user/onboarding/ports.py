@@ -360,6 +360,7 @@ class IdentityCredentialPort(Protocol):
         resolve_principal: Callable[[], Any],
         transport: HttpTransport,
         wire_contract: Any = None,
+        validate_locator: Callable[[str, str, str], None] | None = None,
     ) -> Any:
         """Build a secret-free ``OrgRegistryClaimPort`` bound to ``home`` and ``transport``."""
         ...
