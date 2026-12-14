@@ -1,18 +1,14 @@
-# Decision record (Personal Tailnet P0 item 3, 2026-12-13):
-# - Proves the current organization authority rejects admission based only on
-#   a proposed personal guarantor/endorsement record, using existing invite
-#   and reconciliation fixture semantics from tests/daemon/org/cell_actor/
-#   member_admit/.
+# Decision record (Personal Tailnet P0 item 3, updated 2026-12-14):
+# - Proves the organization authority rejects admission based on unsupported
+#   guarantor/endorsement material, using existing invite and reconciliation
+#   fixture semantics from tests/daemon/org/cell_actor/member_admit/.
 # - Asserts the active admission contract (closed OrgDirectory device schema,
 #   quarantine as invalid-device-record, no OrgFS seat write, no Tailcat
-#   member-announce or roster mutation) as ordinary passing assertions.
-# - Marks the unfinished future P6 authority-sweep story (authored, endorsed
-#   device row with no invite, signer tied to already-confirmed m1 via device
-#   UID, candidate row and DeviceEvent identifying the same candidate) with
-#   xfail(strict=False, reason='pending: ...'). The endorsement envelope below
-#   is explicitly test-only pending the P2/P6 codec and defines no public
-#   wire contract or validity assumptions beyond §8.7.
-"""Personal Tailnet P0: guarantor-only org admission refusal and future P6 xfail."""
+#   member-announce or roster mutation) as ordinary passing assertions under
+#   the 2026-12-14 ordinary-organization Tailnet ruling.
+# - The synthetic endorsement envelope below is strictly test-only input for
+#   refusal assertions and defines no public wire contract.
+"""Personal Tailnet P0: guarantor-only org admission refusal."""
 
 from __future__ import annotations
 
@@ -86,11 +82,11 @@ def _sign_test_only_endorsement(
     candidate_public_key: str,
     candidate_master_public: str,
 ) -> dict[str, object]:
-    """Build a test-only signed endorsement envelope pending the P2/P6 codec."""
+    """Build a test-only signed endorsement envelope for refusal tests."""
 
     guarantor_key_id, guarantor_public_key, guarantor_private_key = guarantor_keys
     payload: dict[str, object] = {
-        "envelopeKind": "test-only-pending-p2-p6-codec",
+        "envelopeKind": "test-only-unsupported-endorsement",
         "guarantorDevice": f"d.{guarantor_device_uid}",
         "guarantorDeviceUid": guarantor_device_uid,
         "guarantorKeyId": guarantor_key_id,
@@ -420,64 +416,5 @@ def test_authority_reconciliation_rejects_guarantor_only_candidate_without_invit
             author="user:bob",
             space_owner=f"user:{ALICE_OWNER}",
         ) is False
-    finally:
-        _close_app(app)
-
-
-@pytest.mark.xfail(
-    strict=False,
-    reason="pending: personal-tailnet-p6-org-authority-guarantor-device-admission",
-)
-def test_authority_accepts_endorsed_second_device_from_guarantor_row_pending_p6(
-    tmp_path: Path,
-) -> None:
-    """Unfinished P6 §8.7 story: authority sweep announces m2 from an authored, m1-endorsed row with no invite.
-
-    Uses a test-only endorsement envelope pending the P2/P6 codec; ties the
-    signer to already-confirmed m1 through its device UID and binds the
-    candidate row and DeviceEvent to the same candidate device UID.
-    """
-
-    org = "group-guarantor-p6"
-    app, fs, root, acl, sidecar, _decisions, _bob_1, bob_1_uid = (
-        _setup_authority_with_admitted_bob(tmp_path, org)
-    )
-    try:
-        bob_1_device_id = f"d.{bob_1_uid}"
-        bob_2_uid = uuid4().hex
-        bob_2_device_id = f"d.{bob_2_uid}"
-        before_bob_dir = _row(fs, root, "user:bob")
-        before_bob_acl = _row(fs, acl, "user:bob")
-        before_m1_member = deepcopy(sidecar.tailnets[root]["members"][bob_1_device_id])
-        bob_2_master = key("bob-p6-master-2")
-        bob_2_server = key("bob-p6-server-2")
-        proposed_row = _build_proposed_guarantor_device_row(
-            tmp_path,
-            owner="bob",
-            subject=BOB_UID,
-            guarantor_device_uid=bob_1_uid,
-            candidate_device_uid=bob_2_uid,
-            candidate_master_public=bob_2_master,
-            candidate_server_public=bob_2_server,
-        )
-
-        path = directory_device_path("bob", bob_2_device_id)
-        previous_author = fs.author
-        fs.author = "user:bob"
-        try:
-            fs.write_text(
-                root,
-                path,
-                json.dumps(proposed_row, sort_keys=True, separators=(",", ":")),
-            )
-        finally:
-            fs.author = previous_author
-
-        reconcile_invitations(app)
-        members = sidecar.tailnets[root]["members"]
-        assert bob_2_device_id in members and members[bob_2_device_id]["state"] == "active"
-        assert members[bob_1_device_id] == before_m1_member
-        assert _row(fs, root, "user:bob") == before_bob_dir
-        assert _row(fs, acl, "user:bob") == before_bob_acl
     finally:
         _close_app(app)
