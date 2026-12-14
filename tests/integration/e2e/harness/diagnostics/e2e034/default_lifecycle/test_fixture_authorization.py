@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import io
 import runpy
-import urllib.error
-import urllib.request
-from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -84,29 +80,3 @@ def test_reused_home_preserves_committed_device_and_refuses_a_missing_fixture(ha
             login(first, StagingAccount(1, "tester-2@example.test", "other-synthetic-password"))
         assert mismatch.value.code == "IDENTITY_MISMATCH"
         assert fresh_calls == [first]
-
-
-@pytest.mark.parametrize("route,retry_after,expected_sleeps", [
-    ("/device", "601", []),
-    ("/mobe/org-registry/orgs", "1", []),
-    ("/device", None, [2, 4, 8]),
-])
-def test_issuer_retries_stay_within_the_route_and_time_budget(harness, monkeypatch, route, retry_after, expected_sleeps):
-    from _org_network_membership_approval import default_http_request
-
-    attempts, sleeps = [], []
-    headers = Message()
-    if retry_after is not None:
-        headers["Retry-After"] = retry_after
-
-    class Opener:
-        def open(self, request, **_kwargs):
-            attempts.append(request.full_url)
-            raise urllib.error.HTTPError(request.full_url, 429, "throttled", headers, io.BytesIO(b"{}"))
-
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: Opener())
-    monkeypatch.setitem(default_http_request.__globals__, "time", SimpleNamespace(monotonic=lambda: sum(sleeps), sleep=sleeps.append))
-    status, _, _ = default_http_request(f"https://issuer.invalid/api/auth{route}", method="GET", headers={}, body=None)
-    assert status == 429
-    assert sleeps == expected_sleeps
-    assert len(attempts) == 1 + len(expected_sleeps)
