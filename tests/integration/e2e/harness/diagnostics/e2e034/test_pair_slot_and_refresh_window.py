@@ -1,6 +1,6 @@
 """Offline tests for E2E-034 per-pair slot controls and member roster refresh window.
 
-Decision record (E2E-034 pair slot control and member refresh window, 2026-12-11):
+Decision record (E2E-034 pair slot control and member refresh window, 2026-12-11; F2 reconciliation, 2026-12-14):
 - Placed in tests/integration/e2e/harness/diagnostics/e2e034/ (5th file of 7) so
   tests/integration/e2e/harness/diagnostics/ stays at its 7-file direct limit and
   test_e2e034_org_network_membership.py stays under 1000 lines.
@@ -9,14 +9,15 @@ Decision record (E2E-034 pair slot control and member refresh window, 2026-12-11
   memberReady, and registeredPeerAdmitted.
 - Verifies assert_pair_slot_control across asymmetric, symmetric, missing, wrong-peer,
   and malformed-slots cases without ever leaking device ids.
-- Drives N1b and N2 segments using the real filesystem, real EchoBackend, and
-  schema-validated daemon IPC fakes to verify asymmetric slot PASS/BLOCKED outcomes,
-  probeControlPairAB/AC/BC evidence keys, secret-free output, and member-to-member
-  probe timeouts tied to sidecar/mobe-tailcat/internal/membership/runtime.go.
+- Drives S6 using the real filesystem, real EchoBackend, canonical D4 mobe-org:v2
+  address fixtures, and schema-validated daemon IPC fakes to verify asymmetric slot
+  PASS/BLOCKED outcomes, probeControlPairAB/AC/BC evidence keys, secret-free output,
+  and member-to-member probe timeouts tied to sidecar/mobe-tailcat/internal/membership/runtime.go.
 """
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import runpy
@@ -45,6 +46,20 @@ PROBES = ROOT / "contract/e2e/_org_network_membership_probes.py"
 CONTROL = ROOT / "contract/e2e/_org_network_membership_control.py"
 SIDECAR_RUNTIME = ROOT / "sidecar/mobe-tailcat/internal/membership/runtime.go"
 STAGING = "https://auth-staging.example.test"
+ASYMMETRIC_SPACE_ID = "22222222-2222-4222-8222-222222222222"
+TEST_NODEKEY = "nodekey:" + "01" * 32
+TEST_MAILBOX_ID = "abcdefghijklmnopqrstuv"
+
+
+def _encode_v2_address(org_id: str, *, issuer: str = STAGING) -> str:
+    payload = {
+        "authorityServerPublic": TEST_NODEKEY,
+        "issuer": issuer,
+        "mailboxId": TEST_MAILBOX_ID,
+        "orgId": org_id,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return "mobe-org:v2:" + base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 
 @pytest.fixture(scope="module")
@@ -237,16 +252,19 @@ def _run_asymmetric_segment_harness(
     stop_at_n2_login: bool = False,
     stop_at_n2_leave: bool = False,
     recorded_probe_timeouts: dict[str, float] | None = None,
-) -> tuple[Any, Any, dict[str, Any], dict[str, Any], dict[str, str]]:
+) -> tuple[Any, dict[str, Any], dict[str, str]]:
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
     config = runner["validate_preconditions"](env)
     profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
 
     main_globals = runner["main"].__globals__
+    s6_globals = main_globals["run_s6"].__globals__
     probes_globals = runner["expose_and_connect_echo"].__globals__
+    topo_globals = s6_globals["capture_home_baseline"].__globals__
 
-    space_id = "sp-asymmetric-e2e034"
+    space_id = ASYMMETRIC_SPACE_ID
+    v2_address = _encode_v2_address(space_id)
     joined_daemons: set[str] = set()
     seeded_challenges: dict[str, tuple[str, str, int]] = {}
     forwarders: list[_ProxyV2UnixForwarder] = []
@@ -325,7 +343,12 @@ def _run_asymmetric_segment_harness(
         if stop_at_n2_leave and method == "org.leave":
             raise PrerequisiteUnavailable("stop-after-n2-preconditions", item="test-stop-n2")
         if method == "org.list":
-            return {"orgs": [{"name": "org-demo"}] if daemon.name in joined_daemons else []}
+            role = "owner" if daemon.name == "shared-a" else "member"
+            return {
+                "orgs": [{"org": "org-demo", "spaceId": space_id, "role": role}]
+                if daemon.name in joined_daemons
+                else []
+            }
         if method == "org.fetch":
             if daemon.name not in joined_daemons:
                 return {"receivedCount": 0, "candidates": []}
@@ -338,7 +361,7 @@ def _run_asymmetric_segment_harness(
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
-            return {"address": "mobe-org:v2:test-addr-01"}
+            return {"address": v2_address}
         if method == "org.request":
             joined_daemons.add(daemon.name)
             _sync_stores()
@@ -364,26 +387,40 @@ def _run_asymmetric_segment_harness(
             return {"ok": True}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
-    real_unreach = main_globals["probe_neighbors_unreachable"]
+    real_unreach = s6_globals["probe_neighbors_unreachable"]
 
     def fast_unreach(*args: Any, **kwargs: Any) -> dict[str, Any]:
         kwargs["hold_seconds"] = 0.02
         kwargs["poll_interval"] = 0.01
         return real_unreach(*args, **kwargs)
 
-    real_reach = main_globals["probe_neighbors_reachable"]
+    real_reach = s6_globals["probe_neighbors_reachable"]
 
     def recording_reach(*args: Any, **kwargs: Any) -> dict[str, Any]:
         if recorded_probe_timeouts is not None and "item" in kwargs and "timeout" in kwargs:
             recorded_probe_timeouts[str(kwargs["item"])] = float(kwargs["timeout"])
         return real_reach(*args, **kwargs)
 
-    monkeypatch.setitem(main_globals, "IsolatedDaemon", _AsymmetricDaemon)
-    monkeypatch.setitem(main_globals, "staging_login_account", fake_login)
-    monkeypatch.setitem(main_globals, "probe_neighbors_unreachable", fast_unreach)
-    monkeypatch.setitem(main_globals, "probe_neighbors_reachable", recording_reach)
-    monkeypatch.setitem(main_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(s6_globals, "IsolatedDaemon", _AsymmetricDaemon)
+    monkeypatch.setitem(s6_globals, "staging_login_account", fake_login)
+    monkeypatch.setitem(s6_globals, "probe_neighbors_unreachable", fast_unreach)
+    monkeypatch.setitem(s6_globals, "probe_neighbors_reachable", recording_reach)
+    monkeypatch.setitem(s6_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(s6_globals, "mint_mobe_access_token", lambda _i, acc, **_k: f"tok-asym-{acc.index}")
+    monkeypatch.setitem(s6_globals, "registry_get_default", lambda *_a, **_k: (404, None))
+    monkeypatch.setitem(
+        s6_globals,
+        "assert_cross_account_registry_controls",
+        lambda *_a, **_k: {
+            "u3DefaultIsolated": True,
+            "u3JoinAddressWriteRejected": True,
+            "u3MemberRemoveRejected": True,
+            "u1GroupAddressIntact": True,
+            "u2MembershipIntact": True,
+        },
+    )
     monkeypatch.setitem(probes_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(topo_globals, "daemon_request", fake_daemon_request)
     monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
     monkeypatch.setitem(
         probes_globals["TAILCAT"],
@@ -393,7 +430,7 @@ def _run_asymmetric_segment_harness(
 
     with _socket_safe_root(tmp_path, runner) as root:
         try:
-            v_n1b, v_n2, ev_n1b, ev_n2 = runner["_run_n1b_and_n2"](
+            v_s6, ev_s6 = runner["_run_s6"](
                 root,
                 Path(sys.executable),
                 config,
@@ -402,7 +439,7 @@ def _run_asymmetric_segment_harness(
                 runner["ProbeCounter"](),
                 set(),
             )
-            return v_n1b, v_n2, ev_n1b, ev_n2, device_ids_by_name
+            return v_s6, ev_s6, device_ids_by_name
         finally:
             for fwd in forwarders:
                 fwd.close()
@@ -416,44 +453,42 @@ def _run_asymmetric_segment_harness(
         ({"shared-a": [], "shared-b": []}, False),
     ],
 )
-def test_segment_n1b_pair_slot_control_handles_asymmetric_and_missing_slots(
+def test_segment_s6_pair_slot_control_handles_asymmetric_and_missing_slots(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     slot_map: dict[str, list[str]],
     expect_pass: bool,
 ) -> None:
-    v_n1b, v_n2, ev_n1b, ev_n2, device_ids = _run_asymmetric_segment_harness(
+    v_s6, ev_s6, device_ids = _run_asymmetric_segment_harness(
         runner,
         monkeypatch,
         tmp_path,
         slot_map_by_name=slot_map,
         stop_at_n2_login=True,
     )
-    line_n1b = runner["format_result_line"](v_n1b)
-    line_n2 = runner["format_result_line"](v_n2)
-    evidence_json = json.dumps({"N1b": ev_n1b, "N2": ev_n2})
+    line_s6 = runner["format_result_line"](v_s6)
+    evidence_json = json.dumps({"S6": ev_s6})
 
     for dev_id in device_ids.values():
-        assert dev_id not in line_n1b
-        assert dev_id not in line_n2
+        assert dev_id not in line_s6
         assert dev_id not in evidence_json
 
+    assert v_s6.segment == "S6"
     if expect_pass:
-        assert v_n1b.status == "PASS"
-        assert line_n1b.startswith("RESULT N1b PASS ")
-        assert ev_n1b["probeControlPairAB"] == {"pairSlotAssigned": True, "dialingSides": 1}
+        assert v_s6.status == "BLOCKED"
+        assert v_s6.item == "test-stop"
+        assert ev_s6["probeControlPairAB"] == {"pairSlotAssigned": True, "dialingSides": 1}
+        assert ev_s6["postJoinTcpBidirectional"] is True
     else:
-        assert v_n1b.status == "BLOCKED"
-        assert v_n1b.item == "probe-control.pairSlot"
-        assert line_n1b.startswith("RESULT N1b BLOCKED ")
-        assert "item=probe-control.pairSlot" in line_n1b
-        assert v_n2.status == "BLOCKED"
-        assert line_n2.startswith("RESULT N2 BLOCKED ")
-        assert "prerequisite=N1b" in line_n2
+        assert v_s6.status == "BLOCKED"
+        assert v_s6.item == "probe-control.pairSlot"
+        assert line_s6.startswith("RESULT S6 BLOCKED ")
+        assert "item=probe-control.pairSlot" in line_s6
+        assert "probeControlPairAB" not in ev_s6
 
 
-def test_segment_n2_uses_member_probe_window_for_bc_and_enforces_pair_slot_controls(
+def test_segment_s6_uses_member_probe_window_for_bc_and_enforces_pair_slot_controls(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -465,7 +500,7 @@ def test_segment_n2_uses_member_probe_window_for_bc_and_enforces_pair_slot_contr
     pass_dir = tmp_path / "pass-case"
     pass_dir.mkdir()
     recorded: dict[str, float] = {}
-    v_n1b, v_n2, ev_n1b, ev_n2, device_ids = _run_asymmetric_segment_harness(
+    v_s6, ev_s6, device_ids = _run_asymmetric_segment_harness(
         runner,
         monkeypatch,
         pass_dir,
@@ -478,27 +513,26 @@ def test_segment_n2_uses_member_probe_window_for_bc_and_enforces_pair_slot_contr
         recorded_probe_timeouts=recorded,
     )
 
-    assert v_n1b.status == "PASS"
     assert recorded["pre-probe-B->C"] == member_window
     assert recorded["pre-probe-C->B"] == member_window
     for item in ("pre-probe-A->C", "pre-probe-C->A", "pre-probe-A->B", "pre-probe-B->A"):
         assert recorded[item] == probe_window
 
-    assert ev_n1b["probeControlPairAB"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert ev_n2["probeControlPairAC"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert ev_n2["probeControlPairBC"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert ev_n2["preconditionsMet"] is True
-    assert v_n2.item == "test-stop-n2"
+    assert ev_s6["probeControlPairAB"] == {"pairSlotAssigned": True, "dialingSides": 1}
+    assert ev_s6["probeControlPairAC"] == {"pairSlotAssigned": True, "dialingSides": 1}
+    assert ev_s6["probeControlPairBC"] == {"pairSlotAssigned": True, "dialingSides": 1}
+    assert ev_s6["leavePreconditionsMet"] is True
+    assert v_s6.segment == "S6"
+    assert v_s6.item == "test-stop-n2"
 
-    evidence_json = json.dumps({"N1b": ev_n1b, "N2": ev_n2})
+    evidence_json = json.dumps({"S6": ev_s6})
     for dev_id in device_ids.values():
         assert dev_id not in evidence_json
-        assert dev_id not in runner["format_result_line"](v_n1b)
-        assert dev_id not in runner["format_result_line"](v_n2)
+        assert dev_id not in runner["format_result_line"](v_s6)
 
     miss_dir = tmp_path / "missing-bc-slot"
     miss_dir.mkdir()
-    v_n1b_miss, v_n2_miss, _ev_n1b_miss, ev_n2_miss, device_ids_miss = _run_asymmetric_segment_harness(
+    v_s6_miss, ev_s6_miss, device_ids_miss = _run_asymmetric_segment_harness(
         runner,
         monkeypatch,
         miss_dir,
@@ -509,17 +543,18 @@ def test_segment_n2_uses_member_probe_window_for_bc_and_enforces_pair_slot_contr
         },
         stop_at_n2_leave=True,
     )
-    assert v_n1b_miss.status == "PASS"
-    assert v_n2_miss.status == "BLOCKED"
-    assert v_n2_miss.item == "probe-control.pairSlot"
-    line_n2_miss = runner["format_result_line"](v_n2_miss)
-    assert line_n2_miss.startswith("RESULT N2 BLOCKED ")
-    assert "item=probe-control.pairSlot" in line_n2_miss
-    assert "probeControlPairAC" in ev_n2_miss
-    assert "probeControlPairBC" not in ev_n2_miss
+    assert v_s6_miss.segment == "S6"
+    assert v_s6_miss.status == "BLOCKED"
+    assert v_s6_miss.item == "probe-control.pairSlot"
+    line_s6_miss = runner["format_result_line"](v_s6_miss)
+    assert line_s6_miss.startswith("RESULT S6 BLOCKED ")
+    assert "item=probe-control.pairSlot" in line_s6_miss
+    assert "probeControlPairAB" in ev_s6_miss
+    assert "probeControlPairAC" in ev_s6_miss
+    assert "probeControlPairBC" not in ev_s6_miss
     for dev_id in device_ids_miss.values():
-        assert dev_id not in line_n2_miss
-        assert dev_id not in json.dumps(ev_n2_miss)
+        assert dev_id not in line_s6_miss
+        assert dev_id not in json.dumps(ev_s6_miss)
 
 
 def test_member_roster_refresh_constant_matches_sidecar_runtime_ticker() -> None:

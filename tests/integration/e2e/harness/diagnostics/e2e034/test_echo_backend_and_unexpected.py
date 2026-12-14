@@ -1,21 +1,22 @@
 """Offline tests for E2E-034 echo backend directory setup and unexpected-error tokens.
 
-Decision record (E2E-034 echo backend directory and unexpected-error redaction, 2026-12-11):
+Decision record (E2E-034 echo backend directory and unexpected-error redaction, 2026-12-11; F2 reconciliation, 2026-12-14):
 - Placed in tests/integration/e2e/harness/diagnostics/e2e034/ because
   tests/integration/e2e/harness/diagnostics/ is already at the 7-file structural limit.
 - Uses the real filesystem (tmp_path) and the real EchoBackend class; only daemon IPC
-  (daemon_request), login, and CLI calls are faked, and every started EchoBackend and
-  local test forwarder is closed in a finally block.
+  (daemon_request), login, registry calls, and CLI calls are faked, and every started
+  EchoBackend and local test forwarder is closed in a finally block.
 - Covers expose_and_connect_echo creating missing echo-<service> directories with mode
   0o700 and serving real TCP echo traffic through EchoBackend, ECHO_BACKEND_UNAVAILABLE
-  on directory/socket creation OSError without path leaks, all 15 OSError path roles
-  (plus filename2 fallback and unknown/missing errno), where= innermost contract/e2e
-  frame extraction and hostile-name redaction, segment-level handlers (N1a, N1b, N2,
-  and top-level main), and secret-free public RESULT tokens.
+  on directory/socket creation OSError without path leaks, where= innermost contract/e2e
+  frame extraction, segment-level unexpected-error handlers (S1, S6 expose/leave, and
+  top-level 6-segment main), canonical D4 mobe-org:v2 fixtures, and secret-free public
+  RESULT tokens.
 """
 
 from __future__ import annotations
 
+import base64
 import errno
 import json
 import re
@@ -42,8 +43,24 @@ from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schema
 
 ROOT = Path(__file__).resolve().parents[6]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
+SEG_CORE = ROOT / "contract/e2e/_org_network_membership_segments_core.py"
+SEG_REG = ROOT / "contract/e2e/_org_network_membership_segments_registry.py"
 STAGING = "https://auth-staging.example.test"
 PROD = "https://auth-prod.example.test"
+BOUNDARY_SPACE_ID = "11111111-1111-4111-8111-111111111111"
+TEST_NODEKEY = "nodekey:" + "01" * 32
+TEST_MAILBOX_ID = "abcdefghijklmnopqrstuv"
+
+
+def _encode_v2_address(org_id: str, *, issuer: str = STAGING) -> str:
+    payload = {
+        "authorityServerPublic": TEST_NODEKEY,
+        "issuer": issuer,
+        "mailboxId": TEST_MAILBOX_ID,
+        "orgId": org_id,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return "mobe-org:v2:" + base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
 
 TEST_ACCOUNTS = [
     {
@@ -373,12 +390,14 @@ def _assert_token_line_inside_runner_function(
     token: str,
     expected_prefix: str,
     expected_call_fragment: str,
+    *,
+    source_path: Path = RUNNER,
 ) -> int:
     match = re.fullmatch(re.escape(expected_prefix) + r":([0-9]+)", token)
     assert match is not None, f"unexpected location token: {token!r}"
     lineno = int(match.group(1))
     assert 1 <= lineno <= 999999
-    source_lines = RUNNER.read_text(encoding="utf-8").splitlines()
+    source_lines = source_path.read_text(encoding="utf-8").splitlines()
     assert expected_call_fragment in source_lines[lineno - 1], (
         f"line {lineno} ({source_lines[lineno - 1]!r}) does not contain {expected_call_fragment!r}"
     )
@@ -426,9 +445,13 @@ def _build_boundary_harness(
     fail_path_fn: Any,
 ) -> tuple[list[_ProxyV2UnixForwarder], dict[str, Any]]:
     main_globals = runner["main"].__globals__
+    s1_globals = main_globals["run_s1"].__globals__
+    s6_globals = main_globals["run_s6"].__globals__
     probes_globals = runner["expose_and_connect_echo"].__globals__
+    topo_globals = s6_globals["capture_home_baseline"].__globals__
 
-    space_id = "sp-test-e2e034"
+    space_id = BOUNDARY_SPACE_ID
+    v2_address = _encode_v2_address(space_id)
     joined_daemons: set[str] = set()
     seeded_challenges: dict[str, tuple[str, str, int]] = {}
     forwarders: list[_ProxyV2UnixForwarder] = []
@@ -517,7 +540,12 @@ def _build_boundary_harness(
         if method == fail_on_method and daemon.name == fail_daemon_name:
             raise FileNotFoundError(errno.ENOENT, "No such file or directory", str(fail_path_fn(daemon)))
         if method == "org.list":
-            return {"orgs": [{"name": "org-demo"}] if daemon.name in joined_daemons else []}
+            role = "owner" if daemon.name in ("s1-a1", "shared-a") else "member"
+            return {
+                "orgs": [{"org": "org-demo", "spaceId": space_id, "role": role}]
+                if daemon.name in joined_daemons
+                else []
+            }
         if method == "org.fetch":
             if daemon.name not in joined_daemons:
                 return {"receivedCount": 0, "candidates": []}
@@ -530,7 +558,7 @@ def _build_boundary_harness(
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
-            return {"address": "mobe-org:v2:test-addr-01"}
+            return {"address": v2_address}
         if method == "org.request":
             joined_daemons.add(daemon.name)
             _sync_stores()
@@ -556,17 +584,40 @@ def _build_boundary_harness(
             return {"ok": True}
         raise AssertionError(f"unexpected daemon_request: {method} on {daemon.name}")
 
-    monkeypatch.setitem(main_globals, "IsolatedDaemon", _FakeBoundaryDaemon)
-    monkeypatch.setitem(main_globals, "staging_login_account", fake_login)
-    monkeypatch.setitem(main_globals, "PROBE_WINDOW_SECONDS", 0.05)
-    monkeypatch.setitem(main_globals, "daemon_request", fake_daemon_request)
+    real_unreach = s6_globals["probe_neighbors_unreachable"]
+
+    def fast_unreach(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        kwargs["hold_seconds"] = 0.02
+        kwargs["poll_interval"] = 0.01
+        return real_unreach(*args, **kwargs)
+
+    for seg_globals in (s1_globals, s6_globals):
+        monkeypatch.setitem(seg_globals, "IsolatedDaemon", _FakeBoundaryDaemon)
+        monkeypatch.setitem(seg_globals, "staging_login_account", fake_login)
+        monkeypatch.setitem(seg_globals, "PROBE_WINDOW_SECONDS", 0.05)
+        monkeypatch.setitem(seg_globals, "probe_neighbors_unreachable", fast_unreach)
+        monkeypatch.setitem(seg_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(s6_globals, "mint_mobe_access_token", lambda _i, acc, **_k: f"tok-bnd-{acc.index}")
+    monkeypatch.setitem(s6_globals, "registry_get_default", lambda *_a, **_k: (404, None))
+    monkeypatch.setitem(
+        s6_globals,
+        "assert_cross_account_registry_controls",
+        lambda *_a, **_k: {
+            "u3DefaultIsolated": True,
+            "u3JoinAddressWriteRejected": True,
+            "u3MemberRemoveRejected": True,
+            "u1GroupAddressIntact": True,
+            "u2MembershipIntact": True,
+        },
+    )
     monkeypatch.setitem(probes_globals, "daemon_request", fake_daemon_request)
+    monkeypatch.setitem(topo_globals, "daemon_request", fake_daemon_request)
     monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
     monkeypatch.setitem(probes_globals["TAILCAT"], "_read_address", lambda d: (d.root / "home" / "state" / "tailcat" / "address").read_text(encoding="utf-8").strip())
     return forwarders, {"daemons": daemons_by_name}
 
 
-def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_records_evidence(
+def test_segment_s6_expose_unexpected_file_not_found_emits_tokens_and_records_evidence(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -585,7 +636,7 @@ def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_record
             fail_path_fn=lambda d: d.root / "state" / "daemon.sock",
         )
         try:
-            v_n1b, v_n2, ev_n1b, ev_n2 = runner["_run_n1b_and_n2"](
+            v_s6, ev_s6 = runner["_run_s6"](
                 root,
                 Path(sys.executable),
                 config,
@@ -598,13 +649,13 @@ def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_record
             for fwd in forwarders:
                 fwd.close()
 
-        line_n1b = runner["format_result_line"](v_n1b)
-        line_n2 = runner["format_result_line"](v_n2)
+        line_s6 = runner["format_result_line"](v_s6)
 
-        assert v_n1b.status == "FAIL"
-        assert v_n1b.code == "UNEXPECTED_FileNotFoundError"
-        assert "code=UNEXPECTED_FileNotFoundError" in line_n1b
-        tokens = v_n1b.detail.split(" ")
+        assert v_s6.segment == "S6"
+        assert v_s6.status == "FAIL"
+        assert v_s6.code == "UNEXPECTED_FileNotFoundError"
+        assert "code=UNEXPECTED_FileNotFoundError" in line_s6
+        tokens = v_s6.detail.split(" ")
         assert len(tokens) == 4
         assert tokens[0] == "errno=ENOENT"
         assert tokens[1] == "role=daemon-socket"
@@ -614,20 +665,19 @@ def test_segment_n1b_unexpected_file_not_found_emits_tokens_blocks_n2_and_record
         assert tokens[3].startswith("at=")
         _assert_token_line_inside_runner_function(
             tokens[3].removeprefix("at="),
-            "run-org-network-membership._run_n1b_and_n2",
+            "_org_network_membership_segments_registry.run_s6",
             "expose_and_connect_echo",
+            source_path=SEG_REG,
         )
-        assert v_n1b.detail in line_n1b
-        assert ev_n1b["detail"] == v_n1b.detail
-        assert str(root) not in line_n1b
-        assert str(root) not in json.dumps(ev_n1b)
-
-        assert v_n2.status == "BLOCKED"
-        assert line_n2.startswith("RESULT N2 BLOCKED ") and "prerequisite=N1b" in line_n2
-        assert ev_n2["verdict"] == "BLOCKED"
+        assert v_s6.detail in line_s6
+        assert ev_s6["detail"] == v_s6.detail
+        assert ev_s6["verdict"] == "FAIL"
+        assert "leavePreconditionsMet" not in ev_s6
+        assert str(root) not in line_s6
+        assert str(root) not in json.dumps(ev_s6)
 
 
-def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence(
+def test_segment_s1_unexpected_file_not_found_emits_tokens_and_records_evidence(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -636,18 +686,18 @@ def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence
     _apply_env(monkeypatch, env, tmp_path)
     config = runner["validate_preconditions"](env)
     profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
-    root = tmp_path / "n1a-run-root"
+    root = tmp_path / "s1-run-root"
     root.mkdir()
     forwarders, _state = _build_boundary_harness(
         runner,
         monkeypatch,
         tmp_path,
         fail_on_method="org.address",
-        fail_daemon_name="n1a-a",
+        fail_daemon_name="s1-a1",
         fail_path_fn=lambda d: d.root / "home" / "tailnet" / "membership.json",
     )
     try:
-        v_n1a, ev_n1a = runner["_run_n1a"](
+        v_s1, ev_s1 = runner["_run_s1"](
             root,
             Path(sys.executable),
             config,
@@ -660,11 +710,12 @@ def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence
         for fwd in forwarders:
             fwd.close()
 
-    line_n1a = runner["format_result_line"](v_n1a)
-    assert v_n1a.status == "FAIL"
-    assert v_n1a.code == "UNEXPECTED_FileNotFoundError"
-    assert "code=UNEXPECTED_FileNotFoundError" in line_n1a
-    tokens = v_n1a.detail.split(" ")
+    line_s1 = runner["format_result_line"](v_s1)
+    assert v_s1.segment == "S1"
+    assert v_s1.status == "FAIL"
+    assert v_s1.code == "UNEXPECTED_FileNotFoundError"
+    assert "code=UNEXPECTED_FileNotFoundError" in line_s1
+    tokens = v_s1.detail.split(" ")
     assert len(tokens) == 4
     assert tokens[0] == "errno=ENOENT"
     assert tokens[1] == "role=membership-store"
@@ -674,16 +725,17 @@ def test_segment_n1a_unexpected_file_not_found_emits_tokens_and_records_evidence
     assert tokens[3].startswith("at=")
     _assert_token_line_inside_runner_function(
         tokens[3].removeprefix("at="),
-        "run-org-network-membership._run_n1a",
+        "_org_network_membership_segments_core.run_s1",
         "create_accepting_root_org",
+        source_path=SEG_CORE,
     )
-    assert v_n1a.detail in line_n1a
-    assert ev_n1a["detail"] == v_n1a.detail
-    assert str(root) not in line_n1a
-    assert str(root) not in json.dumps(ev_n1a)
+    assert v_s1.detail in line_s1
+    assert ev_s1["detail"] == v_s1.detail
+    assert str(root) not in line_s1
+    assert str(root) not in json.dumps(ev_s1)
 
 
-def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
+def test_segment_s6_leave_unexpected_file_not_found_emits_tokens_and_records_evidence(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -702,7 +754,7 @@ def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
             fail_path_fn=lambda d: d.root / "state" / "daemon.sock",
         )
         try:
-            v_n1b, v_n2, ev_n1b, ev_n2 = runner["_run_n1b_and_n2"](
+            v_s6, ev_s6 = runner["_run_s6"](
                 root,
                 Path(sys.executable),
                 config,
@@ -715,13 +767,14 @@ def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
             for fwd in forwarders:
                 fwd.close()
 
-        line_n2 = runner["format_result_line"](v_n2)
-        assert v_n1b.status == "PASS"
-        assert ev_n1b["postJoinTcpBidirectional"] is True
-        assert v_n2.status == "FAIL"
-        assert v_n2.code == "UNEXPECTED_FileNotFoundError"
-        assert "code=UNEXPECTED_FileNotFoundError" in line_n2
-        tokens = v_n2.detail.split(" ")
+        line_s6 = runner["format_result_line"](v_s6)
+        assert ev_s6["postJoinTcpBidirectional"] is True
+        assert ev_s6["leavePreconditionsMet"] is True
+        assert v_s6.segment == "S6"
+        assert v_s6.status == "FAIL"
+        assert v_s6.code == "UNEXPECTED_FileNotFoundError"
+        assert "code=UNEXPECTED_FileNotFoundError" in line_s6
+        tokens = v_s6.detail.split(" ")
         assert len(tokens) == 4
         assert tokens[0] == "errno=ENOENT"
         assert tokens[1] == "role=daemon-socket"
@@ -731,13 +784,14 @@ def test_segment_n2_unexpected_file_not_found_emits_tokens_and_records_evidence(
         assert tokens[3].startswith("at=")
         _assert_token_line_inside_runner_function(
             tokens[3].removeprefix("at="),
-            "run-org-network-membership._run_n1b_and_n2",
+            "_org_network_membership_segments_registry.run_s6",
             "leave_preview_and_confirm",
+            source_path=SEG_REG,
         )
-        assert v_n2.detail in line_n2
-        assert ev_n2["detail"] == v_n2.detail
-        assert str(root) not in line_n2
-        assert str(root) not in json.dumps(ev_n2)
+        assert v_s6.detail in line_s6
+        assert ev_s6["detail"] == v_s6.detail
+        assert str(root) not in line_s6
+        assert str(root) not in json.dumps(ev_s6)
 
 
 def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_paths_and_secrets(
@@ -762,7 +816,9 @@ def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_pa
     assert rc == 1
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 3
+    assert len(lines) == 6
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), lines, strict=True):
+        assert line.startswith(f"RESULT {seg} FAIL ")
 
     evidence_obj = json.loads(next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8"))
     detail = evidence_obj["detail"]
