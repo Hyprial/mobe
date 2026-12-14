@@ -14,9 +14,7 @@
  *   A page opens the view at launchUrl() and the product bootstrap consumes the
  *   grant from the URL fragment.
  * - The host is the Python session host (2026-11-16, one launch path), started
- *   by support/python-host.ts over the built gui/dist. The Node host this used
- *   to start in production or development mode is gone, so there is no mode
- *   to choose and no process environment to set around the call.
+ *   by support/python-host.ts over the built gui/dist or a Vite asset upstream.
  * - A canned browser reply is a second data source and is not offered here.
  *   A state is reached by naming a declared example (`cases`) or an error
  *   scenario (`methodScenarios`) when the mock is started; a state no declared
@@ -36,7 +34,7 @@ export async function startContractMock({ scenario = 'success', methodScenarios 
   return mock;
 }
 
-export async function openContractMockView(mock) {
+export async function openContractMockView(mock, { liveUpstream } = {}) {
   const upstream = upstreams.get(mock);
   if (upstream === undefined) throw new Error('openContractMockView needs a mock from startContractMock()');
   const host = await startPythonHost({
@@ -44,7 +42,7 @@ export async function openContractMockView(mock) {
     endpoint: upstream.endpoint,
     upstreamToken: upstream.token,
     principal: { owner: 'contract-mock', node: 'contract-mock-node', actor: 'user:contract-mock' },
-    root: DIST,
+    ...(liveUpstream ? { liveUpstream } : { root: DIST }),
   });
   return { origin: host.origin, launchUrl: host.launchUrl, close: host.close };
 }

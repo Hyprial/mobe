@@ -59378,16 +59378,17 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
-                      "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+                      "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
+                      "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
                       "issuer": "https://issuer.example.invalid",
-                      "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+                      "mailboxId": "abcdefghijklmnopqrstuv",
                       "org": "group-mobe-dev"
                     }
                   ],
                   "properties": {
                     "address": {
-                      "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+                      "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
+                      "pattern": "^mobe-org:v2:[A-Za-z0-9_-]+$",
                       "type": "string"
                     },
                     "authorityServerPublic": {
@@ -59620,10 +59621,10 @@
               "org": "group-mobe-dev"
             },
             "result": {
-              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
-              "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+              "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
+              "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
               "issuer": "https://issuer.example.invalid",
-              "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+              "mailboxId": "abcdefghijklmnopqrstuv",
               "org": "group-mobe-dev"
             }
           },
@@ -68356,21 +68357,28 @@
                   "description": "the mailbox is closed",
                   "summary": "closed",
                   "value": {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   }
                 },
                 "joined": {
-                  "description": "the approved device completed the join",
+                  "description": "the approved device joined the same directory under its current name",
                   "summary": "joined",
                   "value": {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   }
                 },
                 "pending": {
                   "description": "use the same address to resume",
                   "summary": "pending",
                   "value": {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
+                  }
+                },
+                "wrong-space": {
+                  "description": "the opened invitation names a different directory",
+                  "summary": "wrong-space",
+                  "value": {
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   }
                 }
               },
@@ -68378,18 +68386,22 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   },
                   {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   },
                   {
-                    "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
+                  },
+                  {
+                    "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
                   }
                 ],
                 "properties": {
                   "address": {
-                    "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+                    "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
+                    "pattern": "^mobe-org:v2:[A-Za-z0-9_-]+$",
                     "type": "string"
                   }
                 },
@@ -68410,8 +68422,8 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "org": "group-mobe-dev",
-                      "spaceId": "space-mobe-dev",
+                      "org": "group-renamed",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc",
                       "steps": [
                         {
                           "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -69265,15 +69277,15 @@
         },
         "x-mobe-examples": [
           {
-            "description": "the approved device completed the join",
+            "description": "the approved device joined the same directory under its current name",
             "kind": "success",
             "name": "joined",
             "params": {
-              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+              "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
             },
             "result": {
-              "org": "group-mobe-dev",
-              "spaceId": "space-mobe-dev",
+              "org": "group-renamed",
+              "spaceId": "12345678-1234-4234-8234-123456789abc",
               "steps": [
                 {
                   "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -69321,7 +69333,19 @@
             "kind": "domain-error",
             "name": "pending",
             "params": {
-              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+              "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
+            }
+          },
+          {
+            "description": "the opened invitation names a different directory",
+            "error": {
+              "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+              "message": "invitation did not match the organization address"
+            },
+            "kind": "domain-error",
+            "name": "wrong-space",
+            "params": {
+              "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
             }
           },
           {
@@ -69333,7 +69357,7 @@
             "kind": "domain-error",
             "name": "closed",
             "params": {
-              "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+              "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
             }
           }
         ],
@@ -152890,7 +152914,8 @@
         "additionalProperties": false,
         "properties": {
           "address": {
-            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
+            "pattern": "^mobe-org:v2:[A-Za-z0-9_-]+$",
             "type": "string"
           },
           "authorityServerPublic": {
@@ -152932,10 +152957,10 @@
             "org": "group-mobe-dev"
           },
           "result": {
-            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ",
-            "authorityServerPublic": "nodekey:1212121212121212121212121212121212121212121212121212121212121212",
+            "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
+            "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
             "issuer": "https://issuer.example.invalid",
-            "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
+            "mailboxId": "abcdefghijklmnopqrstuv",
             "org": "group-mobe-dev"
           }
         },
@@ -158791,7 +158816,7 @@
         {
           "code": "REQUEST_EXPIRED",
           "dataSchema": null,
-          "description": "the membership request or approved invitation expired"
+          "description": "submit a fresh request for an expired or legacy name-bound membership request"
         },
         {
           "code": "MEMBER_REVOKED",
@@ -158842,7 +158867,8 @@
         "additionalProperties": false,
         "properties": {
           "address": {
-            "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$",
+            "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
+            "pattern": "^mobe-org:v2:[A-Za-z0-9_-]+$",
             "type": "string"
           }
         },
@@ -158906,15 +158932,15 @@
       },
       "x-mobe-examples": [
         {
-          "description": "the approved device completed the join",
+          "description": "the approved device joined the same directory under its current name",
           "kind": "success",
           "name": "joined",
           "params": {
-            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+            "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
           },
           "result": {
-            "org": "group-mobe-dev",
-            "spaceId": "space-mobe-dev",
+            "org": "group-renamed",
+            "spaceId": "12345678-1234-4234-8234-123456789abc",
             "steps": [
               {
                 "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -158962,7 +158988,19 @@
           "kind": "domain-error",
           "name": "pending",
           "params": {
-            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+            "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
+          }
+        },
+        {
+          "description": "the opened invitation names a different directory",
+          "error": {
+            "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+            "message": "invitation did not match the organization address"
+          },
+          "kind": "domain-error",
+          "name": "wrong-space",
+          "params": {
+            "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
           }
         },
         {
@@ -158974,7 +159012,7 @@
           "kind": "domain-error",
           "name": "closed",
           "params": {
-            "address": "mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ"
+            "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
           }
         }
       ]

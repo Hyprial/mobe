@@ -231,7 +231,7 @@ def test_org_request_propagates_daemon_errors_and_never_touches_oidc(
 
         monkeypatch.setattr(_cli_support, "_daemon_request", failing_request)
         result = CliRunner().invoke(
-            _cli_root_app, ["org", "request", "mobe-org:v1:addr", "--json"]
+            _cli_root_app, ["org", "request", ADDRESS_V2, "--json"]
         )
         assert result.exit_code == 1
         body = json.loads(result.stdout)

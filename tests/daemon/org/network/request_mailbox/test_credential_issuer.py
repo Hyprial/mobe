@@ -332,7 +332,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
                 ciphertext=reply.reply_ciphertext,
                 request_id="req-1",
                 mailbox_id="mbx-1",
-                org=ORG,
+                org=space_id,
                 uid=BOB_USER,
                 owner=BOB_USER,
                 device_public_key=BOB_PUB,
@@ -342,7 +342,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ciphertext=reply.reply_ciphertext,
             request_id="req-1",
             mailbox_id="mbx-1",
-            org=ORG,
+            org=space_id,
             uid=BOB_SUB,
             owner=BOB_USER,
             device_public_key=BOB_PUB,
@@ -413,7 +413,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ciphertext=clamped_reply.reply_ciphertext,
             request_id="req-clamped",
             mailbox_id="mbx-1",
-            org=ORG,
+            org=space_id,
             uid=CAROL_SUB,
             owner=CAROL_USER,
             device_public_key=CAROL_PUB,
@@ -446,7 +446,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ciphertext=expired_reply.reply_ciphertext,
             request_id="req-past",
             mailbox_id="mbx-1",
-            org=ORG,
+            org=space_id,
             uid=BOB_SUB,
             owner=BOB_USER,
             device_public_key=BOB_PUB,
@@ -513,6 +513,14 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             sleep=lambda _s: None,
             now=lambda: clock["now"],
         )
+        sub_meta = json.loads(owner_rt.facade.read_text(sub_space_id, ORG_META_DOC)[0])
+        sub_meta.update(acceptRequests=True, requestMailbox={"issuer": ISSUER, "mailboxId": "mbx-sub"})
+        owner_rt.facade.write_text(sub_space_id, ORG_META_DOC, json.dumps(sub_meta))
+        from mobe.core.domain.cells.kinds.org.network.request.address import decode_address_v2
+
+        sub_address = decode_address_v2(sub_svc.address(SUB_ORG)["address"])
+        assert sub_address.org_id == sub_space_id != space_id
+        assert sub_address.authority_server_public == authority.local["serverPublic"]
         sub_reply = OrgCredentialIssuer(
             service_factory=lambda: sub_svc,
             sidecar_mailbox=sidecar,
@@ -531,7 +539,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ciphertext=sub_reply.reply_ciphertext,
             request_id="req-sub-1",
             mailbox_id="mbx-sub",
-            org=SUB_ORG,
+            org=sub_space_id,
             uid=BOB_SUB,
             owner=BOB_USER,
             device_public_key=BOB_PUB,
@@ -657,7 +665,7 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
             ciphertext=replies[0]["replyCiphertext"],
             request_id="req-w-1",
             mailbox_id="mbx-w",
-            org=ORG,
+            org=space_id,
             uid=CAROL_SUB,
             owner=CAROL_USER,
             device_public_key=CAROL_PUB,

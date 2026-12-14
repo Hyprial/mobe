@@ -1,18 +1,21 @@
 """Requester identity, private resume state and internal join behavior."""
 
 from datetime import datetime, timezone
+import base64
+import json
 from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddress, encode_address
+from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request import requester
 from mobe.kernel import DaemonRequestError
 
 
 PIN = 'nodekey:' + 'ab' * 32
 KEY = 'nodekey:' + '22' * 32
-ADDRESS = encode_address(OrgAddress('group-test', 'https://issuer.example.invalid', 'mailbox-example', PIN))
+ORG_ID = '12345678-1234-4234-8234-123456789abc'
+ADDRESS = encode_address_v2(OrgAddressV2(ORG_ID, 'https://issuer.example.invalid', 'mailbox-example', PIN))
 
 
 class Mailbox:
@@ -34,6 +37,36 @@ def rig(home, mailbox, **changes):
     options = dict(home=home, mailbox=mailbox, principal=lambda: ('https://issuer.example.invalid', 'test-sub', 'alice', 1),
                    derive_key=lambda pin, **allowance: KEY, open_reply=lambda **params: {}, join=lambda link: {})
     return requester.MailboxRequester(**(options | changes))
+
+
+@pytest.mark.parametrize('space_id', [ORG_ID, '12345678-1234-4234-8234-123456789abd'])
+def test_renamed_invite_checks_directory_uuid_before_join(tmp_path, monkeypatch, space_id):
+    mailbox = Mailbox()
+    mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
+    expiry = 4102444800000
+    link = SimpleNamespace(org='group-renamed', space_id=space_id,
+                           tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': expiry},
+                           expires_at='2100-01-01T00:00:00Z')
+    monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
+    joins, bindings = [], []
+
+    def open_reply(**params):
+        bindings.append(params['binding'])
+        return {'payload': 'authenticated-invite', 'expiresAtMs': expiry}
+
+    joined = {'org': link.org, 'spaceId': space_id}
+    port = rig(tmp_path, mailbox, open_reply=open_reply, join=lambda text: joins.append(text) or joined)
+    if space_id == ORG_ID:
+        assert port.request(ADDRESS) == joined
+        assert rig(tmp_path, mailbox).request(ADDRESS) == joined
+        assert joins == ['authenticated-invite']
+    else:
+        with pytest.raises(DaemonRequestError) as caught:
+            port.request(ADDRESS)
+        assert caught.value.code == 'ORG_REQUEST_AUTHORITY_CHANGED'
+        assert joins == []
+    assert bindings == [{'org': ORG_ID, 'uid': 'test-sub', 'requestId': 'request-test',
+                         'mailboxId': 'mailbox-example'}]
 
 def test_offline_request_resumes_after_process_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(requester.time, 'time', lambda: 2000000000.0)
@@ -135,7 +168,7 @@ def test_gone_read_maps_through_the_http_mapping_and_clears_resume_state(tmp_pat
 def test_inner_invite_expiry_stops_before_join(tmp_path, monkeypatch):
     mailbox = Mailbox()
     mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
-    link = SimpleNamespace(org='group-test', tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': 1000},
+    link = SimpleNamespace(org='group-test', space_id=ORG_ID, tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': 1000},
                            expires_at='1970-01-01T00:00:01Z')
     monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
     port = rig(tmp_path, mailbox, open_reply=lambda **kwargs: {'payload': 'synthetic', 'expiresAtMs': 4102444800000},
@@ -152,6 +185,18 @@ def test_wrong_issuer_stops_before_transport(tmp_path):
     with pytest.raises(DaemonRequestError) as caught:
         rig(tmp_path, mailbox, principal=principal).request(ADDRESS)
     assert caught.value.code == 'IDENTITY_CONFLICT'
+    assert mailbox.posts == mailbox.reads == []
+
+
+def test_legacy_address_is_refused_at_the_version_boundary(tmp_path):
+    mailbox = Mailbox()
+    legacy = json.dumps({'org': 'group-test', 'issuer': 'https://issuer.example.invalid',
+                         'mailboxId': 'mailbox-example', 'authorityServerPublic': PIN},
+                        sort_keys=True, separators=(',', ':')).encode()
+    address = 'mobe-org:v1:' + base64.urlsafe_b64encode(legacy).rstrip(b'=').decode()
+    with pytest.raises(DaemonRequestError) as caught:
+        rig(tmp_path, mailbox, principal=lambda: pytest.fail('looked up login for a v1 address')).request(address)
+    assert caught.value.code == 'INVALID_ARGUMENT'
     assert mailbox.posts == mailbox.reads == []
 
 
@@ -173,7 +218,7 @@ def test_approved_reply_checks_inner_authority_before_join(tmp_path, monkeypatch
         assert params['binding']['uid'] == 'test-sub'
         assert params['authority_server_public'] == PIN
         return {'payload': 'private-example', 'expiresAtMs': 4102444800000}
-    link = SimpleNamespace(org='group-test', tailnet={'authority': {'serverPublic': KEY}, 'expiresAtMs': 4102444800000},
+    link = SimpleNamespace(org='group-test', space_id=ORG_ID, tailnet={'authority': {'serverPublic': KEY}, 'expiresAtMs': 4102444800000},
                            expires_at='2100-01-01T00:00:00Z')
     monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
     port = rig(tmp_path, mailbox, open_reply=open_reply, join=lambda text: joins.append(text) or {'org': 'group-test'})
@@ -190,7 +235,7 @@ def test_approved_reply_checks_inner_authority_before_join(tmp_path, monkeypatch
 def test_actor_timeout_during_join_surfaces_unchanged_and_keeps_resume_state(tmp_path, monkeypatch):
     mailbox = Mailbox()
     mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
-    link = SimpleNamespace(org='group-test', tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': 4102444800000},
+    link = SimpleNamespace(org='group-test', space_id=ORG_ID, tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': 4102444800000},
                            expires_at='2100-01-01T00:00:00Z')
     monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
     outcomes = [DaemonRequestError('ORG_ACTOR_TIMEOUT', 'outcome is unknown', {'timeoutSeconds': 0.001}),
@@ -216,7 +261,7 @@ def test_actor_timeout_during_join_surfaces_unchanged_and_keeps_resume_state(tmp
 def _approved(monkeypatch, mailbox, reply_expiry_ms=4102444800000):
     mailbox.view.update(status='replied', decision='approved', reply_ciphertext='sealed-example')
     expires_at = datetime.fromtimestamp(reply_expiry_ms / 1000, timezone.utc).isoformat()
-    link = SimpleNamespace(org='group-test', tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': reply_expiry_ms},
+    link = SimpleNamespace(org='group-test', space_id=ORG_ID, tailnet={'authority': {'serverPublic': PIN}, 'expiresAtMs': reply_expiry_ms},
                            expires_at=expires_at)
     monkeypatch.setattr(requester, 'decode_invite', lambda text: link)
     return lambda **params: {'payload': 'private-example', 'expiresAtMs': reply_expiry_ms}
@@ -225,7 +270,7 @@ def _approved(monkeypatch, mailbox, reply_expiry_ms=4102444800000):
 def test_query_after_a_join_that_outlived_the_caller_returns_the_same_joined_result(tmp_path, monkeypatch):
     mailbox = Mailbox()
     open_reply = _approved(monkeypatch, mailbox)
-    joined = {'org': 'group-test', 'spaceId': 'space-test', 'steps': [{'kind': 'join-org', 'ok': True}]}
+    joined = {'org': 'group-test', 'spaceId': ORG_ID, 'steps': [{'kind': 'join-org', 'ok': True}]}
     joins = []
 
     def join(payload):

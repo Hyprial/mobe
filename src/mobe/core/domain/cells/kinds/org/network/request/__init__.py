@@ -11,10 +11,10 @@
 from __future__ import annotations
 
 from .address import (
-    ADDRESS_SCHEME,
-    OrgAddress,
-    decode_address,
-    encode_address,
+    ADDRESS_V2_SCHEME,
+    OrgAddressV2,
+    decode_address_v2,
+    encode_address_v2,
     validate_issuer,
     validate_mailbox_id,
     validate_nodekey,
@@ -87,7 +87,7 @@ from .worker import (
 
 
 __all__ = [
-    "ADDRESS_SCHEME",
+    "ADDRESS_V2_SCHEME",
     "DEFAULT_CLOCK_SKEW_MS",
     "DEFAULT_MAX_APPROVALS_PER_24H",
     "AdmissionPrecheckPort",
@@ -104,7 +104,7 @@ __all__ = [
     "MailboxRequestView",
     "MailboxStoreError",
     "MailboxVerifierUnavailable",
-    "OrgAddress",
+    "OrgAddressV2",
     "OrgCredentialIssuer",
     "OrgRequestMailboxPort",
     "OrgRequestMailboxWorker",
@@ -117,10 +117,10 @@ __all__ = [
     "build_org_credential_issuer",
     "check_24h_quota",
     "commit_request_policy_set",
-    "decode_address",
+    "decode_address_v2",
     "deterministic_operation_id",
     "existing_seat_issuances",
-    "encode_address",
+    "encode_address_v2",
     "execute_mailbox_close",
     "execute_mailbox_create",
     "issue_bound_credential",

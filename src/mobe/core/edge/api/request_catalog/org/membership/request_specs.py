@@ -22,7 +22,11 @@ from ..wire import UNKNOWN_SPACE_DATA
 _TEXT = {"type": "string", "minLength": 1}
 _FLAG = {"type": "boolean"}
 _DELAY = {"type": "integer", "minimum": 1}
-_ADDRESS = {"type": "string", "pattern": "^mobe-org:v1:[A-Za-z0-9_-]+$"}
+_ADDRESS = {
+    "type": "string",
+    "pattern": "^mobe-org:v2:[A-Za-z0-9_-]+$",
+    "description": "Canonical v2 organization address containing the directory UUID, issuer, mailbox ID and authority key.",
+}
 _STEP_PHASES = ("derive-key", "discovery", "token", "mailbox-post", "mailbox-read", "open-reply")
 
 
@@ -52,7 +56,8 @@ ORG_REQUEST_ERRORS = (
                 description="the signed owner name cannot be represented as a membership principal"),
     MethodError(ipc_errors.REQUEST_PENDING, _record(requestId=_TEXT, retryAfterMs=_DELAY),
                 "repeat org.request with the same address after the indicated delay"),
-    MethodError(ipc_errors.REQUEST_EXPIRED, description="the membership request or approved invitation expired"),
+    MethodError(ipc_errors.REQUEST_EXPIRED,
+                description="submit a fresh request for an expired or legacy name-bound membership request"),
     MethodError("MEMBER_REVOKED", description="the requesting device's membership was revoked"),
     MethodError("MEMBER_UNKNOWN", description="joining the child organization requires active parent membership"),
 )

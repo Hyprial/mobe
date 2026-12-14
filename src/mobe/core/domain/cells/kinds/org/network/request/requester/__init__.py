@@ -41,7 +41,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
-from ..address import OrgAddress, decode_address, validate_nodekey
+from ..address import ADDRESS_V2_SCHEME, OrgAddressV2, decode_operator_address_v2, validate_nodekey
 from ..store import _digest, _read_json, _root, _write_json, mailbox_space_lock
 from .budget import (
     SIDECAR_TIMEOUT, CallBudget, call_budget_seconds, phase_data, step_allowance, step_caps,
@@ -165,7 +165,7 @@ class MailboxRequester:
 
     def request(self, text: str) -> dict:
         try:
-            address = decode_address(text)
+            address = decode_operator_address_v2(text)
         except ValueError:
             raise _error(ipc_errors.INVALID_ARGUMENT) from None
         try:
@@ -175,7 +175,7 @@ class MailboxRequester:
             if address.issuer != identity[0]:
                 raise _error(ipc_errors.IDENTITY_CONFLICT)
             key = validate_nodekey(self._run("derive-key", self.derive_key, address.authority_server_public))
-            local_id = _digest(address.issuer, identity[1], address.mailbox_id, address.org,
+            local_id = _digest(ADDRESS_V2_SCHEME, address.issuer, identity[1], address.mailbox_id, address.org_id,
                                address.authority_server_public, key)
             path = _root(self.home) / "outgoing" / (local_id + ".json")
             with mailbox_space_lock(self.home, local_id):
@@ -194,7 +194,7 @@ class MailboxRequester:
         if self.principal() != expected:
             raise _error(ipc_errors.IDENTITY_CONFLICT)
 
-    def _resume(self, path: Path, address: OrgAddress, identity: tuple, key: str) -> dict:
+    def _resume(self, path: Path, address: OrgAddressV2, identity: tuple, key: str) -> dict:
         state = _read_json(path)
         self._check_identity(identity)
         if state is not None and "joined" in state:
@@ -264,11 +264,11 @@ class MailboxRequester:
             opened = self._run("open-reply", self.open_reply,
                                authority_server_public=address.authority_server_public,
                                binding={"requestId": state["requestId"], "mailboxId": address.mailbox_id,
-                                        "org": address.org, "uid": identity[1]},
+                                        "org": address.org_id, "uid": identity[1]},
                                ciphertext=state["reply"])
             payload = opened["payload"]
             link = decode_invite(payload)
-            if link.org != address.org or link.tailnet["authority"]["serverPublic"] != address.authority_server_public:
+            if link.space_id != address.org_id or link.tailnet["authority"]["serverPublic"] != address.authority_server_public:
                 raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
             expiry = opened["expiresAtMs"]
             inner_expiries = (link.tailnet["expiresAtMs"], int(datetime.fromisoformat(link.expires_at).timestamp() * 1000))

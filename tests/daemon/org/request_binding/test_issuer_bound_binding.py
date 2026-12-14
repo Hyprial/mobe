@@ -350,7 +350,7 @@ def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserve
     assert sidecar.seal_calls[-1]["binding"] == {
         "requestId": "req-bound-1",
         "mailboxId": MAILBOX_ID,
-        "org": ORG,
+        "org": root_dir,
         "uid": BOB_SUB,
         "owner": BOB_USER,
         "devicePublicKey": DEV_KEY_A,
@@ -386,6 +386,7 @@ def test_issuer_routes_through_tailnet_port_invite_without_fallback_and_preserve
         bound_client_public=DEV_KEY_A,
     )
     assert sub_op.operation_id == "op-sub-bound-1"
+    assert sidecar.seal_calls[-1]["binding"]["org"] == sub_dir
 
 
 @pytest.mark.parametrize(
@@ -487,6 +488,7 @@ def test_issuer_refuses_retry_drift_corrupt_state_receipt_mismatch_and_unavailab
         tmp_path,
         {
             "operationId": "op-corrupt-issuance",
+            "replyBindingVersion": 2,
             "org": ORG,
             "spaceId": root_dir,
             "aclSpaceId": root_acl,

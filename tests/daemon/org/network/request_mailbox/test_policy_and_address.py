@@ -20,15 +20,15 @@ from mobe.core.domain.cells.kinds.org.network.request import address as address_
 from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_address, ipc_org_request_policy_set
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
 from mobe.core.domain.cells.kinds.org.network.request import (
-    ADDRESS_SCHEME,
+    ADDRESS_V2_SCHEME,
     MailboxClosed,
     MailboxCreated,
     MailboxReplyReceipt,
     MailboxRequestPage,
-    OrgAddress,
+    OrgAddressV2,
     RequestMailboxPorts,
-    decode_address,
-    encode_address,
+    decode_address_v2,
+    encode_address_v2,
     org_accept_requests,
     read_accept_requests,
     read_private_mailbox,
@@ -177,56 +177,7 @@ def _b64url(text: str) -> str:
     return base64.urlsafe_b64encode(text.encode("utf-8")).rstrip(b"=").decode("ascii")
 
 
-def test_public_address_codec_strict_four_fields_and_no_secrets_or_tailnet_id() -> None:
-    server = key("server-node-owner")
-    addr = OrgAddress(
-        org=ORG,
-        issuer=ISSUER + "/",
-        mailbox_id="mbx-12345",
-        authority_server_public=server,
-    )
-    encoded = encode_address(addr)
-    assert encoded.startswith(ADDRESS_SCHEME)
-    decoded = decode_address(f" '{encoded}' \n")
-    assert decoded == OrgAddress(
-        org=ORG,
-        issuer=ISSUER,
-        mailbox_id="mbx-12345",
-        authority_server_public=server,
-    )
-
-    body = encoded.removeprefix(ADDRESS_SCHEME)
-    raw = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
-    assert raw == {
-        "org": ORG,
-        "issuer": ISSUER,
-        "mailboxId": "mbx-12345",
-        "authorityServerPublic": server,
-    }
-    assert set(raw) == {"org", "issuer", "mailboxId", "authorityServerPublic"}
-
-    bad_payloads = (
-        {"org": ORG, "tailnetId": "sp-1", "authorityServerPublic": server},
-        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "tailnetId": "sp-1"},
-        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "endpoint": "1.2.3.4:7447"},
-        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server, "psk": "secret"},
-        {"org": "invalid", "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": server},
-        {"org": ORG, "issuer": "http://insecure.example", "mailboxId": "mbx-1", "authorityServerPublic": server},
-        {"org": ORG, "issuer": ISSUER, "mailboxId": "bad space", "authorityServerPublic": server},
-        {"org": ORG, "issuer": ISSUER, "mailboxId": "mbx-1", "authorityServerPublic": "bad-key"},
-    )
-    for payload in bad_payloads:
-        with pytest.raises(ValueError):
-            decode_address(ADDRESS_SCHEME + _b64url(json.dumps(payload)))
-
-    dup = (
-        f'{{"org":"{ORG}","org":"{ORG}","issuer":"{ISSUER}",'
-        f'"mailboxId":"mbx-1","authorityServerPublic":"{server}"}}'
-    )
-    for bad in (None, "", ADDRESS_SCHEME, "mobe-request:v1:" + body, ADDRESS_SCHEME + _b64url(dup)):
-        with pytest.raises(ValueError):
-            decode_address(bad)
-
+def test_retired_ipc_entry_points_and_private_membership_capability_are_absent() -> None:
     assert not hasattr(org_interface, "ipc_org_address")
     assert not hasattr(org_interface, "ipc_org_request_policy_set")
     assert not hasattr(org_interface, "ipc_org_request")
@@ -241,7 +192,6 @@ def test_public_address_v2_canonical_cross_language_vector_and_input_boundary() 
         authority_server_public=AUTHORITY_V2,
     )
     encoded = address_codec.encode_address_v2(addr)
-    assert address_codec.ADDRESS_SCHEME == "mobe-org:v1:"
     assert address_codec.ADDRESS_V2_SCHEME == "mobe-org:v2:"
     assert encoded == ADDRESS_V2
     assert "=" not in encoded
@@ -280,6 +230,8 @@ def test_public_address_v2_rejects_invalid_immutable_or_noncanonical_wires() -> 
         valid | {"orgId": "123e4567-e89b-42d3-2456-426614174000"},
         {"org": ORG, "issuer": ISSUER_V2, "mailboxId": MAILBOX_ID_V2, "authorityServerPublic": AUTHORITY_V2},
         valid | {"tailnetId": ORG_ID_V2},
+        valid | {"endpoint": "192.0.2.1:7447"},
+        valid | {"psk": "synthetic"},
         valid | {"authorityServerPublic": "bad-key"},
         valid | {"authorityServerPublic": "nodekey:" + "0" * 64},
         valid | {"issuer": "http://issuer.example.invalid"},
@@ -292,7 +244,8 @@ def test_public_address_v2_rejects_invalid_immutable_or_noncanonical_wires() -> 
 
     body = ADDRESS_V2.removeprefix(address_codec.ADDRESS_V2_SCHEME)
     duplicate = CANONICAL_JSON_V2[:-1] + f',"orgId":"{ORG_ID_V2}"}}'
-    legacy = encode_address(OrgAddress(ORG, ISSUER, MAILBOX_ID_V2, AUTHORITY_V2))
+    legacy_record = {key: value for key, value in valid.items() if key != "orgId"} | {"org": ORG}
+    legacy = "mobe-org:v1:" + _b64url(json.dumps(legacy_record, sort_keys=True, separators=(",", ":")))
     bad_wires = (
         None,
         "",
@@ -522,8 +475,8 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             "issuer": ISSUER,
             "mailboxId": "mbx-1",
             "authorityServerPublic": key("server-node-owner"),
-            "address": encode_address(
-                OrgAddress(ORG, ISSUER, "mbx-1", key("server-node-owner"))
+            "address": encode_address_v2(
+                OrgAddressV2(space_id, ISSUER, "mbx-1", key("server-node-owner"))
             ),
         }
         assert ipc_org_address(owner_app, {"org": ORG}) == expected_addr
@@ -600,7 +553,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         )
         repinned = owner_svc.address(ORG)
         assert repinned["authorityServerPublic"] == successor["serverPublic"]
-        assert decode_address(repinned["address"]).authority_server_public == successor["serverPublic"]
+        assert decode_address_v2(repinned["address"]).authority_server_public == successor["serverPublic"]
         with pytest.raises(OrgNetworkError) as non_auth_err:
             owner_svc.set_request_policy(ORG, False)
         assert non_auth_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
@@ -696,7 +649,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
 
         serialized_logs = json.dumps(logs)
         assert "cap-hidden" not in serialized_logs
-        assert ADDRESS_SCHEME not in serialized_logs
+        assert ADDRESS_V2_SCHEME not in serialized_logs
         assert key("server-node-owner") not in serialized_logs
         assert successor["serverPublic"] not in serialized_logs
     finally:

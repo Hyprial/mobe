@@ -376,6 +376,31 @@ def test_worker_accepts_wire_and_nodekey_match_and_refuses_retry_binding_drift(
     assert ok_mailbox.replies[-1]["decision"] == "approve"
 
 
+def test_name_bound_pending_reply_requires_a_fresh_request(tmp_path: Path) -> None:
+    fs = LocalOrgFs(author="user:alice")
+    space_id = _create_space(fs, tmp_path, ORG)
+    mailbox = _FakeMailbox([_item("req-old")])
+    issuer = _RecordingIssuer()
+    ports = RequestMailboxPorts(
+        mailbox=mailbox, verifier=_MapVerifier({}), issuer=issuer, deployed_issuer=lambda: ISSUER,
+    )
+    write_request_record(tmp_path, {
+        "spaceId": space_id, "mailboxId": MAILBOX_ID, "requestId": "req-old",
+        "state": "issued", "decision": "approve", "replyCiphertext": "name-bound-ciphertext",
+        "sub": BOB_SUB, "preferredUsername": BOB_USER, "devicePublicKey": DEV_KEY_A,
+    })
+
+    result = process_org_mailbox_once(
+        home=tmp_path, fs=fs, org=ORG, space_id=space_id, tailnet_id=space_id, ports=ports, now_ms=NOW_MS,
+    )
+    assert result["rejected"] == 1
+    assert issuer.calls == []
+    assert mailbox.replies == [{
+        "mailboxId": MAILBOX_ID, "requestId": "req-old", "decision": "refuse",
+        "replyCiphertext": None, "errorCode": "request_expired",
+    }]
+
+
 def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
     tmp_path: Path,
 ) -> None:
@@ -387,6 +412,7 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
             "spaceId": space_id,
             "mailboxId": MAILBOX_ID,
             "requestId": "req-corrupt-issuing",
+            "replyBindingVersion": 2,
             "operationId": "mbxop-corrupt-1",
             "sub": BOB_SUB,
             "preferredUsername": BOB_USER,
@@ -403,6 +429,7 @@ def test_worker_refuses_corrupt_persisted_records_and_terminal_issuer_errors(
             "spaceId": space_id,
             "mailboxId": MAILBOX_ID,
             "requestId": "req-corrupt-issued",
+            "replyBindingVersion": 2,
             "operationId": "mbxop-corrupt-2",
             "sub": BOB_SUB,
             "preferredUsername": BOB_USER,
