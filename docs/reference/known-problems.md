@@ -309,7 +309,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
-| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | #865 已合入；staging S1 `BLOCKED`，待验收 |
+| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 已关闭（#865；E2E-034 staging S1 `PASS`，2026-12-14） |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定；核实 2026-12-14 |
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份；核实 2026-12-14 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后；核实 2026-12-14 |
@@ -4325,7 +4325,7 @@
 
 ## KP-365 已有成员的第二台设备不能用一次性链接加入
 
-- 决定：#865 已合入；staging S1 `BLOCKED`，待验收
+- 决定：已关闭。#865 的同账号第二台设备准入修复通过 E2E-034 staging S1 验收（2026-12-14）。
 - 原核实依据（2026-12-14）。修复前，`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，E2E-034 N1a（#633）记录 `FAIL(KP-365)`。
 
 - 现象与影响：v3 邀请在首次兑换时绑定 authority 握手认证的派生客户端公钥。新设备自报的用户名已在目标组织的目录、ACL 或角色表中时，准入返回 `MEMBER_CONFLICT`。根组织还检查 Tailcat 成员表。子组织允许父成员使用已绑定的原设备加入。
@@ -4334,7 +4334,8 @@
 - 原决定与依据：0.5.5.5 的准入优先保护已有成员及其角色；发版后增加由已入组设备担保新设备的流程。负责人：org-cell 维护线（2026-12-09）。
 - 后续验收（2026-12-14）。#865 已合入同账号设备准入修复。#877 合入后的 E2E-034 staging 运行 `49259043456` 在设备审批及身份提交后于 S2 报 `ORG_REGISTRY_UNAVAILABLE`。#878 补齐脱敏诊断后，运行 `49273569135`（作业 `151597788726`，过滤产物 `16743043978`）确认 S2 为 `FAIL`，原因 `server-error`，HTTP 状态 `500`。两次运行的 S1 均为 `BLOCKED`，尚未验证同账号两台设备加入根组织和子组织时保留原角色及 `addedAt`。#878 的 PR 和合入后 gate（`49272680409`、`49273437826`）均通过，架构评估 `49277281436` 通过。
 - 本地根因与对照。使用 BetterAuth `dev` 提交 `2ddbbfba5f918b969ed66d52e0e41f8df609dd6b`、Wrangler 4.106.0、应用 `0001`–`0008` 的本地 D1 和合成会话，真实 mobe 客户端的 `GET /api/auth/mobe/org-registry/orgs` 返回空列表（200），合法 UUID4 的 `POST` 返回 500。`src/org-registry-store.ts:76` 中 `claimOrg` 向 `org` 插入记录时，D1 对迁移 `0008_org_registry.sql` 中 251 字符的 UUID `GLOB` 报 `LIKE or GLOB pattern too complex`。本地 D1 绑定单独复现了该错误，直接用 SQLite 执行同一合法插入成功。待运维核对 staging Worker 日志以确认同一根因。
-- 待验收。BetterAuth PR #36 的 `0009_org_registry_uuid_check.sql` 保留小写 UUID4 和 `mobe-org:v2:` 约束，以及现有组织、成员、索引和级联删除。真实客户端在应用 `0001`–`0009` 的本地 D1 上通过 6 项检查，包括合法申领 201、地址写入 200、并发申领一条 201 和一条 409，最终仅有一条默认组织记录。待迁移上线后复跑一次 staging。KP-365 以真实 S1 `PASS` 为关闭条件。
+- 原验收前提。BetterAuth PR #36 的 `0009_org_registry_uuid_check.sql` 保留小写 UUID4 和 `mobe-org:v2:` 约束，以及现有组织、成员、索引和级联删除。真实客户端在应用 `0001`–`0009` 的本地 D1 上通过 6 项检查，包括合法申领 201、地址写入 200、并发申领一条 201 和一条 409，最终仅有一条默认组织记录。迁移上线后以真实 staging S1 `PASS` 为关闭条件。
+- 关闭依据（2026-12-14）。#887 合入提交 `77c7fb2b62a2530f133d4cdc67566de799345550` 的受保护 staging 运行 `49335874012`（作业 `151817424649`，脱敏产物 `16783982805`）记录 E2E-034 S1 `PASS`。同账号的第二台设备加入根组织和继承网络的子组织后，两处均保留一个账号席位和两台活跃设备，原角色和 `addedAt` 均不变。该次运行的 S2 也通过；S3–S9 为 `FAIL`，S10 为 `BLOCKED`。整体 E2E-034 验收为 `FAIL`。
 
 ## KP-366 一次性组织邀请携带服务端长期传输 PSK
 
