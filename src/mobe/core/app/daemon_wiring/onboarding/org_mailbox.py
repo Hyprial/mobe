@@ -94,7 +94,7 @@ class OrgRequestAdmission:
     def set_policy(self, org, accept):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
-        from mobe.core.domain.cells.kinds.org.interface import registry_directory_id
+        from mobe.core.domain.cells.kinds.org.network.request.operations import registry_directory_id
 
         with self._registry_policy_lock:
             lifecycle = self.registry_lifecycle

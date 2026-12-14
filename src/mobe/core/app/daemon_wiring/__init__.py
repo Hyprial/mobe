@@ -36,7 +36,7 @@ def org_registry_claim_factory(home, resolve_principal, *, wire_contract=None):
     """Composition-root factory holding ``issuer_transport(os.environ, home=home)`` for org UUID claims."""
     import os
     from mobe.core.app.configuration.network_profile import issuer_transport
-    from mobe.core.domain.cells.kinds.org.interface import validate_registry_locator
+    from mobe.core.domain.cells.kinds.org.network.request.operations import validate_registry_locator
     from mobe.identity import IdentityCredentialService
 
     return IdentityCredentialService().create_org_registry_claim(

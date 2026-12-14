@@ -17,6 +17,8 @@ Decisions recorded here instead of inline:
   face is imported by the user credential mint on the agent_sdk launch
   policy's import chain, which must not reach ``network.ipc`` and the
   edge adapters behind it.
+* Registry discovery and lifecycle helpers also use the daemon-bound operations
+  face. They depend on organization actor and application composition.
 """
 
 from .impl import AdmissionSeats
@@ -24,14 +26,6 @@ from .network.create import (
     CreateClaimPlan,
     DefaultOrgClaimOutcome,
     create_default_org,
-)
-from .network.lifecycle.registry import (
-    committed_org_deletion,
-    default_create_intent,
-    left_organization_ids,
-    local_organizations,
-    registry_directory_id,
-    validate_registry_locator,
 )
 from .network.join.proof import (
     CLIENT_AUDIENCE,
@@ -96,12 +90,6 @@ from .network.request.requester import (
 
 
 __all__ = [
-    "committed_org_deletion",
-    "default_create_intent",
-    "left_organization_ids",
-    "local_organizations",
-    "registry_directory_id",
-    "validate_registry_locator",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",
