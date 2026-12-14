@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 import inventory
@@ -74,9 +75,19 @@ def check_code(root: Path, *, sign: bool) -> None:
         raise ValueError("native uv, CPython or mobe payload is absent")
 
 
-def check_imports(root: Path) -> None:
+def _sources(root: Path):
     for source in (root / "wheels").rglob("*.py"):
-        for node in ast.walk(ast.parse(source.read_bytes(), filename=str(source))):
+        yield source.relative_to(root).as_posix(), source.read_bytes()
+    for path in (root / "wheels").glob("lark_oapi-*.whl/lark_oapi.zip"):
+        with zipfile.ZipFile(path) as archive:
+            for name in archive.namelist():
+                if name.endswith(".py"):
+                    yield name, archive.read(name)
+
+
+def check_imports(root: Path) -> None:
+    for source, contents in _sources(root):
+        for node in ast.walk(ast.parse(contents, filename=source)):
             if isinstance(node, ast.Import):
                 modules = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
@@ -84,7 +95,7 @@ def check_imports(root: Path) -> None:
             else:
                 continue
             if any(module.partition(".")[0] in {"tkinter", "_tkinter"} for module in modules):
-                raise ValueError(f"wheel requires tkinter: {source.relative_to(root)}")
+                raise ValueError(f"wheel requires tkinter: {source}")
 
 
 def smoke_install(seed: Path) -> None:
@@ -112,7 +123,8 @@ def smoke_install(seed: Path) -> None:
         if not python.resolve(strict=True).is_relative_to(home):
             raise ValueError("seed interpreter is still tied to the app or system")
         run(*sandbox, python, "-I", "-B", "-c",
-            "import ssl, sqlite3, ctypes, zlib, sys, mobe; from mobe.cli import main; "
+            "import ssl, sqlite3, ctypes, zlib, sys, mobe, lark_oapi, zipimport; from mobe.cli import main; "
+            "assert isinstance(lark_oapi.__loader__, zipimport.zipimporter); "
             "assert callable(main) and not {'tkinter', '_tkinter'}.intersection(sys.modules)",
             cwd=home, env=env)
         run(*sandbox, python, "-I", "-B", "-m", "mobe.cli", "version", "--json", cwd=home, env=env)

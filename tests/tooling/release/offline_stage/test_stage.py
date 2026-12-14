@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -81,6 +82,16 @@ def _noop_dry_run(**kwargs: object) -> dict[str, object]:
     return {"ok": True, "resolvedCount": len(kwargs["expected_packages"])}
 
 
+def test_import_audit_includes_compacted_sdk(tmp_path: Path) -> None:
+    candidate = load_offline_module("candidate")
+    folder = tmp_path / "wheels/lark_oapi-1.7.3-py3-none-any.whl"
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(folder / "lark_oapi.zip", "w") as archive:
+        archive.writestr("lark_oapi/api.py", "from tkinter import Tk")
+    with pytest.raises(ValueError, match="tkinter.*lark_oapi/api.py"):
+        candidate.check_imports(tmp_path)
+
+
 def test_stage_produces_exact_raw_layout_with_materialized_links_and_provenance(tmp_path: Path) -> None:
     stage_mod = load_offline_module("stage")
     bundle = _fixture_bundle(tmp_path)
@@ -88,6 +99,9 @@ def test_stage_produces_exact_raw_layout_with_materialized_links_and_provenance(
     recorded_dry_run: dict[str, object] = {}
 
     def capture_dry_run(**kwargs: object) -> dict[str, object]:
+        with zipfile.ZipFile(kwargs["find_links_dir"] / "lark_oapi-1.7.3-py3-none-any.whl") as rebuilt:
+            assert "lark_oapi.zip" in rebuilt.namelist()
+            assert "lark_oapi/__init__.py" not in rebuilt.namelist()
         recorded_dry_run.update(kwargs)
         return _noop_dry_run(**kwargs)
 
@@ -137,6 +151,14 @@ def test_stage_produces_exact_raw_layout_with_materialized_links_and_provenance(
         "lark_oapi-1.7.3-py3-none-any.whl",
     }
     assert {p.name for p in (out / "wheels").iterdir() if p.is_dir()} == expected_wheel_dirs
+    lark = out / "wheels/lark_oapi-1.7.3-py3-none-any.whl"
+    assert (lark / "lark_oapi.pth").read_bytes() == b"lark_oapi.zip\n"
+    with zipfile.ZipFile(lark / "lark_oapi.zip") as archive:
+        assert sorted(archive.namelist()) == ["lark_oapi/__init__.py", "lark_oapi/__init__.pyc"]
+        assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
+    record = (lark / "lark_oapi-1.7.3.dist-info/RECORD").read_text(encoding="utf-8")
+    assert "lark_oapi/__init__.py" not in record
+    assert "lark_oapi.zip,sha256=" in record and "lark_oapi.pth,sha256=" in record
     assert (out / "wheels" / "mcp-2.0.0-py3-none-any.whl" / "mcp-2.0.0.dist-info" / "LICENSE").is_file()
 
     for path in out.rglob("*"):
