@@ -736,7 +736,7 @@ def test_mismatched_claim_operation_cannot_claim_or_clear_reserved_uuid_and_orig
     try:
         with pytest.raises(DaemonRequestError) as timed_out:
             claim_and_create_default_org(app, "group-personal")
-        assert timed_out.value.code == "unavailable"
+        assert timed_out.value.code == "ORG_REGISTRY_UNAVAILABLE"
         intent = org_create_intent(app.mobe_home, "group-personal")
         assert intent is not None
         reserved_uuid = intent["directorySpaceId"]
@@ -881,3 +881,55 @@ def test_default_seam_fails_closed_on_same_name_unrelated_dir_and_accepts_verifi
         assert len(registry.calls) == calls_after_create
     finally:
         app_verified.close()
+
+
+@pytest.mark.parametrize("failure", ["registry-500", "local-lock"])
+def test_default_claim_login_classifies_only_typed_registry_failure(tmp_path, monkeypatch, failure):
+    from contextlib import contextmanager
+
+    from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from tests.daemon.identity.org_registry.support import (
+        FakeBetterAuthOrgRegistryServer,
+        make_registry_claim_port,
+        seed_bound_home,
+    )
+
+    with FakeBetterAuthOrgRegistryServer() as server:
+        home = seed_bound_home(tmp_path / "account", server.issuer)
+        registry = make_registry_claim_port(home, issuer=server.issuer)
+        server.state.next_claim_override.append((500, {"error": "no such table: synthetic_org"}, {}))
+        app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
+        try:
+            if failure == "local-lock":
+                @contextmanager
+                def fail_local_lock(*_args, **_kwargs):
+                    if failure == "local-lock":
+                        raise OrgNetworkError("unavailable", "local lock failure", {"leg": "org-registry-claim"})
+                    yield
+
+                monkeypatch.setattr(ipc, "create_operation_lock", fail_local_lock)
+            operation = {"operationId": "synthetic-login", "state": "authenticated"}
+            run = FirstLoginRun(operation)
+            run.freeze(operation)
+            with pytest.raises(DaemonRequestError) as raised:
+                claim_and_create_default_org(app, "group-default")
+            run.stop(raised.value.code)
+            reply = run.answer()["operation"]
+            assert reply["state"] == "authenticated"
+            assert reply["completion"]["stage"] == "stopped"
+            assert app.space_ids() == set()
+            assert app.tailnet_ids() == set()
+            assert "no such table" not in str(raised.value)
+            if failure == "registry-500":
+                assert len(server.state.claim_requests) == 1
+                assert org_create_intent(app.mobe_home, "group-default") is not None
+                assert reply["completion"]["failure"] == {
+                    "code": "ORG_REGISTRY_UNAVAILABLE",
+                    "message": "organization discovery could not complete after sign-in",
+                }
+            else:
+                assert server.state.claim_requests == []
+                assert run.completion()["failure"]["code"] == "DAEMON_ERROR"
+        finally:
+            app.close()

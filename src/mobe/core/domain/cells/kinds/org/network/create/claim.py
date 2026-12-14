@@ -161,9 +161,15 @@ def _translate_registry_error(
     error: BaseException,
     *,
     resumed_intent: bool,
+    default_discovery: bool,
 ) -> CreateClaimFailed:
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 
+    if default_discovery and isinstance(error, OrgRegistryUnavailable):
+        return CreateClaimFailed(
+            OrgNetworkError(error.code, "organization registry discovery failed"),
+            clear_intent=False,
+        )
     if isinstance(error, (OrgRegistryUnavailable, OrgRegistryRateLimited)):
         return CreateClaimFailed(
             OrgNetworkError(
@@ -510,6 +516,7 @@ def execute_create_claim(
     *,
     allow_existing_default: bool = False,
     network_isolated: bool = False,
+    default_discovery: bool = False,
 ) -> OrgRegistryClaimResult:
     """Run the bound BetterAuth UUID claim off-turn and validate outcome and UUID."""
 
@@ -545,7 +552,11 @@ def execute_create_claim(
     try:
         result = claim_fn(candidate_id)
     except Exception as error:
-        raise _translate_registry_error(error, resumed_intent=plan.resumed_intent) from None
+        raise _translate_registry_error(
+            error,
+            resumed_intent=plan.resumed_intent,
+            default_discovery=default_discovery,
+        ) from None
 
     if not isinstance(result, OrgRegistryClaimResult):
         raise CreateClaimFailed(

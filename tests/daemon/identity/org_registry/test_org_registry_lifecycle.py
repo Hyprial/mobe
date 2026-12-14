@@ -101,13 +101,14 @@ def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
     assert calls == []
 
 
-@pytest.mark.parametrize("outage", [False, True])
+@pytest.mark.parametrize("outage", [None, "ordinary-join", "login"])
 def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monkeypatch, outage):
     from contextlib import contextmanager
 
     from mobe.core.domain.cells.kinds.org.network import ipc
 
-    lifecycle, registry, calls = harness(monkeypatch)
+    rows = [record(default=True, address="verified-address")] if outage == "login" else []
+    lifecycle, registry, calls = harness(monkeypatch, rows=rows)
     settled = {"org": "group-renamed", "spaceId": ORG_ID, "steps": [{"kind": "join-org", "ok": True}]}
     committed = set()
     app = lifecycle.app
@@ -141,19 +142,28 @@ def test_ordinary_join_commits_before_index_and_preserves_state_on_failure(monke
         assert not actors.in_turn
         assert org_id in committed
         calls.append(("upsert", org_id))
-        if outage:
+        if outage == "ordinary-join":
             raise OrgRegistryUnavailable("organization-not-registered", remote_error="org_not_found")
+        if outage == "login":
+            raise OrgRegistryUnavailable("server-error")
 
     registry.upsert_self = upsert
     monkeypatch.setattr(ipc, "_org_from_link", lambda _: "group-renamed")
     monkeypatch.setattr(ipc, "_org_actors", lambda _: actors)
-    if outage:
-        with pytest.raises(DaemonRequestError, match="organization-not-registered"):
+    if outage == "login":
+        lifecycle.admission.request = lambda *_args, **_kwargs: ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
+        with pytest.raises(DaemonRequestError) as raised:
+            lifecycle.discover()
+        assert raised.value.code == "ORG_REGISTRY_UNAVAILABLE"
+    elif outage:
+        with pytest.raises(DaemonRequestError, match="organization-not-registered") as raised:
             ipc.ipc_org_join(app, {"link": "ordinary-test-invite"})
+        assert raised.value.code == "DAEMON_ERROR"
+        assert raised.value.data is None
     else:
         assert ipc.ipc_org_join(app, {"link": "ordinary-test-invite"}) == settled
     assert committed == {ORG_ID}
-    assert calls == ["commit", "reconcile", ("upsert", ORG_ID)]
+    assert calls == (["list"] if outage == "login" else []) + ["commit", "reconcile", ("upsert", ORG_ID)]
 
 
 def test_login_repairs_only_known_positive_seats_and_tombstones(monkeypatch):
@@ -265,3 +275,101 @@ def test_verified_default_resumes_only_matching_named_intent(monkeypatch, comple
     )
     lifecycle.discover()
     assert ("create", name, {"verified_default_org_id": ORG_ID}) in calls
+
+
+def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):
+    from functools import partial
+    from threading import Lock
+
+    from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
+    from mobe.core.domain.cells.kinds.org import interface
+
+    from .support import FakeBetterAuthOrgRegistryServer, make_registry_claim_port, seed_bound_home
+    from .test_org_registry_discovery import BASE, row
+
+    lifecycle, _, calls = harness(monkeypatch)
+    admission = lifecycle.admission
+    admission.registry_lifecycle = lifecycle
+    admission._registry_policy_lock = Lock()
+    admission.set_policy = partial(org_mailbox.OrgRequestAdmission.set_policy, admission)
+    committed = {}
+
+    def commit_policy(app, params):
+        assert app is lifecycle.app
+        calls.append("policy-commit")
+        committed.update(params)
+        return params
+
+    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit_policy)
+    monkeypatch.setattr(interface, "registry_directory_id", lambda *_: ORG_ID)
+    monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: ORG_ID)
+    with FakeBetterAuthOrgRegistryServer() as server:
+        home = seed_bound_home(tmp_path, server.issuer)
+        admission.org_registry_claim = lambda: registry
+        registry = make_registry_claim_port(home, issuer=server.issuer, validate_locator=lambda *_: None)
+        server.state.registry_routes[("GET", f"{BASE}/{ORG_ID}")] = (200, {"org": row(creator=UID)})
+        server.state.registry_routes[("POST", f"{BASE}/{ORG_ID}/join-address")] = (
+            503, {"error": "no such table: synthetic_org"},
+        )
+
+        with pytest.raises(DaemonRequestError) as raised:
+            lifecycle.discover()
+        operation = {"operationId": "synthetic-login", "state": "authenticated"}
+        run = FirstLoginRun(operation)
+        run.freeze(operation)
+        run.stop(raised.value.code)
+        assert committed == {"org": f"group-personal-{UID}", "accept": True}
+        assert calls[-1] == "policy-commit"
+        assert "no such table" not in str(raised.value)
+        reply = run.answer()["operation"]
+        assert reply["state"] == "authenticated"
+        assert reply["completion"]["stage"] == "stopped"
+        assert reply["completion"]["failure"] == {
+            "code": "ORG_REGISTRY_UNAVAILABLE",
+            "message": "organization discovery could not complete after sign-in",
+        }
+        with pytest.raises(DaemonRequestError) as ordinary:
+            admission.set_policy(f"group-personal-{UID}", True)
+        assert ordinary.value.code == "DAEMON_ERROR"
+        assert str(ordinary.value) == "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"
+        assert ordinary.value.data is None
+
+
+def test_public_teardown_registry_error_keeps_existing_fold(monkeypatch):
+    from contextlib import nullcontext
+
+    from mobe.core.domain.cells.kinds.org.network import ipc
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    lifecycle, registry, calls = harness(monkeypatch)
+    app = lifecycle.app
+    app.org_request_admission = SimpleNamespace(registry_lifecycle=lifecycle)
+    settled = {"org": "group-test", "spaceId": ORG_ID, "phase": "complete", "orgfsMarked": True}
+
+    def commit(**_kwargs):
+        calls.append("delete-commit")
+        return settled
+
+    def unavailable(org_id):
+        assert org_id == ORG_ID
+        calls.append("registry-read")
+        raise OrgRegistryUnavailable("server-error")
+
+    registry.get_org = unavailable
+    actor = SimpleNamespace(org_delete=commit)
+    actors = SimpleNamespace(use_org=lambda _: nullcontext(actor), prune_if_unowned=lambda _: None)
+    monkeypatch.setattr(ipc, "_org_actors", lambda _: actors)
+    args = {"org": "group-test", "confirmed": True, "operationId": "synthetic-delete"}
+    with pytest.raises(DaemonRequestError) as handler:
+        ipc.ipc_org_delete(app, args)
+    assert handler.value.code == "DAEMON_ERROR"
+    assert str(handler.value) == "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"
+    assert handler.value.data is None
+
+    with pytest.raises(DaemonRequestError) as wire:
+        METHOD_REGISTRY.invoke(app, "org.delete", args)
+    assert wire.value.code == "DAEMON_ERROR"
+    assert str(wire.value) == "org.delete handler raised an undeclared error code"
+    assert wire.value.data is None
+    assert calls == ["delete-commit", "registry-read", "delete-commit", "registry-read"]

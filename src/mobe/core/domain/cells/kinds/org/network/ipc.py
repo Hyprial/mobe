@@ -420,7 +420,8 @@ def _run_off_turn_create_claim(
         )
         try:
             claim_result = execute_create_claim(
-                claim_fn, plan, allow_existing_default=allow_existing_default, network_isolated=isolated
+                claim_fn, plan, allow_existing_default=allow_existing_default, network_isolated=isolated,
+                default_discovery=allow_existing_default,
             )
         except CreateClaimFailed as failure:
             if failure.clear_intent:
