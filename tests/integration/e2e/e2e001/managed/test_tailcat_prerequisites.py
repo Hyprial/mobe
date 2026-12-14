@@ -1,6 +1,7 @@
 """Docker mesh uses the current real device, membership and private-slot contract."""
 
 import json
+import shlex
 from subprocess import CompletedProcess
 
 import pytest
@@ -34,9 +35,14 @@ def test_container_uses_private_backend_and_owned_relay():
 def test_entrypoint_initializes_device_without_replacing_pid_one():
     runner = load_runner()
     text = (runner.ROOT / "contract/e2e/docker/entrypoint.sh").read_text()
-    assert "ensure_device_key" in text
-    assert "device_id=os.environ[\"MOBE_NODE_ID\"]" in text
-    assert "exec mobe daemon run" in text
+    setup, exec_prefix, command = text.partition("\nexec ")
+    assert "ensure_device_key" in setup
+    assert "device_id=os.environ[\"MOBE_NODE_ID\"]" in setup
+    assert exec_prefix
+    interpreter, option, bootstrap, *daemon_args = shlex.split(command)
+    assert (interpreter, option) == ("/app/.venv/bin/python", "-c")
+    assert daemon_args == ["daemon", "run"]
+    assert "with registry_claim_fixture():\n    main()" in bootstrap
 
 
 @pytest.mark.parametrize("foreign", ["tcp/other-node:7447", "unixsock-stream//outside/slot-00"])
