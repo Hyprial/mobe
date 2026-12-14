@@ -6,6 +6,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { DomainError, TransportError } from '../../../../src/client';
 import { ORG_COPY } from '../../../../src/features/org/impl/domain/copy';
+import { validateOrgAddress } from '../../../../src/features/org/impl/domain/validation';
 import {
   ORG_RESULT_INVALID,
   OrgResultShapeError,
@@ -21,6 +22,7 @@ import {
   SAMPLE_ADDRESS,
   SAMPLE_ADDRESS_RESULT,
   SAMPLE_JOIN_RESULT,
+  SAMPLE_ORG_ID,
   callsFor,
   diagnostics,
   fakePort,
@@ -31,9 +33,160 @@ import {
 
 beforeAll(stubRadixPointerApis);
 
+const V2_ORG_ID = SAMPLE_ORG_ID;
+const V2_ADDRESS = SAMPLE_ADDRESS;
+const V2_ADDRESS_RESULT = SAMPLE_ADDRESS_RESULT;
+const V2_PAYLOAD = {
+  authorityServerPublic: V2_ADDRESS_RESULT.authorityServerPublic,
+  issuer: V2_ADDRESS_RESULT.issuer,
+  mailboxId: V2_ADDRESS_RESULT.mailboxId,
+  orgId: V2_ORG_ID,
+};
+const V2_PAYLOAD_WITHOUT_ORG_ID = {
+  authorityServerPublic: V2_PAYLOAD.authorityServerPublic,
+  issuer: V2_PAYLOAD.issuer,
+  mailboxId: V2_PAYLOAD.mailboxId,
+};
+
+function addressWithPayload(payload: string): string {
+  return `mobe-org:v2:${Buffer.from(payload, 'utf8').toString('base64url')}`;
+}
+
+function addressWithRecord(record: unknown): string {
+  return addressWithPayload(JSON.stringify(record));
+}
+
 describe('org request mailbox: API validation', () => {
+  it('accepts the exact shared v2 address and keeps identity across a display rename', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.address') return V2_ADDRESS_RESULT;
+      if (method === 'org.request') {
+        return { ...SAMPLE_JOIN_RESULT, org: 'group-renamed', spaceId: V2_ORG_ID };
+      }
+      return {};
+    });
+    const api = createOrgRequestApiForPort(port);
+
+    expect(Buffer.from(V2_ADDRESS.slice('mobe-org:v2:'.length), 'base64url').toString('utf8')).toBe(
+      JSON.stringify(V2_PAYLOAD),
+    );
+    expect(await api.address('group-mobe-dev')).toEqual(V2_ADDRESS_RESULT);
+    await expect(api.requestJoin(V2_ADDRESS)).resolves.toMatchObject({
+      org: { id: 'group-renamed', name: 'renamed' },
+      steps: ['connect', 'join', 'register', 'peers'],
+    });
+    expect(port.calls).toEqual([
+      { method: 'org.address', params: { org: 'group-mobe-dev' } },
+      { method: 'org.request', params: { address: V2_ADDRESS } },
+    ]);
+  });
+
+  it('accepts a non-ASCII issuer only in Python-canonical escaped JSON', async () => {
+    const issuer = 'https://issuer.example.invalid/组织';
+    const address = addressWithPayload(
+      JSON.stringify({ ...V2_PAYLOAD, issuer }).replaceAll('组织', '\\u7ec4\\u7ec7'),
+    );
+    const api = createOrgRequestApiForPort(
+      fakePort(() => ({ ...V2_ADDRESS_RESULT, issuer, address })),
+    );
+    await expect(api.address('group-mobe-dev')).resolves.toMatchObject({ issuer, address });
+  });
+
+  it('rejects a non-ASCII issuer written as literal JSON', async () => {
+    const issuer = 'https://issuer.example.invalid/组织';
+    const address = addressWithRecord({ ...V2_PAYLOAD, issuer });
+    const api = createOrgRequestApiForPort(
+      fakePort(() => ({ ...V2_ADDRESS_RESULT, issuer, address })),
+    );
+    await expect(api.address('group-mobe-dev')).rejects.toMatchObject({
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+  });
+
   it.each([
-    { name: 'different organisation', receipt: { ...SAMPLE_JOIN_RESULT, org: 'group-other' } },
+    'https:issuer.example.invalid',
+    'https:\\\\issuer.example.invalid',
+  ])('rejects malformed HTTPS authority syntax %s', async (issuer) => {
+    const address = addressWithRecord({ ...V2_PAYLOAD, issuer });
+    const api = createOrgRequestApiForPort(
+      fakePort(() => ({ ...V2_ADDRESS_RESULT, issuer, address })),
+    );
+    await expect(api.address('group-mobe-dev')).rejects.toMatchObject({
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+  });
+
+  it.each([
+    { name: 'v1 version', address: V2_ADDRESS.replace('mobe-org:v2:', 'mobe-org:v1:') },
+    { name: 'padded base64url', address: `${V2_ADDRESS}=` },
+    { name: 'noncanonical base64url trailing bits', address: `${V2_ADDRESS.slice(0, -1)}R` },
+    {
+      name: 'noncanonical field order',
+      address: addressWithRecord({
+        orgId: V2_PAYLOAD.orgId,
+        mailboxId: V2_PAYLOAD.mailboxId,
+        issuer: V2_PAYLOAD.issuer,
+        authorityServerPublic: V2_PAYLOAD.authorityServerPublic,
+      }),
+    },
+    { name: 'noncanonical JSON whitespace', address: addressWithPayload(` ${JSON.stringify(V2_PAYLOAD)}`) },
+    {
+      name: 'duplicate JSON field',
+      address: addressWithPayload(`${JSON.stringify(V2_PAYLOAD).slice(0, -1)},"orgId":"${V2_ORG_ID}"}`),
+    },
+    { name: 'mutable display-name field', address: addressWithRecord({ ...V2_PAYLOAD, org: 'group-mobe-dev' }) },
+    { name: 'missing orgId', address: addressWithRecord(V2_PAYLOAD_WITHOUT_ORG_ID) },
+    { name: 'non-string orgId', address: addressWithRecord({ ...V2_PAYLOAD, orgId: null }) },
+    { name: 'uppercase UUID', address: addressWithRecord({ ...V2_PAYLOAD, orgId: V2_ORG_ID.toUpperCase() }) },
+    {
+      name: 'non-v4 UUID',
+      address: addressWithRecord({ ...V2_PAYLOAD, orgId: '12345678-1234-3234-8234-123456789abc' }),
+    },
+    {
+      name: 'non-RFC-variant UUID',
+      address: addressWithRecord({ ...V2_PAYLOAD, orgId: '12345678-1234-4234-7234-123456789abc' }),
+    },
+    {
+      name: 'nonnormalized issuer',
+      address: addressWithRecord({ ...V2_PAYLOAD, issuer: `${V2_PAYLOAD.issuer}/` }),
+    },
+    {
+      name: 'non-HTTPS issuer',
+      address: addressWithRecord({ ...V2_PAYLOAD, issuer: 'http://issuer.example.invalid' }),
+    },
+    { name: 'invalid mailbox', address: addressWithRecord({ ...V2_PAYLOAD, mailboxId: 'bad/mailbox' }) },
+    {
+      name: 'zero authority key',
+      address: addressWithRecord({ ...V2_PAYLOAD, authorityServerPublic: `nodekey:${'00'.repeat(32)}` }),
+    },
+  ])('rejects $name as unknown', async ({ address }) => {
+    const api = createOrgRequestApiForPort(
+      fakePort(() => ({ ...V2_ADDRESS_RESULT, address })),
+    );
+    await expect(api.address('group-mobe-dev')).rejects.toMatchObject({
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+  });
+
+  it.each([
+    { field: 'issuer', value: 'https://other.example.invalid' },
+    { field: 'mailboxId', value: 'other-mailbox' },
+    { field: 'authorityServerPublic', value: `nodekey:${'02'.repeat(32)}` },
+  ] as const)('rejects an outer $field that differs from the encoded address fields', async ({ field, value }) => {
+    const api = createOrgRequestApiForPort(
+      fakePort(() => ({ ...V2_ADDRESS_RESULT, [field]: value })),
+    );
+    await expect(api.address('group-mobe-dev')).rejects.toMatchObject({
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+  });
+
+  it.each([
+    { name: 'wrong directory UUID', receipt: { ...SAMPLE_JOIN_RESULT, spaceId: '12345678-1234-4234-8234-123456789abd' } },
     { name: 'incomplete receipt', receipt: { ...SAMPLE_JOIN_RESULT, steps: SAMPLE_JOIN_RESULT.steps.slice(0, 3) } },
   ])('treats $name as unknown', async ({ receipt }) => {
     const api = createOrgRequestApiForPort(fakePort(() => receipt));
@@ -41,6 +194,20 @@ describe('org request mailbox: API validation', () => {
       code: ORG_RESULT_INVALID,
       dispatch: 'unknown',
     });
+  });
+
+  it.each([
+    V2_ADDRESS.replace('mobe-org:v2:', 'mobe-org:v1:'),
+    `${V2_ADDRESS}=`,
+    addressWithRecord({ ...V2_PAYLOAD, issuer: 'https:issuer.example.invalid' }),
+  ])('rejects a noncanonical request token before invoking org.request', async (address) => {
+    const port = fakePort(() => SAMPLE_JOIN_RESULT);
+    const api = createOrgRequestApiForPort(port);
+    await expect(api.requestJoin(address)).rejects.toMatchObject({
+      code: ORG_RESULT_INVALID,
+      dispatch: 'unknown',
+    });
+    expect(port.calls).toEqual([]);
   });
 
   it('validates org.address, org.request, and org.request_policy.set shapes and rejects malformed results as unknown', async () => {
@@ -88,6 +255,27 @@ describe('org request mailbox: API validation', () => {
       code: ORG_RESULT_INVALID,
       dispatch: 'unknown',
     });
+  });
+});
+
+describe('org request mailbox: operator address input', () => {
+  it.each([
+    V2_ADDRESS,
+    ` \n${V2_ADDRESS}\t `,
+    `"${V2_ADDRESS}"`,
+    `'${V2_ADDRESS}'`,
+  ])('accepts a canonical v2 address with operator decoration: %s', (raw) => {
+    expect(validateOrgAddress(raw)).toBeNull();
+  });
+
+  it.each([
+    { raw: '', error: '请粘贴组织地址' },
+    { raw: '   ', error: '请粘贴组织地址' },
+    { raw: V2_ADDRESS.replace('mobe-org:v2:', 'mobe-org:v1:'), error: '请粘贴有效的 mobe-org:v2: 组织地址' },
+    { raw: `${V2_ADDRESS}=`, error: '请粘贴有效的 mobe-org:v2: 组织地址' },
+    { raw: `"${V2_ADDRESS}'`, error: '请粘贴有效的 mobe-org:v2: 组织地址' },
+  ])('rejects invalid operator input with a field error', ({ raw, error }) => {
+    expect(validateOrgAddress(raw)).toBe(error);
   });
 });
 

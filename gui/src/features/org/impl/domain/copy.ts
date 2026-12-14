@@ -234,11 +234,11 @@ export const ORG_REQUEST_FAILURES: Readonly<
 > = {
   INVALID_ARGUMENT: {
     reason: '组织地址无效或格式错误',
-    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v1: 开头）',
+    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v2: 开头）',
   },
   'invalid-argument': {
     reason: '组织地址无效或格式错误',
-    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v1: 开头）',
+    next: '请确认粘贴的是完整的组织地址（以 mobe-org:v2: 开头）',
   },
   MEMBER_CONFLICT: {
     reason: '当前账号已是该组织成员',

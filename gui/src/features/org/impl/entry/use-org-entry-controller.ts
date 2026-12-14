@@ -16,13 +16,20 @@
  *   A create that did not publish is a failure.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
+ * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
+ *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useOrgDomain } from '../domain/context';
 import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
 import type { JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
-import { validateInviteLink, validateOrgAddress, validateOrgName } from '../domain/validation';
+import {
+  normalizeOrgAddressInput,
+  validateInviteLink,
+  validateOrgAddress,
+  validateOrgName,
+} from '../domain/validation';
 import type { GuiRoute, ObjectPanelSubject, ShellPopover } from '../../../../state/routes';
 import {
   accountOrgLine,
@@ -253,15 +260,18 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
     if (!requestJoin || inFlight.current || joined ||
         (pending?.until ?? 0) > Date.now() || (rateLimitUntil ?? 0) > Date.now()) return;
-    const invalid = validateOrgAddress(address);
-    setFieldError(invalid);
-    if (invalid) return;
+    const normalizedAddress = normalizeOrgAddressInput(address);
+    if (normalizedAddress === null) {
+      setFieldError(validateOrgAddress(address));
+      return;
+    }
+    setFieldError(null);
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     setContinuation(null);
     setProgress({ kind: 'pending' });
-    const trimmedAddress = address.trim();
+    const trimmedAddress = normalizedAddress;
     try {
       const result = await requestJoin(trimmedAddress, (step) => {
         if (alive.current) setProgress({ kind: 'running', step });
@@ -345,7 +355,9 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     onDraft: (text) => {
       setDraft(text);
       setFieldError(null);
-      if (mode === 'request' && continuation && text.trim() !== continuation.address) setContinuation(null);
+      if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {
+        setContinuation(null);
+      }
     },
     onSubmit,
     onRecheck: () => {

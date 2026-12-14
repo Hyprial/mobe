@@ -46,10 +46,11 @@
  *
  * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
  * - 新增 `org.address({ org })`、`org.request({ address })`、`org.request_policy.set({ org, accept })`。
- * - `org.address` 校验 `org`/`issuer`/`mailboxId`/`authorityServerPublic`（`nodekey:<64hex>`）/
- *   `address`（`mobe-org:v1:...`），不写入日志或存储。
- * - `org.request` 复用 `checkJoin` 校验四步加入结果；`org.request_policy.set` 校验
- *   `org` 与布尔 `accept`。校验失败均抛 `OrgResultShapeError`（`dispatch=unknown`）。
+ * - `org.address` 校验显示元数据与规范 `mobe-org:v2:...` 内的四个字段一致，
+ *   不写入日志或存储。显示名 `org` 只是元数据，不是不可变身份。
+ * - `org.request` 先解码并校验规范地址，再复用 `checkJoin` 校验四步加入结果，
+ *   并逐字节比较已解码 `orgId` 与返回的目录 `spaceId`；`org.request_policy.set` 校验 `org` 与布尔 `accept`。
+ *   校验失败均抛 `OrgResultShapeError`（`dispatch=unknown`）。
  */
 import type { OrgRequestClient } from './backend';
 import type {
@@ -72,6 +73,7 @@ import type {
 } from '../../../../client/generated/types';
 import { ORG_COPY } from '../domain/copy';
 import { orgNameFromId } from '../domain/selectors';
+import { decodeOrgAddressV2 } from '../domain/validation';
 import type {
   InviteResult,
   JoinStep,
@@ -402,7 +404,6 @@ function checkInvite(result: OrgInviteResult): InviteResult {
   };
 }
 
-const ORG_ADDRESS_PATTERN = /^mobe-org:v1:[A-Za-z0-9_-]+$/;
 const NODEKEY_PATTERN = /^nodekey:[0-9a-f]{64}$/;
 
 function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddressView {
@@ -417,7 +418,13 @@ function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddress
   ) {
     throw bad('authorityServerPublic');
   }
-  if (typeof result.address !== 'string' || !ORG_ADDRESS_PATTERN.test(result.address)) {
+  const decoded = typeof result.address === 'string' ? decodeOrgAddressV2(result.address) : null;
+  if (
+    decoded === null ||
+    decoded.issuer !== result.issuer ||
+    decoded.mailboxId !== result.mailboxId ||
+    decoded.authorityServerPublic !== result.authorityServerPublic
+  ) {
     throw bad('address');
   }
   return {
@@ -429,16 +436,10 @@ function checkAddress(result: OrgAddressResult, expectedOrg: string): OrgAddress
   };
 }
 
-function requestAddressOrg(address: string): string {
-  if (!ORG_ADDRESS_PATTERN.test(address)) throw bad('address');
-  try {
-    const encoded = address.slice('mobe-org:v1:'.length).replaceAll('-', '+').replaceAll('_', '/');
-    const decoded: unknown = JSON.parse(atob(encoded));
-    if (isRecord(decoded) && typeof decoded.org === 'string') return decoded.org;
-  } catch {
-    throw bad('address');
-  }
-  throw bad('address');
+function requestAddressSpaceId(address: string): string {
+  const decoded = decodeOrgAddressV2(address);
+  if (decoded === null) throw bad('address');
+  return decoded.orgId;
 }
 
 function checkRequestPolicy(
@@ -707,8 +708,10 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       return checkJoin(await client.org.join({ link }));
     },
     async requestJoin(address) {
-      const result = checkJoin(await client.org.request({ address }));
-      if (result.org.id !== requestAddressOrg(address)) throw bad('org');
+      const expectedSpaceId = requestAddressSpaceId(address);
+      const response = await client.org.request({ address });
+      const result = checkJoin(response);
+      if (response.spaceId !== expectedSpaceId) throw bad('spaceId');
       const expectedSteps = Object.values(JOIN_STEP_BY_KIND);
       if (result.steps.length !== expectedSteps.length || result.steps.some((step, index) => step !== expectedSteps[index])) {
         throw bad('steps');

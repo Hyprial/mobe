@@ -11,21 +11,21 @@ import { createOrgLiveSource } from '../../../../src/features/org/impl/domain/li
 import { createOrgLiveSourceForPort, orgBackendFor } from '../../../support/org-backend';
 import { harnessShell, mountOrgShell, orgPortDouble } from '../../../support/org/shell-harness';
 
+export const SAMPLE_ORG_ID = '12345678-1234-4234-8234-123456789abc';
 export const SAMPLE_ADDRESS =
-  'mobe-org:v1:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIxMjEyMTIiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJBUUVCQVFFQkFRRUJBUUVCQVFFQkFRIiwib3JnIjoiZ3JvdXAtbW9iZS1kZXYifQ';
+  'mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ';
 
 export const SAMPLE_ADDRESS_RESULT = {
   org: 'group-mobe-dev',
   issuer: 'https://issuer.example.invalid',
-  mailboxId: 'AQEBAQEBAQEBAQEBAQEBAQ',
-  authorityServerPublic:
-    'nodekey:1212121212121212121212121212121212121212121212121212121212121212',
+  mailboxId: 'abcdefghijklmnopqrstuv',
+  authorityServerPublic: `nodekey:${'01'.repeat(32)}`,
   address: SAMPLE_ADDRESS,
 };
 
 export const SAMPLE_JOIN_RESULT = {
   org: 'group-mobe-dev',
-  spaceId: 'space-mobe-dev',
+  spaceId: SAMPLE_ORG_ID,
   steps: [
     { kind: 'connect-inviter', ok: true, detail: 'connected' },
     { kind: 'join-org', ok: true, detail: 'joined' },
@@ -38,7 +38,7 @@ export const LIST_OWNER_AND_MEMBER = {
   orgs: [
     {
       org: 'group-mobe-dev',
-      spaceId: 'space-mobe-dev',
+      spaceId: SAMPLE_ORG_ID,
       role: 'owner',
       devices: 2,
       state: 'active',
@@ -60,7 +60,7 @@ export const LIST_TWO_OWNED_ORGS = {
   orgs: [
     {
       org: 'group-mobe-dev',
-      spaceId: 'space-mobe-dev',
+      spaceId: SAMPLE_ORG_ID,
       role: 'owner',
       devices: 2,
       state: 'active',
