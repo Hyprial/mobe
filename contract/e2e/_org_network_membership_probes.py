@@ -788,52 +788,6 @@ def expose_and_connect_echo(
         raise
 
 
-def _daemon_already_serving(daemon: IsolatedDaemon) -> bool:
-    sock = daemon.root / "state" / "daemon.sock"
-    if not sock.exists():
-        return False
-    try:
-        probe = daemon_request_once("ping", {}, socket_path=sock, timeout=1.5)
-    except Exception:
-        return False
-    return isinstance(probe, Mapping) and probe.get("running") is True and probe.get("phase") != "bootstrap"
-
-
-def configure_and_start_daemon(
-    daemon: IsolatedDaemon,
-    identity: LoggedInIdentity,
-    *,
-    listen: str,
-    binary: str,
-    derp: dict[str, Any],
-    issuer: str,
-    protected: set[str],
-) -> None:
-    if not _daemon_already_serving(daemon):
-        daemon.env["MOBE_USER_ID"] = identity.user_id
-        TAILCAT["_configure_tailcat"](
-            daemon,
-            owner=identity.owner,
-            listen=listen,
-            binary=binary,
-            derp=derp,
-            loopback_identity=False,
-            staging_issuer=issuer,
-        )
-        daemon.start()
-    address = wait_until(
-        "sidecar address file",
-        lambda: TAILCAT["_read_address"](daemon),
-        lambda value: isinstance(value, str) and bool(value),
-        timeout=ADDRESS_WAIT_SECONDS,
-        step="startup",
-        item="sidecar.address",
-        code="ADDRESS_TIMEOUT",
-    )
-    if isinstance(address, str) and address:
-        protected.add(address)
-
-
 def _command_supports_exits(command_fn: Any) -> bool:
     try:
         params = inspect.signature(command_fn).parameters

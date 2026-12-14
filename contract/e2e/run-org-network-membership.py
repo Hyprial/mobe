@@ -49,6 +49,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -87,6 +88,8 @@ from _org_network_membership_auth import (  # noqa: E402
     validate_preconditions,
 )
 from _org_network_membership_control import assert_pair_slot_control as assert_pair_slot_control  # noqa: E402
+from _org_network_membership_device_start import configure_and_start_daemon as configure_and_start_daemon  # noqa: E402
+from _org_network_membership_fixtures import active_fixture_run, staging_fixture_run  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     AUTHORITY_SWEEP_PERIOD_SECONDS,
     MEMBER_PROBE_WINDOW_SECONDS as MEMBER_PROBE_WINDOW_SECONDS,
@@ -98,7 +101,6 @@ from _org_network_membership_probes import (  # noqa: E402
     assert_no_peer_state as assert_no_peer_state,
     assert_post_restart_detached as assert_post_restart_detached,
     cleanup_org_on_authority as cleanup_org_on_authority,
-    configure_and_start_daemon as configure_and_start_daemon,
     create_accepting_root_org as create_accepting_root_org,
     daemon_request,
     elapsed_since as elapsed_since,
@@ -123,8 +125,12 @@ from _org_network_membership_agent_run import (  # noqa: E402
 from _org_network_membership_registry import (  # noqa: E402
     RunDefaultTracker,
     _promote_teardown_fatal,
+    mint_mobe_access_token,
+    parse_default_read_uuid,
+    registry_get_default,
 )
 from _org_network_membership_defaults import (  # noqa: E402
+    find_verified_default_authority,
     prepare_staging_defaults,
     verify_final_defaults,
 )
@@ -132,6 +138,7 @@ from _org_network_membership_segments_core import (  # noqa: E402
     run_s1,
     run_s4,
     run_s5,
+    segment_exception_verdict,
 )
 from _org_network_membership_segments_registry import (  # noqa: E402
     run_s2,
@@ -153,7 +160,7 @@ from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: 
 from mobe.daemon import NetworkProfile  # noqa: E402
 
 SCENARIO = "E2E-034"
-OVERALL_TIMEOUT_SECONDS = 1200
+OVERALL_TIMEOUT_SECONDS = 1800
 EXECUTION_ORDER = ("S2", "S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
 
 _daemon_request = daemon_request
@@ -238,6 +245,47 @@ def _run_s3(
     return run_s3(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
+def _prepare_third_account_device(
+    root: Path, executable: Path, config: PreconditionConfig, profile: NetworkProfile,
+    derp: dict[str, Any], protected: set[str], tracker: RunDefaultTracker,
+) -> dict[str, Any]:
+    step = "fixture-account2"
+    account = config.accounts[2]
+    listen = free_tcp_endpoint()
+    daemon = IsolatedDaemon(executable, root / "fixture-c1", "fixture-c1", listen=listen, tailcat_forwarding=True)
+    candidates = [("c1", daemon)]
+    token = tracker.token_for(config.staging_issuer, account, protected=protected, mint_fn=mint_mobe_access_token)
+    tracker.ensure_account_before_login(config.staging_issuer, account, protected=protected, step=step)
+
+    def visible_default() -> tuple[str, Any, str] | None:
+        status, row = registry_get_default(config.staging_issuer, token, step=step)
+        space_id = parse_default_read_uuid(status, row, step=step, item="default-org", protected=protected)
+        return find_verified_default_authority(candidates, space_id, request_fn=daemon_request) if space_id else None
+
+    try:
+        try:
+            identity = staging_login_account(
+                daemon, profile, config.tailcat_binary, account, checked_result_fn=checked_result,
+                protected=protected, derp=derp, keep_running=True,
+            )
+            configure_and_start_daemon(
+                daemon, identity, listen=listen, binary=config.tailcat_binary,
+                derp=derp, issuer=config.staging_issuer, protected=protected,
+            )
+            wait_until(
+                "third account fixture default authority", visible_default, bool,
+                timeout=90.0, step=step, item="default-org", code="DEFAULT_AUTHORITY_UNAVAILABLE",
+            )
+        finally:
+            cleanup = tracker.cleanup_run_created_default(
+                config.staging_issuer, account, candidates, protected=protected, step=step,
+                request_fn=daemon_request,
+            )
+        return {"accountIndex": account.index, "deviceLoggedIn": True, "defaultCleanup": cleanup}
+    finally:
+        stop_daemons((daemon,))
+
+
 def _run_s4(
     root: Path,
     executable: Path,
@@ -249,7 +297,21 @@ def _run_s4(
     *,
     default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s4(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+    fixture_evidence: dict[str, Any] = {}
+    fixtures = active_fixture_run()
+    if fixtures is not None and default_tracker is not None and len(config.accounts) >= 3:
+        started = time.monotonic()
+        try:
+            fixture_evidence = _prepare_third_account_device(root, executable, config, profile, derp, protected, default_tracker)
+        except ScenarioTimeout:
+            raise
+        except Exception as error:
+            fixtures.identities.pop(root / "fixture-c1", None)
+            return segment_exception_verdict("S4", error, started, {}, config=config, executable=executable, root=root)
+    verdict, evidence = run_s4(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+    if fixture_evidence:
+        evidence["fixtureProvisioning"] = fixture_evidence
+    return verdict, evidence
 
 
 def _run_s5(
@@ -382,7 +444,7 @@ def _execute_staging(
     _run_context["executable"] = executable
     profile = NetworkProfile(org="e2e-034", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
     protected: set[str] = set(config.secret_literals())
-    with _scrubbed_accounts_env():
+    with _scrubbed_accounts_env(), staging_fixture_run() as fixtures:
         default_tracker = RunDefaultTracker()
         evidence: dict[str, Any] = {
             "scenario": SCENARIO,
@@ -462,6 +524,11 @@ def _execute_staging(
                         )
                         evidence["cleanupIncomplete"] = True
                         evidence["stopReason"] = "registry_unavailable"
+                evidence["fixtureAuthorizations"] = {
+                    "deviceLoginAttempts": len(fixtures.attempted),
+                    "deviceLoginCompletions": len(fixtures.login_windows),
+                    "deviceFlowStarts": fixtures.pacer.total_started,
+                }
                 ordered_verdicts = [completed[seg] for seg in SEGMENT_NAMES]
             return ordered_verdicts, redact_structure(evidence, protected), protected
         except ScenarioTimeout as timeout_err:

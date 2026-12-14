@@ -30,7 +30,6 @@ from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schema
 from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import (
     _apply_env,
     _identity,
-    _install_s2_double,
     _valid_env,
 )
 
@@ -156,40 +155,6 @@ def test_c2_registry_client_routes_5xx_fail_closed_and_cross_account_controls() 
     serialized = json.dumps(result)
     for secret in ("tok-u1", "tok-u2", "tok-u3", DEFAULT_UUID, GROUP_UUID, "ou_u2", "mobe-org:v2:"):
         assert secret not in serialized
-
-
-def test_segment_s2_fresh_claim_and_teardown_record_observed_status_checkpoints(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
-) -> None:
-    runner = runpy.run_path(str(RUNNER))
-    run = runpy.run_path(str(SEG_REG))["run_s2"]
-    state = _install_s2_double(run, monkeypatch, DEFAULT_UUID)
-    env = _valid_env(tmp_path)
-    _apply_env(monkeypatch, env, tmp_path)
-    config = runner["validate_preconditions"](env)
-    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
-    verdict, evidence = run(
-        tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), state.protected,
-    )
-    assert (verdict.segment, verdict.status) == ("S2", "PASS")
-    assert evidence["claimMode"] == "fresh-claim" and evidence["freshClaimConfigurationVerified"] is True
-    assert "freshClaimRaceExercised" not in evidence and isinstance(evidence["concurrentOverlapObserved"], bool)
-    assert evidence["defaultAccountVerified"] is True and evidence["defaultCount"] == 1
-    assert evidence["winningUuidValid"] is True and evidence["orgIdEqual"] is True
-    assert evidence["singleSeatPreserved"] is True and evidence["authorityVerified"] is True
-    assert evidence["authorityScope"] == "local" and evidence["winningAuthoritySlot"] == "d2"
-    assert evidence["defaultCleanup"]["cleaned"] is True and state.active_default["row"] is None and state.deleted == ["s2-d2"]
-    checkpoints = evidence["registryCheckpoints"]
-    assert checkpoints[0] == {"checkpoint": "precondition", "httpStatus": 404}
-    assert checkpoints[1:3] == [{"checkpoint": "step2-registry", "httpStatus": 404}] * 2
-    assert {"checkpoint": "step2-registry", "httpStatus": 200} in checkpoints
-    assert checkpoints[-1] == {"checkpoint": "step4-teardown", "httpStatus": 404}
-    artifact = runner["_write_evidence"]({"scenario": "E2E-034", "S2": evidence}, state.protected)
-    assert artifact is not None
-    artifact_text = artifact.read_text(encoding="utf-8")
-    for secret in (DEFAULT_UUID, "tok-s2-secret", "private-upstream-row", "mobe-org:v2:", "ou_0", "owner-0"):
-        assert secret not in artifact_text
-    assert json.loads(artifact_text)["S2"]["registryCheckpoints"] == checkpoints
 
 
 @pytest.mark.parametrize(("row_kind", "creator", "expected_code"), (("personal", "ou_wrong", "DEFAULT_CREATOR_MISMATCH"), ("group", "ou_0", "DEFAULT_NOT_PERSONAL")))

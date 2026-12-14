@@ -45,6 +45,8 @@ from _org_network_membership_auth import (  # noqa: E402
     unexpected_error_code,
 )
 from _org_network_membership_control import assert_pair_slot_control  # noqa: E402
+from _org_network_membership_device_start import configure_and_start_daemon  # noqa: E402
+from _org_network_membership_fixtures import fixture_home  # noqa: E402
 from _org_network_membership_login_reason import sanitize_upper_code  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     PROBE_WINDOW_SECONDS,
@@ -52,7 +54,6 @@ from _org_network_membership_probes import (  # noqa: E402
     ScenarioTimeout,
     assert_post_restart_detached,
     cleanup_org_on_authority,
-    configure_and_start_daemon,
     create_accepting_root_org,
     daemon_request,
     elapsed_since,
@@ -69,6 +70,7 @@ from _org_network_membership_registry import (  # noqa: E402
     mint_mobe_access_token,
     registry_get_default,
     registry_get_join_address,
+    scenario_registry_token,
     wait_for_s1_default_pair,
 )
 from _org_network_membership_topology import (  # noqa: E402
@@ -538,8 +540,8 @@ def run_s4(
     evidence: dict[str, Any] = {"authorityAccountIndex": 0, "joinerAccountIndex": 2}
     org_name = f"group-s4-{secrets.token_hex(4)}"
     a1_listen, c1_listen = free_tcp_endpoint(), free_tcp_endpoint()
-    daemon_a1 = IsolatedDaemon(executable, root / "s4-a1", "s4-a1", listen=a1_listen, tailcat_forwarding=True)
-    daemon_c1 = IsolatedDaemon(executable, root / "s4-c1", "s4-c1", listen=c1_listen, tailcat_forwarding=True)
+    daemon_a1 = IsolatedDaemon(executable, fixture_home(root, "s4-a1", "s1-a1"), "s4-a1", listen=a1_listen, tailcat_forwarding=True)
+    daemon_c1 = IsolatedDaemon(executable, fixture_home(root, "s4-c1", "fixture-c1"), "s4-c1", listen=c1_listen, tailcat_forwarding=True)
     backends: list[EchoBackend] = []
     org_created = False
     defaults_cleaned = False
@@ -582,9 +584,7 @@ def run_s4(
         )
         evidence["v2AddressMatchesSpaceId"] = True
 
-        u1_token = mint_mobe_access_token(
-            config.staging_issuer, config.accounts[0], account_index=0, protected=protected,
-        )
+        u1_token = scenario_registry_token(default_tracker, config, 0, protected=protected, mint_fn=mint_mobe_access_token)
         loc_status, loc_body = registry_get_join_address(config.staging_issuer, u1_token, space_id)
         if loc_status != 200 or loc_body.get("joinAddress") != address:
             raise ScenarioFailure(
@@ -706,9 +706,9 @@ def run_s5(
     root_org = f"group-s5-{secrets.token_hex(4)}"
     child_org = f"group-s5c-{secrets.token_hex(4)}"
     a1_listen, b1_listen, b2_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
-    daemon_a1 = IsolatedDaemon(executable, root / "s5-a1", "s5-a1", listen=a1_listen, tailcat_forwarding=True)
-    daemon_b1 = IsolatedDaemon(executable, root / "s5-b1", "s5-b1", listen=b1_listen, tailcat_forwarding=True)
-    daemon_b2 = IsolatedDaemon(executable, root / "s5-b2", "s5-b2", listen=b2_listen, tailcat_forwarding=True)
+    daemon_a1 = IsolatedDaemon(executable, fixture_home(root, "s5-a1", "s1-a1"), "s5-a1", listen=a1_listen, tailcat_forwarding=True)
+    daemon_b1 = IsolatedDaemon(executable, fixture_home(root, "s5-b1", "s1-b1"), "s5-b1", listen=b1_listen, tailcat_forwarding=True)
+    daemon_b2 = IsolatedDaemon(executable, fixture_home(root, "s5-b2", "s1-b2"), "s5-b2", listen=b2_listen, tailcat_forwarding=True)
     root_created = False
     child_created = False
     defaults_cleaned = False

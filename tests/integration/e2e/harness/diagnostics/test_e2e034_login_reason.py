@@ -230,7 +230,7 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
     defaults_globals = main_globals["RunDefaultTracker"].cleanup_run_created_default.__globals__
     monkeypatch.setitem(defaults_globals, "registry_get_default", lambda *_a, **_k: (404, None))
     agent_globals = main_globals["run_s7"].__globals__
-    for g in (core_globals, reg_globals, agent_globals):
+    for g in (main_globals, core_globals, reg_globals, agent_globals):
         monkeypatch.setitem(g, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
         monkeypatch.setitem(g, "registry_get_default", lambda *_a, **_k: (404, None))
         monkeypatch.setitem(g, "staging_login_account", login_with_noop_approval)
@@ -257,8 +257,7 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
         "example.invalid",
     ):
         assert forbidden not in s1_line
-    assert lines[5].startswith("RESULT S6 FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
-    assert lines[5].endswith(expected_tail)
+    assert lines[5].startswith("RESULT S6 FAIL step=login item=fixture-home code=STAGING_FIXTURE_LOGIN_INCOMPLETE")
 
 
 @pytest.mark.parametrize("oauth_error", ALLOWLISTED_OAUTH_ERRORS)
@@ -458,6 +457,45 @@ def test_approval_failures_carry_http_status_and_issuer_code_without_message(
     assert exc4.value.detail == "http-status=400 issuer-code=[redacted]"
     assert "secret approve note" not in exc4.value.detail
     assert "not-valid-code" not in exc4.value.detail
+
+
+@pytest.mark.parametrize("header", ["Retry-After", "X-Retry-After"])
+def test_device_lookup_retries_rate_limit_without_repeating_approval_session(
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, header: str,
+) -> None:
+    approve = runner["approve_device_code"]
+    calls: list[tuple[str, str]] = []
+    sleeps: list[float] = []
+
+    class Opener:
+        def open(self, request, timeout):
+            path = urllib.parse.urlsplit(request.full_url).path
+            calls.append((request.get_method(), path))
+            headers = email.message.Message()
+            if path.endswith("/sign-in/email"):
+                headers["Set-Cookie"] = "session=fixture; Path=/"
+                payload = {}
+            elif path.endswith("/get-session"):
+                payload = {"user": {"email": TEST_ACCOUNTS[0]["email"], "emailVerified": True}}
+            elif path.endswith("/device") and calls.count(("GET", path)) == 1:
+                headers[header] = "7"
+                raise urllib.error.HTTPError(request.full_url, 429, "throttled", headers, io.BytesIO(b"{}"))
+            else:
+                payload = {"success": True}
+            response = io.BytesIO(json.dumps(payload).encode())
+            response.status = 200
+            response.headers = headers
+            return response
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *_args: Opener())
+    monkeypatch.setattr(approve.__globals__["time"], "sleep", sleeps.append)
+    approve(STAGING, TEST_ACCOUNTS[0], "ABCD-EFGH", account_index=0)
+    assert sleeps == [7]
+    assert calls == [
+        ("POST", "/api/auth/sign-in/email"), ("GET", "/api/auth/get-session"),
+        ("GET", "/api/auth/device"), ("GET", "/api/auth/device"),
+        ("POST", "/api/auth/device/approve"),
+    ]
 
 
 def test_edge_challenge_header_raises_staging_edge_challenge(

@@ -378,6 +378,8 @@ class OidcClient:
             return DevicePollResult(
                 outcome="tokens", access_token=access, refresh_token=refresh
             )
+        if status == 429:
+            return DevicePollResult(outcome="slow_down")
         error = _token_error(status, payload, where="device code")
         if error is None:
             raise IdentityError(
