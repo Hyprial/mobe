@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from threading import RLock
 from typing import Any
+import uuid
 
 from mobe.core.domain.cells.kinds.org.network.binding import ACL_POLICY_DOC, resolve_org_acl_space
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
@@ -25,6 +26,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsEr
 from mobe.identity import (
     ORG_META_DOC,
     default_role_grants_document,
+    is_canonical_uuid4,
     org_from_space_name,
     org_space_name,
 )
@@ -73,6 +75,9 @@ def prepare_create(
     parent: str | None = None,
     parent_space_id: str | None = None,
     tailnet_id: str | None = None,
+    reserve_uuid: bool = False,
+    claim_op: str | None = None,
+    uuid_factory: Callable[[], str] | None = None,
 ) -> dict[str, str | None]:
     """Create or validate the local intent and bind its directory ID."""
 
@@ -80,6 +85,17 @@ def prepare_create(
     intent = org_create_intent(home, org)
     if intent is not None:
         _require_matching_intent(org, intent, node_id=node_id, owner=principal)
+        if claim_op is not None:
+            recorded_op = intent.get("claimOp")
+            if recorded_op is not None and recorded_op != claim_op:
+                raise OrgCreateResumeDenied(
+                    f"interrupted creation of org {org!r} belongs to another claim operation"
+                )
+            if recorded_op is None and existing is None:
+                if intent.get("directorySpaceId") is not None or claim_op != "ordinary":
+                    raise OrgCreateResumeDenied(
+                        f"interrupted creation of org {org!r} cannot be resumed by claim operation {claim_op!r}"
+                    )
         if intent.get("parent") != parent:
             raise OrgCreateResumeDenied(
                 f"interrupted creation of org {org!r} names another parent"
@@ -147,12 +163,17 @@ def prepare_create(
             tailnet_id=tailnet_id,
         )
     else:
+        picked_id: str | None = None
+        if reserve_uuid:
+            picked_id = _pick_uuid4(uuid_factory)
         intent = _new_intent(
             home,
             org,
             node_id,
             principal,
             now,
+            directory_space_id=picked_id,
+            claim_op=claim_op if reserve_uuid else None,
             parent=parent,
             parent_space_id=parent_space_id,
             tailnet_id=tailnet_id,
@@ -165,6 +186,19 @@ def prepare_create(
             f"interrupted creation of org {org!r} names another ACL space"
         )
     if existing is None:
+        if reserve_uuid:
+            intended = intent.get("directorySpaceId")
+            if intended is None:
+                return update_org_create(
+                    home,
+                    org,
+                    directory_space_id=_pick_uuid4(uuid_factory),
+                    claim_op=claim_op,
+                )
+            if not is_canonical_uuid4(intended):
+                raise OrgCreateResumeDenied(
+                    f"interrupted creation of org {org!r} has invalid directorySpaceId"
+                )
         return intent
     intended_space = intent.get("directorySpaceId")
     if intended_space not in (None, existing.space_id):
@@ -328,6 +362,13 @@ def repair_candidates(
     return candidates
 
 
+def _pick_uuid4(uuid_factory: Callable[[], str] | None) -> str:
+    candidate = str(uuid.uuid4()) if uuid_factory is None else uuid_factory()
+    if not is_canonical_uuid4(candidate):
+        raise ValueError("directory space UUID must be a canonical lowercase UUID4")
+    return candidate
+
+
 def _new_intent(
     home: Path,
     org: str,
@@ -335,6 +376,8 @@ def _new_intent(
     owner: str,
     now: Callable[[], datetime],
     *,
+    directory_space_id: str | None = None,
+    claim_op: str | None = None,
     parent: str | None = None,
     parent_space_id: str | None = None,
     tailnet_id: str | None = None,
@@ -345,6 +388,8 @@ def _new_intent(
         node_id=node_id,
         owner=owner,
         started_at=now().isoformat(),
+        directory_space_id=directory_space_id,
+        claim_op=claim_op,
         parent=parent,
         parent_space_id=parent_space_id,
         tailnet_id=tailnet_id,

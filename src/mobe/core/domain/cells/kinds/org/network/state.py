@@ -92,7 +92,8 @@ def _org_create_intents_path(home: Path) -> Path:
 _INTENT_REQUIRED = frozenset(
     {"nodeId", "owner", "startedAt", "directorySpaceId", "aclSpaceId"}
 )
-_INTENT_OPTIONAL = frozenset({"parent", "parentSpaceId", "tailnetId"})
+_INTENT_OPTIONAL = frozenset({"parent", "parentSpaceId", "tailnetId", "claimOp"})
+_INTENT_CLAIM_OPS = frozenset({"ordinary", "default"})
 
 
 def _validate_org_create_intent_record(
@@ -118,8 +119,12 @@ def _validate_org_create_intent_record(
             "parent",
             "parentSpaceId",
             "tailnetId",
+            "claimOp",
         )
     ):
+        return None
+    claim_op = record.get("claimOp")
+    if claim_op is not None and claim_op not in _INTENT_CLAIM_OPS:
         return None
     return dict(record)
 
@@ -181,11 +186,15 @@ def begin_org_create(
     node_id: str,
     owner: str,
     started_at: str,
+    directory_space_id: str | None = None,
+    claim_op: str | None = None,
     parent: str | None = None,
     parent_space_id: str | None = None,
     tailnet_id: str | None = None,
 ) -> dict[str, str | None]:
     org_space_name(org)
+    if claim_op is not None and claim_op not in _INTENT_CLAIM_OPS:
+        raise ValueError("claim_op must be 'ordinary' or 'default'")
     intents = _read_org_create_intents(home)
     existing = intents.get(org)
     if existing is not None:
@@ -194,9 +203,11 @@ def begin_org_create(
         "nodeId": node_id,
         "owner": owner,
         "startedAt": started_at,
-        "directorySpaceId": None,
+        "directorySpaceId": directory_space_id,
         "aclSpaceId": None,
     }
+    if claim_op is not None:
+        record["claimOp"] = claim_op
     if parent is not None:
         record["parent"] = parent
     if parent_space_id is not None:
@@ -214,10 +225,13 @@ def update_org_create(
     *,
     directory_space_id: str | None = None,
     acl_space_id: str | None = None,
+    claim_op: str | None = None,
     parent: str | None = None,
     parent_space_id: str | None = None,
     tailnet_id: str | None = None,
 ) -> dict[str, str | None]:
+    if claim_op is not None and claim_op not in _INTENT_CLAIM_OPS:
+        raise ValueError("claim_op must be 'ordinary' or 'default'")
     intents = _read_org_create_intents(home)
     record = intents.get(org)
     if record is None:
@@ -226,6 +240,8 @@ def update_org_create(
         record["directorySpaceId"] = directory_space_id
     if acl_space_id is not None:
         record["aclSpaceId"] = acl_space_id
+    if claim_op is not None:
+        record["claimOp"] = claim_op
     if parent is not None:
         record["parent"] = parent
     if parent_space_id is not None:

@@ -43,19 +43,15 @@ from mobe.core.domain.cells.kinds.org.network.binding import (
     store_org_invite,
 )
 from mobe.core.domain.cells.kinds.org.network.create import (
-    OrgCreateResumeDenied,
-    prepare_create,
+    CreateClaimPlan,
+    abort_unallocated_create_intent,
+    prepare_create_claim,
     repair_candidates,
-    resume_acl_space,
+    run_org_create,
     serialized_create,
-    space_json,
-    unfinished_create_reason,
-    write_default_acl_policy,
 )
 from mobe.core.domain.cells.kinds.org.network.create.sub_org import (
-    create_meta_payload,
     list_orgs_payload,
-    resolve_sub_org_context,
     sub_org_binding,
     verify_sub_org_join_link,
     walk_parent_chain,
@@ -69,8 +65,6 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
 from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
 from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
 from mobe.core.domain.cells.kinds.org.network.state import (
-    finish_org_create,
-    org_create_intent,
     read_left_orgs,
     update_org_create,
 )
@@ -98,7 +92,6 @@ from mobe.identity import (
     default_bootstrap,
     encode_invite,
     invite_deep_link,
-    org_space_name,
     parse_bootstrap_yaml,
 )
 
@@ -112,7 +105,6 @@ from .lifecycle import (
     annotate_unbound_org_cells,
     delete_org,
     refuse_deleted_or_unbound,
-    refuse_resurrected_org,
     require_roster_write_authority,
     skip_unbound_leave_processing,
 )
@@ -187,6 +179,8 @@ class OrgNetworkService(TailnetLifecycle):
         request_mailbox_ports: Any | None = None,
         deployed_issuer: Callable[[], str | None] | None = None,
         on_request_policy_changed: Callable[[str, str, bool], None] | None = None,
+        org_registry_claim: Any | None = None,
+        uuid_factory: Callable[[], str] | None = None,
     ) -> None:
         self._fs = fs
         self._home = Path(home)
@@ -239,117 +233,56 @@ class OrgNetworkService(TailnetLifecycle):
         self._request_mailbox_ports = request_mailbox_ports
         self._deployed_issuer = deployed_issuer
         self._on_request_policy_changed = on_request_policy_changed
+        self._org_registry_claim = org_registry_claim
+        self._uuid_factory = uuid_factory
         self._join_tokens = JoinTokenLedger(self._home / "org" / "join-consumed.json")
 
     @serialized_create
-    def create(self, org: str, *, parent: str | None = None) -> dict[str, Any]:
-        """Create or resume the creator's org directory and ACL spaces."""
+    def prepare_create_claim(
+        self,
+        org: str,
+        *,
+        parent: str | None = None,
+        reserve_uuid: bool = True,
+        claim_op: Any = "ordinary",
+        verified_default_org_id: str | None = None,
+    ) -> CreateClaimPlan:
+        """Local pre-check and intent UUID4 reservation for off-turn registry claim."""
 
-        name = org_space_name(org)
-        refuse_resurrected_org(self, org)
-        existing = self._find_space(name)
-        pending = org_create_intent(self._home, org)
-        binding_reason: str | None = None
-        incomplete_reason: str | None = None
-        if existing is not None:
-            acl_info, binding_reason = resolve_org_acl_space(self._fs, org)
-            if acl_info is not None:
-                incomplete_reason = unfinished_create_reason(self._fs, existing, acl_info)
-                if pending is None and incomplete_reason is None:
-                    self._require_allows(org=org, action="create", resource="org")
-            acl_existed = acl_info is not None
-        else:
-            acl_info = None
-            acl_existed = False
-        binding_reason = binding_reason or incomplete_reason
-        needs_policy = acl_info is None or incomplete_reason == "missing-acl-policy"
-        needs_finalize = acl_info is None or pending is not None or incomplete_reason is not None
-        sub_context = resolve_sub_org_context(
+        return prepare_create_claim(
             self,
             org,
-            explicit_parent=parent,
-            existing=existing,
-            pending=pending,
-            existing_active=existing is not None and not needs_finalize,
+            parent=parent,
+            reserve_uuid=reserve_uuid,
+            claim_op=claim_op,
+            verified_default_org_id=verified_default_org_id,
         )
-        if needs_finalize:
-            try:
-                intent = prepare_create(
-                    fs=self._fs,
-                    home=self._home,
-                    node_id=self._node_id,
-                    owner=self._owner,
-                    org=org,
-                    existing=existing,
-                    acl_space=acl_info,
-                    binding_reason=binding_reason,
-                    now=self._now,
-                    log=self._log,
-                    parent=sub_context.parent_org if sub_context else None,
-                    parent_space_id=sub_context.parent_space_id if sub_context else None,
-                    tailnet_id=sub_context.tailnet_id if sub_context else None,
-                )
-            except OrgCreateResumeDenied as error:
-                raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
-        else:
-            intent = None
-        if existing is None:
-            info = self._fs.create_space(name)
-            intent = update_org_create(self._home, org, directory_space_id=info.space_id)
-        else:
-            info = existing
-        if needs_finalize:
-            self._store.put_org_meta(org, create_meta_payload("creating", sub_context))
-        if acl_info is None:
-            assert intent is not None
-            try:
-                acl_info = resume_acl_space(
-                    fs=self._fs, home=self._home, org=org, directory=info, intent=intent
-                )
-            except OrgCreateResumeDenied as error:
-                raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
-        if needs_finalize:
-            if needs_policy:
-                write_default_acl_policy(self._fs, acl_info.space_id)
-            self._fs.update_space_meta(info.space_id, {"aclSpaceId": acl_info.space_id})
-        self._store.ensure_org_directory_roots(org)
-        if (existing is None or pending is not None) and self._ensure_owner_cell is not None:
-            self._ensure_owner_cell(org, info.space_id)
-        if not self._network_isolated:
-            self._ensure_new_tailnet(info, sub_context=sub_context)
-        finish_org_create(self._home, org)
-        if self._network_isolated:
-            tailnet_initialized = False
-            published = None
-        else:
-            tailnet_initialized = True
-            try:
-                self._publish_into(org)
-                published = True
-            except OrgNetworkError as error:
-                published = False
-                self._log(
-                    "warn", "org", "org.create.publish-skipped", org=org, reason=error.code
-                )
-        self._store.put_org_meta(org, create_meta_payload("active", sub_context))
-        self._log("info", "org", "org.create", org=org, spaceId=info.space_id)
-        result = {
-            "org": org,
-            "spaceId": info.space_id,
-            "aclSpaceId": acl_info.space_id,
-            "space": space_json(info),
-            "aclSpace": space_json(acl_info),
-            "existed": existing is not None,
-            "aclExisted": acl_existed,
-            "tailnetInitialized": tailnet_initialized,
-            "published": published,
-            "devicePublished": published,
-        }
-        if sub_context is not None:
-            result["parent"] = sub_context.parent_org
-            result["parentSpaceId"] = sub_context.parent_space_id
-            result["tailnetId"] = sub_context.tailnet_id
-        return result
+
+    @serialized_create
+    def abort_unallocated_create_intent(
+        self, org: str, expected_space_id: str | None = None
+    ) -> bool:
+        """Clear an unallocated local create intent after a terminal claim refusal."""
+
+        return abort_unallocated_create_intent(self, org, expected_space_id)
+
+    @serialized_create
+    def create(
+        self,
+        org: str,
+        *,
+        parent: str | None = None,
+        claimed_space_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or resume the creator's org directory and ACL spaces."""
+
+        return run_org_create(
+            self,
+            org,
+            parent=parent,
+            claimed_space_id=claimed_space_id,
+            update_create=update_org_create,
+        )
 
     def repair_candidates(self, org: str | None = None) -> list[dict[str, Any]]:
         """Return creator-owned org repair candidates without applying them."""

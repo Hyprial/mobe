@@ -100,4 +100,32 @@ def org_credential_issuer_for_app(app: Any, *, seat_version=None):
     )
 
 
-__all__ = ["matches_invitation_issuance", "ipc_org_address", "ipc_org_request_policy_set", "join_approved_request", "org_credential_issuer_for_app"]
+def claim_and_create_default_org(
+    app: Any,
+    org: str,
+    *,
+    registry_claim: Any | None = None,
+    timeout: float | None = None,
+    verified_default_org_id: str | None = None,
+):
+    """Run the off-turn default-organization UUID claim and ordinary root create."""
+
+    from ... import ipc
+
+    return ipc.claim_and_create_default_org(
+        app,
+        org,
+        registry_claim=registry_claim,
+        timeout=timeout,
+        verified_default_org_id=verified_default_org_id,
+    )
+
+
+__all__ = [
+    "claim_and_create_default_org",
+    "matches_invitation_issuance",
+    "ipc_org_address",
+    "ipc_org_request_policy_set",
+    "join_approved_request",
+    "org_credential_issuer_for_app",
+]

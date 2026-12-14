@@ -325,14 +325,46 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_create(self, *, parent: str | None = None) -> dict[str, Any]:
+    def org_create_prepare(
+        self,
+        *,
+        parent: str | None = None,
+        reserve_uuid: bool = True,
+        claim_op: Any = "ordinary",
+        verified_default_org_id: str | None = None,
+    ) -> Any:
+        def _op() -> Any:
+            return self._service_factory().prepare_create_claim(
+                self._org,
+                parent=parent,
+                reserve_uuid=reserve_uuid,
+                claim_op=claim_op,
+                verified_default_org_id=verified_default_org_id,
+            )
+
+        return self._dispatch(_op)
+
+    def org_create_abort_unallocated(
+        self, expected_space_id: str | None = None
+    ) -> bool:
+        def _op() -> bool:
+            return self._service_factory().abort_unallocated_create_intent(
+                self._org, expected_space_id
+            )
+
+        return self._dispatch(_op)
+
+    def org_create(
+        self, *, parent: str | None = None, claimed_space_id: str | None = None
+    ) -> dict[str, Any]:
         with self._serialize_mutation():
             service = self._dispatch(self._service_factory)
-            result = (
-                service.create(self._org, parent=parent)
-                if parent is not None
-                else service.create(self._org)
-            )
+            kwargs: dict[str, Any] = {}
+            if parent is not None:
+                kwargs["parent"] = parent
+            if claimed_space_id is not None:
+                kwargs["claimed_space_id"] = claimed_space_id
+            result = service.create(self._org, **kwargs)
             self._dispatch(lambda: self._refresh_snapshot(retired=False))
             return result
 
