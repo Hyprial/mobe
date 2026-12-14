@@ -37,12 +37,22 @@ class FakeOrgRegistryBackend:
     creator_uid: str = UID
     orgs: dict[str, dict[str, Any]] = field(default_factory=dict)
     personal_winner: dict[str, str] = field(default_factory=dict)
+    human_members: set[tuple[str, str]] = field(default_factory=set)
     calls: list[dict[str, Any]] = field(default_factory=list)
     fail_with: Callable[[str, str], BaseException | None] | None = None
     on_claim: Callable[[str, str], None] | None = None
     fail_after_commit: bool = False
     default_join_address: str | None = "mobe-org:v2:fake-winner-hint"
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def upsert_member(self, org_id: str, uid: str) -> None:
+        from mobe.identity import OrgRegistryUnavailable
+
+        with self.lock:
+            row = self.orgs.get(org_id)
+            if row is None or (row["type"] == "personal" and row["creator"] != uid):
+                raise OrgRegistryUnavailable("organization-not-registered", remote_error="org_not_found")
+            self.human_members.add((org_id, uid))
 
     def claim_org(
         self,

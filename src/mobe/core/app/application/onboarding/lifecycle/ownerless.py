@@ -94,6 +94,7 @@ from mobe.core.app.onboarding.runtime import BootstrapRuntime
 
 from mobe.kernel import (
     atomic_json_write,
+    ipc_errors,
     load_native,
     process_birth_identity,
 )
@@ -355,7 +356,7 @@ def _construct_promoted_application(
             try:
                 discovery.discover()
             except Exception as error:
-                run.stop(getattr(error, "code", None) or "DAEMON_ERROR")
+                run.stop(getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
             else:
                 run.advance("serving")
 
