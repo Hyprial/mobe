@@ -28,6 +28,7 @@ if _SIBLINGS not in sys.path:
 
 from _org_network_membership_auth import (  # noqa: E402
     HttpRequestFn,
+    PreconditionConfig,
     RegistryFatalFailure,
     ScenarioFailure,
     SegmentVerdict,
@@ -36,6 +37,7 @@ from _org_network_membership_auth import (  # noqa: E402
     default_http_request,
     read_membership_store,
 )
+from _org_network_membership_fixtures import staging_device_flow_slot  # noqa: E402
 from _org_network_membership_login_reason import (  # noqa: E402
     format_approval_failure_detail,
     sanitize_upper_code,
@@ -139,33 +141,28 @@ def mint_mobe_access_token(
         "content-type": "application/x-www-form-urlencoded",
     }
     code_body = urlencode({"client_id": CLIENT_AUDIENCE, "scope": "openid"}).encode("utf-8")
-    status, challenge, _cookies = call_http(
-        issuer + "/api/auth/device/code",
-        method="POST",
-        headers=form_headers,
-        body=code_body,
-    )
-    device_code = challenge.get("device_code")
-    user_code = challenge.get("user_code")
-    if isinstance(device_code, str) and device_code and protected is not None:
-        protected.add(device_code)
-    if isinstance(user_code, str) and user_code and protected is not None:
-        protected.add(user_code)
-    if not (200 <= status < 300) or not isinstance(device_code, str) or not isinstance(user_code, str):
-        raise ScenarioFailure(
-            f"accounts[{account_index}] device code request failed",
-            step="registry-auth",
-            item=f"accounts[{account_index}].device-code",
-            code="REGISTRY_AUTH_FAILED",
-            detail=format_approval_failure_detail(status, challenge),
+    with staging_device_flow_slot():
+        status, challenge, _cookies = call_http(
+            issuer + "/api/auth/device/code",
+            method="POST",
+            headers=form_headers,
+            body=code_body,
         )
-    approve_fn(
-        issuer,
-        account,
-        user_code,
-        account_index=account_index,
-        http_request=call_http,
-    )
+        device_code = challenge.get("device_code")
+        user_code = challenge.get("user_code")
+        if isinstance(device_code, str) and device_code and protected is not None:
+            protected.add(device_code)
+        if isinstance(user_code, str) and user_code and protected is not None:
+            protected.add(user_code)
+        if not (200 <= status < 300) or not isinstance(device_code, str) or not isinstance(user_code, str):
+            raise ScenarioFailure(
+                f"accounts[{account_index}] device code request failed",
+                step="registry-auth",
+                item=f"accounts[{account_index}].device-code",
+                code="REGISTRY_AUTH_FAILED",
+                detail=format_approval_failure_detail(status, challenge),
+            )
+        approve_fn(issuer, account, user_code, account_index=account_index, http_request=call_http)
     token_body = urlencode(
         {
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
@@ -173,6 +170,8 @@ def mint_mobe_access_token(
             "client_id": CLIENT_AUDIENCE,
         }
     ).encode("utf-8")
+    interval = challenge.get("interval")
+    poll_interval = max(interval, 1) if type(interval) is int else 5
     deadline = time.monotonic() + TOKEN_POLL_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         t_status, tok_resp, _cookies = call_http(
@@ -189,22 +188,36 @@ def mint_mobe_access_token(
             if protected is not None:
                 protected.add(access_token)
             return access_token
-        if tok_resp.get("error") in ("authorization_pending", "slow_down"):
-            time.sleep(0.5)
-            continue
-        raise ScenarioFailure(
-            f"accounts[{account_index}] device token exchange failed",
-            step="registry-auth",
-            item=f"accounts[{account_index}].token",
-            code="REGISTRY_AUTH_FAILED",
-            detail=format_approval_failure_detail(t_status, tok_resp),
-        )
+        error = tok_resp.get("error")
+        if t_status == 429 or error == "slow_down":
+            poll_interval += 5
+        elif error != "authorization_pending":
+            raise ScenarioFailure(
+                f"accounts[{account_index}] device token exchange failed",
+                step="registry-auth",
+                item=f"accounts[{account_index}].token",
+                code="REGISTRY_AUTH_FAILED",
+                detail=format_approval_failure_detail(t_status, tok_resp),
+            )
+        if time.monotonic() + poll_interval >= deadline:
+            break
+        time.sleep(poll_interval)
     raise ScenarioFailure(
         f"accounts[{account_index}] device token exchange timed out",
         step="registry-auth",
         item=f"accounts[{account_index}].token",
         code="REGISTRY_AUTH_TIMEOUT",
     )
+
+
+def scenario_registry_token(
+    tracker: RunDefaultTracker | None, config: PreconditionConfig, account_index: int,
+    *, protected: set[str], mint_fn: Callable[..., str],
+) -> str:
+    account = config.accounts[account_index]
+    if tracker is not None:
+        return tracker.token_for(config.staging_issuer, account, protected=protected, mint_fn=mint_fn)
+    return mint_fn(config.staging_issuer, account, account_index=account_index, protected=protected)
 
 
 def registry_list_orgs(
@@ -382,6 +395,26 @@ def registry_delete_org(
     )
 
 
+def verify_live_default_isolation(
+    tracker: RunDefaultTracker, config: Any, winning_uuid: str, *, protected: set[str],
+    list_fn: Callable[..., list[dict[str, Any]]] = registry_list_orgs,
+    get_default_fn: Callable[..., tuple[int, dict[str, Any] | None]] = registry_get_default,
+) -> None:
+    step = "step2-registry"
+    u2_token, u3_token = (
+        scenario_registry_token(tracker, config, index, protected=protected, mint_fn=mint_mobe_access_token)
+        for index in (1, 2)
+    )
+    member_rows = list_fn(config.staging_issuer, u2_token, step=step)
+    u3_status, u3_default = get_default_fn(config.staging_issuer, u3_token, step=step)
+    u3_id = parse_default_read_uuid(u3_status, u3_default, step=step, item="u3.default-org", protected=protected)
+    if any(row.get("id") == winning_uuid for row in member_rows) or u3_id == winning_uuid:
+        raise ScenarioFailure(
+            "another test account saw the creator's live personal default",
+            step=step, item="default-isolation", code="DEFAULT_ORG_LEAKED",
+        )
+
+
 def assert_cross_account_registry_controls(
     issuer: str,
     *,
@@ -394,24 +427,26 @@ def assert_cross_account_registry_controls(
     u2_uid: str,
     http_request: HttpRequestFn | None = None,
     step: str = "step3-cross-account-registry",
+    default_isolation_verified: bool = False,
 ) -> dict[str, bool]:
     """Verify U3 cannot read U1's default org, write U1's joinAddress, or delete (G, U2)."""
 
-    u3_def_status, u3_def_org = registry_get_default(
-        issuer,
-        u3_token,
-        http_request=http_request,
-        step=step,
-        item="u3.default-isolation",
-    )
-    if u1_default_id and u3_def_status == 200 and isinstance(u3_def_org, Mapping):
-        if u3_def_org.get("id") == u1_default_id:
-            raise ScenarioFailure(
-                "U3 default lookup leaked U1 default organization",
-                step=step,
-                item="u3.default-isolation",
-                code="CROSS_ACCOUNT_DEFAULT_LEAK",
-            )
+    if not default_isolation_verified:
+        u3_def_status, u3_def_org = registry_get_default(
+            issuer,
+            u3_token,
+            http_request=http_request,
+            step=step,
+            item="u3.default-isolation",
+        )
+        if u1_default_id and u3_def_status == 200 and isinstance(u3_def_org, Mapping):
+            if u3_def_org.get("id") == u1_default_id:
+                raise ScenarioFailure(
+                    "U3 default lookup leaked U1 default organization",
+                    step=step,
+                    item="u3.default-isolation",
+                    code="CROSS_ACCOUNT_DEFAULT_LEAK",
+                )
 
     write_status, _write_body = registry_set_join_address(
         issuer,
@@ -679,7 +714,7 @@ def finalize_segment_teardown(
         try:
             if expected_uuid is not None and len(default_groups) == 1:
                 acc_idx, cands = default_groups[0]
-                tracker.cleanup_run_created_default(
+                evidence["defaultCleanup"] = tracker.cleanup_run_created_default(
                     config.staging_issuer,
                     config.accounts[acc_idx],
                     cands,
@@ -691,7 +726,7 @@ def finalize_segment_teardown(
                     expected_uuid=expected_uuid,
                 )
             else:
-                cleanup_segment_defaults(
+                evidence["defaultCleanup"] = cleanup_segment_defaults(
                     tracker,
                     config,
                     default_groups,

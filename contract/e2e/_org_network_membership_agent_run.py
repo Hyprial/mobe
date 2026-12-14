@@ -38,6 +38,8 @@ from _org_network_membership_auth import (  # noqa: E402
     redact_structure,
     staging_login_account,
 )
+from _org_network_membership_device_start import configure_and_start_daemon  # noqa: E402
+from _org_network_membership_fixtures import fixture_home  # noqa: E402
 from _org_network_membership_gui_bridge import (  # noqa: E402
     BROWSER_ACCEPTANCE_SCRIPT_RELPATH as BROWSER_ACCEPTANCE_SCRIPT_RELPATH,
     BROWSER_RUN_TIMEOUT_SECONDS as BROWSER_RUN_TIMEOUT_SECONDS,
@@ -59,7 +61,6 @@ from _org_network_membership_gui_bridge import (  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     ScenarioTimeout,
     cleanup_org_on_authority,
-    configure_and_start_daemon,
     create_accepting_root_org,
     daemon_request,
     elapsed_since,
@@ -166,11 +167,14 @@ def run_s7(
             {"verdict": "BLOCKED", "precondition": "accounts<3"},
         )
     evidence: dict[str, Any] = {"accountMapping": {"pair0": 0, "pair1": 1, "fifth": 2}}
-    specs = (("s7-a1", 0), ("s7-a2", 0), ("s7-b1", 1), ("s7-b2", 1), ("s7-c1", 2))
+    specs = (
+        ("s7-a1", "s1-a1", 0), ("s7-a2", "s1-a2", 0),
+        ("s7-b1", "s1-b1", 1), ("s7-b2", "s1-b2", 1), ("s7-c1", "fixture-c1", 2),
+    )
     listens = [free_tcp_endpoint() for _ in specs]
     daemons = [
-        IsolatedDaemon(executable, root / name, name, listen=listen, tailcat_forwarding=True)
-        for (name, _acc), listen in zip(specs, listens, strict=True)
+        IsolatedDaemon(executable, fixture_home(root, name, device_slot), name, listen=listen, tailcat_forwarding=True)
+        for (name, device_slot, _acc), listen in zip(specs, listens, strict=True)
     ]
     default_groups = (
         (0, [("s7-a1", daemons[0]), ("s7-a2", daemons[1])]),
@@ -187,7 +191,7 @@ def run_s7(
                     step="s7-prelogin", mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
                 )
         identities = []
-        for daemon, listen, (_name, acc_idx) in zip(daemons, listens, specs, strict=True):
+        for daemon, listen, (_name, _slot, acc_idx) in zip(daemons, listens, specs, strict=True):
             ident = staging_login_account(
                 daemon, profile, config.tailcat_binary, config.accounts[acc_idx],
                 checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
@@ -284,8 +288,10 @@ def _run_shared_gui_segment(
     org_name = f"group-{slug}-{secrets.token_hex(4)}"
     protected.add(org_name)
     auth_listen, join_listen = free_tcp_endpoint(), free_tcp_endpoint()
-    daemon_auth = IsolatedDaemon(executable, root / f"{slug}-auth", f"{slug}-auth", listen=auth_listen, tailcat_forwarding=True)
-    daemon_join = IsolatedDaemon(executable, root / f"{slug}-join", f"{slug}-join", listen=join_listen, tailcat_forwarding=True)
+    auth_home = fixture_home(root, f"{slug}-auth", "s1-a1")
+    join_home = fixture_home(root, f"{slug}-join", "s1-b1")
+    daemon_auth = IsolatedDaemon(executable, auth_home, f"{slug}-auth", listen=auth_listen, tailcat_forwarding=True)
+    daemon_join = IsolatedDaemon(executable, join_home, f"{slug}-join", listen=join_listen, tailcat_forwarding=True)
     auth_gui: GuiHostHandle | None = None
     join_gui: GuiHostHandle | None = None
     org_created = False

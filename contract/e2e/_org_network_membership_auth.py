@@ -49,16 +49,13 @@ import secrets
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryFile
 from threading import Thread
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
 from mobe.identity import DeviceRecord, read_onboarding_identity
@@ -68,10 +65,18 @@ _SIBLINGS = str(Path(__file__).resolve().parent)
 if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
+from _org_network_membership_approval import (  # noqa: E402
+    HttpRequestFn as HttpRequestFn,
+    PrerequisiteUnavailable as PrerequisiteUnavailable,
+    ScenarioFailure as ScenarioFailure,
+    StagingAccount as StagingAccount,
+    approve_device_code as approve_device_code,
+    default_http_request as default_http_request,
+)
+from _org_network_membership_fixtures import active_fixture_run, staging_device_flow_slot  # noqa: E402
 from _org_network_membership_login_reason import (  # noqa: E402
-    format_approval_failure_detail, format_edge_challenge_detail,
     format_login_failure_detail, format_login_timeout_detail,
-    is_edge_challenge, is_login_registry_unavailable,
+    is_login_registry_unavailable,
     reap_bootstrap_daemon as reap_bootstrap_daemon,
     start_bootstrap_daemon_for_login as _start_bootstrap_daemon_impl,
 )
@@ -84,40 +89,12 @@ STAGING_ACCOUNTS_ENV = "MOBE_STAGING_ACCOUNTS_JSON"
 
 REQUIRED_ACCOUNTS = 3
 LOGIN_TIMEOUT_SECONDS = 180
-HTTP_TIMEOUT_SECONDS = 15.0
 SEGMENT_NAMES = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
 
 _EMAIL_RE = re.compile(r"^tester-[1-5]@[a-z0-9.-]+$", re.IGNORECASE)
 _BEARER_OR_INVITE_RE = re.compile(
     r"(?:mobe://join#[^\s\"']+|mobe-org:v[12]:[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
 )
-
-
-class ScenarioFailure(AssertionError):
-    """A scenario failure with structured, secret-free step/item metadata."""
-
-    def __init__(
-        self,
-        message: str,
-        *,
-        step: str = "execution",
-        item: str = "check",
-        code: str = "FAILED",
-        detail: str = "",
-    ) -> None:
-        super().__init__(message)
-        self.step = step
-        self.item = item
-        self.code = code
-        self.detail = detail
-
-
-class PrerequisiteUnavailable(RuntimeError):
-    """A missing or invalid staging prerequisite that produces BLOCKED."""
-
-    def __init__(self, message: str, *, item: str = "") -> None:
-        super().__init__(message)
-        self.item = item
 
 
 class RegistryFatalFailure(ScenarioFailure):
@@ -156,29 +133,6 @@ def unexpected_error_code(error: BaseException) -> str:
         if isinstance(raw_code, str) and raw_code.strip():
             return raw_code.strip()
     return f"UNEXPECTED_{type(error).__name__}"
-
-
-@dataclass(frozen=True, slots=True)
-class StagingAccount:
-    """One indexed staging account; never serialized into logs or evidence."""
-
-    index: int
-    email: str
-    password: str
-    username: str = ""
-
-    def secret_literals(self) -> tuple[str, ...]:
-        """Sensitive substrings that must never appear in outputs or artifacts."""
-
-        values: list[str] = [self.email, self.password]
-        local, _, domain = self.email.partition("@")
-        if local:
-            values.append(local)
-        if domain:
-            values.append(domain)
-        if self.username:
-            values.append(self.username)
-        return tuple(item for item in values if item)
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,152 +291,6 @@ def validate_preconditions(environ: Mapping[str, str]) -> PreconditionConfig:
     )
 
 
-HttpRequestFn = Callable[
-    ...,
-    tuple[int, dict[str, Any], list[str]],
-]
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
-
-
-def default_http_request(
-    url: str,
-    *,
-    method: str,
-    headers: dict[str, str],
-    body: bytes | None,
-) -> tuple[int, dict[str, Any], list[str]]:
-    """Send one JSON HTTP request without following redirects."""
-
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    opener = urllib.request.build_opener(_NoRedirectHandler())
-    response_headers: Any = None
-    try:
-        with opener.open(req, timeout=HTTP_TIMEOUT_SECONDS) as response:
-            status = int(response.status)
-            raw = response.read().decode("utf-8", errors="replace")
-            response_headers = response.headers
-            set_cookies = list(response.headers.get_all("Set-Cookie") or []) if response.headers else []
-    except urllib.error.HTTPError as error:
-        status = int(error.code)
-        raw = error.read().decode("utf-8", errors="replace")
-        response_headers = error.headers
-        set_cookies = list(error.headers.get_all("Set-Cookie") or []) if error.headers else []
-    except (OSError, ValueError) as error:
-        raise ScenarioFailure(
-            "staging identity request failed",
-            step="login",
-            item="http",
-            code="IDENTITY_HTTP_ERROR",
-        ) from error
-    if is_edge_challenge(response_headers):
-        raise ScenarioFailure(
-            "staging identity request blocked by edge challenge",
-            step="login",
-            item="http",
-            code="STAGING_EDGE_CHALLENGE",
-            detail=format_edge_challenge_detail(status),
-        )
-    try:
-        parsed = json.loads(raw) if raw.strip() else {}
-    except ValueError:
-        parsed = {}
-    if not isinstance(parsed, dict):
-        parsed = {}
-    return status, parsed, set_cookies
-
-
-def _parse_set_cookie(cookies: dict[str, str], header_values: Iterable[str]) -> None:
-    for header in header_values:
-        pair = header.split(";", 1)[0].strip()
-        if "=" in pair:
-            name, _, _ = pair.partition("=")
-            if name:
-                cookies[name] = pair
-
-
-def approve_device_code(
-    issuer: str,
-    account: StagingAccount | Mapping[str, Any],
-    user_code: str,
-    *,
-    account_index: int,
-    http_request: HttpRequestFn = default_http_request,
-) -> None:
-    """Approve one OIDC device user code via BetterAuth session endpoints."""
-
-    email = account.email if isinstance(account, StagingAccount) else str(account.get("email", ""))
-    password = account.password if isinstance(account, StagingAccount) else str(account.get("password", ""))
-    cookies: dict[str, str] = {}
-
-    def session_call(path: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any]]:
-        headers: dict[str, str] = {"accept": "application/json", "origin": issuer}
-        if cookies:
-            headers["cookie"] = "; ".join(cookies.values())
-        body: bytes | None = None
-        method = "GET"
-        if payload is not None:
-            method = "POST"
-            headers["content-type"] = "application/json"
-            body = json.dumps(payload).encode("utf-8")
-        status, data, set_cookies = http_request(
-            issuer + path, method=method, headers=headers, body=body,
-        )
-        _parse_set_cookie(cookies, set_cookies)
-        return status, data
-
-    status, sign_in = session_call(
-        "/api/auth/sign-in/email", {"email": email, "password": password},
-    )
-    if sign_in.get("code") == "EMAIL_NOT_VERIFIED":
-        raise PrerequisiteUnavailable(f"accounts[{account_index}] email not verified")
-    if not (200 <= status < 300) or not cookies:
-        raise ScenarioFailure(
-            f"accounts[{account_index}] staging sign-in failed",
-            step="login",
-            item=f"accounts[{account_index}].sign-in",
-            code="STAGING_SIGN_IN_FAILED",
-            detail=format_approval_failure_detail(status, sign_in),
-        )
-
-    sess_status, session = session_call("/api/auth/get-session")
-    user = session.get("user") if isinstance(session.get("user"), dict) else {}
-    if not (200 <= sess_status < 300) or user.get("email") != email:
-        raise ScenarioFailure(
-            f"accounts[{account_index}] staging session mismatch",
-            step="login",
-            item=f"accounts[{account_index}].session",
-            code="STAGING_SESSION_MISMATCH",
-            detail=format_approval_failure_detail(sess_status, session),
-        )
-    if user.get("emailVerified") is not True:
-        raise PrerequisiteUnavailable(f"accounts[{account_index}] email not verified")
-
-    query = urlencode({"user_code": user_code})
-    dev_status, dev_response = session_call(f"/api/auth/device?{query}")
-    if not (200 <= dev_status < 300):
-        raise ScenarioFailure(
-            f"accounts[{account_index}] device request lookup failed",
-            step="login",
-            item=f"accounts[{account_index}].device-lookup",
-            code="STAGING_DEVICE_NOT_FOUND",
-            detail=format_approval_failure_detail(dev_status, dev_response),
-        )
-
-    app_status, app_response = session_call("/api/auth/device/approve", {"userCode": user_code})
-    if not (200 <= app_status < 300):
-        raise ScenarioFailure(
-            f"accounts[{account_index}] device approval failed",
-            step="login",
-            item=f"accounts[{account_index}].device-approve",
-            code="STAGING_DEVICE_APPROVE_FAILED",
-            detail=format_approval_failure_detail(app_status, app_response),
-        )
-
-
 def start_bootstrap_daemon_for_login(daemon: Any, *, timeout: float = 30.0) -> Any:
     """Launch an isolated ownerless bootstrap daemon with pinned forwarding env before login."""
 
@@ -501,8 +309,69 @@ def staging_login_account(
     derp: Mapping[str, Any] | None = None,
     keep_running: bool = False,
 ) -> LoggedInIdentity:
-    """Run non-interactive mobe login in an isolated home and adopt its identity."""
+    """Authenticate each isolated fixture home once and check its identity on reuse."""
 
+    fixtures = active_fixture_run()
+    if fixtures is not None:
+        previous = fixtures.identities.get(daemon.root)
+        if previous is not None:
+            return _reuse_staging_identity(daemon, profile, account, previous, protected=protected)
+        if daemon.root in fixtures.attempted:
+            raise ScenarioFailure(
+                "fixture home already attempted login", step="login", item="fixture-home",
+                code="STAGING_FIXTURE_LOGIN_INCOMPLETE",
+            )
+        if daemon.root in fixtures.reused_homes or (daemon.root / "home").exists():
+            raise ScenarioFailure(
+                "fixture home has no verified login from this run", step="login", item="fixture-home",
+                code="STAGING_FIXTURE_LOGIN_INCOMPLETE",
+            )
+        fixtures.attempted.add(daemon.root)
+    with staging_device_flow_slot():
+        started = time.monotonic()
+        identity = _fresh_staging_login_account(
+            daemon, profile, binary, account, checked_result_fn=checked_result_fn,
+            approve_fn=approve_fn, protected=protected, derp=derp, keep_running=keep_running,
+        )
+        if fixtures is not None:
+            fixtures.identities[daemon.root] = identity
+            fixtures.login_windows[daemon.root] = (started, time.monotonic())
+    return identity
+
+
+def _reuse_staging_identity(
+    daemon: Any, profile: NetworkProfile, account: StagingAccount, previous: LoggedInIdentity,
+    *, protected: set[str] | None,
+) -> LoggedInIdentity:
+    snapshot, device, subject = read_onboarding_identity(daemon.root / "home")
+    if (
+        previous.account_index != account.index or snapshot.issuer != profile.issuer
+        or snapshot.owner != previous.owner or snapshot.user_id != previous.user_id
+        or device is None or subject is None or device.device_id != previous.device_id
+        or device.owner != previous.owner or subject.user_id != previous.user_id
+        or subject.issuer != profile.issuer
+    ):
+        raise ScenarioFailure(
+            "reused fixture home did not match its committed device and account",
+            step="login", item="fixture-home", code="IDENTITY_MISMATCH",
+        )
+    daemon.use_committed_tailcat_identity(snapshot.owner, snapshot.user_id, profile.issuer)
+    daemon.node_id = device.device_id
+    daemon.env["MOBE_NODE_ID"] = device.device_id
+    fixtures = active_fixture_run()
+    if fixtures is not None:
+        fixtures.pending_clean_checks.add(daemon.root)
+    if protected is not None:
+        protected.update(previous.secret_literals())
+    return previous
+
+
+def _fresh_staging_login_account(
+    daemon: Any, profile: NetworkProfile, binary: str, account: StagingAccount,
+    *, checked_result_fn: Callable[[subprocess.CompletedProcess[str], str], dict[str, Any]],
+    approve_fn: Callable[..., None], protected: set[str] | None, derp: Mapping[str, Any] | None,
+    keep_running: bool,
+) -> LoggedInIdentity:
     home = daemon.root / "home"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     net_dir = home / "net"

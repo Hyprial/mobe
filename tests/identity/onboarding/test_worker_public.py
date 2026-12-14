@@ -135,6 +135,35 @@ def test_begin_poll_commit_exposes_only_public_identity_fields(
             lock.close()
 
 
+@pytest.mark.parametrize("response", [(429, None), (400, {"error": "slow_down"})])
+def test_device_poll_throttling_increases_the_next_interval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, response: tuple[int, object],
+) -> None:
+    home = _home(tmp_path)
+    with fake_oidc(FakeOidcConfig()) as server:
+        profile = AuthProfile(issuer=server.issuer, client_id="fake-client-id")
+        lock = IdentityTransactionLock.acquire(home)
+        service = IdentityCredentialService()
+        try:
+            begin = service.begin(profile=profile, home=home, permit=_permit(home, profile))
+            request_json = oidc.OidcClient.request_json
+            next_response = iter((response, (400, {"error": "authorization_pending"})))
+
+            def throttled_request(client, url, **kwargs):
+                if kwargs.get("data", {}).get("grant_type") == oidc.DEVICE_GRANT_TYPE:
+                    return next(next_response)
+                return request_json(client, url, **kwargs)
+
+            monkeypatch.setattr(oidc.OidcClient, "request_json", throttled_request)
+            for _ in range(2):
+                state = service.poll_public(begin.operation_id)
+                assert state.state == "pending"
+                assert state.retry_after_seconds == (5 if begin.interval is None else begin.interval) + 5
+        finally:
+            service.close()
+            lock.close()
+
+
 class _AccessTokenClient:
     def __init__(self, transport):
         self.transport = transport

@@ -44,6 +44,8 @@ from _org_network_membership_auth import (  # noqa: E402
     staging_login_account,
 )
 from _org_network_membership_control import assert_pair_slot_control  # noqa: E402
+from _org_network_membership_device_start import configure_and_start_daemon  # noqa: E402
+from _org_network_membership_fixtures import active_fixture_run, fixture_home  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     AUTHORITY_SWEEP_PERIOD_SECONDS,
     MEMBER_PROBE_WINDOW_SECONDS,
@@ -53,7 +55,6 @@ from _org_network_membership_probes import (  # noqa: E402
     ScenarioTimeout,
     assert_post_restart_detached,
     cleanup_org_on_authority,
-    configure_and_start_daemon,
     create_accepting_root_org,
     daemon_request,
     elapsed_since,
@@ -79,7 +80,10 @@ from _org_network_membership_registry import (  # noqa: E402
     parse_default_read_uuid,
     registry_get_default,
     registry_list_orgs,
+    scenario_registry_token,
+    verify_live_default_isolation,
 )
+from _org_network_membership_seat import wait_for_authority_account_seat  # noqa: E402
 from _org_network_membership_segments_core import (  # noqa: E402
     segment_exception_verdict as _segment_exception_verdict,
 )
@@ -257,8 +261,11 @@ def run_s2(
             raise ScenarioFailure(
                 "S2 devices failed uid/device invariants", step="step1-login", item="identity", code="IDENTITY_INVARIANT_FAILED",
             )
-        w1, w2 = windows["d1"], windows["d2"]
-        evidence["concurrentOverlapObserved"] = max(w1[0], w2[0]) <= min(w1[1], w2[1])
+        fixtures = active_fixture_run()
+        w1, w2 = (windows["d1"], windows["d2"]) if fixtures is None else (
+            fixtures.login_windows.get(daemon_d1.root), fixtures.login_windows.get(daemon_d2.root),
+        )
+        evidence["concurrentOverlapObserved"] = bool(w1 and w2 and max(w1[0], w2[0]) <= min(w1[1], w2[1]))
 
         _start_node(daemon_d1, id_d1, d1_listen, config, derp, protected)
         _start_node(daemon_d2, id_d2, d2_listen, config, derp, protected)
@@ -299,6 +306,14 @@ def run_s2(
                 "canonical personal org creator did not match the verified account", step="step2-registry", item="default-account", code="DEFAULT_ACCOUNT_MISMATCH",
             )
 
+        if fixtures is not None:
+            verify_live_default_isolation(
+                tracker, config, winning_uuid, protected=protected,
+                list_fn=registry_list_orgs, get_default_fn=registry_get_default,
+            )
+            fixtures.creator_default_hidden = True
+            evidence["crossAccountDefaultIsolation"] = True
+
         found_auth = wait_until(
             "D1 and D2 default org and active Tailnet convergence",
             lambda: find_converged_default_authority(daemon_d1, daemon_d2, winning_uuid, request_fn=daemon_request),
@@ -310,16 +325,14 @@ def run_s2(
         evidence["authorityVerified"] = True
         evidence["authorityScope"] = "local"
         evidence["winningAuthoritySlot"] = auth_slot
-        seat_auth = read_org_seat_snapshot(
-            auth_daemon, default_org_name, winning_uuid, id_d1.owner,
-            step="step3-convergence", item=f"{auth_slot}-seat",
+        wait_for_authority_account_seat(
+            auth_daemon, winning_uuid, id_d1.owner, {id_d1.device_id: "d1", id_d2.device_id: "d2"},
+            evidence, request_fn=daemon_request,
         )
-        evidence["singleSeatPreserved"] = seat_auth.seat_count == 1 and seat_auth.active_device_count >= 2
-        if not evidence["singleSeatPreserved"]:
-            raise ScenarioFailure(
-                "converged default org seat or device count invalid",
-                step="step3-convergence", item="seat", code="DEFAULT_SEAT_INVALID",
-            )
+        read_org_seat_snapshot(
+            auth_daemon, default_org_name, winning_uuid, id_d1.owner,
+            step="step3-convergence", item=f"{auth_slot}-seat", request_fn=daemon_request,
+        )
         evidence["probeD1D2"] = probe_neighbors_reachable(
             daemon_d1, daemon_d2, counter, timeout=PROBE_WINDOW_SECONDS,
             step="step3-convergence", item="probe-d1-to-d2",
@@ -384,13 +397,10 @@ def run_s3(
     group_org = f"group-s3-{secrets.token_hex(4)}"
     child_org = f"group-s3c-{secrets.token_hex(4)}"
     agent_name = f"s3-agent-{secrets.token_hex(3)}"
-    a1_listen, a3_listen = free_tcp_endpoint(), free_tcp_endpoint()
-    b1_listen, b2_listen, b3_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
-    daemon_a1 = IsolatedDaemon(executable, root / "s3-a1", "s3-a1", listen=a1_listen, tailcat_forwarding=True)
-    daemon_a3 = IsolatedDaemon(executable, root / "s3-a3", "s3-a3", listen=a3_listen, tailcat_forwarding=True)
-    daemon_b1 = IsolatedDaemon(executable, root / "s3-b1", "s3-b1", listen=b1_listen, tailcat_forwarding=True)
-    daemon_b2 = IsolatedDaemon(executable, root / "s3-b2", "s3-b2", listen=b2_listen, tailcat_forwarding=True)
-    daemon_b3 = IsolatedDaemon(executable, root / "s3-b3", "s3-b3", listen=b3_listen, tailcat_forwarding=True)
+    a1_listen, b1_listen, b2_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
+    daemon_a1 = IsolatedDaemon(executable, fixture_home(root, "s3-a1", "s1-a1"), "s3-a1", listen=a1_listen, tailcat_forwarding=True)
+    daemon_b1 = IsolatedDaemon(executable, fixture_home(root, "s3-b1", "s1-b1"), "s3-b1", listen=b1_listen, tailcat_forwarding=True)
+    daemon_b2 = IsolatedDaemon(executable, fixture_home(root, "s3-b2", "s1-b2"), "s3-b2", listen=b2_listen, tailcat_forwarding=True)
     root_created = False
     child_created = False
     defaults_cleaned = False
@@ -439,13 +449,7 @@ def run_s3(
                 "B1 join to discovery group failed", step="step1-setup", item="b1.join", code=err_b1 or "JOIN_FAILED",
             )
 
-        staging_login_account(
-            daemon_a3, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=False,
-        )
-        u1_token = mint_mobe_access_token(
-            config.staging_issuer, config.accounts[0], account_index=0, protected=protected,
-        )
+        u1_token = scenario_registry_token(default_tracker, config, 0, protected=protected, mint_fn=mint_mobe_access_token)
         u1_rows = registry_list_orgs(config.staging_issuer, u1_token, step="step2-creator-discovery")
         u1_by_id = {str(r.get("id")): r for r in u1_rows if isinstance(r.get("id"), str)}
         u1_default_ids = {
@@ -481,11 +485,12 @@ def run_s3(
             checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         _start_node(daemon_b2, id_b2, b2_listen, config, derp, protected)
-        u2_token = mint_mobe_access_token(
-            config.staging_issuer, config.accounts[1], account_index=1, protected=protected,
-        )
+        u2_token = scenario_registry_token(default_tracker, config, 1, protected=protected, mint_fn=mint_mobe_access_token)
         u2_rows = registry_list_orgs(config.staging_issuer, u2_token, step="step3-member-discovery")
         u2_by_id = {str(r.get("id")): r for r in u2_rows if isinstance(r.get("id"), str)}
+        fixtures = active_fixture_run()
+        if fixtures is not None and fixtures.creator_default_hidden is not True:
+            raise PrerequisiteUnavailable("no live creator default isolation witness from S2")
         if u1_default_ids & set(u2_by_id.keys()):
             raise ScenarioFailure(
                 "non-creator discovery leaked U1 default org",
@@ -559,10 +564,6 @@ def run_s3(
         remove_preview_and_confirm(
             daemon_a1, group_org, id_b1.owner, step="step4-remove", retry_on_timeout=True,
         )
-        staging_login_account(
-            daemon_b3, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=False,
-        )
         u2_rows_after_rm = registry_list_orgs(config.staging_issuer, u2_token, step="step4-post-removal")
         if any(r.get("id") == group_space_id for r in u2_rows_after_rm):
             raise ScenarioFailure(
@@ -607,7 +608,7 @@ def run_s3(
                 default_groups=((0, [("a1", daemon_a1)]), (1, [("b1", daemon_b1)])),
                 defaults_cleaned=defaults_cleaned,
             )
-        stop_daemons((daemon_b3, daemon_b2, daemon_b1, daemon_a3, daemon_a1))
+        stop_daemons((daemon_b2, daemon_b1, daemon_a1))
     assert verdict is not None
     return verdict, evidence
 
@@ -636,9 +637,9 @@ def run_s6(
     }
     org_name = f"group-s6-{secrets.token_hex(4)}"
     a_listen, b_listen, c_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
-    daemon_a = IsolatedDaemon(executable, root / "shared-a", "shared-a", listen=a_listen, tailcat_forwarding=True)
-    daemon_b = IsolatedDaemon(executable, root / "shared-b", "shared-b", listen=b_listen, tailcat_forwarding=True)
-    daemon_c = IsolatedDaemon(executable, root / "shared-c", "shared-c", listen=c_listen, tailcat_forwarding=True)
+    daemon_a = IsolatedDaemon(executable, fixture_home(root, "shared-a", "s1-a1"), "shared-a", listen=a_listen, tailcat_forwarding=True)
+    daemon_b = IsolatedDaemon(executable, fixture_home(root, "shared-b", "s1-b1"), "shared-b", listen=b_listen, tailcat_forwarding=True)
+    daemon_c = IsolatedDaemon(executable, fixture_home(root, "shared-c", "fixture-c1"), "shared-c", listen=c_listen, tailcat_forwarding=True)
     backends: list[EchoBackend] = []
     held_conn: socket.socket | None = None
     org_created = False
@@ -750,19 +751,19 @@ def run_s6(
         )
 
         if include_registry_controls:
-            u1_token = mint_mobe_access_token(
-                config.staging_issuer, config.accounts[0], account_index=0, protected=protected,
+            fixtures = active_fixture_run()
+            if fixtures is not None and fixtures.creator_default_hidden is not True:
+                raise PrerequisiteUnavailable("no live creator default isolation witness from S2")
+            u1_token, u2_token, u3_token = (
+                scenario_registry_token(default_tracker, config, index, protected=protected, mint_fn=mint_mobe_access_token)
+                for index in (0, 1, 2)
             )
-            u2_token = mint_mobe_access_token(
-                config.staging_issuer, config.accounts[1], account_index=1, protected=protected,
-            )
-            u3_token = mint_mobe_access_token(
-                config.staging_issuer, config.accounts[2], account_index=2, protected=protected,
-            )
-            def_status, def_org = registry_get_default(config.staging_issuer, u1_token, step="step3-registry")
-            u1_default_id = parse_default_read_uuid(
-                def_status, def_org, step="step3-registry", item="u1.default-org", protected=protected,
-            )
+            u1_default_id = None
+            if fixtures is None:
+                def_status, def_org = registry_get_default(config.staging_issuer, u1_token, step="step3-registry")
+                u1_default_id = parse_default_read_uuid(
+                    def_status, def_org, step="step3-registry", item="u1.default-org", protected=protected,
+                )
             evidence["crossAccountRegistryControls"] = assert_cross_account_registry_controls(
                 config.staging_issuer,
                 u1_token=u1_token,
@@ -772,6 +773,7 @@ def run_s6(
                 group_id=space_id,
                 group_address=address,
                 u2_uid=id_b.user_id,
+                default_isolation_verified=fixtures is not None,
             )
 
         try:

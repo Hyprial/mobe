@@ -34,9 +34,11 @@
 - `MOBE_STAGING_IMAP_JSON` is not read by the runner and not injected by the workflow.
   If the staging identity service replies `EMAIL_NOT_VERIFIED` or `emailVerified` is not
   `true`, the affected segment reports `BLOCKED` (`accounts[<i>] email not verified`).
-- Every daemon runs in a fresh isolated `MOBE_HOME` / `HARNESS_STATE_DIR` with
-  `MOBE_PEER_DISCOVERY=0`, `MOBE_ZENOH_GOSSIP=0`, `MOBE_USAGE_DISABLE=1`, no manual
-  `MOBE_ZENOH_CONNECT`, and `MOBE_TAILCAT_DERP` pinned to this run's local labrelay.
+- Each device has one isolated `MOBE_HOME` and `HARNESS_STATE_DIR` for the run, with
+  `MOBE_PEER_DISCOVERY=0`, `MOBE_ZENOH_GOSSIP=0`, `MOBE_USAGE_DISABLE=1`, and
+  `MOBE_TAILCAT_DERP` pinned to the run's local labrelay. S1 and S2 use disjoint fresh
+  homes. S3–S9 restart previously authenticated homes and verify the committed issuer,
+  account, device, and absence of active organization state before reuse.
 - Missing or invalid startup preconditions emit ten `RESULT <segment> BLOCKED ...`
   lines (`S1`–`S10`) naming only the missing item (never any credential content) and exit `3`.
 
@@ -62,8 +64,17 @@
   - Held TCP connection closure accepts only `echo_outcome == "closed"` (never timeout or
     error).
 - `org.request` polling window: `90.0 s`.
-- Overall runner deadline: `1200 s` (preserves already-completed segment verdicts and
-  marks every unfinished segment `FAIL code=OVERALL_TIMEOUT`).
+- BetterAuth 1.7.28 allows five authenticated `GET /api/auth/device` requests per 600 s
+  without an idle reset. This request claims the device code for the signed-in account.
+  The harness spaces authorization starts by at least one second and waits 601 s after
+  a full batch finishes before starting another. Device approval HTTP calls honor
+  `Retry-After` and `X-Retry-After` on 429 within a 60 s retry budget.
+- The run uses up to ten device authorizations. Three mint cached registry tokens for
+  the approved accounts, two provision the S2 homes, four provision the S1 homes, and
+  one provisions the third-account device before S4. Two 600 s windows plus 50% yield
+  an 1800 s runner deadline. The 45-minute protected job also allows build, setup and
+  evidence upload. On timeout the runner keeps completed verdicts and marks unfinished
+  segments `FAIL code=OVERALL_TIMEOUT`.
 
 ## Steps
 
@@ -154,28 +165,29 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 3. Verify BetterAuth holds `defaultCount == 1` with canonical UUID4 `winningUuid` owned by
    the verified account, both `D1` and `D2` converge on `winningUuid` (`orgIdEqual=true`)
    with active Tailnet matching `winningUuid`, verify which of `D1`/`D2` actually owns
-   local authority (`authorityVerified=true`, `winningAuthoritySlot`, never assuming
-   `D1`), check one preserved account seat with both device rows on the verified
-   authority, and run bidirectional `D1↔D2` neighbor probes. Record each actual observed
-   default-registry HTTP status with its checkpoint in the existing filtered evidence
-   artifact, without identifiers, upstream text, or private rows. Overlapping logins
-   establish concurrent execution. Claim contention requires separately observed claim
-   responses. Finish with confirmed teardown of the same winning authority and verify
-   registry absence before S1.
+   local authority (`authorityVerified=true`, `winningAuthoritySlot`), then wait up to
+   30 s for the authority's OrgFS to show exactly one account seat with both known
+   device documents. `authoritySeatInitial` and `authoritySeat` report the first and last
+   seat counts, device counts per seat, and run-relative device IDs such as `d1` and `d2`.
+   Run bidirectional `D1↔D2` neighbor probes. Record each observed default-registry HTTP
+   status and checkpoint in the filtered artifact. While the default is live, verify
+   that `U2`'s discovery and `U3`'s default lookup exclude its UUID. Finish with confirmed
+   teardown of the winning authority and verify registry absence before S1. Keep the
+   verified cleanup receipt even if the seat check fails.
 
 ### Segment S3: discovery for created and joined human organizations
 
 1. `A1` (`U1`) creates root group `G_disc` and child `C_disc` and publishes their
    `mobe-org:v2` locators; `B1` (`U2`) joins `G_disc`.
-2. Fresh isolated login `A3` (`U1`) confirms `GET /api/auth/mobe/org-registry/orgs`
+2. With `U1`'s cached registry token, confirm `GET /api/auth/mobe/org-registry/orgs`
    returns `G_disc` and `C_disc` with matching `joinAddress` locators and `creator == uid`.
-3. Fresh isolated login `B2` (`U2`) confirms `GET /api/auth/mobe/org-registry/orgs`
-   includes `G_disc`, excludes `U1`'s personal default org, redacts `creator` as `null`,
-   and allows `B2` to join `G_disc` using the discovered `mobe-org:v2` locator.
+3. With `U2`'s cached registry token, confirm discovery includes `G_disc` with `creator`
+   redacted to `null`. Reuse S2's live personal-default isolation result and join `B2` to
+   `G_disc` using the discovered `mobe-org:v2` locator.
 4. Create and publish a local agent on `A1` (`agent.create` + `org.publish`) and confirm
    no agent record enters BetterAuth discovery. Detach `B2` while `B1` retains `U2`'s seat
-   and confirm `G_disc` remains in `U2`'s discovery. Remove `U2` from `G_disc` on `A1`,
-   run fresh login `B3` (`U2`), and confirm `G_disc` is absent from `U2`'s discovery.
+   and confirm `G_disc` remains in `U2`'s discovery. Remove `U2` from `G_disc` on `A1`
+   and verify the registry no longer returns `G_disc` for `U2`.
 
 ### Segment S4: UUID group locator and `mobe-org:v1` boundary control
 
@@ -222,11 +234,10 @@ and raw baseline UUIDs are never emitted to logs or evidence.
    strict `mobe-org:v2` address, verify bidirectional `org.fetch` neighbors and fresh
    per-challenge TCP streams, and pass positive probe controls (`probeControlA`,
    `probeControlB`, `probeControlPairAB`).
-2. **Cross-account registry authorization controls (`U3` vs `U1`/`U2`):** Verify `U3`
-   calling `GET /orgs/default` never receives `U1`'s default org, `U3` calling
-   `POST /orgs/:orgId/join-address` on `U1`'s group or `POST /orgs/:orgId/members/remove`
-   for `U2` is rejected (`403`/`404`), and `U1`'s locator plus `U2`'s membership row stay
-   intact.
+2. **Cross-account registry authorization controls (`U3` vs `U1`/`U2`).** Reuse S2's
+   verified live-default lookup result for `U3`. Verify the registry rejects `U3`'s
+   foreign join-address write and member removal (`403`/`404`) and preserves `U1`'s
+   locator and `U2`'s membership row.
 3. **Preserved N2 control (`U1` authority, `U2` online peer, `U3` offline-leg leaver):**
    Verify `A↔B`, `A↔C` (`30 s`) and `B↔C` (`90 s`) pre-probes, single org referencing the
    target Tailnet on each node (ignoring unrelated baseline orgs), and positive controls.
@@ -239,10 +250,8 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 
 ### Segment S7: five-home / three-account isolated device verification
 
-1. Using the same non-interactive `staging_login_account` / `approve_device_code` flow,
-   start five fresh isolated homes across all three approved staging accounts:
-   `U1 = accounts[0]` pair (`s7-a1`, `s7-a2`), `U2 = accounts[1]` pair (`s7-b1`, `s7-b2`),
-   and `U3 = accounts[2]` fifth device (`s7-c1`).
+1. Restart the four devices from S1 and the third-account device provisioned before S4.
+   The five homes belong to the two `U1` devices, the two `U2` devices, and the `U3` device.
 2. Verify derived invariants without printing identities: each pair shares its expected
    account UID with distinct device IDs, the fifth home belongs to a third distinct account
    and distinct device (`distinctAccountCount == 3`, `distinctDeviceCount == 5`).
@@ -251,7 +260,7 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 
 ### Segment S8: built shared GUI acceptance (`mode=build`)
 
-1. Start an independent run-owned authority home (`U1`) and joiner home (`U2`), capture
+1. Restart the run-owned authority home (`A1`) and joiner home (`B1`), capture
    per-home baselines (`org.list` space IDs and active Tailnets), create an accepting
    ordinary root group with canonical UUID4 `spaceId` and strict `mobe-org:v2` address.
 2. Python starts both real GUI session hosts (`mobe gui --no-open --json --port 0 --stdin-stop`)
@@ -292,8 +301,8 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 
 ### Segment S9: live-source shared GUI acceptance (`mode=live-source`)
 
-1. Runs the same isolated shared-GUI journey as `S8` on fresh, independent run-owned
-   authority (`U1`) and joiner (`U2`) homes and a fresh ordinary group, starting both GUI
+1. Run the same isolated shared-GUI journey as `S8` using `A1` and `B1` with a fresh
+   ordinary group, starting both GUI
    hosts with `mobe gui --no-open --json --port 0 --stdin-stop --live-source` and passing
    `mode: "live-source"` on private stdin.
 2. Enforces the same strict 1-line stdout validation, process-group timeout teardown,

@@ -230,7 +230,7 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
     defaults_globals = main_globals["RunDefaultTracker"].cleanup_run_created_default.__globals__
     monkeypatch.setitem(defaults_globals, "registry_get_default", lambda *_a, **_k: (404, None))
     agent_globals = main_globals["run_s7"].__globals__
-    for g in (core_globals, reg_globals, agent_globals):
+    for g in (main_globals, core_globals, reg_globals, agent_globals):
         monkeypatch.setitem(g, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
         monkeypatch.setitem(g, "registry_get_default", lambda *_a, **_k: (404, None))
         monkeypatch.setitem(g, "staging_login_account", login_with_noop_approval)
@@ -257,8 +257,7 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
         "example.invalid",
     ):
         assert forbidden not in s1_line
-    assert lines[5].startswith("RESULT S6 FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
-    assert lines[5].endswith(expected_tail)
+    assert lines[5].startswith("RESULT S6 FAIL step=login item=fixture-home code=STAGING_FIXTURE_LOGIN_INCOMPLETE")
 
 
 @pytest.mark.parametrize("oauth_error", ALLOWLISTED_OAUTH_ERRORS)
