@@ -169,6 +169,7 @@ class ServingReloginDriver:
         mark_unknown: Callable[[CallContext, str], None],
         auth_operation_fn: Callable[[Any, dict[str, Any] | None], dict[str, Any]],
         clock: Callable[[], float] = time.monotonic,
+        discover_organizations: Callable[[], None] | None = None,
     ) -> None:
         self._lock = lock
         self._operations = operations
@@ -179,6 +180,7 @@ class ServingReloginDriver:
         self._mark_unknown = mark_unknown
         self._auth_operation = auth_operation_fn
         self._clock = clock
+        self.discover_organizations = discover_organizations
         self._runs: dict[str, FirstLoginRun] = {}
         self._driven: dict[str, _Driven] = {}
         self._generation = 0
@@ -527,6 +529,13 @@ class ServingReloginDriver:
         if not isinstance(owner, str) or not owner:
             owner = getattr(self._identity_reader(), "owner", "")
         device_block = self._recovery.recover_relogin(owner)
+        if device_block.get("ready") and self.discover_organizations is not None:
+            with self._lock:
+                if not self._is_current(operation_id, driven):
+                    run.stop()
+                    return
+                run.advance("device", identity=id_summary, device=device_block)
+            self.discover_organizations()
         with self._lock:
             if not self._is_current(operation_id, driven):
                 run.stop()

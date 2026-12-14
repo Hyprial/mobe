@@ -99,7 +99,14 @@ def membership_services():
         )
         return service
 
-    with patch.object(ipc, "_build_service", build):
+    with (
+        patch.object(ipc, "_build_service", build),
+        patch.object(
+            ipc,
+            "_is_isolated_unclaimed_fixture",
+            lambda _app: os.environ.get("MOBE_NETWORK_ISOLATED") == "1",
+        ),
+    ):
         yield sidecars
 
 

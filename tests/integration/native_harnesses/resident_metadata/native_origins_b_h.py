@@ -475,6 +475,11 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),
+
+    "core/app/daemon_wiring/onboarding/org_registry.py": ("resident", ("new-module: compose registry discovery over committed organizations and ordinary admission",)),
+    "core/domain/cells/kinds/org/network/create/claim.py": ("resident", ("new-module: serialize exact organization UUID claims and creation",)),
+    "core/domain/cells/kinds/org/network/lifecycle/registry.py": ("resident", ("new-module: observe committed organization membership for the human discovery index",)),
+    "core/domain/cells/kinds/user/org_registry_types.py": ("resident", ("new-module: secret-free organization registry values",)),
     "core/domain/cells/kinds/org/network/lifecycle/leave.py": ("resident", ("new-module: member self-departure confirmation, journal and local recovery for org leave",)),
     "core/domain/cells/kinds/org/network/request/__init__.py": ("resident", ("new-module: P2 BetterAuth mailbox facade and IPC handlers",)),
     "core/domain/cells/kinds/org/network/request/address.py": ("resident", ("new-module: P2 BetterAuth mailbox public org address codec",)),

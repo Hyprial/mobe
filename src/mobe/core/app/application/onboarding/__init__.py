@@ -217,8 +217,10 @@ class _OnboardingAssemblyMixin:
 
         if self._onboarding_port is not None:
             port = self._onboarding_port
-            if isinstance(port, ServingOnboardingGateway) and getattr(port, "first_run_attempt", None) is None:
-                port.first_run_attempt = self._first_run_attempt_port(port, port._operations.root)
+            if isinstance(port, ServingOnboardingGateway):
+                port._relogin_driver.discover_organizations = self._discover_organizations_on_login
+                if getattr(port, "first_run_attempt", None) is None:
+                    port.first_run_attempt = self._first_run_attempt_port(port, port._operations.root)
             return
 
         decision = startup_decision(home=self.mobe_home)
@@ -235,9 +237,15 @@ class _OnboardingAssemblyMixin:
             identity_factory=IdentityCredentialService,
             transport=transport,
         )
+        gateway._relogin_driver.discover_organizations = self._discover_organizations_on_login
         gateway.first_run_attempt = self._first_run_attempt_port(gateway, service.root)
         self.install_onboarding(gateway)
         self._onboarding_serving = True
+
+    def _discover_organizations_on_login(self) -> None:
+        from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
+
+        discover_organizations_for_app(self)
 
     def _first_run_attempt_port(self, gateway: Any, onboarding_root: Any) -> Any:
         """Compose the P3 attempt over the identity registry and live inbox."""

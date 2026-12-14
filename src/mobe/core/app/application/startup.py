@@ -306,7 +306,6 @@ class _StartupMixin:
             # arms at admission (a reconcile strategy parameter), and restore
             # progress is observed through the phase-③ readiness reports,
             # never through daemon.json.
-            self._start_restore_thread(step)
             # ``daemon run`` acquired the identity-transaction lock itself
             # (never inherited) before identity was read.  Release it only
             # once this generation is ready to accept ping/shutdown, so a
@@ -320,6 +319,7 @@ class _StartupMixin:
             from mobe.core.domain.cells.kinds.org.interface import start_org_request_mailbox_worker_for_app
 
             start_org_request_mailbox_worker_for_app(self)
+            self._start_restore_thread(step)
             self._serve()
             # A restore step that escapes its own recovery must still fail the
             # daemon, as it did when restore ran inline -- just through the

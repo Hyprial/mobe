@@ -32,6 +32,7 @@ from mobe.core.domain.cells.kinds.org.network.ipc import (
 from mobe.core.domain.cells.kinds.org.network.state import add_org_acl_grant
 from mobe.identity import ORG_META_DOC, decode_invite
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path, write_device_record
+from tests.daemon.org.network.uuid_claim.support import FakeOrgRegistryBackend
 from tests.support.members import bring_member_online
 from tests.support.tailnet_membership import FakeMembershipSidecar, confirm_ipc_removal, key
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -70,6 +71,7 @@ def application(tmp_path, monkeypatch):
         owner=OWNER,
         **_deep_module_daemon_dependencies(),
     )
+    app._org_registry_claim_port = FakeOrgRegistryBackend()
     app._transport = _FakeTransport()  # type: ignore[assignment]
     # Org creation now initializes sidecar membership before upper-layer ACL work.
     # Keep all local management gates real; no upper-layer trust bypass is used.

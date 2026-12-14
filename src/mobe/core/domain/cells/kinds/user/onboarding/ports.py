@@ -353,6 +353,18 @@ class IdentityCredentialPort(Protocol):
         """Build a secret-free ``OrgRequestMailboxPort`` bound to ``home`` and ``transport``."""
         ...
 
+    def create_org_registry_claim(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+        validate_locator: Callable[[str, str, str], None] | None = None,
+    ) -> Any:
+        """Build a secret-free ``OrgRegistryClaimPort`` bound to ``home`` and ``transport``."""
+        ...
+
     def with_access_token(
         self,
         home: Path,

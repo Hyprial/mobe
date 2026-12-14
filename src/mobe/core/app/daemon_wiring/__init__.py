@@ -32,6 +32,22 @@ def org_request_mailbox_factory(home, resolve_principal, *, wire_contract=None):
     )
 
 
+def org_registry_claim_factory(home, resolve_principal, *, wire_contract=None):
+    """Composition-root factory holding ``issuer_transport(os.environ, home=home)`` for org UUID claims."""
+    import os
+    from mobe.core.app.configuration.network_profile import issuer_transport
+    from mobe.core.domain.cells.kinds.org.interface import validate_registry_locator
+    from mobe.identity import IdentityCredentialService
+
+    return IdentityCredentialService().create_org_registry_claim(
+        home,
+        resolve_principal=resolve_principal,
+        transport=issuer_transport(os.environ, home=home),
+        wire_contract=wire_contract,
+        validate_locator=validate_registry_locator,
+    )
+
+
 def org_request_verifier_factory(*, home, keys_source=None, timeout: float = 15.0):
     import os
     from mobe.core.app.configuration.network_profile import issuer_transport
@@ -72,6 +88,7 @@ def daemon_dependencies():
             app,
             org_request_mailbox_factory,
             org_request_verifier_factory(home=app.mobe_home),
+            registry_claim_factory=org_registry_claim_factory,
         ),
         "routine_runtime_factory": routine_runtime_factory,
         "routine_text_loader": routine_text_loader,
@@ -79,4 +96,10 @@ def daemon_dependencies():
     }
 
 
-__all__ = ["daemon_dependencies", "org_request_mailbox_factory", "org_request_verifier_factory", "usage_factory"]
+__all__ = [
+    "daemon_dependencies",
+    "org_registry_claim_factory",
+    "org_request_mailbox_factory",
+    "org_request_verifier_factory",
+    "usage_factory",
+]

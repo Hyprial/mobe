@@ -35,6 +35,7 @@ from mobe.identity import DeviceRecord, HomeBinding, read_device_record, write_d
 from mobe.kernel import ActorCell, ActorState, AdmissionResult, DaemonRequestError, secure_private_directory
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.daemon.org.network.uuid_claim.support import FakeOrgRegistryBackend
 from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service, key
 from tests.support.tailnet_daemon import bind_runtime
 
@@ -216,6 +217,7 @@ def _assert_first_join(
     bus = _Bus()
     authority = FakeMembershipSidecar(owner=OWNER, device_id="node-owner", now_ms=None)
     member = authority.for_device(INVITEE, "node-x")
+    registry = FakeOrgRegistryBackend(creator_uid=uid_for(f"user:{OWNER}"))
     monkeypatch.setattr(slots, "bind_peer_slot", lambda *_args, **_kwargs: 41000)
 
     def assemble(sidecar: FakeMembershipSidecar) -> DaemonApplication:
@@ -232,6 +234,12 @@ def _assert_first_join(
             owner=owner if reconcile_during_replay and sidecar is member else None,
             **daemon_dependencies(),
         ))
+        port = SimpleNamespace(
+            claim_org=registry.claim_org,
+            upsert_self=lambda org_id: registry.upsert_member(org_id, user_id),
+        )
+        app._org_registry_claim_port = port
+        monkeypatch.setattr(app.org_request_admission, "org_registry_claim", lambda: port)
         monkeypatch.setattr(app, "_forwarding_supervisor", SimpleNamespace(
             membership_request=sidecar.membership_request, endpoints=lambda: None,
             close=lambda: None,

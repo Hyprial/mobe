@@ -28,18 +28,29 @@ from mobe.core.domain.cells.kinds.org.interface import (
     call_budget_seconds, step_caps,
 )
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
-    ipc_org_address, ipc_org_request_policy_set, join_approved_request, org_credential_issuer_for_app,
+    claim_and_create_default_org,
+    ipc_org_address,
+    ipc_org_request_policy_set,
+    join_approved_request,
+    org_credential_issuer_for_app,
 )
 from mobe.identity import MailboxPrincipal
 from mobe.kernel import DaemonRequestError, ipc_errors
+from threading import Lock
 import time
+
+from .org_registry import OrgRegistryLifecycle
 
 
 class OrgRequestAdmission:
-    def __init__(self, app, mailbox_factory, verifier):
+    def __init__(self, app, mailbox_factory, verifier, *, registry_claim_factory=None):
         self.app = app
         self._mailbox_factory = mailbox_factory
+        self._registry_claim_factory = registry_claim_factory
+        self.registry_lifecycle = OrgRegistryLifecycle(self) if registry_claim_factory else None
+        self._registry_policy_lock = Lock()
         self._request_mailboxes: dict[tuple, object] = {}
+        self._registry_claims: dict[tuple, object] = {}
         self.authority_ports = RequestMailboxPorts(
             mailbox=mailbox_factory(app.mobe_home, self.principal),
             verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
@@ -83,7 +94,15 @@ class OrgRequestAdmission:
     def set_policy(self, org, accept):
         if self.app.network_isolated and accept:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
-        return ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
+        from mobe.core.domain.cells.kinds.org.interface import registry_directory_id
+
+        with self._registry_policy_lock:
+            lifecycle = self.registry_lifecycle
+            space_id = registry_directory_id(self.app, org) if lifecycle and lifecycle.enabled else None
+            result = ipc_org_request_policy_set(self.app, {"org": org, "accept": accept})
+            if lifecycle is not None:
+                lifecycle.policy_committed(org, accept, space_id)
+            return result
 
     def _request_mailbox(self, bound):
         """One requester mailbox per login session, so its token cache serves every call."""
@@ -94,6 +113,34 @@ class OrgRequestAdmission:
             self._request_mailboxes = {key: self._mailbox_factory(self.app.mobe_home, lambda: bound)}
             mailbox = self._request_mailboxes[key]
         return mailbox
+
+    def org_registry_claim(self):
+        """One org-registry claim port per login session, sharing its credential token cache."""
+
+        if self._registry_claim_factory is None:
+            return None
+        bound = self.principal()
+        key = (bound.issuer, bound.uid, bound.owner, bound.generation)
+        port = self._registry_claims.get(key)
+        if port is None:
+            self._registry_claims = {
+                key: self._registry_claim_factory(self.app.mobe_home, lambda: bound)
+            }
+            port = self._registry_claims[key]
+        return port
+
+    def claim_and_create_default_org(
+        self, org, *, timeout=None, verified_default_org_id=None
+    ):
+        """Narrow E2 seam claiming the account's default UUID before any local allocation."""
+
+        return claim_and_create_default_org(
+            self.app,
+            org,
+            registry_claim=self.org_registry_claim(),
+            timeout=timeout,
+            verified_default_org_id=verified_default_org_id,
+        )
 
     def request(self, address, *, deadline_seconds):
         entered = time.monotonic()

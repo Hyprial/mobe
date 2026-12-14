@@ -566,7 +566,7 @@ class DaemonApplication(
         self._org_request_mailbox_worker = None
         self.org_request_admission = org_request_admission_factory(self) if org_request_admission_factory else None
         self._request_mailbox_ports = self.org_request_admission.authority_ports if self.org_request_admission else None
-        self._owns_process_exit = False
+        self._org_registry_claim_required, self._owns_process_exit = True, False
         self._exit_unless_logout = False
         # The daemon.readiness projection (phase ③): one entry per connector
         # that has ever reported, keyed by the report's source, holding the

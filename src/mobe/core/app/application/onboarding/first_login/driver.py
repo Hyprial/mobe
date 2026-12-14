@@ -213,7 +213,9 @@ class FirstLogin:
         for item in driven:
             item.run.stop()
 
-    def promoted(self, *, complete: Callable[[], None]) -> None:
+    def promoted(
+        self, *, complete: Callable[[], None], schedule_discovery: Callable[[FirstLoginRun], None] | None = None,
+    ) -> None:
         """Run at the serving daemon's ready boundary, in place of a bare completion.
 
         A claim this run made completes only when the device is registered; a
@@ -230,7 +232,10 @@ class FirstLogin:
                 run.stop(ipc_errors.DAEMON_ERROR)
             raise
         if run is not None:
-            run.advance("serving")
+            if schedule_discovery is not None and run.device_ready:
+                schedule_discovery(run)
+            else:
+                run.advance("serving")
 
     def _drive(
         self,

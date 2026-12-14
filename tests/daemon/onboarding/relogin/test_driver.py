@@ -485,3 +485,27 @@ def test_unreadable_cell_store_keeps_relogin_unconfirmed(tmp_path: Path) -> None
         assert h.lock.closed
     finally:
         h.gateway.close()
+
+
+def test_relogin_registry_failure_leaves_authentication_committed(tmp_path: Path) -> None:
+    from mobe.kernel import DaemonRequestError
+
+    h = _harness(tmp_path)
+    seen = []
+
+    def discover() -> None:
+        seen.append(h.lock.closed)
+        raise DaemonRequestError("ORG_REGISTRY_UNAVAILABLE", "organization discovery failed")
+
+    h.gateway._relogin_driver.discover_organizations = discover
+    try:
+        started = h.gateway.relogin(_serving_context(), operation_key=RELOGIN_KEY, until="serving")
+        result = h.gateway.get(_serving_context(), operation_id=started["operationId"], wait_seconds=10)
+        operation = result["operation"]
+        assert seen == [True]
+        assert operation["state"] == "authenticated"
+        assert operation["completion"]["stage"] == "stopped"
+        assert operation["completion"]["failure"]["code"] == "ORG_REGISTRY_UNAVAILABLE"
+        assert operation["completion"]["device"]["ready"] is True
+    finally:
+        h.gateway.close()

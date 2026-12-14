@@ -94,6 +94,7 @@ from mobe.core.app.onboarding.runtime import BootstrapRuntime
 
 from mobe.kernel import (
     atomic_json_write,
+    ipc_errors,
     load_native,
     process_birth_identity,
 )
@@ -347,11 +348,28 @@ def _construct_promoted_application(
 
     controller = host.dispatcher.first_login
 
+    admission = getattr(application, "org_request_admission", None)
+    discovery = getattr(admission, "registry_lifecycle", None)
+
+    def schedule_discovery(run) -> None:
+        def discover() -> None:
+            try:
+                discovery.discover()
+            except Exception as error:
+                run.stop(getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
+            else:
+                run.advance("serving")
+
+        application._organization_discovery_after_restore = discover
+
     def completed() -> None:
         if controller is None:
             complete()
             return
-        controller.promoted(complete=complete)
+        if discovery is not None and discovery.enabled:
+            controller.promoted(complete=complete, schedule_discovery=schedule_discovery)
+        else:
+            controller.promoted(complete=complete)
 
     return install_serving_port(
         runtime,

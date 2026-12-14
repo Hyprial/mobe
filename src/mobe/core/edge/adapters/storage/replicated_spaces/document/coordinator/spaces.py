@@ -184,7 +184,17 @@ class StateSpaces:
     def create_space(self, name: str, *, space_id: str | None = None) -> SpaceInfo:
         if not isinstance(name, str) or not name.strip():
             raise OrgFsError("invalid-argument", {"message": "space name is required"})
-        space_id = str(uuid.uuid4()) if space_id is None else str(uuid.UUID(space_id))
+        if space_id is None:
+            space_id = str(uuid.uuid4())
+        else:
+            if not isinstance(space_id, str):
+                raise OrgFsError("invalid-argument", {"message": "space_id must be a valid UUID"})
+            try:
+                space_id = str(uuid.UUID(space_id))
+            except ValueError as error:
+                raise OrgFsError(
+                    "invalid-argument", {"message": "space_id must be a valid UUID"}
+                ) from error
         if self._existing_space(space_id) is not None:
             raise OrgFsError("already-exists", {"spaceId": space_id})
         with self._lock:

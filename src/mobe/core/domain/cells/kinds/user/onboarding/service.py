@@ -359,6 +359,34 @@ class IdentityCredentialService(IdentityCredentialPort):
             wire_contract=wire_contract,
         )
 
+    def create_org_registry_claim(
+        self,
+        home: Path,
+        *,
+        resolve_principal: Callable[[], Any],
+        transport: HttpTransport,
+        wire_contract: Any = None,
+        validate_locator: Callable[[str, str, str], None] | None = None,
+    ) -> Any:
+        """Build a credential-owned ``OrgRegistryClaimPort`` bound to ``home`` and ``transport``."""
+
+        from mobe.identity import IdentityTransactionBusy, IdentityTransactionLock
+
+        from .credentials.org_registry import OrgRegistryClaimService
+
+        target = Path(home)
+        return OrgRegistryClaimService(
+            target,
+            resolve_principal=resolve_principal,
+            transport=transport,
+            acquire_lock=lambda wait: IdentityTransactionLock.acquire(
+                target, timeout=_MINT_TIMEOUT_SECONDS if wait is None else wait
+            ),
+            busy=IdentityTransactionBusy,
+            wire_contract=wire_contract,
+            validate_locator=validate_locator,
+        )
+
     def with_access_token(
         self,
         home: Path,
