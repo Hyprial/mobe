@@ -322,6 +322,28 @@ unix target 的父目录须属当前用户且权限为 0700；身份来自组织
 agent/connector 看 `mobe agent list`。这里只确认
 CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际部署规则由组织运维确定。
 
+### 组织登记上线后处理未登记的旧组织
+
+> **适用阶段说明：** 通用组织登记、登录发现与 `mobe-org:v2` 地址属于分阶段上线能力，而非当前默认生产行为。独立 BetterAuth 服务仓库的登记 PR `#33`（含新增 D1 迁移 `0008_org_registry.sql`）已面向 `dev` 开放，须先经负责人转交运维完成 staging 迁移再部署 staging，并在 staging smoke 验证通过后方进入生产窗口；mobe 客户端切换与 staging 验收按计划推进。在目标环境完成对应迁移、部署与验收前，下述登记与发现能力按未上线（UNKNOWN/BLOCKED）处理。
+
+上线后，默认组织（初始名 `<personal-uid>`）与组组织共用同一套普通组织模型（单一 authority、OrgFS 成员与权限权威、手工邀请及 `org.request` / `org.join`）。组织名称可以编辑，而提交后的 OrgFS 目录 `spaceId`（规范 UUID4）是不可变组织身份（子组织使用自身的目录 UUID，同时继承根组织 Tailnet）。BetterAuth 登记表与人类成员索引（`org_member`）仅用于登录发现与可选的组加入地址提示；agent 成员继续只由 OrgFS 管理。
+
+上线前已存在的旧组织不会自动回填到 BetterAuth 登记表。如果本机 `mobe org list --json` 仍能看到某个组织，但该账号在新设备登录时没有发现它，先由创建者以已提交的组织目录 `spaceId` 核对 UUID（子组织使用自己的目录 UUID），再按以下两种预期路径择一处理：
+
+- **何时人工补登原 OrgFS UUID：** 当需要保留该旧组织的既有 OrgFS 空间/文档、成员与角色历史或子组织层级，避免全体成员重新入组时，预期由原创建者用自己的账号，通过随组织登记发布说明提供的人工登记入口登记该已提交的目录 UUID。补登后，创建者应在新设备上核对登录发现的是同一个 UUID，成员资格、角色与访问权限继续以 OrgFS 为准；需要对外分享加入入口时，重新发布普通 `mobe-org:v2` 组织地址或使用手工邀请。
+- **何时直接新建组织：** 当旧组织仅含临时/测试数据、无需保留历史文档或成员关系、希望全新起步，或原创建者账号/authority 已不可用而无需继续沿用旧目录 UUID 时，预期直接新建替代：先按现行组织流程妥善处理或导出需要保留的文档并通知成员，再用 `mobe org create` 创建新组织（走普通登记路径并分配新的不可变 UUID），随后通过普通邀请或 `mobe-org:v2` 地址重新加入。
+
+登录对账只会使用可读且已明确提交的 OrgFS 席位与移除记录，修复**已登记**组织的人类成员索引；缺失或不可读的副本按未知处理，既不补登未登记组织，也不改变 OrgFS 权威状态。组织确认销毁后会删除登记行并级联清理索引（销毁期间先清空加入地址，待确认删除后才释放默认组织唯一占位；若 authority 销毁未完成，登记行保留且加入地址清空）。完整模型与阶段排期见[默认组织方案](../design/tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)。
+
+### 组织地址切换（v1 到 mobe-org:v2）与待处理申请替换
+
+> **适用阶段说明：** 以下行为在 `mobe-org:v2` 地址切换与客户端/服务端协同部署完成后生效，当前属分阶段目标规范。
+
+- **不可变 UUID 地址：** 切换后，组织加入申请地址统一采用 `mobe-org:v2:<规范无填充 base64url JSON>`，绑定目录 UUID `orgId`（含子组织自身目录 UUID）、`issuer`、`mailboxId` 与 `authorityServerPublic`。**编辑组织名称不会改变 `mobe-org:v2` 地址**；只有在邮箱或 authority 密钥变化时，才需要替换已分享的 `mobe-org:v2` 地址。
+- **拒绝 `v1` 与重新签发：** 旧版按组织名编码的 `mobe-org:v1` 地址会在版本边界被显式拒绝。创建者须重新获取并分发当前的 `mobe-org:v2` 地址，更新群组公告、书签或已发布的组加入提示。
+- **替换待处理 `v1` 申请：** 切换前以旧组织名封存、尚未完成加入的待处理 `org.request` 链接或申请不会跨版本自动续接，申请人须改用新签发的 `mobe-org:v2` 地址重新发起一次 `org.request`。
+- **手工邀请链接不变：** 一次性手工邀请链接（`mobe://join#v3.<…>`）保持现有格式，不受 `mobe-org:v2` 切换影响，仍受既有效期、公钥 pin、目录 `spaceId`、UID 与设备校验约束（同账号第二台设备加入见 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)，在对应实现与 staging 验收完成前保持现状）。
+
 ## worker 的 provider OAuth 失效(provider_auth)
 
 pi worker 的 provider 凭据(kimi-coding / openai-codex 的 OAuth refresh

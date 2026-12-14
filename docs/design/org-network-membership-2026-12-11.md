@@ -1,6 +1,6 @@
 # 网络成员统一与退组断网设计（2026-12-11）
 
-状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10。分片 0–5 已合入 dev（#631），实现中补充的裁定见第 7 节第 5–8 条；staging 验收 E2E-034 已在 dev `d7bfdfb4c5` 上执行（运行 `48870691560`）：N1b、N2 为 PASS，N1a 为预期的 `FAIL(KP-365)`，KP-372 已改为已修复（见第 5 节）；第 8 节尚未实现。线的现状、已知问题状态与第 8 节的前置项见[线交接稿](org-network-membership-line-handoff-2026-12-11.md)。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
+状态：第 1–7 节 2026-12-11 评审通过，裁定见第 7 节；第 8 节（个人 Tailnet，owner 2026-12-11 要求补充）同日评审通过，裁定见 8.10，**随后于 2026-12-14 被单一普通组织裁定取代**（不再实施无租约个人模式、User Cell 担保链、个人专用邮箱及原 P0–P7 分片，现行方案见[默认组织方案](tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)）。分片 0–5 已合入 dev（#631），实现中补充的裁定见第 7 节第 5–8 条；staging 验收 E2E-034 已在 dev `d7bfdfb4c5` 上执行（运行 `48870691560`）：N1b、N2 为 PASS，N1a 为预期的 `FAIL(KP-365)`，KP-372 已改为已修复（见第 5 节）。线的历史现状与原前置项见[线交接稿](org-network-membership-line-handoff-2026-12-11.md)。基线：dev `e666059adf`；第 8 节读码基于 dev `057dce8f6a`。
 
 ## 0. 依据与约束
 
@@ -247,6 +247,8 @@ KP-372 的条件全部满足、测试先失败后通过之后，状态改为"已
 8. sweep 可以替换遗留的未确认操作者预览，旧确认以 `REMOVAL_CONFIRMATION_STALE` 明确失败。由此带来的后果（冲突之后新登记的设备保持 active）接受，登记为 KP-374，规避是 owner 执行 `org.remove`（3.2）。
 
 ## 8. 个人 Tailnet（下一阶段）
+
+**历史设计（已被 2026-12-14 裁定取代）。** 2026-12-14 裁定以单一普通组织模型实现默认组织（初始名 `<personal-uid>`、名称可编辑、目录 UUID 不可变），并继续使用普通组织的单一 authority、名册租约、OrgFS 成员文档与 `org.request`。本节 §8.2–§8.10 中的无租约个人 Tailcat 模式、User Cell 担保链、`user.device.remove`、原 P0–P7 分片与 P-1～P-4 裁定不再实施；冻结的 P1/P2 分支不合入，[#838 个人邮箱契约](personal-tailnet-mailbox-contract-2026-12-13.md)同步作废。KP-365 改为由现有 authority 在普通组织邀请与对账路径上接纳同账号第二台设备并保留原席位与角色，在对应实现与 staging 验收完成前仍保持未关闭。现行分阶段目标方案（含 BetterAuth 组织登记 PR `#33` / 迁移 `0008`、staging 运维迁移前置、`mobe-org:v2` 不可变 UUID 地址及登录发现）见[默认组织方案](tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)，未实测项记 UNKNOWN 或 BLOCKED。以下 §8.1–§8.10 仅作历史读码与决策证据保留。
 
 owner 2026-12-11 要求统一提供个人 Tailnet。user-cell 相当于只有一个成员的 org-cell，用于两件事：
 
