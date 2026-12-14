@@ -931,7 +931,11 @@ jobs:
 
   release:
     needs: [admit, manifest]
-    if: github.ref == 'refs/heads/dev'
+    if: >-
+      always() &&
+      needs.admit.result == 'success' &&
+      needs.manifest.result == 'success' &&
+      github.ref == 'refs/heads/dev'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
