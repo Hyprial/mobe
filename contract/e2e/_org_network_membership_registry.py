@@ -32,7 +32,6 @@ from _org_network_membership_auth import (  # noqa: E402
     ScenarioFailure,
     SegmentVerdict,
     StagingAccount,
-    TeardownOutcomeUnknown,
     approve_device_code,
     default_http_request,
     read_membership_store,
@@ -43,12 +42,10 @@ from _org_network_membership_login_reason import (  # noqa: E402
 )
 from _org_network_membership_probes import (  # noqa: E402
     cleanup_org_on_authority,
-    daemon_request,
-    is_confirmed_delete_result,
     is_daemon_registry_fatal,
-    raise_if_daemon_registry_fatal,
+    wait_until,
 )
-from _org_network_membership_topology import is_canonical_uuid4  # noqa: E402
+from _org_network_membership_topology import is_canonical_uuid4, read_org_list_row  # noqa: E402
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE  # noqa: E402
 
 REGISTRY_BASE_PATH = "/api/auth/mobe/org-registry"
@@ -98,6 +95,7 @@ def _registry_call(
     http_request: HttpRequestFn | None = None,
     step: str = "registry",
     item: str = "org-registry",
+    on_status: Callable[[int], None] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     call_http = http_request or default_http_request
     body: bytes | None = None
@@ -110,6 +108,8 @@ def _registry_call(
         headers=_bearer_headers(issuer, token, json_body=has_body),
         body=body,
     )
+    if on_status is not None:
+        on_status(status)
     if is_registry_fatal_response(status, data):
         raise RegistryFatalFailure(
             "staging org-registry returned fatal server or schema error",
@@ -138,7 +138,7 @@ def mint_mobe_access_token(
         "origin": issuer,
         "content-type": "application/x-www-form-urlencoded",
     }
-    code_body = urlencode({"client_id": CLIENT_AUDIENCE}).encode("utf-8")
+    code_body = urlencode({"client_id": CLIENT_AUDIENCE, "scope": "openid"}).encode("utf-8")
     status, challenge, _cookies = call_http(
         issuer + "/api/auth/device/code",
         method="POST",
@@ -276,13 +276,14 @@ def registry_get_default(
     http_request: HttpRequestFn | None = None,
     step: str = "registry",
     item: str = "org-registry.default",
+    on_status: Callable[[int], None] | None = None,
 ) -> tuple[int, dict[str, Any] | None]:
     """Call GET /api/auth/mobe/org-registry/orgs/default; return (200, org) or (404, None)."""
 
     status, data = _registry_call(
-        issuer, token, "/orgs/default", method="GET", http_request=http_request, step=step, item=item,
+        issuer, token, "/orgs/default", method="GET", http_request=http_request, step=step, item=item, on_status=on_status,
     )
-    if status == 404:
+    if status == 404 and data.get("error") == "org_not_found":
         return 404, None
     if status == 200:
         org = data.get("org")
@@ -482,297 +483,53 @@ def assert_cross_account_registry_controls(
     }
 
 
-def _daemon_is_local_authority(daemon: Any, space_id: str) -> bool:
-    if not is_canonical_uuid4(space_id):
-        return False
-    store = read_membership_store(daemon.root / "home")
-    tailnets = store.get("tailnets")
-    if not isinstance(tailnets, dict):
-        return False
-    row = tailnets.get(space_id)
-    if not isinstance(row, Mapping) or row.get("closed") is True:
-        return False
-    if row.get("role") != "authority":
-        return False
-    tid = row.get("tailnetId")
-    if tid is not None and tid != "" and tid != space_id:
-        return False
-    return True
-
-
-def find_verified_default_authority(
-    candidates: list[tuple[str, Any]],
-    space_id: str,
+def find_converged_default_authority(
+    daemon_d1: Any,
+    daemon_d2: Any,
+    winning_uuid: str,
     *,
     request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> tuple[str, Any, str] | None:
-    """Identify the single local daemon owning authority for space_id and return (slot, daemon, org_name)."""
+    """Return the verified authority only after both homes expose the same active default network."""
 
-    if not is_canonical_uuid4(space_id):
+    if read_org_list_row(daemon_d1, space_id=winning_uuid, request_fn=request_fn) is None:
         return None
-    call = request_fn or daemon_request
-    matches: list[tuple[str, Any, str]] = []
-    for slot, daemon in candidates:
-        if not _daemon_is_local_authority(daemon, space_id):
-            continue
-        try:
-            resp = call(daemon, "org.list", {})
-        except Exception:
-            continue
-        rows = resp.get("orgs") if isinstance(resp, Mapping) else None
-        if not isinstance(rows, list):
-            continue
-        matching_rows = [
-            row for row in rows
-            if isinstance(row, Mapping) and row.get("spaceId") == space_id
-        ]
-        if len(matching_rows) != 1:
-            continue
-        org_row = matching_rows[0]
-        if org_row.get("parent"):
-            continue
-        row_tid = org_row.get("tailnetId")
-        if row_tid is not None and row_tid != "" and row_tid != space_id:
-            continue
-        org_name = str(org_row.get("org") or org_row.get("name") or "")
-        if org_name:
-            matches.append((slot, daemon, org_name))
-    if len(matches) != 1:
+    if read_org_list_row(daemon_d2, space_id=winning_uuid, request_fn=request_fn) is None:
         return None
-    return matches[0]
+    for daemon in (daemon_d1, daemon_d2):
+        store = read_membership_store(daemon.root / "home")
+        tailnets = store.get("tailnets")
+        row = tailnets.get(winning_uuid) if isinstance(tailnets, dict) else None
+        if not isinstance(row, Mapping) or row.get("closed") is True:
+            return None
+        if row.get("tailnetId") not in (None, "", winning_uuid):
+            return None
+    return find_verified_default_authority(
+        [("d1", daemon_d1), ("d2", daemon_d2)], winning_uuid, request_fn=request_fn,
+    )
 
 
-def confirmed_delete_on_authority(
-    authority: Any,
-    org_name: str,
+def wait_for_s1_default_pair(
+    tracker: RunDefaultTracker,
+    issuer: str,
+    account: StagingAccount,
+    creator: str,
+    pair: tuple[Any, Any],
     *,
-    step: str,
-    item: str,
-    request_fn: Callable[..., dict[str, Any]] | None = None,
+    protected: set[str],
 ) -> None:
-    """Run ordinary confirmed org.delete on the verified local authority daemon."""
-
-    call = request_fn or daemon_request
-    try:
-        call(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
-    except Exception as error:
-        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.request_policy.set", in_teardown=True)
-    try:
-        preview = call(authority, "org.delete", {"org": org_name}, timeout=15.0)
-    except Exception as error:
-        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.delete", in_teardown=True)
-        raise ScenarioFailure(
-            "default org delete preview failed on verified authority",
-            step=step,
-            item=item,
-            code=getattr(error, "code", None) or "DEFAULT_CLEANUP_FAILED",
-        ) from None
-    op_id = preview.get("operationId") if isinstance(preview, Mapping) else None
-    if not isinstance(preview, Mapping) or preview.get("ok") is False or not isinstance(op_id, str) or not op_id:
-        raise ScenarioFailure(
-            "default org delete preview returned no operationId",
-            step=step,
-            item=item,
-            code="DEFAULT_CLEANUP_FAILED",
-        )
-    try:
-        result = call(
-            authority,
-            "org.delete",
-            {"org": org_name, "confirmed": True, "operationId": op_id},
-            timeout=30.0,
-        )
-    except Exception as error:
-        raise_if_daemon_registry_fatal(error, step=step, item=item, method="org.delete", in_teardown=True)
-        raise TeardownOutcomeUnknown(
-            "confirmed default org.delete did not establish its outcome",
-            step=step,
-            item=item,
-            code="TEARDOWN_OUTCOME_UNKNOWN",
-        ) from None
-    if not is_confirmed_delete_result(result, expected_operation_id=op_id):
-        raise TeardownOutcomeUnknown(
-            "confirmed default org.delete did not return a confirmed completion result",
-            step=step,
-            item=item,
-            code="TEARDOWN_OUTCOME_UNKNOWN",
-        )
-
-
-class RunDefaultTracker:
-    """Tracks pre-existing vs run-created default org UUIDs across segments to prevent orphaning."""
-
-    def __init__(self) -> None:
-        self._preexisting: dict[int, str | None] = {}
-        self._tokens: dict[int, str] = {}
-        self._fatal_error: BaseException | None = None
-
-    @property
-    def fatal_triggered(self) -> bool:
-        return self._fatal_error is not None
-
-    def record_fatal(self, error: BaseException | None = None) -> None:
-        if self._fatal_error is None:
-            self._fatal_error = error if error is not None else RegistryFatalFailure(
-                "staging org-registry unavailable",
-                step="teardown",
-                item="org-registry",
-                code="REGISTRY_UNAVAILABLE",
-            )
-
-    def has_snapshot(self, account_index: int) -> bool:
-        return account_index in self._preexisting
-
-    def preexisting_id(self, account_index: int) -> str | None:
-        return self._preexisting.get(account_index)
-
-    def record_preexisting(self, account_index: int, default_id: str | None) -> None:
-        if account_index not in self._preexisting:
-            self._preexisting[account_index] = default_id
-
-    def token_for(
-        self,
-        issuer: str,
-        account: StagingAccount,
-        *,
-        protected: set[str],
-        mint_fn: Callable[..., str] | None = None,
-    ) -> str:
-        cached = self._tokens.get(account.index)
-        if cached:
-            return cached
-        mint = mint_fn or mint_mobe_access_token
-        tok = mint(issuer, account, account_index=account.index, protected=protected)
-        self._tokens[account.index] = tok
-        return tok
-
-    def ensure_account_before_login(
-        self,
-        issuer: str,
-        account: StagingAccount,
-        *,
-        protected: set[str],
-        step: str,
-        mint_fn: Callable[..., str] | None = None,
-        get_default_fn: Callable[..., tuple[int, dict[str, Any] | None]] | None = None,
-    ) -> str | None:
-        """Snapshot pre-existing default on first sight, or fail if a prior segment left an orphan."""
-
-        if self._fatal_error is not None:
-            raise self._fatal_error
-        try:
-            tok = self.token_for(issuer, account, protected=protected, mint_fn=mint_fn)
-            get_def = get_default_fn or registry_get_default
-            status, row = get_def(issuer, tok, step=step, item=f"accounts[{account.index}].default-org")
-        except Exception as error:
-            if is_daemon_registry_fatal(error):
-                self.record_fatal(error)
-            raise
-        current_id = parse_default_read_uuid(
-            status,
-            row,
-            step=step,
-            item=f"accounts[{account.index}].default-org",
-            protected=protected,
-        )
-        if not self.has_snapshot(account.index):
-            self.record_preexisting(account.index, current_id)
-            return current_id
-        pre_id = self.preexisting_id(account.index)
-        if pre_id is None and current_id is not None:
-            raise ScenarioFailure(
-                f"unexpected leftover default org before login for accounts[{account.index}]",
-                step=step,
-                item=f"accounts[{account.index}].default-org",
-                code="DEFAULT_ORG_LEFTOVER",
-            )
-        return current_id
-
-    def cleanup_run_created_default(
-        self,
-        issuer: str,
-        account: StagingAccount,
-        candidates: list[tuple[str, Any]],
-        *,
-        protected: set[str],
-        step: str,
-        mint_fn: Callable[..., str] | None = None,
-        get_default_fn: Callable[..., tuple[int, dict[str, Any] | None]] | None = None,
-        request_fn: Callable[..., dict[str, Any]] | None = None,
-        expected_uuid: str | None = None,
-    ) -> dict[str, Any]:
-        """Delete only an exact UUID positively created by this run on its verified local authority."""
-
-        if self._fatal_error is not None:
-            return {"cleaned": False, "skippedAfterFatalRegistry": True}
-        if not self.has_snapshot(account.index):
-            return {"cleaned": False, "skippedNoPreloginSnapshot": True}
-        pre_id = self.preexisting_id(account.index)
-        try:
-            tok = self.token_for(issuer, account, protected=protected, mint_fn=mint_fn)
-            get_def = get_default_fn or registry_get_default
-            status, row = get_def(issuer, tok, step=step, item=f"accounts[{account.index}].default-cleanup")
-            current_id = parse_default_read_uuid(
-                status,
-                row,
-                step=step,
-                item=f"accounts[{account.index}].default-cleanup",
-                protected=protected,
-            )
-            if current_id is None:
-                return {"cleaned": False, "preexistingPreserved": pre_id is not None}
-            if pre_id is not None:
-                if current_id == pre_id:
-                    return {"cleaned": False, "preexistingPreserved": True}
-                raise ScenarioFailure(
-                    f"active default org diverged from pre-existing default on accounts[{account.index}]",
-                    step=step,
-                    item=f"accounts[{account.index}].default-cleanup",
-                    code="DEFAULT_ORG_CHANGED",
-                )
-            if expected_uuid is not None and current_id != expected_uuid:
-                raise ScenarioFailure(
-                    "active default org UUID did not match run-created UUID",
-                    step=step,
-                    item=f"accounts[{account.index}].default-cleanup",
-                    code="DEFAULT_ORG_LEFTOVER",
-                )
-            found = find_verified_default_authority(candidates, current_id, request_fn=request_fn)
-            if found is None:
-                raise ScenarioFailure(
-                    f"no single verified local authority found for run-created default org on accounts[{account.index}]",
-                    step=step,
-                    item=f"accounts[{account.index}].default-authority",
-                    code="DEFAULT_AUTHORITY_UNAVAILABLE",
-                )
-            slot, authority, org_name = found
-            confirmed_delete_on_authority(
-                authority,
-                org_name,
-                step=step,
-                item=f"accounts[{account.index}].default-delete",
-                request_fn=request_fn,
-            )
-            post_status, post_row = get_def(issuer, tok, step=step, item=f"accounts[{account.index}].default-verify")
-            post_id = parse_default_read_uuid(
-                post_status,
-                post_row,
-                step=step,
-                item=f"accounts[{account.index}].default-verify",
-                protected=protected,
-            )
-            if post_id is not None:
-                raise ScenarioFailure(
-                    f"run-created default org remained active after confirmed delete for accounts[{account.index}]",
-                    step=step,
-                    item=f"accounts[{account.index}].default-verify",
-                    code="DEFAULT_ORG_LEFTOVER",
-                )
-            return {"cleaned": True, "authoritySlot": slot, "preexistingPreserved": False}
-        except Exception as error:
-            if is_daemon_registry_fatal(error):
-                self.record_fatal(error)
-            raise
+    step, item = "step1-baseline", f"accounts[{account.index}].default-org"
+    token = tracker.token_for(issuer, account, protected=protected)
+    status, row = registry_get_default(issuer, token, step=step, item=item)
+    space_id = parse_default_read_uuid(status, row, step=step, item=item, protected=protected)
+    if space_id is None or row is None or row.get("type") != "personal" or row.get("creator") != creator:
+        raise ScenarioFailure("baseline default did not match the account", step=step, item=item, code="DEFAULT_ACCOUNT_MISMATCH")
+    wait_until(
+        "same-account baseline default convergence",
+        lambda: find_converged_default_authority(*pair, space_id),
+        lambda authority: authority is not None,
+        timeout=90.0, step=step, item=item, code="DEFAULT_ORG_DIVERGED",
+    )
 
 
 def cleanup_segment_defaults(
@@ -787,7 +544,7 @@ def cleanup_segment_defaults(
     request_fn: Callable[..., dict[str, Any]] | None = None,
     best_effort: bool = False,
 ) -> dict[str, Any]:
-    """Clean up run-created default orgs across a segment's accounts without touching pre-existing ones."""
+    """Tear down run-created defaults on live authorities, then delete their registry rows."""
 
     if tracker is None or tracker.fatal_triggered:
         return {}
@@ -950,3 +707,9 @@ def finalize_segment_teardown(
                 tracker.record_fatal(error)
                 return _promote_teardown_fatal(verdict, evidence, error)
     return verdict, evidence
+
+
+from _org_network_membership_defaults import (  # noqa: E402
+    RunDefaultTracker,
+    find_verified_default_authority,
+)

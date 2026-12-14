@@ -82,21 +82,28 @@ Segment execution order and stop-on-first-registry-error:
   upstream text, bodies, tokens, or IDs. Unrelated login/auth failures keep their existing
   handling.
 
-Login-time environment and non-orphaning default-org teardown (applies to every
-non-interactive `mobe login --no-open --json` call across `S1`–`S9`):
+Login-time environment and default cleanup apply to the approved test accounts in the
+protected staging workflow. The startup check runs before `labrelay`, temporary homes,
+or any scenario daemon starts:
 - Before any login that can create or attach a network, the runner pins `MOBE_TAILCAT_DERP`
   to this run's private `labrelay`, configures `MOBE_FORWARDING=on` with a private Unix
   inbound listener/target under `<home>/net/zenoh.sock` (`0700`), assigns a device-shaped
   `MOBE_NODE_ID` (`d.<32 hex chars>`), and starts the isolated ownerless bootstrap daemon
   (`mobe daemon run --json`) before invoking ordinary `mobe login --no-open --json` so
   in-process promotion carries the pinned `labrelay` into E2 default-org claim/join.
-- A shared `RunDefaultTracker` snapshots pre-existing default org UUIDs per account before
-  login, preserves any pre-existing default untouched, verifies which local daemon owns
-  authority for any exact UUID positively created by this run, deletes only run-created
-  UUIDs via ordinary confirmed `org.delete` on the verified local authority before
-  stopping homes, verifies absence via `GET /orgs/default`, and surfaces unexpected
-  leftovers or unavailable authority as checked failures (`DEFAULT_AUTHORITY_UNAVAILABLE`,
-  `DEFAULT_CLEANUP_FAILED`, `DEFAULT_ORG_LEFTOVER`).
+- For each approved account, `RunDefaultTracker` reads `GET /orgs/default`. If a row
+  exists, the tracker verifies its canonical UUID4, personal type, and creator against
+  issuer userinfo for the account's independently minted `mobe` access token. At this
+  startup boundary there are no current-run authorities. The tracker deletes that exact
+  UUID via the creator-account route, checks the exact deletion receipt, and verifies
+  absence before any scenario login. A later prelogin read requires absence and stops
+  the run on an unexpected default.
+- Before stopping a scenario's daemons, the tracker verifies the default creator and
+  the exact run-owned local authority, then completes confirmed `org.delete` on that
+  authority. A follow-up read verifies absence if the daemon already removed the row.
+  If the same verified row remains, the tracker uses the creator-account delete route
+  and verifies absence. A changed UUID or unknown teardown outcome stops further
+  registry work. The runner verifies absence for all accounts again after the final leg.
 
 Per-home baseline network sets: after each isolated daemon starts, the runner captures a
 private baseline snapshot of its `org.list` space IDs, `tailnet/membership.json` active
@@ -108,8 +115,9 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 
 1. Log in `U1 = accounts[0]` into `A1`, `A2` (`uidEqual=true`, `deviceIdDiffers=true`)
    and non-owner control `U2 = accounts[1]` into `B1`, `B2` (`uidEqual=true`,
-   `deviceIdDiffers=true`, `uidsDistinctFromU1=true`). Capture per-home baseline network
-   sets and verify the target test group has no seat, Tailnet attachment, slot, or
+   `deviceIdDiffers=true`, `uidsDistinctFromU1=true`). Wait for each account's exact
+   registry-backed personal default to appear on both devices before capturing their
+   baseline network sets. Verify the target test group has no seat, Tailnet attachment, slot, or
    candidate before join; run the 10-second `org.fetch(requestMode="neighbors")`
    unreachability hold across disjoint pairs (`A1↔B1`, and `A1↔A2` when baseline Tailnet
    sets are disjoint).
@@ -132,24 +140,28 @@ and raw baseline UUIDs are never emitted to logs or evidence.
    `rootUuid` on root join, keeps the same network set on child join, preserves `U2`'s
    `role` and `added_at` on both orgs, and passes bidirectional `A1↔B2` and `B1↔B2` probes.
 
-### Segment S2: concurrent default claims yielding one canonical root (executed first)
+### Segment S2: fresh default claim with one canonical root (executed first)
 
 1. Query `GET /api/auth/mobe/org-registry/orgs/default` for `U1` via an independent
-   opaque `mobe` access token (never touching any daemon home's `secrets/login.json`). If
-   an active default org already exists (`200`), record it as pre-existing and report
-   `BLOCKED code=DEFAULT_ORG_PREEXISTING` without mutating it.
+   opaque `mobe` access token (never touching any daemon home's `secrets/login.json`).
+   Require a `404` after startup and record `claimMode=fresh-claim`.
 2. Synchronize two fresh isolated homes (`D1`, `D2`) for `U1` at a start barrier for
    ordinary `mobe login` with forwarding enabled and this run's `labrelay` pinned before
    login; verify `uidEqual=true` and `deviceIdDiffers=true`, keep the promoted daemons
    running so the winning authority serves the second device's default-org join, and
-   record whether login execution windows overlapped.
-3. Verify BetterAuth holds `defaultCount == 1` with canonical UUID4 `winningUuid`, both
-   `D1` and `D2` converge on `winningUuid` (`orgIdEqual=true`) with active Tailnet
-   matching `winningUuid`, verify which of `D1`/`D2` actually owns local authority
-   (`authorityVerified=true`, `winningAuthoritySlot`, never assuming `D1`), check one
-   preserved account seat on the verified authority, run bidirectional `D1↔D2` neighbor
-   probes, then run ordinary confirmed `org.delete` for `winningUuid` on the verified
-   local authority and confirm `GET /orgs/default` is absent before stopping homes.
+   record whether login execution windows overlapped. Login completion need not wait for
+   its ordinary background join, so registry and local convergence use bounded polls.
+3. Verify BetterAuth holds `defaultCount == 1` with canonical UUID4 `winningUuid` owned by
+   the verified account, both `D1` and `D2` converge on `winningUuid` (`orgIdEqual=true`)
+   with active Tailnet matching `winningUuid`, verify which of `D1`/`D2` actually owns
+   local authority (`authorityVerified=true`, `winningAuthoritySlot`, never assuming
+   `D1`), check one preserved account seat with both device rows on the verified
+   authority, and run bidirectional `D1↔D2` neighbor probes. Record each actual observed
+   default-registry HTTP status with its checkpoint in the existing filtered evidence
+   artifact, without identifiers, upstream text, or private rows. Overlapping logins
+   establish concurrent execution. Claim contention requires separately observed claim
+   responses. Finish with confirmed teardown of the same winning authority and verify
+   registry absence before S1.
 
 ### Segment S3: discovery for created and joined human organizations
 
@@ -234,8 +246,8 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 2. Verify derived invariants without printing identities: each pair shares its expected
    account UID with distinct device IDs, the fifth home belongs to a third distinct account
    and distinct device (`distinctAccountCount == 3`, `distinctDeviceCount == 5`).
-3. Run confirmed non-orphaning default-org cleanup via `RunDefaultTracker` and stop all
-   five owned daemons.
+3. Use `RunDefaultTracker` to tear down each account's run-created default and verify
+   registry absence, then stop all five owned daemons.
 
 ### Segment S8: built shared GUI acceptance (`mode=build`)
 
@@ -276,7 +288,7 @@ and raw baseline UUIDs are never emitted to logs or evidence.
    durable membership (`org.list` live row on joiner, `orgfs.members` on authority) and
    unchanged pre-existing orgs and Tailnets on both homes, runs confirmed `org.delete`,
    verifies authority `org.list` and active Tailnets returned to their pre-segment
-   baseline, and executes default-org teardown before stopping daemons.
+   baseline, then tears down the run-created defaults before stopping daemons.
 
 ### Segment S9: live-source shared GUI acceptance (`mode=live-source`)
 
@@ -337,7 +349,7 @@ and raw baseline UUIDs are never emitted to logs or evidence.
     orgs.
   - On the first fatal registry error (HTTP 5xx, missing-table response, or sanitized
     `ORG_REGISTRY_UNAVAILABLE` from E2 login or `org.delete`), the runner halts all
-    further registry-touching teardown (`org.delete` and default-org cleanup) and all
+    further registry-touching teardown (ordinary-group `org.delete` and default reads) and all
     subsequent segments (`BLOCKED code=REGISTRY_UNAVAILABLE`), retains a filtered
     `cleanupIncomplete=true` evidence verdict, and still stops all owned local daemons,
     backends, and `labrelay`.

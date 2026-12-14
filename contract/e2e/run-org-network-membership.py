@@ -4,8 +4,8 @@
 #   S1 same-UID distinct-device root + inherited-child join for owner U1 and
 #   non-owner U2 with per-home baseline network sets and unchanged seat/role
 #   (MEMBER_CONFLICT is now a hard FAIL; the temporary FAIL(KP-365) / revisit=P6
-#   exemption is removed), S2 concurrent default-org claims with
-#   DEFAULT_ORG_PREEXISTING -> BLOCKED guard, S3 created/human-member discovery
+#   exemption is removed), S2 fresh-claim versus shared-default reuse with
+#   actual registry status checkpoints and reservation preservation, S3 created/human-member discovery
 #   with creator=null redaction and agent exclusion, S4 UUID group locator and
 #   synthetic mobe-org:v1 refusal control, S5 removal before and during
 #   redemption (child preserving root, root revoking all member devices, bounded
@@ -68,6 +68,7 @@ from _org_network_membership_auth import (  # noqa: E402
     SEGMENT_NAMES,
     PreconditionConfig,
     PrerequisiteUnavailable,
+    RegistryFatalFailure,
     ScenarioFailure as ScenarioFailure,
     SegmentVerdict,
     approve_device_code as approve_device_code,
@@ -121,6 +122,11 @@ from _org_network_membership_agent_run import (  # noqa: E402
 )
 from _org_network_membership_registry import (  # noqa: E402
     RunDefaultTracker,
+    _promote_teardown_fatal,
+)
+from _org_network_membership_defaults import (  # noqa: E402
+    prepare_staging_defaults,
+    verify_final_defaults,
 )
 from _org_network_membership_segments_core import (  # noqa: E402
     run_s1,
@@ -340,6 +346,35 @@ def _scrubbed_accounts_env() -> Iterator[None]:
             os.environ["MOBE_STAGING_ACCOUNTS_JSON"] = previous
 
 
+def _default_startup_failure(
+    error: RegistryFatalFailure,
+    evidence: dict[str, Any],
+    protected: set[str],
+) -> tuple[list[SegmentVerdict], dict[str, Any], set[str]]:
+    evidence["S2"] = {
+        "verdict": "FAIL", "code": error.code, "step": error.step, "item": error.item,
+        "stopRun": True, "stopReason": "registry_unavailable", "cleanupIncomplete": True,
+    }
+    evidence["stoppedEarlyAfter"] = "S2"
+    evidence["stopReason"] = "registry_unavailable"
+    verdicts = [
+        SegmentVerdict(
+            "S2", "FAIL", step=error.step, item=error.item, code=error.code, detail=error.detail,
+            extra={"stopRun": True, "stopReason": "registry_unavailable"},
+        )
+        if segment == "S2"
+        else SegmentVerdict(
+            segment, "BLOCKED", step="precondition", item="org-registry",
+            code="REGISTRY_UNAVAILABLE", detail="stopped-after=S2",
+        )
+        for segment in SEGMENT_NAMES
+    ]
+    for segment in SEGMENT_NAMES:
+        if segment != "S2":
+            evidence[segment] = {"verdict": "BLOCKED", "code": "REGISTRY_UNAVAILABLE", "stoppedAfter": "S2"}
+    return verdicts, redact_structure(evidence, protected), protected
+
+
 def _execute_staging(
     config: PreconditionConfig,
 ) -> tuple[list[SegmentVerdict], dict[str, Any], set[str]]:
@@ -348,8 +383,6 @@ def _execute_staging(
     profile = NetworkProfile(org="e2e-034", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
     protected: set[str] = set(config.secret_literals())
     with _scrubbed_accounts_env():
-        labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
-        counter = ProbeCounter()
         default_tracker = RunDefaultTracker()
         evidence: dict[str, Any] = {
             "scenario": SCENARIO,
@@ -358,6 +391,12 @@ def _execute_staging(
             "sweepPeriodSeconds": AUTHORITY_SWEEP_PERIOD_SECONDS,
             "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
         }
+        try:
+            evidence["defaultStartup"] = prepare_staging_defaults(default_tracker, config, protected=protected)
+        except RegistryFatalFailure as error:
+            return _default_startup_failure(error, evidence, protected)
+        labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
+        counter = ProbeCounter()
         completed: dict[str, SegmentVerdict] = {}
         segment_runners: tuple[tuple[str, Callable[..., tuple[SegmentVerdict, dict[str, Any]]]], ...] = (
             ("S2", _run_s2),
@@ -414,6 +453,15 @@ def _execute_staging(
                                 "stoppedAfter": seg_name,
                             }
                         break
+                if not default_tracker.fatal_triggered and "stoppedEarlyAfter" not in evidence:
+                    try:
+                        evidence["defaultFinalVerification"] = verify_final_defaults(default_tracker, config, protected=protected)
+                    except ScenarioFailure as error:
+                        completed["S2"], evidence["S2"] = _promote_teardown_fatal(
+                            completed["S2"], evidence["S2"], error,
+                        )
+                        evidence["cleanupIncomplete"] = True
+                        evidence["stopReason"] = "registry_unavailable"
                 ordered_verdicts = [completed[seg] for seg in SEGMENT_NAMES]
             return ordered_verdicts, redact_structure(evidence, protected), protected
         except ScenarioTimeout as timeout_err:

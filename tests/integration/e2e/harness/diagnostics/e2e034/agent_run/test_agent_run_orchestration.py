@@ -31,6 +31,7 @@ from mobe.daemon import NetworkProfile
 from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import (
     _apply_env,
     _identity,
+    _stub_default_lifecycle,
     _valid_env,
 )
 
@@ -669,9 +670,11 @@ def test_s10_pre_registry_fixture_missing_returns_rc3_and_earlier_stop_blocks_s7
     runner = runpy.run_path(str(RUNNER))
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
+    _stub_default_lifecycle(runner, monkeypatch)
     main_globals = runner["main"].__globals__
     SegmentVerdict = runner["SegmentVerdict"]
 
+    monkeypatch.setitem(main_globals, "_git_sha", lambda: "0" * 40)
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
@@ -722,6 +725,7 @@ def test_execute_staging_scrubs_accounts_json_before_labrelay_and_isolated_daemo
     env = _valid_env(tmp_path)
     original_accounts_json = env["MOBE_STAGING_ACCOUNTS_JSON"]
     _apply_env(monkeypatch, env, tmp_path)
+    _stub_default_lifecycle(runner, monkeypatch)
     main_globals = runner["main"].__globals__
     SegmentVerdict = runner["SegmentVerdict"]
     IsolatedDaemon = agent_mod["IsolatedDaemon"]

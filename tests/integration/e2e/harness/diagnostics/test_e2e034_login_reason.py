@@ -29,6 +29,7 @@ import pytest
 
 from mobe.daemon import NetworkProfile
 from mobe.kernel import RequestPortError
+from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import _stub_default_lifecycle
 
 ROOT = Path(__file__).resolve().parents[5]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
@@ -49,9 +50,11 @@ ALLOWLISTED_OAUTH_ERRORS = (
 )
 
 
-@pytest.fixture(scope="module")
-def runner() -> dict[str, Any]:
-    return runpy.run_path(str(RUNNER))
+@pytest.fixture
+def runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    module = runpy.run_path(str(RUNNER))
+    _stub_default_lifecycle(module, monkeypatch)
+    return module
 
 
 def _valid_env(tmp_path: Path) -> dict[str, str]:
@@ -485,18 +488,17 @@ def test_edge_challenge_header_raises_staging_edge_challenge(
     assert status == 403 and parsed == {"code": "EMAIL_NOT_VERIFIED"} and set_cookies == ["session=abc; Path=/"]
 
 
-def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authority_cleanup(
+def test_e2_integrated_login_forwarding_s2_first_order_and_shared_default_preservation(
     runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     main_globals = runner["main"].__globals__
+    monkeypatch.setitem(main_globals, "_git_sha", lambda: "0" * 40)
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
     config = runner["validate_preconditions"](env)
     labrelay_derp = {"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": True}
     execution_log: list[str] = []
     registry_defaults: dict[int, dict[str, Any]] = {}
-    live_authorities: dict[str, Any] = {}
-    deleted_on_daemon: list[tuple[str, str]] = []
     login_envs: list[dict[str, Any]] = []
 
     def _make_stub_segment(seg_name: str, accounts_used: tuple[int, ...]) -> Any:
@@ -512,15 +514,9 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
                     st = root / d_name / "home" / "tailnet" / "membership.json"
                     st.parent.mkdir(parents=True, exist_ok=True)
                     st.write_text(json.dumps({"tailnets": {winner_uuid: {"role": role, "members": {}}}}), encoding="utf-8")
-                live_authorities[winner_uuid] = "s2-d2"
-                deleted_on_daemon.append(("s2-d2", winner_uuid))
                 registry_defaults.pop(0, None)
-                live_authorities.pop(winner_uuid, None)
                 return runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}
             for acc_idx in accounts_used:
-                existing = registry_defaults.get(acc_idx)
-                if existing is not None and existing["id"] not in live_authorities:
-                    raise AssertionError(f"{seg_name} hit orphaned default authority for accounts[{acc_idx}]")
                 login_envs.append({"segment": seg_name, "account": acc_idx, "derp": derp})
             return runner["SegmentVerdict"](seg_name, "PASS"), {"verdict": "PASS"}
         return _run
@@ -534,80 +530,48 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
         monkeypatch.setitem(main_globals, k, _make_stub_segment(s, accs))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), labrelay_derp))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+    monkeypatch.setitem(main_globals["RunDefaultTracker"].__init__.__globals__, "registry_get_default", lambda *_a, **_k: (404, None))
 
     verdicts, evidence, _protected = main_globals["_execute_staging"](config)
     exp_exec = ["S2", "S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"]
     assert execution_log == exp_exec and [v.segment for v in verdicts] == list(runner["SEGMENT_NAMES"])
     assert evidence.get("executionOrder") == exp_exec and all(v.status == "PASS" for v in verdicts)
-    assert all(item["derp"] == labrelay_derp for item in login_envs) and deleted_on_daemon == [("s2-d2", "11111111-1111-4111-8111-111111111111")]
+    assert all(item["derp"] == labrelay_derp for item in login_envs)
+    assert 0 not in registry_defaults
 
-    tracker = main_globals["RunDefaultTracker"]()
-    preexisting_u2 = "22222222-2222-4222-8222-222222222222"
-    run_created_u0 = "33333333-3333-4333-8333-333333333333"
-    active_by_tok: dict[str, dict[str, Any] | None] = {"tok-0": None, "tok-2": {"id": preexisting_u2, "type": "personal"}}
-    deleted_calls: list[tuple[str, str]] = []
-    d_auth = SimpleNamespace(root=tmp_path / "auth-d2", name="d2")
-    d_mem = SimpleNamespace(root=tmp_path / "mem-d1", name="d1")
-    for node, role in ((d_auth, "authority"), (d_mem, "member")):
-        p = node.root / "home" / "tailnet" / "membership.json"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"tailnets": {run_created_u0: {"role": role, "members": {}}}}), encoding="utf-8")
-
-    def fake_get_def(_issuer: str, tok: str, **_k: Any) -> tuple[int, dict[str, Any] | None]:
-        row = active_by_tok.get(tok)
-        return (200, row) if row is not None else (404, None)
-
-    def fake_req(daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> dict[str, Any]:
-        if method == "org.list":
-            return {"orgs": [{"org": "group-personal-u0", "spaceId": run_created_u0}]}
-        if method == "org.request_policy.set":
-            return {"ok": True}
-        if method == "org.delete":
-            if params.get("confirmed") is not True:
-                return {"phase": "pending-confirmation", "operationId": "op-del-u0"}
-            deleted_calls.append((daemon.name, str(params["org"])))
-            active_by_tok["tok-0"] = None
-            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]}
-        raise AssertionError(method)
-
-    prot: set[str] = set()
-    assert tracker.ensure_account_before_login(
-        STAGING, config.accounts[0], protected=prot, step="pre",
-        mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
-    ) is None
-    assert tracker.ensure_account_before_login(
-        STAGING, config.accounts[2], protected=prot, step="pre",
-        mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
-    ) == preexisting_u2
-    active_by_tok["tok-0"] = {"id": run_created_u0, "type": "personal"}
-    c0 = tracker.cleanup_run_created_default(
-        STAGING, config.accounts[0], [("d1", d_mem), ("d2", d_auth)],
-        protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
-        get_default_fn=fake_get_def, request_fn=fake_req,
-    )
-    assert c0 == {"cleaned": True, "authoritySlot": "d2", "preexistingPreserved": False}
-    assert deleted_calls == [("d2", "group-personal-u0")]
-    c2 = tracker.cleanup_run_created_default(
-        STAGING, config.accounts[2], [("c1", d_mem)],
-        protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
-        get_default_fn=fake_get_def, request_fn=fake_req,
-    )
-    assert c2 == {"cleaned": False, "preexistingPreserved": True}
-    assert active_by_tok["tok-2"] == {"id": preexisting_u2, "type": "personal"}
-    active_by_tok["tok-0"] = {"id": run_created_u0, "type": "personal"}
-    with pytest.raises(runner["ScenarioFailure"]) as leftover_exc:
-        tracker.ensure_account_before_login(
-            STAGING, config.accounts[0], protected=prot, step="pre",
-            mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
+    registry = main_globals["RunDefaultTracker"]
+    fatal_cls = registry.__init__.__globals__["RegistryFatalFailure"]
+    default_row = {"id": "33333333-3333-4333-8333-333333333333", "type": "personal", "creator": "ou_0"}
+    deleted: list[str] = []
+    owned = registry()
+    owned.record_run_owned_default(default_row["id"])
+    with pytest.raises(fatal_cls) as owned_err:
+        owned.prepare_account_before_login(
+            STAGING, config.accounts[0], protected=set(), step="startup",
+            mint_fn=lambda *_a, **_k: "tok-0", get_default_fn=lambda *_a, **_k: (200, default_row),
+            uid_fn=lambda *_a, **_k: "ou_0", delete_fn=lambda *_a, **_k: deleted.append(default_row["id"]),
         )
-    assert leftover_exc.value.code == "DEFAULT_ORG_LEFTOVER"
-    with pytest.raises(runner["ScenarioFailure"]) as unavail_exc:
-        tracker.cleanup_run_created_default(
-            STAGING, config.accounts[0], [("d1", d_mem)],
-            protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
-            get_default_fn=fake_get_def, request_fn=fake_req,
+    assert owned_err.value.code == "STARTUP_DEFAULT_RUN_OWNED" and deleted == []
+
+    failing = registry()
+    with pytest.raises(fatal_cls) as delete_err:
+        failing.prepare_account_before_login(
+            STAGING, config.accounts[0], protected=set(), step="startup",
+            mint_fn=lambda *_a, **_k: "tok-0", get_default_fn=lambda *_a, **_k: (200, default_row),
+            uid_fn=lambda *_a, **_k: "ou_0",
+            delete_fn=lambda *_a, **_k: (_ for _ in ()).throw(fatal_cls("delete failed", step="startup", item="default", code="REGISTRY_API_FAILED")),
         )
-    assert unavail_exc.value.code == "DEFAULT_AUTHORITY_UNAVAILABLE"
+    assert delete_err.value.code == "REGISTRY_API_FAILED" and failing.fatal_triggered
+
+    no_authority = registry()
+    no_authority.record_preexisting(0, None)
+    with pytest.raises(runner["ScenarioFailure"]) as authority_err:
+        no_authority.cleanup_run_created_default(
+            STAGING, config.accounts[0], [], protected=set(), step="teardown",
+            mint_fn=lambda *_a, **_k: "tok-0", get_default_fn=lambda *_a, **_k: (200, default_row),
+            uid_fn=lambda *_a, **_k: "ou_0", delete_fn=lambda *_a, **_k: deleted.append(default_row["id"]),
+        )
+    assert authority_err.value.code == "DEFAULT_AUTHORITY_UNAVAILABLE" and deleted == []
 
 
 def test_staging_login_requires_forwarding_on_and_pinned_labrelay_before_login(
@@ -794,7 +758,7 @@ def test_fatal_teardown_after_nonfatal_primary_stops_later_segments_and_skips_re
         tok = headers.get("authorization", "")
         default_reads.append(tok)
         if len(default_reads) <= 2:
-            return 404, {"error": "not_found"}, []
+            return 404, {"error": "org_not_found"}, []
         return 500, {"error": "SQLITE_ERROR: no such table: org_default secret-td-xyz"}, []
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
@@ -897,7 +861,6 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
     artifacts = _apply_env(monkeypatch, env, tmp_path)
     main_globals, core_globals = runner["main"].__globals__, runner["main"].__globals__["run_s1"].__globals__
     probes_globals = core_globals["cleanup_org_on_authority"].__globals__
-    reg_globals = core_globals["finalize_segment_teardown"].__globals__
     later_called, stopped_daemons, default_reads, labrelay_stopped = [], [], [0], [False]
     uid4 = "44444444-4444-4444-8444-444444444444"
 
@@ -973,7 +936,7 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
     for bad_res in bad_shapes:
         def _bad_rpc(_d: Any, m: str, p: dict[str, Any], _r: dict[str, Any] = bad_res, **_k: Any) -> dict[str, Any]:
             return {"phase": "pending-confirmation", "operationId": "op-1"} if m == "org.delete" and not p.get("confirmed") else (_r if m == "org.delete" else {"ok": True})
-        for fn in (lambda r: probes_globals["cleanup_org_on_authority"](fake_a, "g-x", request_fn=r), lambda r: reg_globals["confirmed_delete_on_authority"](fake_a, "g-x", step="td", item="del", request_fn=r)):
+        for fn in (lambda r: probes_globals["cleanup_org_on_authority"](fake_a, "g-x", request_fn=r),):
             with pytest.raises(runner["ScenarioFailure"]) as bad_err:
                 fn(_bad_rpc)
             assert bad_err.value.code == "TEARDOWN_OUTCOME_UNKNOWN" and getattr(bad_err.value, "stop_run", False) is True
@@ -984,7 +947,6 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
     def _good_rpc(_d: Any, m: str, p: dict[str, Any], **_k: Any) -> dict[str, Any]:
         return {"phase": "pending-confirmation", "operationId": "op-ok"} if m == "org.delete" and not p.get("confirmed") else ({"phase": "complete", "confirmed": True, "operationId": "op-ok"} if m == "org.delete" else {"ok": True})
     probes_globals["cleanup_org_on_authority"](fake_a, "g-ok", request_fn=_good_rpc)
-    reg_globals["confirmed_delete_on_authority"](fake_a, "g-ok", step="td", item="del", request_fn=_good_rpc)
 
     for exc_to_raise in (TypeError("post-dispatch secret-create-leak"), AssertionError("exited 2 stdout='secret-create-leak'")):
         dispatches = [0]
