@@ -291,7 +291,7 @@
 | KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
-| KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已登记为偶发 CI 失败；保留原断言 |
+| KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5131,9 +5131,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-460 OrgFS 加入清理用例偶发以 `no-holder-online` 结束
 
-- 决定：已登记为偶发 CI 失败；保留原断言
+- 决定：已修复（测试，unreleased (dev)）
 
 - 现象与影响。2026-12-14，#871 的 PR gate `49243073254`、pytest (2) 作业 `151494100840` 中，`tests/daemon/orgfs/runtime_state/join_crash/test_join_tail.py::test_a_failed_join_waits_for_a_sync_creation_in_flight` 收到 `no-holder-online`，断言预期为 `not-a-member`。该分片的 9,947 项 JUnit 记录中有 1 项失败、39 项跳过、0 项错误。实际产品影响与触发原因 UNKNOWN。
 - 依据与对照。相同测试树 `38b65bacf25f0b9367d66d4ddad2344e9b9b2357` 的 #871 合入后 gate `49243764183`、pytest (2) 作业 `151506005122` 中，目标用例通过。KP-230 和 KP-436 跟踪的是其他用例。
 - 隔离复跑。在 #869 合并 `f60024b234c0f117faa596db44f407605cb3ab7b`、#871 合并 `c688083b40d611531bd5c7e113db06215ddff87e` 和两次钉定的 `dev`（#872 合并 `32f5d4b78e1dea6c1db6df907766ba3c04750c33` 与 #873 合并 `f9450cec21483cdc4e8286fcefa5fab58d493c10`）上，各启动 30 个独立 pytest 进程运行目标用例，各 30/30 通过。逐份核对 120 份 JUnit，每份仅含目标用例，进程均退出 0。
-- 规避与决定。按 CI 偶发失败登记，保留现有断言。遇到再次失败时，由 OrgFS 运行时维护者先在相同 CI runner 单跑目标，再复跑失败分片并核对 owner 同步就绪、成员查询与清理的顺序。
+- 复发。#879 合入后 gate `49286727741` 的 pytest (2) 作业 `151643241056` 再次命中同一断言。
+- 隔离复现。在 `7e9c5884` 上延迟 owner 的同步查询注册。成员能发现并访问 owner 节点，查询在处理器注册前发出时得到零回复，返回 `no-holder-online`。注册完成后发出的查询收到 `not-a-member`。用默认 10 秒查询预算与缩短的 250 毫秒预算均复现原断言失败。两种结果的回滚都等待成员侧同步创建结束，清理后无驻留同步、待完成创建或已加入空间。
+- 修复。测试在发起加入前调用 `owner.sync(space_id)` 确认查询处理器就绪，并以事件协调回滚等待和成员侧创建完成。保留 `not-a-member`、同步关闭和空间未加入断言。维护者为 OrgFS 运行时维护者。

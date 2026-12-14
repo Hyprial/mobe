@@ -317,25 +317,32 @@ def test_a_failed_join_waits_for_a_sync_creation_in_flight(peers: Peers) -> None
     owner = peers.add("node-owner", OWNER)
     member = peers.add("node-member", MEMBER)
     space_id = owner.fs.create_space("closed").space_id
+    owner.sync(space_id)
     runtime = member.runtime
     assert runtime is not None
     closed: list[bool] = []
+    finish_creation = threading.Event()
 
     class Stray:
         def close(self, timeout: float = 5.0) -> None:
             closed.append(True)
+
+    class CreationDone(threading.Event):
+        def wait(self, timeout: float | None = None) -> bool:
+            finish_creation.set()
+            return super().wait(timeout)
 
     original = member.fs.begin_join
     finishers: list[threading.Thread] = []
 
     def begin_join(space: str, **kwargs: Any) -> None:
         original(space, **kwargs)
-        creation = _MeshCreation()
+        creation = _MeshCreation(done=CreationDone())
         with runtime._resource_lock:  # noqa: SLF001
             runtime._mesh_creations[space] = creation  # noqa: SLF001
 
         def finish() -> None:
-            time.sleep(0.5)
+            finish_creation.wait()
             with runtime._resource_lock:  # noqa: SLF001
                 runtime._meshes[space] = Stray()  # noqa: SLF001
                 runtime._mesh_creations.pop(space, None)  # noqa: SLF001
@@ -346,11 +353,14 @@ def test_a_failed_join_waits_for_a_sync_creation_in_flight(peers: Peers) -> None
 
     member.fs.begin_join = begin_join
 
-    with pytest.raises(OrgFsError) as error:
-        member.fs.join(space_id)
+    try:
+        with pytest.raises(OrgFsError) as error:
+            member.fs.join(space_id)
+    finally:
+        finish_creation.set()
+        for finisher in finishers:
+            finisher.join(timeout=5.0)
 
-    for finisher in finishers:
-        finisher.join(timeout=5.0)
     assert error.value.code == "not-a-member"
     assert space_id not in runtime._meshes  # noqa: SLF001
     assert closed
