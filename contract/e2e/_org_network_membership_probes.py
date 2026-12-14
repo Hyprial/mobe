@@ -775,6 +775,7 @@ def create_accepting_root_org(
         raise ScenarioFailure(
             "org create returned no spaceId", step=step, item="org.create", code="ORG_CREATE_FAILED",
         )
+    protected.add(space_id)
     daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": True}, timeout=30.0)
     addr_resp = daemon_request(authority, "org.address", {"org": org_name}, timeout=20.0)
     address = addr_resp.get("address")

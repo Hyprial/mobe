@@ -1,11 +1,15 @@
-# E2E-034: org network membership and leave cutoff staging acceptance (N1a / N1b / N2)
+# E2E-034: org network membership, registry, v2 locator, and removal staging acceptance (S1–S6)
 
 ## Preconditions
 
 - [REAL ENV] Dispatched manually via `.github/workflows/staging-org-network-e2e.yml`
   (`workflow_dispatch`) from `refs/heads/dev` with `environment: staging`.
   `real_environment_required: true`.
+- Real staging and attended operator executions remain `BLOCKED` until all prerequisite
+  lanes (B2, D4, E1/E2) merge to `dev` and an authorized exact-head run records filtered
+  evidence.
 - Built from the dispatched SHA on a single GitHub-hosted `ubuntu-latest` runner:
+  - Native Rust actor engine (`mobe._core.actors.ENGINE_ABI_VERSION`).
   - `MOBE_TAILCAT_BINARY` — real `mobe-tailcat` sidecar binary (`./cmd/mobe-tailcat`).
   - `MOBE_TAILCAT_LABRELAY` — real local DERP relay binary (`./cmd/mobe-tailcat-labrelay`).
 - Staging identity configuration injected only on the runner step:
@@ -21,8 +25,8 @@
 - Every daemon runs in a fresh isolated `MOBE_HOME` / `HARNESS_STATE_DIR` with
   `MOBE_PEER_DISCOVERY=0`, `MOBE_ZENOH_GOSSIP=0`, `MOBE_USAGE_DISABLE=1`, no manual
   `MOBE_ZENOH_CONNECT`, and `MOBE_TAILCAT_DERP` pinned to this run's local labrelay.
-- Missing or invalid startup preconditions emit three `RESULT <segment> BLOCKED ...`
-  lines naming only the missing item (never any credential content) and exit `3`.
+- Missing or invalid startup preconditions emit six `RESULT <segment> BLOCKED ...`
+  lines (`S1`–`S6`) naming only the missing item (never any credential content) and exit `3`.
 
 ## Timing windows and cited constants
 
@@ -30,20 +34,19 @@
   `_ORG_LEAVE_INTERVAL_SECONDS = 30.0` in
   `src/mobe/core/app/application/netendpoints/forwarding.py` (called by
   `_process_org_leave_requests_throttled` → `process_leave_requests_for_app`).
-- Authority sweep window (N2 steps 3 and 7): `60.0 s` (`30.0 s` sweep period plus one
+- Authority sweep window (S6 steps 3 and 7): `60.0 s` (`30.0 s` sweep period plus one
   full second round of `30.0 s` margin, because the first sweep after authority restart
   can run before OrgFS finishes syncing the leave record from the online peer `B`).
 - Reachability / held-connection closure probe window: `30.0 s`.
-  - Member-to-member pre-probe window (`B->C` and `C->B` in N2 preconditions): `90.0 s`
+  - Member-to-member pre-probe window (`B->C` and `C->B` in S6 leave preconditions): `90.0 s`
     (`60.0 s` sidecar membership roster refresh period from
-    `sidecar/mobe-tailcat/internal/membership/runtime.go` plus the `30.0 s` probe window,
-    because an existing member learns of a newly joined member on its next roster
-    refresh). All four authority-involving pre-probes (`A↔B`, `A↔C`) keep `30.0 s`.
+    `sidecar/mobe-tailcat/internal/membership/runtime.go` plus the `30.0 s` probe window).
+    All authority-involving pre-probes (`A↔B`, `A↔C`) keep `30.0 s`.
   - Pre-join unreachability probes poll for a fixed `10.0 s` hold period and require every
     answer to be clean (no exception, unmatched, `receivedCount == 0`).
-  - Post-leave unreachability probes require `3` consecutive clean answers within the
-    `30.0 s` window; any exception or match resets the consecutive count, and an exception
-    is never counted as evidence of unreachability.
+  - Post-leave / post-removal unreachability probes require `3` consecutive clean answers
+    within the `30.0 s` window; any exception or match resets the consecutive count, and
+    an exception is never counted as evidence of unreachability.
   - Held TCP connection closure accepts only `echo_outcome == "closed"` (never timeout or
     error).
 - `org.request` polling window: `90.0 s`.
@@ -53,228 +56,177 @@
 ## Steps
 
 Login-time environment (applies to every non-interactive `mobe login --no-open --json` call
-in N1a, N1b, and N2): before starting the login subprocess, the runner sets
-`MOBE_FORWARDING=off` and sets both `daemon.node_id` and `MOBE_NODE_ID` to a device-shaped
-identifier (`d.<32 hex chars>`, length 34, matching the declared device-id schema of
-1–200 characters `^[A-Za-z0-9][A-Za-z0-9._:-]*$`). Why: the daemon launched by
-`mobe login` inherits the runner's isolated loopback TCP listener (where default `auto`
-forwarding fails serving start with `FORWARDING_TARGET_INVALID`), and using minted-style
-`d.<32 hex chars>` ids matches production device ids. After login
+across `S1`–`S6`): before starting the login subprocess, the runner sets
+`MOBE_FORWARDING=off` and assigns a device-shaped `MOBE_NODE_ID` (`d.<32 hex chars>`,
+matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`) synced to `daemon.node_id`. After login
 succeeds, the login-time daemon is stopped and `configure_and_start_daemon` restarts it
 with forwarding enabled and a private Unix listener.
 
-### Segment N1a: same-account dual-device isolation before join and join attempt
+Per-home baseline network sets: after each isolated daemon starts, the runner captures a
+private baseline snapshot of its `org.list` space IDs, `tailnet/membership.json` active
+Tailnet IDs, and `daemon.status` forwarding peers. Unrelated login-created default
+organizations are excluded from test-group pre-join absence and post-join delta assertions,
+and raw baseline UUIDs are never emitted to logs or evidence.
 
-1. Log in two fresh isolated homes (`A` and `B`) non-interactively with `accounts[0]`
-   (`POST /api/auth/sign-in/email` → `GET /api/auth/get-session` →
-   `GET /api/auth/device` → `POST /api/auth/device/approve`). Record only the derived
-   comparisons `uidEqual=true` and `deviceIdDiffers=true`.
-2. Start both daemons on the local labrelay. Verify on both: `org.list` is empty,
-   unfiltered sidecar roster is empty, assigned slots = `0`, candidates = `0` (never
-   judged by `ps.zenoh.connect` length, which includes 32 hold-mode sockets). Run
-   bidirectional `org.fetch(requestMode="neighbors")` probes with fresh random
-   `org-context` publisher nonces (`A→B`, `B→A`); both must fail.
-3. `A` creates a root org, enables `org.request_policy.set --accept`, and reads
-   `org.address`. `B` joins via normal `org.request` (no pre-seeded roster or manual
-   seats). Record any rejection's public error code and step.
-4. If `B` joins, run fresh bidirectional `A→B` and `B→A` probes with new random values.
+### Segment S1: two-device same-UID join into root and inherited child with unchanged seat
 
-### Segment N1b: two-account isolation before join, normal join, and reachability after join
+1. Log in `U1 = accounts[0]` into `A1`, `A2` (`uidEqual=true`, `deviceIdDiffers=true`)
+   and non-owner control `U2 = accounts[1]` into `B1`, `B2` (`uidEqual=true`,
+   `deviceIdDiffers=true`, `uidsDistinctFromU1=true`). Capture per-home baseline network
+   sets and verify the target test group has no seat, Tailnet attachment, slot, or
+   candidate before join; run the 10-second `org.fetch(requestMode="neighbors")`
+   unreachability hold across disjoint pairs (`A1↔B1`, and `A1↔A2` when baseline Tailnet
+   sets are disjoint).
+2. `A1` creates root group `G_root` with canonical lowercase UUID4 directory `spaceId`,
+   enables `org.request_policy.set --accept`, and publishes a strict `mobe-org:v2` address
+   whose decoded `orgId` equals `spaceId` and `issuer` equals `MOBE_STAGING_ISSUER`.
+   Record `U1`'s initial root seat (`role`, `added_at`). `A2` joins via ordinary
+   `org.request`. `MEMBER_CONFLICT` is a hard `FAIL` (no KP-365 exit-code exemption).
+   Verify `A2`'s active network delta is `{rootUuid}`, bidirectional `org.fetch` neighbors
+   and fresh per-challenge TCP echo pass, positive probe controls pass, and `U1` retains
+   one root seat with unchanged `role` and `added_at` plus two active device rows.
+3. `A1` creates child org `G_child` under `G_root` (`childUuid != rootUuid`, inherited
+   root Tailnet `tailnetId == rootUuid`), enables request policy, and publishes a strict
+   `mobe-org:v2` address with `orgId == childUuid`. `A2` joins `G_child` via `org.request`.
+   Verify `A2`'s active network set is identical to its post-root state, `U1` retains
+   unchanged `role` and `added_at` on `G_child`, and `A2` reads replicated child OrgFS
+   membership.
+4. `B1` joins `G_root` and `G_child`; record `U2`'s non-owner `role` and `added_at` on
+   both. `B2` joins `G_root` and `G_child` via `org.request`. Verify `B2` adds exactly
+   `rootUuid` on root join, keeps the same network set on child join, preserves `U2`'s
+   `role` and `added_at` on both orgs, and passes bidirectional `A1↔B2` and `B1↔B2` probes.
 
-1. Log in `A` (`accounts[0]`) and `B` (`accounts[1]`) into fresh isolated homes and
-   verify distinct uids and device IDs.
-2. Start both daemons and verify pre-join isolation on both: empty `org.list`, empty
-   unfiltered roster, `0` assigned slots, `0` candidates, and failed `A→B` / `B→A`
-   `org.fetch(requestMode="neighbors")` probes.
-3. `A` creates a root org, enables `org.request_policy.set --accept`, and shares
-   `org.address`. `B` joins via normal `org.request`.
-4. Within the probe window, prove bidirectional reachability using fresh random
-   challenges:
-   - `org.fetch(requestMode="neighbors")` in both directions (`A→B` and `B→A`), proving
-     the exact pre-join probe form succeeds after join;
-   - brand-new per-challenge TCP streams via `network.expose` + `service.grant` +
-     `service.connect` (`EchoBackend`) in both directions, never reusing an old socket.
+### Segment S2: concurrent default claims yielding one canonical root
 
-### Segment N2: leave cutoff and authority revocation (offline leg first, then online leg)
+1. Query `GET /api/auth/mobe/org-registry/orgs/default` for `U1` via an independent
+   opaque `mobe` access token (never touching any daemon home's `secrets/login.json`). If
+   an active default org already exists (`200`), report `BLOCKED code=DEFAULT_ORG_PREEXISTING`
+   without mutating it.
+2. Synchronize two fresh isolated homes (`D1`, `D2`) for `U1` at a start barrier for
+   ordinary `mobe login`, verify `uidEqual=true` and `deviceIdDiffers=true`, and record
+   whether login execution windows overlapped.
+3. Verify BetterAuth holds `defaultCount == 1` with canonical UUID4 `winningUuid`, both
+   `D1` and `D2` converge on `winningUuid` (`orgIdEqual=true`) with active Tailnet
+   matching `winningUuid` and one preserved account seat, and bidirectional `D1↔D2`
+   neighbor probes pass.
 
-Why the order matters: `org.leave` publishes the self-authored leave record once to the
-peers connected at that moment and the leaving device immediately discards its local
-OrgFS replicas before detaching. When the authority (`A`) is offline, another online
-member (`B`) must still be in the org to receive and hold `C`'s leave record so `A` can
-sync it upon restart; therefore `C`'s offline-authority leave must run before `B` leaves.
-A leave executed with no other member online is KP-373 (accepted by design) and is
-outside this scenario.
+### Segment S3: discovery for created and joined human organizations
 
-Preconditions (unmet ⇒ `BLOCKED`, never `PASS` or `FAIL`): N1b passed; `A` (`accounts[0]`)
-is root org authority; `B` (`accounts[1]`) and `C` (`accounts[2]`) both joined the same
-root org via `org.request`; bidirectional probes pass for `A↔B`, `A↔C`, and `B↔C`; none
-of `A`, `B`, `C` has any other org referencing this tailnet; `A` is online.
+1. `A1` (`U1`) creates root group `G_disc` and child `C_disc` and publishes their
+   `mobe-org:v2` locators; `B1` (`U2`) joins `G_disc`.
+2. Fresh isolated login `A3` (`U1`) confirms `GET /api/auth/mobe/org-registry/orgs`
+   returns `G_disc` and `C_disc` with matching `joinAddress` locators and `creator == uid`.
+3. Fresh isolated login `B2` (`U2`) confirms `GET /api/auth/mobe/org-registry/orgs`
+   includes `G_disc`, excludes `U1`'s personal default org, redacts `creator` as `null`,
+   and allows `B2` to join `G_disc` using the discovered `mobe-org:v2` locator.
+4. Create and publish a local agent on `A1` (`agent.create` + `org.publish`) and confirm
+   no agent record enters BetterAuth discovery. Detach `B2` while `B1` retains `U2`'s seat
+   and confirm `G_disc` remains in `U2`'s discovery. Remove `U2` from `G_disc` on `A1`,
+   run fresh login `B3` (`U2`), and confirm `G_disc` is absent from `U2`'s discovery.
 
-Authority-offline catch-up leg (mandatory; N2 cannot be `PASS` without steps 1–3):
+### Segment S4: UUID group locator and `mobe-org:v1` boundary control
 
-1. Stop `A` while keeping `B` online as the OrgFS peer holding the org space. `C` runs
-   `org.leave` preview and confirms it. Require `phase=complete`,
-   `tailnetUnchanged=false`, and a non-empty `operationId`.
-2. While `A` is still stopped, restart `C`'s daemon. Require on `C`:
-   `rosterPresent=false`, `memberReady=false`, and `registeredPeerAdmitted=false`.
-3. Restart `A`. Once `A` is ready and bidirectional `A↔B` connectivity is re-established,
-   start the `60.0 s` sweep window and require `C` to transition from `active` to
-   `revoked` (`tombstone`) on `A` and `directory/leaves/<C>.json` to be deleted on `A`.
+1. `A1` (`U1`) creates a root group, enables request policy, and publishes its strict
+   `mobe-org:v2` address. Confirm decoded `orgId == spaceId` and
+   `GET /api/auth/mobe/org-registry/orgs/:orgId/join-address` returns the exact same bytes.
+2. `C1` (`U3`) joins via ordinary `org.request`, confirming exact equality between
+   returned `spaceId` and address UUID plus bidirectional neighbor and fresh TCP echo
+   probes.
+3. Construct a synthetic `mobe-org:v1:...` token and submit it to `C1`'s local
+   `org.request`; confirm version-boundary refusal (`v1Rejected=true`) without admitting
+   a device. Public ordinary-org rename/display-name update remains out of scope.
 
-Authority-online leg:
+### Segment S5: removal before and during redemption
 
-4. With `A` online, re-verify bidirectional `A↔B` probes and open a verified held TCP
-   connection between `A` and `B`. `B` runs `org.leave` preview and confirms it. Require
-   `phase=complete`, `tailnetUnchanged=false`, and a non-empty `operationId`.
-5. Within the probe window: require the held TCP connection to close, a fresh TCP probe
-   to fail, and fresh `A→B` and `B→A` `org.fetch(requestMode="neighbors")` probes to fail.
-6. Restart `B`'s daemon. Require on `B`: `rosterPresent=false`, `memberReady=false`,
-   and `registeredPeerAdmitted=false`.
-7. Within the `60.0 s` sweep window on `A`: require `B` to transition from `active` to
-   `revoked` (`tombstone`) on `A` and `directory/leaves/<B>.json` to be deleted on `A`.
+1. **Leg S5a (removal before redemption):** `A1` creates `G_fence` and child `C_fence`;
+   `B1` (`U2`) joins `G_fence`. Stop `A1`, submit `B2`'s `org.request` so it persists a
+   `REQUEST_PENDING` outgoing record, then stop `B2`. Restart `A1` to issue the bound
+   invitation, execute `org.remove` preview and confirmation for `U2` (allowing one
+   bounded retry on `MEMBERSHIP_SIDECAR_TIMEOUT`), then restart `B2` and confirm
+   redemption fails closed, `B2` stays detached, `B1` is revoked on `A1`, and `A1↔B1` /
+   `A1↔B2` probes fail cleanly.
+2. **Leg S5b (concurrent removal during redemption):** Re-join `B1` to `G_fence` and
+   `C_fence`. Run `B2`'s `org.request` concurrently with `A1`'s `org.remove` of `U2` on
+   `C_fence` behind a start barrier and confirm `U2`'s child seat is removed while `U2`'s
+   root membership and `A1` root state stay active. Repeat concurrently on `G_fence`,
+   recording derived `redemptionWonBeforeWithdraw`, and confirm neither `B1` nor `B2`
+   remains active on `A1`, `U2`'s root seat is absent, and `A1↔B1` / `A1↔B2` probes fail
+   cleanly.
+
+### Segment S6: independent distinct-account controls (preserved N1b + N2 + registry controls)
+
+1. **Preserved N1b control (`U1` vs `U2`):** Verify baseline-aware pre-join absence and
+   10-second bidirectional unreachable probes, join via ordinary `org.request` with a
+   strict `mobe-org:v2` address, verify bidirectional `org.fetch` neighbors and fresh
+   per-challenge TCP streams, and pass positive probe controls (`probeControlA`,
+   `probeControlB`, `probeControlPairAB`).
+2. **Cross-account registry authorization controls (`U3` vs `U1`/`U2`):** Verify `U3`
+   calling `GET /orgs/default` never receives `U1`'s default org, `U3` calling
+   `POST /orgs/:orgId/join-address` on `U1`'s group or `POST /orgs/:orgId/members/remove`
+   for `U2` is rejected (`403`/`404`), and `U1`'s locator plus `U2`'s membership row stay
+   intact.
+3. **Preserved N2 control (`U1` authority, `U2` online peer, `U3` offline-leg leaver):**
+   Verify `A↔B`, `A↔C` (`30 s`) and `B↔C` (`90 s`) pre-probes, single org referencing the
+   target Tailnet on each node (ignoring unrelated baseline orgs), and positive controls.
+   Run the mandatory authority-offline catch-up leg first (`A` stopped, `C` leaves, `B`
+   observes `directory/leaves/<C>.json`, restarted `C` detached, restarted `A` revokes
+   `C` and deletes leave record within `60.0 s`), then the authority-online leg (`B`
+   leaves with held TCP open, held TCP `echo_outcome == "closed"`, fresh TCP refused, `3`
+   consecutive clean unreachable probes both ways, restarted `B` detached, `A` revokes `B`
+   and deletes leave record within `60.0 s`).
 
 ## Assertions
 
-- Exactly one `RESULT <segment> PASS|FAIL|FAIL(KP-365)|BLOCKED ...` line is emitted for
-  each of `N1a`, `N1b`, and `N2`.
-- Verdict rules:
-  - `N1a`: `PASS` when `uidEqual=true`, `deviceIdDiffers=true`, pre-join probes fail both
-    ways, and post-join probes pass both ways. Failing at step 2 join with
-    `MEMBER_CONFLICT` before personal tailnet P6 reports `FAIL(KP-365)` (expected, not a
-    regression) with `exit-code=unaffected revisit=P6` on its `RESULT` line, meaning this
-    verdict alone does not change the exit code (other segments still can); the rule is
-    revisited at personal tailnet P6. Any other failure reports `FAIL` naming step, item,
-    and public code.
-  - `N1b`: `PASS` when pre-join isolation holds and post-join bidirectional probes pass;
-    any failure reports `FAIL` naming step, item, and public code.
-  - `N2`: `PASS` only when steps 1–7 all pass (including the mandatory offline leg). Any
-    unmet precondition (including N1b not passing, `B`/`C` join failure, or `B↔C` probe
-    failure before the legs) reports `BLOCKED`, never `PASS` and never skipped.
-- Exit code: `1` if any segment reports unexpected `FAIL`; `3` if any segment reports
-  `BLOCKED` (with no unexpected `FAIL`); `0` when all segments `PASS` (or `N1a` reports
-  expected `FAIL(KP-365)` with `N1b` and `N2` both `PASS`). The `N1a` `FAIL(KP-365)`
-  `RESULT` line carries `exit-code=unaffected revisit=P6` so log readers can see that this
-  verdict alone does not alter the exit code (other segments still can) and that the rule
-  is revisited at personal tailnet P6.
-- Strict redaction: stdout, stderr, and the filtered evidence JSON contain only derived
-  booleans, counts, states, public error codes, and durations — never usernames, emails
-  (not even local parts), passwords, one-time codes, invite links, tokens, private keys,
-  raw status output, or unfiltered logs. Every segment and `main()` catch foreign
-  exceptions so raw subprocess output or tracebacks never reach logs.
-  - Login failure diagnostics (`code=LOGIN_FAILED`) append space-separated `key=value`
-    tokens in fixed order (each optional token emitted only when present):
-    `reason=<CLI code>` `state=<data.state>` `stage=<data.stage>`
-    `identity-committed=<true|false>` `failure=<data.failure.code>`
-    `issuer-status=<data.errorData.status>` `issuer-error=<data.errorData.error>`
-    `cli-exit=<exit status>` `output=<json|empty|not-json>`
-    `challenge=<seen|absent>` `approval=<done|not-run>`.
-    `code=LOGIN_TIMEOUT` appends `challenge=<seen|absent> approval=<done|not-run>`.
-  - Approval failures (`STAGING_SIGN_IN_FAILED`, `STAGING_SESSION_MISMATCH`,
-    `STAGING_DEVICE_NOT_FOUND`, `STAGING_DEVICE_APPROVE_FAILED`) append
-    `http-status=<n> issuer-code=<code>` (`absent` when the response carries no `code`
-    field). Responses carrying header `cf-mitigated: challenge` fail with
-    `code=STAGING_EDGE_CHALLENGE` and `http-status=<n>`.
-  - Allowlist rules for reason tokens: `reason`, `failure`, and `issuer-code` print only
-    when full-matching `[A-Z][A-Z0-9_]{1,63}`; `state` and `stage` only when full-matching
-    `[a-z][a-z-]{0,31}`; `issuer-status` and `http-status` only for integers in `100..599`;
-    `issuer-error` only for the fixed RFC 6749 / RFC 8628 error-code allowlist
-    (`authorization_pending`, `slow_down`, `access_denied`, `expired_token`,
-    `invalid_grant`, `invalid_client`, `invalid_request`, `invalid_scope`,
-    `unauthorized_client`, `unsupported_grant_type`, `server_error`,
-    `temporarily_unavailable`). Any off-allowlist value prints `[redacted]`. Free-text
-    fields (`error`, `description`, `message`, `nextSteps`) are never printed; empty or
-    non-JSON stdout is reported via `output=empty` or `output=not-json` without raising.
-  - Echo backend setup failures: `expose_and_connect_echo` creates
-    `root/echo-<service>` (`0o700`) before starting `EchoBackend`. If directory creation
-    or backend startup raises `OSError`, the segment fails with
-    `item=<service>.echo-backend code=ECHO_BACKEND_UNAVAILABLE` and
-    `stage=<directory|backend> errno=<NAME>` (`stage=directory` when `mkdir` raised,
-    `stage=backend` when `EchoBackend(...)` raised; `errno` comes from `errno.errorcode`,
-    prints `none` when `error.errno` is `None`, or `[redacted]` for any other unknown or
-    invalid value). No filesystem path is ever printed in the error message, `RESULT`
-    line, or evidence.
-  - Unexpected exception diagnostics (`code=UNEXPECTED_<ClassName>` and any other
-    exception caught by the N1a, N1b, N2, or top-level `main()` unexpected-error
-    handlers): append single-line space-separated tokens (no spaces inside a token) to
-    the `RESULT` line and store the identical string in that segment's (or top-level)
-    evidence `detail` field, in fixed order `errno=<NAME> role=<role> where=<location>
-    at=<location>` for `OSError` and `where=<location> at=<location>` for non-`OSError`
-    (with `at=` omitted when it is the same traceback entry as `where=` or when no entry
-    is in `contract/e2e/`). Filesystem paths are never printed, logged, or stored:
-    - `errno=<NAME>` (`OSError` only): POSIX errno name from `errno.errorcode` (for
-      example `ENOENT`), `none` when `error.errno` is `None` (for example `TimeoutError`,
-      `URLError`, or `AF_UNIX path too long`), or `[redacted]` for any other unknown or
-      invalid value.
-    - `role=<role>` (`OSError` only): fixed public role token classified from
-      `error.filename` (and `filename2`) against known run locations — `sidecar-binary`
-      (`MOBE_TAILCAT_BINARY`), `labrelay-binary` (`MOBE_TAILCAT_LABRELAY`),
-      `mobe-binary` (executable under test), `evidence-dir` (at or under
-      `MOBE_E2E_ARTIFACTS`), and under the run's temporary root: `daemon-socket`
-      (`<daemon>/state/daemon.sock`), `sidecar-address`
-      (`<daemon>/home/state/tailcat/address`), `membership-store`
-      (`<daemon>/home/tailnet/membership.json`), `node-id` (`<daemon>/home/node-id`),
-      `echo-socket` (`echo-*/echo-bridge.sock`), `probe-context`
-      (`<daemon>/probe-context-*.md`), `daemon-home` (other paths under
-      `<daemon>/home`), `daemon-state` (other paths under `<daemon>/state`), `run-root`
-      (other paths under the run temporary root); `none` when no filename is present;
-      `other` outside all known locations.
-    - `where=<module>.<function>:<line>` and `at=<module>.<function>:<line>`: extracted
-      by walking traceback entries (`tb.tb_lineno`, never `frame.f_lineno`) and keeping
-      entries whose code file is in `contract/e2e/`. `where=` uses the innermost kept
-      entry; `at=` uses the outermost kept entry and is omitted when it is the same entry
-      as `where=`. The name part (`<file stem>.<co_qualname>`) is allowlisted to
-      `[A-Za-z0-9_.<>-]` up to 96 characters and `<line>` must be an integer in
-      `1..999999` (decimal); if either check fails, the whole token value prints
-      `[redacted]`. Exceptions with no `contract/e2e/` entry print
-      `where=outside-runner` and omit `at=`.
+- Exactly one `RESULT <segment> PASS|FAIL|BLOCKED ...` line is emitted for each of
+  `S1`, `S2`, `S3`, `S4`, `S5`, and `S6`.
+- Exit code: `0` only when **every** segment reports `PASS` (the temporary N1a
+  `FAIL(KP-365)` / `revisit=P6` exit-code exemption is removed); `1` if any segment
+  reports `FAIL` (including `MEMBER_CONFLICT` on `S1`); `3` if any segment reports
+  `BLOCKED` with no `FAIL`.
+- Strict redaction: stdout, stderr, and the filtered `e2e-034-evidence-*.json` contain
+  only derived booleans, counts, states, public error codes, and durations — never
+  usernames, emails (not even local parts), passwords, one-time codes, invite links,
+  `mobe-org:v1`/`v2` locators, UUIDs, tokens, private keys, raw status output, or
+  unfiltered logs. Every segment and `main()` catch foreign exceptions so raw subprocess
+  output or tracebacks never reach logs.
+  - Login failure diagnostics (`code=LOGIN_FAILED`), `code=LOGIN_TIMEOUT`, approval
+    failures (`STAGING_SIGN_IN_FAILED`, `STAGING_SESSION_MISMATCH`,
+    `STAGING_DEVICE_NOT_FOUND`, `STAGING_DEVICE_APPROVE_FAILED`), edge challenges
+    (`STAGING_EDGE_CHALLENGE`), echo backend failures (`ECHO_BACKEND_UNAVAILABLE`),
+    registry API failures (`REGISTRY_API_FAILED`), and unexpected exceptions
+    (`UNEXPECTED_<ClassName>`) emit strictly allowlisted single-line tokens (`errno=`,
+    `role=`, `where=`, `at=`, `http-status=`, `issuer-code=`, RFC 6749/8628 allowlist)
+    with zero filesystem paths or raw server error text.
 - Probe limits and positive controls:
   - `rosterPresent`, `memberReady`, and `registeredPeerAdmitted` are derived from
     `daemon.status` and the isolated home's persisted roster (`tailnet/membership.json`),
-    not from a live admission attempt. Live admission is covered by the step 5
-    reachability probes (held TCP closure, fresh TCP probe, and `org.fetch` neighbor
-    probes) and by the Go membership tests (`sidecar/mobe-tailcat/internal/membershiptest/`).
-  - Positive controls verify that the same inspectors read true/active/present in the same
-    run: after join in N1b (on `A` and `B`) and in N2 preconditions (on `C`),
-    `inspect_local_membership_state` must return `tailnetCount == 1`, `rosterPresent`,
-    `memberReady`, and `registeredPeerAdmitted` all `true` (otherwise `BLOCKED
-    item=probe-control.<field>`). Forwarding slot assignment is checked per pair rather
-    than per node because only the dialing side of a pair holds an assigned slot while
-    the accepting side holds none: `assert_pair_slot_control` checks that at least one
-    side of the pair lists the other node's device id in `forwarding.slots.assigned[].peer`
-    (otherwise `BLOCKED item=probe-control.pairSlot`, returning only derived
-    `pairSlotAssigned` and `dialingSides` with no device ids), recorded under evidence
-    keys `probeControlPairAB` (N1b), `probeControlPairAC` (N2), and `probeControlPairBC`
-    (N2). Before each leave, `read_authority_member_state` must read `active` on `A`
-    (otherwise `BLOCKED item=probe-control.authority-member-state`); and after `C`'s
-    offline-authority leave while `A` is still stopped, `orgfs.read` on online member `B`
-    must observe `directory/leaves/<C>.json` within the probe window (otherwise `FAIL
-    code=LEAVE_RECORD_NOT_PUBLISHED`).
+    not from a live admission attempt. Live admission is covered by the reachability
+    probes and the Go membership tests (`sidecar/mobe-tailcat/internal/membershiptest/`).
+  - Positive controls verify joined state (baseline-aware `addedTailnetCount == 1` when a
+    baseline is present), per-pair forwarding slot assignment (`probeControlPairA1A2`,
+    `probeControlPairAB`, `probeControlPairAC`, `probeControlPairBC`), authority member
+    `active` state before leave, and `directory/leaves/<owner>.json` visibility on online
+    peer `B` while `A` is stopped.
 - Teardown and residual state on the staging identity service:
-  - Teardown stops only processes started by the runner, deletes the disposable local
-    homes and Tailcat device keys on every exit path (including timeout and unexpected
-    errors), closes each created org's request policy
-    (`org.request_policy.set --closed`), and deletes the created root orgs.
-  - No daemon log is preserved on a failed run, because `state/daemon-launch.log` is
-    unredacted and the shared preservation helper prints skipped file paths; a failed run
-    is diagnosed from the `RESULT` lines and the filtered `e2e-034-evidence-*.json`
-    artifact.
-  - Each `mobe login` completes OIDC device authorization against the staging identity
-    service (`/api/auth/device/code` → `/api/auth/sign-in/email` →
-    `/api/auth/device/approve` → `/api/auth/oauth2/token` with `offline_access`, plus
-    user-key certificate registration when enabled), which leaves staging device login
-    sessions / refresh tokens (and closed org-request mailbox records) on the staging
-    identity service. Matching existing staging consumers (`scripts/ci/staging-oidc-e2e.mjs`,
-    E2E-025, E2E-033), the runner does not revoke remote staging device login sessions at
-    teardown.
+  - Teardown stops only runner-owned processes, deletes all disposable local homes and
+    Tailcat device keys on every exit path (including timeout and unexpected errors),
+    closes each created org's request policy, and deletes created child orgs before root
+    orgs.
+  - No daemon log is preserved on a failed run (`state/daemon-launch.log` is unredacted);
+    a failed run is diagnosed solely from the `RESULT` lines and the filtered
+    `e2e-034-evidence-*.json` artifact.
+  - Matching existing staging consumers (`scripts/ci/staging-oidc-e2e.mjs`, E2E-025,
+    E2E-033), OAuth device logins against the staging identity service do not revoke
+    remote staging device login sessions at teardown.
 
 ## Not covered
 
+- Attended operator browser/CLI verification (separate manual leg, explicitly `BLOCKED`
+  until operator attendance).
+- Public ordinary-org rename / display-name update (CLI and GUI; deferred post-release).
 - KP-373 (leaving an org when zero other peers are online so no peer receives the leave
-  broadcast): accepted by design and out of scope for N2.
-- Sub-org or shared-tailnet leave (`tailnetUnchanged=true`) and operator `org.remove`:
-  covered by unit/integration tests, not repeated in this staging scenario.
+  broadcast): accepted by design and out of scope for S6.
 - Email verification / IMAP OTP delivery: out of scope; staging accounts must already be
   email-verified.
 - Cross-host public DERP / multi-machine WAN routing: all daemons share one runner and
   one local labrelay DERP.
-- Re-joining an org after leaving (`B` and `C` leave once each; neither rejoins).

@@ -862,18 +862,20 @@
     },
     {
       "id": "E2E-034",
-      "title": "org network membership isolation, join, and leave cutoff over staging OIDC and real Tailcat sidecars",
+      "title": "org network membership, registry discovery, v2 UUID locator, and removal staging acceptance (S1..S6)",
       "document": "34-org-network-membership-staging.md",
       "runner": "run-org-network-membership.py",
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "startup preconditions verify sidecar/labrelay binaries, staging-vs-prod issuer exclusion, and at least three staging accounts by index only without reading MOBE_STAGING_IMAP_JSON",
-        "N1a verifies same-account equal uid and distinct device id, pre-join unreachability, and classifies MEMBER_CONFLICT at org.request join as FAIL(KP-365) while non-KP-365 failures report FAIL",
-        "N1b proves two-account pre-join unreachability (0 assigned slots, 0 candidates, failed bidirectional probes) and post-join bidirectional reachability via org.fetch neighbors and fresh per-challenge TCP streams",
-        "N2 runs the mandatory authority-offline catch-up leg first (C leaves while A is stopped and B stays online; restarted C has rosterPresent=false, memberReady=false, registeredPeerAdmitted=false; restarted A revokes C and deletes C's leave record within the 60 s sweep window)",
-        "N2 then runs the authority-online leg (held TCP connection between A and B closes on B's leave, new bidirectional probes fail, restarted B has all three admission probes false, and A revokes B and deletes B's leave record within the 60 s sweep window)",
-        "stdout, stderr, and the filtered evidence JSON emit exactly one RESULT line per segment (N1a, N1b, N2) and never contain usernames, emails, local parts, passwords, codes, invite links, tokens, private keys, or unfiltered logs"
+        "startup preconditions verify sidecar/labrelay binaries, staging-vs-prod issuer exclusion, and at least three staging accounts by index only without reading MOBE_STAGING_IMAP_JSON, emitting six BLOCKED lines (S1..S6) and exit 3 when unmet",
+        "S1 verifies per-home baseline network sets, same-UID distinct-device join into canonical UUID4 root and inherited-child orgs for owner U1 and non-owner U2 with unchanged role and addedAt, exact network deltas, and hard FAIL (exit 1) on MEMBER_CONFLICT with the KP-365 exemption removed",
+        "S2 blocks with DEFAULT_ORG_PREEXISTING if U1 already has an active default org and otherwise verifies barrier-synchronized concurrent default claims converge on one canonical UUID4 root and preserved seat",
+        "S3 verifies creator vs human-member discovery over GET /api/auth/mobe/org-registry/orgs (creator=null redaction, default-org isolation, join via discovered mobe-org:v2 locator, local agent exclusion, device-only detach preservation, and post-removal absence)",
+        "S4 verifies canonical mobe-org:v2 group locator equality with directory spaceId and BetterAuth registry lookup, ordinary join with bidirectional probes, and version-boundary rejection of synthetic mobe-org:v1 tokens",
+        "S5 verifies authority org.remove before redemption (withdrawn pending invitation fails closed) and concurrent child/root removal during redemption (child removal preserves root, root removal revokes all member devices, bounded retry on MEMBERSHIP_SIDECAR_TIMEOUT)",
+        "S6 preserves distinct-account baseline-aware N1b probes, mandatory authority-offline then authority-online N2 leave/revocation cutoffs within the 60 s sweep window, and independent cross-account U3 registry authorization controls",
+        "stdout, stderr, and the filtered evidence JSON emit exactly one RESULT line per segment (S1..S6), exit 0 only when all six PASS, and never contain usernames, emails, local parts, passwords, codes, invite links, mobe-org locators, UUIDs, tokens, private keys, or unfiltered logs"
       ],
       "covers": [
         "src/mobe/core/domain/cells/kinds/org/network/lifecycle/**",
@@ -885,8 +887,7 @@
         "sidecar/mobe-tailcat/internal/engine/**",
         "contract/org-network/**",
         "contract/e2e/run-org-network-membership.py",
-        "contract/e2e/_org_network_membership_auth.py",
-        "contract/e2e/_org_network_membership_probes.py",
+        "contract/e2e/_org_network_membership_*.py",
         "contract/e2e/34-org-network-membership-staging.md",
         "contract/e2e/run-tailcat-org-invite-join.py",
         "contract/e2e/_daemon_runner.py",

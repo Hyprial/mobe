@@ -237,6 +237,8 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
     main_globals = runner["main"].__globals__
+    core_globals = main_globals["run_s1"].__globals__
+    reg_globals = main_globals["run_s2"].__globals__
     real_login = main_globals["staging_login_account"]
 
     def login_with_noop_approval(*args: Any, **kwargs: Any) -> Any:
@@ -244,7 +246,10 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
         return real_login(*args, **kwargs)
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: executable)
-    monkeypatch.setitem(main_globals, "staging_login_account", login_with_noop_approval)
+    monkeypatch.setitem(core_globals, "staging_login_account", login_with_noop_approval)
+    monkeypatch.setitem(reg_globals, "staging_login_account", login_with_noop_approval)
+    monkeypatch.setitem(reg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
+    monkeypatch.setitem(reg_globals, "registry_get_default", lambda *_a, **_k: (404, None))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
 
@@ -252,14 +257,14 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
     assert rc == 1
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 3
-    n1a = lines[0]
-    assert n1a.startswith("RESULT N1a FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
+    assert len(lines) == 6
+    s1_line = lines[0]
+    assert s1_line.startswith("RESULT S1 FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
     expected_tail = (
         "reason=SUBMIT_OUTCOME_UNKNOWN state=authenticated stage=stopped "
         "identity-committed=true cli-exit=1 output=json challenge=seen approval=done"
     )
-    assert n1a.endswith(expected_tail)
+    assert s1_line.endswith(expected_tail)
     for forbidden in (
         "the daemon stopped",
         "mobe daemon start",
@@ -267,9 +272,9 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
         "tester-1",
         "example.invalid",
     ):
-        assert forbidden not in n1a
-    assert lines[1].startswith("RESULT N1b FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
-    assert lines[1].endswith(expected_tail)
+        assert forbidden not in s1_line
+    assert lines[5].startswith("RESULT S6 FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
+    assert lines[5].endswith(expected_tail)
 
 
 @pytest.mark.parametrize("oauth_error", ALLOWLISTED_OAUTH_ERRORS)

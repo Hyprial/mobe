@@ -16,12 +16,10 @@
 #   lines, and evidence files never contain usernames, emails (not even the
 #   local part), passwords, one-time codes, invite links, tokens, private keys,
 #   raw status output, or unfiltered logs.
-# - Exit code rule: unexpected FAIL -> 1; any BLOCKED without unexpected FAIL
-#   -> 3; all PASS or N1a FAIL(KP-365) with N1b PASS and N2 PASS -> 0, because
-#   N1a failing with MEMBER_CONFLICT before personal tailnet P6 is expected
-#   and not a regression. The N1a FAIL(KP-365) RESULT line carries
-#   exit-code=unaffected revisit=P6 (other segments still affect the exit code;
-#   revisited at personal tailnet P6).
+# - Exit code rule (F2): 0 only when every segment reports PASS; 1 if any
+#   segment reports FAIL (including MEMBER_CONFLICT on S1; the temporary N1a
+#   FAIL(KP-365) / revisit=P6 exemption is removed); 3 if any segment reports
+#   BLOCKED with no FAIL.
 # - Login-time environment: staging_login_account sets MOBE_FORWARDING=off and
 #   assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars, matching
 #   ^[A-Za-z0-9][A-Za-z0-9._:-]*$ and 1..200 chars) synced to daemon.node_id
@@ -85,11 +83,11 @@ STAGING_ACCOUNTS_ENV = "MOBE_STAGING_ACCOUNTS_JSON"
 REQUIRED_ACCOUNTS = 3
 LOGIN_TIMEOUT_SECONDS = 180
 HTTP_TIMEOUT_SECONDS = 15.0
-SEGMENT_NAMES = ("N1a", "N1b", "N2")
+SEGMENT_NAMES = ("S1", "S2", "S3", "S4", "S5", "S6")
 
 _EMAIL_RE = re.compile(r"^tester-[1-5]@[a-z0-9.-]+$", re.IGNORECASE)
 _BEARER_OR_INVITE_RE = re.compile(
-    r"(?:mobe://join#[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
+    r"(?:mobe://join#[^\s\"']+|mobe-org:v[12]:[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
 )
 
 
@@ -191,7 +189,7 @@ class LoggedInIdentity:
 
 @dataclass(frozen=True, slots=True)
 class SegmentVerdict:
-    """Structured verdict for one segment (N1a, N1b, or N2)."""
+    """Structured verdict for one E2E-034 segment (S1..S6)."""
 
     segment: str
     status: str
@@ -648,25 +646,18 @@ def staging_login_account(
     return logged
 
 
-def classify_n1a_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:
-    """Classify an N1a join rejection: MEMBER_CONFLICT is FAIL(KP-365), others FAIL."""
+def classify_s1_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:
+    """Classify an S1 same-account join rejection as a hard FAIL (KP-365 exemption removed)."""
 
-    if code == "MEMBER_CONFLICT":
-        return SegmentVerdict(
-            segment="N1a",
-            status="FAIL(KP-365)",
-            step="join",
-            item=item,
-            code=code,
-            detail="known=KP-365 not-a-regression exit-code=unaffected revisit=P6",
-        )
+    normalized = code or "UNCLASSIFIED"
+    detail = "kp365-regression" if normalized == "MEMBER_CONFLICT" else "unexpected-join-failure"
     return SegmentVerdict(
-        segment="N1a",
+        segment="S1",
         status="FAIL",
         step="join",
         item=item,
-        code=code or "UNCLASSIFIED",
-        detail="unexpected-join-failure",
+        code=normalized,
+        detail=detail,
     )
 
 
@@ -734,20 +725,17 @@ def format_result_line(verdict: SegmentVerdict, *, forbidden: Iterable[str] = ()
 
 
 def compute_exit_code(verdicts: Sequence[SegmentVerdict]) -> int:
-    """Return 1 on unexpected FAIL, 3 on BLOCKED, and 0 on PASS (or N1a FAIL(KP-365)).
+    """Return 0 only when every segment is PASS, 1 on any FAIL, and 3 on BLOCKED without FAIL."""
 
-    N1a FAIL(KP-365) carries exit-code=unaffected revisit=P6: it alone does not
-    change the exit code (other segments still can); revisited at personal
-    tailnet P6.
-    """
-
-    if any(v.status == "FAIL" for v in verdicts):
+    if not verdicts:
+        return 1
+    if any(v.status == "FAIL" or v.status.startswith("FAIL(") for v in verdicts):
         return 1
     if any(v.status == "BLOCKED" for v in verdicts):
         return 3
-    if any(v.status == "FAIL(KP-365)" and v.segment != "N1a" for v in verdicts):
-        return 1
-    return 0
+    if all(v.status == "PASS" for v in verdicts):
+        return 0
+    return 1
 
 
 def read_membership_store(home: Path) -> dict[str, Any]:
@@ -891,6 +879,7 @@ def assert_joined_membership_control(
     space_id: str,
     registered_peer_device_id: str,
     registered_peer_derived_keys: Iterable[str] = (),
+    baseline_tailnet_ids: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Positive control: verify inspect_local_membership_state reads joined state as true."""
 
@@ -901,8 +890,15 @@ def assert_joined_membership_control(
         registered_peer_device_id=registered_peer_device_id,
         registered_peer_derived_keys=registered_peer_derived_keys,
     )
+    baseline_set = {tid for tid in baseline_tailnet_ids if isinstance(tid, str) and tid}
+    store = read_membership_store(home)
+    raw_tailnets = store.get("tailnets")
+    tailnets = raw_tailnets if isinstance(raw_tailnets, dict) else {}
+    added_count = len(set(tailnets.keys()) - baseline_set) if baseline_set else state["tailnetCount"]
+    state["addedTailnetCount"] = added_count
+    count_ok = added_count == 1 if baseline_set else state.get("tailnetCount") == 1
     checks: tuple[tuple[str, bool], ...] = (
-        ("tailnetCount", state.get("tailnetCount") == 1),
+        ("tailnetCount", count_ok),
         ("rosterPresent", state.get("rosterPresent") is True),
         ("memberReady", state.get("memberReady") is True),
         ("registeredPeerAdmitted", state.get("registeredPeerAdmitted") is True),
