@@ -16,6 +16,7 @@ from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+from mobe.core.domain.cells.kinds.org.network.request import address as address_codec
 from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_address, ipc_org_request_policy_set
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
 from mobe.core.domain.cells.kinds.org.network.request import (
@@ -58,6 +59,21 @@ MEMBER = "member@example"
 ADMIN = "admin@example"
 ORG = "group-acme"
 ISSUER = "https://auth.example.com"
+ORG_ID_V2 = "123e4567-e89b-42d3-a456-426614174000"
+ISSUER_V2 = "https://issuer.example.invalid"
+MAILBOX_ID_V2 = "mbx-d1-cross-language"
+AUTHORITY_V2 = "nodekey:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+CANONICAL_JSON_V2 = (
+    '{"authorityServerPublic":"nodekey:000102030405060708090a0b0c0d0e0f'
+    '101112131415161718191a1b1c1d1e1f","issuer":"https://issuer.example.invalid",'
+    '"mailboxId":"mbx-d1-cross-language","orgId":"123e4567-e89b-42d3-a456-426614174000"}'
+)
+ADDRESS_V2 = (
+    "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAwMDEwMjAzMDQwNTA2MDcwODA5MGEw"
+    "YjBjMGQwZTBmMTAxMTEyMTMxNDE1MTYxNzE4MTkxYTFiMWMxZDFlMWYiLCJpc3N1ZXIiOiJodHRwczovL2lz"
+    "c3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJtYngtZDEtY3Jvc3MtbGFuZ3VhZ2UiLCJvcmdJZCI6"
+    "IjEyM2U0NTY3LWU4OWItNDJkMy1hNDU2LTQyNjYxNDE3NDAwMCJ9"
+)
 NOW = datetime.now(UTC).replace(microsecond=0)
 
 
@@ -215,6 +231,82 @@ def test_public_address_codec_strict_four_fields_and_no_secrets_or_tailnet_id() 
     assert not hasattr(org_interface, "ipc_org_request_policy_set")
     assert not hasattr(org_interface, "ipc_org_request")
     assert not hasattr(MailboxCreated, "capability")
+
+
+def test_public_address_v2_canonical_cross_language_vector_and_input_boundary() -> None:
+    addr = address_codec.OrgAddressV2(
+        org_id=ORG_ID_V2,
+        issuer=ISSUER_V2 + "/",
+        mailbox_id=MAILBOX_ID_V2,
+        authority_server_public=AUTHORITY_V2,
+    )
+    encoded = address_codec.encode_address_v2(addr)
+    assert address_codec.ADDRESS_SCHEME == "mobe-org:v1:"
+    assert address_codec.ADDRESS_V2_SCHEME == "mobe-org:v2:"
+    assert encoded == ADDRESS_V2
+    assert "=" not in encoded
+
+    body = encoded.removeprefix(address_codec.ADDRESS_V2_SCHEME)
+    payload = base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8")
+    assert payload == CANONICAL_JSON_V2
+
+    expected = address_codec.OrgAddressV2(
+        org_id=ORG_ID_V2,
+        issuer=ISSUER_V2,
+        mailbox_id=MAILBOX_ID_V2,
+        authority_server_public=AUTHORITY_V2,
+    )
+    assert address_codec.decode_address_v2(encoded) == expected
+    assert address_codec.encode_address_v2(address_codec.decode_address_v2(encoded)) == encoded
+    assert address_codec.decode_operator_address_v2(f" '{encoded}' \n") == expected
+    for decorated in (f" {encoded}\n", f'"{encoded}"', f"'{encoded}'"):
+        with pytest.raises(ValueError):
+            address_codec.decode_address_v2(decorated)
+    with pytest.raises(ValueError):
+        address_codec.decode_operator_address_v2(f'"{encoded}')
+
+
+def test_public_address_v2_rejects_invalid_immutable_or_noncanonical_wires() -> None:
+    valid = {
+        "orgId": ORG_ID_V2,
+        "issuer": ISSUER_V2,
+        "mailboxId": MAILBOX_ID_V2,
+        "authorityServerPublic": AUTHORITY_V2,
+    }
+    bad_records = (
+        valid | {"orgId": ORG_ID_V2.upper()},
+        valid | {"orgId": ORG_ID_V2.replace("-", "")},
+        valid | {"orgId": "123e4567-e89b-12d3-a456-426614174000"},
+        valid | {"orgId": "123e4567-e89b-42d3-2456-426614174000"},
+        {"org": ORG, "issuer": ISSUER_V2, "mailboxId": MAILBOX_ID_V2, "authorityServerPublic": AUTHORITY_V2},
+        valid | {"tailnetId": ORG_ID_V2},
+        valid | {"authorityServerPublic": "bad-key"},
+        valid | {"authorityServerPublic": "nodekey:" + "0" * 64},
+        valid | {"issuer": "http://issuer.example.invalid"},
+        valid | {"mailboxId": "bad space"},
+    )
+    for record in bad_records:
+        payload = json.dumps(record, sort_keys=True, separators=(",", ":"))
+        with pytest.raises(ValueError):
+            address_codec.decode_address_v2(address_codec.ADDRESS_V2_SCHEME + _b64url(payload))
+
+    body = ADDRESS_V2.removeprefix(address_codec.ADDRESS_V2_SCHEME)
+    duplicate = CANONICAL_JSON_V2[:-1] + f',"orgId":"{ORG_ID_V2}"}}'
+    legacy = encode_address(OrgAddress(ORG, ISSUER, MAILBOX_ID_V2, AUTHORITY_V2))
+    bad_wires = (
+        None,
+        "",
+        legacy,
+        address_codec.ADDRESS_V2_SCHEME,
+        ADDRESS_V2 + "=",
+        address_codec.ADDRESS_V2_SCHEME + body + "!",
+        address_codec.ADDRESS_V2_SCHEME + _b64url("not JSON"),
+        address_codec.ADDRESS_V2_SCHEME + _b64url(json.dumps(valid)),
+        address_codec.ADDRESS_V2_SCHEME + _b64url(duplicate),
+    )
+    for wire in bad_wires:
+        with pytest.raises(ValueError):
+            address_codec.decode_address_v2(wire)
 
 
 def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs(
