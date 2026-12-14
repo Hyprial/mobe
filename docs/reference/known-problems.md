@@ -292,6 +292,7 @@
 | KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
+| KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5139,3 +5140,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 复发。#879 合入后 gate `49286727741` 的 pytest (2) 作业 `151643241056` 再次命中同一断言。
 - 隔离复现。在 `7e9c5884` 上延迟 owner 的同步查询注册。成员能发现并访问 owner 节点，查询在处理器注册前发出时得到零回复，返回 `no-holder-online`。注册完成后发出的查询收到 `not-a-member`。用默认 10 秒查询预算与缩短的 250 毫秒预算均复现原断言失败。两种结果的回滚都等待成员侧同步创建结束，清理后无驻留同步、待完成创建或已加入空间。
 - 修复。测试在发起加入前调用 `owner.sync(space_id)` 确认查询处理器就绪，并以事件协调回滚等待和成员侧创建完成。保留 `not-a-member`、同步关闭和空间未加入断言。维护者为 OrgFS 运行时维护者。
+
+## KP-461 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建
+
+- 决定：延后至多 authority 线（#866）
+
+- 现象与影响。默认组织的唯一 authority 设备丢失后，组织 registry 仍保留该账号的默认组织 UUID。新设备沿现有 locator 提交 `org.request`，请求没有可处理它的 authority。预留仍阻止为同一账号创建新的默认组织。
+- 依据。2026-12-14，E2E-034 staging 运行 `49295978491` 的 S2 已提交身份，但以 `REQUEST_PENDING` 结束。复查确认临时 runner 没有保留上一轮的 authority home，registry 预留可以跨轮次保留。独立隔离对照验证了 authority 在线时，同一已验证 uid 的新设备持有有效证明便可走现有审批路径。永久丢失真实用户设备的场景尚未实测。
+- 规避与边界。临时离线时可恢复原 authority 设备后重试。永久丢失时暂无已验证的产品恢复流程。staging 夹具的 creator 清理仅用于获准的测试账号。该清理不承担用户组织数据恢复。
+- 负责人。Tailnet 多 authority 线维护者，见 #866。
