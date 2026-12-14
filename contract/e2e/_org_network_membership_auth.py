@@ -16,20 +16,20 @@
 #   lines, and evidence files never contain usernames, emails (not even the
 #   local part), passwords, one-time codes, invite links, tokens, private keys,
 #   raw status output, or unfiltered logs.
-# - Exit code rule: unexpected FAIL -> 1; any BLOCKED without unexpected FAIL
-#   -> 3; all PASS or N1a FAIL(KP-365) with N1b PASS and N2 PASS -> 0, because
-#   N1a failing with MEMBER_CONFLICT before personal tailnet P6 is expected
-#   and not a regression. The N1a FAIL(KP-365) RESULT line carries
-#   exit-code=unaffected revisit=P6 (other segments still affect the exit code;
-#   revisited at personal tailnet P6).
-# - Login-time environment: staging_login_account sets MOBE_FORWARDING=off and
-#   assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars, matching
-#   ^[A-Za-z0-9][A-Za-z0-9._:-]*$ and 1..200 chars) synced to daemon.node_id
-#   before starting mobe login, because the login-time daemon inherits the
-#   runner's TCP listener (where auto forwarding fails with
-#   FORWARDING_TARGET_INVALID) and a minted-form id matches production
-#   devices. Post-login configure_and_start_daemon switches back to
-#   forwarding=on with a Unix listener.
+# - Exit code rule (F2): 0 only when every segment reports PASS; 1 if any
+#   segment reports FAIL (including MEMBER_CONFLICT on S1; the temporary N1a
+#   FAIL(KP-365) / revisit=P6 exemption is removed); 3 if any segment reports
+#   BLOCKED with no FAIL.
+# - Login-time environment: staging_login_account sets MOBE_FORWARDING=on with
+#   a private Unix inbound listener/target under <home>/net/zenoh.sock, pins
+#   MOBE_TAILCAT_DERP to the run's private labrelay when supplied, starts the
+#   isolated ownerless bootstrap daemon before mobe login so in-process
+#   promotion carries the pinned DERP into E2 default-org provisioning/join,
+#   and assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars).
+# - Stop-on-first-registry-error: RegistryFatalFailure marks fatal BetterAuth
+#   registry failures (HTTP 5xx, missing-table responses, or E2 login returning
+#   the sanitized ORG_REGISTRY_UNAVAILABLE code) so the runner halts later
+#   segments while preserving owned cleanup and existing auth-error handling.
 # - Redacted diagnostics: LOGIN_FAILED, LOGIN_TIMEOUT, BetterAuth approval
 #   failures, and cf-mitigated edge challenges attach allowlisted key=value
 #   detail tokens formatted by _org_network_membership_login_reason.py so
@@ -69,11 +69,11 @@ if _SIBLINGS not in sys.path:
     sys.path.insert(0, _SIBLINGS)
 
 from _org_network_membership_login_reason import (  # noqa: E402
-    format_approval_failure_detail,
-    format_edge_challenge_detail,
-    format_login_failure_detail,
-    format_login_timeout_detail,
-    is_edge_challenge,
+    format_approval_failure_detail, format_edge_challenge_detail,
+    format_login_failure_detail, format_login_timeout_detail,
+    is_edge_challenge, is_login_registry_unavailable,
+    reap_bootstrap_daemon as reap_bootstrap_daemon,
+    start_bootstrap_daemon_for_login as _start_bootstrap_daemon_impl,
 )
 
 TAILCAT_BINARY_ENV = "MOBE_TAILCAT_BINARY"
@@ -85,11 +85,11 @@ STAGING_ACCOUNTS_ENV = "MOBE_STAGING_ACCOUNTS_JSON"
 REQUIRED_ACCOUNTS = 3
 LOGIN_TIMEOUT_SECONDS = 180
 HTTP_TIMEOUT_SECONDS = 15.0
-SEGMENT_NAMES = ("N1a", "N1b", "N2")
+SEGMENT_NAMES = ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
 
 _EMAIL_RE = re.compile(r"^tester-[1-5]@[a-z0-9.-]+$", re.IGNORECASE)
 _BEARER_OR_INVITE_RE = re.compile(
-    r"(?:mobe://join#[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
+    r"(?:mobe://join#[^\s\"']+|mobe-org:v[12]:[^\s\"']+|Bearer\s+\S+|nodekey:[0-9a-fA-F]{16,}|tc[A-Za-z0-9_-]{16,}|-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----)"
 )
 
 
@@ -118,6 +118,34 @@ class PrerequisiteUnavailable(RuntimeError):
     def __init__(self, message: str, *, item: str = "") -> None:
         super().__init__(message)
         self.item = item
+
+
+class RegistryFatalFailure(ScenarioFailure):
+    """Fatal registry failure (5xx, missing table, or login ORG_REGISTRY_UNAVAILABLE) that halts later segments."""
+
+    stop_run: bool = True
+    stop_reason: str = "registry_unavailable"
+
+
+class TeardownOutcomeUnknown(ScenarioFailure):
+    """Ambiguous confirmed org.delete or folded teardown outcome that halts further registry work."""
+
+    stop_run: bool = True
+    stop_reason: str = "teardown_outcome_unknown"
+
+
+class RegistryOutcomeUnknown(ScenarioFailure):
+    """Folded registry-touching org RPC or claim-leg unavailable with unknown registry outcome."""
+
+    stop_run: bool = True
+    stop_reason: str = "registry_outcome_unknown"
+
+    def __init__(
+        self, message: str, *, step: str, item: str, code: str = "REGISTRY_OUTCOME_UNKNOWN",
+        detail: str = "", cause: BaseException | None = None,
+    ) -> None:
+        super().__init__(message, step=step, item=item, code=code, detail=detail)
+        self.cause = cause
 
 
 def unexpected_error_code(error: BaseException) -> str:
@@ -191,7 +219,7 @@ class LoggedInIdentity:
 
 @dataclass(frozen=True, slots=True)
 class SegmentVerdict:
-    """Structured verdict for one segment (N1a, N1b, or N2)."""
+    """Structured verdict for one E2E-034 segment (S1..S6)."""
 
     segment: str
     status: str
@@ -455,6 +483,12 @@ def approve_device_code(
         )
 
 
+def start_bootstrap_daemon_for_login(daemon: Any, *, timeout: float = 30.0) -> Any:
+    """Launch an isolated ownerless bootstrap daemon with pinned forwarding env before login."""
+
+    return _start_bootstrap_daemon_impl(daemon, failure_cls=ScenarioFailure, timeout=timeout)
+
+
 def staging_login_account(
     daemon: Any,
     profile: NetworkProfile,
@@ -464,16 +498,29 @@ def staging_login_account(
     checked_result_fn: Callable[[subprocess.CompletedProcess[str], str], dict[str, Any]],
     approve_fn: Callable[..., None] = approve_device_code,
     protected: set[str] | None = None,
+    derp: Mapping[str, Any] | None = None,
+    keep_running: bool = False,
 ) -> LoggedInIdentity:
     """Run non-interactive mobe login in an isolated home and adopt its identity."""
 
     home = daemon.root / "home"
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    net_dir = home / "net"
+    net_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    net_dir.chmod(0o700)
+    (daemon.root / "state").mkdir(mode=0o700, parents=True, exist_ok=True)
     write_profile(profile, mobe_home=home)
-    daemon.env.pop("MOBE_OWNER", None)
-    daemon.env.pop("MOBE_USER_ID", None)
+    for stale_key in (
+        "MOBE_OWNER",
+        "MOBE_USER_ID",
+        "MOBE_ZENOH_CONNECT",
+        "MOBE_FORWARDING_COMMAND",
+        "MOBE_FORWARDING_UP",
+    ):
+        daemon.env.pop(stale_key, None)
     login_node_id = "d." + secrets.token_hex(16)
     daemon.node_id = login_node_id
+    zenoh_sock = net_dir / "zenoh.sock"
     daemon.env.update(
         HOME=str(daemon.root),
         XDG_CONFIG_HOME=str(daemon.root / "config"),
@@ -481,9 +528,18 @@ def staging_login_account(
         XDG_STATE_HOME=str(daemon.root / "local-state"),
         MOBE_TAILCAT_BINARY=binary,
         MOBE_INIT_READY_TIMEOUT="90",
-        MOBE_FORWARDING="off",
+        MOBE_FORWARDING="on",
+        MOBE_ZENOH_LISTEN=f"unixsock-stream/{zenoh_sock}",
+        MOBE_FORWARDING_INBOUND_TARGET=f"unix:{zenoh_sock}",
+        MOBE_NETWORK_ISOLATED="0",
+        MOBE_PEER_DISCOVERY="0",
+        MOBE_ZENOH_GOSSIP="0",
+        MOBE_USAGE_DISABLE="1",
         MOBE_NODE_ID=login_node_id,
     )
+    if derp is not None:
+        daemon.env["MOBE_TAILCAT_DERP"] = json.dumps(dict(derp), separators=(",", ":"))
+        start_bootstrap_daemon_for_login(daemon)
     argv = [str(daemon.executable), "login", "--no-open", "--json"]
     approval_errors: list[BaseException] = []
     approved_once = [False]
@@ -546,127 +602,142 @@ def staging_login_account(
             else:
                 approval_done[0] = True
 
-    with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
-        with subprocess.Popen(
-            argv,
-            env=daemon.env,
-            stdin=subprocess.DEVNULL,
-            stdout=stdout,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        ) as process:
-            reader = Thread(target=consume_challenge, args=(process.stderr,), daemon=True)
-            reader.start()
-            timed_out = False
-            status = -1
-            try:
-                deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
-                while process.poll() is None:
-                    if approval_errors:
-                        process.terminate()
-                        break
-                    if time.monotonic() >= deadline:
+    login_succeeded = False
+    try:
+        with TemporaryFile(mode="w+t", encoding="utf-8", dir=daemon.root) as stdout:
+            with subprocess.Popen(
+                argv,
+                env=daemon.env,
+                stdin=subprocess.DEVNULL,
+                stdout=stdout,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            ) as process:
+                reader = Thread(target=consume_challenge, args=(process.stderr,), daemon=True)
+                reader.start()
+                timed_out = False
+                status = -1
+                try:
+                    deadline = time.monotonic() + LOGIN_TIMEOUT_SECONDS
+                    while process.poll() is None:
+                        if approval_errors:
+                            process.terminate()
+                            break
+                        if time.monotonic() >= deadline:
+                            process.kill()
+                            timed_out = True
+                            break
+                        time.sleep(0.1)
+                    if not timed_out:
+                        status = process.wait(timeout=10)
+                finally:
+                    if process.poll() is None:
                         process.kill()
-                        timed_out = True
-                        break
-                    time.sleep(0.1)
-                if not timed_out:
-                    status = process.wait(timeout=10)
-            finally:
-                if process.poll() is None:
-                    process.kill()
-                    process.wait()
-                reader.join(timeout=5)
-        if timed_out:
-            raise ScenarioFailure(
-                f"accounts[{account.index}] login timed out",
+                        process.wait()
+                    reader.join(timeout=5)
+            if timed_out:
+                raise ScenarioFailure(
+                    f"accounts[{account.index}] login timed out",
+                    step="login",
+                    item=f"accounts[{account.index}].timeout",
+                    code="LOGIN_TIMEOUT",
+                    detail=format_login_timeout_detail(
+                        challenge_seen=challenge_seen[0],
+                        approval_done=approval_done[0],
+                    ),
+                )
+            stdout.seek(0)
+            completed = subprocess.CompletedProcess(argv, status, stdout.read())
+
+        if approval_errors:
+            raise approval_errors[0]
+        try:
+            result = checked_result_fn(completed, "auth.login.begin")
+        except AssertionError:
+            failure_cls = (
+                RegistryFatalFailure
+                if is_login_registry_unavailable(completed.stdout)
+                else ScenarioFailure
+            )
+            raise failure_cls(
+                f"accounts[{account.index}] login failed",
                 step="login",
-                item=f"accounts[{account.index}].timeout",
-                code="LOGIN_TIMEOUT",
-                detail=format_login_timeout_detail(
+                item=f"accounts[{account.index}].login",
+                code="LOGIN_FAILED",
+                detail=format_login_failure_detail(
+                    completed.stdout,
+                    completed.returncode,
                     challenge_seen=challenge_seen[0],
                     approval_done=approval_done[0],
                 ),
+            ) from None
+
+        identity = result.get("identity")
+        snapshot, device, subject = read_onboarding_identity(home)
+        if (
+            not isinstance(identity, dict)
+            or identity.get("committed") is not True
+            or identity.get("issuer") != profile.issuer
+            or snapshot.issuer != profile.issuer
+            or device is None
+            or subject is None
+            or snapshot.owner != device.owner
+        ):
+            raise ScenarioFailure(
+                f"accounts[{account.index}] login receipt and committed identity disagree",
+                step="login",
+                item=f"accounts[{account.index}].identity",
+                code="IDENTITY_MISMATCH",
             )
-        stdout.seek(0)
-        completed = subprocess.CompletedProcess(argv, status, stdout.read())
-
-    if approval_errors:
-        raise approval_errors[0]
-    try:
-        result = checked_result_fn(completed, "auth.login.begin")
-    except AssertionError:
-        raise ScenarioFailure(
-            f"accounts[{account.index}] login failed",
-            step="login",
-            item=f"accounts[{account.index}].login",
-            code="LOGIN_FAILED",
-            detail=format_login_failure_detail(
-                completed.stdout,
-                completed.returncode,
-                challenge_seen=challenge_seen[0],
-                approval_done=approval_done[0],
-            ),
-        ) from None
-
-    identity = result.get("identity")
-    snapshot, device, subject = read_onboarding_identity(home)
-    if (
-        not isinstance(identity, dict)
-        or identity.get("committed") is not True
-        or identity.get("issuer") != profile.issuer
-        or snapshot.issuer != profile.issuer
-        or device is None
-        or subject is None
-        or snapshot.owner != device.owner
-    ):
-        raise ScenarioFailure(
-            f"accounts[{account.index}] login receipt and committed identity disagree",
-            step="login",
-            item=f"accounts[{account.index}].identity",
-            code="IDENTITY_MISMATCH",
+        daemon.node_id = device.device_id
+        daemon.env.update(
+            MOBE_NODE_ID=device.device_id,
+            MOBE_OWNER=snapshot.owner,
+            MOBE_USER_ID=snapshot.user_id,
         )
-    daemon.node_id = device.device_id
-    daemon.env.update(
-        MOBE_NODE_ID=device.device_id,
-        MOBE_OWNER=snapshot.owner,
-        MOBE_USER_ID=snapshot.user_id,
-    )
-    daemon.stop()
-    daemon.wait_stopped()
-    logged = LoggedInIdentity(
-        account_index=account.index,
-        owner=snapshot.owner,
-        user_id=snapshot.user_id,
-        device_id=device.device_id,
-        device=device,
-    )
-    if protected is not None:
-        protected.update(logged.secret_literals())
-    return logged
-
-
-def classify_n1a_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:
-    """Classify an N1a join rejection: MEMBER_CONFLICT is FAIL(KP-365), others FAIL."""
-
-    if code == "MEMBER_CONFLICT":
-        return SegmentVerdict(
-            segment="N1a",
-            status="FAIL(KP-365)",
-            step="join",
-            item=item,
-            code=code,
-            detail="known=KP-365 not-a-regression exit-code=unaffected revisit=P6",
+        if keep_running:
+            use_committed = getattr(daemon, "use_committed_tailcat_identity", None)
+            if callable(use_committed):
+                use_committed(snapshot.owner, snapshot.user_id, profile.issuer)
+        else:
+            daemon.stop()
+            daemon.wait_stopped()
+            reap_bootstrap_daemon(daemon)
+        login_succeeded = True
+        logged = LoggedInIdentity(
+            account_index=account.index,
+            owner=snapshot.owner,
+            user_id=snapshot.user_id,
+            device_id=device.device_id,
+            device=device,
         )
+        if protected is not None:
+            protected.update(logged.secret_literals())
+        return logged
+    finally:
+        if not login_succeeded:
+            try:
+                daemon.stop()
+                daemon.wait_stopped()
+            except Exception:
+                pass
+            reap_bootstrap_daemon(daemon)
+
+
+def classify_s1_join_error(code: str, *, item: str = "org.request") -> SegmentVerdict:
+    """Classify an S1 same-account join rejection as a hard FAIL (KP-365 exemption removed)."""
+
+    normalized = code or "UNCLASSIFIED"
+    detail = "kp365-regression" if normalized == "MEMBER_CONFLICT" else "unexpected-join-failure"
     return SegmentVerdict(
-        segment="N1a",
+        segment="S1",
         status="FAIL",
         step="join",
         item=item,
-        code=code or "UNCLASSIFIED",
-        detail="unexpected-join-failure",
+        code=normalized,
+        detail=detail,
     )
 
 
@@ -734,20 +805,17 @@ def format_result_line(verdict: SegmentVerdict, *, forbidden: Iterable[str] = ()
 
 
 def compute_exit_code(verdicts: Sequence[SegmentVerdict]) -> int:
-    """Return 1 on unexpected FAIL, 3 on BLOCKED, and 0 on PASS (or N1a FAIL(KP-365)).
+    """Return 0 only when every segment is PASS, 1 on any FAIL, and 3 on BLOCKED without FAIL."""
 
-    N1a FAIL(KP-365) carries exit-code=unaffected revisit=P6: it alone does not
-    change the exit code (other segments still can); revisited at personal
-    tailnet P6.
-    """
-
-    if any(v.status == "FAIL" for v in verdicts):
+    if not verdicts:
+        return 1
+    if any(v.status == "FAIL" or v.status.startswith("FAIL(") for v in verdicts):
         return 1
     if any(v.status == "BLOCKED" for v in verdicts):
         return 3
-    if any(v.status == "FAIL(KP-365)" and v.segment != "N1a" for v in verdicts):
-        return 1
-    return 0
+    if all(v.status == "PASS" for v in verdicts):
+        return 0
+    return 1
 
 
 def read_membership_store(home: Path) -> dict[str, Any]:
@@ -891,6 +959,7 @@ def assert_joined_membership_control(
     space_id: str,
     registered_peer_device_id: str,
     registered_peer_derived_keys: Iterable[str] = (),
+    baseline_tailnet_ids: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Positive control: verify inspect_local_membership_state reads joined state as true."""
 
@@ -901,32 +970,29 @@ def assert_joined_membership_control(
         registered_peer_device_id=registered_peer_device_id,
         registered_peer_derived_keys=registered_peer_derived_keys,
     )
+    baseline_set = {tid for tid in baseline_tailnet_ids if isinstance(tid, str) and tid}
+    store = read_membership_store(home)
+    raw_tailnets = store.get("tailnets")
+    tailnets = raw_tailnets if isinstance(raw_tailnets, dict) else {}
+    added_count = len(set(tailnets.keys()) - baseline_set) if baseline_set else state["tailnetCount"]
+    state["addedTailnetCount"] = added_count
+    count_ok = added_count == 1 if baseline_set else state.get("tailnetCount") == 1
     checks: tuple[tuple[str, bool], ...] = (
-        ("tailnetCount", state.get("tailnetCount") == 1),
+        ("tailnetCount", count_ok),
         ("rosterPresent", state.get("rosterPresent") is True),
         ("memberReady", state.get("memberReady") is True),
         ("registeredPeerAdmitted", state.get("registeredPeerAdmitted") is True),
     )
     for field_name, passed in checks:
         if not passed:
-            raise PrerequisiteUnavailable(
-                f"probe-control.{field_name} did not read joined state",
-                item=f"probe-control.{field_name}",
-            )
+            raise PrerequisiteUnavailable(f"probe-control.{field_name} did not read joined state", item=f"probe-control.{field_name}")
     return state
 
 
-def assert_authority_member_active_control(
-    authority_home: Path,
-    space_id: str,
-    device_id: str,
-) -> str:
+def assert_authority_member_active_control(authority_home: Path, space_id: str, device_id: str) -> str:
     """Positive control: verify read_authority_member_state reads 'active' before leave."""
 
     state = read_authority_member_state(authority_home, space_id, device_id)
     if state != "active":
-        raise PrerequisiteUnavailable(
-            "probe-control.authority-member-state did not read active",
-            item="probe-control.authority-member-state",
-        )
+        raise PrerequisiteUnavailable("probe-control.authority-member-state did not read active", item="probe-control.authority-member-state")
     return state

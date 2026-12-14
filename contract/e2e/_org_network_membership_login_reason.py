@@ -14,8 +14,12 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+import time
 from collections.abc import Mapping
 from typing import Any
+
+from mobe.kernel import daemon_request_once
 
 REDACTED = "[redacted]"
 _UPPER_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{1,63}", re.ASCII)
@@ -170,3 +174,86 @@ def format_edge_challenge_detail(status: object) -> str:
     """Format redacted http-status detail for an edge challenge response."""
 
     return f"http-status={sanitize_http_status(status)}"
+
+
+def is_login_registry_unavailable(stdout: str | None) -> bool:
+    """Return True only when mobe login JSON carries the safe ORG_REGISTRY_UNAVAILABLE code."""
+
+    _, payload = _parse_json_object(stdout)
+    if payload is None:
+        return False
+    if payload.get("code") == "ORG_REGISTRY_UNAVAILABLE":
+        return True
+    data = payload.get("data")
+    if isinstance(data, Mapping):
+        failure = data.get("failure")
+        if isinstance(failure, Mapping) and failure.get("code") == "ORG_REGISTRY_UNAVAILABLE":
+            return True
+    return False
+
+
+def reap_bootstrap_daemon(daemon: Any) -> None:
+    """Reap any runner-started ownerless bootstrap daemon process attached to daemon."""
+
+    proc = getattr(daemon, "_e2e_bootstrap_proc", None)
+    if proc is None:
+        return
+    daemon._e2e_bootstrap_proc = None
+    if proc.poll() is None:
+        for action in (
+            lambda: proc.wait(timeout=5),
+            lambda: (proc.terminate(), proc.wait(timeout=3)),
+            lambda: (proc.kill(), proc.wait(timeout=3)),
+        ):
+            try:
+                action()
+                return
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+
+
+def start_bootstrap_daemon_for_login(
+    daemon: Any,
+    *,
+    failure_cls: type[Exception],
+    timeout: float = 30.0,
+) -> Any:
+    """Launch an isolated ownerless bootstrap daemon with pinned forwarding env before login."""
+
+    state_dir = daemon.root / "state"
+    state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    proc = subprocess.Popen(
+        [str(daemon.executable), "daemon", "run", "--json"],
+        env=daemon.env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    daemon._e2e_bootstrap_proc = proc
+    deadline = time.monotonic() + timeout
+    socket_path = state_dir / "daemon.sock"
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            reap_bootstrap_daemon(daemon)
+            raise failure_cls(
+                "isolated bootstrap daemon exited before login",
+                step="login",
+                item="bootstrap.start",
+                code="BOOTSTRAP_START_FAILED",
+            )
+        try:
+            probe = daemon_request_once("ping", {}, socket_path=socket_path, timeout=1.0)
+        except Exception:
+            time.sleep(0.1)
+            continue
+        if isinstance(probe, Mapping) and probe.get("phase") == "bootstrap":
+            return proc
+        time.sleep(0.1)
+    reap_bootstrap_daemon(daemon)
+    raise failure_cls(
+        "isolated bootstrap daemon did not reach bootstrap phase",
+        step="login",
+        item="bootstrap.timeout",
+        code="BOOTSTRAP_START_TIMEOUT",
+    )

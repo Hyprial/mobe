@@ -121,8 +121,8 @@ def test_missing_binaries_block_all_three_segments_and_name_item(
     rc = runner["main"]([])
     assert rc == 3
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 3
-    for seg, line in zip(("N1a", "N1b", "N2"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert "MOBE_TAILCAT_BINARY" in line
 
@@ -132,7 +132,7 @@ def test_missing_binaries_block_all_three_segments_and_name_item(
     rc2 = runner["main"]([])
     assert rc2 == 3
     lines2 = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines2) == 3
+    assert len(lines2) == 10
     assert all("MOBE_TAILCAT_LABRELAY" in line for line in lines2)
 
 
@@ -145,8 +145,8 @@ def test_fewer_than_three_accounts_blocks_all_three_segments_without_leaking_con
     assert rc == 3
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 3
-    for seg, line in zip(("N1a", "N1b", "N2"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert "3" in line and "account" in line.lower()
     combined = captured.out + captured.err
@@ -201,8 +201,8 @@ def test_issuer_and_account_shape_mismatches_block_all_segments_redacted(
     assert rc == 3
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 3
-    for seg, line in zip(("N1a", "N1b", "N2"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert expected_fragment in line
     for secret in (*SENTINEL_SECRETS, "bad-name"):
@@ -256,10 +256,9 @@ def test_unverified_account_email_during_approval_is_blocked_never_fail(
 
 
 def test_imap_env_var_is_never_referenced_by_runner(runner: dict[str, Any], tmp_path: Path) -> None:
-    runner_text = RUNNER.read_text(encoding="utf-8")
-    helper_text = (ROOT / "contract/e2e/_org_network_membership_auth.py").read_text(encoding="utf-8")
-    assert "MOBE_STAGING_IMAP_JSON" not in runner_text
-    assert "MOBE_STAGING_IMAP_JSON" not in helper_text
+    checked = [RUNNER, *sorted((ROOT / "contract/e2e").glob("_org_network_membership_*.py"))]
+    for path in checked:
+        assert "MOBE_STAGING_IMAP_JSON" not in path.read_text(encoding="utf-8"), path.name
     env = _valid_env(tmp_path)
     env["MOBE_STAGING_IMAP_JSON"] = "{not-even-valid"
     config = runner["validate_preconditions"](env)
@@ -267,43 +266,42 @@ def test_imap_env_var_is_never_referenced_by_runner(runner: dict[str, Any], tmp_
 
 
 def test_verdict_mapping_kp365_fail_and_unmet_prerequisite_blocked(runner: dict[str, Any]) -> None:
-    classify_n1a = runner["classify_n1a_join_error"]
+    classify_s1 = runner["classify_s1_join_error"]
     SegmentVerdict = runner["SegmentVerdict"]
     compute_exit_code = runner["compute_exit_code"]
     format_result_line = runner["format_result_line"]
 
-    kp365 = classify_n1a("MEMBER_CONFLICT")
-    assert kp365.status == "FAIL(KP-365)"
+    kp365 = classify_s1("MEMBER_CONFLICT")
+    assert kp365.segment == "S1"
+    assert kp365.status == "FAIL"
     assert kp365.step == "join"
     assert kp365.code == "MEMBER_CONFLICT"
     kp365_line = format_result_line(kp365)
-    assert kp365_line.startswith("RESULT N1a FAIL(KP-365) ")
-    assert "MEMBER_CONFLICT" in kp365_line and "KP-365" in kp365_line
-    assert kp365_line.endswith("known=KP-365 not-a-regression exit-code=unaffected revisit=P6")
+    assert kp365_line.startswith("RESULT S1 FAIL ")
+    assert "MEMBER_CONFLICT" in kp365_line
+    assert "FAIL(KP-365)" not in kp365_line
+    assert "exit-code=unaffected" not in kp365_line
+    assert "revisit=P6" not in kp365_line
 
-    other = classify_n1a("ORG_REQUESTS_CLOSED")
+    other = classify_s1("ORG_REQUESTS_CLOSED")
     assert other.status == "FAIL"
     assert other.step == "join"
     assert other.code == "ORG_REQUESTS_CLOSED"
     other_line = format_result_line(other)
-    assert other_line.startswith("RESULT N1a FAIL ")
+    assert other_line.startswith("RESULT S1 FAIL ")
     assert "FAIL(KP-365)" not in other_line
-    assert "exit-code=unaffected" not in other_line
-    assert "revisit=P6" not in other_line
 
-    n1b_fail = SegmentVerdict("N1b", "FAIL", step="step3-probe", item="probe-a-to-b", code="PROBE_TIMEOUT")
-    n2_blocked = runner["blocked_for_prerequisite"]("N2", "N1b")
-    assert n2_blocked.status == "BLOCKED"
-    assert format_result_line(n2_blocked).startswith("RESULT N2 BLOCKED ")
-    assert "N1b" in format_result_line(n2_blocked)
+    s6_fail = SegmentVerdict("S6", "FAIL", step="step3-probe", item="probe-a-to-b", code="PROBE_TIMEOUT")
+    s2_blocked = runner["blocked_for_prerequisite"]("S2", "default-org")
+    assert s2_blocked.status == "BLOCKED"
+    assert format_result_line(s2_blocked).startswith("RESULT S2 BLOCKED ")
+    assert "default-org" in format_result_line(s2_blocked)
 
-    n1a_pass = SegmentVerdict("N1a", "PASS")
-    n1b_pass = SegmentVerdict("N1b", "PASS")
-    n2_pass = SegmentVerdict("N2", "PASS")
-    assert compute_exit_code([n1a_pass, n1b_pass, n2_pass]) == 0
-    assert compute_exit_code([kp365, n1b_pass, n2_pass]) == 0
-    assert compute_exit_code([kp365, n1b_fail, n2_blocked]) == 1
-    assert compute_exit_code([kp365, n1b_pass, n2_blocked]) == 3
+    all_pass = [SegmentVerdict(seg, "PASS") for seg in runner["SEGMENT_NAMES"]]
+    assert compute_exit_code(all_pass) == 0
+    assert compute_exit_code([kp365, *all_pass[1:]]) == 1
+    assert compute_exit_code([kp365, s6_fail, s2_blocked]) == 1
+    assert compute_exit_code([all_pass[0], s2_blocked, *all_pass[2:]]) == 3
 
 
 def test_evidence_and_output_redact_all_account_and_secret_sentinels(
@@ -311,6 +309,7 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
 ) -> None:
     env = _valid_env(tmp_path)
     artifacts = _apply_env(monkeypatch, env, tmp_path)
+    v2_sentinel = "mobe-org:v2:eyJ0ZXN0Ijoic2VudGluZWwifQ"
 
     def fake_execute(config: Any) -> tuple[list[Any], dict[str, Any], set[str]]:
         SegmentVerdict = runner["SegmentVerdict"]
@@ -318,34 +317,30 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
             "SENTINEL-OTP-424242",
             "sentinel-bearer-token-xyz",
             "sentinel-private-key-pem",
+            v2_sentinel,
         }
-        base_kp365 = runner["classify_n1a_join_error"]("MEMBER_CONFLICT")
         verdicts = [
             SegmentVerdict(
-                base_kp365.segment,
-                base_kp365.status,
-                step=base_kp365.step,
-                item=base_kp365.item,
-                code=base_kp365.code,
+                "S1",
+                "PASS",
                 detail=(
-                    f"{base_kp365.detail} accounts[0] {SENTINEL_ACCOUNTS[0]['email']} "
+                    f"accounts[0] {SENTINEL_ACCOUNTS[0]['email']} "
                     f"{SENTINEL_ACCOUNTS[0]['password']} SENTINEL-OTP-424242"
                 ),
             ),
-            SegmentVerdict(
-                "N1b",
-                "PASS",
-                detail="mobe://join#v3.sentinel-invite-secret sentinel-bearer-token-xyz",
-            ),
-            SegmentVerdict(
-                "N2",
-                "PASS",
-                detail="sentinel-private-key-pem tcSentinelPrivateAddress999",
-            ),
+            SegmentVerdict("S2", "PASS", detail="defaultCount=1"),
+            SegmentVerdict("S3", "PASS", detail=v2_sentinel),
+            SegmentVerdict("S4", "PASS", detail="mobe://join#v3.sentinel-invite-secret sentinel-bearer-token-xyz"),
+            SegmentVerdict("S5", "PASS", detail="s5a-and-s5b=ok"),
+            SegmentVerdict("S6", "PASS", detail="sentinel-private-key-pem tcSentinelPrivateAddress999"),
+            SegmentVerdict("S7", "PASS", detail="accounts=3 devices=5"),
+            SegmentVerdict("S8", "PASS", detail="mode=build durable=ok"),
+            SegmentVerdict("S9", "PASS", detail="mode=live-source durable=ok"),
+            SegmentVerdict("S10", "PASS", detail="fixture=ok"),
         ]
         raw_evidence = {
             "scenario": "E2E-034",
-            "n1a": {
+            "S1": {
                 "uidEqual": True,
                 "deviceIdDiffers": True,
                 "leakedAccount": SENTINEL_ACCOUNTS[0]["email"],
@@ -353,6 +348,7 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
                 "leakedPass": SENTINEL_ACCOUNTS[2]["password"],
                 "leakedCode": "SENTINEL-OTP-424242",
                 "leakedInvite": "mobe://join#v3.sentinel-invite-secret",
+                "leakedV2": v2_sentinel,
                 "leakedToken": "sentinel-bearer-token-xyz",
                 "leakedKey": "sentinel-private-key-pem",
                 "leakedAddr": "tcSentinelPrivateAddress999",
@@ -367,22 +363,19 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
     assert rc == 0
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 3
-    assert result_lines[0].startswith("RESULT N1a FAIL(KP-365) ")
-    assert "exit-code=unaffected" in result_lines[0] and "revisit=P6" in result_lines[0]
-    assert result_lines[1].startswith("RESULT N1b PASS ")
-    assert result_lines[2].startswith("RESULT N2 PASS ")
-    for line in result_lines[1:]:
+    assert len(result_lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), result_lines, strict=True):
+        assert line.startswith(f"RESULT {seg} PASS ")
         assert "exit-code=unaffected" not in line and "revisit=P6" not in line
 
     evidence_files = list(artifacts.glob("e2e-034-evidence-*.json"))
     assert len(evidence_files) == 1
     evidence_text = evidence_files[0].read_text(encoding="utf-8")
     evidence_obj = json.loads(evidence_text)
-    assert evidence_obj["n1a"]["uidEqual"] is True
-    assert evidence_obj["n1a"]["deviceIdDiffers"] is True
+    assert evidence_obj["S1"]["uidEqual"] is True
+    assert evidence_obj["S1"]["deviceIdDiffers"] is True
 
-    for secret in SENTINEL_SECRETS:
+    for secret in (*SENTINEL_SECRETS, v2_sentinel):
         assert secret not in captured.out, f"stdout leaked {secret}"
         assert secret not in captured.err, f"stderr leaked {secret}"
         assert secret not in evidence_text, f"evidence leaked {secret}"
@@ -476,6 +469,52 @@ def test_leave_receipt_tailnet_unchanged_true_fails_naming_step_and_item(
     assert exc_info.value.code == "TAILNET_UNCHANGED_TRUE"
 
 
+def _patch_s1_failure_harness(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    daemon_cls: type[Any],
+) -> None:
+    login_calls = [0]
+
+    def _fake_login(_d: Any, _p: Any, _b: str, acc: Any, **_kw: Any) -> Any:
+        login_calls[0] += 1
+        return SimpleNamespace(
+            account_index=acc.index,
+            owner=f"owner-{acc.index}",
+            user_id=f"ou_{acc.index}",
+            device_id=f"dev-{login_calls[0]}",
+            device=None,
+        )
+
+    main_globals = runner["main"].__globals__
+    s1_globals = main_globals["run_s1"].__globals__
+    SegmentVerdict = runner["SegmentVerdict"]
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(s1_globals, "IsolatedDaemon", daemon_cls)
+    monkeypatch.setitem(s1_globals, "mint_mobe_access_token", lambda *_a, **_kw: "tok-s1-fail")
+    monkeypatch.setitem(s1_globals, "registry_get_default", lambda *_a, **_kw: (404, None))
+    monkeypatch.setitem(s1_globals, "staging_login_account", _fake_login)
+    monkeypatch.setitem(s1_globals, "configure_and_start_daemon", lambda *_a, **_kw: None)
+    monkeypatch.setitem(
+        s1_globals,
+        "capture_home_baseline",
+        lambda *_a, **_kw: SimpleNamespace(tailnet_ids=frozenset(), org_space_ids=frozenset()),
+    )
+    monkeypatch.setitem(s1_globals, "assert_target_group_absent", lambda *_a, **_kw: {"targetRosterPresent": False})
+    monkeypatch.setitem(s1_globals, "probe_neighbors_unreachable", lambda *_a, **_kw: {"reachable": False})
+    for seg_fn, seg_name in (
+        ("_run_s2", "S2"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"),
+        ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10"),
+    ):
+        monkeypatch.setitem(
+            main_globals,
+            seg_fn,
+            lambda *_a, _name=seg_name, **_kw: (SegmentVerdict(_name, "PASS"), {"verdict": "PASS"}),
+        )
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+
+
 def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_three_results(
     runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -503,38 +542,18 @@ def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_thr
         def wait_stopped(self) -> None:
             return None
 
-    login_calls = [0]
-
-    def _fake_login(*_a: Any, **_kw: Any) -> Any:
-        login_calls[0] += 1
-        return SimpleNamespace(
-            account_index=0, owner="owner-0", user_id="ou_0", device_id=f"dev-{login_calls[0]}", device=None,
-        )
-
-    main_globals = runner["main"].__globals__
-    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    monkeypatch.setitem(main_globals, "IsolatedDaemon", _ExplodingDaemon)
-    monkeypatch.setitem(main_globals, "staging_login_account", _fake_login)
-    monkeypatch.setitem(main_globals, "configure_and_start_daemon", lambda *_a, **_kw: None)
-    monkeypatch.setitem(
-        main_globals,
-        "assert_no_peer_state",
-        lambda *_a, **_kw: {"tailnetCount": 0, "rosterPresent": False, "assignedSlotCount": 0, "candidateCount": 0},
-    )
-    monkeypatch.setitem(main_globals, "probe_neighbors_unreachable", lambda *_a, **_kw: {"reachable": False})
-    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
-    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+    _patch_s1_failure_harness(runner, monkeypatch, _ExplodingDaemon)
 
     rc = runner["main"]([])
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 3
-    assert result_lines[0].startswith("RESULT N1a FAIL ")
+    assert len(result_lines) == 10
+    assert result_lines[0].startswith("RESULT S1 FAIL ")
     assert "UNEXPECTED_AssertionError" in result_lines[0]
     assert re.search(
         r"where=_org_network_membership_probes\.create_accepting_root_org:[0-9]+ "
-        r"at=run-org-network-membership\._run_n1a:[0-9]+$",
+        r"at=_org_network_membership_segments_core\.run_s1:[0-9]+$",
         result_lines[0],
     )
     assert str(tmp_path) not in result_lines[0]
@@ -544,7 +563,7 @@ def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_thr
     assert len(evidence_files) == 1
     evidence_text = evidence_files[0].read_text(encoding="utf-8")
     evidence_obj = json.loads(evidence_text)
-    assert result_lines[0].endswith(evidence_obj["N1a"]["detail"])
+    assert result_lines[0].endswith(evidence_obj["S1"]["detail"])
     assert "Traceback" not in evidence_text
     for secret in SENTINEL_SECRETS:
         assert secret not in captured.out
@@ -559,7 +578,6 @@ def test_uncaught_request_port_error_in_segment_uses_public_code_and_hides_messa
 
     env = _valid_env(tmp_path)
     artifacts = _apply_env(monkeypatch, env, tmp_path)
-    main_globals = runner["main"].__globals__
     secret_detail = f"leaked {SENTINEL_ACCOUNTS[2]['email']} {SENTINEL_ACCOUNTS[2]['password']}"
 
     class _PortErrDaemon:
@@ -578,33 +596,14 @@ def test_uncaught_request_port_error_in_segment_uses_public_code_and_hides_messa
         def wait_stopped(self) -> None:
             return None
 
-    login_calls = [0]
-
-    def _fake_login(*_a: Any, **_kw: Any) -> Any:
-        login_calls[0] += 1
-        return SimpleNamespace(
-            account_index=0, owner="owner-0", user_id="ou_0", device_id=f"dev-{login_calls[0]}", device=None,
-        )
-
-    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    monkeypatch.setitem(main_globals, "IsolatedDaemon", _PortErrDaemon)
-    monkeypatch.setitem(main_globals, "staging_login_account", _fake_login)
-    monkeypatch.setitem(main_globals, "configure_and_start_daemon", lambda *_a, **_kw: None)
-    monkeypatch.setitem(
-        main_globals,
-        "assert_no_peer_state",
-        lambda *_a, **_kw: {"tailnetCount": 0, "rosterPresent": False, "assignedSlotCount": 0, "candidateCount": 0},
-    )
-    monkeypatch.setitem(main_globals, "probe_neighbors_unreachable", lambda *_a, **_kw: {"reachable": False})
-    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
-    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+    _patch_s1_failure_harness(runner, monkeypatch, _PortErrDaemon)
 
     rc = runner["main"]([])
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 3
-    assert result_lines[0].startswith("RESULT N1a FAIL ") and "CUSTOM_DAEMON_CODE" in result_lines[0]
+    assert len(result_lines) == 10
+    assert result_lines[0].startswith("RESULT S1 FAIL ") and "CUSTOM_DAEMON_CODE" in result_lines[0]
     assert "UNEXPECTED_" not in result_lines[0]
     evidence_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
     for secret in SENTINEL_SECRETS:
@@ -627,7 +626,7 @@ def test_main_last_resort_catch_emits_three_results_without_traceback_or_secrets
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 3
+    assert len(result_lines) == 10
     assert all("UNEXPECTED_RuntimeError" in line for line in result_lines)
     assert all(
         re.search(
@@ -674,16 +673,17 @@ def test_overall_deadline_preserves_completed_segment_and_fails_unfinished_segme
         def wait_stopped(self) -> None:
             return None
 
-    def fake_n1a(*_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
-        return SegmentVerdict("N1a", "FAIL(KP-365)", step="join", item="org.request", code="MEMBER_CONFLICT"), {"verdict": "FAIL(KP-365)"}
+    def fake_s2(*_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
+        return SegmentVerdict("S2", "PASS"), {"verdict": "PASS"}
 
-    def timeout_inside_n1b(*_a: Any, **_kw: Any) -> Any:
-        raise ScenarioTimeout("deadline fired during N1b", step="deadline", item="overall", code="OVERALL_TIMEOUT")
+    def timeout_inside_s1(*_a: Any, **_kw: Any) -> Any:
+        raise ScenarioTimeout("deadline fired during S1", step="deadline", item="overall", code="OVERALL_TIMEOUT")
 
+    s1_globals = main_globals["run_s1"].__globals__
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    monkeypatch.setitem(main_globals, "IsolatedDaemon", _CleanDaemon)
-    monkeypatch.setitem(main_globals, "_run_n1a", fake_n1a)
-    monkeypatch.setitem(main_globals, "staging_login_account", timeout_inside_n1b)
+    monkeypatch.setitem(s1_globals, "IsolatedDaemon", _CleanDaemon)
+    monkeypatch.setitem(s1_globals, "mint_mobe_access_token", timeout_inside_s1)
+    monkeypatch.setitem(main_globals, "_run_s2", fake_s2)
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: stopped.append("labrelay"))
 
@@ -691,10 +691,11 @@ def test_overall_deadline_preserves_completed_segment_and_fails_unfinished_segme
     assert rc == 1
     assert "labrelay" in stopped and "daemon" in stopped
     result_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 3
-    assert result_lines[0].startswith("RESULT N1a FAIL(KP-365) ")
-    assert result_lines[1].startswith("RESULT N1b FAIL ") and "OVERALL_TIMEOUT" in result_lines[1]
-    assert result_lines[2].startswith("RESULT N2 FAIL ") and "OVERALL_TIMEOUT" in result_lines[2]
+    assert len(result_lines) == 10
+    by_seg = {line.split()[1]: line for line in result_lines}
+    assert by_seg["S2"].startswith("RESULT S2 PASS")
+    for seg in ("S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
+        assert by_seg[seg].startswith(f"RESULT {seg} FAIL ") and "OVERALL_TIMEOUT" in by_seg[seg]
 
 
 def test_positive_controls_block_when_inspectors_cannot_read_joined_or_active_state(
@@ -904,8 +905,7 @@ def test_no_external_doc_references_and_scenario_states_limits() -> None:
     checked_paths = (
         ROOT / ".github/workflows/staging-org-network-e2e.yml",
         ROOT / "contract/e2e/34-org-network-membership-staging.md",
-        ROOT / "contract/e2e/_org_network_membership_auth.py",
-        ROOT / "contract/e2e/_org_network_membership_probes.py",
+        *sorted((ROOT / "contract/e2e").glob("_org_network_membership_*.py")),
         ROOT / "contract/e2e/run-org-network-membership.py",
         ROOT / "tests/tooling/ci/execution/staging/test_staging_org_network_workflow.py",
         ROOT / "tests/integration/e2e/harness/diagnostics/test_e2e034_org_network_membership.py",
@@ -960,19 +960,20 @@ def test_no_failure_preservation_and_disposable_root_removed_on_timeout_and_erro
             def wait_stopped(self) -> None:
                 return None
 
-        def _fake_n1a(root: Path, *_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
+        def _fake_s1(root: Path, *_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
             if mode == "unexpected_error":
-                _RootRecordingDaemon(None, root / "n1a-a")
+                _RootRecordingDaemon(None, root / "s1-a1")
                 raise RuntimeError("boom-outside-segment")
-            return SegmentVerdict("N1a", "PASS"), {"verdict": "PASS"}
+            return SegmentVerdict("S1", "PASS"), {"verdict": "PASS"}
 
-        def _timeout_login(*_a: Any, **_kw: Any) -> Any:
+        def _timeout_mint(*_a: Any, **_kw: Any) -> Any:
             raise ScenarioTimeout("deadline", step="deadline", item="overall", code="OVERALL_TIMEOUT")
 
+        s2_globals = main_globals["run_s2"].__globals__
         monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-        monkeypatch.setitem(main_globals, "IsolatedDaemon", _RootRecordingDaemon)
-        monkeypatch.setitem(main_globals, "_run_n1a", _fake_n1a)
-        monkeypatch.setitem(main_globals, "staging_login_account", _timeout_login)
+        monkeypatch.setitem(s2_globals, "IsolatedDaemon", _RootRecordingDaemon)
+        monkeypatch.setitem(main_globals, "_run_s1", _fake_s1)
+        monkeypatch.setitem(s2_globals, "mint_mobe_access_token", _timeout_mint)
         monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
         monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
 

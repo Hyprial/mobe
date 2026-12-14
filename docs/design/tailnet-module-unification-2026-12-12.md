@@ -195,19 +195,22 @@
   5. **构建：** Python 编译与 wheel/包导入校验（本批分片不改 Go，若触及 sidecar 须追加 Go `build`/`test -race -vet=all`）。
   - 全量 pytest 分片、独立 architecture-review 与 staging E2E（如 E2E-034）作为 `dev` 后续异步/发布验证，不阻断本批分片的启动或快速合入。
 
-## 5. 个人 Tailnet 如何接入（P0–P7）
+## 5. 个人 Tailnet：默认组织（原 P0–P7）
 
-本批归一分片合入后按既定顺序推进个人 Tailnet P0–P7（其中 BetterAuth `dev` staging 服务端与跨仓库 wire golden 紧随 P0–P3、在 mobe P4 客户端之前）。个人 scope 已可通过 `bind(UserCell(uid))` 生成 `Binding(kind="personal", owns_network=True)`，并可直接向同一模块提供 `create`、`invite`、`join`、`leave`、`revoke` 的内部输入；产品触发时机与账号策略全部留在以下已批准个人分片中实施：
+**2026-12-14 裁定，取代原个人 P0–P7 实施顺序（并取代前文第 1–4 节中为独立个人模式预留的 `UserCell`/`personal` 分支排期；前文第 1–4 节保留为分片 1–5 的历史实施依据）。** 组织只有一种普通组织模型：注册或登录后获得的默认组织使用已绑定账号 UID 生成初始名称（UUID UID 使用 `group-personal-<uid>`，其他受支持的 UID 遵循普通组织名称格式和长度限制）。提交后的 OrgFS 目录 `spaceId`（规范 UUID4）是不随显示名称变化的身份标识；子组织使用自身目录 UUID，同时继承根组织 Tailnet。CLI/GUI 公开改名不在本轮范围。默认组织与组组织共用普通根组织的单一 authority、名册租约及 OrgFS 成员文档，加入继续走手工邀请或 `org.request` 与 `org.join`。除已合入的 P0 清理（`#863`）外，下表其余阶段均属分阶段/未来目标行为，在对应分片合入并通过 staging 验收前不视为已上线能力。
 
-| 片 | 在统一 Tailnet 模块上的工作 |
-| --- | --- |
-| P0 | 用两台隔离 daemon 建立未互通、KP-365、担保证明被拒基线，核对目录设备签名公钥来源。 |
-| P1 | 为同一 Go sidecar 后端实现个人模式（每台设备本机 authority，无租约）；用 golden 与 membershiptest 对照基线。 |
-| P2 | user cell 产出担保、撤销保留集与可信设备投影；编码与冲突规则留在 user cell，Tailnet 模块只接收不可变投影。 |
-| P3 | 登录提交、relogin 与 serving 恢复后调用 `bind(UserCell)`、`create` 并经统一 `join` 路径接入候选；重复触发不得再建网。 |
-| P4 | 在 BetterAuth staging 服务端与跨仓库 wire golden 就绪后，任一有权设备经按 uid 分键信箱提供 `invite` 签发与 `join` 兑换数据，扩展 `user.device.list`。 |
-| P5 | `user.device.remove` 正式声明预览/确认，先提交撤销文档，再更新 Zenoh 并调用统一 `revoke`；被移除设备经统一 `leave("local")` 退出。 |
-| P6 | 组织验证并逐代确认担保设备行，将批准设备送入同一网络实现；按原第 8.7 节六项条件关闭 KP-365 并撤掉 N1a 已知失败豁免。 |
-| P7 | 同步个人功能新增的公开字段、方法与文档，安排 staging N3、N4 实测并记录结果。 |
+| 顺序 | 状态 | 范围 |
+| --- | --- | --- |
+| 1. P0 清理 | 已合入 `dev`（`#863`） | 保留 KP-365 的实测回归基线，移除预期个人专用启动及担保准入路径的 `xfail`，修正仍依赖 POSIX 的测试标记。冻结的 P1、P2 分支不合入。 |
+| 2. 源码守卫与中性绑定清理 | 分阶段进行中 | 检查 org 域、Tailnet 模块及 Go membership sidecar，防止重新引入按个人组织或 binding kind 分支的行为和并行的网络生命周期实现；先在现有分支上验证失败，再删除分支并验证通过。根与子空间仍通过网络归属约束共享网络的操作。 |
+| 3. KP-365（同账号多设备加入） | 分阶段进行中 | 同账号的第二台设备可加入根或子组织，由现有 authority 审批（配合签发/移除围栏与同席位对账），保留原有账号席位、角色与组织权限。设备加入继续满足现有身份、传输绑定和租约检查；KP-365 在对应实现与 staging 验收完成前保持未关闭。 |
+| 4. BetterAuth 组织登记与 `mobe-org:v2` 地址切换 | 服务端 PR `#33` 已合入，staging 迁移已核验；客户端验收单列 | 一张 `org` 表登记所有组织（`id` 规范 UUID4、`type` 为 `personal` 或 `group` 且部分唯一索引 `UNIQUE(creator) WHERE type = 'personal'`、不可变已验证 `creator` UID、UTC `created_at`、可空 `join_address` 严格匹配 `org.id` 的 `mobe-org:v2`）；另设 `org_member(org_id, member_uid)` 仅索引人类账号发现关系（带级联删除），agent 成员仅由 OrgFS 管理。OrgFS 保持成员、角色与访问权威；登记写入以账号认证，分类留在 BetterAuth 数据层。`mobe-org:v2:` 编码目录 UUID（含子组织）与 issuer/mailboxId/authorityServerPublic；组织改名不改变 `mobe-org:v2` 地址，仅在邮箱或 authority 密钥变化时替换；切换后 `v1` 地址在版本边界显式拒绝，需重新签发 `mobe-org:v2` 地址，按旧组织名封存的待处理 `org.request` 须重新发起，手工邀请链接保持原格式。 |
+| 5. 登录发现与 OrgFS 优先索引维护 | 目标行为（待客户端集成与 staging 验收） | 登录读取已认证账号创建与人类成员索引的并集（按 UUID 去重），随后走普通 OrgFS 流程。`org.create` 统一先向 BetterAuth 申领 UUID（根组织作目录与 Tailnet ID，子组织作目录 ID 并继承根网）；并发默认组织申领在唯一索引下至多成功一次，落败方与后续登录设备读取胜出记录并经 KP-365 后的普通邀请或 `org.request`/`org.join` 加入。除创建申领外，成员变更一律先提交 OrgFS 再更新发现索引（仅保留席位的设备卸载/撤销保留该对；BetterAuth 不可达时报告失败，申领失败停在分配前，OrgFS 提交后索引写入失败时 OrgFS 仍为权威）。登录对账只用可读且已明确提交的 OrgFS 席位/移除记录修复**已登记**组织的人类索引，缺失或不可读副本按未知处理。确认销毁组织后删除登记行并级联清理索引（销毁期间清空加入地址、在确认删除前保留默认唯一占位；authority 销毁未完成时保留登记并清空地址）。mobe 组织及网络层只接收普通组织所需数据。 |
 
-相关文档：[组织网络成员设计及个人 P0–P7](org-network-membership-2026-12-11.md) · [先审批，后兑换（v8）](tailnet-store-only-redemption-2026-12-12.md) · [Tailcat stdio v8 升级指南](../guides/migration-sidecar-protocol-v8.md) · [N12 v8 验收证据](../evidence/tailnet-v8-acceptance-2026-12-13.md) · [模块依赖规则](module-structure-target-2026-12-03.md) · [已知问题](../reference/known-problems.md) · [Sidecar v8 契约](../../contract/sidecar-tailcat/README.md)。
+上线前的旧组织不会自动回填。是否以及何时选择人工补登既有 OrgFS UUID 或新建组织、以及 `v1` 待处理申请的替换步骤，见运维指南[组织登记上线后处理未登记的旧组织](../guides/operator-guide.md#组织登记上线后处理未登记的旧组织)与[组织地址切换（v1 到 mobe-org:v2）与待处理申请替换](../guides/operator-guide.md#组织地址切换v1-到-mobe-orgv2与待处理申请替换)。
+
+[#838 个人邮箱契约](personal-tailnet-mailbox-contract-2026-12-13.md)已被取代。组织登记复用已发布的 `org.request` 邮箱和邀请路径。独立 BetterAuth 服务仓库的登记 PR `#33` 已合入，运维已核验 staging 的 `0008_org_registry.sql` 迁移；首次完整客户端 staging 场景中的已认证请求用于确认登记 API。验收覆盖同账号双设备加入根/子组织且席位与角色不变、并发首次默认申领仅产出一个根组织、创建与加入组织的发现、兑换前和兑换中移除、独立双账号对照。地址对名称变化的稳定性由 D4 用相同 UUID 与改变后的已认证显示元数据验证，staging 不执行公开改名。在授权运行前，真环境验收项保持 UNKNOWN 或 BLOCKED。
+
+「任意符合条件的设备或账号可被指定为 authority」另有设计草稿 PR #866，实施安排在 0.5.6.1 之后，依次开展显式指定、权限控制及自动 authority 转移，不纳入本轮。
+
+相关文档：[组织网络成员设计](org-network-membership-2026-12-11.md) · [先审批，后兑换（v8）](tailnet-store-only-redemption-2026-12-12.md) · [N12 v8 验收证据](../evidence/tailnet-v8-acceptance-2026-12-13.md) · [已知问题](../reference/known-problems.md) · [Sidecar v8 契约](../../contract/sidecar-tailcat/README.md)。
