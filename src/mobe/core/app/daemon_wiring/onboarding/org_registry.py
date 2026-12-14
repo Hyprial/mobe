@@ -13,8 +13,8 @@ from mobe.core.domain.cells.kinds.org.interface import (
     committed_org_deletion,
     default_create_intent, left_organization_ids, local_organizations, registry_directory_id,
 )
-from mobe.identity import OrgRegistryError, OrgRegistryRecord, OrgRegistryUnavailable, is_canonical_uuid4
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.identity import OrgRegistryError, OrgRegistryRecord, OrgRegistryUnavailable, is_canonical_uuid4, org_space_name
+from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment, keyed_cell_id
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
     claim_and_create_default_org,
 )
@@ -47,7 +47,7 @@ def claim_and_create_default_org_for_app(
 __all__ = ["DefaultOrgClaimOutcome", "claim_and_create_default_org_for_app"]
 
 
-_DEFAULT_NAME = "group-personal"
+_DEFAULT_NAME_PREFIX = "group-personal-"
 _REQUEST_DEADLINE_SECONDS = 30
 _LOCATOR_WAIT_INTERVAL_SECONDS = 0.5
 
@@ -90,9 +90,9 @@ class OrgRegistryLifecycle:
         default = next((row for row in known.values() if row.is_default_for_creator), None)
         local = local_organizations(self.app)
         left = left_organization_ids(self.app)
-        default_name = self._default_creation_name()
         if self.admission.principal() != principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
+        default_name = self._default_creation_name(principal.uid)
         if default is None:
             outcome = self.admission.claim_and_create_default_org(default_name)
             if outcome.created is not None:
@@ -133,15 +133,24 @@ class OrgRegistryLifecycle:
                 if registry.get_join_address(org_id) is not None:
                     registry.upsert_self(org_id)
 
-    def _default_creation_name(self) -> str:
-        name = _DEFAULT_NAME
-        suffix = 2
-        while (record := committed_org_deletion(self.app.mobe_home, name)) is not None:
-            if record.get("phase") != "complete":
-                break
-            name = f"{_DEFAULT_NAME}-{suffix}"
+    def _default_creation_name(self, uid: str) -> str:
+        subject = f"u.{uid}"
+        if not is_user_id_segment(subject):
+            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the account UID is invalid")
+        stem = _DEFAULT_NAME_PREFIX + uid.replace("_", "-", 1)
+        suffix = 1
+        while True:
+            ending = "" if suffix == 1 else f"-{suffix}"
+            try:
+                name = org_space_name(stem + ending)
+            except ValueError:
+                digest = keyed_cell_id("org", f"user:{subject}", "personal-default-name").removeprefix("c.")
+                stem = f"{_DEFAULT_NAME_PREFIX}ou-h-{digest}"
+                name = org_space_name(stem + ending)
+            record = committed_org_deletion(self.app.mobe_home, name)
+            if record is None or record.get("phase") != "complete":
+                return name
             suffix += 1
-        return name
 
     def _reconcile_teardown(self, record: OrgRegistryRecord, local: dict, registry: Any) -> bool:
         replica = local.get(record.org_id)

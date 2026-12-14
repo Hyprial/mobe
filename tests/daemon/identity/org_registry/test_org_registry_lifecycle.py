@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
-from mobe.identity import OrgRegistryRecord, OrgRegistryUnavailable
+from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable, org_space_name
 from mobe.kernel import DaemonRequestError
 
 from .support import UID
@@ -12,11 +12,11 @@ from .test_org_registry_discovery import ORG_ID
 OTHER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 
 
-def record(org_id=ORG_ID, *, default=False, address=None):
-    return OrgRegistryRecord(org_id, "personal" if default else "group", UID, 100, address)
+def record(org_id=ORG_ID, *, default=False, address=None, uid=UID):
+    return OrgRegistryRecord(org_id, "personal" if default else "group", uid, 100, address)
 
 
-def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False):
+def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID):
     from mobe.core.app.daemon_wiring.onboarding import org_registry
 
     monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
@@ -34,12 +34,15 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False):
         delete_self=lambda org_id: calls.append(("delete", org_id)),
         remove_member=lambda org_id, uid: calls.append(("remove", org_id, uid)),
     )
+    principal = MailboxPrincipal("https://issuer.example.invalid", uid, "mutable-display-name", 1)
     admission = SimpleNamespace(
-        app=SimpleNamespace(mobe_home=None, user_issuer="https://issuer.example.invalid", network_isolated=False,
-                            _start_forwarding_supervisor=lambda: None),
-        org_registry_claim=lambda: registry, principal=lambda: UID,
+        app=SimpleNamespace(
+            mobe_home=None, owner=principal.owner, user_issuer=principal.issuer,
+            network_isolated=False, _start_forwarding_supervisor=lambda: None,
+        ),
+        org_registry_claim=lambda: registry, principal=lambda: principal,
         claim_and_create_default_org=lambda org, **kwargs: calls.append(("create", org, kwargs))
-        or SimpleNamespace(org_id=ORG_ID, created={"org": org, "spaceId": ORG_ID}, winning_org=record(default=True)),
+        or SimpleNamespace(org_id=ORG_ID, created={"org": org, "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
         request=lambda address, **_: calls.append(("request", address)) or {"spaceId": ORG_ID},
         address=lambda _: {"address": "verified-address"},
         set_policy=lambda *args: calls.append(("policy", *args)),
@@ -209,7 +212,56 @@ def test_confirmed_default_teardown_releases_uuid_without_reusing_tombstoned_nam
     lifecycle, _, calls = harness(monkeypatch)
     monkeypatch.setattr(
         org_registry, "committed_org_deletion",
-        lambda _, name: {"phase": "complete", "spaceId": OTHER_ID} if name == "group-personal" else None,
+        lambda _, name: {"phase": "complete", "spaceId": OTHER_ID} if name == f"group-personal-{UID}" else None,
     )
     lifecycle.discover()
-    assert ("create", "group-personal-2", {}) in calls
+    assert ("create", f"group-personal-{UID}-2", {}) in calls
+
+
+
+@pytest.mark.parametrize(
+    ("uid", "expected"),
+    [
+        (UID, f"group-personal-{UID}"),
+        (OTHER_ID, f"group-personal-{OTHER_ID}"),
+        ("ou_" + "a" * 16, "group-personal-ou-" + "a" * 16),
+        ("ou_" + "b" * 45, "group-personal-ou-" + "b" * 45),
+    ],
+)
+def test_first_discovery_names_default_from_bound_uid(monkeypatch, uid, expected):
+    lifecycle, _, calls = harness(monkeypatch, uid=uid)
+    lifecycle.discover()
+    assert ("create", expected, {}) in calls
+    assert org_space_name(expected) == expected
+
+
+def test_first_discovery_uses_stable_bounded_name_for_long_feishu_uid(monkeypatch):
+    uid = "ou_" + "a" * 64
+    names = []
+    for subject in (uid, uid, "ou_" + "a" * 63 + "b"):
+        lifecycle, _, calls = harness(monkeypatch, uid=subject)
+        lifecycle.discover()
+        name = next(call[1] for call in calls if isinstance(call, tuple) and call[0] == "create")
+        assert org_space_name(name) == name
+        assert name.startswith("group-personal-ou-h-")
+        names.append(name)
+    assert names[0] == names[1] != names[2]
+
+
+@pytest.mark.parametrize("completed_teardown", [False, True])
+def test_verified_default_resumes_only_matching_named_intent(monkeypatch, completed_teardown):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True)])
+    initial = f"group-personal-{UID}"
+    name = f"{initial}-2" if completed_teardown else initial
+    if completed_teardown:
+        monkeypatch.setattr(
+            org_registry, "committed_org_deletion",
+            lambda _, candidate: {"phase": "complete"} if candidate == initial else None,
+        )
+    monkeypatch.setattr(
+        org_registry, "default_create_intent", lambda _, candidate, org_id: (candidate, org_id) == (name, ORG_ID),
+    )
+    lifecycle.discover()
+    assert ("create", name, {"verified_default_org_id": ORG_ID}) in calls
