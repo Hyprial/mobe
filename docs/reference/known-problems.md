@@ -288,6 +288,10 @@
 | KP-454 | 一批 PR 清理合入后未收到对应头提交的架构评审结论 | 重复（见 KP-450） |
 | KP-455 | GUI 启动 JSON 输出前收到 SIGINT，测试子进程未在 20 秒内退出 | 待核实 |
 | KP-456 | 退役 `INVALID_SESSION_SOURCE` 后，`message.send` HTTP 投影的两项测试摘要仍钉在旧值 | 已修复（unreleased (dev)，#850） |
+| KP-457 | mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件 | 待查；保留原断言 |
+| KP-458 | relogin 集成用例收到公共身份快照不可用 | 已登记为偶发 CI 失败；保留原断言 |
+| KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
+| KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -304,7 +308,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
-| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 发版后增加已有设备担保；核实 2026-12-14 |
+| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | #865 已合入；staging S1 `BLOCKED`，待验收 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定；核实 2026-12-14 |
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份；核实 2026-12-14 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后；核实 2026-12-14 |
@@ -4137,6 +4141,7 @@
   1. 实测：#489（`fix/ci-scripts-sigpipe` → dev）头 `9688bc1a7f`，run 48194000449 第 3 次尝试的 pytest (2) 作业（job 147950348815）`1 failed, 9264 passed, 12 skipped, 1 xfailed, 11 warnings in 644.21s (0:10:44)`，唯一失败即本条，`tests/daemon/harnesses/carrier/headless/test_headless_carrier.py:598: IndexError`。该 PR 只改 CI 脚本，与本测试无关。
   2. 读代码（`src/mobe/core/domain/messaging/dispatch/runtime/offers.py` 的 `offer_sync` 与 `_submit`）：测试把 `_dispatch_agent_timeout_ms` 设为 30。`_submit` 把 offer 交给 dispatch actor 后最多等 30 毫秒的接收应答，等不到就返回 `None`，`offer_sync` 随即以 `DispatchAgentTimeout` 结束，`_dispatch_harness_deliveries()` 返回 0。按源码注释，被接收的命令之后仍会执行。所以在正常调度下，假 harness 在这 30 毫秒内已被调用并阻塞在 `release.wait(2)`，`dispatched` 有一项；分片以 `-n 4` 运行，若 actor 或 harness 调用线程 30 毫秒内没被调度到，返回 0 时 `dispatched` 仍为空，测试在第 598 行读空表。测试只断言返回值为 0，没有等待 harness 真被调用。
   3. 这一推断没有在本机复现，也没有测过 CI 上的调度延迟：UNKNOWN。intg/hc-terminal-backend `96738ced00` 上该测试与 `offers.py` 与 #489 头一致（`git diff` 为空），失败行同为第 598 行。
+  4. 后续观测（2026-12-14）：#865 的 gate 运行 `49201459669`、pytest (2) 作业 `151359776536` 中，同一用例在第 616 行失败；首个 dispatch 断言与结果结算均已通过，但后续投递中没有 `r3`。该次是缺少 `r3` 的断言失败，不是此前的 `IndexError`，不能据此推断旧失败机制。
 - 负责人：hc-terminal-backend 线（乙组随修）。登记：2026-12-09。
 
 ## KP-307 成员载体与 daemon 版本不一致只有载体自己知道：成员视图与 `mobe doctor` 没有信号
@@ -4319,13 +4324,16 @@
 
 ## KP-365 已有成员的第二台设备不能用一次性链接加入
 
-- 决定：发版后增加已有设备担保；核实 2026-12-14
-- 核实依据：登记为发版后增加已有设备担保。`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 仍对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，且 E2E-034 N1a（#633）仍显式记录 `FAIL(KP-365)`。
+- 决定：#865 已合入；staging S1 `BLOCKED`，待验收
+- 原核实依据（2026-12-14）。修复前，`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，E2E-034 N1a（#633）记录 `FAIL(KP-365)`。
 
 - 现象与影响：v3 邀请在首次兑换时绑定 authority 握手认证的派生客户端公钥。新设备自报的用户名已在目标组织的目录、ACL 或角色表中时，准入返回 `MEMBER_CONFLICT`。根组织还检查 Tailcat 成员表。子组织允许父成员使用已绑定的原设备加入。
-- 规避：已有设备可继续使用。目前没有保留原成员资格并授权第二台设备的操作。离开或移除会改变成员资格，不能用来给现有成员增加设备。
+- 修复前的规避：已有设备可继续使用。离开或移除会改变成员资格，不能用来给现有成员增加设备。
 - 残留风险：传输只认证设备密钥，用户名由设备自报。一个尚未加入的 uid 可能被抢先登记；旧版同样缺少 uid 持有证明。
 - 原决定与依据：0.5.5.5 的准入优先保护已有成员及其角色；发版后增加由已入组设备担保新设备的流程。负责人：org-cell 维护线（2026-12-09）。
+- 后续验收（2026-12-14）。#865 已合入同账号设备准入修复。#877 合入后的 E2E-034 staging 运行 `49259043456` 在设备审批及身份提交后于 S2 报 `ORG_REGISTRY_UNAVAILABLE`。#878 补齐脱敏诊断后，运行 `49273569135`（作业 `151597788726`，过滤产物 `16743043978`）确认 S2 为 `FAIL`，原因 `server-error`，HTTP 状态 `500`。两次运行的 S1 均为 `BLOCKED`，尚未验证同账号两台设备加入根组织和子组织时保留原角色及 `addedAt`。#878 的 PR 和合入后 gate（`49272680409`、`49273437826`）均通过，架构评估 `49277281436` 通过。
+- 本地根因与对照。使用 BetterAuth `dev` 提交 `2ddbbfba5f918b969ed66d52e0e41f8df609dd6b`、Wrangler 4.106.0、应用 `0001`–`0008` 的本地 D1 和合成会话，真实 mobe 客户端的 `GET /api/auth/mobe/org-registry/orgs` 返回空列表（200），合法 UUID4 的 `POST` 返回 500。`src/org-registry-store.ts:76` 中 `claimOrg` 向 `org` 插入记录时，D1 对迁移 `0008_org_registry.sql` 中 251 字符的 UUID `GLOB` 报 `LIKE or GLOB pattern too complex`。本地 D1 绑定单独复现了该错误，直接用 SQLite 执行同一合法插入成功。待运维核对 staging Worker 日志以确认同一根因。
+- 待验收。BetterAuth PR #36 的 `0009_org_registry_uuid_check.sql` 保留小写 UUID4 和 `mobe-org:v2:` 约束，以及现有组织、成员、索引和级联删除。真实客户端在应用 `0001`–`0009` 的本地 D1 上通过 6 项检查，包括合法申领 201、地址写入 200、并发申领一条 201 和一条 409，最终仅有一条默认组织记录。待迁移上线后复跑一次 staging。KP-365 以真实 S1 `PASS` 为关闭条件。
 
 ## KP-366 一次性组织邀请携带服务端长期传输 PSK
 
@@ -4919,6 +4927,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 - 现象与影响。#754 的提交 `80c1c5019c5cfd24bb09c89b0096412a250dd9e2` 在 CI 运行 `49004511236` 的作业 `150728800564` 中，`tests/daemon/harnesses/codex/app_server/ownership/test_ownership.py::test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 第 526 行第二次调用 `process.stop()` 时抛出 `RuntimeError: test app-server turn runtime did not drain`，导致分片失败。
 - 依据。该用例设置 `stop_timeout_seconds=0.01`（10 ms）。`src/mobe/core/runtime/harness/streaming/failure.py:96` 在剩余时间内未能排空运行时时抛出异常。测试文件和流式运行时与 dev `55ac85e7b6cdfccb8a242f4817783d9e8f5db9db` 相同。原提交本地焦点测试通过，尚未确认 CI 的触发条件或实际产品影响。
+- 后续观测（2026-12-14）。#865 的 gate 运行 `49209249222`、pytest (4) 作业 `151384811951` 中，同一用例在第 526 行第二次调用 `process.stop()` 时再次从 `src/mobe/core/runtime/harness/streaming/failure.py:96` 抛出 `RuntimeError: test app-server turn runtime did not drain`。该分片有 1 项失败、8,875 项通过、18 项跳过和 12 条告警（1,566.67 s）；#865 未改该测试或相关流式运行时。本次仍只登记复发，不作根因判断。
 - 原规避与决定。保留停止超时和断言，出现同一错误时保留作业日志并单跑该用例核对。由 Codex turn runtime 线负责排查，本次只登记。
 
 ## KP-439 开发工具浮动球遮挡聊天页的「设备」按钮
@@ -5093,3 +5102,38 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。2026-12-13，#848 最终头 `e56ad2ea1dd297863c0ef29d8322e01aca64c672` 的 gate `49138987458` 中，pytest (3) 作业 `151159259823` 有 1 项失败、10,266 项通过、12 项跳过、1 项 XFAIL。失败用例 `tests/daemon/conversations/group_surfaces/test_direct_http_pin.py::test_the_message_send_http_projection_is_unchanged` 的请求属性与必填字段断言通过，OpenAPI operation 和方法条目的 SHA-256 摘要与旧夹具不符。
 - 依据与对照。两项生成对象的差异均来自获准退役的 `INVALID_SESSION_SOURCE`。合入前生成对象重新计算的摘要与原测试常量一致，合入后重新计算的摘要与 CI 报告值一致。已通过的断言覆盖所列请求结构，实际产品与鉴权行为未在本条复验。
 - 原规避与决定。夹具修复由 #850 覆盖，只更新两项摘要，保留请求结构及 HTTP 行为断言。原 dev `818037bbc28ff34c2f4b89876a4e7d8161271b01` 单跑失败用例复现摘要不符；按现行生成器重算并更新后，#850 的 `01e815acf9d9099a756010e0e9461bfc883ff57d` 上该测试文件 3 项均通过。
+
+## KP-457 mount 只读不变式用例第二次观测到额外 SQLite WAL/SHM 文件
+
+- 决定：待查；保留原断言
+
+- 现象与影响。2026-12-14，#852 合入 `dev` 提交 `6e808e37236bf0cfc89b639abfad3c70cd61ebb6` 后的 dev gate 运行 `49146504655` 中，pytest (1) 作业 `151188949024`（`Run the shard`）有 1 项失败、9,963 项通过、50 项跳过、1 项 XFAIL、10 条告警（646.75 s），composite gate 作业 `151194871940` 随之失败（static、actor audit 与 pytest 2–4 通过）。失败用例 `tests/daemon/cells/observability/mount/test_invariants.py::test_mount_reads_preserve_pending_message_sender_grants_and_home` 在第二次观测 home 文件集合时，看到额外的 `state/lifecycle-operations.sqlite3-shm` 与 `state/lifecycle-operations.sqlite3-wal` 两项。该现象与 KP-413（`test_restart_keeps_intent.py` 在 `shutil.copytree` 期间 WAL 文件消失）不同。实际产品影响与触发原因 UNKNOWN。
+- 依据与对照。证据为 dev gate `49146504655` 的 pytest (1) 作业 `151188949024` 失败记录。对照：#852 仅含 N12 验收文档更新（PR 头 `3aa53d24152b2332b8c552c2923cd6ba2a5e52e2`），同一改动的 PR gate `49146184439` 全部四个 pytest 分片及 composite gate 均通过；该失败不在 #852 与 Tailnet 实现范围内。
+- 规避与决定。暂不修改该测试与产品代码（2026-12-14，Tailnet 线按无关观察登记，保留原断言）。由 mount 与 lifecycle-operations 维护者在后续隔离复现中排查只读 mount 路径或后台并发是否会触发 `lifecycle-operations.sqlite3` 的 WAL/SHM 旁路文件，再决定修复范围。
+
+## KP-458 relogin 集成用例收到公共身份快照不可用
+
+- 决定：已登记为偶发 CI 失败；保留原断言
+
+- 现象与影响。2026-12-14，#864 最终头 `94e799da48d6af8c2d7837a38770ec98405fb1b5` 的 PR gate 运行 `49197105214`、pytest (3) 作业 `151345607678` 中，`tests/integration/relogin_daemon/test_one_operation.py::test_relogin_until_serving_completes_without_client_poll` 抛出 `RequestPortError: the public identity snapshot is unavailable`。该分片有 1 项失败、9,063 项通过、20 项跳过和 11 条告警（1,338.60 s），导致该次 gate 失败。实际产品影响与触发原因 UNKNOWN。
+- 依据与对照。#864 未改该用例或用户设备凭据实现。相同测试树 `f9b9e3baa8e78ea568bb5fadf72b0f91d7fb0b65` 的 dev push gate `49197461352` 中，该用例所在 pytest (3) 通过；两次原始 CI 的完整测试计划摘要一致。
+- 隔离复跑。在干净全历史 dev 合并 `796b6781e64895628d7757f0639f9700d4b681e6` 上独立运行该目标 30 次，30/30 通过。每次 JUnit 恰有该用例一项，无失败、跳过或错误，进程均退出 0。
+- 有序分片复跑与决定。同一树按原 CI pytest 参数与 689 个文件的分片 3 顺序运行 5 次。目标 JUnit 5/5 通过，完整分片 5/5 退出 0。复跑环境使用 Python 3.12.16、uv 0.13.8。按非确定性失败登记，根因仍 UNKNOWN。保留原断言，由 relogin/daemon 维护者跟进。
+
+## KP-459 Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定
+
+- 决定：已登记为偶发 CI 失败；保留原断言
+
+- 现象与影响。2026-12-14，#864 合并 `796b6781e64895628d7757f0639f9700d4b681e6` 的 dev push gate 运行 `49197461352`、pytest (1) 作业 `151346765600` 中，`tests/identity/devices/tailnet/discard/test_eligibility.py::test_remote_pending_or_installed_is_never_discardable[unknown]` 报 `AssertionError: remote pending/installed operation lost material`；调用后的文件清单少了两个 staged 项。该分片有 1 项失败、9,780 项通过、45 项跳过、2 项 XFAIL、1 项 XPASS 和 10 条告警（878.04 s），导致该次 gate 失败。实际产品影响与触发原因 UNKNOWN。
+- 依据与对照。#864 未改该用例或用户设备凭据实现。相同测试树 `f9b9e3baa8e78ea568bb5fadf72b0f91d7fb0b65` 的 PR gate `49197105214` 中，该用例所在 pytest (1) 通过；两次原始 CI 的完整测试计划摘要一致。
+- 隔离复跑。在干净全历史 dev 合并 `796b6781e64895628d7757f0639f9700d4b681e6` 上独立运行该参数目标 30 次，30/30 通过。每次 JUnit 恰有该用例一项，无失败、跳过或错误，进程均退出 0。
+- 有序分片复跑与决定。同一树按原 CI pytest 参数与 690 个文件的分片 1 顺序运行 5 次。目标 JUnit 5/5 通过，完整分片 4/5 退出 0。第 4 次有 8 个 `test_wizard_resume.py` 用例因本机签名向导把临时测试目录判为 Git 工作树而失败，目标用例仍通过。复跑环境使用 Python 3.12.16、uv 0.13.8。按非确定性失败登记，根因仍 UNKNOWN。保留原断言，由 Tailnet 凭据维护者跟进。
+
+## KP-460 OrgFS 加入清理用例偶发以 `no-holder-online` 结束
+
+- 决定：已登记为偶发 CI 失败；保留原断言
+
+- 现象与影响。2026-12-14，#871 的 PR gate `49243073254`、pytest (2) 作业 `151494100840` 中，`tests/daemon/orgfs/runtime_state/join_crash/test_join_tail.py::test_a_failed_join_waits_for_a_sync_creation_in_flight` 收到 `no-holder-online`，断言预期为 `not-a-member`。该分片的 9,947 项 JUnit 记录中有 1 项失败、39 项跳过、0 项错误。实际产品影响与触发原因 UNKNOWN。
+- 依据与对照。相同测试树 `38b65bacf25f0b9367d66d4ddad2344e9b9b2357` 的 #871 合入后 gate `49243764183`、pytest (2) 作业 `151506005122` 中，目标用例通过。KP-230 和 KP-436 跟踪的是其他用例。
+- 隔离复跑。在 #869 合并 `f60024b234c0f117faa596db44f407605cb3ab7b`、#871 合并 `c688083b40d611531bd5c7e113db06215ddff87e` 和两次钉定的 `dev`（#872 合并 `32f5d4b78e1dea6c1db6df907766ba3c04750c33` 与 #873 合并 `f9450cec21483cdc4e8286fcefa5fab58d493c10`）上，各启动 30 个独立 pytest 进程运行目标用例，各 30/30 通过。逐份核对 120 份 JUnit，每份仅含目标用例，进程均退出 0。
+- 规避与决定。按 CI 偶发失败登记，保留现有断言。遇到再次失败时，由 OrgFS 运行时维护者先在相同 CI runner 单跑目标，再复跑失败分片并核对 owner 同步就绪、成员查询与清理的顺序。
