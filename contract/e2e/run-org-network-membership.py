@@ -49,7 +49,8 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,12 @@ from _org_network_membership_probes import (  # noqa: E402
     wait_leave_record_present as wait_leave_record_present,
     wait_until as wait_until,
 )
+from _org_network_membership_agent_run import (  # noqa: E402
+    run_s7,
+    run_s8,
+    run_s9,
+    run_s10,
+)
 from _org_network_membership_registry import (  # noqa: E402
     RunDefaultTracker,
 )
@@ -141,7 +148,7 @@ from mobe.daemon import NetworkProfile  # noqa: E402
 
 SCENARIO = "E2E-034"
 OVERALL_TIMEOUT_SECONDS = 1200
-EXECUTION_ORDER = ("S2", "S1", "S3", "S4", "S5", "S6")
+EXECUTION_ORDER = ("S2", "S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
 
 _daemon_request = daemon_request
 _leave_preview_and_confirm = leave_preview_and_confirm
@@ -267,6 +274,38 @@ def _run_s6(
     return run_s6(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
+def _run_s7(
+    root: Path, executable: Path, config: PreconditionConfig, profile: NetworkProfile,
+    derp: dict[str, Any], counter: ProbeCounter, protected: set[str],
+    *, default_tracker: RunDefaultTracker | None = None,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return run_s7(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+
+
+def _run_s8(
+    root: Path, executable: Path, config: PreconditionConfig, profile: NetworkProfile,
+    derp: dict[str, Any], counter: ProbeCounter, protected: set[str],
+    *, default_tracker: RunDefaultTracker | None = None,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return run_s8(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+
+
+def _run_s9(
+    root: Path, executable: Path, config: PreconditionConfig, profile: NetworkProfile,
+    derp: dict[str, Any], counter: ProbeCounter, protected: set[str],
+    *, default_tracker: RunDefaultTracker | None = None,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return run_s9(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+
+
+def _run_s10(
+    root: Path, executable: Path, config: PreconditionConfig, profile: NetworkProfile,
+    derp: dict[str, Any], counter: ProbeCounter, protected: set[str],
+    *, default_tracker: RunDefaultTracker | None = None,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return run_s10(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+
+
 def _invoke_segment(
     fn: Callable[..., tuple[SegmentVerdict, dict[str, Any]]],
     root: Path,
@@ -291,6 +330,16 @@ def _invoke_segment(
     return fn(root, executable, config, profile, derp, counter, protected)
 
 
+@contextmanager
+def _scrubbed_accounts_env() -> Iterator[None]:
+    previous = os.environ.pop("MOBE_STAGING_ACCOUNTS_JSON", None)
+    try:
+        yield
+    finally:
+        if previous is not None:
+            os.environ["MOBE_STAGING_ACCOUNTS_JSON"] = previous
+
+
 def _execute_staging(
     config: PreconditionConfig,
 ) -> tuple[list[SegmentVerdict], dict[str, Any], set[str]]:
@@ -298,77 +347,82 @@ def _execute_staging(
     _run_context["executable"] = executable
     profile = NetworkProfile(org="e2e-034", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
     protected: set[str] = set(config.secret_literals())
-    labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
-    counter = ProbeCounter()
-    default_tracker = RunDefaultTracker()
-    evidence: dict[str, Any] = {
-        "scenario": SCENARIO,
-        "sha": _git_sha(),
-        "executionOrder": list(EXECUTION_ORDER),
-        "sweepPeriodSeconds": AUTHORITY_SWEEP_PERIOD_SECONDS,
-        "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
-    }
-    completed: dict[str, SegmentVerdict] = {}
-    segment_runners: tuple[tuple[str, Callable[..., tuple[SegmentVerdict, dict[str, Any]]]], ...] = (
-        ("S2", _run_s2),
-        ("S1", _run_s1),
-        ("S3", _run_s3),
-        ("S4", _run_s4),
-        ("S5", _run_s5),
-        ("S6", _run_s6),
-    )
-    try:
-        with tempfile.TemporaryDirectory(
-            prefix=f"mobe-{SCENARIO.lower()}-",
-            dir=short_temp_root(),
-        ) as temporary:
-            root = Path(temporary)
-            _run_context["run_root"] = root
-            for idx, (seg_name, fn) in enumerate(segment_runners):
-                verdict, seg_evidence = _invoke_segment(
-                    fn, root, executable, config, profile, derp, counter, protected, default_tracker,
-                )
-                completed[seg_name] = verdict
-                evidence[seg_name] = seg_evidence
-                if verdict.extra.get("stopRun") is True or seg_evidence.get("stopRun") is True:
-                    stop_reason = str(
-                        verdict.extra.get("stopReason")
-                        or seg_evidence.get("stopReason")
-                        or "registry_unavailable"
+    with _scrubbed_accounts_env():
+        labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
+        counter = ProbeCounter()
+        default_tracker = RunDefaultTracker()
+        evidence: dict[str, Any] = {
+            "scenario": SCENARIO,
+            "sha": _git_sha(),
+            "executionOrder": list(EXECUTION_ORDER),
+            "sweepPeriodSeconds": AUTHORITY_SWEEP_PERIOD_SECONDS,
+            "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
+        }
+        completed: dict[str, SegmentVerdict] = {}
+        segment_runners: tuple[tuple[str, Callable[..., tuple[SegmentVerdict, dict[str, Any]]]], ...] = (
+            ("S2", _run_s2),
+            ("S1", _run_s1),
+            ("S3", _run_s3),
+            ("S4", _run_s4),
+            ("S5", _run_s5),
+            ("S6", _run_s6),
+            ("S7", _run_s7),
+            ("S8", _run_s8),
+            ("S9", _run_s9),
+            ("S10", _run_s10),
+        )
+        try:
+            with tempfile.TemporaryDirectory(
+                prefix=f"mobe-{SCENARIO.lower()}-",
+                dir=short_temp_root(),
+            ) as temporary:
+                root = Path(temporary)
+                _run_context["run_root"] = root
+                for idx, (seg_name, fn) in enumerate(segment_runners):
+                    verdict, seg_evidence = _invoke_segment(
+                        fn, root, executable, config, profile, derp, counter, protected, default_tracker,
                     )
-                    if stop_reason == "teardown_outcome_unknown":
-                        rem_item, rem_code = "teardown", "TEARDOWN_OUTCOME_UNKNOWN"
-                    elif stop_reason == "registry_outcome_unknown":
-                        rem_item, rem_code = "org-registry", "REGISTRY_OUTCOME_UNKNOWN"
-                    else:
-                        stop_reason = "registry_unavailable"
-                        rem_item, rem_code = "org-registry", "REGISTRY_UNAVAILABLE"
-                    evidence["stoppedEarlyAfter"] = seg_name
-                    evidence["stopReason"] = stop_reason
-                    for rem_name, _rem_fn in segment_runners[idx + 1 :]:
-                        completed[rem_name] = SegmentVerdict(
-                            rem_name,
-                            "BLOCKED",
-                            step="precondition",
-                            item=rem_item,
-                            code=rem_code,
-                            detail=f"stopped-after={seg_name}",
+                    completed[seg_name] = verdict
+                    evidence[seg_name] = seg_evidence
+                    if verdict.extra.get("stopRun") is True or seg_evidence.get("stopRun") is True:
+                        stop_reason = str(
+                            verdict.extra.get("stopReason")
+                            or seg_evidence.get("stopReason")
+                            or "registry_unavailable"
                         )
-                        evidence[rem_name] = {
-                            "verdict": "BLOCKED",
-                            "code": rem_code,
-                            "stoppedAfter": seg_name,
-                        }
-                    break
-            ordered_verdicts = [completed[seg] for seg in SEGMENT_NAMES]
-        return ordered_verdicts, redact_structure(evidence, protected), protected
-    except ScenarioTimeout as timeout_err:
-        timeout_err.completed_verdicts = dict(completed)  # type: ignore[attr-defined]
-        timeout_err.partial_evidence = redact_structure(evidence, protected)  # type: ignore[attr-defined]
-        timeout_err.extra_protected = set(protected)  # type: ignore[attr-defined]
-        raise
-    finally:
-        TAILCAT["_stop_labrelay"](labrelay)
+                        if stop_reason == "teardown_outcome_unknown":
+                            rem_item, rem_code = "teardown", "TEARDOWN_OUTCOME_UNKNOWN"
+                        elif stop_reason == "registry_outcome_unknown":
+                            rem_item, rem_code = "org-registry", "REGISTRY_OUTCOME_UNKNOWN"
+                        else:
+                            stop_reason = "registry_unavailable"
+                            rem_item, rem_code = "org-registry", "REGISTRY_UNAVAILABLE"
+                        evidence["stoppedEarlyAfter"] = seg_name
+                        evidence["stopReason"] = stop_reason
+                        for rem_name, _rem_fn in segment_runners[idx + 1 :]:
+                            completed[rem_name] = SegmentVerdict(
+                                rem_name,
+                                "BLOCKED",
+                                step="precondition",
+                                item=rem_item,
+                                code=rem_code,
+                                detail=f"stopped-after={seg_name}",
+                            )
+                            evidence[rem_name] = {
+                                "verdict": "BLOCKED",
+                                "code": rem_code,
+                                "stoppedAfter": seg_name,
+                            }
+                        break
+                ordered_verdicts = [completed[seg] for seg in SEGMENT_NAMES]
+            return ordered_verdicts, redact_structure(evidence, protected), protected
+        except ScenarioTimeout as timeout_err:
+            timeout_err.completed_verdicts = dict(completed)  # type: ignore[attr-defined]
+            timeout_err.partial_evidence = redact_structure(evidence, protected)  # type: ignore[attr-defined]
+            timeout_err.extra_protected = set(protected)  # type: ignore[attr-defined]
+            raise
+        finally:
+            TAILCAT["_stop_labrelay"](labrelay)
 
 
 def _write_evidence(evidence: Mapping[str, Any], forbidden: Sequence[str]) -> Path | None:
@@ -403,7 +457,7 @@ def _with_deadline(seconds: int, body: Callable[[], int]) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Validate staging preconditions, run S1..S6, emit six RESULT lines and filtered evidence."""
+    """Validate staging preconditions, run S1..S10, emit ten RESULT lines and filtered evidence."""
 
     _ = argv
     forbidden: list[str] = []

@@ -816,8 +816,8 @@ def test_main_top_level_unexpected_oserror_emits_public_tokens_only_and_hides_pa
     assert rc == 1
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
-    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} FAIL ")
 
     evidence_obj = json.loads(next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8"))

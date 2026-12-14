@@ -123,7 +123,7 @@ def _check_schema_or_v2_request(method: str, params: dict[str, Any]) -> None:
 
 def test_f2_segment_names_and_kp365_exemption_removed() -> None:
     runner = runpy.run_path(str(RUNNER))
-    assert runner["SEGMENT_NAMES"] == ("S1", "S2", "S3", "S4", "S5", "S6")
+    assert runner["SEGMENT_NAMES"] == ("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10")
     SegmentVerdict = runner["SegmentVerdict"]
     compute_exit_code = runner["compute_exit_code"]
     classify_s1 = runner["classify_s1_join_error"]

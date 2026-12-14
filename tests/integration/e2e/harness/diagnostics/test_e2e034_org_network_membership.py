@@ -121,8 +121,8 @@ def test_missing_binaries_block_all_three_segments_and_name_item(
     rc = runner["main"]([])
     assert rc == 3
     lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
-    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert "MOBE_TAILCAT_BINARY" in line
 
@@ -132,7 +132,7 @@ def test_missing_binaries_block_all_three_segments_and_name_item(
     rc2 = runner["main"]([])
     assert rc2 == 3
     lines2 = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines2) == 6
+    assert len(lines2) == 10
     assert all("MOBE_TAILCAT_LABRELAY" in line for line in lines2)
 
 
@@ -145,8 +145,8 @@ def test_fewer_than_three_accounts_blocks_all_three_segments_without_leaking_con
     assert rc == 3
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
-    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert "3" in line and "account" in line.lower()
     combined = captured.out + captured.err
@@ -201,8 +201,8 @@ def test_issuer_and_account_shape_mismatches_block_all_segments_redacted(
     assert rc == 3
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
-    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), lines, strict=True):
+    assert len(lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), lines, strict=True):
         assert line.startswith(f"RESULT {seg} BLOCKED ")
         assert expected_fragment in line
     for secret in (*SENTINEL_SECRETS, "bad-name"):
@@ -333,6 +333,10 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
             SegmentVerdict("S4", "PASS", detail="mobe://join#v3.sentinel-invite-secret sentinel-bearer-token-xyz"),
             SegmentVerdict("S5", "PASS", detail="s5a-and-s5b=ok"),
             SegmentVerdict("S6", "PASS", detail="sentinel-private-key-pem tcSentinelPrivateAddress999"),
+            SegmentVerdict("S7", "PASS", detail="accounts=3 devices=5"),
+            SegmentVerdict("S8", "PASS", detail="mode=build durable=ok"),
+            SegmentVerdict("S9", "PASS", detail="mode=live-source durable=ok"),
+            SegmentVerdict("S10", "PASS", detail="fixture=ok"),
         ]
         raw_evidence = {
             "scenario": "E2E-034",
@@ -359,8 +363,8 @@ def test_evidence_and_output_redact_all_account_and_secret_sentinels(
     assert rc == 0
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 6
-    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6"), result_lines, strict=True):
+    assert len(result_lines) == 10
+    for seg, line in zip(("S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"), result_lines, strict=True):
         assert line.startswith(f"RESULT {seg} PASS ")
         assert "exit-code=unaffected" not in line and "revisit=P6" not in line
 
@@ -498,7 +502,10 @@ def _patch_s1_failure_harness(
     )
     monkeypatch.setitem(s1_globals, "assert_target_group_absent", lambda *_a, **_kw: {"targetRosterPresent": False})
     monkeypatch.setitem(s1_globals, "probe_neighbors_unreachable", lambda *_a, **_kw: {"reachable": False})
-    for seg_fn, seg_name in (("_run_s2", "S2"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+    for seg_fn, seg_name in (
+        ("_run_s2", "S2"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"),
+        ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10"),
+    ):
         monkeypatch.setitem(
             main_globals,
             seg_fn,
@@ -541,7 +548,7 @@ def test_uncaught_command_assertion_error_with_secrets_never_leaks_and_emits_thr
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 6
+    assert len(result_lines) == 10
     assert result_lines[0].startswith("RESULT S1 FAIL ")
     assert "UNEXPECTED_AssertionError" in result_lines[0]
     assert re.search(
@@ -595,7 +602,7 @@ def test_uncaught_request_port_error_in_segment_uses_public_code_and_hides_messa
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 6
+    assert len(result_lines) == 10
     assert result_lines[0].startswith("RESULT S1 FAIL ") and "CUSTOM_DAEMON_CODE" in result_lines[0]
     assert "UNEXPECTED_" not in result_lines[0]
     evidence_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
@@ -619,7 +626,7 @@ def test_main_last_resort_catch_emits_three_results_without_traceback_or_secrets
     assert rc == 1
     captured = capsys.readouterr()
     result_lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 6
+    assert len(result_lines) == 10
     assert all("UNEXPECTED_RuntimeError" in line for line in result_lines)
     assert all(
         re.search(
@@ -684,10 +691,10 @@ def test_overall_deadline_preserves_completed_segment_and_fails_unfinished_segme
     assert rc == 1
     assert "labrelay" in stopped and "daemon" in stopped
     result_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
-    assert len(result_lines) == 6
+    assert len(result_lines) == 10
     by_seg = {line.split()[1]: line for line in result_lines}
     assert by_seg["S2"].startswith("RESULT S2 PASS")
-    for seg in ("S1", "S3", "S4", "S5", "S6"):
+    for seg in ("S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
         assert by_seg[seg].startswith(f"RESULT {seg} FAIL ") and "OVERALL_TIMEOUT" in by_seg[seg]
 
 

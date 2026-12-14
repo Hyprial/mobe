@@ -224,12 +224,11 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: executable)
     monkeypatch.setitem(real_login.__globals__, "start_bootstrap_daemon_for_login", lambda _d: None)
-    monkeypatch.setitem(core_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
-    monkeypatch.setitem(core_globals, "registry_get_default", lambda *_a, **_k: (404, None))
-    monkeypatch.setitem(core_globals, "staging_login_account", login_with_noop_approval)
-    monkeypatch.setitem(reg_globals, "staging_login_account", login_with_noop_approval)
-    monkeypatch.setitem(reg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
-    monkeypatch.setitem(reg_globals, "registry_get_default", lambda *_a, **_k: (404, None))
+    agent_globals = main_globals["run_s7"].__globals__
+    for g in (core_globals, reg_globals, agent_globals):
+        monkeypatch.setitem(g, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
+        monkeypatch.setitem(g, "registry_get_default", lambda *_a, **_k: (404, None))
+        monkeypatch.setitem(g, "staging_login_account", login_with_noop_approval)
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
 
@@ -237,7 +236,7 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
     assert rc == 1
     captured = capsys.readouterr()
     lines = [line for line in captured.out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
+    assert len(lines) == 10
     s1_line = lines[0]
     assert s1_line.startswith("RESULT S1 FAIL step=login item=accounts[0].login code=LOGIN_FAILED ")
     expected_tail = (
@@ -527,14 +526,19 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
         return _run
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    for k, s, accs in (("_run_s2", "S2", (0,)), ("_run_s1", "S1", (0, 1)), ("_run_s3", "S3", (0, 1)), ("_run_s4", "S4", (0, 2)), ("_run_s5", "S5", (0, 1)), ("_run_s6", "S6", (0, 1, 2))):
+    for k, s, accs in (
+        ("_run_s2", "S2", (0,)), ("_run_s1", "S1", (0, 1)), ("_run_s3", "S3", (0, 1)),
+        ("_run_s4", "S4", (0, 2)), ("_run_s5", "S5", (0, 1)), ("_run_s6", "S6", (0, 1, 2)),
+        ("_run_s7", "S7", (0, 1, 2)), ("_run_s8", "S8", (0, 1)), ("_run_s9", "S9", (0, 1)), ("_run_s10", "S10", ()),
+    ):
         monkeypatch.setitem(main_globals, k, _make_stub_segment(s, accs))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), labrelay_derp))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
 
     verdicts, evidence, _protected = main_globals["_execute_staging"](config)
-    assert execution_log == ["S2", "S1", "S3", "S4", "S5", "S6"] and [v.segment for v in verdicts] == ["S1", "S2", "S3", "S4", "S5", "S6"]
-    assert evidence.get("executionOrder") == ["S2", "S1", "S3", "S4", "S5", "S6"] and all(v.status == "PASS" for v in verdicts)
+    exp_exec = ["S2", "S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"]
+    assert execution_log == exp_exec and [v.segment for v in verdicts] == list(runner["SEGMENT_NAMES"])
+    assert evidence.get("executionOrder") == exp_exec and all(v.status == "PASS" for v in verdicts)
     assert all(item["derp"] == labrelay_derp for item in login_envs) and deleted_on_daemon == [("s2-d2", "11111111-1111-4111-8111-111111111111")]
 
     tracker = main_globals["RunDefaultTracker"]()
@@ -704,7 +708,10 @@ def test_stop_on_first_registry_error_halts_later_segments_with_cleanup_and_reda
             return runner["SegmentVerdict"](seg_name, "PASS"), {"verdict": "PASS"}
         return _run
 
-    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+    for key, seg in (
+        ("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"),
+        ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10"),
+    ):
         monkeypatch.setitem(main_globals, key, _forbidden_later(seg))
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
@@ -747,10 +754,10 @@ def test_stop_on_first_registry_error_halts_later_segments_with_cleanup_and_reda
     assert later_segments_called == []
     out = capsys.readouterr().out
     lines = [line for line in out.splitlines() if line.startswith("RESULT ")]
-    assert len(lines) == 6
+    assert len(lines) == 10
     by_seg = {line.split()[1]: line for line in lines}
     assert by_seg["S2"].startswith("RESULT S2 FAIL ")
-    for rem in ("S1", "S3", "S4", "S5", "S6"):
+    for rem in ("S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ")
         assert "REGISTRY_UNAVAILABLE" in by_seg[rem]
         assert "stopped-after=S2" in by_seg[rem]
@@ -792,7 +799,7 @@ def test_fatal_teardown_after_nonfatal_primary_stops_later_segments_and_skips_re
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
     monkeypatch.setitem(main_globals, "_run_s2", lambda *_a, **_k: (runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}))
-    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10")):
         monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
@@ -815,7 +822,7 @@ def test_fatal_teardown_after_nonfatal_primary_stops_later_segments_and_skips_re
     out = capsys.readouterr().out
     by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
     assert by_seg["S1"].startswith("RESULT S1 FAIL ")
-    for rem in ("S3", "S4", "S5", "S6"):
+    for rem in ("S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "REGISTRY_UNAVAILABLE" in by_seg[rem] and "stopped-after=S1" in by_seg[rem]
     ev_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
     ev = json.loads(ev_text)
@@ -859,7 +866,7 @@ def test_s2_concurrent_login_prioritizes_fatal_registry_error_and_skips_teardown
         return 404, None
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10")):
         monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
@@ -877,7 +884,7 @@ def test_s2_concurrent_login_prioritizes_fatal_registry_error_and_skips_teardown
     out = capsys.readouterr().out
     by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
     assert by_seg["S2"].startswith("RESULT S2 FAIL ") and "ORG_REGISTRY_UNAVAILABLE" in by_seg["S2"]
-    for rem in ("S1", "S3", "S4", "S5", "S6"):
+    for rem in ("S1", "S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "stopped-after=S2" in by_seg[rem]
 
 
@@ -919,7 +926,7 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
     monkeypatch.setitem(main_globals, "_run_s2", lambda *_a, **_k: (runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}))
-    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10")):
         monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
@@ -944,7 +951,7 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
     out = capsys.readouterr().out
     by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
     assert by_seg["S1"].startswith("RESULT S1 FAIL ")
-    for rem in ("S3", "S4", "S5", "S6"):
+    for rem in ("S3", "S4", "S5", "S6", "S7", "S8", "S9", "S10"):
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "TEARDOWN_OUTCOME_UNKNOWN" in by_seg[rem] and "stopped-after=S1" in by_seg[rem] and "REGISTRY_UNAVAILABLE" not in by_seg[rem]
     ev_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
     ev = json.loads(ev_text)
