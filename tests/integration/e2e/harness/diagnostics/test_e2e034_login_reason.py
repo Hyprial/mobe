@@ -227,6 +227,8 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: executable)
     monkeypatch.setitem(real_login.__globals__, "start_bootstrap_daemon_for_login", lambda _d: None)
+    defaults_globals = main_globals["RunDefaultTracker"].cleanup_run_created_default.__globals__
+    monkeypatch.setitem(defaults_globals, "registry_get_default", lambda *_a, **_k: (404, None))
     agent_globals = main_globals["run_s7"].__globals__
     for g in (core_globals, reg_globals, agent_globals):
         monkeypatch.setitem(g, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
