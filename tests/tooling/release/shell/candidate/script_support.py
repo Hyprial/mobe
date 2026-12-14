@@ -38,8 +38,10 @@ with a directory (an append that fails for every user, root included).
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from tests.tooling.release.shell.support import ROOT
@@ -62,7 +64,13 @@ FAKE_PRELUDE = (
     'if [ -n "${FAKE_LOG:-}" ]; then printf "%s UV_PYTHON=%s visible=%s\\n" "$(basename "$0")" "${UV_PYTHON-unset}" "$(compgen -v | grep -E \'^(APPLE_|TAURI_SIGNING|MOBE_SIGN_BUNDLE)\' | tr \'\\n\' , || true)" >> "${FAKE_LOG}.env"; fi\n'
     'fail() { case " ${FAKE_FAIL:-} " in *" $1 "*) echo "fake $1 failure"; exit 3 ;; esac; }\n'
 )
-FAKE_UV = FAKE_PRELUDE + r"""
+VERSION_HELPER = shlex.quote(str(SCRIPT.with_name("client_packaging_manifest.py")))
+FAKE_UV = FAKE_PRELUDE + f"""
+if [ "${{7:-}}" = desktop-version-config ]; then
+  shift 6
+  exec {shlex.quote(sys.executable)} -I {VERSION_HELPER} "$@"
+fi
+""" + r"""
 if [ "$1" = --version ]; then
   echo "uv ${FAKE_UV_VERSION:-0.11.7} (a1b2c3d4e 2026-11-01 aarch64-apple-darwin)"
   exit 0

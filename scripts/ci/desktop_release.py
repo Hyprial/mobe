@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Attach verified formal macOS client assets to an existing version Release.
+"""Attach verified desktop client assets to an existing version Release.
 
-Decision record (Gap 4, D11/D12): this is orchestration only. Admission binds
-both version and stable tags to one dev commit, hashes the same-version five
-wheels against their exact checksum manifest, and requires that manifest on
-both the stable Release and its public URL. Dispatch has fixed
-stable/formal/macos inputs. Publication accepts only that successful run and
-requires its unexpired run-attempt bundle artifact to equal the signed
-prerelease's four assets byte-for-byte before validating and attaching them.
-Identical target bytes are skipped; different bytes stop all writes. A supplied
-run id resumes the same verification path after a timeout or partial attachment.
+Decision record (Gap 4, D11/D12; extended 2026-12-14): this is orchestration
+only. Admission binds the version and stable tags to one dev commit and checks
+all five stable wheels and their checksum manifest. One fixed desktop dispatch
+uses formal signing for macOS and unsigned builds for Windows and Linux.
+Publication requires the successful run's unexpired run-attempt artifact to
+match every prerelease asset byte-for-byte. Identical target bytes are skipped;
+different bytes stop all writes. A supplied run id resumes the same verification
+path after a timeout or partial attachment.
 """
 from __future__ import annotations
 
@@ -28,7 +27,6 @@ import zipfile
 
 from attach_wheel_assets import WheelSetError, asset_plan
 from internal_publish import (
-    DIGEST,
     SHA,
     PublishError,
     gh,
@@ -48,7 +46,13 @@ WORKFLOW = "package-clients.yml"
 PUBLIC_URL = f"{PUBLIC_BASE}/wheel/stable/SHA256SUMS"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+")
 EXPECTED_TEAM_ID = "X477ZWLC8H"
-EXPECTED_ASSETS = frozenset({"SHA256SUMS", "clients-manifest.json", "manifest-macos-arm64.json"})
+DESKTOP = {
+    "macos": ("arm64", {"dmg": "aarch64-signed.dmg"}),
+    "windows": ("x86_64", {"nsis-installer": "x64-unsigned-setup.exe"}),
+    "linux": ("x86_64", {"appimage": "amd64.AppImage", "deb": "amd64.deb"}),
+}
+PACKAGING_PLATFORMS = ",".join(DESKTOP)
+UNSIGNED_PLATFORMS = ["windows", "linux"]
 POLL_SECONDS = 30
 ACTIVE_MAX_POLLS = 720
 MAX_UNSEEN_READINGS = 8
@@ -199,14 +203,14 @@ def dispatch(source_sha: str, *, dry_run: bool) -> int | None:
     if not SHA.fullmatch(source_sha):
         raise PublishError("dispatch takes a full source commit")
     if dry_run:
-        print(f"dry run: would dispatch {WORKFLOW} stable/formal/macos for {source_sha}; no dispatch")
+        print(f"dry run: would dispatch {WORKFLOW} stable/formal/{PACKAGING_PLATFORMS} for {source_sha}; no dispatch")
         return None
     fields = [
         "-f", "ref=dev",
         "-F", "return_run_details=true",
         "-f", "inputs[track]=stable",
         "-f", "inputs[signing]=formal",
-        "-f", "inputs[platforms]=macos",
+        "-f", f"inputs[platforms]={PACKAGING_PLATFORMS}",
         "-f", f"inputs[sha]={source_sha}",
     ]
     endpoint = f"repos/{repo()}/actions/workflows/{WORKFLOW}/dispatches"
@@ -215,7 +219,7 @@ def dispatch(source_sha: str, *, dry_run: bool) -> int | None:
     run_id = payload.get("workflow_run_id")
     if type(run_id) is not int or run_id < 1:
         raise PublishError(f"packaging dispatch returned an invalid run id: {run_id!r}")
-    print(f"dispatched {WORKFLOW} stable/formal/macos for {source_sha} as run {run_id}")
+    print(f"dispatched {WORKFLOW} stable/formal/{PACKAGING_PLATFORMS} for {source_sha} as run {run_id}")
     report(f"Packaging run `{run_id}` dispatched for `{source_sha}`.\n", output=f"run_id={run_id}\n")
     return run_id
 
@@ -258,7 +262,7 @@ def wait_for(run_id: int) -> dict:
 
 
 def verified(run: dict, run_id: int, source_sha: str) -> dict:
-    """Require the exact successful stable/formal/macos packaging run."""
+    """Require the exact successful stable desktop packaging run."""
 
     expected = {
         "path": f".github/workflows/{WORKFLOW}",
@@ -266,7 +270,7 @@ def verified(run: dict, run_id: int, source_sha: str) -> dict:
         "head_branch": "dev",
         "status": "completed",
         "conclusion": "success",
-        "display_title": f"package-clients stable {source_sha} platforms=macos signing=formal",
+        "display_title": f"package-clients stable {source_sha} platforms={PACKAGING_PLATFORMS} signing=formal",
     }
     wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
     if wrong:
@@ -278,16 +282,23 @@ def verified(run: dict, run_id: int, source_sha: str) -> dict:
     return run
 
 
-def _signing_record(combined: dict) -> tuple[dict, dict]:
+def _signing_records(combined: dict) -> dict:
     signing = combined.get("signing")
-    if not isinstance(signing, dict) or signing.get("mode") != "formal" or signing.get("distributable") != "yes":
-        raise PublishError("combined manifest is not formally distributable")
-    if signing.get("candidatePlatforms") != []:
-        raise PublishError("formal desktop release contains a candidate platform")
-    by_platform = signing.get("byPlatform")
-    record = by_platform.get("macos") if isinstance(by_platform, dict) else None
-    if not isinstance(record, dict):
-        raise PublishError("combined manifest has no macOS signing record")
+    if not isinstance(signing, dict) or signing.get("mode") != "formal" or signing.get("distributable") is not False:
+        raise PublishError("combined manifest is not a mixed-signing desktop bundle")
+    if signing.get("formalPlatforms") != ["macos"] or signing.get("candidatePlatforms") != UNSIGNED_PLATFORMS:
+        raise PublishError("combined manifest has unexpected signing platforms")
+    records = signing.get("byPlatform")
+    if not isinstance(records, dict) or set(records) != set(DESKTOP):
+        raise PublishError("combined manifest has unexpected platform signing records")
+    for key in UNSIGNED_PLATFORMS:
+        unsigned = records[key]
+        if (not isinstance(unsigned, dict) or unsigned.get("mode") != "candidate" or unsigned.get("method") != "none"
+                or unsigned.get("distributable") is not False):
+            raise PublishError(f"{key} does not have the required unsigned signing record")
+    record = records["macos"]
+    if not isinstance(record, dict) or record.get("mode") != "formal" or record.get("distributable") != "yes":
+        raise PublishError("combined manifest has no formal macOS signing record")
     if record.get("method") != "developer-id" or record.get("teamId") != EXPECTED_TEAM_ID:
         raise PublishError("macOS signing method or Team ID is incorrect")
     if record.get("notarized") is not True or record.get("stapled") is not True:
@@ -301,7 +312,7 @@ def _signing_record(combined: dict) -> tuple[dict, dict]:
     accepted = {item.get("label") for item in submissions if item.get("status") == "Accepted"}
     if not {"app", "dmg"} <= accepted:
         raise PublishError("macOS notary evidence lacks Accepted app and dmg submissions")
-    return signing, record
+    return records
 
 
 def _require_run_bundle(run: dict, run_id: int, source_sha: str, bodies: dict[str, bytes]) -> None:
@@ -326,12 +337,26 @@ def _require_run_bundle(run: dict, run_id: int, source_sha: str, bodies: dict[st
             members = [info for info in bundle.infolist() if not info.is_dir()]
             names = [info.filename for info in members]
             if len(names) != len(set(names)) or set(names) != set(bodies):
-                raise PublishError(f"run artifact {name} does not contain exactly the four release assets")
+                raise PublishError(f"run artifact {name} does not contain the exact desktop release asset set")
             for info in members:
                 if info.file_size != len(bodies[info.filename]) or bundle.read(info) != bodies[info.filename]:
                     raise PublishError(f"run artifact {name} bytes differ from prerelease asset {info.filename}")
+    except PublishError:
+        raise
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
         raise PublishError(f"run artifact {name} is not a readable ZIP") from error
+
+
+def _require_identity(record: dict, expected: dict, label: str) -> None:
+    for key, value in expected.items():
+        if record.get(key) != value:
+            raise PublishError(f"{label} {key} does not match the expected packaging record")
+
+
+def _require_file_records(records: object, expected: list[dict], label: str) -> None:
+    if (not isinstance(records, list) or records != expected
+            or any(type(record["bytes"]) is not int for record in records)):
+        raise PublishError(f"{label} file records do not match the verified installers")
 
 
 def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> dict[str, bytes]:
@@ -341,56 +366,46 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> d
     if source.get("target_commitish") != source_sha:
         raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
     assets = _assets(source, source_tag)
-    dmg_name = f"mobe_{version}_aarch64-signed.dmg"
-    expected = set(EXPECTED_ASSETS) | {dmg_name}
+    manifests = {key: f"manifest-{key}-{arch}.json" for key, (arch, _kinds) in DESKTOP.items()}
+    installers = {
+        f"mobe_{version}_{suffix}": (key, arch, kind)
+        for key, (arch, kinds) in DESKTOP.items() for kind, suffix in kinds.items()
+    }
+    expected = {"SHA256SUMS", "clients-manifest.json", *manifests.values(), *installers}
     if set(assets) != expected:
         raise PublishError(f"Release {source_tag} must contain exactly {sorted(expected)}")
 
     bodies = {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
-    combined = _json_bytes(bodies["clients-manifest.json"], "clients-manifest.json")
-    platform = _json_bytes(bodies["manifest-macos-arm64.json"], "manifest-macos-arm64.json")
-    combined_source = combined.get("sourceCommit")
-    if combined_source != source_sha:
-        raise PublishError(f"combined manifest sourceCommit is {combined_source!r}, expected {source_sha!r}")
-    if platform.get("sourceCommit") != combined_source:
-        raise PublishError("platform manifest sourceCommit disagrees with the combined manifest")
-    for key, value in (("track", "stable"), ("version", version)):
-        if combined.get(key) != value:
-            raise PublishError(f"combined manifest {key} is {combined.get(key)!r}, expected {value!r}")
-        if platform.get(key) != value:
-            raise PublishError(f"platform manifest {key} disagrees with the combined manifest")
-    if combined.get("builtPlatforms") != ["macos"] or combined.get("wheels") != []:
-        raise PublishError("formal desktop release must contain only macOS and no wheels")
-    signing, record = _signing_record(combined)
-    if platform.get("signing") != record:
-        raise PublishError("platform signing record differs from combined byPlatform.macos")
-    if signing.get("byPlatform") != {"macos": record}:
-        raise PublishError("combined signing evidence names an unexpected platform")
-
-    files = combined.get("files")
-    if not isinstance(files, list) or len(files) != 1 or not isinstance(files[0], dict):
-        raise PublishError("combined manifest must contain exactly one release file")
-    item = files[0]
-    if item.get("platform") != "macos" or item.get("kind") != "dmg" or item.get("filename") != dmg_name:
-        raise PublishError("combined release file is not the expected macOS DMG")
-    if type(item.get("bytes")) is not int or item["bytes"] != len(bodies[dmg_name]):
-        raise PublishError("DMG byte count differs from the combined manifest")
-    recorded_digest = item.get("sha256")
-    actual_digest = hashlib.sha256(bodies[dmg_name]).hexdigest()
-    if not isinstance(recorded_digest, str) or not DIGEST.fullmatch(recorded_digest) or recorded_digest != actual_digest:
-        raise PublishError("DMG bytes differ from the combined manifest digest")
-    if item.get("signing") != record:
-        raise PublishError("DMG signing record differs from byPlatform.macos")
-    api_digest = assets[dmg_name].get("digest")
-    if api_digest is not None and api_digest != f"sha256:{recorded_digest}":
-        raise PublishError("DMG API digest differs from the combined manifest")
-
     entries = _checksums(bodies["SHA256SUMS"], expected - {"SHA256SUMS"}, "source SHA256SUMS")
     for name, recorded in entries.items():
         if hashlib.sha256(bodies[name]).hexdigest() != recorded:
             raise PublishError(f"source SHA256SUMS digest differs for {name}")
-    if entries[dmg_name] != recorded_digest:
-        raise PublishError("source SHA256SUMS and combined manifest disagree on the DMG")
+
+    identity = {"sourceCommit": source_sha, "track": "stable", "version": version}
+    combined = _json_bytes(bodies["clients-manifest.json"], "clients-manifest.json")
+    _require_identity(combined, identity, "combined manifest")
+    if combined.get("builtPlatforms") != list(DESKTOP) or combined.get("requestedPlatforms") != list(DESKTOP):
+        raise PublishError("combined manifest does not describe the three requested desktop platforms")
+    wheels = combined.get("wheels")
+    if (not isinstance(wheels, list) or not all(isinstance(wheel, dict) for wheel in wheels)
+            or sorted(str(wheel.get("slug")) for wheel in wheels) != ["linux-amd64", "windows-amd64"]):
+        raise PublishError("combined manifest does not describe the Windows and Linux build wheels")
+    for wheel in wheels:
+        _require_identity(wheel, identity, "build wheel record")
+
+    signing = _signing_records(combined)
+    platform_files: dict[str, list[dict]] = {key: [] for key in DESKTOP}
+    combined_files = []
+    for name, (key, arch, kind) in installers.items():
+        record = {"filename": name, "kind": kind, "bytes": len(bodies[name]), "sha256": entries[name]}
+        platform_files[key].append(record)
+        combined_files.append({**record, "platform": key, "arch": arch, "signing": signing[key]})
+    _require_file_records(combined.get("files"), combined_files, "combined manifest")
+    for key, name in manifests.items():
+        platform = _json_bytes(bodies[name], name)
+        _require_identity(platform, {**identity, "platform": key, "arch": DESKTOP[key][0], "signing": signing[key]}, name)
+        _require_file_records(platform.get("artifacts"), platform_files[key], name)
+
     _require_run_bundle(run, run_id, source_sha, bodies)
     return bodies
 
@@ -462,9 +477,9 @@ def publish(tag: str, source_sha: str, run_id: int) -> int:
     summary = (
         f"Desktop release `{tag}` verified against packaging run={run_id}:\n\n"
         f"- Source: `{source_sha}`\n"
-        "- The exact run-attempt bundle artifact matched all four prerelease assets byte-for-byte.\n"
+        f"- Run attempt {run['run_attempt']}: all {len(bodies)} prerelease assets matched the bundle byte-for-byte.\n"
         f"- Attached: {attached}; already identical: {len(bodies) - attached}\n"
-        "- Final target readback matched all four names, sizes, digests, and bytes.\n"
+        f"- Final target readback matched all {len(bodies)} names, sizes, digests, and bytes.\n"
     )
     print(summary)
     report(summary, output=f"attached={attached}\nrun_id={run_id}\n")

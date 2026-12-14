@@ -20,6 +20,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from tests.tooling.release.shell.candidate.script_support import call, executable, node_dir, tools
 from tests.tooling.release.shell.support import ROOT
 
@@ -219,14 +221,21 @@ def test_a_successful_build_without_a_dmg_is_an_error(tmp_path: Path) -> None:
     assert not (workspace / "candidate" / "NOT-BUILT.txt").exists()
 
 
-def test_macos_bundle_uses_the_product_version(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("version", "config"),
+    [
+        ("0.5.6", '{"version":"0.5.6"}'),
+        ("0.5.6.1", '{"version":"0.5.6","bundle":{"macOS":{"bundleVersion":"0.5.6.1"}}}'),
+    ],
+)
+def test_macos_bundle_uses_the_product_version(tmp_path: Path, version: str, config: str) -> None:
     workspace = tmp_path / "work"
     (workspace / "clients" / "native" / "src-tauri").mkdir(parents=True)
-    (workspace / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+    (workspace / "VERSION").write_text(f"{version}\n", encoding="utf-8")
     log = tmp_path / "fake.log"
     result = call("( stage_build_app )", workspace, [tools(tmp_path)], {"FAKE_LOG": str(log)})
     assert result.returncode == 0, result.stdout + result.stderr
-    assert '--config {"version":"1.2.3"}' in log.read_text(encoding="utf-8")
+    assert f"--config {config}" in log.read_text(encoding="utf-8")
 
 
 def test_a_stale_dmg_of_an_earlier_run_is_not_collected_as_this_runs(tmp_path: Path) -> None:

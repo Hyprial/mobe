@@ -25,6 +25,8 @@
 # - Candidate only: unsigned (Windows code-signing certificate pending S4), no secrets,
 #   no publishing. `collect` always runs to preserve evidence / `NOT-BUILT.txt`, silently
 #   uninstalls the temporary NSIS verification install, and writes LF-formatted SHA256SUMS.
+# - Four-part releases compile the app with X.Y.Z, then give only the NSIS bundler
+#   X.Y.Z+N. Tauri's default NSIS template converts it to numeric VIProductVersion.
 
 [CmdletBinding()]
 param(
@@ -352,12 +354,14 @@ function Stage-VerifyStaged {
 }
 
 function Stage-BuildApp {
-    $version = [System.IO.File]::ReadAllText((Join-Path $ROOT 'VERSION')).Trim()
-    if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
-        throw "invalid Windows bundle version: $version"
-    }
+    $versionJson = & uv run --no-project --python $PYTHON_VERSION python `
+        (Join-Path $ROOT 'scripts/build/client_packaging_manifest.py') desktop-version-config windows (Join-Path $ROOT 'VERSION')
+    if ($LASTEXITCODE -ne 0) { throw 'invalid Windows desktop release version' }
     $versionConfig = Join-Path $WORK 'bundle-version.json'
-    Write-Utf8NoBom -Path $versionConfig -Content (ConvertTo-Json -InputObject @{ version = $version } -Compress)
+    $installerVersion = (ConvertFrom-Json -InputObject $versionJson).version
+    $nativeVersion = $installerVersion.Split('+')[0]
+    Write-Utf8NoBom -Path $versionConfig -Content (ConvertTo-Json -InputObject @{ version = $nativeVersion } -Compress)
+    $tauriConfig = '..\..\..\packaging\clients\tauri.bundle.json'
     $nsisBundle = Join-Path $BUNDLE 'nsis'
     if (Test-Path -LiteralPath $nsisBundle) {
         Remove-Item -LiteralPath $nsisBundle -Recurse -Force
@@ -365,13 +369,20 @@ function Stage-BuildApp {
     $env:CI = 'true'
     Push-Location (Join-Path $ROOT 'clients\native\src-tauri')
     try {
-        Invoke-Native -FilePath 'cargo' -Arguments @(
-            'tauri', 'build',
-            '--bundles', 'nsis',
-            '--config', '..\..\..\packaging\clients\tauri.bundle.json',
-            '--config', $versionConfig,
-            '--', '--locked'
-        )
+        if ($installerVersion -ne $nativeVersion) {
+            Invoke-Native -FilePath 'cargo' -Arguments @(
+                'tauri', 'build', '--no-bundle', '--config', $tauriConfig, '--config', $versionConfig, '--', '--locked'
+            )
+            Write-Utf8NoBom -Path $versionConfig -Content $versionJson
+            Invoke-Native -FilePath 'cargo' -Arguments @(
+                'tauri', 'bundle', '--bundles', 'nsis', '--config', $tauriConfig, '--config', $versionConfig
+            )
+        }
+        else {
+            Invoke-Native -FilePath 'cargo' -Arguments @(
+                'tauri', 'build', '--bundles', 'nsis', '--config', $tauriConfig, '--config', $versionConfig, '--', '--locked'
+            )
+        }
     }
     finally {
         Pop-Location

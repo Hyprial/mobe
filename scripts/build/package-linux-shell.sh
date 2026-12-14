@@ -350,9 +350,8 @@ EOF
 }
 
 stage_build_app() {
-    local real_patchelf patchelf_wrapper version
-    version="$(cat "${ROOT}/VERSION")"
-    [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid Linux bundle version: ${version}"; exit 1; }
+    local real_patchelf patchelf_wrapper version_config
+    version_config="$(uv run --no-project --python "${PYTHON_VERSION}" python "${ROOT}/scripts/build/client_packaging_manifest.py" desktop-version-config linux "${ROOT}/VERSION")" || return
     real_patchelf="$(command -v patchelf)"
     patchelf_wrapper="${WORK}/patchelf-skip-runtime.sh"
     write_patchelf_wrapper "${real_patchelf}" "${patchelf_wrapper}"
@@ -360,7 +359,7 @@ stage_build_app() {
     cd "${ROOT}/clients/native/src-tauri"
     CI=true NO_STRIP=true APPIMAGE_EXTRACT_AND_RUN=1 PATCHELF="${patchelf_wrapper}" \
         cargo tauri build --bundles appimage,deb --config ../../../packaging/clients/tauri.bundle.json \
-        --config "{\"version\":\"${version}\"}" -- --locked
+        --config "${version_config}" -- --locked
 }
 
 find_single_file() {

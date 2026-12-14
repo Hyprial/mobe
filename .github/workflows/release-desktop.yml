@@ -4,10 +4,10 @@
 #   dev commit, its formal Release must exist, and the same-version stable
 #   wheels must be visible both on the stable Release and at the public URL.
 # - This workflow never builds or signs a client. It dispatches the existing
-#   package-clients workflow with the fixed stable/formal/macos inputs, waits
-#   for that exact run, requires its unexpired run-attempt bundle artifact to
-#   equal the signed prerelease's four assets byte-for-byte, validates their
-#   manifests, then attaches those bytes to the existing immutable Release.
+#   package-clients workflow with stable/formal/macos,windows,linux. Only
+#   macOS uses formal signing. Publication requires the exact run-attempt's
+#   unexpired bundle to match every prerelease asset byte-for-byte, validates
+#   the manifests, then attaches those bytes to the existing immutable Release.
 # - A supplied clients_run_id resumes verification and attachment without a
 #   new packaging dispatch. The publish step gate selects that input before
 #   the dispatch output; an empty id is a successful no-op before checkout.
@@ -117,7 +117,7 @@ jobs:
           version: "0.11.7"
       - if: steps.gate.outputs.new_run == 'yes'
         id: dispatch
-        name: Dispatch the formal stable macOS packaging run
+        name: Dispatch stable desktop packaging (formal signing for macOS only)
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
