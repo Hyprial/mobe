@@ -426,18 +426,20 @@ func readReply(ctx context.Context, conn net.Conn, r Request) (Response, error) 
 	return result, nil
 }
 
-func checkInviteAdmitPreconditions[I any](store membershipStore[I], tn *storedTailnet[I], invite Invite, s Sender, peer, selfServer string, keys map[string]string, hasDerive bool) error {
+func checkInviteAdmitPreconditions(store membershipStore[InvitationRecord], tn *Tailnet, invite InvitationRecord, s Sender, peer, selfServer string, keys map[string]string, hasDerive bool) error {
 	if invite.SpaceID == tn.TailnetID {
-		if tn.Authority.Owner == s.Owner {
-			return fail("MEMBER_CONFLICT")
-		}
 		if _, exists := tn.Members[s.DeviceID]; exists {
 			return fail("MEMBER_CONFLICT")
 		}
-		for _, row := range tn.Members {
-			if row.Owner == s.Owner {
-				return fail("MEMBER_CONFLICT")
+		hasOwner := tn.Authority.Owner == s.Owner
+		for _, member := range tn.Members {
+			if member.Owner == s.Owner && (!invite.ExistingMember || member.State == "active") {
+				hasOwner = true
+				break
 			}
+		}
+		if hasOwner != invite.ExistingMember {
+			return fail("MEMBER_CONFLICT")
 		}
 		incomingKeys := map[string]struct{}{
 			s.MasterPublic: {},
@@ -497,6 +499,27 @@ func checkInviteAdmitPreconditions[I any](store membershipStore[I], tn *storedTa
 		return fail("MEMBER_CONFLICT")
 	}
 	return nil
+}
+
+func inviteClaimsConflict(tn *Tailnet, invite InvitationRecord, s Sender) bool {
+	child := invite.SpaceID != tn.TailnetID
+	if !child && !invite.ExistingMember {
+		return false
+	}
+	for _, prior := range tn.Invites {
+		if prior.State != InviteStateRedeemed {
+			continue
+		}
+		if child && prior.SpaceID == invite.SpaceID &&
+			(prior.DeviceID == s.DeviceID || (!invite.ExistingMember && prior.Owner == s.Owner)) {
+			return true
+		}
+		if invite.ExistingMember && prior.Owner == s.Owner && prior.BoundSubject != "" &&
+			prior.BoundSubject != invite.BoundSubject && tn.Members[prior.DeviceID].State == "active" {
+			return true
+		}
+	}
+	return false
 }
 
 func sameInviteClaim(invite Invite, s Sender) bool {

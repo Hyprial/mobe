@@ -259,7 +259,7 @@ func (r InvitationRecord) decision(tailnetID, inviteID string) (InviteDecision, 
 		MasterPublic: r.MasterPublic, ServerPublic: r.ServerPublic,
 	}
 	if r.InviteID != inviteID || !ID(r.Token, 1024) || r.ExpiresAtMs <= 0 || r.ExpiresAtMs > MaxNumber ||
-		r.State == InviteStateExpired || !validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic) || !validInviteDecision(d) {
+		r.State == InviteStateExpired || !validInviteBinding(r.BoundOwner, r.BoundSubject, r.BoundClientPublic, r.ExistingMember) || !validInviteDecision(d) {
 		return InviteDecision{}, fail("MEMBERSHIP_STORE_INVALID")
 	}
 	if r.BoundOwner != "" && r.DeviceID != "" && (r.Owner != r.BoundOwner || r.Peer != r.BoundClientPublic) {

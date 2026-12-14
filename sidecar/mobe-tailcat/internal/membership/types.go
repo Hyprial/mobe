@@ -117,7 +117,8 @@ type Invite struct {
 
 type InvitationRecord struct {
 	Invite
-	Generation string `json:"generation"`
+	Generation     string `json:"generation"`
+	ExistingMember bool   `json:"existingMember,omitempty"`
 }
 
 type InvitationRecords map[string]InvitationRecord
@@ -204,6 +205,7 @@ type CreateParams struct {
 	BoundOwner        string `json:"boundOwner,omitempty"`
 	BoundSubject      string `json:"boundSubject,omitempty"`
 	BoundClientPublic string `json:"boundClientPublic,omitempty"`
+	ExistingMember    bool   `json:"existingMember,omitempty"`
 }
 
 const InviteStateIssued = "issued"

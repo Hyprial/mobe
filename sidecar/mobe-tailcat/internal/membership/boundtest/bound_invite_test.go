@@ -245,6 +245,7 @@ func TestBoundInviteCreateValidationCachedAndRestarted(t *testing.T) {
 		BoundOwner:        "bob",
 		BoundSubject:      "sub-bob-9876",
 		BoundClientPublic: bobPeer,
+		ExistingMember:    true,
 	}
 	firstRaw, err := authority.Execute(context.Background(), membership.Request{
 		V: membership.ProtocolVersion, Op: "invite-create", RequestID: "c1", Params: mustJSON(t, params),
@@ -261,6 +262,9 @@ func TestBoundInviteCreateValidationCachedAndRestarted(t *testing.T) {
 	if firstOut.Invite.Version != 3 {
 		t.Fatalf("expected InviteV3, got version %d", firstOut.Invite.Version)
 	}
+	if string(firstRaw) != string(mustJSON(t, firstOut)) {
+		t.Fatal("create result contains fields outside the v3 invite")
+	}
 
 	replayRaw, err := authority.Execute(context.Background(), membership.Request{
 		V: membership.ProtocolVersion, Op: "invite-create", RequestID: "c2", Params: mustJSON(t, params),
@@ -271,10 +275,13 @@ func TestBoundInviteCreateValidationCachedAndRestarted(t *testing.T) {
 
 	conflictVariants := []membership.CreateParams{
 		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry},
-		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "carol", BoundSubject: "sub-bob-9876", BoundClientPublic: bobPeer},
-		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "bob", BoundSubject: "sub-other-1111", BoundClientPublic: bobPeer},
-		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "bob", BoundSubject: "sub-bob-9876", BoundClientPublic: carolPeer},
+		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "carol", BoundSubject: "sub-bob-9876", BoundClientPublic: bobPeer, ExistingMember: true},
+		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "bob", BoundSubject: "sub-other-1111", BoundClientPublic: bobPeer, ExistingMember: true},
+		{OperationID: "op-bound-1", TailnetID: "tn-root", SpaceID: "tn-root", ExpiresAtMs: expiry, BoundOwner: "bob", BoundSubject: "sub-bob-9876", BoundClientPublic: carolPeer, ExistingMember: true},
 	}
+	ordinary := params
+	ordinary.ExistingMember = false
+	conflictVariants = append(conflictVariants, ordinary)
 	for i, variant := range conflictVariants {
 		_, err := authority.Execute(context.Background(), membership.Request{
 			V: membership.ProtocolVersion, Op: "invite-create", RequestID: "cf", Params: mustJSON(t, variant),
