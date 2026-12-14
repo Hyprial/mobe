@@ -10,6 +10,9 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
   platforms stay candidate until their S4 credentials arrive). Every packaged
   file is re-hashed and checked against sourceCommit before release, and no
   keychain or certificate file may enter an artifact directory.
+- Desktop release names retain the full numeric version. Tauri uses the three
+  SemVer components, a macOS bundleVersion, and numeric NSIS build metadata
+  (rendered as a four-part VIProductVersion by Tauri bundler 2.10.2).
 """
 
 from __future__ import annotations
@@ -551,6 +554,39 @@ def cmd_emit_ios(args: argparse.Namespace) -> int:
     return 0
 
 
+def _desktop_version_config(platform: str, release_version: str) -> dict[str, Any]:
+    match = re.fullmatch(r"([0-9]+\.[0-9]+\.[0-9]+)(?:\.([0-9]+))?", release_version)
+    if match is None:
+        sys.exit(f"invalid desktop release version: {release_version!r}")
+    native, build = match.groups()
+    if build is not None and platform == "windows":
+        return {"version": f"{native}+{build}"}
+    if build is not None and platform == "macos":
+        return {"version": native, "bundle": {"macOS": {"bundleVersion": release_version}}}
+    return {"version": native}
+
+
+def cmd_desktop_version_config(args: argparse.Namespace) -> int:
+    release_version = Path(args.version_file).read_text(encoding="utf-8").strip()
+    print(json.dumps(_desktop_version_config(args.platform, release_version), separators=(",", ":")))
+    return 0
+
+
+def _desktop_asset_name(platform: str, name: str, release_version: str, *, unsigned_windows: bool) -> str:
+    native_version = _desktop_version_config(platform, release_version)["version"]
+    prefix = f"mobe_{native_version}_"
+    if not name.startswith(prefix):
+        sys.exit(f"{platform} desktop artifact filename {name!r} must start with {prefix!r}")
+    suffix = name.removeprefix(prefix)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", suffix):
+        sys.exit(f"invalid {platform} desktop artifact filename: {name!r}")
+    if platform == "windows" and unsigned_windows:
+        if not suffix.endswith("-setup.exe"):
+            sys.exit(f"invalid Windows NSIS installer filename: {name!r}")
+        suffix = suffix.removesuffix("-setup.exe") + "-unsigned-setup.exe"
+    return f"mobe_{release_version}_{suffix}"
+
+
 def cmd_combine(args: argparse.Namespace) -> int:
     """Verify per-platform manifests, assemble combined manifest, and stage bundle."""
 
@@ -564,8 +600,9 @@ def cmd_combine(args: argparse.Namespace) -> int:
     short_sha = os.environ["SHORT_SHA"]
     track = os.environ["MOBE_RELEASE_TRACK"]
     version = os.environ["EXPECTED_VERSION"]
-    desktop_prefix = f"mobe_{version.split('+', 1)[0]}_"
+    release_version = version.split("+", 1)[0]
     signing = os.environ["SIGNING_MODE"]
+    unsigned_windows = track == "stable" and signing == "formal"
 
     expected_platforms: list[tuple[str, str]] = []
     if os.environ.get("RUN_MACOS") == "true":
@@ -600,11 +637,15 @@ def cmd_combine(args: argparse.Namespace) -> int:
         if not items:
             sys.exit(f"{platform_key} manifest lists no artifacts")
         verified_items = []
+        normalized_items = []
+        if platform_key == "windows" and unsigned_windows and record.get("signing", {}).get("method") != "none":
+            sys.exit("formal desktop packaging requires an unsigned Windows installer")
         for item in items:
-            fname = item["filename"]
-            if platform_key in {"macos", "windows", "linux"} and not fname.startswith(desktop_prefix):
-                sys.exit(f"{platform_key} desktop artifact filename {fname!r} must start with {desktop_prefix!r}")
-            fpath = src_dir / fname
+            original_name = item["filename"]
+            fname = original_name
+            if platform_key in {"macos", "windows", "linux"}:
+                fname = _desktop_asset_name(platform_key, original_name, release_version, unsigned_windows=unsigned_windows)
+            fpath = src_dir / original_name
             if not fpath.is_file():
                 sys.exit(f"{platform_key} missing artifact file: {fpath}")
             actual_sha = _sha256_file(fpath)
@@ -625,9 +666,13 @@ def cmd_combine(args: argparse.Namespace) -> int:
                 "signing": record.get("signing", {}),
             }
             verified_items.append(entry)
+            normalized_items.append({**item, "filename": fname})
             release_files.append(entry)
         per_platform_copy = f"manifest-{platform_key}-{record.get('arch', 'unknown')}.json"
-        shutil.copy2(manifest_path, bundle_dir / per_platform_copy)
+        if normalized_items != items:
+            _write_json(bundle_dir / per_platform_copy, {**record, "artifacts": normalized_items})
+        else:
+            shutil.copy2(manifest_path, bundle_dir / per_platform_copy)
         platform_records[platform_key] = {
             "arch": record.get("arch"),
             "format": record.get("format"),
@@ -852,6 +897,11 @@ def build_parser() -> argparse.ArgumentParser:
     ios_p = sub.add_parser("emit-ios")
     ios_p.add_argument("pub_dir")
     ios_p.set_defaults(func=cmd_emit_ios)
+
+    config_p = sub.add_parser("desktop-version-config")
+    config_p.add_argument("platform", choices=("macos", "windows", "linux"))
+    config_p.add_argument("version_file")
+    config_p.set_defaults(func=cmd_desktop_version_config)
 
     combine_p = sub.add_parser("combine")
     combine_p.add_argument("artifacts_root")
