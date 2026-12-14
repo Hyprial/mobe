@@ -8,6 +8,9 @@ completes it on the promoted start, one attempt per serving start).  The explici
 
 from __future__ import annotations
 
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 from mobe.core.app.application.onboarding.provisioning import (
@@ -19,6 +22,7 @@ from tests.daemon.onboarding.first_login.first_login_support import (
     UserKeyRecorder,
     ask,
     begin_serving,
+    wait_for,
 )
 from tests.daemon.onboarding.wire.wire_support import OWNER
 
@@ -199,7 +203,7 @@ def test_committed_login_has_a_zero_member_cell_before_device_readiness(open_dri
     assert cell.params == {"user.issuer": ISSUER}
 
 
-def test_first_login_keeps_authenticated_receipt_while_discovery_is_pending(open_driven):
+def test_first_login_keeps_authenticated_receipt_when_prejoin_discovery_fails(open_driven):
     running = open_driven(provisioner=RecordingDevice())
     begin_serving(running)
     assert running.wait() == "promote"
@@ -212,3 +216,69 @@ def test_first_login_keeps_authenticated_receipt_while_discovery_is_pending(open
     run.stop("ORG_REGISTRY_UNAVAILABLE")
     assert run.completion()["device"]["ready"] is True
     assert run.completion()["failure"]["code"] == "ORG_REGISTRY_UNAVAILABLE"
+
+
+def test_first_login_returns_serving_while_ordinary_join_is_blocked(open_driven, monkeypatch):
+    from mobe.core.app.application.onboarding.lifecycle import ownerless
+
+    running = open_driven(provisioner=RecordingDevice())
+    begin_serving(running)
+    assert running.wait() == "promote"
+    runtime = running.host.dispatcher.runtime
+    run = running.host.dispatcher.first_login.latest()
+    monkeypatch.setattr(runtime, "complete_initialize", lambda *, surface: None)
+    join_started = threading.Event()
+    finish_join = threading.Event()
+    join_finished = threading.Event()
+
+    class Discovery:
+        enabled = True
+
+        def discover(self, *, before_join=None):
+            if before_join is not None:
+                before_join()
+            join_started.set()
+            assert finish_join.wait(timeout=5.0)
+            join_finished.set()
+
+    logs = []
+    application = SimpleNamespace(
+        epoch="serving-epoch-2",
+        org_request_admission=SimpleNamespace(registry_lifecycle=Discovery()),
+        _log=lambda *args: logs.append(args),
+    )
+    host = SimpleNamespace(dispatcher=running.host.dispatcher)
+
+    def install(_runtime, _application, *, context, completed):
+        completed()
+        return application
+
+    monkeypatch.setattr(ownerless, "install_serving_port", install)
+    ownerless._construct_promoted_application(
+        runtime,
+        host,
+        lambda *_: application,
+        None,
+        SimpleNamespace(requested=False),
+    )
+    discover = application._organization_discovery_after_restore
+    worker = threading.Thread(target=discover, name="controlled-login-join")
+    worker.start()
+    try:
+        assert join_started.wait(timeout=1.0)
+        assert wait_for(lambda: run.stage == "serving", 0.25)
+        assert not join_finished.is_set()
+        assert worker.is_alive()
+        finish_join.set()
+        assert join_finished.wait(timeout=1.0)
+    finally:
+        finish_join.set()
+        worker.join(timeout=2.0)
+    from jsonschema import Draft202012Validator
+    from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+
+    assert not worker.is_alive()
+    assert run.completion()["failure"] is None
+    assert set(run.completion()) == {"stage", "identity", "device", "failure"}
+    Draft202012Validator(AUTH_GET_RESULT).validate(run.answer())
+    assert logs == []

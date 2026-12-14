@@ -20,6 +20,11 @@ not written down in the requester.
   login gets another key and therefore another mailbox; the old one is never
   used again.  This is the whole cache: no token, discovery document or
   endpoint reaches this module or outlives the process.
+* Background login discovery supplies its captured principal through the
+  optional internal ``bound_principal`` argument. The current principal must
+  match it before requester construction and on every later credential check.
+  Public callers omit the argument and keep the existing per-call binding.
+* A stopping daemon refuses the request before any mailbox or sidecar send.
 """
 
 from mobe.core.app.identity.org_join import current_principal, serving_principal
@@ -142,11 +147,15 @@ class OrgRequestAdmission:
             verified_default_org_id=verified_default_org_id,
         )
 
-    def request(self, address, *, deadline_seconds):
+    def request(self, address, *, deadline_seconds, bound_principal=None):
         entered = time.monotonic()
+        if self.app.stop_event.is_set():
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "the daemon is stopping")
         if self.app.network_isolated:
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "network access is disabled")
-        bound = self.principal()
+        bound = self.principal() if bound_principal is None else bound_principal
+        if bound_principal is not None and self.principal() != bound:
+            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
         supervisor = self.app._forwarding_supervisor
         if supervisor is None:
             raise DaemonRequestError("MEMBERSHIP_NOT_INITIALIZED", "membership sidecar unavailable")

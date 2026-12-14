@@ -61,6 +61,10 @@
 #   original launch error propagate unchanged.  An explicit
 #   ``onboarding.initialize`` has no run, so its completion is the one it always
 #   had.
+# - Login admission boundary (owner 2026-12-14): the post-restore discovery hook
+#   advances the run to ``serving`` immediately before ordinary admission. The
+#   existing restore thread remains tracked while it continues that join; only
+#   failures before this boundary can stop the login run.
 # - Native actor loading is checked before bootstrap admission.  The loader is
 #   injectable only for isolated tests; production uses the fail-closed native
 #   backend loader.
@@ -354,12 +358,20 @@ def _construct_promoted_application(
     def schedule_discovery(run) -> None:
         def discover() -> None:
             try:
-                discovery.discover()
+                discovery.discover(before_join=lambda: run.advance("serving"))
             except Exception as error:
-                run.stop(
-                    getattr(error, "code", None) or ipc_errors.DAEMON_ERROR,
-                    registry_diagnostics=getattr(error, "data", None),
-                )
+                if run.stage == "serving":
+                    application._log(
+                        "warn",
+                        "org",
+                        "org.request.failed",
+                        code=getattr(error, "code", None) or ipc_errors.DAEMON_ERROR,
+                    )
+                else:
+                    run.stop(
+                        getattr(error, "code", None) or ipc_errors.DAEMON_ERROR,
+                        registry_diagnostics=getattr(error, "data", None),
+                    )
             else:
                 run.advance("serving")
 

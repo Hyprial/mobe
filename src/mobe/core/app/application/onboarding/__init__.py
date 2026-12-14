@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -242,10 +242,12 @@ class _OnboardingAssemblyMixin:
         self.install_onboarding(gateway)
         self._onboarding_serving = True
 
-    def _discover_organizations_on_login(self) -> None:
+    def _discover_organizations_on_login(
+        self, *, before_join: Callable[[], None] | None = None
+    ) -> None:
         from mobe.core.app.daemon_wiring.onboarding.org_registry import discover_organizations_for_app
 
-        discover_organizations_for_app(self)
+        discover_organizations_for_app(self, before_join=before_join)
 
     def _first_run_attempt_port(self, gateway: Any, onboarding_root: Any) -> Any:
         """Compose the P3 attempt over the identity registry and live inbox."""

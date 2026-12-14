@@ -1,3 +1,4 @@
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -35,10 +36,18 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
         remove_member=lambda org_id, uid: calls.append(("remove", org_id, uid)),
     )
     principal = MailboxPrincipal("https://issuer.example.invalid", uid, "mutable-display-name", 1)
+    logs = []
+
+    def log(level, component, event, **fields):
+        logs.append((level, component, event, fields))
+
     admission = SimpleNamespace(
         app=SimpleNamespace(
             mobe_home=None, owner=principal.owner, user_issuer=principal.issuer,
             network_isolated=False, _start_forwarding_supervisor=lambda: None,
+            stop_event=Event(),
+            _log=log,
+            logs=logs,
         ),
         org_registry_claim=lambda: registry, principal=lambda: principal,
         claim_and_create_default_org=lambda org, **kwargs: calls.append(("create", org, kwargs))
@@ -50,10 +59,351 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
     return OrgRegistryLifecycle(admission), registry, calls
 
 
+def wire_requester(lifecycle, principal, outcomes, monkeypatch):
+    from mobe.core.app.daemon_wiring.onboarding import org_mailbox
+
+    app = lifecycle.app
+    app._forwarding_supervisor = SimpleNamespace(
+        derive_client_key=lambda *_args, **_kwargs: "nodekey:" + "22" * 32,
+        mailbox_open=lambda **_kwargs: {},
+    )
+    admission = org_mailbox.OrgRequestAdmission(app, lambda *_args: object(), None)
+    admission.principal = principal
+    admission.org_registry_claim = lifecycle.admission.org_registry_claim
+    lifecycle.admission = admission
+    attempts = []
+
+    class Requester:
+        def __init__(self, *, principal, **_kwargs):
+            self.principal = principal
+
+        def request(self, _address):
+            attempts.append(self.principal())
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+
+    monkeypatch.setattr(org_mailbox, "MailboxRequester", Requester)
+    return admission, attempts
+
+
 def test_fresh_device_uses_verified_default_locator(monkeypatch):
     lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
     lifecycle.discover()
     assert calls == ["list", ("request", "verified-address")]
+
+
+def test_login_join_pending_retries_the_same_request_and_logs_each_outcome(monkeypatch):
+    lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
+    outcomes = iter([
+        DaemonRequestError(
+            "REQUEST_PENDING",
+            "controlled pending",
+            {"requestId": "request-0001", "retryAfterMs": 1},
+        ),
+        {"spaceId": ORG_ID},
+    ])
+
+    def request(address, **_):
+        calls.append(("request", address))
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    lifecycle.admission.request = request
+    serving = []
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True]
+    assert calls == ["list", ("request", "verified-address"), ("request", "verified-address")]
+    assert lifecycle.app.logs == [
+        (
+            "info",
+            "org",
+            "org.request.pending",
+            {"orgId": ORG_ID, "requestId": "request-0001", "retryAfterMs": 1},
+        ),
+        ("info", "org", "org.request.joined", {"orgId": ORG_ID}),
+    ]
+
+
+def test_login_join_failure_is_logged_without_turning_login_into_a_failure(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
+    lifecycle.admission.request = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        DaemonRequestError(
+            "ORG_REGISTRY_UNAVAILABLE",
+            "controlled post-join registry failure",
+            {"registryReason": "server-error", "registryHttpStatus": 500},
+        )
+    )
+    serving = []
+
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True]
+    assert lifecycle.app.logs == [
+        (
+            "warn",
+            "org",
+            "org.request.failed",
+            {
+                "orgId": ORG_ID,
+                "code": "ORG_REGISTRY_UNAVAILABLE",
+                "registryReason": "server-error",
+                "registryHttpStatus": 500,
+            },
+        )
+    ]
+
+
+def test_pending_login_join_stops_with_the_daemon_and_stays_pending(monkeypatch):
+    lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
+    lifecycle.admission.request = lambda *_args, **_kwargs: (_ for _ in ()).throw(
+        DaemonRequestError(
+            "REQUEST_PENDING",
+            "controlled pending",
+            {"requestId": "request-0001", "retryAfterMs": 60_000},
+        )
+    )
+    lifecycle.app.stop_event.set()
+    serving = []
+
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True]
+    assert calls == ["list"]
+    assert lifecycle.app.logs == [
+        (
+            "info",
+            "org",
+            "org.request.pending",
+            {"orgId": ORG_ID, "requestId": "request-0001", "retryAfterMs": 60_000},
+        )
+    ]
+
+
+def test_identity_conflict_before_login_join_keeps_its_own_failure(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
+    principal = lifecycle.admission.principal()
+    changed = MailboxPrincipal(principal.issuer, principal.uid, principal.owner, principal.generation + 1)
+    principals = iter([principal, principal, changed])
+    lifecycle.admission.principal = lambda: next(principals)
+    serving = []
+
+    with pytest.raises(DaemonRequestError) as raised:
+        lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert raised.value.code == "IDENTITY_CONFLICT"
+    assert serving == []
+    assert lifecycle.app.logs == []
+
+
+def test_generation_change_during_pending_wait_rejects_before_another_send(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch, rows=[record(default=True, address="verified-address")])
+    original = lifecycle.admission.principal()
+    generation = [1]
+
+    def current():
+        return MailboxPrincipal(original.issuer, original.uid, original.owner, generation[0])
+
+    outcomes = [
+        DaemonRequestError(
+            "REQUEST_PENDING",
+            "controlled pending",
+            {"requestId": "request-0001", "retryAfterMs": 1},
+        ),
+        {"spaceId": ORG_ID},
+    ]
+    _, attempts = wire_requester(lifecycle, current, outcomes, monkeypatch)
+    serving = []
+
+    real_request = lifecycle.admission.request
+
+    def request_with_generation_change(address, **kwargs):
+        if len(attempts) == 1:
+            generation[0] = 2
+        return real_request(address, **kwargs)
+
+    lifecycle.admission.request = request_with_generation_change
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True]
+    assert attempts == [(original.issuer, original.uid, original.owner, 1)]
+    assert lifecycle.app.logs[-1] == (
+        "warn",
+        "org",
+        "org.request.failed",
+        {"orgId": ORG_ID, "code": "IDENTITY_CONFLICT"},
+    )
+
+
+def test_daemon_stop_rejects_org_request_before_any_send(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch)
+    principal = lifecycle.admission.principal()
+    admission, attempts = wire_requester(
+        lifecycle,
+        lambda: principal,
+        [{"spaceId": ORG_ID}],
+        monkeypatch,
+    )
+    lifecycle.app.stop_event.set()
+
+    with pytest.raises(DaemonRequestError) as raised:
+        admission.request("controlled-address", deadline_seconds=30)
+
+    assert raised.value.code == "SERVICE_UNAVAILABLE"
+    assert attempts == []
+
+
+def test_claim_loser_publishes_serving_before_a_blocked_locator_read(monkeypatch):
+    lifecycle, registry, calls = harness(monkeypatch)
+    lifecycle.admission.claim_and_create_default_org = lambda _: SimpleNamespace(
+        org_id=ORG_ID, created=None, winning_org=record(default=True),
+    )
+    locator_started = Event()
+    finish_locator = Event()
+
+    def default_org(**_kwargs):
+        locator_started.set()
+        assert finish_locator.wait(timeout=5.0)
+        return record(default=True, address="winner-locator")
+
+    registry.default_org = default_org
+    serving = Event()
+    serving_calls = []
+
+    def before_join():
+        serving_calls.append(True)
+        serving.set()
+
+    worker = Thread(target=lambda: lifecycle.discover(before_join=before_join))
+    worker.start()
+    try:
+        assert locator_started.wait(timeout=1.0)
+        assert serving.wait(timeout=0.25)
+        assert worker.is_alive()
+    finally:
+        finish_locator.set()
+        worker.join(timeout=2.0)
+    assert not worker.is_alive()
+    assert serving_calls == [True]
+    assert calls == ["list", ("request", "winner-locator")]
+    assert lifecycle.app.logs == [("info", "org", "org.request.joined", {"orgId": ORG_ID})]
+
+
+def test_claim_loser_locator_failure_is_scoped_and_other_groups_proceed(monkeypatch):
+    lifecycle, registry, calls = harness(
+        monkeypatch,
+        rows=[record(OTHER_ID, address="group-address")],
+    )
+    lifecycle.admission.claim_and_create_default_org = lambda _: SimpleNamespace(
+        org_id=ORG_ID, created=None, winning_org=record(default=True),
+    )
+    registry.default_org = lambda **_kwargs: (_ for _ in ()).throw(
+        OrgRegistryUnavailable("server-error")
+    )
+    lifecycle.admission.request = lambda address, **_kwargs: calls.append(("request", address)) or {
+        "spaceId": OTHER_ID if address == "group-address" else ORG_ID,
+    }
+    serving = []
+
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True, True]
+    assert calls == ["list", ("request", "group-address")]
+    assert lifecycle.app.logs == [
+        (
+            "warn",
+            "org",
+            "org.request.failed",
+            {
+                "orgId": ORG_ID,
+                "code": "ORG_REGISTRY_UNAVAILABLE",
+                "registryReason": "server-error",
+            },
+        ),
+        ("info", "org", "org.request.joined", {"orgId": OTHER_ID}),
+    ]
+
+
+def test_initial_claim_failure_remains_a_login_failure(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch)
+    lifecycle.admission.claim_and_create_default_org = lambda _: (_ for _ in ()).throw(
+        OrgRegistryUnavailable("server-error")
+    )
+    serving = []
+
+    with pytest.raises(DaemonRequestError) as raised:
+        lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert raised.value.code == "ORG_REGISTRY_UNAVAILABLE"
+    assert serving == []
+    assert lifecycle.app.logs == []
+
+
+def test_pending_default_does_not_starve_another_discovered_join(monkeypatch):
+    lifecycle, _, calls = harness(
+        monkeypatch,
+        rows=[
+            record(default=True, address="default-address"),
+            record(OTHER_ID, address="group-address"),
+        ],
+    )
+    default_attempts = [0]
+
+    def request(address, **_kwargs):
+        calls.append(("request", address))
+        if address == "group-address":
+            return {"spaceId": OTHER_ID}
+        default_attempts[0] += 1
+        if default_attempts[0] == 1:
+            raise DaemonRequestError(
+                "REQUEST_PENDING",
+                "controlled pending",
+                {"requestId": "default-request", "retryAfterMs": 1},
+            )
+        return {"spaceId": ORG_ID}
+
+    lifecycle.admission.request = request
+    serving = []
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True, True]
+    assert calls == [
+        "list",
+        ("request", "default-address"),
+        ("request", "group-address"),
+        ("request", "default-address"),
+    ]
+    assert lifecycle.app.logs == [
+        (
+            "info",
+            "org",
+            "org.request.pending",
+            {"orgId": ORG_ID, "requestId": "default-request", "retryAfterMs": 1},
+        ),
+        ("info", "org", "org.request.joined", {"orgId": OTHER_ID}),
+        ("info", "org", "org.request.joined", {"orgId": ORG_ID}),
+    ]
+
+
+def test_retained_default_without_locator_is_a_join_failure_after_serving(monkeypatch):
+    lifecycle, _, _ = harness(monkeypatch, rows=[record(default=True)])
+    serving = []
+
+    lifecycle.discover(before_join=lambda: serving.append(True))
+
+    assert serving == [True]
+    assert lifecycle.app.logs == [
+        (
+            "warn",
+            "org",
+            "org.request.failed",
+            {"orgId": ORG_ID, "code": "ORG_REQUESTS_CLOSED"},
+        )
+    ]
 
 
 def test_absent_replica_and_locator_prove_no_membership(monkeypatch):

@@ -1,11 +1,24 @@
 # Decision record (E1 composition seam for E2 default-org claim, 2026-12-14):
 # - Provides an app-layer composition entry point for E2 login activation
 #   without introducing any public RPC method or leaking registry credentials.
+# - Login admission boundary (owner 2026-12-14): registry discovery, reservation
+#   and identity checks finish before ``before_join`` publishes login success.
+#   Ordinary org.request/org.join work then continues on the caller's tracked
+#   driver or restore thread. Only REQUEST_PENDING is retried, after its durable
+#   retry delay; success, pending and failure have separate daemon log events.
+#   Every retry passes the discovery's captured principal to the ordinary request
+#   binding seam. A claim-loser locator publication wait is itself admission, so
+#   it starts after the same boundary; initial discovery and claim stay before it.
+#   Login-owned discovery gives every admission one attempt before draining a
+#   due-time queue of pending retries on that same thread. A terminal join error
+#   is scoped to its organization; identity and shutdown fences stop the pass.
+#   Calls without the callback keep the original synchronous error behavior.
 """App-layer composition seam for E1 organization UUID claim."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.interface import DefaultOrgClaimOutcome
@@ -53,10 +66,12 @@ _REQUEST_DEADLINE_SECONDS = 30
 _LOCATOR_WAIT_INTERVAL_SECONDS = 0.5
 
 
-def discover_organizations_for_app(app: Any) -> None:
+def discover_organizations_for_app(
+    app: Any, *, before_join: Callable[[], None] | None = None
+) -> None:
     lifecycle = getattr(getattr(app, "org_request_admission", None), "registry_lifecycle", None)
     if lifecycle is not None:
-        lifecycle.discover()
+        lifecycle.discover(before_join=before_join)
 
 
 class _RegistryUnavailableForRequest(DaemonRequestError):
@@ -75,6 +90,15 @@ def _registry_failure(error: OrgRegistryError) -> DaemonRequestError:
     return DaemonRequestError(code, message)
 
 
+class _PendingLoginJoin:
+    """One due-time retry in the tracked login discovery pass."""
+
+    def __init__(self, record: OrgRegistryRecord, principal: Any, not_before: float) -> None:
+        self.record = record
+        self.principal = principal
+        self.not_before = not_before
+
+
 class OrgRegistryLifecycle:
     """Coordinate discovery and postcommit writes over ordinary organization operations."""
 
@@ -86,23 +110,124 @@ class OrgRegistryLifecycle:
     def enabled(self) -> bool:
         return bool(getattr(self.app, "user_issuer", "") and not getattr(self.app, "network_isolated", False))
 
-    def discover(self) -> None:
+    def discover(self, *, before_join: Callable[[], None] | None = None) -> None:
         if not self.enabled:
             return
-        try:
-            registry = self.admission.org_registry_claim()
-            if registry is not None:
-                self._discover(registry)
-        except _RegistryUnavailableForRequest as error:
-            raise DaemonRequestError(
-                OrgRegistryUnavailable.code, "organization registry discovery failed", error.registry_diagnostics,
-            ) from None
-        except OrgRegistryUnavailable as error:
-            raise DaemonRequestError(error.code, "organization registry discovery failed", error.diagnostics()) from None
-        except OrgRegistryError as error:
-            raise DaemonRequestError(error.code, "organization registry discovery failed") from None
+        joining = False
+        join_org_id = ""
 
-    def _discover(self, registry: Any) -> None:
+        def mark_join(org_id: str) -> None:
+            nonlocal joining, join_org_id
+            if before_join is not None:
+                before_join()
+            joining = before_join is not None
+            join_org_id = org_id
+
+        pending = [] if before_join is not None else None
+        try:
+            try:
+                registry = self.admission.org_registry_claim()
+                if registry is not None:
+                    self._discover(
+                        registry,
+                        before_join=mark_join if before_join is not None else None,
+                        pending=pending,
+                    )
+            except _RegistryUnavailableForRequest as error:
+                raise DaemonRequestError(
+                    OrgRegistryUnavailable.code, "organization registry discovery failed", error.registry_diagnostics,
+                ) from None
+            except OrgRegistryUnavailable as error:
+                raise DaemonRequestError(error.code, "organization registry discovery failed", error.diagnostics()) from None
+            except OrgRegistryError as error:
+                raise DaemonRequestError(error.code, "organization registry discovery failed") from None
+            if pending is not None:
+                self._drain_pending(pending)
+        except Exception as error:
+            if not joining:
+                raise
+            self._log_join_failure(join_org_id, error)
+
+    def _log_join_failure(self, org_id: str, error: Exception) -> None:
+        code = getattr(error, "code", None)
+        fields: dict[str, Any] = {
+            "orgId": org_id,
+            "code": code if isinstance(code, str) and code else ipc_errors.DAEMON_ERROR,
+        }
+        data = error.diagnostics() if isinstance(error, OrgRegistryUnavailable) else getattr(error, "data", None)
+        if isinstance(data, Mapping):
+            request_id = data.get("requestId")
+            retry_after = data.get("retryAfterMs")
+            if isinstance(request_id, str) and request_id:
+                fields["requestId"] = request_id
+            if type(retry_after) is int and retry_after >= 0:
+                fields["retryAfterMs"] = retry_after
+            if fields["code"] == OrgRegistryUnavailable.code:
+                fields.update(OrgRegistryUnavailable.safe_diagnostics(
+                    data.get("registryReason"), data.get("registryHttpStatus"),
+                ))
+        self.app._log("warn", "org", "org.request.failed", **fields)
+
+    def _join_fence(self, error: Exception) -> bool:
+        return self.app.stop_event.is_set() or getattr(error, "code", None) in {
+            ipc_errors.IDENTITY_CONFLICT,
+            ipc_errors.IDENTITY_UNBOUND,
+        }
+
+    def _defer_pending(
+        self,
+        record: OrgRegistryRecord,
+        principal: Any,
+        error: DaemonRequestError,
+        pending: list[_PendingLoginJoin],
+    ) -> None:
+        data = error.data if isinstance(error.data, Mapping) else {}
+        request_id = data.get("requestId")
+        retry_after = data.get("retryAfterMs")
+        if type(retry_after) is not int or retry_after < 0:
+            retry_after = 5000
+        fields: dict[str, Any] = {"orgId": record.org_id, "retryAfterMs": retry_after}
+        if isinstance(request_id, str) and request_id:
+            fields["requestId"] = request_id
+        self.app._log("info", "org", "org.request.pending", **fields)
+        pending.append(_PendingLoginJoin(
+            record,
+            principal,
+            time.monotonic() + retry_after / 1000,
+        ))
+
+    def _drain_pending(self, pending: list[_PendingLoginJoin]) -> None:
+        while pending:
+            item = min(pending, key=lambda entry: entry.not_before)
+            if self.app.stop_event.wait(max(0.0, item.not_before - time.monotonic())):
+                return
+            pending.remove(item)
+            try:
+                result = self.admission.request(
+                    item.record.join_address,
+                    deadline_seconds=_REQUEST_DEADLINE_SECONDS,
+                    bound_principal=item.principal,
+                )
+            except Exception as error:
+                if isinstance(error, DaemonRequestError) and error.code == ipc_errors.REQUEST_PENDING:
+                    self._defer_pending(item.record, item.principal, error, pending)
+                    continue
+                self._log_join_failure(item.record.org_id, error)
+                if self._join_fence(error):
+                    return
+                continue
+            if result.get("spaceId") != item.record.org_id:
+                self._log_join_failure(item.record.org_id, OrgRegistryUnavailable("response-mismatch"))
+                continue
+            self.app._log("info", "org", "org.request.joined", orgId=item.record.org_id)
+
+    def _discover(
+        self,
+        registry: Any,
+        *,
+        before_join: Callable[[str], None] | None = None,
+        pending: list[_PendingLoginJoin] | None = None,
+    ) -> None:
         principal = self.admission.principal()
         known = {record.org_id: record for record in registry.list_orgs()}
         default = next((row for row in known.values() if row.is_default_for_creator), None)
@@ -120,8 +245,23 @@ class OrgRegistryLifecycle:
                 default = outcome.winning_org
                 if default is None or default.org_id != outcome.org_id:
                     raise OrgRegistryUnavailable("response-mismatch")
-                default = self._wait_for_winner_locator(registry, default)
-                self._request(default, principal, required=True)
+                if before_join is not None:
+                    before_join(default.org_id)
+                try:
+                    default = self._wait_for_winner_locator(registry, default)
+                except Exception as error:
+                    if pending is None or self._join_fence(error):
+                        raise
+                    self._log_join_failure(default.org_id, error)
+                else:
+                    self._request(
+                        default,
+                        principal,
+                        required=True,
+                        before_join=before_join,
+                        join_announced=before_join is not None,
+                        pending=pending,
+                    )
         elif not self._reconcile_teardown(default, local, registry):
             replica = local.get(default.org_id)
             if (
@@ -132,7 +272,7 @@ class OrgRegistryLifecycle:
                 outcome = self.admission.claim_and_create_default_org(name, verified_default_org_id=default.org_id)
                 self._created_default(registry, outcome, default, fresh=outcome.winning_org is not None)
             elif default.org_id not in left:
-                self._request(default, principal, required=True)
+                self._request(default, principal, required=True, before_join=before_join, pending=pending)
 
         for record in known.values():
             if record.is_default_for_creator or self._reconcile_teardown(record, local, registry):
@@ -144,7 +284,7 @@ class OrgRegistryLifecycle:
                 if replica is not None and replica.seat == "active":
                     registry.upsert_self(record.org_id)
                 if replica is None or not replica.attached:
-                    self._request(record, principal)
+                    self._request(record, principal, before_join=before_join, pending=pending)
 
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
@@ -197,17 +337,45 @@ class OrgRegistryLifecycle:
                 self.app.stop_event.wait(min(remaining, _LOCATOR_WAIT_INTERVAL_SECONDS))
         return winner
 
-    def _request(self, record: OrgRegistryRecord, principal: Any, *, required: bool = False) -> None:
-        if record.join_address is None:
-            if required:
-                raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the default organization has no published locator")
+    def _request(
+        self,
+        record: OrgRegistryRecord,
+        principal: Any,
+        *,
+        required: bool = False,
+        before_join: Callable[[str], None] | None = None,
+        join_announced: bool = False,
+        pending: list[_PendingLoginJoin] | None = None,
+    ) -> None:
+        if record.join_address is None and not required:
             return
         if self.admission.principal() != principal:
             raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the home identity changed")
-        self.app._start_forwarding_supervisor()
-        result = self.admission.request(record.join_address, deadline_seconds=_REQUEST_DEADLINE_SECONDS)
-        if result.get("spaceId") != record.org_id:
-            raise OrgRegistryUnavailable("response-mismatch")
+        if before_join is not None and not join_announced:
+            before_join(record.org_id)
+        try:
+            if record.join_address is None:
+                raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the default organization has no published locator")
+            self.app._start_forwarding_supervisor()
+            result = self.admission.request(
+                record.join_address,
+                deadline_seconds=_REQUEST_DEADLINE_SECONDS,
+                bound_principal=principal,
+            )
+            if result.get("spaceId") != record.org_id:
+                raise OrgRegistryUnavailable("response-mismatch")
+        except Exception as error:
+            if pending is None:
+                raise
+            if isinstance(error, DaemonRequestError) and error.code == ipc_errors.REQUEST_PENDING:
+                self._defer_pending(record, principal, error, pending)
+                return
+            if self._join_fence(error):
+                raise
+            self._log_join_failure(record.org_id, error)
+            return
+        if before_join is not None:
+            self.app._log("info", "org", "org.request.joined", orgId=record.org_id)
 
     def _created_default(self, registry: Any, outcome: Any, record: OrgRegistryRecord | None, *, fresh: bool) -> None:
         created = outcome.created
