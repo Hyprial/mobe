@@ -291,6 +291,7 @@ def make_repo(root: Path) -> tuple[Path, str]:
     (repo / "scripts" / "build" / SIGNED_COLLECT.parent.name).mkdir()
     shutil.copy(SIGNED_COLLECT, repo / "scripts" / "build" / SIGNED_COLLECT.parent.name / SIGNED_COLLECT.name)
     shutil.copyfile(ROOT / "install.sh", repo / "install.sh")
+    shutil.copyfile(ROOT / "VERSION", repo / "VERSION")
     legal = repo / "packaging" / "legal" / "dmg"
     legal.mkdir(parents=True)
     (legal / "THIRD_PARTY_NOTICES.html").write_text("<p>fake offline notices</p>\n", encoding="utf-8")

@@ -7,7 +7,7 @@
 use super::receipt::{resolve_install, ResolveError};
 #[cfg(target_os = "macos")]
 use super::{codesign_invocation, resolve_offline_seed};
-use super::{init_service_ready, installer_invocation, BootstrapRepair};
+use super::{init_ready, installer_invocation, BootstrapRepair};
 use crate::child::{spawn_captured, CaptureEvent, ChildProcess, StopBudget};
 use crate::command::{LaunchCommand, INSTALLED_PREFIX};
 use crate::home::{ensure_app_home, EnvChange};
@@ -200,6 +200,7 @@ pub struct BootstrapConfig {
     pub uv_tool_dir: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
     pub user_home: Option<PathBuf>,
+    pub install_service: bool,
     pub install_timeout: Duration,
     pub init_timeout: Duration,
 }
@@ -366,9 +367,14 @@ fn initialize(
     runner: &dyn ProcessRunner,
     command: &LaunchCommand,
 ) -> Result<(), BootstrapError> {
+    let service_flag = if config.install_service {
+        "--service"
+    } else {
+        "--no-service"
+    };
     let request = ProcessRequest {
         command: with_home(config, command.clone()),
-        args: ["init", "--service", "--json"]
+        args: ["init", service_flag, "--json"]
             .into_iter()
             .map(OsString::from)
             .collect(),
@@ -381,7 +387,7 @@ fn initialize(
         Ok(output)
             if std::str::from_utf8(&output.stdout)
                 .ok()
-                .is_some_and(|text| init_service_ready(output.status, text)) =>
+                .is_some_and(|text| init_ready(output.status, text, config.install_service)) =>
         {
             Ok(())
         }

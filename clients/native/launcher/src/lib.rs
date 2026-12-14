@@ -28,8 +28,8 @@ mod platform;
 mod record;
 
 pub use bootstrap::{
-    init_service_ready, prepare_gui, BootstrapConfig, BootstrapError, BootstrapRepair,
-    ChildProcessRunner, ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
+    init_ready, prepare_gui, BootstrapConfig, BootstrapError, BootstrapRepair, ChildProcessRunner,
+    ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
 };
 pub use child::{
     spawn, ChildProcess, ChildStatus, LauncherError, SessionEnd, StopBudget, CLI_ARGS,

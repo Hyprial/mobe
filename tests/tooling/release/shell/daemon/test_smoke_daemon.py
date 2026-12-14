@@ -3,7 +3,7 @@
 Decision record (2026-12-11): the fake app has no bundled runtime or manifest.
 Its absolute interpreter lives in an external uv-tool fixture selected by a
 schema-1 receipt. The app simulates installation when the receipt is missing
-and runs service initialization before each GUI launch. The app and CLI log
+and initializes the isolated home before each GUI launch. The app and CLI log
 these actions locally without using an installer, network, real service or
 production home. Existing
 SIGTERM/SIGKILL assertions run against this thin fixture so they cannot keep
@@ -62,7 +62,7 @@ def _thin_app(tmp_path: Path, mode: str, *, fresh_success: bool = False) -> Thin
     )
     cli = cli.replace(
         'if command == ["version", "--json"]:\n',
-        'if command == ["init", "--service", "--json"]:\n'
+        'if command[0] == "init":\n'
         '    result = json.loads((Path(os.environ["XDG_CONFIG_HOME"]) / "mobe" / "fake-init.json").read_text())\n'
         '    print(json.dumps(result["payload"]))\n'
         '    raise SystemExit(result["exit"])\n\n'
@@ -105,12 +105,15 @@ def _thin_app(tmp_path: Path, mode: str, *, fresh_success: bool = False) -> Thin
         "        data_home = Path(environment.get('XDG_DATA_HOME') or Path(environment['HOME']) / '.local' / 'share')\n"
         "        tool_dir = data_home / 'uv' / 'tools'\n"
         "interpreter = Path(tool_dir) / 'mobe' / 'bin' / 'python'\n"
-        "initialized = subprocess.run([str(interpreter), '-I', '-m', 'mobe.cli', 'init', '--service', '--json'], env=environment, capture_output=True, text=True, check=False)\n"
+        "install_service = environment.get('MOBE_SHELL_NO_SERVICE') != '1'\n"
+        "service_flag = '--service' if install_service else '--no-service'\n"
+        "initialized = subprocess.run([str(interpreter), '-I', '-m', 'mobe.cli', 'init', service_flag, '--json'], env=environment, capture_output=True, text=True, check=False)\n"
         "try:\n"
         "    payload = json.loads(initialized.stdout)\n"
         "except ValueError:\n"
         "    payload = {}\n"
-        "if initialized.returncode != 0 or payload.get('service', {}).get('ok') is not True:\n"
+        "result = payload.get('service', {}) if install_service else payload\n"
+        "if initialized.returncode != 0 or result.get('ok') is not True:\n"
         "    app_event('init-failed', exit=initialized.returncode)\n"
         "    print('mobe service initialization is not ready; the installation was kept, reopen to retry.', file=sys.stderr)\n"
         "    raise SystemExit(1)\n"
@@ -149,7 +152,7 @@ def _prepare_thin(
     smoke = load("smoke_bundle")
     fixture = _thin_app(tmp_path, mode, fresh_success=fresh_success)
     real_environment = smoke.verify.isolated_environment
-    init_result = init or {"exit": 0, "payload": {"ok": True, "service": {"ok": True}}}
+    init_result = init or {"exit": 0, "payload": {"ok": True}}
 
     def isolated(root: Path) -> dict[str, str]:
         env = real_environment(root)
@@ -283,6 +286,7 @@ def test_valid_receipt_initializes_and_launches_with_the_receipt_interpreter_and
 
     assert (code, line) == (0, "PASS"), evidence
     calls = _calls(fixture.log)
+    assert calls[0]["args"] == ["init", "--no-service", "--json"]
     assert [row["args"][0] for row in calls] == ["init", "gui", "daemon"]
     assert {row["interpreter"] for row in calls} == {str(fixture.interpreter)}
     assert all(row["home"] == str(Path(row["user_home"]) / ".mobe") for row in calls)
@@ -313,8 +317,8 @@ def test_old_receipt_uses_only_the_explicit_uv_tool_dir_fallback(tmp_path: Path,
 
 
 @pytest.mark.parametrize("fresh_install", [False, True], ids=["existing-receipt", "fresh-install"])
-def test_exit_zero_service_not_ready_retries_init_on_the_same_home_without_reinstall(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch, fresh_install: bool) -> None:
-    init = {"exit": 0, "payload": {"ok": True, "service": {"ok": False}}}
+def test_exit_zero_init_not_ready_retries_on_the_same_home_without_reinstall(tmp_path: Path, parent: Path, monkeypatch: pytest.MonkeyPatch, fresh_install: bool) -> None:
+    init = {"exit": 0, "payload": {"ok": False}}
     fixture = _prepare_thin(monkeypatch, tmp_path, "daemon", receipt=not fresh_install, init=init, fresh_success=fresh_install)
     smoke = load("smoke_bundle")
     root = parent / "same-isolated-root"
@@ -328,10 +332,10 @@ def test_exit_zero_service_not_ready_retries_init_on_the_same_home_without_reins
     try:
         first_code, first_line, first = _run_thin(fixture, parent, stop="sigterm", app_home=True, keep=True)
         assert first_code == 1 and first_line.startswith("FAIL launch"), first
-        assert [row["args"] for row in _calls(fixture.log)] == [["init", "--service", "--json"]]
+        assert [row["args"] for row in _calls(fixture.log)] == [["init", "--no-service", "--json"]]
         receipt_bytes = receipt_path.read_bytes()
 
-        init["payload"]["service"]["ok"] = True
+        init["payload"]["ok"] = True
         second_code, second_line, second = _run_thin(fixture, parent, stop="sigterm", app_home=True, keep=True)
         assert (second_code, second_line) == (0, "PASS"), second
         calls = _calls(fixture.log)

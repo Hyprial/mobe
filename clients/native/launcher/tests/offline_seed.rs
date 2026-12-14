@@ -69,6 +69,7 @@ impl SeedFixture {
             uv_tool_dir: None,
             xdg_data_home: None,
             user_home: Some(self.user_home.clone()),
+            install_service: true,
             install_timeout: Duration::from_secs(17),
             init_timeout: Duration::from_secs(5),
         }
@@ -157,6 +158,23 @@ fn full_args(request: &ProcessRequest) -> Vec<String> {
         .chain(request.args.iter())
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect()
+}
+
+#[test]
+fn isolated_bootstrap_initializes_the_home_without_registering_a_service() {
+    let fixture = SeedFixture::new();
+    write_receipt(&fixture.receipt, &fixture.tool_dir, "0.5.6");
+    let mut config = fixture.config();
+    config.install_service = false;
+    let runner = RecordingRunner::new(|request| {
+        assert_eq!(
+            full_args(request),
+            ["-I", "-m", "mobe.cli", "init", "--no-service", "--json"],
+        );
+        Ok(output(0, r#"{"ok":true}"#))
+    });
+    assert!(prepare_gui(&config, &runner).is_ok());
+    assert_eq!(runner.calls().len(), 1);
 }
 
 #[test]

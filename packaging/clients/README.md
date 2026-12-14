@@ -83,6 +83,8 @@ selected through uv. The bundle declares `bundle.macOS.minimumSystemVersion`
 `runtime-lock.json`. Build tools include Go for the sidecar, `codesign`,
 `lipo` and `hdiutil`. Building the seed requires access to pinned tools,
 the wheel build inputs and locked runtime dependencies. Legal staging is offline.
+The app bundle and DMG filename use the numeric version in `VERSION`. The
+wheel and release manifest carry the build suffix for non-stable releases.
 
 Node 24 comes from `PATH`, or from `NODE24_BIN_CANDIDATES` (by default the
 keg-only Homebrew `node@24` directory). The script does not download Node or
@@ -322,7 +324,10 @@ symlink-relaunch feature to hide a test-path error.
 The smoke starts the app binary directly with isolated HOME/XDG/uv/tool state,
 never through LaunchServices. `--app-home` leaves `MOBE_HOME` unset to exercise
 the shared `<isolated-HOME>/.mobe` default; otherwise the smoke uses its
-explicit isolated home. It checks launch handoff consumption, exactly one GUI
+explicit isolated home. The smoke sets `MOBE_SHELL_NO_SERVICE=1` and
+`MOBE_SERVICE_AUTOINSTALL=0` because launchd registration requires the OS
+account's home. Bootstrap still initializes the selected home and starts its
+daemon. The smoke checks launch handoff consumption, exactly one GUI
 child and one home daemon, second-start/single-instance behavior, SIGTERM or
 SIGKILL cleanup, daemon survival/reattachment where applicable and absence of
 a bundled runtime. It stops the isolated home's daemon through the selected

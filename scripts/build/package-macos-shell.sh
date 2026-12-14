@@ -604,9 +604,11 @@ stage_verify_staged() {
 }
 
 stage_build_app() {
+    local version; version="$(cat "${ROOT}/VERSION")"
+    [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid macOS bundle version: ${version}"; exit 1; }
     rm -rf "${BUNDLE}/dmg" "${BUNDLE}/macos"
     cd "${ROOT}/clients/native/src-tauri"
-    CI=true cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json -- --locked
+    CI=true cargo tauri build --bundles app,dmg --config ../../../packaging/clients/tauri.macos.bundle.json --config "{\"version\":\"${version}\"}" -- --locked
 }
 
 stage_verify_bundle() {
