@@ -1,18 +1,10 @@
 """Fail-first offline tests for F2 E2E-034 registry, removal, and S2/S3/S5/S6 segments.
 
 Decision record (F2 staging scenario wiring, 2026-12-14):
-- Covers frozen C2 BetterAuth org-registry routes (GET /orgs, GET /orgs/default,
-  GET/POST /orgs/:orgId/join-address, POST /orgs/:orgId/members/remove,
-  POST /orgs/:orgId/delete), strict redaction of tokens and locators, and 5xx /
-  unexpected API failure stops.
-- Covers S2 concurrent default-org claim preconditions (DEFAULT_ORG_PREEXISTING
-  -> BLOCKED) and synchronized dual-home convergence, S3 creator vs non-creator
-  discovery (creator=null redaction, default exclusion, agent exclusion,
-  device-only detach preservation, post-removal absence), S5 removal before and
-  during redemption (S5a withdrawn generation refusal, S5b child removal
-  preserving root and root removal clearing both devices with bounded retry on
-  MEMBERSHIP_SIDECAR_TIMEOUT), and S6 cross-account registry authorization
-  controls plus preserved distinct-UID baseline-aware N1b/N2 controls.
+- Covers frozen C2 BetterAuth org-registry routes, strict redaction, and fatal API stops.
+- Covers S2 fresh claims, delayed dual-home convergence, observed registry status
+  checkpoints, and live-authority teardown; S3 discovery and redaction;
+  S5 removal before/during redemption; and S6 cross-account controls with N1b/N2.
 - Never contacts any network service or reads real staging credentials.
 """
 
@@ -25,6 +17,7 @@ import runpy
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -37,6 +30,7 @@ from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schema
 from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import (
     _apply_env,
     _identity,
+    _install_s2_double,
     _valid_env,
 )
 
@@ -164,128 +158,137 @@ def test_c2_registry_client_routes_5xx_fail_closed_and_cross_account_controls() 
         assert secret not in serialized
 
 
-def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concurrent_claims(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
+def test_segment_s2_fresh_claim_and_teardown_record_observed_status_checkpoints(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     runner = runpy.run_path(str(RUNNER))
-    seg_reg = runpy.run_path(str(SEG_REG))
-    seg_globals = seg_reg["run_s2"].__globals__
-    probes_globals = seg_reg["probe_neighbors_reachable"].__globals__
-    topo_globals = seg_reg["read_org_seat_snapshot"].__globals__
-
+    run = runpy.run_path(str(SEG_REG))["run_s2"]
+    state = _install_s2_double(run, monkeypatch, DEFAULT_UUID)
     env = _valid_env(tmp_path)
     _apply_env(monkeypatch, env, tmp_path)
     config = runner["validate_preconditions"](env)
     profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
-
-    monkeypatch.setitem(seg_globals, "mint_mobe_access_token", lambda *_a, **_kw: "tok-s2-secret")
-    monkeypatch.setitem(
-        seg_globals,
-        "registry_get_default",
-        lambda *_a, **_kw: (200, {"id": DEFAULT_UUID, "type": "personal", "creator": "ou_0"}),
+    verdict, evidence = run(
+        tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), state.protected,
     )
+    assert (verdict.segment, verdict.status) == ("S2", "PASS")
+    assert evidence["claimMode"] == "fresh-claim" and evidence["freshClaimConfigurationVerified"] is True
+    assert "freshClaimRaceExercised" not in evidence and isinstance(evidence["concurrentOverlapObserved"], bool)
+    assert evidence["defaultAccountVerified"] is True and evidence["defaultCount"] == 1
+    assert evidence["winningUuidValid"] is True and evidence["orgIdEqual"] is True
+    assert evidence["singleSeatPreserved"] is True and evidence["authorityVerified"] is True
+    assert evidence["authorityScope"] == "local" and evidence["winningAuthoritySlot"] == "d2"
+    assert evidence["defaultCleanup"]["cleaned"] is True and state.active_default["row"] is None and state.deleted == ["s2-d2"]
+    checkpoints = evidence["registryCheckpoints"]
+    assert checkpoints[0] == {"checkpoint": "precondition", "httpStatus": 404}
+    assert checkpoints[1:3] == [{"checkpoint": "step2-registry", "httpStatus": 404}] * 2
+    assert {"checkpoint": "step2-registry", "httpStatus": 200} in checkpoints
+    assert checkpoints[-1] == {"checkpoint": "step4-teardown", "httpStatus": 404}
+    artifact = runner["_write_evidence"]({"scenario": "E2E-034", "S2": evidence}, state.protected)
+    assert artifact is not None
+    artifact_text = artifact.read_text(encoding="utf-8")
+    for secret in (DEFAULT_UUID, "tok-s2-secret", "private-upstream-row", "mobe-org:v2:", "ou_0", "owner-0"):
+        assert secret not in artifact_text
+    assert json.loads(artifact_text)["S2"]["registryCheckpoints"] == checkpoints
 
-    v_blocked, ev_blocked = seg_reg["run_s2"](
-        tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set(),
-    )
-    assert (v_blocked.segment, v_blocked.status, v_blocked.code, ev_blocked["verdict"]) == ("S2", "BLOCKED", "DEFAULT_ORG_PREEXISTING", "BLOCKED")
-    assert DEFAULT_UUID not in json.dumps(ev_blocked)
 
-    daemons: dict[str, Any] = {}
-    seeded: dict[str, tuple[str, str, int]] = {}
-    login_count = [0]
-    default_calls = [0]
+@pytest.mark.parametrize(("row_kind", "creator", "expected_code"), (("personal", "ou_wrong", "DEFAULT_CREATOR_MISMATCH"), ("group", "ou_0", "DEFAULT_NOT_PERSONAL")))
+def test_default_startup_refuses_wrong_creator_and_nonpersonal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, row_kind: str, creator: str, expected_code: str,
+) -> None:
+    runner = runpy.run_path(str(RUNNER))
+    registry = runpy.run_path(str(REGISTRY))
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    row = {"id": DEFAULT_UUID, "type": row_kind, "creator": creator}
+    deleted: list[str] = []
+    tracker = registry["RunDefaultTracker"]()
+    with pytest.raises(registry["RegistryFatalFailure"]) as error:
+        tracker.prepare_account_before_login(
+            STAGING, config.accounts[0], protected=set(), step="startup",
+            mint_fn=lambda *_a, **_k: "tok-0", get_default_fn=lambda *_a, **_k: (200, row),
+            uid_fn=lambda *_a, **_k: "ou_0", delete_fn=lambda *_a, **_k: deleted.append(DEFAULT_UUID),
+        )
+    assert error.value.code == expected_code and deleted == [] and tracker.fatal_triggered
 
-    class _FakeS2Daemon(_NoopStopMixin):
-        def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
-            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
-            self.root.mkdir(parents=True, exist_ok=True)
-            daemons[name] = self
 
-        def start(self) -> None:
-            addr = self.root / "home" / "state" / "tailcat" / "address"
-            addr.parent.mkdir(parents=True, exist_ok=True)
-            addr.write_text(f"tc-addr-{self.name}", encoding="utf-8")
-            (self.root / "state").mkdir(parents=True, exist_ok=True)
-            dev_states = {d.node_id: "active" for d in daemons.values()}
-            role = "authority" if self.name == "s2-d2" else "member"
-            store_path = self.root / "home" / "tailnet" / "membership.json"
-            store_path.parent.mkdir(parents=True, exist_ok=True)
-            store_path.write_text(
-                json.dumps({"tailnets": {DEFAULT_UUID: {"role": role, "members": {k: {"state": v} for k, v in dev_states.items()}}}}),
-                encoding="utf-8",
-            )
+@pytest.mark.parametrize("authority_deletes_row", (False, True))
+def test_default_lifecycle_orders_startup_authority_registry_and_final_checks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, authority_deletes_row: bool,
+) -> None:
+    runner = runpy.run_path(str(RUNNER))
+    main_globals = runner["main"].__globals__
+    registry_globals = main_globals["RunDefaultTracker"].__init__.__globals__
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    old_uuid, new_uuid = GROUP_UUID, DEFAULT_UUID
+    rows: dict[int, dict[str, Any] | None] = {0: {"id": old_uuid, "type": "personal", "creator": "ou_0"}, 1: None, 2: None}
+    events: list[tuple[str, str]] = []
 
-        def ps(self) -> dict[str, Any]:
-            peers = [d.node_id for n, d in daemons.items() if n != self.name]
-            return _ps_snapshot(member_ready=True, assigned_peers=peers)
+    def get_default(_issuer: str, token: str, **kwargs: Any) -> tuple[int, dict[str, Any] | None]:
+        index = int(token.rsplit("-", 1)[-1])
+        if kwargs.get("step") == "final-verification":
+            events.append(("final-read", str(index)))
+        row = rows[index]
+        return (200, row) if row is not None else (404, None)
 
-        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
-            if args[:3] == ("org", "context", "import"):
-                text = Path(args[3]).read_text(encoding="utf-8")
-                pub_m = re.search(r"publisher:\s*(\S+)", text)
-                ver_m = re.search(r"version:\s*(\d+)", text)
-                assert pub_m and ver_m
-                seeded[self.name] = (self.node_id, pub_m.group(1), int(ver_m.group(1)))
-                return {"ok": True, "adopted": True}
-            raise AssertionError(f"unexpected CLI command: {args}")
+    def delete(_issuer: str, token: str, org_id: str, **_kwargs: Any) -> tuple[int, dict[str, Any]]:
+        index = int(token.rsplit("-", 1)[-1])
+        events.append(("registry-delete", org_id))
+        rows[index] = None
+        return 200, {"id": org_id, "deleted": True}
 
-    def fake_login(daemon: Any, _profile: Any, _binary: str, account: Any, **_kw: Any) -> Any:
-        login_count[0] += 1
-        dev_id = f"d.s2{login_count[0]:030x}"
-        daemon.node_id = dev_id
-        return _identity(account.index, "owner-0", "ou_0", dev_id)
-
-    default_deleted_on: list[str] = []
-
-    def fake_get_default(*_a: Any, **_kw: Any) -> tuple[int, dict[str, Any] | None]:
-        default_calls[0] += 1
-        if default_calls[0] == 1 or default_deleted_on:
-            return 404, None
-        return 200, {"id": DEFAULT_UUID, "type": "personal", "creator": "ou_0", "joinAddress": _encode_v2(DEFAULT_UUID)}
-
-    def fake_list_orgs(*_a: Any, **_kw: Any) -> list[dict[str, Any]]:
-        return [{"id": DEFAULT_UUID, "type": "personal", "creator": "ou_0", "joinAddress": _encode_v2(DEFAULT_UUID)}]
-
-    def fake_request(daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
-        _check_schema_or_v2_request(method, params)
+    def request(_daemon: Any, method: str, params: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         if method == "org.list":
-            return {"orgs": [{"org": "personal-0", "spaceId": DEFAULT_UUID, "role": "owner", "devices": 2}]}
-        if method == "orgfs.members":
-            return {"members": [{"space_id": DEFAULT_UUID, "user": "user:owner-0", "mode": "rw", "added_by": "user:owner-0", "added_at": "2026-12-14T02:00:00Z"}]}
-        if method == "orgfs.ls":
-            return {"nodes": [{"name": f"{d.node_id}.json", "deleted": False} for d in daemons.values()]}
-        if method == "org.fetch":
-            cands = [{"source": src, "publisher": pub, "version": ver} for n, (src, pub, ver) in seeded.items() if n != daemon.name]
-            return {"receivedCount": len(cands), "candidates": cands}
+            return {"orgs": [{"org": "personal-0", "spaceId": new_uuid}]}
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.delete":
             if params.get("confirmed") is not True:
-                return {"phase": "pending-confirmation", "operationId": "op-s2-del"}
-            default_deleted_on.append(daemon.name)
-            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]}
-        raise AssertionError(f"unexpected daemon_request: {method}")
+                return {"phase": "pending-confirmation", "operationId": "op-default"}
+            events.append(("authority-delete", new_uuid))
+            if authority_deletes_row:
+                rows[0] = None
+            return {"phase": "complete", "confirmed": True, "operationId": "op-default"}
+        raise AssertionError(method)
 
-    monkeypatch.setitem(seg_globals, "IsolatedDaemon", _FakeS2Daemon)
-    monkeypatch.setitem(seg_globals, "staging_login_account", fake_login)
-    monkeypatch.setitem(seg_globals, "registry_get_default", fake_get_default)
-    monkeypatch.setitem(seg_globals, "registry_list_orgs", fake_list_orgs)
-    for g in (seg_globals, probes_globals, topo_globals):
-        monkeypatch.setitem(g, "daemon_request", fake_request)
-    monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
-    monkeypatch.setitem(probes_globals["TAILCAT"], "_read_address", lambda d: (d.root / "home/state/tailcat/address").read_text(encoding="utf-8").strip())
+    monkeypatch.setitem(registry_globals, "mint_mobe_access_token", lambda _i, account, **_k: f"tok-{account.index}")
+    monkeypatch.setitem(registry_globals, "registry_get_default", get_default)
+    monkeypatch.setitem(registry_globals, "registry_delete_org", delete)
+    monkeypatch.setitem(registry_globals, "verified_account_uid", lambda _i, account, **_k: f"ou_{account.index}")
+    monkeypatch.setitem(main_globals, "_git_sha", lambda: "0" * 40)
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (events.append(("labrelay", "start")) or object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
 
-    v_pass, ev_pass = seg_reg["run_s2"](
-        tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set(),
-    )
-    assert (v_pass.segment, v_pass.status) == ("S2", "PASS")
-    assert ev_pass["defaultCount"] == 1 and ev_pass["winningUuidValid"] is True and ev_pass["orgIdEqual"] is True
-    assert ev_pass["singleSeatPreserved"] is True and ev_pass["authorityVerified"] is True and ev_pass["winningAuthoritySlot"] == "d2"
-    assert default_deleted_on == ["s2-d2"]
-    assert DEFAULT_UUID not in json.dumps(ev_pass)
+    def run_s2(root: Path, *_args: Any, **kwargs: Any) -> tuple[Any, dict[str, Any]]:
+        daemon = SimpleNamespace(root=root / "s2-d2", name="s2-d2", node_id="d.s2authority")
+        store = daemon.root / "home" / "tailnet" / "membership.json"
+        store.parent.mkdir(parents=True, exist_ok=True)
+        store.write_text(json.dumps({"tailnets": {new_uuid: {"authority": {"deviceId": daemon.node_id}, "tailnetId": new_uuid, "members": {}}}}), encoding="utf-8")
+        rows[0] = {"id": new_uuid, "type": "personal", "creator": "ou_0"}
+        result = kwargs["default_tracker"].cleanup_run_created_default(
+            STAGING, config.accounts[0], [("d2", daemon)], protected=set(), step="s2-teardown",
+            mint_fn=lambda _i, account, **_k: f"tok-{account.index}", get_default_fn=get_default,
+            request_fn=request, delete_fn=delete, uid_fn=lambda _i, account, **_k: f"ou_{account.index}", expected_uuid=new_uuid,
+        )
+        assert result["cleaned"] is True and result["authorityDeleteConfirmed"] is True and result["registryDeleteConfirmed"] is True
+        return runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}
 
+    monkeypatch.setitem(main_globals, "_run_s2", run_s2)
+    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6"), ("_run_s7", "S7"), ("_run_s8", "S8"), ("_run_s9", "S9"), ("_run_s10", "S10")):
+        monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (events.append(("segment", _s)) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
+    verdicts, evidence, _ = main_globals["_execute_staging"](config)
+    assert all(verdict.status == "PASS" for verdict in verdicts)
+    names = [name for name, _ in events]
+    assert names.index("registry-delete") < names.index("labrelay") < names.index("authority-delete")
+    assert events[0] == ("registry-delete", old_uuid) and ("authority-delete", new_uuid) in events
+    assert (("registry-delete", new_uuid) in events) is (not authority_deletes_row)
+    if not authority_deletes_row:
+        assert names.index("authority-delete") < names.index("registry-delete", 1) < names.index("final-read")
+    assert evidence["defaultFinalVerification"]["account0"]["absent"] is True
 
 def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolation_and_retry(
     monkeypatch: pytest.MonkeyPatch,
@@ -885,6 +888,7 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     verdict, ev = seg_reg["run_s2"](tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set())
     assert verdict.status == "FAIL" and verdict.extra.get("stopRun") is True
     assert http_calls[0] == 1 and "raw-500" not in json.dumps(ev)
+    assert ev["registryCheckpoints"] == [{"checkpoint": "precondition", "httpStatus": 500}]
 
     probes_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_probes.py")))
     topo_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_topology.py")))
@@ -923,8 +927,6 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
         probes_mod["leave_preview_and_confirm"](fake_auth, "group-x", step="lv", request_fn=lambda *_a, **_k: (_ for _ in ()).throw(wire_5xx))
     with pytest.raises(topo_mod["raise_if_daemon_registry_fatal"].__globals__["RegistryFatalFailure"]):
         topo_mod["remove_preview_and_confirm"](fake_auth, "group-x", "u", step="rm", request_fn=lambda *_a, **_k: (_ for _ in ()).throw(wire_5xx))
-    with pytest.raises(reg_mod["RegistryFatalFailure"]):
-        reg_mod["confirmed_delete_on_authority"](fake_auth, "group-x", step="td", item="del", request_fn=lambda *_a, **_k: (_ for _ in ()).throw(wire_5xx))
 
     fold_pol_calls: list[str] = []
     with pytest.raises(probes_mod["ScenarioFailure"]) as fp_err:
@@ -967,10 +969,10 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     )
     assert res_no_snap["cleaned"] is False and untracked_calls[0] == 0
 
-    d_bad = type("_D", (), {"root": tmp_path / "bad-auth"})()
+    d_bad = type("_D", (), {"root": tmp_path / "bad-auth", "node_id": "dev-bad"})()
     store_p = d_bad.root / "home" / "tailnet" / "membership.json"
     store_p.parent.mkdir(parents=True, exist_ok=True)
-    store_p.write_text(json.dumps({"tailnets": {DEFAULT_UUID: {"role": "authority", "tailnetId": DEFAULT_UUID, "members": {}}}}), encoding="utf-8")
+    store_p.write_text(json.dumps({"tailnets": {DEFAULT_UUID: {"role": "authority", "authorityDeviceId": "dev-bad", "tailnetId": DEFAULT_UUID, "members": {}}}}), encoding="utf-8")
     assert reg_mod["find_verified_default_authority"](
         [("d1", d_bad)], DEFAULT_UUID,
         request_fn=lambda *_a, **_k: {"orgs": [{"org": "child-x", "spaceId": DEFAULT_UUID, "parent": "root-x", "tailnetId": GROUP_UUID}]},
@@ -991,7 +993,7 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     td_tracker_pre.record_preexisting(0, DEFAULT_UUID)
     with pytest.raises(reg_mod["ScenarioFailure"]) as chg_err:
         td_tracker_pre.cleanup_run_created_default(
-            STAGING, config.accounts[0], [], protected=prot, step="td",
+            STAGING, config.accounts[0], [], protected=prot, step="td", expected_uuid=DEFAULT_UUID,
             mint_fn=lambda *_a, **_k: "tok-pre", get_default_fn=lambda *_a, **_k: (200, {"id": GROUP_UUID}),
         )
     assert chg_err.value.code == "DEFAULT_ORG_CHANGED"

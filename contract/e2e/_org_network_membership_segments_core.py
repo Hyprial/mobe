@@ -69,6 +69,7 @@ from _org_network_membership_registry import (  # noqa: E402
     mint_mobe_access_token,
     registry_get_default,
     registry_get_join_address,
+    wait_for_s1_default_pair,
 )
 from _org_network_membership_topology import (  # noqa: E402
     assert_network_delta,
@@ -236,6 +237,10 @@ def run_s1(
                 item="identities",
                 code="IDENTITY_INVARIANT_FAILED",
             )
+
+        if default_tracker is not None:
+            wait_for_s1_default_pair(default_tracker, config.staging_issuer, config.accounts[0], id_a1.user_id, (daemon_a1, daemon_a2), protected=protected)
+            wait_for_s1_default_pair(default_tracker, config.staging_issuer, config.accounts[1], id_b1.user_id, (daemon_b1, daemon_b2), protected=protected)
 
         base_a1 = capture_home_baseline(daemon_a1)
         base_a2 = capture_home_baseline(daemon_a2)

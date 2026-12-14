@@ -28,6 +28,7 @@ import pytest
 from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
     assert_valid_daemon_request_params,
 )
+from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import _stub_default_lifecycle
 
 ROOT = Path(__file__).resolve().parents[5]
 RUNNER = ROOT / "contract/e2e/run-org-network-membership.py"
@@ -70,9 +71,11 @@ SENTINEL_SECRETS = (
 )
 
 
-@pytest.fixture(scope="module")
-def runner() -> dict[str, Any]:
-    return runpy.run_path(str(RUNNER))
+@pytest.fixture
+def runner(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    module = runpy.run_path(str(RUNNER))
+    _stub_default_lifecycle(module, monkeypatch)
+    return module
 
 
 def _valid_env(tmp_path: Path, accounts: list[dict[str, Any]] | None = None) -> dict[str, str]:
