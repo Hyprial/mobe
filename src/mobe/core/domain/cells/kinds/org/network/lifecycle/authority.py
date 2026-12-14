@@ -36,7 +36,6 @@ from mobe.core.runtime.ports import (
     AllLocal,
     Binding,
     MembershipSnapshot,
-    RootSpace,
     Scope,
     StatusSelection,
 )
@@ -96,7 +95,7 @@ def require_roster_write_authority(
     from ..service import OrgNetworkError
 
     try:
-        snapshot = status_reader(bind_scope(RootSpace(space_id=tailnet_id)))
+        snapshot = status_reader(bind_scope(Scope(local_scope_id=tailnet_id)))
     except OrgNetworkError as error:
         if error.code != "MEMBERSHIP_NOT_INITIALIZED":
             raise

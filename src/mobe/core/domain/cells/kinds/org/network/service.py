@@ -103,7 +103,7 @@ from mobe.identity import (
 )
 
 from mobe.core.runtime.ports import (
-    InviteGrant, Op, RootSpace, SubSpace, TailnetError, TailnetPort,
+    InviteGrant, Op, Scope, TailnetError, TailnetPort,
 )
 from .tailnet import TailnetLifecycle
 from .tailnet.budget import JoinBudget
@@ -396,12 +396,10 @@ class OrgNetworkService(TailnetLifecycle):
         refuse_deleted_or_unbound(self, org, space.space_id)
         sub_parent, _ = sub_org_binding(self._fs, self._home, org, space_id=space.space_id)
         if sub_parent is not None:
-            sub_ctx = walk_parent_chain(
-                self, child_org=org, parent_org=sub_parent
-            )
-            scope = SubSpace(space.space_id, sub_ctx.tailnet_id, sub_ctx.parent_space_id)
+            sub_ctx = walk_parent_chain(self, child_org=org, parent_org=sub_parent)
+            scope = Scope(space.space_id, sub_ctx.tailnet_id, False, sub_ctx.parent_space_id)
         else:
-            scope = RootSpace(space.space_id)
+            scope = Scope(local_scope_id=space.space_id)
         issued_at = self._now()
         expiry = issued_at + timedelta(seconds=min(3600, self._invite_ttl_seconds))
         op = Op(operation_id=uuid.uuid4().hex, deadline=self._membership_timeout)

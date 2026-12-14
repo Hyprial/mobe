@@ -95,3 +95,31 @@ def test_unfinished_journal_from_before_s3a_drifts_until_moved_aside(tmp_path):
     assert drifted["detail"] == "source-drift"
     path.rename(path.with_name("journal.json.before-s3a"))
     assert run_step(tmp_path, svc)["steps"][0]["state"] == "done"
+
+
+def test_interrupted_user_entity_with_retired_phase_resumes_cleanly_while_agent_fence_holds(
+    tmp_path,
+):
+    svc, source, _ = fixture(tmp_path)
+    assert run_step(tmp_path, svc)["steps"][0]["state"] == "done"
+    path = tmp_path / "state" / "org-membership-v1" / "journal.json"
+    data = json.loads(path.read_text())
+    user_entity = "user:" + OWNER
+    data["entities"][user_entity]["phase"] = "PERSONAL_READY"
+    path.write_text(json.dumps(data))
+
+    resumed = run_step(tmp_path, svc)["steps"][0]
+    assert resumed["state"] == "done", resumed
+    assert resumed["data"]["verified"] is True
+    updated = json.loads(path.read_text())
+    assert updated["entities"][user_entity]["phase"] == "REPORTED"
+
+    agent_entity = source["agents"][0]["agent"]
+    updated["entities"][agent_entity]["phase"] = "UNKNOWN_AGENT_PHASE"
+    path.write_text(json.dumps(updated))
+    agent_failed = run_step(tmp_path, svc)["steps"][0]
+    assert agent_failed["state"] == "failed", agent_failed
+    assert any(
+        row["entity"] == agent_entity and row["reason"] == "ValueError"
+        for row in agent_failed["data"]["failed"]
+    )

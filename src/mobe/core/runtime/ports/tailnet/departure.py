@@ -10,8 +10,7 @@
 # Decision record (tailnet-module-unification slice 4, 2026-12-13):
 # - Adds DestroyPhase, DeleteConfirmation, DestroyReceipt, and the narrow
 #   TailnetDestroyPort Protocol for confirmed authority-side root shutdown
-#   (retaining the closed roster), inherited child zero-RPC no-op, and
-#   fail-closed refusal for personal account networks.
+#   (retaining the closed roster) and inherited non-owning zero-RPC no-op.
 """Cross-layer immutable departure value types and narrow tailnet Protocols."""
 
 from __future__ import annotations

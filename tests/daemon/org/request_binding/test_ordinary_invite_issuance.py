@@ -15,7 +15,7 @@ from mobe.core.domain.cells.kinds.org.network.create import write_default_acl_po
 from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceDiagnostics
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.core.runtime.ports import InviteGrant, RootSpace, SubSpace, TailnetError
+from mobe.core.runtime.ports import InviteGrant, Scope, TailnetError
 from mobe.identity import DeviceRecord, INVITES_DIR, ORG_META_DOC, decode_invite, write_device_record
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
 
@@ -79,11 +79,11 @@ def test_ordinary_invite_binds_root_and_nested_sub_orgs_via_port_without_fallbac
     expiry_ms = int((now + timedelta(hours=1)).timestamp() * 1000)
     operations = set()
     for org, parent, scope, acl_id in (
-        (ORG, None, RootSpace(root), acl),
-        (SUB_ORG, ORG, SubSpace(child, root, root), child_acl),
-        (LEAF_ORG, SUB_ORG, SubSpace(leaf, root, child), leaf_acl),
+        (ORG, None, Scope(local_scope_id=root), acl),
+        (SUB_ORG, ORG, Scope(local_scope_id=child, tailnet_id=root, owns_network=False, parent_scope_id=root), child_acl),
+        (LEAF_ORG, SUB_ORG, Scope(local_scope_id=leaf, tailnet_id=root, owns_network=False, parent_scope_id=child), leaf_acl),
     ):
-        space_id = scope.space_id
+        space_id = scope.local_scope_id
         result = service.invite(org)
         port.bind.assert_called_with(scope)
         binding, grant, op = port.invite.call_args.args

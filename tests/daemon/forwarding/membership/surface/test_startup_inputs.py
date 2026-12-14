@@ -68,7 +68,7 @@ def test_startup_replays_pending_create_only_for_active_root(tmp_path, state):
     from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
     from mobe.core.domain.cells.kinds.org.network.state import left_orgs_path
     from mobe.core.app.composition.tailnet import start_before_transport
-    from mobe.core.runtime.ports import AuthoritySeed, Op, RootSpace, TailnetError
+    from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
     from mobe.core.edge.services.tailnet import receipt_path
 
     node = LegacyHome(tmp_path)
@@ -96,7 +96,7 @@ def test_startup_replays_pending_create_only_for_active_root(tmp_path, state):
         node.sidecar.failures["membership-init"] = "AUTHORITY_UNREACHABLE"
         with pytest.raises(TailnetError, match=".+") as stopped:
             service.create(
-                service.bind(RootSpace(space)), AuthoritySeed(), Op("create-" + space)
+                service.bind(Scope(local_scope_id=space)), AuthoritySeed(), Op("create-" + space)
             )
         assert stopped.value.code == "AUTHORITY_UNREACHABLE"
         pending = json.loads(receipt_path(node.home, space).read_text())
@@ -123,7 +123,7 @@ def test_startup_replays_pending_create_only_for_active_root(tmp_path, state):
 @pytest.mark.parametrize("failure", ["skipped", "missing-owner"])
 def test_invalid_create_seed_or_receipt_cannot_announce_success(tmp_path, failure):
     from mobe.core.edge.services.tailnet import receipt_path
-    from mobe.core.runtime.ports import AuthoritySeed, Op, RootSpace, TailnetError
+    from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
 
     node = LegacyHome(tmp_path)
     try:
@@ -153,7 +153,7 @@ def test_invalid_create_seed_or_receipt_cannot_announce_success(tmp_path, failur
             )
             code = "MEMBER_CONFLICT"
         with pytest.raises(TailnetError) as exc:
-            service.create(service.bind(RootSpace("root")), seed, Op("create-root"))
+            service.create(service.bind(Scope(local_scope_id="root")), seed, Op("create-root"))
         assert exc.value.code == code
         assert all(op == "membership-status" for op, _ in node.sidecar.calls)
     finally:
@@ -198,7 +198,7 @@ def test_pending_create_with_committed_table_replays_on_restart(tmp_path, monkey
     from mobe.core.app.composition.tailnet import start_before_transport
     from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
     from mobe.core.edge.services.tailnet import receipt_path
-    from mobe.core.runtime.ports import AuthoritySeed, Op, RootSpace, TailnetError
+    from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
 
     node = LegacyHome(tmp_path)
     try:
@@ -220,7 +220,7 @@ def test_pending_create_with_committed_table_replays_on_restart(tmp_path, monkey
         service = node.app()._tailnet_service
         with pytest.raises(TailnetError) as lost:
             service.create(
-                service.bind(RootSpace(space)), AuthoritySeed(), Op("create-" + space)
+                service.bind(Scope(local_scope_id=space)), AuthoritySeed(), Op("create-" + space)
             )
         assert lost.value.code == "AUTHORITY_UNREACHABLE"
         path = receipt_path(node.home, space)

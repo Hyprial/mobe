@@ -20,7 +20,7 @@ from ..network.state import read_left_orgs
 from mobe.core.domain.cells.kinds.org.network.state import org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
-from mobe.core.runtime.ports import AllLocal, SubSpace, TailnetError
+from mobe.core.runtime.ports import AllLocal, Scope, TailnetError
 from mobe.kernel import canonical_user_uri, is_user_id_segment, keyed_cell_id
 
 
@@ -391,10 +391,11 @@ def resolve_org_parent_param(
     if tailnet is not None:
         try:
             tailnet.bind(
-                SubSpace(
-                    space_id=space_id,
-                    root_space_id=effective_tailnet,
-                    parent_space_id=immediate_space_id,
+                Scope(
+                    local_scope_id=space_id,
+                    tailnet_id=effective_tailnet,
+                    owns_network=False,
+                    parent_scope_id=immediate_space_id,
                 )
             )
         except ValueError as error:

@@ -4,9 +4,10 @@
 #   operationId, single publish to connected peers, replica discard + leftOrgs,
 #   Zenoh detach before tailnet-forget {left: true}.
 # - Covers resume with existing orgfs-pending journals (before and after an
-#   already completed forget, and pre-slice-3 journals), root exclusive vs
-#   shared with sub-org, sub-org, personal target no-op, strict
-#   FakeMembershipSidecar left:true rules, authority refusal, and org deletion.
+#   already completed forget, pre-slice-3 journals without targetKind, and
+#   inherited non-destruction), root exclusive vs shared with sub-org,
+#   sub-org, strict FakeMembershipSidecar left:true rules, authority refusal,
+#   and org deletion.
 """Focused tests for slice 3 org.leave orchestration, resume, and target matrix."""
 
 from __future__ import annotations
@@ -241,7 +242,7 @@ def test_resume_pending_journal_recovers_after_forget_failure_and_missing_sideca
 def test_resume_pre_slice3_pending_journal_without_target_kind_detaches_root_tailnet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An existing orgfs-pending journal without targetKind still resumes and detaches."""
+    """An existing orgfs-pending root journal without targetKind or ownsNetwork still resumes and detaches."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
         org = "group-acme"
@@ -254,10 +255,12 @@ def test_resume_pre_slice3_pending_journal_without_target_kind_detaches_root_tai
         preview = ipc_org_leave(bob, {"org": org})
         path = _leave_journal_path(bob.mobe_home, org)
         saved = json.loads(path.read_text("utf-8"))
+        assert "targetKind" not in saved["binding"]
+        assert saved["binding"]["ownsNetwork"] is True
         saved["receipt"]["phase"] = "orgfs-pending"
         saved["receipt"]["confirmed"] = True
         saved["receipt"]["tailnetUnchanged"] = True
-        saved["binding"].pop("targetKind", None)
+        saved["binding"].pop("ownsNetwork", None)
         path.write_text(json.dumps(saved), encoding="utf-8")
 
         detached: list[str] = []
@@ -280,10 +283,270 @@ def test_resume_pre_slice3_pending_journal_without_target_kind_detaches_root_tai
         owner.close()
 
 
-def test_pre_leave_references_root_shared_sub_org_personal_and_stale_rebind(
+def test_resume_pending_inherited_journal_and_incomplete_inherited_metadata_never_destroy_parent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Covers root shared with sub-org, sub-org leave, personal no-op, and stale confirmation on reference change."""
+    """Pending inherited leave replay and same-ID inherited metadata remain non-owning and keep parent safe."""
+    owner, bob, runtime = _make_pair(tmp_path)
+    try:
+        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_space = root_created["spaceId"]
+        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        link_replicas(owner, bob)
+        ipc_org_join(bob, {"link": root_inv["link"]})
+
+        dept_created = ipc_org_create(owner, {"org": "group-dept", "parent": "group-root"})
+        dept_space = dept_created["spaceId"]
+        dept_inv = ipc_org_invite(owner, {"org": "group-dept"})
+        ipc_org_join(bob, {"link": dept_inv["link"]})
+
+        dept_preview = ipc_org_leave(bob, {"org": "group-dept"})
+        path = _leave_journal_path(bob.mobe_home, "group-dept")
+        saved = json.loads(path.read_text("utf-8"))
+        assert "targetKind" not in saved["binding"]
+        assert saved["binding"]["ownsNetwork"] is False
+        saved["receipt"]["phase"] = "orgfs-pending"
+        saved["receipt"]["confirmed"] = True
+        saved["binding"].pop("ownsNetwork", None)
+        path.write_text(json.dumps(saved), encoding="utf-8")
+
+        detached: list[str] = []
+        monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached.append, raising=False)
+        resumed = ipc_org_leave(
+            bob,
+            {
+                "org": "group-dept",
+                "confirmed": True,
+                "operationId": dept_preview["operationId"],
+                "deviceIds": dept_preview["deviceIds"],
+            },
+        )
+        assert resumed["phase"] == "complete"
+        assert resumed["tailnetUnchanged"] is True
+        assert detached == []
+        assert not any(op == "tailnet-forget" for op, _ in bob._forwarding_supervisor.calls)
+        bob_status = bob._forwarding_supervisor.membership_request("membership-status", {})
+        assert any(row["tailnetId"] == root_space for row in bob_status["tailnets"])
+
+        service = _build_service(bob)
+        incomplete_same_id = service._resolve_leave_target(
+            "group-dept",
+            space_id=dept_space,
+            parent_org="group-root",
+            tailnet_id=dept_space,
+        )
+        assert incomplete_same_id.owns_network is False
+        assert incomplete_same_id.tailnet_id == ""
+        no_forget = service._tailnet_port().leave(
+            incomplete_same_id,
+            "local",
+            LocalReferences(),
+            Op(operation_id="op-incomplete-inherited"),
+        )
+        assert no_forget.tailnet_unchanged is True
+        assert no_forget.tailnet_forgotten is False
+        assert not any(op == "tailnet-forget" for op, _ in bob._forwarding_supervisor.calls)
+    finally:
+        bob.close()
+        runtime.close()
+        owner.close()
+
+
+def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_discard_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Old equal-ID inherited orgfs-pending journals stay non-owning across discard and post-discard resume."""
+    owner, bob, runtime = _make_pair(tmp_path)
+    try:
+        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_space = root_created["spaceId"]
+        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        link_replicas(owner, bob)
+        ipc_org_join(bob, {"link": root_inv["link"]})
+
+        dept_created = ipc_org_create(owner, {"org": "group-dept", "parent": "group-root"})
+        dept_space = dept_created["spaceId"]
+        dept_inv = ipc_org_invite(owner, {"org": "group-dept"})
+        ipc_org_join(bob, {"link": dept_inv["link"]})
+
+        owner._forwarding_supervisor.seed(
+            dept_space,
+            members=[owner._forwarding_supervisor.local, bob._forwarding_supervisor.local],
+        )
+
+        dept_preview = ipc_org_leave(bob, {"org": "group-dept"})
+        path = _leave_journal_path(bob.mobe_home, "group-dept")
+        saved = json.loads(path.read_text("utf-8"))
+        saved["receipt"]["phase"] = "orgfs-pending"
+        saved["receipt"]["confirmed"] = True
+        saved["receipt"]["spaceId"] = dept_space
+        saved["receipt"]["tailnetId"] = dept_space
+        saved["receipt"]["tailnetUnchanged"] = True
+        saved["binding"].pop("ownsNetwork", None)
+        saved["binding"].pop("targetKind", None)
+        path.write_text(json.dumps(saved), encoding="utf-8")
+
+        detached: list[str] = []
+        monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached.append, raising=False)
+        confirm = {
+            "org": "group-dept",
+            "confirmed": True,
+            "operationId": dept_preview["operationId"],
+            "deviceIds": dept_preview["deviceIds"],
+        }
+
+        from mobe.core.domain.cells.kinds.org.network.lifecycle import leave as leave_mod
+
+        orig_add_left = leave_mod.add_left_org
+        crashed = {"done": False}
+
+        def fail_once_after_discard(home: Path, org_name: str) -> None:
+            if not crashed["done"]:
+                crashed["done"] = True
+                raise RuntimeError("simulated crash after replica discard")
+            orig_add_left(home, org_name)
+
+        with monkeypatch.context() as crash_ctx:
+            crash_ctx.setattr(leave_mod, "add_left_org", fail_once_after_discard)
+            with pytest.raises(RuntimeError, match="simulated crash after replica discard"):
+                ipc_org_leave(bob, confirm)
+
+        assert not any(space.space_id == dept_space for space in runtime.facade.spaces())
+        persisted_mid = json.loads(path.read_text("utf-8"))
+        assert persisted_mid["receipt"]["phase"] == "orgfs-pending"
+        assert persisted_mid["binding"]["ownsNetwork"] is False
+
+        resumed = ipc_org_leave(bob, confirm)
+        assert resumed["phase"] == "complete"
+        assert resumed["tailnetUnchanged"] is True
+        assert detached == []
+        assert not any(op == "tailnet-forget" for op, _ in bob._forwarding_supervisor.calls)
+        mid_status = bob._forwarding_supervisor.membership_request("membership-status", {})
+        assert {row["tailnetId"] for row in mid_status["tailnets"]} >= {root_space, dept_space}
+
+        dept2_created = ipc_org_create(owner, {"org": "group-dept2", "parent": "group-root"})
+        dept2_space = dept2_created["spaceId"]
+        dept2_inv = ipc_org_invite(owner, {"org": "group-dept2"})
+        ipc_org_join(bob, {"link": dept2_inv["link"]})
+        owner._forwarding_supervisor.seed(
+            dept2_space,
+            members=[owner._forwarding_supervisor.local, bob._forwarding_supervisor.local],
+        )
+
+        dept2_preview = ipc_org_leave(bob, {"org": "group-dept2"})
+        dept2_path = _leave_journal_path(bob.mobe_home, "group-dept2")
+        dept2_saved = json.loads(dept2_path.read_text("utf-8"))
+        runtime.discard_member_replicas(
+            "group-dept2",
+            dept2_space,
+            dept2_saved["binding"]["aclId"],
+            expected_owner=dept2_saved["binding"]["spaceOwner"],
+            operation_id=dept2_preview["operationId"],
+        )
+        assert not any(space.space_id == dept2_space for space in runtime.facade.spaces())
+
+        legacy_post_discard = {
+            "receipt": {
+                **dept2_saved["receipt"],
+                "spaceId": dept2_space,
+                "tailnetId": dept2_space,
+                "phase": "orgfs-pending",
+                "confirmed": True,
+                "tailnetUnchanged": True,
+            },
+            "binding": {
+                **dept2_saved["binding"],
+                "targetKind": "sub",
+            },
+        }
+        legacy_post_discard["binding"].pop("ownsNetwork", None)
+        dept2_path.write_text(json.dumps(legacy_post_discard), encoding="utf-8")
+
+        resumed_legacy = ipc_org_leave(
+            bob,
+            {
+                "org": "group-dept2",
+                "confirmed": True,
+                "operationId": dept2_preview["operationId"],
+                "deviceIds": dept2_preview["deviceIds"],
+            },
+        )
+        assert resumed_legacy["phase"] == "complete"
+        assert resumed_legacy["tailnetUnchanged"] is True
+        assert detached == []
+        assert not any(op == "tailnet-forget" for op, _ in bob._forwarding_supervisor.calls)
+        after_status = bob._forwarding_supervisor.membership_request("membership-status", {})
+        assert {row["tailnetId"] for row in after_status["tailnets"]} >= {
+            root_space,
+            dept_space,
+            dept2_space,
+        }
+    finally:
+        bob.close()
+        runtime.close()
+        owner.close()
+
+
+def test_old_slice3_root_pending_journal_post_discard_resume_forgets_root_tailnet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An already-discarded legacy slice-3 root orgfs-pending journal still resumes and forgets the root tailnet."""
+    owner, bob, runtime = _make_pair(tmp_path)
+    try:
+        org = "group-acme"
+        created = ipc_org_create(owner, {"org": org})
+        space_id = created["spaceId"]
+        invite = ipc_org_invite(owner, {"org": org})
+        link_replicas(owner, bob)
+        ipc_org_join(bob, {"link": invite["link"]})
+
+        preview = ipc_org_leave(bob, {"org": org})
+        path = _leave_journal_path(bob.mobe_home, org)
+        saved = json.loads(path.read_text("utf-8"))
+        runtime.discard_member_replicas(
+            org,
+            space_id,
+            saved["binding"]["aclId"],
+            expected_owner=saved["binding"]["spaceOwner"],
+            operation_id=preview["operationId"],
+        )
+        assert not any(space.space_id == space_id for space in runtime.facade.spaces())
+
+        saved["receipt"]["phase"] = "orgfs-pending"
+        saved["receipt"]["confirmed"] = True
+        saved["receipt"]["tailnetUnchanged"] = True
+        saved["binding"].pop("ownsNetwork", None)
+        saved["binding"]["targetKind"] = "root"
+        path.write_text(json.dumps(saved), encoding="utf-8")
+
+        detached: list[str] = []
+        monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached.append, raising=False)
+        resumed = ipc_org_leave(
+            bob,
+            {
+                "org": org,
+                "confirmed": True,
+                "operationId": preview["operationId"],
+                "deviceIds": preview["deviceIds"],
+            },
+        )
+        assert resumed["phase"] == "complete"
+        assert resumed["tailnetUnchanged"] is False
+        assert detached == [space_id]
+        assert any(
+            op == "tailnet-forget" and params.get("tailnetId") == space_id and params.get("left") is True
+            for op, params in bob._forwarding_supervisor.calls
+        )
+    finally:
+        bob.close()
+        runtime.close()
+        owner.close()
+
+
+def test_pre_leave_references_root_shared_sub_org_and_stale_rebind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers root shared with sub-org, sub-org leave, and stale confirmation on reference change."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
         root_created = ipc_org_create(owner, {"org": "group-root"})
@@ -348,29 +611,6 @@ def test_pre_leave_references_root_shared_sub_org_personal_and_stale_rebind(
             op == "tailnet-forget" and params.get("left") is True
             for op, params in bob._forwarding_supervisor.calls
         )
-
-        service = _build_service(bob)
-        personal_target = service._resolve_leave_target("personal", kind="personal")
-        assert personal_target.kind == "personal"
-        assert personal_target.tailnet_id.startswith("c.")
-        assert personal_target.owns_network is True
-        personal_shared = service._tailnet_port().leave(
-            personal_target,
-            "local",
-            LocalReferences(other_tailnet_ids=(personal_target.tailnet_id,)),
-            Op(operation_id="op-personal-shared"),
-        )
-        assert personal_shared.tailnet_unchanged is True
-        assert personal_shared.tailnet_forgotten is False
-        personal_absent = service._tailnet_port().leave(
-            personal_target,
-            "local",
-            LocalReferences(),
-            Op(operation_id="op-personal-absent"),
-        )
-        assert personal_absent.tailnet_unchanged is False
-        assert personal_absent.tailnet_forgotten is True
-        assert personal_absent.absent is True
     finally:
         bob.close()
         runtime.close()

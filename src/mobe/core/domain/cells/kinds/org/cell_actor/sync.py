@@ -42,7 +42,7 @@ from mobe.identity import (
     read_device_record,
     read_home_binding,
 )
-from mobe.core.runtime.ports import RootSpace, TailnetError
+from mobe.core.runtime.ports import Scope, TailnetError
 from mobe.kernel import (
     canonical_user_uri,
     is_device_id_segment,
@@ -764,7 +764,7 @@ def _roster_devices(
         if not devices:
             return {}
         snapshot = tailnet.status(
-            tailnet.bind(RootSpace(space_id=tailnet_id)),
+            tailnet.bind(Scope(local_scope_id=tailnet_id)),
             deadline=NETWORK_STATUS_PROBE_SECONDS,
         )
         if snapshot.source == "unavailable":

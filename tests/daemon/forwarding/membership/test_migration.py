@@ -1,7 +1,7 @@
 from mobe.core.edge.services import tailnet
 from mobe.core.edge.services.tailnet import durable_json_write
 from mobe.core.edge.services.tailnet import TailnetService, degraded_redemption_path
-from mobe.core.runtime.ports import Op, RedeemInvite, ResumeReceipt, RootSpace
+from mobe.core.runtime.ports import Op, RedeemInvite, ResumeReceipt, Scope
 from mobe.core.app.composition.tailnet.startup import build_tailnet_service, migrate_for_app
 import pytest
 
@@ -11,7 +11,7 @@ from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 def _join_redeem(home, invite, rpc, *, op_id='redeem'):
     service = TailnetService(home=home, rpc=rpc)
     return service.join(
-        service.bind(RootSpace(space_id=invite['tailnetId'])),
+        service.bind(Scope(local_scope_id=invite['tailnetId'])),
         RedeemInvite(invite=invite),
         Op(operation_id=op_id),
     )
@@ -254,7 +254,7 @@ def test_same_pending_invite_keeps_exact_request_until_reply(tmp_path):
         return {}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace(space_id='space'))
+    target = service.bind(Scope(local_scope_id='space'))
     with pytest.raises(ForwardingSidecarError) as conflict:
         service.join(
             target,

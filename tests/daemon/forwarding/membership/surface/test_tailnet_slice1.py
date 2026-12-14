@@ -1,7 +1,7 @@
 # Decision record (tailnet-module-unification slice 1, 2026-12-12):
 # - Fail-first regression suite pinning slice 1 of
 #   docs/design/tailnet-module-unification-2026-12-12.md sections 2-4:
-#   bind (root/sub/grandchild/personal + missing inherited metadata refusal),
+#   bind (owning/inherited neutral Scope + missing/same-ID inherited metadata refusal),
 #   status (bounded/all vs single, unavailable vs empty vs timeout vs
 #   MEMBERSHIP_NOT_INITIALIZED), create (stable receipt replay across
 #   interruption before and after sidecar commit, sub no-op), normal
@@ -21,7 +21,6 @@ import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.identity import DeviceRecord, ORG_META_DOC, write_device_record
-from mobe.kernel import subject_cell_id
 from tests.support.tailnet_membership import FakeMembershipSidecar
 
 
@@ -64,15 +63,13 @@ def test_runtime_ports_exports_tailnet_contracts() -> None:
         MembershipSnapshot,
         Op,
         PreparedSpaceImport,
-        RootSpace,
-        SubSpace,
+        Scope,
         TailnetBindPort,
         TailnetCreatePort,
         TailnetDeviceKeyPort,
         TailnetError,
         TailnetPort,
         TailnetStatusPort,
-        UserCell,
     )
 
     assert all(
@@ -86,17 +83,18 @@ def test_runtime_ports_exports_tailnet_contracts() -> None:
             MembershipSnapshot,
             Op,
             PreparedSpaceImport,
-            RootSpace,
-            SubSpace,
+            Scope,
             TailnetBindPort,
             TailnetCreatePort,
             TailnetDeviceKeyPort,
             TailnetError,
             TailnetPort,
             TailnetStatusPort,
-            UserCell,
         )
     )
+    for retired in ("BindingKind", "UserCell", "RootSpace", "SubSpace"):
+        assert not hasattr(ports, retired)
+        assert retired not in ports.__all__
     assert not hasattr(ports, "bind_scope")
     assert issubclass(ForwardingSidecarError, TailnetError)
 
@@ -105,67 +103,40 @@ def test_runtime_ports_exports_tailnet_contracts() -> None:
     ("scope_factory", "expected"),
     [
         (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["RootSpace"]).RootSpace(
-                space_id="space-root"
+            lambda: __import__("mobe.core.runtime.ports", fromlist=["Scope"]).Scope(
+                local_scope_id="space-root"
             ),
-            ("root", "space-root", "space-root", "space-root", True),
+            ("space-root", "space-root", "space-root", True),
         ),
         (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["SubSpace"]).SubSpace(
-                space_id="space-child",
-                root_space_id="space-root",
-                parent_space_id="space-root",
+            lambda: __import__("mobe.core.runtime.ports", fromlist=["Scope"]).Scope(
+                local_scope_id="space-root",
+                tailnet_id="space-root",
+                owns_network=True,
             ),
-            ("sub", "space-child", "space-root", "space-root", False),
+            ("space-root", "space-root", "space-root", True),
         ),
         (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["SubSpace"]).SubSpace(
-                space_id="space-grandchild",
-                root_space_id="space-root",
-                parent_space_id="space-child",
+            lambda: __import__("mobe.core.runtime.ports", fromlist=["Scope"]).Scope(
+                local_scope_id="space-child",
+                tailnet_id="space-root",
+                owns_network=False,
+                parent_scope_id="space-root",
             ),
-            ("sub", "space-grandchild", "space-root", "space-root", False),
+            ("space-child", "space-root", "space-root", False),
         ),
         (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["UserCell"]).UserCell(
-                uid="u.alice-001"
+            lambda: __import__("mobe.core.runtime.ports", fromlist=["Scope"]).Scope(
+                local_scope_id="space-grandchild",
+                tailnet_id="space-root",
+                owns_network=False,
+                parent_scope_id="space-child",
             ),
-            (
-                "personal",
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                True,
-            ),
-        ),
-        (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["UserCell"]).UserCell(
-                uid="user:u.alice-001"
-            ),
-            (
-                "personal",
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                True,
-            ),
-        ),
-        (
-            lambda: __import__("mobe.core.runtime.ports", fromlist=["UserCell"]).UserCell(
-                uid="alice-001",
-                cell_id=subject_cell_id("user", "u.alice-001"),
-            ),
-            (
-                "personal",
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                subject_cell_id("user", "u.alice-001"),
-                True,
-            ),
+            ("space-grandchild", "space-root", "space-root", False),
         ),
     ],
 )
-def test_bind_table_root_sub_grandchild_and_personal(
+def test_bind_table_owning_and_inherited_scopes(
     tmp_path: Path, scope_factory: Any, expected: tuple[Any, ...]
 ) -> None:
     from mobe.core.edge.services.tailnet import TailnetService
@@ -181,19 +152,18 @@ def test_bind_table_root_sub_grandchild_and_personal(
     first = service.bind(scope)
     second = service.bind(scope)
     assert first == second
+    assert not hasattr(first, "kind")
     assert (
-        first.kind,
         first.local_scope_id,
         first.network_owner_id,
         first.tailnet_id,
         first.owns_network,
     ) == expected
     assert first.to_dict() == {
-        "kind": expected[0],
-        "localScopeId": expected[1],
-        "networkOwnerId": expected[2],
-        "tailnetId": expected[3],
-        "ownsNetwork": expected[4],
+        "localScopeId": expected[0],
+        "networkOwnerId": expected[1],
+        "tailnetId": expected[2],
+        "ownsNetwork": expected[3],
     }
     assert rpc_calls == []
 
@@ -201,18 +171,17 @@ def test_bind_table_root_sub_grandchild_and_personal(
 @pytest.mark.parametrize(
     "bad_scope_factory",
     [
-        lambda p: p.RootSpace(space_id=""),
-        lambda p: p.RootSpace(space_id=" space-root "),
-        lambda p: p.SubSpace(space_id="", root_space_id="space-root"),
-        lambda p: p.SubSpace(space_id="space-child", root_space_id=""),
-        lambda p: p.SubSpace(space_id="space-child", root_space_id="   "),
-        lambda p: p.SubSpace(space_id="space-child", root_space_id="space-child"),
-        lambda p: p.SubSpace(space_id="space-child", root_space_id="space-root", parent_space_id=""),
-        lambda p: p.SubSpace(space_id="space-child", root_space_id="space-root", parent_space_id="space-child"),
-        lambda p: p.UserCell(uid=""),
-        lambda p: p.UserCell(uid="u."),
-        lambda p: p.UserCell(uid="user:"),
-        lambda p: p.UserCell(uid="u.alice", cell_id="c.wrong"),
+        lambda p: p.Scope(local_scope_id=""),
+        lambda p: p.Scope(local_scope_id=" space-root "),
+        lambda p: p.Scope(local_scope_id="space-root", tailnet_id="space-other", owns_network=True),
+        lambda p: p.Scope(local_scope_id="space-root", parent_scope_id="space-parent", owns_network=True),
+        lambda p: p.Scope(local_scope_id="", tailnet_id="space-root", owns_network=False),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id=None, owns_network=False),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id="", owns_network=False),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id="   ", owns_network=False),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id="space-child", owns_network=False),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id="space-root", owns_network=False, parent_scope_id=""),
+        lambda p: p.Scope(local_scope_id="space-child", tailnet_id="space-root", owns_network=False, parent_scope_id="space-child"),
     ],
 )
 def test_bind_rejects_missing_or_invalid_inherited_metadata(
@@ -228,20 +197,33 @@ def test_bind_rejects_missing_or_invalid_inherited_metadata(
     with pytest.raises(ValueError):
         service.bind(bad_scope_factory(ports))
 
+    with pytest.raises(ValueError):
+        ports.Binding(
+            local_scope_id="space-child",
+            network_owner_id="space-root",
+            tailnet_id="space-root",
+            owns_network=True,
+        )
 
-def test_sub_space_create_never_initializes_tailnet(tmp_path: Path) -> None:
+
+def test_inherited_scope_create_never_initializes_tailnet(tmp_path: Path) -> None:
     from mobe.core.edge.services.tailnet import TailnetService, receipt_path
-    from mobe.core.runtime.ports import AuthoritySeed, Op, SubSpace
+    from mobe.core.runtime.ports import AuthoritySeed, Op, Scope
 
     calls: list[str] = []
 
     def fail_rpc(op: str, params: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         calls.append(op)
-        raise AssertionError(f"sub-space create must not invoke {op}")
+        raise AssertionError(f"inherited scope create must not invoke {op}")
 
     service = TailnetService(home=tmp_path, rpc=fail_rpc)
     binding = service.bind(
-        SubSpace(space_id="space-child", root_space_id="space-root", parent_space_id="space-root")
+        Scope(
+            local_scope_id="space-child",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
+        )
     )
     receipt = service.create(binding, AuthoritySeed(), Op(operation_id="create-space-child"))
     assert receipt.created is False
@@ -254,7 +236,7 @@ def test_sub_space_create_never_initializes_tailnet(tmp_path: Path) -> None:
 
 def test_status_distinguishes_all_empty_unavailable_single_and_timeout(tmp_path: Path) -> None:
     from mobe.core.edge.services.tailnet import TailnetService
-    from mobe.core.runtime.ports import AllLocal, RootSpace, TailnetError
+    from mobe.core.runtime.ports import AllLocal, Binding, Scope, TailnetError
 
     unavailable_service = TailnetService(home=tmp_path, get_supervisor=lambda: None)
     unavail_snap = unavailable_service.status(AllLocal(), deadline=1.0)
@@ -279,14 +261,24 @@ def test_status_distinguishes_all_empty_unavailable_single_and_timeout(tmp_path:
     assert capped_snap.source == "sidecar"
     assert sidecar.timeouts[-1][1] == 10.0
 
-    missing_binding = service.bind(RootSpace(space_id="space-unknown"))
+    missing_binding = service.bind(Scope(local_scope_id="space-unknown"))
     with pytest.raises(TailnetError) as missing:
         service.status(missing_binding, deadline=1.5)
     assert missing.value.code == "MEMBERSHIP_NOT_INITIALIZED"
     assert sidecar.timeouts[-1] == ("membership-status", 1.5)
 
+    with pytest.raises(ValueError):
+        service.status(
+            Binding(
+                local_scope_id="space-orphan",
+                network_owner_id="",
+                tailnet_id="",
+                owns_network=False,
+            )
+        )
+
     sidecar.seed("space-root", members=[sidecar.local])
-    single_binding = service.bind(RootSpace(space_id="space-root"))
+    single_binding = service.bind(Scope(local_scope_id="space-root"))
     single_snap = service.status(single_binding, deadline=1.0)
     assert single_snap.source == "sidecar"
     assert len(single_snap.tailnets) == 1
@@ -304,7 +296,7 @@ def test_interrupted_create_replays_stable_receipt_and_produces_one_tailnet(
     tmp_path: Path,
 ) -> None:
     from mobe.core.edge.services.tailnet import TailnetService, receipt_path
-    from mobe.core.runtime.ports import AuthoritySeed, Op, RootSpace, TailnetError
+    from mobe.core.runtime.ports import AuthoritySeed, Op, Scope, TailnetError
 
     sidecar = FakeMembershipSidecar()
     _seed_device(tmp_path, sidecar)
@@ -325,7 +317,7 @@ def test_interrupted_create_replays_stable_receipt_and_produces_one_tailnet(
         rpc=flaky_rpc,
         own_address=lambda: sidecar.local["address"],
     )
-    binding = service.bind(RootSpace(space_id="space-root"))
+    binding = service.bind(Scope(local_scope_id="space-root"))
     op = Op(operation_id="create-space-root", deadline=5.0)
 
     with pytest.raises(TailnetError) as first_err:

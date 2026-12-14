@@ -2,7 +2,7 @@
 # - Implements direct authority-side Tailcat member-revoke over immutable
 #   Binding, ConfirmedDevices, and Op inputs inside
 #   core/edge/services/tailnet/lifecycle/departure/revoke.py.
-# - Inherited SubSpace bindings (owns_network=False) and empty device lists
+# - Inherited non-owning bindings (owns_network=False) and empty device lists
 #   return tailnet_unchanged=True with zero sidecar RPC.
 """Direct authority-side tailnet member-revoke operation."""
 

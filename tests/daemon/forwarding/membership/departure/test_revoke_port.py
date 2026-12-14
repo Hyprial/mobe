@@ -2,11 +2,11 @@
 # - Fail-first unit and durable-intent tests for TailnetRevokePort,
 #   ConfirmedDevices, RevokeRequest, RevokePlan, and RevokeReceipt.
 # - Covers callback-free four-stage flow (prepare_revoke -> OrgFS write ->
-#   commit_revoke -> mark_revoke_projected), SubSpace zero-RPC refusal,
+#   commit_revoke -> mark_revoke_projected), non-owning scope zero-RPC refusal,
 #   REVISION_CONFLICT proof and non-expanding reconfirmation, replacement
 #   incarnation MEMBER_CONFLICT, document_confirmed self-leave sweep and
 #   pending_self_leaves resume (KP-374), forget_removals housekeeping,
-#   pre-slice-3 durable journal continuity, synthetic UserCell routing, and
+#   pre-slice-3 durable journal continuity, neutral Scope routing, and
 #   retirement of forwarding.membership.removal / ForwardingOrgLeaveMixin.
 """Focused tests for unified tailnet revoke port and durable journal continuity."""
 
@@ -32,14 +32,11 @@ from mobe.core.runtime.ports import (
     RevokePlan,
     RevokeReceipt,
     RevokeRequest,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
     TailnetPort,
     TailnetRevokePort,
-    UserCell,
 )
-from mobe.kernel import subject_cell_id
 
 
 def _member_row(owner: str, device_id: str, *, state: str = "active") -> dict[str, Any]:
@@ -140,7 +137,7 @@ def test_revoke_four_stage_flow_and_projection_recovery_without_upper_callbacks(
         return {"revision": table["revision"], "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     seat = {"space-root": {"user:bob": "t1"}, "space-root-acl": {"user:bob": "t1"}}
 
     preview = service.prepare_revoke(
@@ -263,9 +260,16 @@ def test_revoke_subspace_never_calls_sidecar_and_returns_tailnet_unchanged(
 ) -> None:
     service = TailnetService(
         home=tmp_path,
-        rpc=lambda _op, _params: pytest.fail("SubSpace revoke must never call sidecar"),
+        rpc=lambda _op, _params: pytest.fail("inherited scope revoke must never call sidecar"),
     )
-    sub = service.bind(SubSpace("space-dept", "space-root", "space-root"))
+    sub = service.bind(
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
+        )
+    )
 
     direct = service.revoke_devices(
         sub,
@@ -328,7 +332,7 @@ def test_revoke_revision_conflict_freezes_proof_non_expanding_and_blocks_replace
         return {"revision": table["revision"] + 1, "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     preview = service.prepare_revoke(
         target,
@@ -494,8 +498,8 @@ def test_revoke_document_confirmed_self_leave_sweep_pending_and_forget(
         return {"revision": table["revision"] + 1, "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
-    other = service.bind(RootSpace("space-other"))
+    target = service.bind(Scope(local_scope_id="space-root"))
+    other = service.bind(Scope(local_scope_id="space-other"))
 
     stale_preview = service.prepare_revoke(
         target,
@@ -622,7 +626,7 @@ def test_revoke_reads_and_continues_legacy_durable_intent_files(tmp_path: Path) 
     )
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     partial_seat = {"space-root": {}, "space-root-acl": {"user:bob": "t1"}}
 
     resumed = service.prepare_revoke(
@@ -661,7 +665,7 @@ def test_revoke_reads_and_continues_legacy_durable_intent_files(tmp_path: Path) 
     ]
 
 
-def test_revoke_personal_user_cell_routes_through_unified_port(tmp_path: Path) -> None:
+def test_revoke_neutral_owning_scope_routes_through_unified_port(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -669,14 +673,12 @@ def test_revoke_personal_user_cell_routes_through_unified_port(tmp_path: Path) -
         return {"revision": 2, "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    personal = service.bind(UserCell(uid="u.alice"))
-    expected_id = subject_cell_id("user", "u.alice")
-    assert personal.kind == "personal"
-    assert personal.owns_network is True
-    assert personal.tailnet_id == expected_id
+    target = service.bind(Scope(local_scope_id="space-neutral"))
+    assert target.owns_network is True
+    assert target.tailnet_id == "space-neutral"
 
     receipt = service.revoke_devices(
-        personal,
+        target,
         ConfirmedDevices(
             device_ids=("dev-old",),
             expected_revision=1,
@@ -686,7 +688,7 @@ def test_revoke_personal_user_cell_routes_through_unified_port(tmp_path: Path) -
             reason="operator-removal",
             confirmed=True,
         ),
-        Op(operation_id="op-personal-revoke"),
+        Op(operation_id="op-neutral-revoke"),
     )
     assert receipt.tailnet_unchanged is False
     assert receipt.device_ids == ("dev-old",)
@@ -694,8 +696,8 @@ def test_revoke_personal_user_cell_routes_through_unified_port(tmp_path: Path) -
         (
             "member-revoke",
             {
-                "operationId": "op-personal-revoke",
-                "tailnetId": expected_id,
+                "operationId": "op-neutral-revoke",
+                "tailnetId": "space-neutral",
                 "deviceIds": ["dev-old"],
                 "expectedRevision": 1,
                 "reason": "operator-removal",
@@ -749,7 +751,7 @@ def test_revoke_commit_and_projection_lock_only_own_journal_and_fence_stale_stat
         return {"revision": table["revision"], "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     seat = {"space-root": {"user:bob": "t1"}, "space-root-acl": {"user:bob": "t1"}}
 
     unrelated_path = _journal_path(tmp_path, "space-root", "carol")
@@ -911,7 +913,7 @@ def test_revoke_missing_seat_fails_closed_for_seat_fenced_and_replay_contracts(
         return {"revision": table["revision"], "propagation": "lease-bounded"}
 
     svc = TailnetService(home=tmp_path, rpc=rpc)
-    target = svc.bind(RootSpace("space-root"))
+    target = svc.bind(Scope(local_scope_id="space-root"))
     seat = {"space-root": {"user:bob": "t1"}, "space-root-acl": {"user:bob": "t1"}}
     preview = svc.prepare_revoke(
         target, RevokeRequest(owner="bob", selected_device_ids=("b1",)), confirmed=False,

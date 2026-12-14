@@ -31,7 +31,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     org_create_intent,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
-from mobe.core.runtime.ports import AllLocal, SubSpace
+from mobe.core.runtime.ports import AllLocal, Scope
 from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
 from mobe.kernel import canonical_user_uri, ipc_errors
 
@@ -734,7 +734,11 @@ def verify_inherited_tailnet_ready(
     if existing_space_id is not None and getattr(service, "_tailnet", None) is not None:
         try:
             service._bind_scope(
-                SubSpace(space_id=existing_space_id, root_space_id=tailnet_id)
+                Scope(
+                    local_scope_id=existing_space_id,
+                    tailnet_id=tailnet_id,
+                    owns_network=False,
+                )
             )
         except ValueError as error:
             raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error

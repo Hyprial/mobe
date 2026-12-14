@@ -32,8 +32,7 @@ from mobe.core.runtime.ports import (
     Op,
     RedeemInvite,
     ResumeReceipt,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
     TailnetJoinPort,
     TailnetPort,
@@ -56,14 +55,15 @@ def _issue_invite(
         keys=authority.key_port(),
     )
     if space_id is None or space_id == tailnet_id:
-        target = service.bind(RootSpace(space_id=tailnet_id))
+        target = service.bind(Scope(local_scope_id=tailnet_id))
         local_scope = tailnet_id
     else:
         target = service.bind(
-            SubSpace(
-                space_id=space_id,
-                root_space_id=tailnet_id,
-                parent_space_id=tailnet_id,
+            Scope(
+                local_scope_id=space_id,
+                tailnet_id=tailnet_id,
+                owns_network=False,
+                parent_scope_id=tailnet_id,
             )
         )
         local_scope = space_id
@@ -116,7 +116,7 @@ def test_fresh_announcement_requires_a_completed_unannounced_receipt_and_time(tm
         return {"revision": 3}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     receipt = JoinReceipt(target, "redeem-one", "one", redeemed=True, revision=2)
     for invalid, deadline, code in (
         (replace(receipt, redeemed=False), 1.0, "BAD_REQUEST"),
@@ -146,7 +146,7 @@ def test_join_redeem_and_resume_announce_two_step_with_no_upward_callbacks(
         rpc=peer.membership_request,
         keys=peer.key_port(),
     )
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     wrong_peer = authority.for_peer(owner="mallory", device_id="node-m")
     wrong_service = TailnetService(
@@ -236,10 +236,11 @@ def test_join_sub_space_bootstraps_root_tailnet_and_preserves_sub_target(
         keys=peer.key_port(),
     )
     sub_target = service.bind(
-        SubSpace(
-            space_id="space-dept",
-            root_space_id="space-root",
-            parent_space_id="space-root",
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
         )
     )
 
@@ -250,7 +251,7 @@ def test_join_sub_space_bootstraps_root_tailnet_and_preserves_sub_target(
     )
 
     assert receipt.target == sub_target
-    assert receipt.target.kind == "sub"
+    assert receipt.target.owns_network is False
     assert receipt.target.local_scope_id == "space-dept"
     assert receipt.target.tailnet_id == "space-root"
     assert receipt.redeemed is True
@@ -275,7 +276,7 @@ def test_join_interrupted_before_and_after_commit_recovers_with_stable_op_id(
         rpc=peer.membership_request,
         keys=peer.key_port(),
     )
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     peer.fail_once["invite-redeem"] = "AUTHORITY_UNREACHABLE"
     with pytest.raises(TailnetError) as first_err:
@@ -352,7 +353,7 @@ def test_join_resume_receipt_validates_stage_ids_stale_code_and_store_loss(
         rpc=peer.membership_request,
         keys=peer.key_port(),
     )
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     with pytest.raises(TailnetError) as missing:
         service.join(target, ResumeReceipt(), Op(operation_id="resume-missing"))
@@ -433,8 +434,8 @@ def test_join_pin_mismatch_explicit_repin_and_errors(tmp_path: Path) -> None:
         rpc=peer_a.membership_request,
         keys=peer_a.key_port(),
     )
-    target = service.bind(RootSpace(space_id="space-root"))
-    wrong_target = service.bind(RootSpace(space_id="space-other"))
+    target = service.bind(Scope(local_scope_id="space-root"))
+    wrong_target = service.bind(Scope(local_scope_id="space-other"))
 
     with pytest.raises(TailnetError) as mismatch_target:
         service.join(wrong_target, RedeemInvite(invite=invite_a), Op(operation_id="bad-target"))
@@ -497,7 +498,7 @@ def test_join_shared_deadline_bounds_legs_and_stops_before_expired_announce(
         keys=peer.key_port(),
         clock=lambda: clock[0],
     )
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     with pytest.raises(TailnetError) as timed_out:
         service.join(
@@ -531,7 +532,7 @@ def test_join_version_unsupported_payload_conflict_and_budget_edges(
         rpc=peer.membership_request,
         keys=peer.key_port(address=""),
     )
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     with pytest.raises(ValueError):
         service.join(

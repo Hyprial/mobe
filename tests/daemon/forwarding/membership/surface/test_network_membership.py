@@ -23,11 +23,8 @@ from mobe.core.runtime.ports import (
     RedeemInvite,
     RevokeReceipt,
     RevokeRequest,
-    RootSpace,
-    SubSpace,
-    UserCell,
+    Scope,
 )
-from mobe.kernel import subject_cell_id
 from tests.support.tailnet_membership import confirmation
 
 
@@ -47,32 +44,31 @@ def _sample_invite(tailnet_id: str = "space-root", invite_id: str = "inv-1") -> 
     }
 
 
-def test_bind_root_sub_and_personal_targets() -> None:
-    root = bind(RootSpace(space_id="space-root"))
+def test_bind_owning_and_inherited_scope_targets() -> None:
+    root = bind(Scope(local_scope_id="space-root"))
     assert root == Binding(
-        kind="root",
         local_scope_id="space-root",
         network_owner_id="space-root",
         tailnet_id="space-root",
         owns_network=True,
     )
     assert root.to_dict() == {
-        "kind": "root",
         "localScopeId": "space-root",
         "networkOwnerId": "space-root",
         "tailnetId": "space-root",
         "ownsNetwork": True,
     }
+    assert "kind" not in root.to_dict()
 
     sub = bind(
-        SubSpace(
-            space_id="space-dept",
-            root_space_id="space-root",
-            parent_space_id="space-root",
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
         )
     )
     assert sub == Binding(
-        kind="sub",
         local_scope_id="space-dept",
         network_owner_id="space-root",
         tailnet_id="space-root",
@@ -80,44 +76,32 @@ def test_bind_root_sub_and_personal_targets() -> None:
     )
 
     grandchild = bind(
-        SubSpace(
-            space_id="space-team",
-            root_space_id="space-root",
-            parent_space_id="space-dept",
+        Scope(
+            local_scope_id="space-team",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-dept",
         )
     )
     assert grandchild == Binding(
-        kind="sub",
         local_scope_id="space-team",
         network_owner_id="space-root",
         tailnet_id="space-root",
         owns_network=False,
     )
 
-    expected_cell = subject_cell_id("user", "u.alice")
-    personal = bind(UserCell(uid="u.alice"))
-    assert personal == Binding(
-        kind="personal",
-        local_scope_id=expected_cell,
-        network_owner_id=expected_cell,
-        tailnet_id=expected_cell,
-        owns_network=True,
-    )
-    personal_named = bind(UserCell(uid="user:u.alice", cell_id=expected_cell))
-    assert personal_named == personal
-
 
 @pytest.mark.parametrize(
     "scope",
     [
-        RootSpace(space_id=""),
-        SubSpace(space_id="space-child", root_space_id=""),
-        SubSpace(space_id="", root_space_id="space-root"),
-        SubSpace(space_id="space-child", root_space_id="space-child"),
-        SubSpace(space_id="space-child", root_space_id="space-root", parent_space_id="space-child"),
-        UserCell(uid=""),
-        UserCell(uid="u."),
-        UserCell(uid="u.alice", cell_id="c.mismatch"),
+        Scope(local_scope_id=""),
+        Scope(local_scope_id="space-root", tailnet_id="space-other", owns_network=True),
+        Scope(local_scope_id="space-root", parent_scope_id="space-parent", owns_network=True),
+        Scope(local_scope_id="space-child", tailnet_id=None, owns_network=False),
+        Scope(local_scope_id="space-child", tailnet_id="", owns_network=False),
+        Scope(local_scope_id="", tailnet_id="space-root", owns_network=False),
+        Scope(local_scope_id="space-child", tailnet_id="space-child", owns_network=False),
+        Scope(local_scope_id="space-child", tailnet_id="space-root", owns_network=False, parent_scope_id="space-child"),
     ],
 )
 def test_bind_rejects_invalid_descriptors(scope: Any) -> None:
@@ -128,7 +112,7 @@ def test_bind_rejects_invalid_descriptors(scope: Any) -> None:
 def test_attach_receipt_flags_reflect_peer_connect_only_and_idle_work() -> None:
     mapped: list[tuple[str, str]] = []
     redials: list[str] = []
-    target = bind(RootSpace(space_id="space-root"))
+    target = bind(Scope(local_scope_id="space-root"))
 
     peer_only = attach(
         target,
@@ -159,15 +143,22 @@ def test_join_rejects_mismatched_invite_tailnet_before_rpc(tmp_path: Path) -> No
     )
     with pytest.raises(ForwardingSidecarError) as caught:
         tailnet.join(
-            bind(RootSpace("space-root")),
+            bind(Scope(local_scope_id="space-root")),
             RedeemInvite(invite=_sample_invite("space-other")),
             Op(operation_id="attach-mismatch"),
         )
     assert caught.value.code == "BAD_REQUEST"
 
 
-def test_attach_uses_inherited_tailnet_and_leaves_personal_target_idle() -> None:
-    sub = bind(SubSpace("space-dept", "space-root", "space-root"))
+def test_attach_uses_inherited_tailnet_and_leaves_incomplete_non_owning_target_idle() -> None:
+    sub = bind(
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
+        )
+    )
     events = []
     receipt = attach(
         sub,
@@ -178,13 +169,18 @@ def test_attach_uses_inherited_tailnet_and_leaves_personal_target_idle() -> None
     assert receipt == AttachReceipt(target=sub, mapped_peers=("peer-a",), redialed=True)
     assert events == [("map", "peer-a", "addr-space-root"), ("redial",)]
 
-    personal = bind(UserCell(uid="u.alice"))
+    incomplete = Binding(
+        local_scope_id="space-orphan",
+        network_owner_id="",
+        tailnet_id="",
+        owns_network=False,
+    )
     assert attach(
-        personal,
+        incomplete,
         peers=lambda _tid: pytest.fail("no-op target must not read peers"),
         map_peer=lambda _peer, _addr: pytest.fail("no-op target must not map peers"),
         redial=lambda: pytest.fail("no-op target must not redial"),
-    ) == AttachReceipt(target=personal)
+    ) == AttachReceipt(target=incomplete)
 
 
 def test_leave_port_root_forgets_left_and_clears_local_state(tmp_path: Path) -> None:
@@ -195,7 +191,7 @@ def test_leave_port_root_forgets_left_and_clears_local_state(tmp_path: Path) -> 
         return {"tailnetId": params["tailnetId"], "forgotten": True}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = bind(RootSpace(space_id="space-root"))
+    target = bind(Scope(local_scope_id="space-root"))
     receipt = service.leave(
         target,
         "local",
@@ -226,7 +222,7 @@ def test_leave_port_root_forgets_left_and_clears_local_state(tmp_path: Path) -> 
 def test_leave_port_treats_missing_tailnet_as_absent_and_propagates_authority_refusal(
     tmp_path: Path,
 ) -> None:
-    target = bind(RootSpace(space_id="space-root"))
+    target = bind(Scope(local_scope_id="space-root"))
 
     def missing_rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
         raise ForwardingSidecarError("absent", code="MEMBERSHIP_NOT_INITIALIZED")
@@ -264,15 +260,30 @@ def test_leave_port_treats_missing_tailnet_as_absent_and_propagates_authority_re
 @pytest.mark.parametrize(
     ("target", "other_tailnets"),
     [
-        (bind(RootSpace(space_id="space-root")), ("space-root",)),
+        (bind(Scope(local_scope_id="space-root")), ("space-root",)),
         (
-            bind(SubSpace(space_id="space-dept", root_space_id="space-root", parent_space_id="space-root")),
+            bind(
+                Scope(
+                    local_scope_id="space-dept",
+                    tailnet_id="space-root",
+                    owns_network=False,
+                    parent_scope_id="space-root",
+                )
+            ),
             (),
         ),
-        (bind(UserCell(uid="u.alice")), (subject_cell_id("user", "u.alice"),)),
+        (
+            Binding(
+                local_scope_id="space-orphan",
+                network_owner_id="",
+                tailnet_id="",
+                owns_network=False,
+            ),
+            (),
+        ),
     ],
 )
-def test_leave_port_is_noop_when_shared_or_inherited_subspace(
+def test_leave_port_is_noop_when_shared_or_inherited_scope(
     tmp_path: Path, target: Binding, other_tailnets: tuple[str, ...]
 ) -> None:
     receipt = TailnetService(
@@ -304,7 +315,7 @@ def test_revoke_devices_root_single_multi_and_empty_noop(tmp_path: Path) -> None
         return {"revision": 4, "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = bind(RootSpace(space_id="space-root"))
+    target = bind(Scope(local_scope_id="space-root"))
     one = service.revoke_devices(
         target,
         ConfirmedDevices(
@@ -377,12 +388,13 @@ def test_revoke_devices_root_single_multi_and_empty_noop(tmp_path: Path) -> None
     assert len(calls) == 2
 
 
-def test_revoke_devices_is_noop_for_subspace(tmp_path: Path) -> None:
+def test_revoke_devices_is_noop_for_inherited_scope(tmp_path: Path) -> None:
     target = bind(
-        SubSpace(
-            space_id="space-dept",
-            root_space_id="space-root",
-            parent_space_id="space-root",
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
         )
     )
     receipt = TailnetService(
@@ -435,7 +447,7 @@ def test_revoke_journal_routes_member_revoke_through_tailnet_port(
         return {"revision": 3, "propagation": "lease-bounded"}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace(space_id="space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     preview = service.prepare_revoke(
         target,
         RevokeRequest(owner="bob"),
@@ -552,7 +564,7 @@ def test_org_join_routes_network_steps_through_attach_surface(
         "register-device",
         "connect-members",
     ]
-    expected_target = bind(RootSpace(space_id="space-group-acme"))
+    expected_target = bind(Scope(local_scope_id="space-group-acme"))
     assert join_calls == [(expected_target, True, False)]
     assert attach_calls == [
         (expected_target, True),
@@ -662,10 +674,10 @@ def test_org_request_approved_join_routes_through_attach_surface(
 
     result = requester.request(address_text)
     assert result["org"] == parsed.org
-    assert join_targets == [bind(RootSpace(space_id=parsed.space_id))]
+    assert join_targets == [bind(Scope(local_scope_id=parsed.space_id))]
     assert attach_targets == [
-        bind(RootSpace(space_id=parsed.space_id)),
-        bind(RootSpace(space_id=parsed.space_id)),
+        bind(Scope(local_scope_id=parsed.space_id)),
+        bind(Scope(local_scope_id=parsed.space_id)),
     ]
 
 
@@ -703,7 +715,6 @@ def test_sub_org_operator_remove_resolves_sub_target_and_never_revokes_root_tail
     service = _service(fs, tmp_path, recorder=Recorder())
     target = service._resolve_membership_target("group-dept", space_id="space-group-dept")
     assert target == Binding(
-        kind="sub",
         local_scope_id="space-group-dept",
         network_owner_id="space-group-root",
         tailnet_id="space-group-root",

@@ -41,17 +41,14 @@ from mobe.core.runtime.ports import (
     DestroyPhase,
     DestroyReceipt,
     Op,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetAdmissionPort,
     TailnetDestroyPort,
     TailnetError,
     TailnetPort,
-    UserCell,
 )
 import mobe.core.runtime.ports.interface as ports_interface
 import mobe.core.runtime.ports.tailnet as ports_tailnet
-from mobe.kernel import subject_cell_id
 
 from tests.support.tailnet_membership import (
     FakeMembershipSidecar,
@@ -85,7 +82,7 @@ def test_destroy_and_admission_ports_exported_and_frozen() -> None:
     with pytest.raises(FrozenInstanceError):
         confirmation.confirmed = False
 
-    binding = TailnetService(home=Path("/tmp")).bind(RootSpace("space-1"))
+    binding = TailnetService(home=Path("/tmp")).bind(Scope(local_scope_id="space-1"))
     receipt = DestroyReceipt(
         target=binding,
         operation_id="op-1",
@@ -112,7 +109,7 @@ def test_root_destroy_sends_exact_shutdown_and_retains_closed_roster(
         return sidecar.membership_request(op, params)
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     confirmation = DeleteConfirmation(
         expected_revision=1,
         authority_device_id="node-a",
@@ -155,7 +152,7 @@ def test_root_destroy_absent_unconfirmed_and_sidecar_refusals(tmp_path: Path) ->
         raise AssertionError("unexpected sidecar RPC")
 
     service = TailnetService(home=tmp_path, rpc=fail_rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
 
     absent = service.destroy(target, None, Op(operation_id="op-absent"))
     assert absent.tailnet_phase == "absent"
@@ -194,7 +191,7 @@ def test_root_destroy_absent_unconfirmed_and_sidecar_refusals(tmp_path: Path) ->
         assert raised.value.code == code
 
 
-def test_subspace_and_personal_destroy_refuse_destructive_commands(tmp_path: Path) -> None:
+def test_inherited_scope_destroy_performs_zero_destructive_commands(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     def fail_rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -209,19 +206,14 @@ def test_subspace_and_personal_destroy_refuse_destructive_commands(tmp_path: Pat
         confirmed=True,
     )
 
-    sub_target = service.bind(SubSpace(space_id="space-child", root_space_id="space-root"))
+    sub_target = service.bind(
+        Scope(local_scope_id="space-child", tailnet_id="space-root", owns_network=False)
+    )
     sub_receipt = service.destroy(sub_target, confirmation, Op(operation_id="op-sub"))
     assert sub_receipt.tailnet_phase == "inherited"
     assert sub_receipt.tailnet_closed is False
     assert sub_receipt.tailnet_forgotten is False
     assert sub_receipt.result is None
-    assert calls == []
-
-    personal_target = service.bind(UserCell(uid="alice-uid"))
-    assert personal_target.tailnet_id == subject_cell_id("user", "u.alice-uid")
-    with pytest.raises(TailnetError) as personal_err:
-        service.destroy(personal_target, confirmation, Op(operation_id="op-personal"))
-    assert personal_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     assert calls == []
 
 
@@ -274,7 +266,7 @@ def test_fetch_admission_description_and_refresh_checks(tmp_path: Path) -> None:
         raise AssertionError(f"unexpected op {op}")
 
     tailnet = TailnetService(home=tmp_path, rpc=rpc)
-    target = tailnet.bind(RootSpace("space-root"))
+    target = tailnet.bind(Scope(local_scope_id="space-root"))
     direct = tailnet.fetch_admission_description(target, "space-root", deadline=3.0)
     assert direct["authorityDeviceId"] == "node-auth"
     assert calls[-1] == (

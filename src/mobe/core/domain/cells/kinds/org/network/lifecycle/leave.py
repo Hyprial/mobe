@@ -11,6 +11,13 @@
 #   exclusive local redemption cleanup through TailnetStatusPort and
 #   TailnetLeavePort without duplicating cleanup between leave_settle and
 #   leave_complete.
+# Decision record (tailnet-no-divergence, 2026-12-14):
+# - Resolve leave target ownership before discarding local OrgFS replicas in
+#   settle_leave and persist ownsNetwork on legacy journals before discard so
+#   pre-discard and post-discard retries never lose inherited topology.
+# - At the persisted legacy journal boundary only (when ownsNetwork is absent),
+#   a stored non-root targetKind marks the journal non-owning without live
+#   business-kind dispatch.
 """Confirmation and local recovery for a member's own departure."""
 
 from __future__ import annotations
@@ -73,12 +80,15 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
     acl = service._require_acl_space(org)
     target = service._resolve_leave_target(org, space_id=space.space_id)
     tailnet_id = target.tailnet_id
-    try:
-        snapshot = service._tailnet_status(target)
-    except OrgNetworkError:
+    if not tailnet_id:
         tailnet = None
     else:
-        tailnet = snapshot.tailnet(tailnet_id) if tailnet_id else None
+        try:
+            snapshot = service._tailnet_status(target)
+        except OrgNetworkError:
+            tailnet = None
+        else:
+            tailnet = snapshot.tailnet(tailnet_id)
     pinned = service._tailnet_port().authority_pin(target) if tailnet_id else None
     live = tailnet.authority_device_id if tailnet is not None else None
     role = tailnet.role if tailnet is not None else None
@@ -94,8 +104,8 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
     ]
     other_tailnets = other_tailnet_ids(service, exclude_org=org)
     tailnet_unchanged = (
-        not (target.kind == "root" and target.owns_network)
-        or tailnet_id is None
+        not target.owns_network
+        or not tailnet_id
         or tailnet_id in other_tailnets
     )
     receipt = {
@@ -109,7 +119,7 @@ def _binding(service: Any, org: str, space: Any) -> tuple[dict[str, Any], dict[s
         "spaceOwner": space.owner,
         "nodeId": service._node_id,
         "memberAddedAt": current_member_added_at(service._fs.members(space.space_id), service._owner),
-        "targetKind": target.kind,
+        "ownsNetwork": target.owns_network,
     }
 
 
@@ -125,15 +135,48 @@ def _pending(service: Any, org: str, operation_id: str) -> tuple[Path, dict[str,
     return path, saved
 
 
+def _legacy_journal_non_owning(binding: dict[str, Any]) -> bool:
+    raw = binding.get("targetKind")
+    return isinstance(raw, str) and raw != "root"
+
+
 def _leave_target_from_operation(service: Any, receipt: dict[str, Any], binding: dict[str, Any]):
-    kind = binding.get("targetKind")
-    if kind not in ("personal", "root", "sub"):
-        kind = "sub" if receipt.get("tailnetId") != receipt.get("spaceId") else "root"
+    from ..create.sub_org import sub_org_binding
+
+    space_id = receipt.get("spaceId")
+    tailnet_id = receipt.get("tailnetId")
+    parent_org, _ = sub_org_binding(
+        service._fs,
+        service._home,
+        receipt["org"],
+        space_id=space_id if isinstance(space_id, str) and space_id else None,
+    )
+    recorded_owns = binding.get("ownsNetwork")
+    if isinstance(recorded_owns, bool):
+        owns_network = (
+            recorded_owns
+            and isinstance(space_id, str)
+            and bool(space_id)
+            and isinstance(tailnet_id, str)
+            and tailnet_id == space_id
+            and parent_org is None
+        )
+    else:
+        owns_network = (
+            recorded_owns is None
+            and not _legacy_journal_non_owning(binding)
+            and isinstance(space_id, str)
+            and bool(space_id)
+            and isinstance(tailnet_id, str)
+            and tailnet_id == space_id
+            and parent_org is None
+        )
     return service._resolve_leave_target(
         receipt["org"],
-        space_id=receipt["spaceId"],
-        tailnet_id=receipt.get("tailnetId"),
-        kind=kind,
+        space_id=space_id,
+        parent_org=parent_org,
+        tailnet_id=tailnet_id,
+        owns_network=owns_network,
     )
 
 
@@ -175,20 +218,23 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
         return
     if receipt["phase"] != "orgfs-pending":
         _stale()
+    target = _leave_target_from_operation(service, receipt, binding)
     _write_and_publish_leave_request(service, receipt, binding)
     if service._discard_member_replicas is None:
         raise OrgNetworkError("unavailable", "Local organization replica cleanup is unavailable.")
+    if not isinstance(binding.get("ownsNetwork"), bool):
+        binding = {**binding, "ownsNetwork": target.owns_network}
+        operation = {**operation, "binding": binding}
+        _save(path, operation)
     service._discard_member_replicas(
         receipt["org"], receipt["spaceId"], binding["aclId"],
         expected_owner=binding["spaceOwner"], operation_id=receipt["operationId"],
     )
     add_left_org(service._home, receipt["org"])
-    target = _leave_target_from_operation(service, receipt, binding)
     other_tailnets = other_tailnet_ids(service, exclude_org=receipt["org"])
     references = LocalReferences(other_tailnet_ids=other_tailnets)
     exclusive_root = (
-        target.kind == "root"
-        and target.owns_network
+        target.owns_network
         and bool(target.tailnet_id)
         and target.tailnet_id not in references.other_tailnet_ids
     )

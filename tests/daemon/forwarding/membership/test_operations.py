@@ -17,7 +17,7 @@ import pytest
 
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.edge.services.tailnet import TailnetService
-from mobe.core.runtime.ports import RevokeRequest, RootSpace
+from mobe.core.runtime.ports import RevokeRequest, Scope
 from mobe.identity import InviteError, decode_invite
 from tests.support.tailnet_membership import confirmation, confirm_removal
 
@@ -39,7 +39,7 @@ class _PortRemovalDriver:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        target = self.service.bind(RootSpace(space_id=tailnet_id))
+        target = self.service.bind(Scope(local_scope_id=tailnet_id))
         plan = self.service.prepare_revoke(
             target,
             RevokeRequest(owner=owner),

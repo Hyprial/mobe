@@ -3,9 +3,9 @@
 #   LocalReferences, LeaveReason, and org.leave caller wiring.
 # - Covers exclusive root forget (local and deleted), absent vs unavailable and
 #   status-read failure distinction, authority-pin refusal and error provenance,
-#   shared-reference and inherited SubSpace zero-RPC no-op, no duplicate local
+#   shared-reference and inherited non-owning zero-RPC no-op, no duplicate local
 #   redemption cleanup across leave_settle and leave_complete, last sub-org
-#   exclusive cleanup, synthetic UserCell routing, and retirement of the old
+#   exclusive cleanup, neutral Scope routing, and retirement of the old
 #   _detach_tailnet helper.
 """Focused tests for unified tailnet leave port and org.leave caller wiring."""
 
@@ -42,14 +42,12 @@ from mobe.core.runtime.ports import (
     LeaveReceipt,
     LocalReferences,
     Op,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
     TailnetLeavePort,
     TailnetPort,
-    UserCell,
 )
-from mobe.kernel import DaemonRequestError, subject_cell_id
+from mobe.kernel import DaemonRequestError
 
 from tests.daemon.org.cell_actor.replica_support import link_replicas
 from tests.daemon.org.cell_actor.test_org_cell_actor import (
@@ -99,7 +97,6 @@ def test_runtime_ports_exports_leave_contracts() -> None:
         refs.other_tailnet_ids = ()  # type: ignore[misc]
 
     binding = Binding(
-        kind="root",
         local_scope_id="space-root",
         network_owner_id="space-root",
         tailnet_id="space-root",
@@ -132,7 +129,7 @@ def test_leave_root_exclusive_forgets_left_and_clears_local_state_once(
         return {"tailnetId": params["tailnetId"], "forgotten": True}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-root"))
+    target = service.bind(Scope(local_scope_id="space-root"))
     root_receipt = _seed_receipt(tmp_path, "space-root")
     other_receipt = _seed_receipt(tmp_path, "space-other")
     record_degraded_redemption(
@@ -209,7 +206,7 @@ def test_leave_deleted_reason_sends_org_deleted_and_never_shutdown(
         return {"tailnetId": params["tailnetId"], "forgotten": True}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(RootSpace("space-del"))
+    target = service.bind(Scope(local_scope_id="space-del"))
     saved = _seed_receipt(tmp_path, "space-del")
 
     receipt = service.leave(
@@ -246,7 +243,7 @@ def test_leave_deleted_reason_sends_org_deleted_and_never_shutdown(
 def test_leave_absent_from_sidecar_vs_unavailable_and_error_provenance(
     tmp_path: Path,
 ) -> None:
-    root_target = TailnetService(home=tmp_path).bind(RootSpace("space-root"))
+    root_target = TailnetService(home=tmp_path).bind(Scope(local_scope_id="space-root"))
 
     unwired_receipt = _seed_receipt(tmp_path, "space-root")
     unwired = TailnetService(home=tmp_path)
@@ -322,7 +319,7 @@ def test_leave_absent_from_sidecar_vs_unavailable_and_error_provenance(
 def test_leave_supervisor_disappearing_between_resolutions_never_claims_absent(
     tmp_path: Path,
 ) -> None:
-    root_target = TailnetService(home=tmp_path).bind(RootSpace("space-root"))
+    root_target = TailnetService(home=tmp_path).bind(Scope(local_scope_id="space-root"))
     saved = _seed_receipt(tmp_path, "space-root")
     record_degraded_redemption(
         tmp_path,
@@ -391,28 +388,30 @@ def test_leave_supervisor_disappearing_between_resolutions_never_claims_absent(
 @pytest.mark.parametrize(
     ("scope", "other_tailnets"),
     [
-        (RootSpace("space-root"), ("space-root",)),
+        (Scope(local_scope_id="space-root"), ("space-root",)),
         (
-            SubSpace(
-                space_id="space-dept",
-                root_space_id="space-root",
-                parent_space_id="space-root",
+            Scope(
+                local_scope_id="space-dept",
+                tailnet_id="space-root",
+                owns_network=False,
+                parent_scope_id="space-root",
             ),
             (),
         ),
         (
-            SubSpace(
-                space_id="space-team",
-                root_space_id="space-root",
-                parent_space_id="space-dept",
+            Scope(
+                local_scope_id="space-team",
+                tailnet_id="space-root",
+                owns_network=False,
+                parent_scope_id="space-dept",
             ),
             ("space-root",),
         ),
     ],
 )
-def test_leave_shared_root_and_inherited_subspace_produce_no_rpc_or_cleanup(
+def test_leave_shared_root_and_inherited_scope_produce_no_rpc_or_cleanup(
     tmp_path: Path,
-    scope: RootSpace | SubSpace,
+    scope: Scope,
     other_tailnets: tuple[str, ...],
 ) -> None:
     saved = _seed_receipt(tmp_path, "space-root")
@@ -446,16 +445,23 @@ def test_authority_pin_and_clear_local_redemption_respect_local_references(
     tmp_path: Path,
 ) -> None:
     service = TailnetService(home=tmp_path)
-    root = service.bind(RootSpace("space-root"))
-    sub = service.bind(SubSpace("space-dept", "space-root", "space-root"))
-    personal = service.bind(UserCell(uid="u.alice"))
+    root = service.bind(Scope(local_scope_id="space-root"))
+    sub = service.bind(
+        Scope(
+            local_scope_id="space-dept",
+            tailnet_id="space-root",
+            owns_network=False,
+            parent_scope_id="space-root",
+        )
+    )
+    other = service.bind(Scope(local_scope_id="space-other"))
 
     assert service.authority_pin(root) is None
     pin_authority(tmp_path, "space-root", {"deviceId": "node-auth"})
-    pin_authority(tmp_path, personal.tailnet_id, {"deviceId": "node-personal-auth"})
+    pin_authority(tmp_path, other.tailnet_id, {"deviceId": "node-other-auth"})
     assert service.authority_pin(root) == "node-auth"
     assert service.authority_pin(sub) == "node-auth"
-    assert service.authority_pin(personal) == "node-personal-auth"
+    assert service.authority_pin(other) == "node-other-auth"
 
     saved = _seed_receipt(tmp_path, "space-root")
     record_degraded_redemption(
@@ -479,7 +485,7 @@ def test_authority_pin_and_clear_local_redemption_respect_local_references(
     assert not degraded_redemption_path(tmp_path).exists()
 
 
-def test_leave_personal_user_cell_routes_through_unified_port(tmp_path: Path) -> None:
+def test_leave_neutral_owning_scope_routes_through_unified_port(tmp_path: Path) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
 
     def rpc(op: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -487,46 +493,44 @@ def test_leave_personal_user_cell_routes_through_unified_port(tmp_path: Path) ->
         return {"tailnetId": params["tailnetId"], "forgotten": True}
 
     service = TailnetService(home=tmp_path, rpc=rpc)
-    target = service.bind(UserCell(uid="u.alice"))
-    expected_id = subject_cell_id("user", "u.alice")
-    assert target.kind == "personal"
+    target = service.bind(Scope(local_scope_id="space-neutral"))
     assert target.owns_network is True
-    assert target.tailnet_id == expected_id
+    assert target.tailnet_id == "space-neutral"
 
     shared = service.leave(
         target,
         "local",
-        LocalReferences(other_tailnet_ids=(expected_id,)),
-        Op(operation_id="op-personal-shared"),
+        LocalReferences(other_tailnet_ids=("space-neutral",)),
+        Op(operation_id="op-neutral-shared"),
     )
     assert shared.tailnet_unchanged is True
     assert shared.tailnet_forgotten is False
     assert shared.cleared_local_state is False
     assert calls == []
 
-    saved = _seed_receipt(tmp_path, expected_id)
+    saved = _seed_receipt(tmp_path, "space-neutral")
     exclusive = service.leave(
         target,
         "local",
         LocalReferences(),
-        Op(operation_id="op-personal-local"),
+        Op(operation_id="op-neutral-local"),
     )
     assert exclusive == LeaveReceipt(
         target=target,
-        operation_id="op-personal-local",
+        operation_id="op-neutral-local",
         reason="local",
         tailnet_unchanged=False,
         tailnet_forgotten=True,
         absent=False,
         cleared_local_state=True,
-        result={"tailnetId": expected_id, "forgotten": True},
+        result={"tailnetId": "space-neutral", "forgotten": True},
     )
     assert calls == [
         (
             "tailnet-forget",
             {
-                "operationId": "op-personal-local",
-                "tailnetId": expected_id,
+                "operationId": "op-neutral-local",
+                "tailnetId": "space-neutral",
                 "left": True,
             },
         )

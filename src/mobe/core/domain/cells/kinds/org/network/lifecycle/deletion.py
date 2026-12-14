@@ -79,11 +79,11 @@ from typing import Any
 
 from mobe.core.runtime.ports import (
     AllLocal,
+    Binding,
     DeleteConfirmation,
     LocalReferences,
     Op,
-    RootSpace,
-    SubSpace,
+    Scope,
     TailnetError,
 )
 from mobe.kernel import atomic_json_write
@@ -402,13 +402,25 @@ def execute_confirmed_deletion(
     if operation["phase"] == "tailnet-pending":
         if operation.get("inheritedTailnet") is not None:
             if getattr(service, "_tailnet", None) is not None:
-                service._tailnet_port().destroy(
+                inherited_id = operation["inheritedTailnet"]
+                inherited_target = (
                     service._bind_scope(
-                        SubSpace(
-                            space_id=space_id,
-                            root_space_id=operation["inheritedTailnet"],
+                        Scope(
+                            local_scope_id=space_id,
+                            tailnet_id=inherited_id,
+                            owns_network=False,
                         )
-                    ),
+                    )
+                    if isinstance(inherited_id, str) and inherited_id and inherited_id != space_id
+                    else Binding(
+                        local_scope_id=space_id,
+                        network_owner_id="",
+                        tailnet_id="",
+                        owns_network=False,
+                    )
+                )
+                service._tailnet_port().destroy(
+                    inherited_target,
                     None,
                     Op(operation_id=operation["operationId"]),
                 )
@@ -417,7 +429,7 @@ def execute_confirmed_deletion(
                 service, org, space_id
             )
         elif operation.get("expectedRevision") is not None:
-            target = service._bind_scope(RootSpace(space_id=space_id))
+            target = service._bind_scope(Scope(local_scope_id=space_id))
             confirmation = DeleteConfirmation(
                 expected_revision=operation["expectedRevision"],
                 authority_device_id=operation.get("authorityDeviceId") or "",
@@ -449,7 +461,7 @@ def execute_confirmed_deletion(
         else:
             if getattr(service, "_tailnet", None) is not None:
                 service._tailnet_port().destroy(
-                    service._bind_scope(RootSpace(space_id=space_id)),
+                    service._bind_scope(Scope(local_scope_id=space_id)),
                     None,
                     Op(operation_id=operation["operationId"]),
                 )
@@ -461,7 +473,7 @@ def execute_confirmed_deletion(
             clear_sub_org_removals(service._home, org)
         elif getattr(service, "_tailnet", None) is not None:
             service._tailnet_port().forget_removals(
-                service._bind_scope(RootSpace(space_id=space_id))
+                service._bind_scope(Scope(local_scope_id=space_id))
             )
         record_path = deleted_org_record_path(service._home, org)
         _durable_write(
@@ -542,10 +554,24 @@ def depart_deleted_org(service: Any, org: str, space: Any) -> dict[str, Any] | N
         inherited = inherited_tailnet(service, org, space.space_id)
         if inherited is not None:
             if getattr(service, "_tailnet", None) is not None:
-                service._tailnet_port().leave(
+                inherited_target = (
                     service._bind_scope(
-                        SubSpace(space_id=space.space_id, root_space_id=inherited)
-                    ),
+                        Scope(
+                            local_scope_id=space.space_id,
+                            tailnet_id=inherited,
+                            owns_network=False,
+                        )
+                    )
+                    if isinstance(inherited, str) and inherited and inherited != space.space_id
+                    else Binding(
+                        local_scope_id=space.space_id,
+                        network_owner_id="",
+                        tailnet_id="",
+                        owns_network=False,
+                    )
+                )
+                service._tailnet_port().leave(
+                    inherited_target,
                     "deleted",
                     LocalReferences(),
                     Op(operation_id=f"forget-leave-{uuid.uuid4().hex}"),
@@ -556,7 +582,7 @@ def depart_deleted_org(service: Any, org: str, space: Any) -> dict[str, Any] | N
             if space.space_id not in other_refs:
                 service._prepare_tailnet()
             service._tailnet_port().leave(
-                service._bind_scope(RootSpace(space_id=space.space_id)),
+                service._bind_scope(Scope(local_scope_id=space.space_id)),
                 "deleted",
                 LocalReferences(other_tailnet_ids=other_refs),
                 Op(

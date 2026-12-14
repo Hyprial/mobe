@@ -49,7 +49,6 @@ from mobe.core.runtime.ports import (
     RevokePlan,
     RevokeReceipt,
     RevokeRequest,
-    RootSpace,
     Scope,
     StatusSelection,
     TailnetDeviceKeyPort,
@@ -186,6 +185,8 @@ class TailnetService:
     ) -> MembershipSnapshot:
         if not isinstance(selection, (AllLocal, Binding)):
             raise TypeError(f"unsupported status selection: {type(selection).__name__}")
+        if isinstance(selection, Binding) and not selection.tailnet_id:
+            raise ValueError("status selection Binding.tailnet_id must be non-empty")
         if not self._rpc.available():
             return MembershipSnapshot(
                 source="unavailable",
@@ -479,7 +480,7 @@ class TailnetService:
         self, tailnet_id: str, device_id: str, revision: int, op: Op
     ) -> None:
         self.revoke_devices(
-            self.bind(RootSpace(space_id=tailnet_id)),
+            self.bind(Scope(local_scope_id=tailnet_id)),
             ConfirmedDevices(
                 device_ids=(device_id,),
                 expected_revision=revision,
@@ -512,7 +513,7 @@ class TailnetService:
                     code="DEVICE_RECORD_MISSING",
                 )
             selection = (
-                self.bind(RootSpace(tailnet_id))
+                self.bind(Scope(local_scope_id=tailnet_id))
                 if tailnet_id is not None
                 else AllLocal()
             )

@@ -1,6 +1,6 @@
-# Decision record (OC4 J22 local owner storage; replaces PersonalOrgOwnerStore)
+# Decision record (OC4 J22 local owner storage):
 # - Owner-scoped records belong only on the local machine under
-#   <MOBE_HOME>/state/owner-store/<userKey>/, never in an OrgFS personal org.
+#   <MOBE_HOME>/state/owner-store/<userKey>/, never in OrgFS.
 # - LocalOwnerStore reuses LocalOwnerStore CAS mechanics, symlink fail-closed
 #   ancestry validation, and private home/mode enforcement from
 #   provider_keys.storage.local so atomic compare-and-set is never duplicated.

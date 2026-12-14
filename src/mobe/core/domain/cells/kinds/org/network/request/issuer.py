@@ -204,8 +204,7 @@ def issue_bound_credential(
     from mobe.core.runtime.ports import (
         InviteGrant,
         Op,
-        RootSpace,
-        SubSpace,
+        Scope,
         TailnetError,
     )
     from ..service import OrgNetworkError
@@ -234,14 +233,15 @@ def issue_bound_credential(
     if sub_parent is not None:
         sub_ctx = walk_parent_chain(service, child_org=org, parent_org=sub_parent)
         expected_tailnet_id = sub_ctx.tailnet_id
-        scope: RootSpace | SubSpace = SubSpace(
-            space_id=space.space_id,
-            root_space_id=sub_ctx.tailnet_id,
-            parent_space_id=sub_ctx.parent_space_id,
+        scope = Scope(
+            local_scope_id=space.space_id,
+            tailnet_id=sub_ctx.tailnet_id,
+            owns_network=False,
+            parent_scope_id=sub_ctx.parent_space_id,
         )
     else:
         expected_tailnet_id = space.space_id
-        scope = RootSpace(space_id=space.space_id)
+        scope = Scope(local_scope_id=space.space_id)
     if expected_tailnet_id != tailnet_id:
         raise OrgNetworkError("INVITE_INVALID", "tailnet scope mismatch")
 

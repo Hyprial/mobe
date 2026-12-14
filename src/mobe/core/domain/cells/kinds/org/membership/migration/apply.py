@@ -24,7 +24,7 @@ from mobe.kernel import is_agent_id_segment
 from .inventory import agent_address_matches, canonical_owner, resident_targets
 from .journal import Journal, digest, new_report, write_report
 
-_PHASES = ("INVENTORY", "PERSONAL_READY", "MEMBERSHIPS_WRITTEN", "VERIFIED", "REPORTED")
+_PHASES = ("INVENTORY", "MEMBERSHIPS_WRITTEN", "VERIFIED", "REPORTED")
 
 
 class Pending(Exception):
@@ -148,8 +148,9 @@ class MigrationService:
     def _user(self, user: dict) -> None:
         owner = canonical_owner(user["owner"])
         entity = "user:" + owner
-        self.journal.state(entity)
-        self.checkpoint("PERSONAL_READY", entity)
+        state = self.journal.state(entity)
+        if isinstance(state.get("phase"), str) and state["phase"] not in ("VERIFIED", "REPORTED"):
+            state["phase"] = "INVENTORY"
 
     def _agent(self, agent: dict, context_orgs: list[str]) -> None:
         owner = canonical_owner(agent["owner"])
