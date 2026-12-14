@@ -293,6 +293,7 @@
 | KP-459 | Tailnet 远程待处理设备丢弃用例的暂存材料集合不稳定 | 已登记为偶发 CI 失败；保留原断言 |
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
 | KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
+| KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5150,3 +5151,11 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。2026-12-14，E2E-034 staging 运行 `49295978491` 的 S2 已提交身份，但以 `REQUEST_PENDING` 结束。复查确认临时 runner 没有保留上一轮的 authority home，registry 预留可以跨轮次保留。独立隔离对照验证了 authority 在线时，同一已验证 uid 的新设备持有有效证明便可走现有审批路径。永久丢失真实用户设备的场景尚未实测。
 - 规避与边界。临时离线时可恢复原 authority 设备后重试。永久丢失时暂无已验证的产品恢复流程。staging 夹具的 creator 清理仅用于获准的测试账号。该清理不承担用户组织数据恢复。
 - 负责人。Tailnet 多 authority 线维护者，见 #866。
+
+## KP-462 E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败
+
+- 决定。S3 判定为 HARNESS。0.5.6.1 照常发布，夹具调度、失败清理与下述产品诊断修复均排在发布后。
+- 现象与依据。E2E-034 staging 运行 `49335874012` 中，S1、S2 通过，S3 在准备继承父组织 Tailnet 的子组织时收到 `AUTHORITY_UNREACHABLE`。BetterAuth 对每个 UID 的 mailbox 创建限制为滚动一小时内五次，关闭 mailbox 仍占同一窗口的创建配额。该 UID 在一个窗口内先创建 S2 的默认组织、S1 的默认组织、S1 根组织、S1 子组织和 S3 根组织的 mailbox。为 S3 子组织启用接收策略需要第六次创建。两项 issuer 配额测试通过。过滤后的 staging 证据记录了错误码与调用位置，issuer 的 HTTP 状态仍为 UNKNOWN。
+- 清理与级联。S3 在创建子组织、验证继承、设置接收策略并读取地址均成功后才登记子组织。子组织已创建而后续调用失败时，finalizer 只尝试清理根组织。S4–S9 复用该 home，均在启动检查报 `STAGING_FIXTURE_ORG_STATE_RETAINED`。隔离的双 daemon 配额复现让第六次创建在 `org.request_policy.set` 被拒，daemon 仍能响应。原 finalizer 留下根组织、子组织及根组织的一个活跃 Tailnet，重启触发同一检查。按子组织、根组织的顺序清理并让模拟 issuer 的一小时窗口过去后，同一 home 能完成子组织设置。
+- 夹具规避与修复。使用获准的夹具账号分摊场景，或按每个 UID 的剩余滚动配额安排运行。创建成功后立即将组织纳入失败清理，保留子组织先于根组织的顺序，并验证复用前的清理结果。负责人为 E2E-034 夹具维护者。
+- 产品修复（0.5.6.1 后）。mailbox 客户端已将 HTTP 429 `rate_limited` 归类并取得重试信息，组织接收策略目前将该拒绝报为 `AUTHORITY_UNREACHABLE`。为 mailbox 限流返回独立的可重试错误码并保留重试信息。负责人为组织请求维护者。
