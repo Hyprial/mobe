@@ -1,9 +1,17 @@
-"""Daemon-bound org mailbox operations used by the onboarding composition root."""
+"""Daemon-bound org mailbox and registry operations for onboarding composition."""
 
 from pathlib import Path
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
+from ...lifecycle.registry import (
+    committed_org_deletion,
+    default_create_intent,
+    left_organization_ids,
+    local_organizations,
+    registry_directory_id,
+    validate_registry_locator,
+)
 from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
 from ..store import matches_invitation_issuance
@@ -123,9 +131,15 @@ def claim_and_create_default_org(
 
 __all__ = [
     "claim_and_create_default_org",
-    "matches_invitation_issuance",
+    "committed_org_deletion",
+    "default_create_intent",
     "ipc_org_address",
     "ipc_org_request_policy_set",
     "join_approved_request",
+    "left_organization_ids",
+    "local_organizations",
+    "matches_invitation_issuance",
     "org_credential_issuer_for_app",
+    "registry_directory_id",
+    "validate_registry_locator",
 ]

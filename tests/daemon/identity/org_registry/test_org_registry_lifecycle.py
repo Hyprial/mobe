@@ -283,7 +283,7 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
 
     from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
     from mobe.core.app.daemon_wiring.onboarding import org_mailbox, org_registry
-    from mobe.core.domain.cells.kinds.org import interface
+    from mobe.core.domain.cells.kinds.org.network.request import operations
 
     from .support import FakeBetterAuthOrgRegistryServer, make_registry_claim_port, seed_bound_home
     from .test_org_registry_discovery import BASE, row
@@ -302,7 +302,7 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
         return params
 
     monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit_policy)
-    monkeypatch.setattr(interface, "registry_directory_id", lambda *_: ORG_ID)
+    monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
     monkeypatch.setattr(org_registry, "registry_directory_id", lambda *_: ORG_ID)
     with FakeBetterAuthOrgRegistryServer() as server:
         home = seed_bound_home(tmp_path, server.issuer)
