@@ -22,6 +22,7 @@ from unittest.mock import patch
 
 from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, read_device_record, write_device_record
+from tests.support.org_registry_claim import registry_claim_fixture
 from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 
 
@@ -99,14 +100,7 @@ def membership_services():
         )
         return service
 
-    with (
-        patch.object(ipc, "_build_service", build),
-        patch.object(
-            ipc,
-            "_is_isolated_unclaimed_fixture",
-            lambda _app: os.environ.get("MOBE_NETWORK_ISOLATED") == "1",
-        ),
-    ):
+    with patch.object(ipc, "_build_service", build), registry_claim_fixture():
         yield sidecars
 
 

@@ -271,6 +271,10 @@ def _run_bootstrap():
             except Exception:
                 pass
     _at01_note('imports-done')
+    if os.environ.get('AT01_TEST_ORG_REGISTRY') == '1':
+        from tests.support.org_registry_claim import registry_claim_fixture
+
+        registry_claim_fixture().start()
     import mobe.cli
     _at01_note('cli-main')
     mobe.cli.main()
@@ -580,6 +584,8 @@ def seed(root):
 
 
 class Scenario:
+    uses_org_fixture = False
+
     def __init__(self, root, production_socket):
         self.root, self.process, self.generation = root, None, 0
         self.socket = root / "state/daemon.sock"
@@ -631,6 +637,8 @@ class Scenario:
             AT01_TIMING_EVIDENCE=str(timing_path),
             AT01_PROBE_EVIDENCE=str(self.root / (label + "-probe.jsonl")),
         )
+        if self.uses_org_fixture and env["AT01_SOURCE"] == str(ROOT):
+            env["AT01_TEST_ORG_REGISTRY"] = "1"
         timeout_seconds = float(self.env.get("AT01_READINESS_TIMEOUT_SECONDS", "45"))
         attempt = {"label": label, "tree": self.env.get("AT01_SOURCE"), "budgetSeconds": timeout_seconds,
                    "startedUtc": utc_now(), "status": None, "observedUtc": None, "elapsedSeconds": None,

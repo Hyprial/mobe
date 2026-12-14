@@ -899,6 +899,7 @@ def main() -> int:
             pi_project = stage_pi_project(root, skill)
             cases = provider_cases(skill, pi_cwd=pi_project)
         daemon = IsolatedDaemon(executable, root, "resident-probe-node")
+        daemon.use_test_org_registry()
         daemon.env.update(provider_environment)
         try:
             daemon.start()

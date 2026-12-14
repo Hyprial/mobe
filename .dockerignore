@@ -6,7 +6,13 @@ __pycache__
 .pytest_cache
 .ruff_cache
 dist
-tests
+tests/*
+!tests/support/
+tests/support/*
+!tests/support/org_registry_claim/
+tests/support/org_registry_claim/*
+!tests/support/org_registry_claim/__init__.py
+!tests/support/org_registry_claim/backend.py
 docs
 contract/wire
 contract/cli-blackbox

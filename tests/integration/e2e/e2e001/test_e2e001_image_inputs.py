@@ -32,6 +32,10 @@ ROOT = Path(__file__).resolve().parents[4]
 SCENARIO_DIR = ROOT / "contract/e2e"
 RUNNER_PATH = SCENARIO_DIR / "run-two-machine-roundtrip.py"
 DOCKERFILE_PATH = SCENARIO_DIR / "docker/Dockerfile"
+REGISTRY_FIXTURE_FILES = (
+    "tests/support/org_registry_claim/__init__.py",
+    "tests/support/org_registry_claim/backend.py",
+)
 
 
 def _load(name: str, path: Path):  # type: ignore[no-untyped-def]
@@ -102,6 +106,10 @@ def repo(tmp_path: Path) -> Path:
     (root / "contract/e2e/docker/Dockerfile").write_text(
         DOCKERFILE_PATH.read_text(encoding="utf-8"), encoding="utf-8"
     )
+    for relative_path in REGISTRY_FIXTURE_FILES:
+        path = root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((ROOT / relative_path).read_bytes())
     (root / "notes/notes.md").write_text("notes v1\n", encoding="utf-8")
     _git(root, "init", "-q")
     _git(root, "add", "-A")
@@ -122,6 +130,7 @@ def test_real_dockerfile_sources_are_complete(image_inputs) -> None:  # type: ig
         "VERSION",
         "src",
         "sidecar/mobe-tailcat",
+        *REGISTRY_FIXTURE_FILES,
         "contract/e2e/docker/machine_identity.py",
         "contract/e2e/docker/entrypoint.sh",
     )

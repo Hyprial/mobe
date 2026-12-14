@@ -433,6 +433,7 @@ def main() -> int:
         root = Path(temporary)
         daemon = IsolatedDaemon(executable, root, "pac-e2e018-node")
         daemon.env = sanitized_env(daemon.env)
+        daemon.use_test_org_registry()
         try:
             (root / "home").mkdir(mode=0o700)
             session_log = install_member_harness(daemon)

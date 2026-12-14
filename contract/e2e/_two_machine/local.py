@@ -79,6 +79,7 @@ def run_local(ports, ) -> None:
         host_b = ports.free_tcp_endpoint()
         left = ports.IsolatedDaemon(executable, root / "machine-a", "machine-a")
         right = ports.IsolatedDaemon(executable, root / "machine-b", "machine-b")
+        left.use_test_org_registry()
         try:
             left.start(init_args=("--listen", host_a, "--connect", host_b))
             right.start(init_args=("--listen", host_b, "--connect", host_a))

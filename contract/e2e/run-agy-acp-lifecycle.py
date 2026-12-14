@@ -601,6 +601,7 @@ def main() -> int:
         nonce_b = f"AGYACP_NONCE_B_{uuid4().hex[:12]}"
         nonce_g = f"AGYACP_NONCE_G_{uuid4().hex[:12]}"
         daemon = IsolatedDaemon(resolution.path, root, "agyacp-agy-node")
+        daemon.use_test_org_registry()
         wiretap_bin, _audit_dir = install_acp_permission_wiretap(root, real_agy)
         daemon.env["PATH"] = os.pathsep.join([str(wiretap_bin), daemon.env.get("PATH", "")])
         (root / "tmp").mkdir(mode=0o700, exist_ok=True)

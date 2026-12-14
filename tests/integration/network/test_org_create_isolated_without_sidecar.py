@@ -17,6 +17,7 @@ def test_org_create_succeeds_on_an_isolated_daemon() -> None:
         prefix="mobe-org-create-", dir=short_temp_root()
     ) as raw:
         daemon = IsolatedDaemon(mobe_executable(), Path(raw) / "node", "org-create-isolated")
+        daemon.use_test_org_registry()
         assert daemon.env["MOBE_NETWORK_ISOLATED"] == "1"
         daemon.start()
         try:
