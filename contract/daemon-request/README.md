@@ -634,6 +634,14 @@ failure before any HTTP response omits `registryHttpStatus`. The CLI preserves
 these optional fields in `data.failure`. The staging evidence formatter
 accepts only known reason values and valid HTTP status integers.
 
+After registry discovery and any default reservation succeed, login can reach
+`serving` while organization admission is still pending. The daemon continues
+admission in the background through the ordinary request and join path. A join
+failure leaves the login at `serving`. Use `org.request` with the same verified
+address to resume the durable request and `org.list` to check joined
+organizations. Daemon logs record `org.request.pending`, `org.request.joined`,
+and `org.request.failed` separately from login completion.
+
 `auth.operation.get` takes an optional `waitSeconds` (0 to 900). For a login the
 daemon drives, the call is parked in the daemon without holding its dispatch lock
 (`ping` and `auth.operation.cancel` are answered meanwhile) and answers when the

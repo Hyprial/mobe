@@ -10,6 +10,11 @@
 # - A device provisioning failure never revokes the committed identity: it
 #   records ``device.ready: false`` with ``retry: serving-start`` and still
 #   advances the run stage to ``serving``.
+# - Login admission boundary (owner 2026-12-14): pre-join registry failures keep
+#   their login failure projection. The discovery callback marks the immutable
+#   authenticated receipt and run ``serving`` before ordinary admission starts;
+#   this same tracked driver thread then continues the durable join. Pre-join
+#   registry failures also retain the safe registry reason and HTTP status data.
 """Daemon-owned driver and wait helper for serving ``auth.relogin``."""
 
 from __future__ import annotations
@@ -169,7 +174,7 @@ class ServingReloginDriver:
         mark_unknown: Callable[[CallContext, str], None],
         auth_operation_fn: Callable[[Any, dict[str, Any] | None], dict[str, Any]],
         clock: Callable[[], float] = time.monotonic,
-        discover_organizations: Callable[[], None] | None = None,
+        discover_organizations: Callable[..., None] | None = None,
     ) -> None:
         self._lock = lock
         self._operations = operations
@@ -332,7 +337,7 @@ class ServingReloginDriver:
                     run.stop()
                 else:
                     self._freeze_record(effective, operation_id, run)
-                    run.stop(code)
+                    run.stop(code, registry_diagnostics=getattr(error, "data", None))
         finally:
             if self._stopped.is_set() and not run.final:
                 run.stop()
@@ -529,23 +534,33 @@ class ServingReloginDriver:
         if not isinstance(owner, str) or not owner:
             owner = getattr(self._identity_reader(), "owner", "")
         device_block = self._recovery.recover_relogin(owner)
+        def complete() -> bool:
+            with self._lock:
+                if not self._is_current(operation_id, driven):
+                    run.stop()
+                    return False
+                record = self._record(effective, operation_id)
+                if record is None or record.state != "authenticated":
+                    self._finish_late_result(record, run)
+                    return False
+                self._freeze_record(effective, operation_id, run)
+                run.advance("serving", identity=id_summary, device=device_block)
+                return True
+
         if device_block.get("ready") and self.discover_organizations is not None:
             with self._lock:
                 if not self._is_current(operation_id, driven):
                     run.stop()
                     return
                 run.advance("device", identity=id_summary, device=device_block)
-            self.discover_organizations()
-        with self._lock:
-            if not self._is_current(operation_id, driven):
-                run.stop()
-                return
-            record = self._record(effective, operation_id)
-            if record is None or record.state != "authenticated":
-                self._finish_late_result(record, run)
-                return
-            self._freeze_record(effective, operation_id, run)
-            run.advance("serving", identity=id_summary, device=device_block)
+
+            def before_join() -> None:
+                if not complete():
+                    raise RuntimeError("the relogin operation changed before organization join")
+
+            self.discover_organizations(before_join=before_join)
+        if not run.final:
+            complete()
 
     def _is_current(self, operation_id: str, driven: _Driven) -> bool:
         return (

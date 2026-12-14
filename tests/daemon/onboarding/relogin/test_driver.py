@@ -493,9 +493,13 @@ def test_relogin_registry_failure_leaves_authentication_committed(tmp_path: Path
     h = _harness(tmp_path)
     seen = []
 
-    def discover() -> None:
+    def discover(*, before_join) -> None:
         seen.append(h.lock.closed)
-        raise DaemonRequestError("ORG_REGISTRY_UNAVAILABLE", "organization discovery failed")
+        raise DaemonRequestError(
+            "ORG_REGISTRY_UNAVAILABLE",
+            "organization discovery failed",
+            {"registryReason": "server-error", "registryHttpStatus": 500},
+        )
 
     h.gateway._relogin_driver.discover_organizations = discover
     try:
@@ -505,7 +509,51 @@ def test_relogin_registry_failure_leaves_authentication_committed(tmp_path: Path
         assert seen == [True]
         assert operation["state"] == "authenticated"
         assert operation["completion"]["stage"] == "stopped"
-        assert operation["completion"]["failure"]["code"] == "ORG_REGISTRY_UNAVAILABLE"
+        assert operation["completion"]["failure"] == {
+            "code": "ORG_REGISTRY_UNAVAILABLE",
+            "message": "organization discovery could not complete after sign-in",
+            "registryReason": "server-error",
+            "registryHttpStatus": 500,
+        }
         assert operation["completion"]["device"]["ready"] is True
     finally:
+        h.gateway.close()
+
+
+def test_relogin_returns_serving_while_ordinary_join_is_blocked(tmp_path: Path) -> None:
+    h = _harness(tmp_path)
+    join_started = threading.Event()
+    finish_join = threading.Event()
+    join_finished = threading.Event()
+
+    def discover(*, before_join=None) -> None:
+        join_started.set()
+        if before_join is not None:
+            before_join()
+        assert finish_join.wait(timeout=5.0)
+        join_finished.set()
+
+    h.gateway._relogin_driver.discover_organizations = discover
+    try:
+        started = h.gateway.relogin(_serving_context(), operation_key=RELOGIN_KEY, until="serving")
+        assert join_started.wait(timeout=5.0)
+        result = h.gateway.get(_serving_context(), operation_id=started["operationId"], wait_seconds=0.25)
+        from jsonschema import Draft202012Validator
+        from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
+
+        Draft202012Validator(AUTH_GET_RESULT).validate(result)
+        operation = result["operation"]
+        assert set(operation["completion"]) == {"stage", "identity", "device", "failure"}
+        assert join_started.is_set()
+        assert not join_finished.is_set()
+        assert operation["state"] == "authenticated"
+        assert operation["completion"]["stage"] == "serving"
+        assert operation["completion"]["failure"] is None
+        finish_join.set()
+        assert join_finished.wait(timeout=5.0)
+        assert h.gateway.get(
+            _serving_context(), operation_id=started["operationId"]
+        )["operation"]["completion"]["stage"] == "serving"
+    finally:
+        finish_join.set()
         h.gateway.close()
