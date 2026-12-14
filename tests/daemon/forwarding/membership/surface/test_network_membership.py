@@ -586,7 +586,7 @@ def test_org_request_approved_join_routes_through_attach_surface(
     import time
 
     from mobe.core.domain.cells.kinds.org.network import tailnet as tailnet_module
-    from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddress, encode_address
+    from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2, encode_address_v2
     from mobe.core.domain.cells.kinds.org.network.request.requester import MailboxRequester
     from mobe.identity import decode_invite, encode_invite
     from tests.daemon.org.network.test_org_network_service import (
@@ -600,10 +600,11 @@ def test_org_request_approved_join_routes_through_attach_surface(
 
     _seed_home(tmp_path)
     fs = FakeFs()
-    _create_org_spaces(fs)
+    org_id = "12345678-1234-4234-8234-123456789abc"
+    _create_org_spaces(fs, space_id=org_id)
     service = _service(fs, tmp_path, recorder=Recorder())
     _freeze_invite_clock(monkeypatch)
-    base_parsed = decode_invite(_invite_link())
+    base_parsed = decode_invite(_invite_link(space_id=org_id))
     monkeypatch.undo()
     future_ms = int((time.time() + 3600) * 1000)
     future_iso = datetime.fromtimestamp(future_ms / 1000, UTC).isoformat().replace("+00:00", "Z")
@@ -620,11 +621,11 @@ def test_org_request_approved_join_routes_through_attach_surface(
     )
     invite_text = encode_invite(parsed)
     authority_server_public = parsed.tailnet["authority"]["serverPublic"]
-    address_text = encode_address(
-        OrgAddress(
+    address_text = encode_address_v2(
+        OrgAddressV2(
             issuer="https://auth.example",
             mailbox_id="mbx-1",
-            org=parsed.org,
+            org_id=parsed.space_id,
             authority_server_public=authority_server_public,
         )
     )

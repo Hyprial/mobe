@@ -29,7 +29,7 @@ import pytest
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
-from mobe.core.domain.cells.kinds.org.interface import OrgAddress, encode_address
+from mobe.core.domain.cells.kinds.org.interface import OrgAddressV2, encode_address_v2
 from mobe.core.domain.cells.kinds.org.network.request import requester
 from mobe.core.domain.cells.kinds.org.network.request.requester import budget
 from mobe.core.edge.api.request_catalog.org import ORG_REQUEST_SPEC
@@ -173,7 +173,7 @@ def _install(server, own_daemon_application, monkeypatch, tmp_path, prepare=None
     )
     monkeypatch.setattr(requester, "decode_invite", lambda text: link)
     mailbox_id = app._request_mailbox_ports.mailbox.create_mailbox("group-test").mailbox_id
-    address = encode_address(OrgAddress("group-test", server.issuer, mailbox_id, PIN))
+    address = encode_address_v2(OrgAddressV2("12345678-1234-4234-8234-123456789abc", server.issuer, mailbox_id, PIN))
     if prepare is not None:
         prepare(server)
     return app, rows, address

@@ -525,7 +525,7 @@ def test_no_verdict_change_without_trailing_newline_across_all_catalog_patterns(
                 "agent:a:b:c",
                 "opkey-0123456789abcdef",
                 "nodekey:" + ("0" * 64),
-                "mobe-org:v1:abc_123",
+                "mobe-org:v2:abc_123",
             ]
         )
     )

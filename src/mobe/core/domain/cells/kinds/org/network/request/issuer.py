@@ -16,7 +16,8 @@
 #   through service._tailnet_port().invite with InviteGrant(space_id,
 #   expires_at_ms, bound_owner, bound_subject, bound_client_public) and no
 #   fallback. Missing, invalid, zero, or mismatched bindings are refused without
-#   ever downgrading to bearer. Mailbox seal/open binding stays unchanged.
+#   ever downgrading to bearer.
+# - V2 seals to the directory UUID via the existing opaque binding.org field.
 #   Output is strictly IssuedCredentialReply; tokens, invite links, addresses,
 #   and ciphertexts are never logged.
 """Authority-side P2 BetterAuth CredentialIssuerPort implementation."""
@@ -41,10 +42,11 @@ from mobe.identity import (
 from ..binding import store_org_invite
 from ..create.sub_org import sub_org_binding, walk_parent_chain
 from ..lifecycle.binding import refuse_deleted_or_unbound
-from .address import validate_nodekey
+from .address import validate_nodekey, validate_org_id
 from .ports import IssuedCredentialReply
 from .store import (
     MailboxStoreError,
+    REPLY_BINDING_VERSION,
     mailbox_space_lock,
     read_issuance_state,
     write_issuance_state,
@@ -124,7 +126,6 @@ def _validate_verified_binding_inputs(
 def _validate_saved_binding(
     saved: Mapping[str, Any],
     *,
-    org: str,
     space_id: str,
     acl_space_id: str,
     tailnet_id: str,
@@ -137,7 +138,6 @@ def _validate_saved_binding(
     from ..service import OrgNetworkError
 
     expected = {
-        "org": org,
         "spaceId": space_id,
         "aclSpaceId": acl_space_id,
         "tailnetId": tailnet_id,
@@ -245,6 +245,10 @@ def issue_bound_credential(
     space = service._require_space(org)
     if space.space_id != space_id:
         raise OrgNetworkError("INVITE_INVALID", "org directory space mismatch")
+    try:
+        org_id = validate_org_id(space_id)
+    except ValueError as error:
+        raise OrgNetworkError("INVITE_INVALID", "organization directory has no committed UUID") from error
     record = service._require_device_record()
     address = service._own_address()
     if address is None:
@@ -281,7 +285,6 @@ def issue_bound_credential(
             if saved is not None:
                 _validate_saved_binding(
                     saved,
-                    org=org,
                     space_id=space.space_id,
                     acl_space_id=acl_space.space_id,
                     tailnet_id=tailnet_id,
@@ -293,6 +296,8 @@ def issue_bound_credential(
                 )
                 if saved.get("seatWithdrawal"):
                     raise OrgNetworkError("OPERATION_CONFLICT", "The seat invitation was withdrawn.")
+                if saved.get("replyBindingVersion") != REPLY_BINDING_VERSION:
+                    raise OrgNetworkError("REQUEST_EXPIRED", "Submit a fresh request using the organization address.")
 
             current_seat = None
             if seat_version is not None:
@@ -316,6 +321,7 @@ def issue_bound_credential(
                     service._home,
                     {
                         "operationId": operation_id,
+                        "replyBindingVersion": REPLY_BINDING_VERSION,
                         "org": org,
                         "spaceId": space.space_id,
                         "aclSpaceId": acl_space.space_id,
@@ -397,7 +403,7 @@ def issue_bound_credential(
         binding={
             "requestId": request_id,
             "mailboxId": mailbox_id,
-            "org": org,
+            "org": org_id,
             "uid": verified_sub,
             "owner": preferred_username,
             "devicePublicKey": device_public_key,

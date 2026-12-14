@@ -36,7 +36,7 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
     from cryptography.hazmat.primitives.asymmetric import rsa
     import pytest
 
-    from mobe.core.domain.cells.kinds.org.interface import OrgAddress, encode_address
+    from mobe.core.domain.cells.kinds.org.interface import OrgAddressV2, encode_address_v2
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
     from mobe.kernel import DaemonRequestError
     from tests.daemon.identity.org_request_mailbox import test_betterauth_wire_and_jwks as wire
@@ -69,7 +69,7 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
         ))
         mailbox = app._request_mailbox_ports.mailbox.create_mailbox("group-test")
         pin = "nodekey:" + "11" * 32
-        address = encode_address(OrgAddress("group-test", server.issuer, mailbox.mailbox_id, pin))
+        address = encode_address_v2(OrgAddressV2("12345678-1234-4234-8234-123456789abc", server.issuer, mailbox.mailbox_id, pin))
         monkeypatch.setattr(app, "_forwarding_supervisor", SimpleNamespace(
             derive_client_key=lambda *_args, **_kwargs: wire.V1_NODEKEY, mailbox_open=None,
         ))

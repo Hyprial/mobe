@@ -530,7 +530,7 @@ def _build_boundary_harness(
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
-            return {"address": "mobe-org:v1:test-addr-01"}
+            return {"address": "mobe-org:v2:test-addr-01"}
         if method == "org.request":
             joined_daemons.add(daemon.name)
             _sync_stores()

@@ -564,10 +564,12 @@ _ORG_JOIN = MethodExampleSet(
 
 def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     organization = {"org": "group-mobe-dev"}
-    public = {**organization, "issuer": "https://issuer.example.invalid", "mailboxId": "AQEBAQEBAQEBAQEBAQEBAQ",
-              "authorityServerPublic": "nodekey:" + "12" * 32}
-    encoded = base64.urlsafe_b64encode(json.dumps(public, sort_keys=True, separators=(",", ":")).encode()).rstrip(b"=")
-    address = {"address": "mobe-org:v1:" + encoded.decode("ascii")}
+    org_id = "12345678-1234-4234-8234-123456789abc"
+    public = {"issuer": "https://issuer.example.invalid", "mailboxId": "abcdefghijklmnopqrstuv",
+              "authorityServerPublic": "nodekey:" + "01" * 32}
+    locator = json.dumps({**public, "orgId": org_id}, sort_keys=True, separators=(",", ":")).encode()
+    encoded = base64.urlsafe_b64encode(locator).rstrip(b"=")
+    address = {"address": "mobe-org:v2:" + encoded.decode("ascii")}
     enabled = {**organization, "accept": True}
     disabled = {**organization, "accept": False}
     invalid = MethodExample("missing-fields", "invalid-params", "required input is missing", {},
@@ -576,7 +578,7 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     return (
         MethodExampleSet("org.address", (
             MethodExample("public-address", "success", "share the organization's mailbox address", organization,
-                          result={**public, **address}),
+                          result={**organization, **public, **address}),
             invalid, MethodExample("closed", "domain-error", "requests are disabled", organization, error=closed),
         ), empty_not_applicable="an enabled mailbox has a public address"),
         MethodExampleSet("org.request_policy.set", (
@@ -586,11 +588,14 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
                                    error=MethodExampleError("ORG_ACTION_NOT_AUTHORIZED", "permission denied")),
         ), empty_not_applicable="setting the policy returns its state"),
         MethodExampleSet("org.request", (
-            MethodExample("joined", "success", "the approved device completed the join", address,
-                          result=_ORG_JOIN.cases[0].result),
+            MethodExample("joined", "success", "the approved device joined the same directory under its current name",
+                          address, result={**_ORG_JOIN.cases[0].result, "org": "group-renamed", "spaceId": org_id}),
             invalid, MethodExample("pending", "domain-error", "use the same address to resume", address,
                                    error=MethodExampleError(ipc_errors.REQUEST_PENDING, "awaiting authority reply",
                                                             {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 5000})),
+            MethodExample("wrong-space", "domain-error", "the opened invitation names a different directory",
+                          address, error=MethodExampleError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED,
+                                                            "invitation did not match the organization address")),
             MethodExample("closed", "domain-error", "the mailbox is closed", address, error=closed),
         ), empty_not_applicable="admission completes with the executed join steps"),
     )

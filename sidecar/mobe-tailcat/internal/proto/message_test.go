@@ -272,3 +272,44 @@ func TestParseEventNegative(t *testing.T) {
 		}
 	}
 }
+
+func TestMailboxUUIDBindingContract(t *testing.T) {
+	const (
+		orgUUID = "7b9f4e2a-6c1d-4a8e-9b3f-2d5e8c1a4f70"
+		peer    = "nodekey:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		authPub = "nodekey:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+		ct      = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo0NTY3ODkwMTIzNDU2Nzg5MA"
+	)
+
+	sealLine := vFrame(`"op":"mailbox-seal","requestId":"ms-uuid-1","binding":{"requestId":"req-uuid-1","mailboxId":"mb-uuid-1","org":"` + orgUUID + `","uid":"sub-oidc-uuid-9876","owner":"bob","devicePublicKey":"` + peer + `","expiresAtMs":1793076000000},"payload":"placeholder-uuid-payload"`)
+	sealCmd, err := ParseCommand([]byte(sealLine))
+	if err != nil {
+		t.Fatalf("mailbox-seal with UUID binding.org rejected: %v", err)
+	}
+	if sealCmd.Op != "mailbox-seal" || sealCmd.MailboxSeal == nil || sealCmd.MailboxSeal.Binding.Org != orgUUID {
+		t.Fatalf("mailbox-seal lost UUID binding.org: %+v", sealCmd)
+	}
+
+	openLine := vFrame(`"op":"mailbox-open","requestId":"mo-uuid-1","authorityServerPublic":"` + authPub + `","binding":{"requestId":"req-uuid-1","mailboxId":"mb-uuid-1","org":"` + orgUUID + `","uid":"sub-oidc-uuid-9876"},"ciphertext":"` + ct + `"`)
+	openCmd, err := ParseCommand([]byte(openLine))
+	if err != nil {
+		t.Fatalf("mailbox-open with UUID binding.org rejected: %v", err)
+	}
+	if openCmd.Op != "mailbox-open" || openCmd.MailboxOpen == nil || openCmd.MailboxOpen.Binding.Org != orgUUID || openCmd.MailboxOpen.AuthorityServerPublic != authPub {
+		t.Fatalf("mailbox-open lost UUID binding.org or authority pin: %+v", openCmd)
+	}
+
+	invalid := []string{
+		vFrame(`"op":"mailbox-seal","requestId":"ms-empty-org","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"","uid":"sub-1","owner":"bob","devicePublicKey":"` + peer + `","expiresAtMs":1793076000000},"payload":"p"`),
+		vFrame(`"op":"mailbox-seal","requestId":"ms-extra-orgid","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"` + orgUUID + `","orgId":"` + orgUUID + `","uid":"sub-1","owner":"bob","devicePublicKey":"` + peer + `","expiresAtMs":1793076000000},"payload":"p"`),
+		vFrame(`"op":"mailbox-open","requestId":"mo-empty-org","authorityServerPublic":"` + authPub + `","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"","uid":"sub-1"},"ciphertext":"` + ct + `"`),
+		vFrame(`"op":"mailbox-open","requestId":"mo-extra-orgid","authorityServerPublic":"` + authPub + `","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"` + orgUUID + `","orgId":"` + orgUUID + `","uid":"sub-1"},"ciphertext":"` + ct + `"`),
+		vFrame(`"op":"mailbox-open","requestId":"mo-prefixed-uid","authorityServerPublic":"` + authPub + `","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"` + orgUUID + `","uid":"user:sub-1"},"ciphertext":"` + ct + `"`),
+		vFrame(`"op":"mailbox-open","requestId":"mo-bad-pin","authorityServerPublic":"not-a-key","binding":{"requestId":"req-1","mailboxId":"mb-1","org":"` + orgUUID + `","uid":"sub-1"},"ciphertext":"` + ct + `"`),
+	}
+	for _, line := range invalid {
+		if _, err := ParseCommand([]byte(line)); err == nil || !IsProtocolError(err) {
+			t.Fatalf("accepted invalid UUID mailbox command %s: %v", line, err)
+		}
+	}
+}

@@ -75,11 +75,11 @@ class FakeFs:
     join_failures_left: int = 0
     content_pending: set[str] = field(default_factory=set)  # device file names
 
-    def create_space(self, name: str) -> Any:
+    def create_space(self, name: str, *, space_id: str | None = None) -> Any:
         self.calls.append(f"create_space:{name}")
         if name in self.space_ids:
             raise OrgFsError("invalid-argument", {"message": "node already exists"})
-        space_id = f"space-{name}"
+        space_id = space_id or f"space-{name}"
         self.space_ids[name] = space_id
         self.metadata[space_id] = {
             "name": name,
@@ -269,24 +269,24 @@ class FakeFs:
         return (f"user:{owner.removeprefix('user:')}",)
 
 
-def _create_org_spaces(fs: FakeFs, org: str = "group-acme") -> None:
+def _create_org_spaces(fs: FakeFs, org: str = "group-acme", *, space_id: str | None = None) -> None:
     import json
 
-    fs.create_space(org)
+    directory = fs.create_space(org, space_id=space_id).space_id
     fs.create_space(f"{org}-acl")
     fs.docs[(f"space-{org}-acl", ACL_POLICY_DOC)] = json.dumps(
         default_role_grants_document()
     )
-    fs.metadata[f"space-{org}"]["aclSpaceId"] = f"space-{org}-acl"
+    fs.metadata[directory]["aclSpaceId"] = f"space-{org}-acl"
     if not hasattr(fs, "membership_sidecar"):
         fs.membership_sidecar = FakeMembershipSidecar()
-    invite = _tailnet_invite(f"space-{org}")
+    invite = _tailnet_invite(directory)
     fs.membership_sidecar.seed(
-        f"space-{org}", authority=invite["authority"],
+        directory, authority=invite["authority"],
         members=[member("inviter@example", "node-b", address=INVITER_ADDRESS)],
     )
-    fs.membership_sidecar.tailnets[f"space-{org}"]["invites"][invite["inviteId"]] = {
-        "invite": invite, "deviceId": "", "spaceId": f"space-{org}",
+    fs.membership_sidecar.tailnets[directory]["invites"][invite["inviteId"]] = {
+        "invite": invite, "deviceId": "", "spaceId": directory,
     }
 
 

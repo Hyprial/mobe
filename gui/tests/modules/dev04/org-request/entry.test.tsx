@@ -35,6 +35,7 @@ describe('organisation request entry points', () => {
     expect(dialog.getByRole('tab', { name: '用邀请链接加入' })).toBeInTheDocument();
     expect(dialog.getByRole('tab', { name: '申请加入', selected: true })).toBeInTheDocument();
     expect(dialog.getByLabelText('组织地址')).toBeInTheDocument();
+    expect(dialog.getByPlaceholderText('mobe-org:v2:…')).toBeInTheDocument();
   });
 
   it('hides both request entries when the catalogue refuses org.request', async () => {

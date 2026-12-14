@@ -57,6 +57,7 @@ from .ports import (
 )
 from .store import (
     MailboxStoreError,
+    REPLY_BINDING_VERSION,
     check_24h_quota,
     deterministic_operation_id,
     mailbox_space_lock,
@@ -71,7 +72,7 @@ _MAX_FIELD_LEN = 1024
 _REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
 _TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 _STALE_PROOF_CODES = frozenset({"request_expired", "proof_expired", "proof_stale"})
-_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID"})
+_TERMINAL_ISSUER_CODES = frozenset({"OPERATION_CONFLICT", "INVITE_INVALID", ipc_errors.REQUEST_EXPIRED})
 
 
 def _normalize_refuse_reason(code: str) -> str:
@@ -276,6 +277,7 @@ def _request_record(
 ) -> dict[str, Any]:
     return {
         "spaceId": space_id, "mailboxId": mailbox_id, "requestId": request_id,
+        "replyBindingVersion": REPLY_BINDING_VERSION,
         "operationId": operation_id, "sub": sub, "preferredUsername": preferred_username,
         "devicePublicKey": device_public_key, "state": state, "decision": decision,
         "replyCiphertext": reply_ciphertext, "grantExpiresAtMs": grant_expires_at_ms,
@@ -337,6 +339,8 @@ def _process_one_item(
     if existing is not None:
         if existing["state"] == "replied":
             return "skipped"
+        if existing["state"] in {"issuing", "issued"} and existing.get("replyBindingVersion") != REPLY_BINDING_VERSION:
+            return reject(ipc_errors.REQUEST_EXPIRED)
         if existing["state"] == "issued" and not _has_valid_device_binding(existing):
             return reject(ipc_errors.INVALID_REQUEST)
         if existing["state"] in {"issued", "rejected"}:

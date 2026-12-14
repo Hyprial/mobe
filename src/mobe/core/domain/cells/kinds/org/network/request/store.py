@@ -22,6 +22,7 @@ from typing import Any
 from mobe.kernel import FileLockBusy, ProcessFileLock, atomic_json_write, fsync_directory
 
 _STORE_VERSION = 1
+REPLY_BINDING_VERSION = 2
 _LOCK_TIMEOUT_SECONDS = 15.0
 _WINDOW_24H_MS = 86_400_000
 _LOCK_GUARD = threading.Lock()

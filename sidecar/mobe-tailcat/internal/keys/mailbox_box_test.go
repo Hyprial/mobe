@@ -213,3 +213,137 @@ func TestMailboxBoxRoundTripAndPinning(t *testing.T) {
 		}
 	})
 }
+
+func TestMailboxBoxUUIDBindingAndLegacyNameControl(t *testing.T) {
+	const (
+		orgUUID      = "7b9f4e2a-6c1d-4a8e-9b3f-2d5e8c1a4f70"
+		otherOrgUUID = "3f8c2b1e-9a4d-4f6c-8e2a-1b7d9c4e5a23"
+		legacyOrg    = "acme"
+		verifiedUID  = "sub-oidc-uuid-9876"
+	)
+
+	authSrv := key.NewNode()
+	otherSrv := key.NewNode()
+	appClient := key.NewNode()
+	otherApp := key.NewNode()
+
+	derived, err := DeriveClientPrivate(appClient, authSrv.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowMs := int64(1793070000000)
+	expiresAtMs := nowMs + 1800000
+	secretPayload := "mobe-invite:v3:SECRET_UUID_LINK_MARKER_tcFakePskMaterial1234567890"
+
+	uuidSealBinding := MailboxSealBinding{
+		RequestID:       "req-uuid-001",
+		MailboxID:       "mb-uuid-001",
+		Org:             orgUUID,
+		UID:             verifiedUID,
+		Owner:           "alice",
+		DevicePublicKey: derived.Public().String(),
+		ExpiresAtMs:     expiresAtMs,
+	}
+	authPub, uuidCiphertext, err := SealMailbox(authSrv, uuidSealBinding, secretPayload, nowMs)
+	if err != nil {
+		t.Fatalf("SealMailbox with UUID org failed: %v", err)
+	}
+	if authPub != authSrv.Public().String() {
+		t.Fatalf("authorityServerPublic = %q, want %q", authPub, authSrv.Public().String())
+	}
+	if strings.Contains(uuidCiphertext, secretPayload) || strings.Contains(uuidCiphertext, "SECRET_UUID_LINK_MARKER") {
+		t.Fatal("ciphertext leaked plaintext payload")
+	}
+
+	uuidOpenBinding := MailboxOpenBinding{
+		RequestID: "req-uuid-001",
+		MailboxID: "mb-uuid-001",
+		Org:       orgUUID,
+		UID:       verifiedUID,
+	}
+	for _, phase := range []string{"before-rename", "after-rename"} {
+		t.Run("canonical uuid4 "+phase, func(t *testing.T) {
+			gotPayload, gotExpiry, err := OpenMailbox(appClient, authPub, uuidOpenBinding, "alice", uuidCiphertext, nowMs+1000)
+			if err != nil {
+				t.Fatalf("OpenMailbox with UUID org (%s) failed: %v", phase, err)
+			}
+			if gotPayload != secretPayload || gotExpiry != expiresAtMs {
+				t.Fatalf("opened (%s) = (%q, %d), want (%q, %d)", phase, gotPayload, gotExpiry, secretPayload, expiresAtMs)
+			}
+		})
+	}
+
+	assertNoLeak := func(t *testing.T, err error, ct string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		msg := err.Error()
+		for _, secret := range []string{secretPayload, "SECRET_UUID_LINK_MARKER", ct, "privkey:"} {
+			if strings.Contains(msg, secret) {
+				t.Fatalf("error message leaked secret material: %q", msg)
+			}
+		}
+	}
+
+	t.Run("uuid binding mismatch uid and authority pin rejected", func(t *testing.T) {
+		cases := []struct {
+			name     string
+			client   key.NodePrivate
+			authPin  string
+			binding  MailboxOpenBinding
+			expOwner string
+		}{
+			{"other uuid", appClient, authPub, MailboxOpenBinding{RequestID: "req-uuid-001", MailboxID: "mb-uuid-001", Org: otherOrgUUID, UID: verifiedUID}, "alice"},
+			{"uppercase uuid", appClient, authPub, MailboxOpenBinding{RequestID: "req-uuid-001", MailboxID: "mb-uuid-001", Org: strings.ToUpper(orgUUID), UID: verifiedUID}, "alice"},
+			{"legacy name against uuid box", appClient, authPub, MailboxOpenBinding{RequestID: "req-uuid-001", MailboxID: "mb-uuid-001", Org: legacyOrg, UID: verifiedUID}, "alice"},
+			{"uid mismatch", appClient, authPub, MailboxOpenBinding{RequestID: "req-uuid-001", MailboxID: "mb-uuid-001", Org: orgUUID, UID: "sub-oidc-other"}, "alice"},
+			{"authority pin mismatch", appClient, otherSrv.Public().String(), uuidOpenBinding, "alice"},
+			{"wrong applicant device key", otherApp, authPub, uuidOpenBinding, "alice"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, _, err := OpenMailbox(tc.client, tc.authPin, tc.binding, tc.expOwner, uuidCiphertext, nowMs+1000)
+				if !errors.Is(err, ErrMailboxBoxInvalid) {
+					t.Fatalf("got %v, want ErrMailboxBoxInvalid", err)
+				}
+				assertNoLeak(t, err, uuidCiphertext)
+			})
+		}
+	})
+
+	t.Run("legacy name-bound envelope refused when opened against intended uuid", func(t *testing.T) {
+		legacySealBinding := MailboxSealBinding{
+			RequestID:       "req-legacy-001",
+			MailboxID:       "mb-uuid-001",
+			Org:             legacyOrg,
+			UID:             verifiedUID,
+			Owner:           "alice",
+			DevicePublicKey: derived.Public().String(),
+			ExpiresAtMs:     expiresAtMs,
+		}
+		legacyAuthPub, legacyCiphertext, err := SealMailbox(authSrv, legacySealBinding, secretPayload, nowMs)
+		if err != nil {
+			t.Fatalf("SealMailbox legacy control failed: %v", err)
+		}
+		gotPayload, gotExpiry, err := OpenMailbox(appClient, legacyAuthPub, MailboxOpenBinding{
+			RequestID: "req-legacy-001",
+			MailboxID: "mb-uuid-001",
+			Org:       legacyOrg,
+			UID:       verifiedUID,
+		}, "alice", legacyCiphertext, nowMs+1000)
+		if err != nil || gotPayload != secretPayload || gotExpiry != expiresAtMs {
+			t.Fatalf("legacy control self-open failed: payload=%q exp=%d err=%v", gotPayload, gotExpiry, err)
+		}
+		_, _, err = OpenMailbox(appClient, legacyAuthPub, MailboxOpenBinding{
+			RequestID: "req-legacy-001",
+			MailboxID: "mb-uuid-001",
+			Org:       orgUUID,
+			UID:       verifiedUID,
+		}, "alice", legacyCiphertext, nowMs+1000)
+		if !errors.Is(err, ErrMailboxBoxInvalid) {
+			t.Fatalf("legacy name-bound box opened with UUID got %v, want ErrMailboxBoxInvalid", err)
+		}
+		assertNoLeak(t, err, legacyCiphertext)
+	})
+}

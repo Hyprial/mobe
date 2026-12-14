@@ -16,6 +16,11 @@ from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcCl
 from mobe.daemon import NetworkProfile
 
 
+ADDRESS_V2 = (
+    "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
+)
+
+
 def _isolated_env(monkeypatch, tmp_path: Path) -> Path:
     home = tmp_path / "home"
     home.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -31,7 +36,7 @@ def test_org_address_calls_daemon_and_renders_shareable_address(
 ) -> None:
     _isolated_env(monkeypatch, tmp_path)
     calls: list[tuple[str, object]] = []
-    address = "mobe-org:v1:opaque-shareable-address-token"
+    address = ADDRESS_V2
 
     def request(method, params=None, **_kwargs):
         calls.append((method, params))
@@ -134,7 +139,7 @@ def test_org_request_joins_in_one_step_and_reuses_org_join_result(
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     addresses = [
-        "mobe-org:v1:opaque-payload",
+        ADDRESS_V2,
         "raw-unparsed-address-without-client-routing",
     ]
     for address in addresses:
@@ -174,10 +179,10 @@ def test_org_request_reads_stdin_and_rejects_empty_address(
     from_stdin = CliRunner().invoke(
         _cli_root_app,
         ["org", "request", "-", "--json"],
-        input="mobe-org:v1:from-stdin\n",
+        input=f"{ADDRESS_V2}\n",
     )
     assert from_stdin.exit_code == 0, from_stdin.output
-    assert calls == [("org.request", {"address": "mobe-org:v1:from-stdin"})]
+    assert calls == [("org.request", {"address": ADDRESS_V2})]
 
     calls.clear()
     for argv, stdin in (
@@ -226,7 +231,7 @@ def test_org_request_propagates_daemon_errors_and_never_touches_oidc(
 
         monkeypatch.setattr(_cli_support, "_daemon_request", failing_request)
         result = CliRunner().invoke(
-            _cli_root_app, ["org", "request", "mobe-org:v1:addr", "--json"]
+            _cli_root_app, ["org", "request", ADDRESS_V2, "--json"]
         )
         assert result.exit_code == 1
         body = json.loads(result.stdout)

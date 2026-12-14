@@ -481,3 +481,236 @@ func TestMailboxServePreservesOpaqueUTF8Owner(t *testing.T) {
 		}
 	}
 }
+
+func TestServeMailboxUUIDBindingAndLegacyNameControl(t *testing.T) {
+	const (
+		orgUUID      = "7b9f4e2a-6c1d-4a8e-9b3f-2d5e8c1a4f70"
+		otherOrgUUID = "3f8c2b1e-9a4d-4f6c-8e2a-1b7d9c4e5a23"
+		legacyOrg    = "acme"
+		verifiedSub  = "sub-oidc-uuid-9876"
+	)
+
+	relay := labrelay.Start(t)
+	derp := relay.Config()
+	derpMap := map[string]any{"host": derp.Host, "derpPort": derp.DERPPort, "stunPort": derp.STUNPort, "insecureForTests": true}
+
+	start := func(owner, device string) (*session, string, proto.Event) {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		keyFile := filepath.Join(dir, "dev.key")
+		if _, err := keys.Generate(keyFile, false); err != nil {
+			t.Fatal(err)
+		}
+		s := startSession(t)
+		s.expect(t, "hello")
+		up := upFields(dir, keyFile)
+		up["owner"] = owner
+		up["deviceId"] = device
+		up["derp"] = derpMap
+		sendMap(t, s, up)
+		s.expect(t, "state")
+		running := s.expect(t, "state")
+		addr, err := os.ReadFile(filepath.Join(dir, "dev.addr"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, strings.TrimSpace(string(addr)), running
+	}
+
+	auth, authAddr, authRunning := start("alice", "alice-dev")
+	bob, _, _ := start("bob", "bob-dev")
+
+	sendMap(t, bob, map[string]any{
+		"v":            proto.Version,
+		"op":           "derive-client-key",
+		"requestId":    "dk-uuid",
+		"serverPublic": authRunning.ServerPublic,
+	})
+	derivedEv := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == "dk-uuid" })
+	if derivedEv.Event != "client-key-derived" || !strings.HasPrefix(derivedEv.ClientPublic, "nodekey:") {
+		t.Fatalf("unexpected derive-client-key event: %+v", derivedEv)
+	}
+
+	secretLink := "mobe-invite:v3:SECRET_UUID_SERVE_MARKER_" + authAddr
+	expiry := time.Now().Add(20 * time.Minute).UnixMilli()
+
+	sendMap(t, auth, map[string]any{
+		"v":         proto.Version,
+		"op":        "mailbox-seal",
+		"requestId": "seal-uuid",
+		"binding": map[string]any{
+			"requestId":       "req-uuid-42",
+			"mailboxId":       "mb-uuid",
+			"org":             orgUUID,
+			"uid":             verifiedSub,
+			"owner":           "bob",
+			"devicePublicKey": derivedEv.ClientPublic,
+			"expiresAtMs":     expiry,
+		},
+		"payload": secretLink,
+	})
+	sealedUUID := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "seal-uuid" })
+	if sealedUUID.Event != "mailbox-sealed" || sealedUUID.AuthorityServerPublic != authRunning.ServerPublic || sealedUUID.Ciphertext == "" {
+		t.Fatalf("unexpected UUID mailbox-sealed event: %+v", sealedUUID)
+	}
+	sealedJSON, _ := json.Marshal(sealedUUID)
+	for _, secret := range []string{secretLink, "SECRET_UUID_SERVE_MARKER", authAddr, "privkey:"} {
+		if strings.Contains(string(sealedJSON), secret) {
+			t.Fatalf("mailbox-sealed leaked secret %q", secret)
+		}
+	}
+
+	for _, openReq := range []string{"open-uuid-before-rename", "open-uuid-after-rename"} {
+		sendMap(t, bob, map[string]any{
+			"v":                     proto.Version,
+			"op":                    "mailbox-open",
+			"requestId":             openReq,
+			"authorityServerPublic": authRunning.ServerPublic,
+			"binding": map[string]any{
+				"requestId": "req-uuid-42",
+				"mailboxId": "mb-uuid",
+				"org":       orgUUID,
+				"uid":       verifiedSub,
+			},
+			"ciphertext": sealedUUID.Ciphertext,
+		})
+		openedEv := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == openReq })
+		if openedEv.Event != "mailbox-opened" || openedEv.Payload != secretLink || openedEv.ExpiresAtMs == nil || *openedEv.ExpiresAtMs != expiry {
+			t.Fatalf("%s unexpected mailbox-opened event: %+v", openReq, openedEv)
+		}
+	}
+
+	otherAuth := key.NewNode().Public().String()
+	refusals := []struct {
+		name string
+		cmd  map[string]any
+	}{
+		{
+			name: "mismatching org uuid",
+			cmd: map[string]any{
+				"v": proto.Version, "op": "mailbox-open", "requestId": "err-uuid-org",
+				"authorityServerPublic": authRunning.ServerPublic,
+				"binding":               map[string]any{"requestId": "req-uuid-42", "mailboxId": "mb-uuid", "org": otherOrgUUID, "uid": verifiedSub},
+				"ciphertext":            sealedUUID.Ciphertext,
+			},
+		},
+		{
+			name: "legacy name against uuid-bound envelope",
+			cmd: map[string]any{
+				"v": proto.Version, "op": "mailbox-open", "requestId": "err-uuid-legacy-name",
+				"authorityServerPublic": authRunning.ServerPublic,
+				"binding":               map[string]any{"requestId": "req-uuid-42", "mailboxId": "mb-uuid", "org": legacyOrg, "uid": verifiedSub},
+				"ciphertext":            sealedUUID.Ciphertext,
+			},
+		},
+		{
+			name: "mismatching uid",
+			cmd: map[string]any{
+				"v": proto.Version, "op": "mailbox-open", "requestId": "err-uuid-uid",
+				"authorityServerPublic": authRunning.ServerPublic,
+				"binding":               map[string]any{"requestId": "req-uuid-42", "mailboxId": "mb-uuid", "org": orgUUID, "uid": "sub-oidc-other"},
+				"ciphertext":            sealedUUID.Ciphertext,
+			},
+		},
+		{
+			name: "mismatching authority pin",
+			cmd: map[string]any{
+				"v": proto.Version, "op": "mailbox-open", "requestId": "err-uuid-pin",
+				"authorityServerPublic": otherAuth,
+				"binding":               map[string]any{"requestId": "req-uuid-42", "mailboxId": "mb-uuid", "org": orgUUID, "uid": verifiedSub},
+				"ciphertext":            sealedUUID.Ciphertext,
+			},
+		},
+	}
+	for _, tc := range refusals {
+		sendMap(t, bob, tc.cmd)
+		reqID := tc.cmd["requestId"].(string)
+		ev := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == reqID })
+		if ev.Event != "error" || ev.Code != proto.CodeMailboxBoxInvalid {
+			t.Fatalf("%s: got %+v, want error %s", tc.name, ev, proto.CodeMailboxBoxInvalid)
+		}
+		evJSON, _ := json.Marshal(ev)
+		for _, secret := range []string{secretLink, "SECRET_UUID_SERVE_MARKER", authAddr, sealedUUID.Ciphertext, "privkey:"} {
+			if strings.Contains(string(evJSON), secret) {
+				t.Fatalf("%s: error event leaked secret %q", tc.name, secret)
+			}
+		}
+	}
+
+	sendMap(t, auth, map[string]any{
+		"v":         proto.Version,
+		"op":        "mailbox-seal",
+		"requestId": "seal-legacy-control",
+		"binding": map[string]any{
+			"requestId":       "req-legacy-42",
+			"mailboxId":       "mb-uuid",
+			"org":             legacyOrg,
+			"uid":             verifiedSub,
+			"owner":           "bob",
+			"devicePublicKey": derivedEv.ClientPublic,
+			"expiresAtMs":     expiry,
+		},
+		"payload": secretLink,
+	})
+	sealedLegacy := waitEvent(t, auth, func(e proto.Event) bool { return e.RequestID == "seal-legacy-control" })
+	if sealedLegacy.Event != "mailbox-sealed" || sealedLegacy.Ciphertext == "" {
+		t.Fatalf("legacy control mailbox-seal failed: %+v", sealedLegacy)
+	}
+
+	sendMap(t, bob, map[string]any{
+		"v":                     proto.Version,
+		"op":                    "mailbox-open",
+		"requestId":             "open-legacy-self",
+		"authorityServerPublic": authRunning.ServerPublic,
+		"binding": map[string]any{
+			"requestId": "req-legacy-42",
+			"mailboxId": "mb-uuid",
+			"org":       legacyOrg,
+			"uid":       verifiedSub,
+		},
+		"ciphertext": sealedLegacy.Ciphertext,
+	})
+	openedLegacy := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == "open-legacy-self" })
+	if openedLegacy.Event != "mailbox-opened" || openedLegacy.Payload != secretLink {
+		t.Fatalf("legacy control self-open failed: %+v", openedLegacy)
+	}
+
+	sendMap(t, bob, map[string]any{
+		"v":                     proto.Version,
+		"op":                    "mailbox-open",
+		"requestId":             "open-legacy-against-uuid",
+		"authorityServerPublic": authRunning.ServerPublic,
+		"binding": map[string]any{
+			"requestId": "req-legacy-42",
+			"mailboxId": "mb-uuid",
+			"org":       orgUUID,
+			"uid":       verifiedSub,
+		},
+		"ciphertext": sealedLegacy.Ciphertext,
+	})
+	refusedLegacy := waitEvent(t, bob, func(e proto.Event) bool { return e.RequestID == "open-legacy-against-uuid" })
+	if refusedLegacy.Event != "error" || refusedLegacy.Code != proto.CodeMailboxBoxInvalid {
+		t.Fatalf("legacy name-bound box opened with UUID must return MAILBOX_BOX_INVALID, got %+v", refusedLegacy)
+	}
+	refusedJSON, _ := json.Marshal(refusedLegacy)
+	for _, secret := range []string{secretLink, "SECRET_UUID_SERVE_MARKER", authAddr, sealedLegacy.Ciphertext, "privkey:"} {
+		if strings.Contains(string(refusedJSON), secret) {
+			t.Fatalf("legacy control refusal leaked secret %q", secret)
+		}
+	}
+
+	for _, diagText := range []string{auth.diag.String(), bob.diag.String()} {
+		for _, secret := range []string{secretLink, "SECRET_UUID_SERVE_MARKER", authAddr, sealedUUID.Ciphertext, sealedLegacy.Ciphertext, "privkey:"} {
+			if strings.Contains(diagText, secret) {
+				t.Fatalf("diag stderr leaked secret %q", secret)
+			}
+		}
+	}
+
+	sendMap(t, bob, map[string]any{"v": proto.Version, "op": "down"})
+	waitEvent(t, bob, func(e proto.Event) bool { return e.Event == "exited" })
+	sendMap(t, auth, map[string]any{"v": proto.Version, "op": "down"})
+	waitEvent(t, auth, func(e proto.Event) bool { return e.Event == "exited" })
+}

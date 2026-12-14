@@ -58,6 +58,49 @@ describe('org request mailbox: request join flow', () => {
     expect(window.sessionStorage.length).toBe(0);
   });
 
+  it('accepts matching operator decoration but submits the canonical v2 address bytes', async () => {
+    let joined = false;
+    const port = fakePort((method) => {
+      if (method === 'org.list') return joined ? LIST_OWNER_AND_MEMBER : LIST_EMPTY;
+      if (method === 'org.request') {
+        joined = true;
+        return SAMPLE_JOIN_RESULT;
+      }
+      if (method === 'org.network') return networkResult({ 'group-mobe-dev': true });
+      return {};
+    });
+    const { user } = await renderLive(port);
+    await openRequest();
+
+    const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+    fireEvent.change(input, { target: { value: ` \n"${SAMPLE_ADDRESS}"\t ` } });
+    await user.click(screen.getByRole('button', { name: '申请加入' }));
+
+    expect(callsFor(port, 'org.request')).toEqual([
+      { method: 'org.request', params: { address: SAMPLE_ADDRESS } },
+    ]);
+    expect(await screen.findByText('已加入 mobe-dev')).toBeInTheDocument();
+  });
+
+  it('keeps v1 and malformed v2 input at the field without calling org.request', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.request') return SAMPLE_JOIN_RESULT;
+      return {};
+    });
+    const { user } = await renderLive(port);
+    await openRequest();
+
+    const input = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+    for (const raw of [SAMPLE_ADDRESS.replace('mobe-org:v2:', 'mobe-org:v1:'), `${SAMPLE_ADDRESS}=`]) {
+      fireEvent.change(input, { target: { value: raw } });
+      await user.click(screen.getByRole('button', { name: '申请加入' }));
+      expect(await screen.findByText('请粘贴有效的 mobe-org:v2: 组织地址')).toBeInTheDocument();
+      expect(input).toHaveAttribute('aria-invalid', 'true');
+    }
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+  });
+
   it('handles REQUEST_PENDING with disabled resume button until retryAfterMs and resumes with the same address', async () => {
     vi.useFakeTimers();
     try {
@@ -273,6 +316,9 @@ describe('org request mailbox: request join flow', () => {
       expect(alert, code).toHaveTextContent(expected);
       expect(alert, code).not.toHaveTextContent(`raw-${code}`);
       expect(within(alert).queryByRole('button', { name: '重试' }), code).toBeNull();
+      if (code.toLowerCase() === 'invalid-argument') {
+        expect(alert).toHaveTextContent('mobe-org:v2:');
+      }
       expect(screen.queryByText(/^已加入/), code).toBeNull();
       view.unmount();
     }

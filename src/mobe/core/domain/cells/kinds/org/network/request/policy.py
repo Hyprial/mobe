@@ -45,11 +45,12 @@ from mobe.identity import (
 from mobe.kernel import FileLockBusy, ProcessFileLock, ipc_errors
 
 from .address import (
-    OrgAddress,
-    encode_address,
+    OrgAddressV2,
+    encode_address_v2,
     validate_issuer,
     validate_mailbox_id,
     validate_nodekey,
+    validate_org_id,
     validate_org_name,
 )
 from .ports import RequestMailboxPorts
@@ -238,6 +239,12 @@ def org_address(service: Any, org: str) -> dict[str, Any]:
             f"org {org!r} is not accepting join requests",
         )
     issuer, mailbox_id = mailbox_ref
+    try:
+        org_id = validate_org_id(space.space_id)
+    except ValueError as error:
+        raise OrgNetworkError(
+            ipc_errors.ORG_REQUESTS_CLOSED, "The organization directory has no committed UUID."
+        ) from error
     tailnet_id = effective_tailnet_id(service._fs, service._home, org, space_id=space.space_id)
     server_public = authority_server_public(service, tailnet_id)
     return {
@@ -245,7 +252,7 @@ def org_address(service: Any, org: str) -> dict[str, Any]:
         "issuer": issuer,
         "mailboxId": mailbox_id,
         "authorityServerPublic": server_public,
-        "address": encode_address(OrgAddress(org, issuer, mailbox_id, server_public)),
+        "address": encode_address_v2(OrgAddressV2(org_id, issuer, mailbox_id, server_public)),
     }
 
 
