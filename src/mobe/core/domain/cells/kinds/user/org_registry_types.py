@@ -159,6 +159,37 @@ class OrgRegistryUnavailable(OrgRegistryError):
     """Transport, redirect, lock, timeout, protocol, malformed reply, or 5xx failure."""
 
     code = "ORG_REGISTRY_UNAVAILABLE"
+    reasons = frozenset({
+        "creator-mismatch", "credential-io", "http-malformed", "identity-busy",
+        "invalid-issuer-url", "invalid-request", "invalid-request-path",
+        "issuer-answer-malformed", "issuer-unreachable", "network-unreachable",
+        "organization-not-registered", "origin-mismatch", "redirect-refused",
+        "refresh-incomplete", "refresh-unanswered", "response-invalid",
+        "response-mismatch", "response-too-large", "retry-exhausted",
+        "server-error", "timeout", "unexpected-status", "wire-contract-unconfigured",
+    })
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        remote_error: str | None = None,
+        status_code: int | None = None,
+    ) -> None:
+        super().__init__(detail, remote_error=remote_error)
+        self.status_code = status_code
+
+    def diagnostics(self) -> dict[str, str | int]:
+        return self.safe_diagnostics(self.detail, self.status_code)
+
+    @classmethod
+    def safe_diagnostics(cls, reason: object, status: object) -> dict[str, str | int]:
+        fields: dict[str, str | int] = {}
+        if isinstance(reason, str) and reason in cls.reasons:
+            fields["registryReason"] = reason
+        if type(status) is int and 100 <= status <= 599:
+            fields["registryHttpStatus"] = status
+        return fields
 
 
 @dataclass(frozen=True, slots=True)

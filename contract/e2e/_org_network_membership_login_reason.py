@@ -19,6 +19,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from mobe.identity import OrgRegistryUnavailable
 from mobe.kernel import daemon_request_once
 
 REDACTED = "[redacted]"
@@ -126,6 +127,14 @@ def format_login_failure_detail(
             failure = data.get("failure")
             if isinstance(failure, Mapping) and "code" in failure and failure["code"] is not None:
                 tokens.append(f"failure={sanitize_upper_code(failure['code'])}")
+                if failure["code"] == OrgRegistryUnavailable.code:
+                    reason = failure.get("registryReason")
+                    if reason is not None:
+                        value = reason if isinstance(reason, str) and reason in OrgRegistryUnavailable.reasons else REDACTED
+                        tokens.append(f"registry-reason={value}")
+                    status = failure.get("registryHttpStatus")
+                    if status is not None:
+                        tokens.append(f"registry-http-status={sanitize_http_status(status)}")
             error_data = data.get("errorData")
             if isinstance(error_data, Mapping):
                 if "status" in error_data and error_data["status"] is not None:

@@ -62,11 +62,17 @@ def discover_organizations_for_app(app: Any) -> None:
 class _RegistryUnavailableForRequest(DaemonRequestError):
     """A registry outage carrying the ordinary organization RPC error fields."""
 
+    def __init__(self, code: str, message: str, unavailable: OrgRegistryUnavailable) -> None:
+        super().__init__(code, message)
+        self.registry_diagnostics = unavailable.diagnostics()
+
 
 def _registry_failure(error: OrgRegistryError) -> DaemonRequestError:
     code = ipc_errors.IDENTITY_CONFLICT if error.code == "PRINCIPAL_MISMATCH" else ipc_errors.DAEMON_ERROR
-    failure = _RegistryUnavailableForRequest if isinstance(error, OrgRegistryUnavailable) else DaemonRequestError
-    return failure(code, f"organization registry failed ({error.code}: {error.detail})")
+    message = f"organization registry failed ({error.code}: {error.detail})"
+    if isinstance(error, OrgRegistryUnavailable):
+        return _RegistryUnavailableForRequest(code, message, error)
+    return DaemonRequestError(code, message)
 
 
 class OrgRegistryLifecycle:
@@ -87,8 +93,12 @@ class OrgRegistryLifecycle:
             registry = self.admission.org_registry_claim()
             if registry is not None:
                 self._discover(registry)
-        except _RegistryUnavailableForRequest:
-            raise DaemonRequestError(OrgRegistryUnavailable.code, "organization registry discovery failed") from None
+        except _RegistryUnavailableForRequest as error:
+            raise DaemonRequestError(
+                OrgRegistryUnavailable.code, "organization registry discovery failed", error.registry_diagnostics,
+            ) from None
+        except OrgRegistryUnavailable as error:
+            raise DaemonRequestError(error.code, "organization registry discovery failed", error.diagnostics()) from None
         except OrgRegistryError as error:
             raise DaemonRequestError(error.code, "organization registry discovery failed") from None
 

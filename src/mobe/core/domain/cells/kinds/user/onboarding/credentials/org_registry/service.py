@@ -12,10 +12,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from contextlib import AbstractContextManager
-from pathlib import Path
 import time
+from collections.abc import Callable
+from contextlib import AbstractContextManager, contextmanager
+from pathlib import Path
 from typing import Any
 
 from ....interface import (
@@ -147,33 +147,33 @@ class OrgRegistryClaimService:
                 self._check_locator(result.org.org_id, result.org.join_address, session.issuer)
             return result
         except OrgRegistryError as failure:
+            if isinstance(failure, OrgRegistryUnavailable):
+                failure.status_code = status
             raise failure.at("org-registry") from None
         except Exception:
-            raise OrgRegistryUnavailable("response-invalid").at("org-registry") from None
+            raise OrgRegistryUnavailable("response-invalid", status_code=status).at("org-registry") from None
 
     def list_orgs(self, *, timeout: float | None = None) -> tuple[OrgRegistryRecord, ...]:
-        session, _, payload = self._route("GET", timeout=timeout)
-        records = payload.get("orgs")
-        if set(payload) != {"orgs"} or not isinstance(records, list):
-            raise self._invalid_reply()
-        by_id: dict[str, OrgRegistryRecord] = {}
-        default_id = None
-        for raw in records:
-            record = self._record(raw, session, allow_redacted=True)
-            if record.org_type == "personal" and record.creator is not None:
-                if default_id is not None and default_id != record.org_id:
-                    raise self._invalid_reply()
-                default_id = record.org_id
-            previous = by_id.setdefault(record.org_id, record)
-            if previous != record:
+        session, status, payload = self._route("GET", timeout=timeout)
+        with self._checking_reply(status):
+            records = payload.get("orgs")
+            if set(payload) != {"orgs"} or not isinstance(records, list):
                 raise self._invalid_reply()
-        return tuple(by_id.values())
+            by_id: dict[str, OrgRegistryRecord] = {}
+            default_id = None
+            for raw in records:
+                record = self._record(raw, session, allow_redacted=True)
+                if record.org_type == "personal" and record.creator is not None:
+                    if default_id is not None and default_id != record.org_id:
+                        raise self._invalid_reply()
+                    default_id = record.org_id
+                previous = by_id.setdefault(record.org_id, record)
+                if previous != record:
+                    raise self._invalid_reply()
+            return tuple(by_id.values())
 
     def default_org(self, *, timeout: float | None = None) -> OrgRegistryRecord | None:
-        record = self._lookup("/default", timeout=timeout)
-        if record is not None and (record.org_type != "personal" or record.creator is None):
-            raise self._invalid_reply()
-        return record
+        return self._lookup("/default", timeout=timeout, personal_default=True)
 
     def get_org(self, org_id: str, *, timeout: float | None = None) -> OrgRegistryRecord | None:
         return self._lookup(self._id_path(org_id), org_id=org_id, timeout=timeout)
@@ -184,16 +184,17 @@ class OrgRegistryClaimService:
         session, status, payload = self._route(
             "GET", self._id_path(org_id) + "/join-address", timeout=timeout, accepted=(200, 404),
         )
-        if self._missing(status, payload):
-            return None
-        if (
-            set(payload) != {"id", "type", "joinAddress"} or payload["id"] != org_id
-            or payload["type"] not in ("personal", "group")
-        ):
-            raise self._invalid_reply()
-        locator = payload["joinAddress"]
-        self._check_locator(org_id, locator, session.issuer)
-        return locator
+        with self._checking_reply(status):
+            if self._missing(status, payload):
+                return None
+            if (
+                set(payload) != {"id", "type", "joinAddress"} or payload["id"] != org_id
+                or payload["type"] not in ("personal", "group")
+            ):
+                raise self._invalid_reply()
+            locator = payload["joinAddress"]
+            self._check_locator(org_id, locator, session.issuer)
+            return locator
 
     def set_join_address(
         self, org_id: str, locator: str | None, *, timeout: float | None = None,
@@ -201,35 +202,39 @@ class OrgRegistryClaimService:
         path = self._id_path(org_id) + "/join-address"
         bound = self._resolve_bound_session()
         self._check_locator(org_id, locator, bound.issuer)
-        session, _, payload = self._route(
+        session, status, payload = self._route(
             "POST", path, body={"joinAddress": locator}, timeout=timeout, session=bound,
         )
-        record = self._response_org(payload, session)
-        if record.org_id != org_id or record.join_address != locator:
-            raise self._invalid_reply()
+        with self._checking_reply(status):
+            record = self._response_org(payload, session)
+            if record.org_id != org_id or record.join_address != locator:
+                raise self._invalid_reply()
 
     def delete_org(self, org_id: str, *, timeout: float | None = None) -> None:
         _, status, payload = self._route(
             "POST", self._id_path(org_id) + "/delete", body={}, timeout=timeout, accepted=(200, 404),
         )
-        if not self._missing(status, payload) and (
-            set(payload) != {"id", "deleted"} or payload["id"] != org_id or payload["deleted"] is not True
-        ):
-            raise self._invalid_reply()
+        with self._checking_reply(status):
+            if not self._missing(status, payload) and (
+                set(payload) != {"id", "deleted"} or payload["id"] != org_id or payload["deleted"] is not True
+            ):
+                raise self._invalid_reply()
 
     def upsert_self(self, org_id: str, *, timeout: float | None = None) -> None:
         session, status, payload = self._route(
             "POST", self._id_path(org_id) + "/members/self", body={}, timeout=timeout, accepted=(200, 201),
         )
-        self._check_pair(payload, org_id, session.uid, "created")
-        if payload["created"] != (status == 201):
-            raise self._invalid_reply()
+        with self._checking_reply(status):
+            self._check_pair(payload, org_id, session.uid, "created")
+            if payload["created"] != (status == 201):
+                raise self._invalid_reply()
 
     def delete_self(self, org_id: str, *, timeout: float | None = None) -> None:
-        session, _, payload = self._route(
+        session, status, payload = self._route(
             "POST", self._id_path(org_id) + "/members/self/delete", body={}, timeout=timeout,
         )
-        self._check_pair(payload, org_id, session.uid, "deleted")
+        with self._checking_reply(status):
+            self._check_pair(payload, org_id, session.uid, "deleted")
 
     def remove_member(self, org_id: str, member_uid: str, *, timeout: float | None = None) -> None:
         if (
@@ -237,20 +242,24 @@ class OrgRegistryClaimService:
             or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in member_uid)
         ):
             raise ValueError("member_uid is invalid")
-        _, _, payload = self._route(
+        _, status, payload = self._route(
             "POST", self._id_path(org_id) + "/members/remove",
             body={"memberUid": member_uid}, timeout=timeout,
         )
-        self._check_pair(payload, org_id, member_uid, "deleted", exact_uid=True)
+        with self._checking_reply(status):
+            self._check_pair(payload, org_id, member_uid, "deleted", exact_uid=True)
 
-    def _lookup(self, path, *, org_id=None, timeout=None):
+    def _lookup(self, path, *, org_id=None, timeout=None, personal_default=False):
         session, status, payload = self._route("GET", path, timeout=timeout, accepted=(200, 404))
-        if self._missing(status, payload):
-            return None
-        record = self._response_org(payload, session, allow_redacted=True)
-        if org_id is not None and record.org_id != org_id:
-            raise self._invalid_reply()
-        return record
+        with self._checking_reply(status):
+            if self._missing(status, payload):
+                return None
+            record = self._response_org(payload, session, allow_redacted=True)
+            if org_id is not None and record.org_id != org_id:
+                raise self._invalid_reply()
+            if personal_default and (record.org_type != "personal" or record.creator is None):
+                raise self._invalid_reply()
+            return record
 
     def _response_org(self, payload, session, *, allow_redacted=False):
         if set(payload) != {"org"}:
@@ -297,8 +306,17 @@ class OrgRegistryClaimService:
         return status == 404
 
     @staticmethod
-    def _invalid_reply():
-        return OrgRegistryUnavailable("response-invalid").at("org-registry")
+    def _invalid_reply(status: int | None = None):
+        return OrgRegistryUnavailable("response-invalid", status_code=status).at("org-registry")
+
+    @staticmethod
+    @contextmanager
+    def _checking_reply(status: int):
+        try:
+            yield
+        except OrgRegistryUnavailable as failure:
+            failure.status_code = status
+            raise
 
     def _route(self, method, suffix="", *, body=None, timeout=None, accepted=(200,), session=None):
         request = MailboxHttpRequest(
@@ -308,7 +326,7 @@ class OrgRegistryClaimService:
         )
         bound, status, payload = self._send(request, timeout=timeout, accepted=accepted, session=session)
         if not isinstance(payload, dict):
-            raise self._invalid_reply()
+            raise self._invalid_reply(status)
         return bound, status, payload
 
     def _send(self, request, *, timeout, accepted, session=None):
@@ -330,7 +348,8 @@ class OrgRegistryClaimService:
                     timeout=remaining(),
                 )
             except MailboxError as failure:
-                raise map_mailbox_error(failure).at("org-registry") from None
+                status = getattr(failure, "status_code", None)
+                raise map_mailbox_error(failure, status_code=status).at("org-registry") from None
             self._recheck(session)
             wire_error = (
                 payload.get("error")

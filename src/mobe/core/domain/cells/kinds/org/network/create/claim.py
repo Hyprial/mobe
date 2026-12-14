@@ -167,7 +167,7 @@ def _translate_registry_error(
 
     if default_discovery and isinstance(error, OrgRegistryUnavailable):
         return CreateClaimFailed(
-            OrgNetworkError(error.code, "organization registry discovery failed"),
+            OrgNetworkError(error.code, "organization registry discovery failed", error.diagnostics()),
             clear_intent=False,
         )
     if isinstance(error, (OrgRegistryUnavailable, OrgRegistryRateLimited)):

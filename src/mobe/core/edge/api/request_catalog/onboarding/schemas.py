@@ -363,7 +363,11 @@ COMPLETION = record(
         },
         "failure": {
             "type": ["object", "null"],
-            "properties": COMPLETION_FAILURE["properties"],
+            "properties": {
+                **COMPLETION_FAILURE["properties"],
+                "registryReason": _SHORT,
+                "registryHttpStatus": {"type": "integer", "minimum": 100, "maximum": 599},
+            },
             "required": COMPLETION_FAILURE["required"],
             "additionalProperties": False,
         },

@@ -48,7 +48,7 @@ def _extract_retry_after_ms(
     return None
 
 
-def map_mailbox_error(error: MailboxError) -> OrgRegistryError:
+def map_mailbox_error(error: MailboxError, *, status_code: int | None = None) -> OrgRegistryError:
     """Translate a reused credential/transport ``MailboxError`` into ``OrgRegistryError``."""
 
     mapped: OrgRegistryError
@@ -67,7 +67,9 @@ def map_mailbox_error(error: MailboxError) -> OrgRegistryError:
             remote_error=error.remote_error,
         )
     else:
-        mapped = OrgRegistryUnavailable(error.detail, remote_error=error.remote_error)
+        mapped = OrgRegistryUnavailable(
+            error.detail, remote_error=error.remote_error, status_code=status_code,
+        )
     return mapped.at(error.step)
 
 
@@ -96,7 +98,9 @@ def map_registry_http_status_error(
     if status == 403:
         return OrgRegistryUnauthorized("forbidden", remote_error=wire_error)
     if status == 404 and wire_error == "org_not_found":
-        return OrgRegistryUnavailable("organization-not-registered", remote_error=wire_error)
+        return OrgRegistryUnavailable(
+            "organization-not-registered", remote_error=wire_error, status_code=status,
+        )
     if status == 429:
         return OrgRegistryRateLimited(
             "rate-limited",
@@ -104,8 +108,8 @@ def map_registry_http_status_error(
             remote_error=wire_error,
         )
     if 500 <= status < 600:
-        return OrgRegistryUnavailable("server-error")
-    return OrgRegistryUnavailable("unexpected-status")
+        return OrgRegistryUnavailable("server-error", status_code=status)
+    return OrgRegistryUnavailable("unexpected-status", status_code=status)
 
 
 __all__ = ["map_mailbox_error", "map_registry_http_status_error"]

@@ -356,7 +356,10 @@ def _construct_promoted_application(
             try:
                 discovery.discover()
             except Exception as error:
-                run.stop(getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
+                run.stop(
+                    getattr(error, "code", None) or ipc_errors.DAEMON_ERROR,
+                    registry_diagnostics=getattr(error, "data", None),
+                )
             else:
                 run.advance("serving")
 

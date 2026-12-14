@@ -25634,6 +25634,16 @@
                               "maxLength": 1000,
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "registryHttpStatus": {
+                              "maximum": 599,
+                              "minimum": 100,
+                              "type": "integer"
+                            },
+                            "registryReason": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -27812,6 +27822,16 @@
                                       "maxLength": 1000,
                                       "minLength": 1,
                                       "type": "string"
+                                    },
+                                    "registryHttpStatus": {
+                                      "maximum": 599,
+                                      "minimum": 100,
+                                      "type": "integer"
+                                    },
+                                    "registryReason": {
+                                      "maxLength": 64,
+                                      "minLength": 1,
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -28707,6 +28727,16 @@
                             },
                             "message": {
                               "maxLength": 1000,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "registryHttpStatus": {
+                              "maximum": 599,
+                              "minimum": 100,
+                              "type": "integer"
+                            },
+                            "registryReason": {
+                              "maxLength": 64,
                               "minLength": 1,
                               "type": "string"
                             }
@@ -125110,6 +125140,16 @@
                     "maxLength": 1000,
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "registryHttpStatus": {
+                    "maximum": 599,
+                    "minimum": 100,
+                    "type": "integer"
+                  },
+                  "registryReason": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -126424,6 +126464,16 @@
                             "maxLength": 1000,
                             "minLength": 1,
                             "type": "string"
+                          },
+                          "registryHttpStatus": {
+                            "maximum": 599,
+                            "minimum": 100,
+                            "type": "integer"
+                          },
+                          "registryReason": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -127161,6 +127211,16 @@
                   },
                   "message": {
                     "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "registryHttpStatus": {
+                    "maximum": 599,
+                    "minimum": 100,
+                    "type": "integer"
+                  },
+                  "registryReason": {
+                    "maxLength": 64,
                     "minLength": 1,
                     "type": "string"
                   }
