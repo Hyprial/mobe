@@ -12,7 +12,9 @@
 #   contract/e2e/run-org-network-membership.py, and uploads only the filtered
 #   e2e-034 evidence JSON artifact.
 # - Action versions reuse the exact 40-hex commit SHAs already pinned in this
-#   repository (checkout, setup-uv, setup-go, upload-artifact).
+#   repository (checkout, setup-node, setup-uv, setup-go, upload-artifact).
+# - Node 24, locked GUI dependencies, built GUI assets, and Playwright Chromium
+#   are prepared before the staging runner receives the account secret.
 name: Staging Org Network E2E
 
 on: workflow_dispatch
@@ -34,6 +36,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install locked GUI dependencies
+        timeout-minutes: 5
+        run: npm --prefix gui ci --no-audit --no-fund
+      - name: Build shared GUI assets
+        timeout-minutes: 5
+        run: npm --prefix gui run build
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        run: node gui/node_modules/playwright-core/cli.js install --with-deps chromium
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"

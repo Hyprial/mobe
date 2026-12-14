@@ -8,7 +8,8 @@ Decision record (E2E-034 org network membership staging acceptance, 2026-12-11):
 - Pins manual dispatch only, dev-only staging environment, read-only token,
   dedicated concurrency group, no MOBE_STAGING_IMAP_JSON injection, secret
   scoping to the runner step only, sidecar/labrelay build from the dispatched
-  SHA, and filtered evidence upload.
+  SHA, uncredentialed Node 24 / locked GUI / Playwright Chromium prerequisites,
+  and filtered evidence upload.
 """
 
 from __future__ import annotations
@@ -71,6 +72,43 @@ def test_staging_org_network_workflow_shape_and_secret_scoping() -> None:
         for idx, step in enumerate(steps)
         if idx != runner_idx
     )
+
+    node_steps = [
+        (idx, step) for idx, step in enumerate(steps)
+        if str(step.get("uses") or "").startswith("actions/setup-node@")
+    ]
+    assert len(node_steps) == 1
+    node_idx, node = node_steps[0]
+    assert node["uses"] == "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+    assert node["with"]["node-version"] == "24"
+    assert node["with"]["package-manager-cache"] is False
+
+    gui_install_steps = [
+        (idx, step) for idx, step in enumerate(steps)
+        if step.get("run") == "npm --prefix gui ci --no-audit --no-fund"
+    ]
+    assert len(gui_install_steps) == 1
+    gui_idx, gui_install = gui_install_steps[0]
+    assert isinstance(gui_install.get("timeout-minutes"), int)
+    assert 0 < gui_install["timeout-minutes"] <= 10
+
+    chromium_install_steps = [
+        (idx, step) for idx, step in enumerate(steps)
+        if step.get("run") == "node gui/node_modules/playwright-core/cli.js install --with-deps chromium"
+    ]
+    assert len(chromium_install_steps) == 1
+    chromium_idx, chromium_install = chromium_install_steps[0]
+    assert isinstance(chromium_install.get("timeout-minutes"), int)
+    assert 0 < chromium_install["timeout-minutes"] <= 15
+    gui_build_steps = [
+        (idx, step) for idx, step in enumerate(steps)
+        if step.get("run") == "npm --prefix gui run build"
+    ]
+    assert len(gui_build_steps) == 1
+    gui_build_idx, gui_build = gui_build_steps[0]
+    assert isinstance(gui_build.get("timeout-minutes"), int)
+    assert 0 < gui_build["timeout-minutes"] <= 10
+    assert node_idx < gui_idx < gui_build_idx < chromium_idx < runner_idx
 
     upload_steps = [
         step for step in steps
