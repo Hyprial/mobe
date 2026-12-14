@@ -28,6 +28,7 @@
 """Org lifecycle operations over the injected tailnet port and transitional hooks."""
 from __future__ import annotations
 
+from dataclasses import replace
 import uuid
 
 from mobe.core.edge.services.forwarding.membership import attach
@@ -317,11 +318,23 @@ class TailnetLifecycle:
             self._bind_scope(Scope(local_scope_id=tailnet_id))
         )
 
-    def _removal(
+    def _removal(self, org, user, **options):
+        from ..request.store import MailboxStoreError, mailbox_space_lock
+        from ..service import OrgNetworkError
+
+        space = self._require_space(org)
+        try:
+            with mailbox_space_lock(self._home, space.space_id):
+                return self._remove_serialized(org, user, space=space, **options)
+        except MailboxStoreError as error:
+            raise OrgNetworkError("AUTHORITY_UNREACHABLE", "Could not resolve the seat journal. Retry removal.") from error
+
+    def _remove_serialized(
         self,
         org,
         user,
         *,
+        space,
         confirmed=False,
         operation_id=None,
         device_ids=None,
@@ -335,7 +348,8 @@ class TailnetLifecycle:
         )
         from ..service import OrgNetworkError
 
-        space = self._require_space(org)
+        from ..request.store import existing_seat_issuances
+        from .seat_fence import withdraw_seat_grants
         parent_org, _ = sub_org_binding(
             self._fs, self._home, org, space_id=space.space_id
         )
@@ -351,8 +365,19 @@ class TailnetLifecycle:
         tailnet_id = target.tailnet_id or resolved_tailnet_id
         port = self._tailnet_port()
 
+        def grants():
+            return list(existing_seat_issuances(self._home, space.space_id, tailnet_id, user.removeprefix("user:")))
+
         def upper():
             self._remove_orgfs_member(org, space.space_id, user)
+
+        def child_upper():
+            rows = grants()
+            if rows:
+                withdraw_seat_grants(
+                    self._home, port, target, rows, now_ms=int(self._now().timestamp() * 1000),
+                )
+            upper()
 
         def member_seat():
             principal = directory_owner_principal(user)
@@ -385,7 +410,7 @@ class TailnetLifecycle:
         if not target.owns_network:
             self.require_roster_write_authority(org, space.space_id)
             if process_leave:
-                upper()
+                child_upper()
                 receipt = port.revoke_devices(
                     target,
                     ConfirmedDevices(
@@ -415,7 +440,7 @@ class TailnetLifecycle:
                 tailnet_id=tailnet_id,
                 user=user,
                 confirmed=confirmed,
-                upper=upper,
+                upper=child_upper,
                 self_leave=False,
                 operation_id=operation_id,
                 device_ids=device_ids,
@@ -449,15 +474,17 @@ class TailnetLifecycle:
                     )
                 confirm_device_ids = tuple(device_ids)
 
+        rows = grants()
         request = RevokeRequest(
             owner=user,
             selected_device_ids=selected_device_ids,
             reason="self-leave" if process_leave else "operator-removal",
             document_confirmed=process_leave,
+            seat_fence_pending=bool(rows),
         )
-        try:
-            self._prepare_tailnet()
-            plan = port.prepare_revoke(
+
+        def prepare(request):
+            return port.prepare_revoke(
                 target,
                 request,
                 confirmed=True if process_leave else confirmed,
@@ -470,6 +497,10 @@ class TailnetLifecycle:
                 require_seat=True,
                 deadline=self._membership_deadline("membership-status"),
             )
+
+        try:
+            self._prepare_tailnet()
+            plan = prepare(request)
             if plan.phase == "complete":
                 if plan.pending_projection:
                     projected_seat = seat_snapshot()
@@ -498,6 +529,14 @@ class TailnetLifecycle:
             if plan.phase not in ("orgfs-pending", "tailnet-pending"):
                 return plan.to_public_dict()
             if plan.phase == "orgfs-pending" and plan.needs_upper_write:
+                if rows:
+                    revision = withdraw_seat_grants(
+                        self._home, port, target, rows, planned=plan.device_ids,
+                        now_ms=int(self._now().timestamp() * 1000), removal_id=plan.operation_id,
+                    )
+                    plan = prepare(replace(request, seat_fence_pending=False, seat_fence_revision=revision))
+                    if plan.phase != "orgfs-pending" or not plan.needs_upper_write:
+                        raise OrgNetworkError("REMOVAL_CONFIRMATION_STALE", "Seat removal changed while settling invitations.")
                 upper()
             upper_receipt = "preserved" if plan.selected_device_ids is not None else "committed"
             receipt = port.commit_revoke(

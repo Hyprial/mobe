@@ -48,7 +48,6 @@ from mobe.kernel import (
     atomic_json_write,
     canonical_user_uri,
     fsync_directory,
-    ipc_errors,
     is_user_id_segment,
     keyed_cell_id,
 )
@@ -851,28 +850,14 @@ def precheck_org_member_admission(
     owner: str,
     verified_sub: str | None = None,
 ) -> str:
-    """Read-only admission precheck before BetterAuth mailbox approval (zero writes)."""
+    """Read-only admission precheck before BetterAuth mailbox approval."""
+    from .reconciliation.seats import verified_seat_version
+
     try:
-        tailnet_id, space_id = _valid_field(tailnet_id), _valid_field(space_id)
-        try:
-            principal = canonical_user_uri(owner)
-        except ValueError as error:
-            raise _AdmitFailure(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED) from error
-        _valid_field(owner)
-        extra_aliases = _subject_aliases(verified_sub) if verified_sub is not None else ()
-        home_raw = getattr(app, "mobe_home", None)
-        if not home_raw:
-            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        home, fs = Path(home_raw), admission_facade(app)
-        target, acl_space, target_cell = _verify_scope_and_parent_chain(
-            app, fs, home, tailnet_id=tailnet_id, space_id=space_id, bare_uid=owner,
+        verified_seat_version(
+            app, tailnet_id=tailnet_id, space_id=space_id, owner=owner, verified_sub=verified_sub,
         )
-        state = _inspect_target_membership(
-            app, fs, home, space_id=space_id, acl_space_id=acl_space.space_id,
-            target=target, target_cell=target_cell, bare_uid=owner, principal=principal,
-            extra_aliases=extra_aliases,
-        )
-        return "MEMBER_CONFLICT" if any(state[4:]) else ""
+        return ""
     except _AdmitFailure as failure:
         return failure.code
     except Exception:  # noqa: BLE001
@@ -883,7 +868,7 @@ def admit_org_member(
     app: Any, *, tailnet_id: str, space_id: str, invite_id: str, owner: str, device_id: str, peer: str,
     generation: str | None = None, bound_subject: str = "",
 ) -> str:
-    """Admit one authenticated invite redeemer into target org directory (rw) and ACL (ro)."""
+    """Admit an authenticated invite redeemer into the target directory and ACL."""
     claim_releasable = False
     try:
         tailnet_id, space_id, invite_id = _valid_field(tailnet_id), _valid_field(space_id), _valid_field(invite_id)

@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -65,13 +65,14 @@ def mailbox_space_lock(
         if not acquired:
             raise MailboxStoreError("mailbox lock timed out")
         locks_dir = _root(home) / "locks"
-        try:
-            locks_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with ProcessFileLock(locks_dir / f"space-{_digest(space_id)}.lock") as flock:
+        with ExitStack() as file_lock:
+            try:
+                locks_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+                flock = file_lock.enter_context(ProcessFileLock(locks_dir / f"space-{_digest(space_id)}.lock"))
                 flock.acquire(timeout=wait_seconds)
-                yield
-        except (FileLockBusy, OSError, TimeoutError) as error:
-            raise MailboxStoreError("mailbox file lock unavailable") from error
+            except (FileLockBusy, OSError, TimeoutError) as error:
+                raise MailboxStoreError("mailbox file lock unavailable") from error
+            yield
     finally:
         if acquired:
             lock.release()
@@ -262,6 +263,28 @@ def read_issuance_state(
     return data
 
 
+def existing_seat_issuances(home: Path, space_id: str, tailnet_id: str, owner: str | None = None) -> Iterator[dict[str, Any]]:
+    for path in sorted((_root(home) / "issuances").glob("*.json")):
+        row = _read_json(path)
+        if row is None or row.get("seatVersion") is None or row.get("spaceId") != space_id:
+            continue
+        if row.get("tailnetId") != tailnet_id or (owner is not None and row.get("preferredUsername") != owner):
+            continue
+        operation = row.get("operationId")
+        seat = row["seatVersion"]
+        if (
+            not isinstance(operation, str) or _issuance_path(home, space_id, operation) != path
+            or not isinstance(seat, dict) or seat.get("spaceId") != space_id
+            or seat.get("sub") != row.get("sub") or seat.get("principal") != "user:" + str(row.get("preferredUsername"))
+            or seat.get("aclSpaceId") != row.get("aclSpaceId")
+        ):
+            raise MailboxStoreError("private seat issuance record invalid")
+        checked = read_issuance_state(home, space_id, operation)
+        if checked is None:
+            raise MailboxStoreError("private seat issuance record disappeared")
+        yield checked
+
+
 def matches_invitation_issuance(home: Path, row: dict[str, str]) -> bool:
     saved = read_issuance_state(home, row["spaceId"], row["generation"])
     if saved is None:
@@ -286,6 +309,7 @@ __all__ = [
     "MailboxStoreError",
     "check_24h_quota",
     "deterministic_operation_id",
+    "existing_seat_issuances",
     "mailbox_space_lock",
     "matches_invitation_issuance",
     "read_issuance_state",

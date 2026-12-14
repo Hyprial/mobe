@@ -612,7 +612,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 
 func (p CreateParams) validGrant(nowMs int64) bool {
 	return ID(p.SpaceID, 1024) && p.ExpiresAtMs > nowMs && p.ExpiresAtMs <= nowMs+3_600_000 &&
-		validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic)
+		validInviteBinding(p.BoundOwner, p.BoundSubject, p.BoundClientPublic, p.ExistingMember)
 }
 
 func (p CreateParams) newInvite() Invite {
@@ -639,7 +639,7 @@ func (rows InvitationRecords) Create(p CreateParams, nowMs int64) (InvitationRec
 		}
 		return InvitationRecord{}, fail("OPERATION_CONFLICT")
 	}
-	record := InvitationRecord{Invite: p.newInvite(), Generation: p.OperationID}
+	record := InvitationRecord{Invite: p.newInvite(), Generation: p.OperationID, ExistingMember: p.ExistingMember}
 	if _, exists := rows[record.InviteID]; exists {
 		return InvitationRecord{}, fail("OPERATION_CONFLICT")
 	}
@@ -818,7 +818,8 @@ func (m *DecisionStore) redeem(conn net.Conn, r Request, peer string, server key
 		return nil, err
 	}
 	if row.Generation != issued.Generation || row.SpaceID != issued.SpaceID || row.BoundOwner != issued.BoundOwner ||
-		row.BoundSubject != issued.BoundSubject || row.BoundClientPublic != issued.BoundClientPublic {
+		row.BoundSubject != issued.BoundSubject || row.BoundClientPublic != issued.BoundClientPublic ||
+		row.ExistingMember != issued.ExistingMember {
 		return nil, fail("INVITE_INVALID")
 	}
 	return m.consumeLocked(row, p, s, peer, derive)
@@ -855,15 +856,11 @@ func (m *DecisionStore) consumeLocked(row InvitationRecord, p RedeemParams, s Se
 	if receipt.Result != nil {
 		return nil, fail("OPERATION_CONFLICT")
 	}
-	if err := checkInviteAdmitPreconditions(m.store, tn, row.Invite, s, peer, m.self.ServerPublic, p.ClientPublicByServer, derive != nil); err != nil {
+	if err := checkInviteAdmitPreconditions(m.store, tn, row, s, peer, m.self.ServerPublic, p.ClientPublicByServer, derive != nil); err != nil {
 		return nil, err
 	}
-	if row.SpaceID != id {
-		for _, prior := range tn.Invites {
-			if prior.State == InviteStateRedeemed && prior.SpaceID == row.SpaceID && (prior.DeviceID == s.DeviceID || prior.Owner == s.Owner) {
-				return nil, fail("MEMBER_CONFLICT")
-			}
-		}
+	if inviteClaimsConflict(tn, row, s) {
+		return nil, fail("MEMBER_CONFLICT")
 	}
 	next := cloneStore(m.store)
 	current := next.Tailnets[id]

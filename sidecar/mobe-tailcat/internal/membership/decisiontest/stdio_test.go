@@ -68,6 +68,14 @@ func TestDecisionCommandFields(t *testing.T) {
 		{"invite-withdraw", withdraw + `,"generation":"other"`, false},
 		{"invite-create", create, true},
 		{"invite-create", create + binding + newNodeKey() + `"`, true},
+		{"invite-create", create + binding + newNodeKey() + `","existingMember":true`, true},
+		{"invite-create", create + `,"existingMember":false`, true},
+		{"invite-create", create + `,"existingMember":true`, false},
+		{"invite-create", create + `,"boundOwner":"u","boundSubject":"uid","existingMember":true`, false},
+		{"invite-create", create + `,"existingMember":null`, false},
+		{"invite-create", create + `,"existingMember":"true"`, false},
+		{"invite-create", create + `,"ExistingMember":false`, false},
+		{"invite-create", create + `,"existingMember":false,"existingMember":true`, false},
 		{"invite-create", create + `,"boundSubject":""`, false},
 		{"invite-create", create + `,"boundOwner":"","boundSubject":"","boundClientPublic":""`, false},
 		{"invite-create", create + `,"BoundOwner":"u"`, false},
@@ -78,6 +86,9 @@ func TestDecisionCommandFields(t *testing.T) {
 		_, err := membership.Parse(frame, false)
 		if (err == nil) != tc.valid {
 			t.Errorf("%s %s: valid=%t, err=%v", tc.op, tc.fields, tc.valid, err)
+		}
+		if _, err := proto.ParseCommand(frame); (err == nil) != tc.valid {
+			t.Errorf("stdio %s %s: valid=%t, err=%v", tc.op, tc.fields, tc.valid, err)
 		}
 	}
 	for _, raw := range []string{

@@ -882,3 +882,110 @@ func TestInviteDecisionsResultValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestExistingMemberWithdrawalOrdering(t *testing.T) {
+	for _, scope := range []string{"tn", "child"} {
+		t.Run(scope, func(t *testing.T) {
+			a, b := identity("a"), identity("b")
+			b.Owner = a.Owner
+			m := openTest(t, a)
+			initStore(t, m, a, a)
+			derived, err := keys.DeriveClientPrivate(syntheticKey(b.MasterPublic), syntheticKey(a.ServerPublic).Public())
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := derived.Public().String()
+			issue := func(generation, target string) RedeemParams {
+				t.Helper()
+				raw := invoke(t, m, "invite-create", map[string]any{
+					"operationId": generation, "tailnetId": "tn", "spaceId": target, "expiresAtMs": time.Now().Add(time.Minute).UnixMilli(),
+					"boundOwner": b.Owner, "boundSubject": "uid-a", "boundClientPublic": peer, "existingMember": true,
+				})
+				var out createResult
+				if err := DecodeFields(raw, &out); err != nil {
+					t.Fatal(err)
+				}
+				return RedeemParams{"redeem-" + generation, out.Invite, map[string]string{a.ServerPublic: peer}}
+			}
+			initialRevision, initialCount := uint64(1), 1
+			if scope == "child" {
+				p := issue("root", "tn")
+				if got := sendControlRedeem(t, m, b, peer, p); got.Event != "membership-result" {
+					t.Fatalf("seed root device: %s", got.Code)
+				}
+				initialRevision, initialCount = 2, 2
+			}
+			receipt := func(p RedeemParams, generation string, consumed bool) {
+				t.Helper()
+				params := WithdrawParams{"withdraw-" + generation, "tn", p.Invite.InviteID, generation}
+				raw := invoke(t, m, "invite-withdraw", params)
+				want := WithdrawResult{
+					TailnetID: "tn", SpaceID: scope, InviteID: params.InviteID, Generation: generation,
+					State: InviteStateWithdrawn, Withdrawn: true, Consumed: consumed,
+				}
+				if consumed {
+					want.Owner, want.DeviceID, want.Peer = b.Owner, b.DeviceID, peer
+					want.MasterPublic, want.ServerPublic = b.MasterPublic, b.ServerPublic
+				}
+				var got WithdrawResult
+				if err := DecodeFields(raw, &got); err != nil || got != want {
+					t.Fatalf("withdraw receipt = %+v, want %+v (decode: %v)", got, want, err)
+				}
+				if replay := invoke(t, m, "invite-withdraw", params); string(replay) != string(raw) {
+					t.Fatal("withdrawal replay changed the receipt")
+				}
+			}
+
+			lost := issue("withdraw-first", scope)
+			conn, req, challenge := beginProof(t, m, b, peer, lost)
+			if challenge.Event != "invite-challenge" {
+				t.Fatalf("expected proof to be in flight: %s", challenge.Code)
+			}
+			_, err = m.Execute(context.Background(), request("invite-withdraw", WithdrawParams{
+				"wrong-withdraw", "tn", lost.Invite.InviteID, "redeem-first",
+			}))
+			if Code(err) != "INVITE_GENERATION_MISMATCH" {
+				t.Fatalf("withdrawal of wrong generation: %v", err)
+			}
+			receipt(lost, "withdraw-first", false)
+			if got := finishProof(t, conn, req, challenge); got.Code != "INVITE_INVALID" {
+				t.Fatalf("in-flight redemption after withdrawal: %+v", got)
+			}
+			if got := sendControlRedeem(t, m, b, peer, lost); got.Code != "INVITE_INVALID" {
+				t.Fatalf("redemption replay after withdrawal: %+v", got)
+			}
+			m.mu.Lock()
+			tn := m.store.Tailnets["tn"]
+			_, recorded := m.store.Operations[lost.OperationID]
+			changed := tn.Revision != initialRevision || len(tn.Members) != initialCount
+			m.mu.Unlock()
+			if recorded || changed {
+				t.Fatal("withdrawn generation changed the roster or recorded a redemption")
+			}
+
+			won := issue("redeem-first", scope)
+			first := sendControlRedeem(t, m, b, peer, won)
+			if first.Event != "membership-result" {
+				t.Fatalf("redeem before withdrawal: %+v", first)
+			}
+			if retry := sendControlRedeem(t, m, b, peer, won); retry.Event != first.Event || string(retry.Data) != string(first.Data) {
+				t.Fatalf("redemption replay changed the receipt: %+v", retry)
+			}
+			receipt(won, "redeem-first", true)
+			if got := sendControlRedeem(t, m, b, peer, won); got.Code != "INVITE_INVALID" {
+				t.Fatalf("consumed redemption replay after withdrawal: %+v", got)
+			}
+			if scope == "tn" {
+				initialRevision++
+				initialCount++
+			}
+			m.mu.Lock()
+			tn = m.store.Tailnets["tn"]
+			changed = tn.Revision != initialRevision || len(tn.Members) != initialCount || tn.Members[a.DeviceID].State != "active" || tn.Members[b.DeviceID].State != "active"
+			m.mu.Unlock()
+			if changed {
+				t.Fatal("withdrawal changed active root membership")
+			}
+		})
+	}
+}

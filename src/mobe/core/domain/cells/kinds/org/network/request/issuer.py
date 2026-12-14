@@ -185,6 +185,34 @@ def _validate_tailnet_invite(
     return invite
 
 
+def replay_bound_invite(port, target, saved: Mapping[str, Any], *, deadline: float | None) -> dict[str, Any]:
+    """Recover the exact sidecar result using the immutable journal request."""
+    from mobe.core.runtime.ports import InviteGrant, Op, TailnetError
+
+    from ..service import OrgNetworkError
+
+    try:
+        created = port.invite(
+            target,
+            InviteGrant(
+                space_id=saved["spaceId"],
+                expires_at_ms=saved["expiresAtMs"],
+                bound_owner=saved["preferredUsername"],
+                bound_subject=saved["sub"],
+                bound_client_public=saved["devicePublicKey"],
+                existing_member=saved.get("seatVersion") is not None,
+            ),
+            Op(operation_id=saved["operationId"], deadline=deadline),
+        ).to_dict()
+    except TailnetError as error:
+        raise OrgNetworkError(error.code, str(error), error.details) from error
+    return _validate_tailnet_invite(
+        created, tailnet_id=saved["tailnetId"], space_id=saved["spaceId"],
+        preferred_username=saved["preferredUsername"], verified_sub=saved["sub"],
+        device_public_key=saved["devicePublicKey"],
+    )
+
+
 def issue_bound_credential(
     service: Any,
     *,
@@ -198,15 +226,12 @@ def issue_bound_credential(
     preferred_username: str,
     device_public_key: str,
     request_id: str,
+    seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None,
 ) -> IssuedCredentialReply:
     """Issue a P1 org invite bound to ``(preferred_username, verified_sub, device_public_key)`` and seal it."""
 
-    from mobe.core.runtime.ports import (
-        InviteGrant,
-        Op,
-        Scope,
-        TailnetError,
-    )
+    from mobe.core.runtime.ports import Scope
+
     from ..service import OrgNetworkError
 
     checked_sub, checked_owner, checked_dev = _validate_verified_binding_inputs(
@@ -266,7 +291,23 @@ def issue_bound_credential(
                     preferred_username=checked_owner,
                     device_public_key=checked_dev,
                 )
-            else:
+                if saved.get("seatWithdrawal"):
+                    raise OrgNetworkError("OPERATION_CONFLICT", "The seat invitation was withdrawn.")
+
+            current_seat = None
+            if seat_version is not None:
+                code, current_seat = seat_version(
+                    space_id=space_id, tailnet_id=tailnet_id, owner=checked_owner, verified_sub=checked_sub,
+                )
+                if code:
+                    if saved is not None and saved.get("seatVersion") is not None and code == "MEMBER_CONFLICT":
+                        code = "OPERATION_CONFLICT"
+                    raise OrgNetworkError(code, "Organization seat verification failed.")
+            if current_seat is not None and current_seat["aclSpaceId"] != acl_space.space_id:
+                raise OrgNetworkError("MEMBER_CONFLICT", "Organization ACL binding changed.")
+            if saved is not None and saved.get("seatVersion") != current_seat:
+                raise OrgNetworkError("OPERATION_CONFLICT", "Organization seat changed after issuance.")
+            if saved is None:
                 ttl_seconds = min(_MAX_INVITE_TTL_SECONDS, float(service._invite_ttl_seconds))
                 expires_at_ms = int((now_dt + timedelta(seconds=ttl_seconds)).timestamp() * 1000)
                 token = service._new_token()
@@ -290,103 +331,66 @@ def issue_bound_credential(
                         "expiresAtIso": _iso_utc_from_ms(expires_at_ms),
                         "expiresAtMs": expires_at_ms,
                         "workflowSha256": workflow_sha256,
+                        "seatVersion": current_seat,
                         "inviteStored": False,
                         "storedInviteId": None,
                     },
                 )
-    except MailboxStoreError as error:
-        raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
-
-    prepare = getattr(service, "_prepare_tailnet", None)
-    if callable(prepare):
-        prepare()
-    try:
-        created = (
-            service._tailnet_port()
-            .invite(
-                service._bind_scope(scope),
-                InviteGrant(
-                    space_id=space.space_id,
-                    expires_at_ms=int(saved["expiresAtMs"]),
-                    bound_owner=checked_owner,
-                    bound_subject=checked_sub,
-                    bound_client_public=checked_dev,
-                ),
-                Op(
-                    operation_id=operation_id,
-                    deadline=getattr(service, "_membership_timeout", None),
-                ),
+            prepare = getattr(service, "_prepare_tailnet", None)
+            if callable(prepare):
+                prepare()
+            tailnet_invite = replay_bound_invite(
+                service._tailnet_port(), service._bind_scope(scope), saved,
+                deadline=getattr(service, "_membership_timeout", None),
             )
-            .to_dict()
-        )
-    except TailnetError as error:
-        raise OrgNetworkError(error.code, str(error), error.details) from error
-    tailnet_invite = _validate_tailnet_invite(
-        created,
-        tailnet_id=tailnet_id,
-        space_id=space.space_id,
-        preferred_username=checked_owner,
-        verified_sub=checked_sub,
-        device_public_key=checked_dev,
-    )
+            invite_id = str(tailnet_invite["inviteId"])
+            if saved.get("storedInviteId") not in (None, invite_id):
+                raise OrgNetworkError("OPERATION_CONFLICT", "Invitation changed on replay.")
+            if saved.get("storedInviteId") is None:
+                saved = write_issuance_state(service._home, {**saved, "storedInviteId": invite_id})
 
-    effective_expires_at_ms = min(int(saved["expiresAtMs"]), int(tailnet_invite["expiresAtMs"]))
-    if effective_expires_at_ms <= now_ms:
-        raise OrgNetworkError("INVITE_EXPIRED", "bound invite has expired")
-    effective_expires_at_iso = _iso_utc_from_ms(effective_expires_at_ms)
+            effective_expires_at_ms = min(int(saved["expiresAtMs"]), int(tailnet_invite["expiresAtMs"]))
+            if effective_expires_at_ms <= now_ms:
+                raise OrgNetworkError("INVITE_EXPIRED", "bound invite has expired")
+            effective_expires_at_iso = _iso_utc_from_ms(effective_expires_at_ms)
 
-    token = str(saved["token"])
-    token_digest = str(saved["tokenDigest"])
-    link = InviteLink(
-        org=org,
-        space_id=space.space_id,
-        acl_space_id=acl_space.space_id,
-        inviter=record.owner,
-        inviter_device=record.device_id,
-        inviter_address=address,
-        token=token,
-        workflow_yaml=workflow_yaml,
-        workflow_sha256=workflow_sha256,
-        expires_at=effective_expires_at_iso,
-        tailnet=tailnet_invite,
-        parent_org=sub_parent,
-    )
+            token = str(saved["token"])
+            token_digest = str(saved["tokenDigest"])
+            link = InviteLink(
+                org=org,
+                space_id=space.space_id,
+                acl_space_id=acl_space.space_id,
+                inviter=record.owner,
+                inviter_device=record.device_id,
+                inviter_address=address,
+                token=token,
+                workflow_yaml=workflow_yaml,
+                workflow_sha256=workflow_sha256,
+                expires_at=effective_expires_at_iso,
+                tailnet=tailnet_invite,
+                parent_org=sub_parent,
+            )
 
-    invite_id = str(tailnet_invite["inviteId"])
-    if not (
-        saved.get("inviteStored") is True
-        and saved.get("storedInviteId") == invite_id
-        and saved.get("expiresAtMs") == effective_expires_at_ms
-    ):
-        store_org_invite(
-            service,
-            org,
-            token_digest,
-            {
-                "org": org,
-                "inviteId": invite_id,
-                "inviter": record.owner,
-                "inviterDevice": record.device_id,
-                "tokenDigest": token_digest,
-                "workflowSha256": workflow_sha256,
-                "createdAt": str(saved["issuedAtIso"]),
-                "expiresAt": effective_expires_at_iso,
-            },
-        )
-        try:
-            with mailbox_space_lock(service._home, space.space_id):
-                write_issuance_state(
-                    service._home,
+            if saved.get("inviteStored") is not True:
+                store_org_invite(
+                    service,
+                    org,
+                    token_digest,
                     {
-                        **saved,
-                        "expiresAtMs": effective_expires_at_ms,
-                        "expiresAtIso": effective_expires_at_iso,
-                        "inviteStored": True,
-                        "storedInviteId": invite_id,
+                        "org": org,
+                        "inviteId": invite_id,
+                        "inviter": record.owner,
+                        "inviterDevice": record.device_id,
+                        "tokenDigest": token_digest,
+                        "workflowSha256": workflow_sha256,
+                        "createdAt": str(saved["issuedAtIso"]),
+                        "expiresAt": effective_expires_at_iso,
                     },
                 )
-        except MailboxStoreError as error:
-            raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
+                write_issuance_state(service._home, {**saved, "inviteStored": True})
+
+    except MailboxStoreError as error:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
 
     payload = encode_invite(link)
     sealed = sidecar_mailbox.mailbox_seal(
@@ -427,9 +431,11 @@ class OrgCredentialIssuer:
         *,
         service_factory: Callable[[], Any],
         sidecar_mailbox: SidecarMailboxPort | Callable[[], SidecarMailboxPort],
+        seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None,
     ) -> None:
         self._service_factory = service_factory
         self._sidecar_mailbox = sidecar_mailbox
+        self._seat_version = seat_version
 
     def issue_and_encrypt(
         self,
@@ -458,6 +464,7 @@ class OrgCredentialIssuer:
             preferred_username=preferred_username,
             device_public_key=device_public_key,
             request_id=request_id,
+            seat_version=self._seat_version,
         )
 
 
@@ -466,6 +473,7 @@ def build_org_credential_issuer(
     *,
     sidecar_mailbox: SidecarMailboxPort | Callable[[], SidecarMailboxPort] | None = None,
     service_factory: Callable[[], Any],
+    seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None,
 ) -> OrgCredentialIssuer:
     """Composition-root factory for the authority-side BetterAuth ``CredentialIssuerPort``."""
 
@@ -475,6 +483,7 @@ def build_org_credential_issuer(
     return OrgCredentialIssuer(
         service_factory=service_factory,
         sidecar_mailbox=resolve_sidecar,
+        seat_version=seat_version,
     )
 
 

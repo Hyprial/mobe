@@ -159,8 +159,8 @@ func ID(s string, max int) bool { return s != "" && len(s) <= max && utf8.ValidS
 func validBareUID(s string) bool {
 	return ID(s, 1024) && !strings.HasPrefix(s, "user:")
 }
-func validInviteBinding(boundOwner, boundSubject, boundClientPublic string) bool {
-	if boundOwner == "" && boundSubject == "" && boundClientPublic == "" {
+func validInviteBinding(boundOwner, boundSubject, boundClientPublic string, existingMember bool) bool {
+	if !existingMember && boundOwner == "" && boundSubject == "" && boundClientPublic == "" {
 		return true
 	}
 	return ID(boundOwner, 1024) && validBareUID(boundSubject) && public(boundClientPublic)
@@ -433,7 +433,8 @@ func validDecisionReceipt(tn *storedTailnet[InvitationRecord], r Receipt) bool {
 		return ok && p.OperationID == r.OperationID && p.TailnetID == r.TailnetID && inv.TailnetID == r.TailnetID &&
 			isAuthority(inv.Authority, req.Sender) && row.Generation == r.OperationID && row.Token == inv.Token &&
 			row.ExpiresAtMs == inv.ExpiresAtMs && row.ExpiresAtMs == p.ExpiresAtMs && row.SpaceID == p.SpaceID &&
-			row.BoundOwner == p.BoundOwner && row.BoundSubject == p.BoundSubject && row.BoundClientPublic == p.BoundClientPublic
+			row.BoundOwner == p.BoundOwner && row.BoundSubject == p.BoundSubject && row.BoundClientPublic == p.BoundClientPublic &&
+			row.ExistingMember == p.ExistingMember
 	}
 	var p WithdrawParams
 	var out WithdrawResult
@@ -646,7 +647,8 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if fetch, ok := p.(*AdmissionFetchParams); ok && !ID(fetch.SpaceID, 1024) {
 		return r, fail("BAD_REQUEST")
 	}
-	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) || !validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic)) {
+	if create, ok := p.(*CreateParams); ok && (!ID(create.SpaceID, 1024) ||
+		!validInviteBinding(create.BoundOwner, create.BoundSubject, create.BoundClientPublic, create.ExistingMember)) {
 		return r, fail("BAD_REQUEST")
 	}
 	if redeem, ok := p.(*RedeemParams); ok && (!ID(redeem.Invite.TailnetID, 1024) || !ID(redeem.Invite.InviteID, 128) || !ID(redeem.Invite.Token, 1024)) {

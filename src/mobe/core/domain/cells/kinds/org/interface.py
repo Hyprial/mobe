@@ -61,7 +61,10 @@ from .network.request import (
     build_org_credential_issuer,
     decode_address,
     encode_address,
+    existing_seat_issuances,
+    mailbox_space_lock,
     matches_invitation_issuance,
+    read_issuance_state,
     notify_org_request_policy_changed_for_app,
     org_accept_requests,
     org_address,
@@ -71,6 +74,8 @@ from .network.request import (
     start_org_request_mailbox_worker_for_app,
     stop_org_request_mailbox_worker_for_app,
 )
+
+from .network.tailnet.seat_fence import withdraw_seat_grants
 
 from .network.request.requester import (
     CallBudget, MailboxRequester, call_budget_seconds, step_caps,
@@ -119,7 +124,11 @@ __all__ = [
     "build_org_credential_issuer",
     "decode_address",
     "encode_address",
+    "existing_seat_issuances",
+    "mailbox_space_lock",
     "matches_invitation_issuance",
+    "read_issuance_state",
+    "withdraw_seat_grants",
     "notify_org_request_policy_changed_for_app",
     "org_accept_requests",
     "org_address",

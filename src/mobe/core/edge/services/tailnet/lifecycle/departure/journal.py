@@ -502,12 +502,25 @@ def _prepare_locked(
             "_memberSeat" in operation
             or (seat_snapshot is not None and (not operation["deviceIds"] or effective_track_projection))
         )
-        if not _same_targets(operation, _table(rpc, tailnet_id, deadline=deadline), only_device) or (
+        table = _table(rpc, tailnet_id, deadline=deadline)
+        resolving = (
+            request.seat_fence_pending and operation["phase"] == "orgfs-pending"
+            and operation["confirmed"] and selected is None and only_device is None
+        )
+        if (not resolving and not _same_targets(operation, table, only_device)) or (
             seat_required and seat_snapshot is not None and not _same_seat(operation, seat_snapshot)
         ):
             if confirmed or (operation["phase"] == "orgfs-pending" and operation["deviceIds"]):
                 _stale_confirmation()
             operation = None
+        elif request.seat_fence_revision is not None:
+            if (
+                operation["phase"] != "orgfs-pending" or selected is not None or only_device is not None
+                or table["role"] != "authority" or table["revision"] != request.seat_fence_revision
+            ):
+                _stale_confirmation()
+            operation["expectedRevision"] = table["revision"]
+            atomic_json_write(path, operation)
 
     if (
         operation is not None
@@ -586,7 +599,7 @@ def _prepare_locked(
                 membershipAction="preserved",
                 remainingDeviceIds=_remaining(tailnet, owner, selected),
             )
-        if seat_snapshot is not None and (not targets or effective_track_projection):
+        if seat_snapshot is not None and (not targets or effective_track_projection or (request.seat_fence_pending and selected is None)):
             operation["_memberSeat"] = _plain_seat(seat_snapshot)
         atomic_json_write(path, operation)
 
@@ -648,6 +661,10 @@ def _prepare_locked(
         return _plan(target, operation, journal_key=journal_key)
 
     if operation["phase"] in ("pending-confirmation", "pending-authority"):
+        if request.seat_fence_pending and selected is None:
+            if seat_snapshot is None:
+                _stale_confirmation()
+            operation["_memberSeat"] = _plain_seat(seat_snapshot)
         operation["phase"] = "orgfs-pending"
         atomic_json_write(path, operation)
 

@@ -4,16 +4,24 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
+import time
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.interface import (
     AdmissionSeats,
+    existing_seat_issuances,
+    mailbox_space_lock,
     matches_invitation_issuance,
+    read_issuance_state,
+    withdraw_seat_grants,
 )
 from mobe.core.runtime.ports import AllLocal, Op, Scope, TailnetPort
 from mobe.kernel import canonical_user_uri
 
 from ..org_admission import (
+    _AdmitFailure,
+    _admission_scope,
+    _local_owner_uris,
     admission_facade,
     admit_org_member,
     read_redemption_record,
@@ -21,6 +29,8 @@ from ..org_admission import (
     serialized_redemption,
     write_redemption_record,
 )
+
+from .seats import verified_seat_version
 
 
 def _authority(table):
@@ -85,7 +95,7 @@ def _seats(record) -> AdmissionSeats:
     )
 
 
-def _withdraw_seats(app, row) -> bool:
+def _withdraw_seats(app, service, row) -> bool:
     principal = canonical_user_uri(row["owner"])
     space, invite = row["spaceId"], row["inviteId"]
     with serialized_redemption(Path(app.mobe_home), space, invite, principal) as path:
@@ -98,7 +108,25 @@ def _withdraw_seats(app, row) -> bool:
             return False
         if record["state"] == "withdrawn":
             return True
-        _seats(record).withdraw(admission_facade(app))
+        network = row["tailnetId"]
+        home = Path(app.mobe_home)
+        fs = admission_facade(app)
+        same_seat = [
+            grant for grant in existing_seat_issuances(home, space, network, row["owner"])
+            if grant.get("seatWithdrawal") != "complete"
+            and all(grant["seatVersion"][key] == record[key] for key in ("aclSpaceId", "dirAddedAt", "aclAddedAt"))
+        ]
+        if same_seat:
+            directory, root, owner = _admission_scope(fs, space)
+            if (
+                (directory, root) != (space, network)
+                or owner not in _local_owner_uris(app)
+                or getattr(fs, "author", owner) != owner
+            ):
+                return False
+            scope = Scope(local_scope_id=directory, tailnet_id=root, owns_network=directory == root)
+            withdraw_seat_grants(home, service, service.bind(scope), same_seat, now_ms=int(time.time() * 1000))
+        _seats(record).withdraw(fs)
         write_redemption_record(path, {**record, "state": "withdrawn"})
         return True
 
@@ -122,9 +150,13 @@ def _apply(app, service: TailnetPort, table, row) -> None:
     member = _current_member(table, row)
     if member is None or not matches_invitation_issuance(Path(app.mobe_home), row):
         return
+    saved = read_issuance_state(Path(app.mobe_home), row["spaceId"], row["generation"])
+    seat = saved.get("seatVersion") if saved else None
+    if seat is not None and saved.get("seatWithdrawal"):
+        return
     root = row["spaceId"] == table.tailnet_id
     if row["state"] == "withdrawn" or (member.state == "tombstone" and root):
-        if not _withdraw_seats(app, row):
+        if seat is None and not _withdraw_seats(app, service, row):
             return
         if root and member.state == "active" and table.revision is not None:
             operation = redemption_key(row["generation"], row["inviteId"])
@@ -136,6 +168,19 @@ def _apply(app, service: TailnetPort, table, row) -> None:
             )
         return
     if member.state != "active":
+        return
+    if seat is not None:
+        try:
+            current = verified_seat_version(
+                app, space_id=row["spaceId"], tailnet_id=table.tailnet_id,
+                owner=member.owner, verified_sub=row["boundSubject"],
+            )
+        except _AdmitFailure as error:
+            if error.code not in ("MEMBER_CONFLICT", "INVITE_INVALID", "ORG_ACTION_NOT_AUTHORIZED"):
+                raise
+            current = None
+        if current != seat:
+            service.withdraw_invitation(table.tailnet_id, row["inviteId"], row["generation"])
         return
     result = admit_org_member(
         app,
@@ -175,7 +220,8 @@ def _scan_page(app, service: TailnetPort, initial, authority, after: str) -> str
                 if _authority(table) != authority or table.revision < initial.revision:
                     return ""
             try:
-                _apply(app, service, table, row)
+                with mailbox_space_lock(Path(app.mobe_home), row["spaceId"]):
+                    _apply(app, service, table, row)
             except Exception:
                 app._log("warn", "org", "org.invite_reconciliation_failed")
     return cursor

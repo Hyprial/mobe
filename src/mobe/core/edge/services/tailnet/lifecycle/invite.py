@@ -170,6 +170,8 @@ def invite_tailnet(
         "spaceId": grant.space_id,
         "expiresAtMs": grant.expires_at_ms,
     }
+    if grant.existing_member:
+        params["existingMember"] = True
     if is_bound:
         if (
             not _valid_utf8(grant.bound_owner, 1024)

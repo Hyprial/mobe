@@ -58,3 +58,4 @@
 {"v":8,"op":"org-member-admitted","requestId":"admit-1","code":""}
 {"v":8,"op":"invite-withdraw","requestId":"withdraw","params":{"tailnetId":"org-space","operationId":"op","inviteId":"invite-1"}}
 {"v":8,"op":"invite-decisions","requestId":"list","params":{"tailnetId":"org-space","token":"invalid"}}
+{"v":8,"op":"invite-create","requestId":"invite-existing-unbound","params":{"operationId":"invite-existing-invalid-1","tailnetId":"org-space","spaceId":"child-space","expiresAtMs":1793076000000,"existingMember":true}}
