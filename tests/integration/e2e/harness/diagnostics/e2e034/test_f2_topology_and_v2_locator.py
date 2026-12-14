@@ -387,7 +387,7 @@ def test_segment_s1_same_uid_root_and_inherited_child_owner_and_non_owner_and_co
                 peers = [daemons[n].node_id for n in sorted(joined_root) if n != self.name]
                 return _ps_snapshot(member_ready=True, assigned_peers=peers)
 
-            def command(self, *args: str) -> dict[str, Any]:
+            def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
                 if args[:2] == ("org", "create"):
                     root_name_box[0] = args[2]
                     joined_root.add(self.name)
@@ -556,7 +556,7 @@ def test_segment_s1_same_uid_root_and_inherited_child_owner_and_non_owner_and_co
                 _remote_port, fwd = exposed[str(params["name"])]
                 return {"service": {"localPort": fwd.port}}
             if method == "org.delete":
-                return {"ok": True}
+                return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-s1-del"}
             raise AssertionError(f"unexpected daemon_request: {method}")
 
         real_unreach = seg_core["probe_neighbors_unreachable"]
@@ -670,7 +670,7 @@ def test_segment_s4_uuid_group_locator_and_v1_boundary_refusal(
             peers = [daemons[n].node_id for n in sorted(joined) if n != self.name]
             return _ps_snapshot(member_ready=self.name in joined, assigned_peers=peers)
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
                 joined.add(self.name)
                 return {"ok": True, "devicePublished": True, "spaceId": S4_UUID}
@@ -729,7 +729,7 @@ def test_segment_s4_uuid_group_locator_and_v1_boundary_refusal(
             _remote_port, fwd = exposed[str(params["name"])]
             return {"service": {"localPort": fwd.port}}
         if method == "org.delete":
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-s4-del"}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
     def fake_registry_lookup(
@@ -879,7 +879,7 @@ def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawa
         def ps(self) -> dict[str, Any]:
             return _ps_snapshot(member_ready=self.name in active_root, assigned_peers=[])
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
                 root_name[0] = args[2]
                 active_root.add(self.name)
@@ -903,8 +903,10 @@ def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawa
             return {"orgs": [{"org": root_name[0], "spaceId": ROOT_UUID}] if daemon.name in active_root else []}
         if method == "org.create":
             return {"org": params["org"], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": ROOT_UUID, "devicePublished": True}
-        if method in ("org.request_policy.set", "org.delete"):
+        if method == "org.request_policy.set":
             return {"ok": True}
+        if method == "org.delete":
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-s5-del"}
         if method == "org.address":
             return {"address": _encode_v2(ROOT_UUID) if params["org"] == root_name[0] else _encode_v2(CHILD_UUID)}
         if method == "org.request":

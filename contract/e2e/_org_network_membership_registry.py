@@ -590,7 +590,7 @@ def confirmed_delete_on_authority(
             item=item,
             code="TEARDOWN_OUTCOME_UNKNOWN",
         ) from None
-    if not is_confirmed_delete_result(result):
+    if not is_confirmed_delete_result(result, expected_operation_id=op_id):
         raise TeardownOutcomeUnknown(
             "confirmed default org.delete did not return a confirmed completion result",
             step=step,
@@ -871,7 +871,7 @@ def finalize_segment_teardown(
     default_groups: tuple[tuple[int, list[tuple[str, Any]]], ...] = (),
     defaults_cleaned: bool = False,
     expected_uuid: str | None = None,
-    cleanup_org_fn: Callable[..., None] = cleanup_org_on_authority,
+    cleanup_org_fn: Callable[[Any, str], None] | None = None,
     mint_fn: Callable[..., str] | None = None,
     get_default_fn: Callable[..., tuple[int, dict[str, Any] | None]] | None = None,
     request_fn: Callable[..., dict[str, Any]] | None = None,
@@ -908,8 +908,8 @@ def finalize_segment_teardown(
 
     for auth_daemon, org_name in cleanup_orgs:
         try:
-            if getattr(cleanup_org_fn, "__name__", "") == "cleanup_org_on_authority":
-                cleanup_org_fn(auth_daemon, org_name, step=step, best_effort=True)
+            if cleanup_org_fn is None:
+                cleanup_org_on_authority(auth_daemon, org_name, step=step, best_effort=True, request_fn=request_fn)
             else:
                 cleanup_org_fn(auth_daemon, org_name)
         except Exception as error:

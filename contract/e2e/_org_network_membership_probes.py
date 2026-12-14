@@ -27,6 +27,7 @@
 
 from __future__ import annotations
 
+import inspect
 import runpy
 import secrets
 import subprocess
@@ -159,16 +160,16 @@ def raise_if_daemon_registry_fatal(
         ) from None
 
 
-def is_confirmed_delete_result(result: Any) -> bool:
-    """Return True only when a confirmed org.delete call returned an explicit completion result."""
+def is_confirmed_delete_result(result: Any, *, expected_operation_id: str | None = None) -> bool:
+    """Return True only for a complete, confirmed org.delete result echoing expected_operation_id."""
 
     if not isinstance(result, Mapping) or result.get("ok") is False:
         return False
-    if "phase" in result and result.get("phase") != "complete":
+    if result.get("phase") != "complete" or result.get("confirmed") is not True:
         return False
-    if "confirmed" in result and result.get("confirmed") is not True:
+    if expected_operation_id is not None and result.get("operationId") != expected_operation_id:
         return False
-    return result.get("phase") == "complete" or result.get("ok") is True
+    return True
 
 
 def daemon_request(
@@ -833,13 +834,38 @@ def configure_and_start_daemon(
         protected.add(address)
 
 
+def _command_supports_exits(command_fn: Any) -> bool:
+    try:
+        params = inspect.signature(command_fn).parameters
+    except (TypeError, ValueError):
+        return True
+    return "exits" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+
 def create_accepting_root_org(
     authority: IsolatedDaemon, org_name: str, *, protected: set[str], step: str,
 ) -> tuple[str, str]:
+    supports_exits = _command_supports_exits(authority.command)
     try:
-        created = authority.command("org", "create", org_name, "--json", exits=(0, 1))
-    except TypeError:
-        created = authority.command("org", "create", org_name, "--json")
+        if supports_exits:
+            created = authority.command("org", "create", org_name, "--json", exits=(0, 1))
+        else:
+            created = authority.command("org", "create", org_name, "--json")
+    except ScenarioTimeout:
+        raise
+    except Exception as error:
+        raise_if_daemon_registry_fatal(error, step=step, item="org.create", method="org.create")
+        if isinstance(error, (ScenarioFailure, RequestPortError)):
+            raise
+        raise RegistryOutcomeUnknown(
+            "org create outcome unknown after local dispatch error",
+            step=step, item="org.create", code="REGISTRY_OUTCOME_UNKNOWN", cause=error,
+        ) from None
+    if not isinstance(created, Mapping):
+        raise RegistryOutcomeUnknown(
+            "org create returned non-mapping result",
+            step=step, item="org.create", code="REGISTRY_OUTCOME_UNKNOWN",
+        )
     if created.get("ok") is not True or created.get("devicePublished") is not True:
         raw_code = created.get("code")
         if isinstance(raw_code, str) and raw_code:
@@ -894,7 +920,7 @@ def cleanup_org_on_authority(
         raise TeardownOutcomeUnknown(
             "confirmed org.delete did not establish its outcome", step=step, item="org.delete.confirm", code="TEARDOWN_OUTCOME_UNKNOWN",
         ) from None
-    if not is_confirmed_delete_result(result):
+    if not is_confirmed_delete_result(result, expected_operation_id=op_id):
         raise TeardownOutcomeUnknown(
             "confirmed org.delete did not return a confirmed completion result", step=step, item="org.delete.confirm", code="TEARDOWN_OUTCOME_UNKNOWN",
         )

@@ -278,6 +278,21 @@ def build_segment_exception_verdict(
         evidence["failedItem"] = getattr(error, "item", "check")
         evidence["code"] = getattr(error, "code", "FAILED")
         detail_val = getattr(error, "detail", "")
+        cause = getattr(error, "cause", None)
+        if isinstance(cause, BaseException) and not detail_val:
+            ctx = PathContext(
+                sidecar_binary=config.tailcat_binary,
+                labrelay_binary=config.labrelay_binary,
+                mobe_binary=executable,
+                evidence_dir=os.environ.get("MOBE_E2E_ARTIFACTS", "").strip() or None,
+                run_root=root,
+            )
+            cause_tokens = [f"cause={unexpected_code_fn(cause)}"]
+            if isinstance(cause, OSError):
+                cause_tokens.append(f"errno={sanitize_errno(cause.errno)}")
+                cause_tokens.append(f"role={classify_error_role(cause, ctx)}")
+            cause_tokens.append(format_unexpected_error_detail(error, ctx))
+            detail_val = " ".join(cause_tokens)
         if detail_val:
             evidence["detail"] = detail_val
         if stop_run:

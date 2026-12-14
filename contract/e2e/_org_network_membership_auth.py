@@ -140,6 +140,13 @@ class RegistryOutcomeUnknown(ScenarioFailure):
     stop_run: bool = True
     stop_reason: str = "registry_outcome_unknown"
 
+    def __init__(
+        self, message: str, *, step: str, item: str, code: str = "REGISTRY_OUTCOME_UNKNOWN",
+        detail: str = "", cause: BaseException | None = None,
+    ) -> None:
+        super().__init__(message, step=step, item=item, code=code, detail=detail)
+        self.cause = cause
+
 
 def unexpected_error_code(error: BaseException) -> str:
     """Derive a secret-free public failure code from any foreign exception."""

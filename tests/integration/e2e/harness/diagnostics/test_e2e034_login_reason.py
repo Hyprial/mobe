@@ -560,10 +560,10 @@ def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authori
             return {"ok": True}
         if method == "org.delete":
             if params.get("confirmed") is not True:
-                return {"operationId": "op-del-u0"}
+                return {"phase": "pending-confirmation", "operationId": "op-del-u0"}
             deleted_calls.append((daemon.name, str(params["org"])))
             active_by_tok["tok-0"] = None
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]}
         raise AssertionError(method)
 
     prot: set[str] = set()
@@ -649,24 +649,13 @@ def test_staging_login_requires_forwarding_on_and_pinned_labrelay_before_login(
     )
     script.chmod(0o700)
     derp = {"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": True}
-    daemon = runner["IsolatedDaemon"](
-        script,
-        tmp_path / "e2-d1",
-        "e2-d1",
-        listen="tcp/127.0.0.1:49010",
-        tailcat_forwarding=True,
-    )
+    daemon = runner["IsolatedDaemon"](script, tmp_path / "e2-d1", "e2-d1", listen="tcp/127.0.0.1:49010", tailcat_forwarding=True)
     login_fn = runner["staging_login_account"]
     auth_globals = login_fn.__globals__
     bootstrap_started: list[dict[str, Any]] = []
 
-    def fake_start_bootstrap(d: Any) -> Any:
-        bootstrap_started.append(dict(d.env))
-        return None
-
     def fake_read_identity(_home: Path) -> tuple[Any, Any, Any]:
-        recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
-        dev_id = recorded["node_id"]
+        dev_id = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))["node_id"]
         return (
             SimpleNamespace(owner="owner-zero", issuer=STAGING, user_id="ou_zero"),
             SimpleNamespace(owner="owner-zero", device_id=dev_id, client_public="", server_public=""),
@@ -674,33 +663,22 @@ def test_staging_login_requires_forwarding_on_and_pinned_labrelay_before_login(
         )
 
     monkeypatch.setitem(auth_globals, "read_onboarding_identity", fake_read_identity)
-    monkeypatch.setitem(auth_globals, "start_bootstrap_daemon_for_login", fake_start_bootstrap)
+    monkeypatch.setitem(auth_globals, "start_bootstrap_daemon_for_login", lambda d: bootstrap_started.append(dict(d.env)) or None)
     monkeypatch.setattr(daemon, "stop", lambda: None)
     monkeypatch.setattr(daemon, "wait_stopped", lambda: None)
     monkeypatch.setattr(daemon, "use_committed_tailcat_identity", lambda *_a, **_k: None)
 
     logged = login_fn(
-        daemon,
-        _profile(),
-        "/opt/mobe-tailcat",
-        _staging_account(runner, 0),
-        checked_result_fn=runner["checked_result"],
-        approve_fn=lambda *_a, **_k: None,
-        derp=derp,
-        keep_running=True,
+        daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+        checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_k: None, derp=derp, keep_running=True,
     )
-    assert logged.owner == "owner-zero"
-    assert len(bootstrap_started) == 1
+    assert logged.owner == "owner-zero" and len(bootstrap_started) == 1
     boot_env = bootstrap_started[0]
-    assert boot_env["MOBE_FORWARDING"] == "on"
-    assert boot_env["MOBE_ZENOH_LISTEN"].startswith("unixsock-stream/")
-    assert boot_env["MOBE_FORWARDING_INBOUND_TARGET"].startswith("unix:")
+    assert boot_env["MOBE_FORWARDING"] == "on" and boot_env.get("MOBE_OWNER") is None and boot_env.get("MOBE_NETWORK_ISOLATED") == "0"
+    assert boot_env["MOBE_ZENOH_LISTEN"].startswith("unixsock-stream/") and boot_env["MOBE_FORWARDING_INBOUND_TARGET"].startswith("unix:")
     assert json.loads(boot_env["MOBE_TAILCAT_DERP"]) == derp
-    assert boot_env.get("MOBE_OWNER") is None
-    assert boot_env.get("MOBE_NETWORK_ISOLATED") == "0"
     recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
-    assert recorded["forwarding"] == "on"
-    assert json.loads(recorded["derp"]) == derp
+    assert recorded["forwarding"] == "on" and json.loads(recorded["derp"]) == derp
 
 
 @pytest.mark.parametrize("trigger_kind", ["http_500", "missing_table", "login_org_registry_unavailable"])
@@ -797,7 +775,7 @@ def test_fatal_teardown_after_nonfatal_primary_stops_later_segments_and_skips_re
         def __init__(self, _exe: Path, root: Path, name: str, **_kw: Any) -> None:
             self.root, self.name, self.node_id, self.env = root, name, name, {}
             self.root.mkdir(parents=True, exist_ok=True)
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, **_kw: Any) -> dict[str, Any]:
             raise runner["ScenarioFailure"]("nonfatal root create error", step="step2", item="org.create", code="ORG_CREATE_FAILED")
         def stop(self) -> None:
             stopped_daemons.append(self.name)
@@ -903,13 +881,14 @@ def test_s2_concurrent_login_prioritizes_fatal_registry_error_and_skips_teardown
         assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "stopped-after=S2" in by_seg[rem]
 
 
+@pytest.mark.parametrize("confirm_mode", ["exception", "incomplete_ok", "incomplete_phase_only"])
 def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good_control(
-    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+    capsys: pytest.CaptureFixture[str], confirm_mode: str,
 ) -> None:
     env = _valid_env(tmp_path)
     artifacts = _apply_env(monkeypatch, env, tmp_path)
-    main_globals = runner["main"].__globals__
-    core_globals = main_globals["run_s1"].__globals__
+    main_globals, core_globals = runner["main"].__globals__, runner["main"].__globals__["run_s1"].__globals__
     probes_globals = core_globals["cleanup_org_on_authority"].__globals__
     reg_globals = core_globals["finalize_segment_teardown"].__globals__
     later_called, stopped_daemons, default_reads, labrelay_stopped = [], [], [0], [False]
@@ -931,6 +910,10 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
         if m == "org.delete" and not p.get("confirmed"):
             return {"phase": "pending-confirmation", "operationId": "op-ambig-1"}
         if m == "org.delete" and p.get("confirmed") is True:
+            if confirm_mode == "incomplete_ok":
+                return {"ok": True}
+            if confirm_mode == "incomplete_phase_only":
+                return {"phase": "complete", "operationId": "op-ambig-1"}
             raise RequestPortError("ORGFS_ERROR", "local tombstone flush failed secret-ambig-99")
         return {"ok": True}
 
@@ -962,31 +945,48 @@ def test_ambiguous_confirmed_delete_stops_with_teardown_outcome_unknown_and_good
     by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
     assert by_seg["S1"].startswith("RESULT S1 FAIL ")
     for rem in ("S3", "S4", "S5", "S6"):
-        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "TEARDOWN_OUTCOME_UNKNOWN" in by_seg[rem] and "stopped-after=S1" in by_seg[rem]
-        assert "REGISTRY_UNAVAILABLE" not in by_seg[rem]
+        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "TEARDOWN_OUTCOME_UNKNOWN" in by_seg[rem] and "stopped-after=S1" in by_seg[rem] and "REGISTRY_UNAVAILABLE" not in by_seg[rem]
     ev_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
     ev = json.loads(ev_text)
     assert ev.get("stopReason") == "teardown_outcome_unknown" and ev["S1"].get("cleanupIncomplete") is True
     for bad in ("secret-ambig-99", "5xx", "tok-am-0", "tok-am-1"):
         assert bad not in out.lower() and bad not in ev_text.lower()
+    if confirm_mode != "exception":
+        return
 
     fake_a = _FakeS1(Path(sys.executable), tmp_path / "ctrl", "ctrl")
-    for bad_res in ({"ok": False}, {"phase": "tailnet-pending", "orgfsMarked": True}, {}):
-        with pytest.raises(runner["ScenarioFailure"]) as bad_err:
-            probes_globals["cleanup_org_on_authority"](
-                fake_a, "g-x", request_fn=lambda _d, m, p, _r=bad_res, **_k: {"operationId": "op-1"} if m == "org.delete" and not p.get("confirmed") else (_r if m == "org.delete" else {"ok": True}),
-            )
-        assert bad_err.value.code == "TEARDOWN_OUTCOME_UNKNOWN" and getattr(bad_err.value, "stop_run", False) is True
+    bad_shapes = (
+        {"ok": True}, {"ok": False}, {"phase": "complete"}, {"confirmed": True, "operationId": "op-1"},
+        {"phase": "complete", "confirmed": False, "operationId": "op-1"},
+        {"phase": "complete", "confirmed": True, "ok": False, "operationId": "op-1"},
+        {"phase": "complete", "confirmed": True},
+        {"phase": "complete", "confirmed": True, "operationId": "op-wrong"},
+        {"phase": "tailnet-pending", "confirmed": True, "operationId": "op-1"}, {},
+    )
+    for bad_res in bad_shapes:
+        def _bad_rpc(_d: Any, m: str, p: dict[str, Any], _r: dict[str, Any] = bad_res, **_k: Any) -> dict[str, Any]:
+            return {"phase": "pending-confirmation", "operationId": "op-1"} if m == "org.delete" and not p.get("confirmed") else (_r if m == "org.delete" else {"ok": True})
+        for fn in (lambda r: probes_globals["cleanup_org_on_authority"](fake_a, "g-x", request_fn=r), lambda r: reg_globals["confirmed_delete_on_authority"](fake_a, "g-x", step="td", item="del", request_fn=r)):
+            with pytest.raises(runner["ScenarioFailure"]) as bad_err:
+                fn(_bad_rpc)
+            assert bad_err.value.code == "TEARDOWN_OUTCOME_UNKNOWN" and getattr(bad_err.value, "stop_run", False) is True
     with pytest.raises(runner["ScenarioFailure"]) as prev_err:
         probes_globals["cleanup_org_on_authority"](fake_a, "g-x", request_fn=lambda _d, m, p, **_k: (_ for _ in ()).throw(RequestPortError("ORG_NOT_FOUND", "gone")) if m == "org.delete" else {"ok": True})
     assert prev_err.value.code != "TEARDOWN_OUTCOME_UNKNOWN" and getattr(prev_err.value, "stop_run", False) is False
     probes_globals["cleanup_org_on_authority"](fake_a, "g-x", best_effort=True, request_fn=lambda _d, m, p, **_k: (_ for _ in ()).throw(RequestPortError("ORG_NOT_FOUND", "gone")) if m == "org.delete" else {"ok": True})
     def _good_rpc(_d: Any, m: str, p: dict[str, Any], **_k: Any) -> dict[str, Any]:
-        if m == "org.delete" and not p.get("confirmed"):
-            return {"phase": "pending-confirmation", "operationId": "op-ok"}
-        if m == "org.delete":
-            return {"phase": "complete", "confirmed": True, "operationId": "op-ok"}
-        return {"ok": True}
-
+        return {"phase": "pending-confirmation", "operationId": "op-ok"} if m == "org.delete" and not p.get("confirmed") else ({"phase": "complete", "confirmed": True, "operationId": "op-ok"} if m == "org.delete" else {"ok": True})
     probes_globals["cleanup_org_on_authority"](fake_a, "g-ok", request_fn=_good_rpc)
     reg_globals["confirmed_delete_on_authority"](fake_a, "g-ok", step="td", item="del", request_fn=_good_rpc)
+
+    for exc_to_raise in (TypeError("post-dispatch secret-create-leak"), AssertionError("exited 2 stdout='secret-create-leak'")):
+        dispatches = [0]
+        class _SingleCreate:
+            def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
+                _ = (args, exits)
+                dispatches[0] += 1
+                raise exc_to_raise
+        with pytest.raises(runner["ScenarioFailure"]) as cr_err:
+            probes_globals["create_accepting_root_org"](_SingleCreate(), "g-once", protected=set(), step="s1")
+        assert dispatches[0] == 1 and cr_err.value.code == "REGISTRY_OUTCOME_UNKNOWN" and getattr(cr_err.value, "stop_run", False) is True
+        assert "secret-create-leak" not in str(cr_err.value) and "secret-create-leak" not in cr_err.value.detail

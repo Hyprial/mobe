@@ -221,7 +221,7 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
             peers = [d.node_id for n, d in daemons.items() if n != self.name]
             return _ps_snapshot(member_ready=True, assigned_peers=peers)
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:3] == ("org", "context", "import"):
                 text = Path(args[3]).read_text(encoding="utf-8")
                 pub_m = re.search(r"publisher:\s*(\S+)", text)
@@ -263,9 +263,9 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
             return {"ok": True}
         if method == "org.delete":
             if params.get("confirmed") is not True:
-                return {"operationId": "op-s2-del"}
+                return {"phase": "pending-confirmation", "operationId": "op-s2-del"}
             default_deleted_on.append(daemon.name)
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
     monkeypatch.setitem(seg_globals, "IsolatedDaemon", _FakeS2Daemon)
@@ -383,7 +383,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
             peers = [daemons[n].node_id for n in sorted(active_root) if n != self.name]
             return _ps_snapshot(member_ready=True, assigned_peers=peers)
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
                 root_name[0] = args[2]
                 active_root.add(self.name)
@@ -502,7 +502,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
             cands = [{"source": src, "publisher": pub, "version": ver} for n, (src, pub, ver) in seeded.items() if n in active_root and n != daemon.name]
             return {"receivedCount": len(cands), "candidates": cands}
         if method == "org.delete":
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-del"}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
     real_unreach = seg_core["probe_neighbors_unreachable"]
@@ -572,7 +572,7 @@ def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal
         def ps(self) -> dict[str, Any]:
             return _ps_snapshot(member_ready=True, assigned_peers=[])
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
                 return {"ok": True, "devicePublished": True, "spaceId": GROUP_UUID}
             raise AssertionError(f"unexpected CLI command: {args}")
@@ -633,7 +633,7 @@ def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal
             u2_in_group[0] = False
             return {"phase": "complete", "operationId": "op-s3-rm", "tailnetUnchanged": False}
         if method == "org.delete":
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-del"}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
     def fake_detach(daemon: Any) -> None:
@@ -733,7 +733,7 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
             peers = [daemons[t].node_id for t in slot_map.get(self.name, []) if t in joined and t in daemons]
             return _ps_snapshot(member_ready=True, assigned_peers=peers)
 
-        def command(self, *args: str) -> dict[str, Any]:
+        def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
                 org_name_box[0] = args[2]
                 joined.add(self.name)
@@ -808,7 +808,7 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
                 return {"text": "{}"}
             raise RequestPortError("unknown-doc", "absent")
         if method == "org.delete":
-            return {"ok": True}
+            return {"phase": "complete", "confirmed": True, "operationId": params["operationId"]} if params.get("confirmed") is True else {"phase": "pending-confirmation", "operationId": "op-del"}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
     real_unreach = seg_reg["probe_neighbors_unreachable"]

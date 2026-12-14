@@ -152,7 +152,8 @@ def _finalize_reg_teardown(
     return finalize_segment_teardown(
         verdict, evidence, tracker=tracker, config=config, protected=protected, step=step,
         cleanup_orgs=cleanup_orgs, default_groups=default_groups, defaults_cleaned=defaults_cleaned,
-        expected_uuid=expected_uuid, cleanup_org_fn=cleanup_org_on_authority,
+        expected_uuid=expected_uuid,
+        cleanup_org_fn=lambda auth, org: cleanup_org_on_authority(auth, org, step=step, best_effort=True),
         mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default, request_fn=daemon_request,
     )
 
