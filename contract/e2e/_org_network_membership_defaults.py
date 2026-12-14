@@ -9,11 +9,17 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from _org_network_membership_auth import (
+_SIBLINGS = str(Path(__file__).resolve().parent)
+if _SIBLINGS not in sys.path:
+    sys.path.insert(0, _SIBLINGS)
+
+from _org_network_membership_auth import (  # noqa: E402
     RegistryFatalFailure,
     ScenarioFailure,
     StagingAccount,
@@ -21,16 +27,16 @@ from _org_network_membership_auth import (
     default_http_request,
     read_membership_store,
 )
-from _org_network_membership_login_reason import format_approval_failure_detail
-from _org_network_membership_probes import (
+from _org_network_membership_login_reason import format_approval_failure_detail  # noqa: E402
+from _org_network_membership_probes import (  # noqa: E402
     ScenarioTimeout,
     daemon_request,
     is_confirmed_delete_result,
     is_daemon_registry_fatal,
     raise_if_daemon_registry_fatal,
 )
-from _org_network_membership_topology import is_canonical_uuid4
-from mobe.kernel import is_user_id_segment
+from _org_network_membership_topology import is_canonical_uuid4  # noqa: E402
+from mobe.kernel import is_user_id_segment  # noqa: E402
 
 
 def mint_mobe_access_token(*args: Any, **kwargs: Any) -> str:
