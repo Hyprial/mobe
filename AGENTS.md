@@ -231,7 +231,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 ## 登录服务（BetterAuth）的改动放在独立仓库
 
 BetterAuth 服务端（登录、签发、org.request 信箱等）不在本仓库，在内部 Forgejo 仓库
-`Infrastructure/hyprial-betterauth`（owner 2026-12-14）。
+`Infrastructure` 组下的 BetterAuth 服务仓库（仓库名以 `-betterauth` 结尾；owner 2026-12-14）。
 
 - 设计需要服务端能力时，先在该仓库查现状（源码、`README.md`、`docs/runbook.md`、已合入 PR），
   不在本仓库凭空设计一个“新服务端”。例：org.request 信箱已于 2026-12-09 在该仓库实现并上线。
