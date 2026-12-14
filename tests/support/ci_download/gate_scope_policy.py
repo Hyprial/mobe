@@ -22,8 +22,8 @@ a publication, so the registered job grants of the release workflows require a
 workflow that only workflow_dispatch can start (020d635ac1 and 54f01b15fa,
 2026-12-05; extended 2026-12-09 per owner ruling for package-clients.yml's
 release job, which publishes candidate/signed prereleases with contents: write
-only on refs/heads/dev). The id-token and statuses grants above are registered
-separately.
+only on refs/heads/dev after admit and manifest succeed). The id-token and
+statuses grants above are registered separately.
 
 S4a macOS formal signing (owner 2026-12-09 ruling; communicator runner
 constraints): only package-clients.yml::desktop-macos-signed may target the
@@ -379,6 +379,11 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     guard = "github.ref == 'refs/heads/dev'"
     if (name, job_name) == ("pypi-publish.yml", "candidate"):
         guard += " && inputs.target == 'candidate'"
+    if (name, job_name) == ("package-clients.yml", "release"):
+        guard = (
+            "always() && needs.admit.result == 'success' && "
+            f"needs.manifest.result == 'success' && {guard}"
+        )
     if job_name in {"tags", "releases", "dispatch", "publish"}:
         guard += " && !inputs.dry_run"
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard

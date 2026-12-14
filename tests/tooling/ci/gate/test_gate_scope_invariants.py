@@ -574,3 +574,29 @@ def test_nightly_promote_grants_apply_to_the_two_registered_jobs_only():
         "if", "github.ref == 'refs/heads/dev' && !inputs.dry_run && needs.promote.outputs.promoted != ''"))
     assert offenders(lambda doc: doc["jobs"].__setitem__("promote", doc["jobs"].pop("admit")))
     assert scope.job_permission_offenders(document, "nightly-full.yml")
+
+
+def test_package_clients_release_requires_successful_admit_and_manifest():
+    name = "package-clients.yml"
+    document = TREE[name]
+    release = document["jobs"]["release"]
+    required_checks = (
+        "always()",
+        "needs.admit.result == 'success'",
+        "needs.manifest.result == 'success'",
+        "github.ref == 'refs/heads/dev'",
+    )
+
+    assert release["needs"] == ["admit", "manifest"]
+    assert release["if"] == " && ".join(required_checks)
+    assert scope.job_permission_offenders(document, name) == []
+
+    altered = copy.deepcopy(document)
+    for missing in required_checks:
+        altered["jobs"]["release"]["if"] = " && ".join(
+            check for check in required_checks if check != missing
+        )
+        assert any(
+            "job release permissions grants contents: write" in str(finding)
+            for finding in scope.job_permission_offenders(altered, name)
+        ), missing

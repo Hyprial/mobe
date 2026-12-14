@@ -26,19 +26,19 @@
       "path": "tests/tooling/release/shell/daemon/test_smoke_cleanup.py",
       "kind": "file",
       "needs": ["macos-bundle"],
-      "evidence": "tests/tooling/release/shell/daemon/test_smoke_cleanup.py:35 loads smoke_bundle directly; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:130 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
+      "evidence": "tests/tooling/release/shell/daemon/test_smoke_cleanup.py:35 loads smoke_bundle directly; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:134 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
     },
     {
       "path": "tests/tooling/release/shell/daemon/test_smoke_daemon.py",
       "kind": "file",
       "needs": ["macos-bundle"],
-      "evidence": "tests/tooling/release/shell/daemon/test_smoke_daemon.py:157 loads smoke_bundle; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:130 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
+      "evidence": "tests/tooling/release/shell/daemon/test_smoke_daemon.py:152 loads smoke_bundle; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:134 reads signal.SIGHUP, which does not exist on Windows; the fixture parent in tests/tooling/release/shell/daemon/conftest.py:18 creates its root under /tmp"
     },
     {
       "path": "tests/tooling/release/shell/daemon/test_smoke_interrupt.py",
       "kind": "file",
       "needs": ["macos-bundle"],
-      "evidence": "tests/tooling/release/shell/daemon/test_smoke_interrupt.py:71 evaluates signal.SIGHUP in a parametrize decorator, so importing the file fails on Windows; tests/tooling/release/shell/daemon/test_smoke_interrupt.py:58 calls load inside the generated runner; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:130 reads signal.SIGHUP, which does not exist on Windows"
+      "evidence": "tests/tooling/release/shell/daemon/test_smoke_interrupt.py:71 evaluates signal.SIGHUP in a parametrize decorator, so importing the file fails on Windows; tests/tooling/release/shell/daemon/test_smoke_interrupt.py:58 calls load inside the generated runner; tests/tooling/release/shell/support.py:25 executes modules loaded this way, whose module-level line packaging/clients/smoke_bundle.py:134 reads signal.SIGHUP, which does not exist on Windows"
     }
   ]
 }
