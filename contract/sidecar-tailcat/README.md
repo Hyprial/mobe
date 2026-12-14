@@ -20,7 +20,9 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 `invite-withdraw` 接受 `operationId`、`tailnetId`、`inviteId` 和 `generation`，返回 `withdrawn`、`consumed` 及原决定标识和消费信息。先撤回则拒绝兑换，先兑换则保留消费身份供组织层对账。组织维护任务核对当前名册，按代次写入目录和 ACL 或撤销对应授权。独立的 `org-admission-read` 仍用于描述读取。升级前请阅读 [v8 指南](../../docs/guides/migration-sidecar-protocol-v8.md)。
 
-同一子组织已有该成员或设备的已兑换决定时，另一张邀请返回 `MEMBER_CONFLICT`，新邀请保持未消费。确认移除子组织成员时，组织层先定位原决定，移除目录和 ACL 席位，再按邀请和代次下推撤回。收到撤回确认后可用新邀请重新加入。子组织撤回不改根网名册，根网设备被撤销也不自动删除子组织席位。
+权威端本机 stdio 的 `invite-create.params.existingMember` 为可选布尔字段。省略等同于 `false`，沿用普通准入；`true` 要求同时提供有效的 `boundOwner`、`boundSubject` 和 `boundClientPublic`。权威核验签发方证明和设备公钥，将已验证的账号绑定到当前目录和 ACL 席位（隐式 owner 席位绑定到已提交的权威身份），再签发邀请。兑换只添加设备，保留原席位和角色。同一 `operationId` 重放时切换模式返回 `OPERATION_CONFLICT`；字段类型无效或绑定不完整返回 `BAD_REQUEST`。启用调用端前需要部署支持此字段的 sidecar。
+
+普通邀请在用户名已有席位时返回 `MEMBER_CONFLICT`。两种模式都拒绝对子组织重复授权同一设备，且子组织兑换仍要求该设备已是根网活动成员，并通过已绑定的 peer 验证。移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样；sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
 
 未消费的邀请到期后，读取结果为 `expired`，存储不变，消费身份必须为空。
 

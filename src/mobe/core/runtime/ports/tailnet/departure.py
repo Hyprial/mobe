@@ -88,6 +88,8 @@ class RevokeRequest:
     selected_device_ids: tuple[str, ...] | None = None
     reason: str = "operator-removal"
     document_confirmed: bool = False
+    seat_fence_pending: bool = False
+    seat_fence_revision: int | None = None
 
     def __post_init__(self) -> None:
         if self.selected_device_ids is not None:

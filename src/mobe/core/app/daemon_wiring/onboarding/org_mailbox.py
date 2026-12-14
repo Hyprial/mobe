@@ -42,9 +42,20 @@ class OrgRequestAdmission:
         self._request_mailboxes: dict[tuple, object] = {}
         self.authority_ports = RequestMailboxPorts(
             mailbox=mailbox_factory(app.mobe_home, self.principal),
-            verifier=verifier, issuer=org_credential_issuer_for_app(app), precheck=self,
+            verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
             deployed_issuer=lambda: app.user_issuer,
         )
+
+    def seat_version(self, **fields):
+        from mobe.core.app.application.netendpoints.org_admission import _AdmitFailure
+        from mobe.core.app.application.netendpoints.reconciliation.seats import verified_seat_version
+
+        try:
+            return "", verified_seat_version(self.app, **fields)
+        except _AdmitFailure as error:
+            return error.code, None
+        except (OSError, ValueError):
+            return "AUTHORITY_UNREACHABLE", None
 
     def precheck_admission(self, *, org, space_id, tailnet_id, owner, verified_sub):
         from mobe.core.app.application.netendpoints.org_admission import precheck_org_member_admission

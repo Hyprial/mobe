@@ -444,9 +444,12 @@ class TailnetService:
                 "Invalid invitation decisions.", code="INVALID_STATUS"
             ) from error
 
-    def withdraw_invitation(
+    def withdraw_invitation(self, tailnet_id: str, invite_id: str, generation: str) -> None:
+        self.withdraw_invitation_receipt(tailnet_id, invite_id, generation)
+
+    def withdraw_invitation_receipt(
         self, tailnet_id: str, invite_id: str, generation: str
-    ) -> None:
+    ) -> dict[str, str]:
         digest = hashlib.sha256(
             f"{tailnet_id}\0{invite_id}\0{generation}".encode()
         ).hexdigest()
@@ -475,6 +478,7 @@ class TailnetService:
             _page({"decisions": [row], "next": ""}, tailnet_id, "")
         except (TypeError, ValueError) as error:
             raise ForwardingSidecarError("Invalid withdrawal receipt.", code="INVALID_STATUS") from error
+        return row
 
     def revoke_withdrawn_device(
         self, tailnet_id: str, device_id: str, revision: int, op: Op

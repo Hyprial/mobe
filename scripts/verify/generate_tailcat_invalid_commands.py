@@ -210,6 +210,17 @@ def iter_lines() -> Iterator[str]:
         "invite-decisions", requestId="list", params={"tailnetId": "org-space", "token": "invalid"}
     )
 
+    yield command(
+        "invite-create", requestId="invite-existing-unbound",
+        params={
+            "operationId": "invite-existing-invalid-1",
+            "tailnetId": "org-space",
+            "spaceId": "child-space",
+            "expiresAtMs": EXPIRES_AT_MS,
+            "existingMember": True,
+        },
+    )
+
 
 def render_bytes() -> bytes:
     return ("\n".join(iter_lines()) + "\n").encode("utf-8")

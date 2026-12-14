@@ -376,8 +376,10 @@ def execute_confirmed_deletion(
 ) -> dict[str, Any]:
     """Run the journaled deletion phases for an already-confirmed operation."""
 
+    from ..request.store import existing_seat_issuances
     from ..service import OrgNetworkError
     from ..state import finish_org_create
+    from ..tailnet.seat_fence import withdraw_seat_grants
 
     path = deletion_journal_path(service._home, org)
     space_id = operation["spaceId"]
@@ -386,6 +388,28 @@ def execute_confirmed_deletion(
         operation["phase"] = "orgfs-pending"
         _durable_write(path, operation)
     if operation["phase"] == "orgfs-pending":
+        owns_network = "inheritedTailnet" not in operation
+        root = space_id if owns_network else operation["inheritedTailnet"]
+        if not owns_network and (
+            not isinstance(root, str) or not root or root.strip() != root or root == space_id
+        ):
+            raise OrgNetworkError("AUTHORITY_UNREACHABLE", "Could not settle the seat invitation. Retry deletion.")
+        rows = list(existing_seat_issuances(service._home, space_id, root))
+        if rows:
+            target = service._bind_scope(
+                Scope(local_scope_id=space_id, tailnet_id=root, owns_network=owns_network)
+            )
+            try:
+                revision = withdraw_seat_grants(
+                    service._home, service._tailnet_port(), target, rows,
+                    now_ms=int(service._now().timestamp() * 1000), planned=operation.get("deviceIds", ()),
+                )
+            except OrgNetworkError as error:
+                if error.code == "MEMBER_CONFLICT":
+                    raise OrgNetworkError("AUTHORITY_UNREACHABLE", "Could not settle the seat invitation. Retry deletion.") from error
+                raise
+            if revision is not None and revision != operation.get("expectedRevision"):
+                _record_conflict(path, operation, org)
         if service._org_state(org) != "deleted":
             service._store.put_org_meta(
                 org,
@@ -511,10 +535,16 @@ def delete_org(
 
     if not confirmed:
         return org_delete(service, org, confirmed=False)
-    operation = org_delete(
-        service, org, confirmed=True, operation_id=operation_id or ""
-    )
-    return execute_confirmed_deletion(service, org, operation)
+    from ..request.store import MailboxStoreError, mailbox_space_lock
+    from ..service import OrgNetworkError
+
+    space = service._require_space(org)
+    try:
+        with mailbox_space_lock(service._home, space.space_id):
+            operation = org_delete(service, org, confirmed=True, operation_id=operation_id or "")
+            return execute_confirmed_deletion(service, org, operation)
+    except MailboxStoreError as error:
+        raise OrgNetworkError("AUTHORITY_UNREACHABLE", "Could not resolve the seat journal. Retry deletion.") from error
 
 
 def depart_deleted_org(service: Any, org: str, space: Any) -> dict[str, Any] | None:

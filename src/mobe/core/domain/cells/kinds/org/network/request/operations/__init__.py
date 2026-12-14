@@ -90,12 +90,14 @@ def join_approved_request(app: Any, link: str) -> dict:
     return ipc.ipc_org_join(app, {"link": link})
 
 
-def org_credential_issuer_for_app(app: Any):
+def org_credential_issuer_for_app(app: Any, *, seat_version=None):
     """The authority-side credential issuer bound to this daemon's org network service."""
 
     from ... import ipc
 
-    return build_org_credential_issuer(app, service_factory=lambda: ipc._request_service(app))
+    return build_org_credential_issuer(
+        app, service_factory=lambda: ipc._request_service(app), seat_version=seat_version,
+    )
 
 
 __all__ = ["matches_invitation_issuance", "ipc_org_address", "ipc_org_request_policy_set", "join_approved_request", "org_credential_issuer_for_app"]

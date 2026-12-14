@@ -307,6 +307,7 @@ class InviteGrant:
     bound_owner: str | None = None
     bound_subject: str | None = None
     bound_client_public: str | None = None
+    existing_member: bool = False
 
     def __post_init__(self) -> None:
         bound = (
@@ -315,7 +316,7 @@ class InviteGrant:
             self.bound_client_public,
         )
         present = sum(value is not None for value in bound)
-        if present not in (0, 3):
+        if type(self.existing_member) is not bool or present not in (0, 3) or (self.existing_member and present != 3):
             raise ValueError(
                 "InviteGrant bound fields must all be set together or all None"
             )

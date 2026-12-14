@@ -23,6 +23,11 @@
 #   authority calls, effect lane joins) run on the caller's thread between
 #   the turns; the second turn records `complete`. The caller still gets
 #   `complete` from one org.leave call.
+# - Removal, deletion and leave-request processing take the mailbox seat
+#   fence on the caller's thread. Create and applying repair also run there
+#   because they share the create lock with deletion. The caller-side lock
+#   orders these operations through their actor-owned projection and snapshot
+#   updates. Device projection runs in a turn before its journal ack.
 """Per-org ``OrgCellActor`` wrapping org membership/network services and roster state."""
 
 from __future__ import annotations
@@ -30,7 +35,8 @@ from __future__ import annotations
 import hashlib
 import json
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,6 +124,7 @@ class OrgCellActor:
         self._stop_timeout_s = stop_timeout_s
         self._guard = threading.RLock()
         self._fallback_lock = threading.RLock()
+        self._mutation_lock = threading.Lock()
         self._running_thread_id: int | None = None
         self._active_calls = 0
         self._closed = False
@@ -189,6 +196,22 @@ class OrgCellActor:
     def _closed_error(self) -> OrgNetworkError:
         return OrgNetworkError("unavailable", f"org cell actor for {self._org!r} is closed")
 
+    def _timeout_error(self) -> OrgNetworkError:
+        return OrgNetworkError(
+            ipc_errors.ORG_ACTOR_TIMEOUT,
+            f"org cell actor for {self._org!r} did not respond in time",
+            {"org": self._org, "timeoutSeconds": self._call_timeout_s},
+        )
+
+    @contextmanager
+    def _serialize_mutation(self) -> Iterator[None]:
+        if not self._mutation_lock.acquire(timeout=self._call_timeout_s):
+            raise self._timeout_error()
+        try:
+            yield
+        finally:
+            self._mutation_lock.release()
+
     def _run_command(self, cell: Any, fn: Callable[[], Any]) -> Any:
         cmd = _RunCommand(fn=fn)
         admission = cell.tell(cmd)
@@ -201,11 +224,7 @@ class OrgCellActor:
                 {"org": self._org},
             )
         if not cmd.done.wait(timeout=self._call_timeout_s):
-            raise OrgNetworkError(
-                ipc_errors.ORG_ACTOR_TIMEOUT,
-                f"org cell actor for {self._org!r} did not respond in time",
-                {"org": self._org, "timeoutSeconds": self._call_timeout_s},
-            )
+            raise self._timeout_error()
         if cmd.error is not None:
             raise cmd.error
         return cmd.outcome
@@ -307,20 +326,26 @@ class OrgCellActor:
         return self._dispatch(_op)
 
     def org_create(self, *, parent: str | None = None) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
+        with self._serialize_mutation():
+            service = self._dispatch(self._service_factory)
             result = (
-                self._service_factory().create(self._org, parent=parent)
+                service.create(self._org, parent=parent)
                 if parent is not None
-                else self._service_factory().create(self._org)
+                else service.create(self._org)
             )
-            self._refresh_snapshot(retired=False)
+            self._dispatch(lambda: self._refresh_snapshot(retired=False))
             return result
 
-        return self._dispatch(_op)
-
     def org_repair(self, *, apply: bool = False) -> dict[str, Any]:
+        if apply:
+            with self._serialize_mutation():
+                service = self._dispatch(self._service_factory)
+                result = service.repair(self._org, apply=True)
+                self._dispatch(lambda: self._refresh_snapshot(retired=False))
+                return result
+
         def _op() -> dict[str, Any]:
-            result = self._service_factory().repair(self._org, apply=apply)
+            result = self._service_factory().repair(self._org, apply=False)
             self._refresh_snapshot(retired=False)
             return result
 
@@ -399,16 +424,7 @@ class OrgCellActor:
         operation_id: str | None = None,
         device_ids: list[str] | None = None,
     ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            snapshot = self._refresh_snapshot()
-            result = self._service_factory().remove(
-                self._org,
-                user,
-                confirmed=confirmed,
-                operation_id=operation_id,
-                device_ids=device_ids,
-                project_devices=self._remove_revoked_roster_devices if snapshot.writable else None,
-            )
+        def _complete(result: dict[str, Any]) -> None:
             snapshot = self._refresh_snapshot()
             space_id = result.get("spaceId") or snapshot.space_id
             if (
@@ -425,9 +441,24 @@ class OrgCellActor:
                     username=user,
                 )
                 self._refresh_snapshot()
+
+        with self._serialize_mutation():
+            snapshot, service = self._dispatch(
+                lambda: (self._refresh_snapshot(), self._service_factory())
+            )
+            result = service.remove(
+                self._org,
+                user,
+                confirmed=confirmed,
+                operation_id=operation_id,
+                device_ids=device_ids,
+                project_devices=self._project_revoked_roster_devices if snapshot.writable else None,
+            )
+            self._dispatch(lambda: _complete(result))
             return result
 
-        return self._dispatch(_op)
+    def _project_revoked_roster_devices(self, space_id: str, receipt: Mapping[str, Any]) -> None:
+        self._dispatch(lambda: self._remove_revoked_roster_devices(space_id, receipt))
 
     def _remove_revoked_roster_devices(self, space_id: str, receipt: Mapping[str, Any]) -> None:
         """Remove device proofs matched to the completed Tailnet operation."""
@@ -464,17 +495,17 @@ class OrgCellActor:
         confirmed: bool = False,
         operation_id: str | None = None,
     ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            result = self._service_factory().delete(
-                self._org, confirmed=confirmed, operation_id=operation_id
-            )
+        def _complete(result: dict[str, Any]) -> None:
             space_id = result.get("spaceId")
             if result.get("phase") == "complete" and isinstance(space_id, str) and space_id:
                 retire_owner_org_cell(self._app, org=self._org, space_id=space_id)
             self._refresh_snapshot(retired=result.get("phase") == "complete")
-            return result
 
-        return self._dispatch(_op)
+        with self._serialize_mutation():
+            service = self._dispatch(self._service_factory)
+            result = service.delete(self._org, confirmed=confirmed, operation_id=operation_id)
+            self._dispatch(lambda: _complete(result))
+            return result
 
     def org_network(self, *, claim_missing: Callable[[], bool] | None = None) -> dict[str, Any]:
         caller = threading.get_ident()
@@ -523,9 +554,7 @@ class OrgCellActor:
         self._dispatch(_op)
 
     def org_process_leave_requests(self) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            service = self._service_factory()
-            result = service.process_leave_requests(self._org)
+        def _complete(result: dict[str, Any]) -> None:
             snapshot = self._refresh_snapshot()
             if snapshot.writable and snapshot.space_id is not None:
                 for item in result.get("processed", []):
@@ -537,9 +566,12 @@ class OrgCellActor:
                             username=str(item.get("user") or ""),
                         )
             self._refresh_snapshot()
-            return result
 
-        return self._dispatch(_op)
+        with self._serialize_mutation():
+            service = self._dispatch(self._service_factory)
+            result = service.process_leave_requests(self._org)
+            self._dispatch(lambda: _complete(result))
+            return result
 
     def _local_exclusion_store(self) -> tuple[OrgCellActorSnapshot, Any]:
         from mobe.core.domain.cells.kinds.org.network.member_agents.exclusions import (

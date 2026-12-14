@@ -141,6 +141,20 @@ def org_ipc(tmp_path, monkeypatch):
 def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, params):
     app, actor, commands = org_ipc
     monkeypatch.setattr(actor, "_call_timeout_s", _TIMEOUT_SECONDS)
+    runs_off_turn = method in {"org.create", "org.remove", "org.delete"} or (
+        method == "org.repair" and params.get("apply") is True
+    )
+    service = ipc._request_service(app)
+    calls = []
+    if runs_off_turn:
+        operation = method.split(".")[1]
+        original = getattr(service, operation)
+
+        def record_call(*args, **kwargs):
+            calls.append(operation)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(service, operation, record_call)
     if method == "org.join":
         params = {"link": _join_link()}
 
@@ -173,7 +187,10 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
     assert commands[0].done.wait(5)
     assert blocker.done.is_set() and blocker.error is None
     assert commands[0].error is None
-    assert commands[0].outcome == {"org": _ORG}
+    if runs_off_turn:
+        assert not calls
+    else:
+        assert commands[0].outcome == {"org": _ORG}
 
 
 def test_only_org_methods_that_dispatch_the_actor_declare_its_timeout():
