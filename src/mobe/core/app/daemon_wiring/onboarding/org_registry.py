@@ -14,7 +14,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     default_create_intent, left_organization_ids, local_organizations, registry_directory_id,
 )
 from mobe.identity import OrgRegistryError, OrgRegistryRecord, OrgRegistryUnavailable, is_canonical_uuid4, org_space_name
-from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment, keyed_cell_id
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_user_id_segment, keyed_cell_id
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
     claim_and_create_default_org,
 )
@@ -151,7 +151,7 @@ class OrgRegistryLifecycle:
             try:
                 name = org_space_name(stem + ending)
             except ValueError:
-                digest = keyed_cell_id("org", f"user:{subject}", "personal-default-name").removeprefix("c.")
+                digest = keyed_cell_id("org", canonical_user_uri(subject), "personal-default-name").removeprefix("c.")
                 stem = f"{_DEFAULT_NAME_PREFIX}ou-h-{digest}"
                 name = org_space_name(stem + ending)
             record = committed_org_deletion(self.app.mobe_home, name)
