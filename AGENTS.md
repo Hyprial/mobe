@@ -228,6 +228,19 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   Forgejo 已归档，原 Forgejo 操作 skill 已随之移除。
 - `.agents/hooks/`：uv 强制改写 hook，Claude / Codex 双 harness 共用（见该目录 README）。
 
+## 登录服务（BetterAuth）的改动放在独立仓库
+
+BetterAuth 服务端（登录、签发、org.request 信箱等）不在本仓库，在内部 Forgejo 仓库
+`Infrastructure/hyprial-betterauth`（owner 2026-12-14）。
+
+- 设计需要服务端能力时，先在该仓库查现状（源码、`README.md`、`docs/runbook.md`、已合入 PR），
+  不在本仓库凭空设计一个“新服务端”。例：org.request 信箱已于 2026-12-09 在该仓库实现并上线。
+- 服务端代码只改该仓库：PR 合入 `dev` 由 CI 自动部署 staging；合入 `main` 由 CI 自动部署生产。
+  不涉及 D1 数据库变更的代码改动，可按此流程直接合入推送。
+- 涉及 D1 schema 或数据迁移、Worker secret、域名或 DNS 的改动不在自动部署内，按该仓库
+  `docs/runbook.md` 的手动流程执行，并先取得 owner 批准。
+- 本仓库只放客户端实现与跨仓 wire 契约；契约文档写明对应的服务端仓库路径与 PR。
+
 ## 安全
 
 凭据、生产状态、本机私有配置不入库；安全问题走维护者私有渠道，只附最小脱敏证据。
