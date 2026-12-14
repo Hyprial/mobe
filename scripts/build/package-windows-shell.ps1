@@ -352,6 +352,12 @@ function Stage-VerifyStaged {
 }
 
 function Stage-BuildApp {
+    $version = [System.IO.File]::ReadAllText((Join-Path $ROOT 'VERSION')).Trim()
+    if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+        throw "invalid Windows bundle version: $version"
+    }
+    $versionConfig = Join-Path $WORK 'bundle-version.json'
+    Write-Utf8NoBom -Path $versionConfig -Content (ConvertTo-Json -InputObject @{ version = $version } -Compress)
     $nsisBundle = Join-Path $BUNDLE 'nsis'
     if (Test-Path -LiteralPath $nsisBundle) {
         Remove-Item -LiteralPath $nsisBundle -Recurse -Force
@@ -363,6 +369,7 @@ function Stage-BuildApp {
             'tauri', 'build',
             '--bundles', 'nsis',
             '--config', '..\..\..\packaging\clients\tauri.bundle.json',
+            '--config', $versionConfig,
             '--', '--locked'
         )
     }
