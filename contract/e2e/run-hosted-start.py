@@ -117,6 +117,7 @@ def _next_model_action(messages, *, round_nonce, expected, driver):
 
 
 class HostedPiScenario(base.Scenario):
+    uses_org_fixture = True
     scope = "local-owner real Pi worker, identity and restart; synthetic loopback model, L0 only"
 
     def run(self):

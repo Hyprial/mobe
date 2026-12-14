@@ -107,7 +107,10 @@ def launchd_mobe_labels() -> int | str | None:
 def fixture(session: GuiSession, nonce: str) -> dict[str, Any]:
     """Ready home, daemon and two local organizations."""
 
+    from _test_org_registry import install_registry_fixture
+
     home = session.prepare_home()
+    install_registry_fixture(session.env, session.root)
     session.start_daemon()
     names = [f"e2e032-a-{nonce}", f"e2e032-b-{nonce}"]
     created = [session.command("org", "create", name, "--json") for name in names]

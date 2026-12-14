@@ -103,6 +103,7 @@ def main():
         os.environ.get("MOBE_BIN", str(ROOT / ".venv/bin/mobe"))
     ).resolve()
     daemon = IsolatedDaemon(executable, root, "pac-test", listen="", connect="")
+    daemon.use_test_org_registry()
     binary = root / "bin"
     binary.mkdir()
     wrapper = binary / "codex"

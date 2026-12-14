@@ -479,6 +479,7 @@ def _configure_tailcat(
         write_settings_identity(owner, mode="oidc", issuer=E2E_TEST_ISSUER, user_id=user_id,
                                 home_account=HomeBinding(E2E_TEST_ISSUER, user_id, owner), environ={}, mobe_home=home)
         daemon.use_committed_tailcat_identity(owner, user_id, E2E_TEST_ISSUER)
+        daemon.use_test_org_registry(synthetic_issuer=E2E_TEST_ISSUER)
     elif staging_issuer is not None:
         daemon.use_committed_tailcat_identity(owner, daemon.env["MOBE_USER_ID"], staging_issuer)
 

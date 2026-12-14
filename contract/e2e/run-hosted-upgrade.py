@@ -208,6 +208,7 @@ class DestroyScenario(hosted.HostedPiScenario):
 
 
 class RollbackScenario(base.Scenario):
+    uses_org_fixture = True
     scope = "AT04 isolated old/new builds, P4 backup rollback (the only supported downgrade); L0 only"
 
     def use_build(self, tree):

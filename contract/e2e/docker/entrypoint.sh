@@ -34,4 +34,10 @@ store = DesiredStateStore(state_dir / "desired-state.json")
 store.set_mailbox_role(os.environ.get("MOBE_AS_MAILBOX", "") not in ("", "0"))
 PY
 
-exec mobe daemon run
+exec /app/.venv/bin/python -c '
+from org_registry_claim import registry_claim_fixture
+from mobe.cli import main
+
+with registry_claim_fixture():
+    main()
+' daemon run

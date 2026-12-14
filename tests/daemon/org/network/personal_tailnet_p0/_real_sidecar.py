@@ -33,8 +33,7 @@ from typing import Any, Iterator
 import pytest
 
 from mobe.daemon import ensure_device_key
-from mobe.kernel import ProcessFileLock, atomic_json_write
-from tests.daemon.org.network.uuid_claim.support import FakeOrgRegistryBackend
+from tests.support.org_registry_claim.synthetic import install_synthetic_registry
 from mobe.identity import (
     DeviceRecord,
     HomeBinding,
@@ -126,72 +125,12 @@ def resolve_sidecar_binaries(build_dir: Path) -> tuple[str, str]:
     return str(binary), str(relay)
 
 
-class _SubprocessRegistryPort:
-    """A claim and human-index double shared by the two isolated CLI children."""
-
-    def __init__(self, root: Path, uid: str) -> None:
-        self.path = root / "org-registry-fixture.json"
-        self.uid = uid
-
-    @contextmanager
-    def _transaction(self) -> Iterator[FakeOrgRegistryBackend]:
-        with ProcessFileLock(self.path.with_suffix(".lock")) as lock:
-            lock.acquire(timeout=5.0)
-            try:
-                state = json.loads(self.path.read_text(encoding="utf-8"))
-            except FileNotFoundError:
-                state = {}
-            backend = FakeOrgRegistryBackend(
-                creator_uid=self.uid,
-                orgs=state.get("orgs", {}),
-                personal_winner=state.get("personal", {}),
-                human_members={tuple(pair) for pair in state.get("members", [])},
-                default_join_address=None,
-            )
-            yield backend
-            atomic_json_write(self.path, {
-                "orgs": backend.orgs,
-                "personal": backend.personal_winner,
-                "members": sorted(backend.human_members),
-            })
-
-    def claim_org(self, org_id: str, *, org_type: str, timeout: float | None = None) -> Any:
-        with self._transaction() as backend:
-            return backend.claim_org(org_id, org_type=org_type, timeout=timeout)
-
-    def upsert_self(self, org_id: str) -> None:
-        with self._transaction() as backend:
-            backend.upsert_member(org_id, self.uid)
-
-
 def _install_registry_fixture(root: Path) -> None:
     if sys.argv[1:3] != ["daemon", "run"]:
         return
     home = Path(os.environ["MOBE_HOME"]).resolve()
     assert home in {root / "a" / "home", root / "b" / "home"}
-
-    from mobe.core.app import daemon_wiring
-    from mobe.core.app.configuration.identity import bound_user_uid
-
-    original_dependencies = daemon_wiring.daemon_dependencies
-
-    def dependencies():
-        values = original_dependencies()
-        factory = values["org_request_admission_factory"]
-
-        def admission(app):
-            assert app.mobe_home.resolve() == home
-            assert bound_user_uid(home, app.owner, app.user_id, app.user_issuer) == f"u.{app.user_id}"
-            port = _SubprocessRegistryPort(root, app.user_id)
-            app._org_registry_claim_port = port
-            instance = factory(app)
-            instance.org_registry_claim = lambda: port
-            return instance
-
-        values["org_request_admission_factory"] = admission
-        return values
-
-    daemon_wiring.daemon_dependencies = dependencies
+    install_synthetic_registry(home, root, "https://issuer.invalid")
 
 
 def _write_own_tree_mobe_shim(directory: Path) -> Path:

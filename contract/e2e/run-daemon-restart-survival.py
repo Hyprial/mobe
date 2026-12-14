@@ -22,6 +22,7 @@ def main() -> int:
     executable = mobe_executable()
     with scenario_tempdir("e2e-002") as temporary:
         daemon = IsolatedDaemon(executable, temporary, "restart-node")
+        daemon.use_test_org_registry()
         try:
             daemon.start()
             # resolve-or-reject (Allen b): probe self-send uses a registered

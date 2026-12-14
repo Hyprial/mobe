@@ -456,6 +456,12 @@ class IsolatedDaemon:
         # The FEISHU_EXEMPT_SCENARIOS key this daemon declared, if any.
         self.feishu_scenario: str | None = None
 
+    def use_test_org_registry(self, *, synthetic_issuer: str | None = None) -> None:
+        """Enable the in-process registry port for this offline fixture home."""
+        from _test_org_registry import install_registry_fixture
+
+        install_registry_fixture(self.env, self.root, synthetic_issuer=synthetic_issuer)
+
     def allow_feishu_test_apps(self, scenario: str) -> None:
         """Declare that this scenario loads its listed Feishu test Apps at boot.
 

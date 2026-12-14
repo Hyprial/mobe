@@ -547,6 +547,7 @@ def main() -> int:
     ) as temporary:
         root = Path(temporary)
         daemon = IsolatedDaemon(executable, root, "codex-e2e012-node")
+        daemon.use_test_org_registry()
         daemon.env.update(provider_environment)
         try:
             daemon.start()
