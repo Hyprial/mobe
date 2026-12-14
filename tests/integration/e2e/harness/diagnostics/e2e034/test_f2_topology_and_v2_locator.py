@@ -351,6 +351,8 @@ def test_segment_s1_same_uid_root_and_inherited_child_owner_and_non_owner_and_co
         def _sync_stores() -> None:
             root_devs = [daemons[n].node_id for n in sorted(joined_root)]
             for name, d in daemons.items():
+                if name not in default_by_daemon:
+                    continue
                 nets: dict[str, list[str]] = {default_by_daemon[name]: [d.node_id]}
                 if name in joined_root:
                     nets[ROOT_UUID] = list(root_devs)
@@ -785,3 +787,185 @@ def test_segment_s4_uuid_group_locator_and_v1_boundary_refusal(
     assert "mobe-org:v1:" not in sanitized
     assert "tok-s4-secret" not in sanitized
     assert S4_UUID not in sanitized
+
+
+@pytest.mark.parametrize(
+    ("fault_mode", "expected_code"),
+    [
+        ("no_issuance", "S5A_ISSUANCE_NOT_OBSERVED"),
+        ("wrong_request_id", "S5A_ISSUANCE_NOT_OBSERVED"),
+        ("wrong_scope_uuid", "S5A_ISSUANCE_NOT_OBSERVED"),
+        ("absent_withdrawal", "S5A_WITHDRAWAL_NOT_RECORDED"),
+        ("pending_negative", "S5A_PENDING_NOT_WITHDRAWN"),
+        ("missing_approved_reply", "S5A_APPROVED_REPLY_NOT_CONSUMED"),
+    ],
+)
+def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawal_and_reply(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fault_mode: str, expected_code: str,
+) -> None:
+    runner = runpy.run_path(str(RUNNER))
+    seg_core = runpy.run_path(str(RUNNER.with_name("_org_network_membership_segments_core.py")))
+    seg_globals = seg_core["run_s5"].__globals__
+    probes_globals = seg_core["probe_neighbors_unreachable"].__globals__
+    topo_globals = seg_core["remove_preview_and_confirm"].__globals__
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
+
+    req_id, op_id, inv_id = "req-s5a-secret-9001", "mbxop-secret-0123456789abcdef", "inv-secret-9001"
+    reply_ct, other_req_id = "ct-sealed-secret-payload-9001", "req-wrong-other-8888"
+    other_uuid = "99999999-9999-4999-8999-999999999999"
+    daemons: dict[str, Any] = {}
+    root_name, active_root, b2_held, b2_removed = [""], set(), [False], [False]
+
+    def _write_a1_mailbox(*, withdrawn: bool = False) -> None:
+        mbx = daemons["s5-a1"].root / "home" / "state" / "org" / "request-mailbox"
+        (mbx / "issuances").mkdir(parents=True, exist_ok=True)
+        (mbx / "requests").mkdir(parents=True, exist_ok=True)
+        use_req = other_req_id if fault_mode == "wrong_request_id" else req_id
+        use_space = other_uuid if fault_mode == "wrong_scope_uuid" else ROOT_UUID
+        issuance: dict[str, Any] = {
+            "version": 1, "operationId": op_id, "replyBindingVersion": 2, "org": root_name[0],
+            "spaceId": use_space, "tailnetId": use_space, "mailboxId": "mbx-s5a-01",
+            "requestId": use_req, "sub": "ou_1", "preferredUsername": "owner-1",
+            "devicePublicKey": "nodekey:" + "3" * 64, "token": "secret-invite-token-9001",
+            "tokenDigest": "digest-9001", "expiresAtMs": 4_102_444_800_000,
+            "inviteStored": True, "storedInviteId": inv_id,
+            "seatVersion": {"spaceId": use_space, "sub": "ou_1", "principal": "user:owner-1", "aclSpaceId": use_space},
+        }
+        if withdrawn and fault_mode != "absent_withdrawal":
+            issuance["seatWithdrawal"] = "complete"
+        (mbx / "issuances" / "row.json").write_text(json.dumps(issuance), encoding="utf-8")
+        (mbx / "requests" / "row.json").write_text(json.dumps({
+            "version": 1, "spaceId": use_space, "mailboxId": "mbx-s5a-01", "requestId": use_req,
+            "operationId": op_id, "sub": "ou_1", "preferredUsername": "owner-1",
+            "devicePublicKey": "nodekey:" + "3" * 64, "state": "replied",
+            "decision": "approve", "replyCiphertext": reply_ct,
+        }), encoding="utf-8")
+
+    def _sync_stores() -> None:
+        if "s5-a1" in daemons:
+            _write_tailnet_store(
+                daemons["s5-a1"].root / "home",
+                {ROOT_UUID: {d.node_id: ("active" if n in active_root else "tombstone") for n, d in daemons.items()}},
+            )
+        for n in ("s5-b1", "s5-b2"):
+            if n in daemons:
+                nets = {ROOT_UUID: {daemons["s5-a1"].node_id: "active", daemons[n].node_id: "active"}} if n in active_root else {}
+                _write_tailnet_store(daemons[n].root / "home", nets)
+
+    class _FakeS5aDaemon:
+        def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
+            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
+            self.root.mkdir(parents=True, exist_ok=True)
+            daemons[name] = self
+
+        def start(self) -> None:
+            addr = self.root / "home" / "state" / "tailcat" / "address"
+            addr.parent.mkdir(parents=True, exist_ok=True)
+            addr.write_text(f"tc-addr-{self.name}", encoding="utf-8")
+            (self.root / "state").mkdir(parents=True, exist_ok=True)
+            if self.name == "s5-a1" and b2_held[0] and fault_mode != "no_issuance":
+                _write_a1_mailbox(withdrawn=False)
+            _sync_stores()
+
+        def stop(self) -> None:
+            return None
+
+        def wait_stopped(self) -> None:
+            return None
+
+        def ps(self) -> dict[str, Any]:
+            return _ps_snapshot(member_ready=self.name in active_root, assigned_peers=[])
+
+        def command(self, *args: str) -> dict[str, Any]:
+            if args[:2] == ("org", "create"):
+                root_name[0] = args[2]
+                active_root.add(self.name)
+                _sync_stores()
+                return {"ok": True, "devicePublished": True, "spaceId": ROOT_UUID}
+            if args[:3] == ("org", "context", "import"):
+                return {"ok": True, "adopted": True}
+            raise AssertionError(f"unexpected CLI command: {args}")
+
+    login_seq = [0]
+
+    def fake_login(daemon: Any, _profile: Any, _binary: str, account: Any, **_kw: Any) -> Any:
+        login_seq[0] += 1
+        dev_id = f"d.s5f{account.index:02d}{login_seq[0]:025x}"
+        daemon.node_id = dev_id
+        return _identity(account.index, f"owner-{account.index}", f"ou_{account.index}", dev_id)
+
+    def fake_request(daemon: Any, method: str, params: dict[str, Any], **_kw: Any) -> dict[str, Any]:
+        _check_schema_or_v2_request(method, params)
+        if method == "org.list":
+            return {"orgs": [{"org": root_name[0], "spaceId": ROOT_UUID}] if daemon.name in active_root else []}
+        if method == "org.create":
+            return {"org": params["org"], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": ROOT_UUID, "devicePublished": True}
+        if method in ("org.request_policy.set", "org.delete"):
+            return {"ok": True}
+        if method == "org.address":
+            return {"address": _encode_v2(ROOT_UUID) if params["org"] == root_name[0] else _encode_v2(CHILD_UUID)}
+        if method == "org.request":
+            if daemon.name == "s5-b1":
+                active_root.add("s5-b1")
+                _sync_stores()
+                return {"ok": True, "spaceId": ROOT_UUID}
+            if daemon.name == "s5-b2" and not b2_held[0]:
+                b2_held[0] = True
+                out_path = daemon.root / "home" / "state" / "org" / "request-mailbox" / "outgoing" / "local.json"
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(json.dumps({"nonce": "n-1", "requestId": req_id}), encoding="utf-8")
+                raise RequestPortError("REQUEST_PENDING", "held", {"requestId": req_id, "retryAfterMs": 5000})
+            if daemon.name == "s5-b2" and b2_removed[0]:
+                if fault_mode == "pending_negative":
+                    raise RequestPortError("REQUEST_PENDING", "still pending")
+                if fault_mode != "missing_approved_reply":
+                    out_path = daemon.root / "home" / "state" / "org" / "request-mailbox" / "outgoing" / "local.json"
+                    out_path.write_text(json.dumps({"nonce": "n-1", "requestId": req_id, "reply": reply_ct}), encoding="utf-8")
+                raise RequestPortError("SERVICE_UNAVAILABLE", "withdrawn")
+            raise AssertionError(f"unexpected org.request on {daemon.name}")
+        if method == "org.remove":
+            if params.get("confirmed") is not True:
+                return {"phase": "pending-confirmation", "operationId": "rm-s5a", "deviceIds": [daemons["s5-b1"].node_id]}
+            b2_removed[0] = True
+            active_root.discard("s5-b1")
+            active_root.discard("s5-b2")
+            _write_a1_mailbox(withdrawn=True)
+            _sync_stores()
+            return {"phase": "complete", "operationId": "rm-s5a", "tailnetUnchanged": False}
+        if method == "org.fetch":
+            return {"receivedCount": 0, "candidates": []}
+        raise AssertionError(f"unexpected daemon_request: {method}")
+
+    def _fast_join(daemon: Any, address: str, **_kw: Any) -> tuple[bool, dict[str, Any] | None, str]:
+        try:
+            return True, fake_request(daemon, "org.request", {"address": address}), ""
+        except RequestPortError as err:
+            return False, None, str(err.code or "FAILED")
+
+    for name, val in (
+        ("IsolatedDaemon", _FakeS5aDaemon), ("staging_login_account", fake_login),
+        ("daemon_request", fake_request), ("join_via_org_request", _fast_join),
+    ):
+        monkeypatch.setitem(seg_globals, name, val)
+    monkeypatch.setitem(probes_globals, "daemon_request", fake_request)
+    monkeypatch.setitem(topo_globals, "daemon_request", fake_request)
+    monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
+    monkeypatch.setitem(probes_globals["TAILCAT"], "_read_address", lambda d: (d.root / "home/state/tailcat/address").read_text(encoding="utf-8").strip())
+    if "S5_ISSUANCE_OBSERVE_WINDOW_SECONDS" in seg_globals:
+        monkeypatch.setitem(seg_globals, "S5_ISSUANCE_OBSERVE_WINDOW_SECONDS", 0.2)
+    if "S5_ISSUANCE_SETTLE_SECONDS" in seg_globals:
+        monkeypatch.setitem(seg_globals, "S5_ISSUANCE_SETTLE_SECONDS", 0.01)
+
+    protected: set[str] = set()
+    verdict, evidence = seg_core["run_s5"](
+        tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), protected,
+    )
+    assert verdict.segment == "S5"
+    assert verdict.status == "FAIL"
+    assert verdict.code == expected_code
+    dumped = json.dumps(runner["redact_structure"](evidence, protected))
+    for secret in (req_id, other_req_id, op_id, inv_id, reply_ct, ROOT_UUID, other_uuid, "secret-invite-token-9001"):
+        assert secret not in dumped

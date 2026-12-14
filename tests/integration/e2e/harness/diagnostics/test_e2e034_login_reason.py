@@ -18,6 +18,7 @@ import json
 import re
 import runpy
 import sys
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -35,36 +36,15 @@ PROD = "https://auth-prod.example.test"
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
 
 TEST_ACCOUNTS = [
-    {
-        "username": "user-zero",
-        "email": "tester-1@example.invalid",
-        "password": "password-zero-111",
-    },
-    {
-        "username": "user-one",
-        "email": "tester-2@example.invalid",
-        "password": "password-one-222",
-    },
-    {
-        "username": "user-two",
-        "email": "tester-3@example.invalid",
-        "password": "password-two-333",
-    },
+    {"username": "user-zero", "email": "tester-1@example.invalid", "password": "password-zero-111"},
+    {"username": "user-one", "email": "tester-2@example.invalid", "password": "password-one-222"},
+    {"username": "user-two", "email": "tester-3@example.invalid", "password": "password-two-333"},
 ]
 
 ALLOWLISTED_OAUTH_ERRORS = (
-    "authorization_pending",
-    "slow_down",
-    "access_denied",
-    "expired_token",
-    "invalid_grant",
-    "invalid_client",
-    "invalid_request",
-    "invalid_scope",
-    "unauthorized_client",
-    "unsupported_grant_type",
-    "server_error",
-    "temporarily_unavailable",
+    "authorization_pending", "slow_down", "access_denied", "expired_token",
+    "invalid_grant", "invalid_client", "invalid_request", "invalid_scope",
+    "unauthorized_client", "unsupported_grant_type", "server_error", "temporarily_unavailable",
 )
 
 
@@ -92,12 +72,8 @@ def _valid_env(tmp_path: Path) -> dict[str, str]:
 
 def _apply_env(monkeypatch: pytest.MonkeyPatch, env: dict[str, str], tmp_path: Path) -> Path:
     for key in (
-        "MOBE_TAILCAT_BINARY",
-        "MOBE_TAILCAT_LABRELAY",
-        "MOBE_STAGING_ISSUER",
-        "MOBE_PROD_ISSUER",
-        "MOBE_STAGING_ACCOUNTS_JSON",
-        "MOBE_STAGING_IMAP_JSON",
+        "MOBE_TAILCAT_BINARY", "MOBE_TAILCAT_LABRELAY", "MOBE_STAGING_ISSUER",
+        "MOBE_PROD_ISSUER", "MOBE_STAGING_ACCOUNTS_JSON", "MOBE_STAGING_IMAP_JSON",
     ):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
@@ -159,7 +135,7 @@ def _profile() -> NetworkProfile:
     return NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
 
 
-def test_login_env_disables_forwarding_and_sets_device_shaped_node_id(
+def test_login_env_enables_forwarding_and_sets_device_shaped_node_id(
     runner: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -201,7 +177,7 @@ def test_login_env_disables_forwarding_and_sets_device_shaped_node_id(
         approve_fn=fake_approve,
     )
     recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
-    assert recorded["forwarding"] == "off"
+    assert recorded["forwarding"] == "on"
     node_id = recorded["node_id"]
     assert isinstance(node_id, str)
     assert 8 <= len(node_id) <= 200
@@ -246,6 +222,9 @@ def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(
         return real_login(*args, **kwargs)
 
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: executable)
+    monkeypatch.setitem(real_login.__globals__, "start_bootstrap_daemon_for_login", lambda _d: None)
+    monkeypatch.setitem(core_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
+    monkeypatch.setitem(core_globals, "registry_get_default", lambda *_a, **_k: (404, None))
     monkeypatch.setitem(core_globals, "staging_login_account", login_with_noop_approval)
     monkeypatch.setitem(reg_globals, "staging_login_account", login_with_noop_approval)
     monkeypatch.setitem(reg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-login-reason")
@@ -298,22 +277,12 @@ def test_token_endpoint_failure_prints_issuer_status_and_allowlisted_error_witho
             },
         },
     }
-    executable = _write_fake_mobe(
-        tmp_path,
-        stdout_text=json.dumps(payload) + "\n",
-        exit_code=1,
-        emit_challenge=True,
-    )
+    executable = _write_fake_mobe(tmp_path, stdout_text=json.dumps(payload) + "\n", exit_code=1, emit_challenge=True)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "tok", "n1a-a", listen="tcp/127.0.0.1:49002")
-    ScenarioFailure = runner["ScenarioFailure"]
-    with pytest.raises(ScenarioFailure) as exc_info:
+    with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         runner["staging_login_account"](
-            daemon,
-            _profile(),
-            "/opt/mobe-tailcat",
-            _staging_account(runner, 0),
-            checked_result_fn=runner["checked_result"],
-            approve_fn=lambda *_a, **_kw: None,
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
         )
     err = exc_info.value
     assert err.code == "LOGIN_FAILED"
@@ -321,19 +290,12 @@ def test_token_endpoint_failure_prints_issuer_status_and_allowlisted_error_witho
     line = runner["format_result_line"](verdict)
     assert f"issuer-status=400 issuer-error={oauth_error}" in line
     assert "reason=ISSUER_UNREACHABLE state=failed stage=authenticating failure=TOKEN_EXCHANGE_FAILED" in line
-    for forbidden in (
-        "sensitive device code explanation",
-        "raw failure secret text",
-        "tester-1",
-        "example.invalid",
-        STAGING,
-    ):
+    for forbidden in ("sensitive device code explanation", "raw failure secret text", "tester-1", "example.invalid", STAGING):
         assert forbidden not in line
 
 
 def test_off_allowlist_values_print_redacted_and_urls_or_emails_never_reach_result_line(
-    runner: dict[str, Any],
-    tmp_path: Path,
+    runner: dict[str, Any], tmp_path: Path,
 ) -> None:
     payload = {
         "ok": False,
@@ -352,22 +314,12 @@ def test_off_allowlist_values_print_redacted_and_urls_or_emails_never_reach_resu
             "nextSteps": ["open https://leak3.example.invalid"],
         },
     }
-    executable = _write_fake_mobe(
-        tmp_path,
-        stdout_text=json.dumps(payload) + "\n",
-        exit_code=2,
-        emit_challenge=True,
-    )
+    executable = _write_fake_mobe(tmp_path, stdout_text=json.dumps(payload) + "\n", exit_code=2, emit_challenge=True)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "bad", "n1a-a", listen="tcp/127.0.0.1:49003")
-    ScenarioFailure = runner["ScenarioFailure"]
-    with pytest.raises(ScenarioFailure) as exc_info:
+    with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         runner["staging_login_account"](
-            daemon,
-            _profile(),
-            "/opt/mobe-tailcat",
-            _staging_account(runner, 0),
-            checked_result_fn=runner["checked_result"],
-            approve_fn=lambda *_a, **_kw: None,
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
         )
     err = exc_info.value
     expected = (
@@ -380,44 +332,20 @@ def test_off_allowlist_values_print_redacted_and_urls_or_emails_never_reach_resu
     verdict = runner["SegmentVerdict"]("N1a", "FAIL", step=err.step, item=err.item, code=err.code, detail=err.detail)
     line = runner["format_result_line"](verdict)
     for forbidden in (
-        "https://",
-        "secret-issuer",
-        "leak1",
-        "leak2",
-        "leak3",
-        "tester-1",
-        "tester-2",
-        "example.invalid",
-        "not_upper_code",
-        "InvalidState",
-        "STAGE_99",
-        "bad-failure-code",
-        "custom_vendor_error",
+        "https://", "secret-issuer", "leak1", "leak2", "leak3", "tester-1", "tester-2",
+        "example.invalid", "not_upper_code", "InvalidState", "STAGE_99", "bad-failure-code", "custom_vendor_error",
     ):
         assert forbidden not in line
 
 
 def test_bool_issuer_status_is_redacted(runner: dict[str, Any], tmp_path: Path) -> None:
-    payload = {
-        "ok": False,
-        "code": "ISSUER_UNREACHABLE",
-        "data": {"errorData": {"status": True, "error": "server_error"}},
-    }
-    executable = _write_fake_mobe(
-        tmp_path,
-        stdout_text=json.dumps(payload) + "\n",
-        exit_code=1,
-        emit_challenge=False,
-    )
+    payload = {"ok": False, "code": "ISSUER_UNREACHABLE", "data": {"errorData": {"status": True, "error": "server_error"}}}
+    executable = _write_fake_mobe(tmp_path, stdout_text=json.dumps(payload) + "\n", exit_code=1, emit_challenge=False)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "boolst", "n1a-a", listen="tcp/127.0.0.1:49004")
     with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         runner["staging_login_account"](
-            daemon,
-            _profile(),
-            "/opt/mobe-tailcat",
-            _staging_account(runner, 0),
-            checked_result_fn=runner["checked_result"],
-            approve_fn=lambda *_a, **_kw: None,
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
         )
     assert "issuer-status=[redacted]" in exc_info.value.detail
     assert "issuer-error=server_error" in exc_info.value.detail
@@ -425,34 +353,17 @@ def test_bool_issuer_status_is_redacted(runner: dict[str, Any], tmp_path: Path) 
 
 @pytest.mark.parametrize(
     ("stdout_text", "expected_output"),
-    [
-        ("", "empty"),
-        ("   \n\t ", "empty"),
-        ("plain text crash https://secret.example.invalid", "not-json"),
-        ("[1, 2, 3]\n", "not-json"),
-    ],
+    [("", "empty"), ("   \n\t ", "empty"), ("plain text crash https://secret.example.invalid", "not-json"), ("[1, 2, 3]\n", "not-json")],
 )
 def test_empty_and_non_json_stdout_report_output_kind_without_raising(
-    runner: dict[str, Any],
-    tmp_path: Path,
-    stdout_text: str,
-    expected_output: str,
+    runner: dict[str, Any], tmp_path: Path, stdout_text: str, expected_output: str,
 ) -> None:
-    executable = _write_fake_mobe(
-        tmp_path,
-        stdout_text=stdout_text,
-        exit_code=1,
-        emit_challenge=False,
-    )
+    executable = _write_fake_mobe(tmp_path, stdout_text=stdout_text, exit_code=1, emit_challenge=False)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "out", "n1a-a", listen="tcp/127.0.0.1:49005")
     with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         runner["staging_login_account"](
-            daemon,
-            _profile(),
-            "/opt/mobe-tailcat",
-            _staging_account(runner, 0),
-            checked_result_fn=runner["checked_result"],
-            approve_fn=lambda *_a, **_kw: None,
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
         )
     err = exc_info.value
     assert err.code == "LOGIN_FAILED"
@@ -462,36 +373,19 @@ def test_empty_and_non_json_stdout_report_output_kind_without_raising(
 
 @pytest.mark.parametrize(
     ("emit_challenge", "expected_detail"),
-    [
-        (False, "challenge=absent approval=not-run"),
-        (True, "challenge=seen approval=done"),
-    ],
+    [(False, "challenge=absent approval=not-run"), (True, "challenge=seen approval=done")],
 )
 def test_login_timeout_reports_challenge_and_approval_tokens(
-    runner: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    emit_challenge: bool,
-    expected_detail: str,
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, emit_challenge: bool, expected_detail: str,
 ) -> None:
-    executable = _write_fake_mobe(
-        tmp_path,
-        stdout_text="",
-        exit_code=0,
-        emit_challenge=emit_challenge,
-        sleep_seconds=5.0,
-    )
+    executable = _write_fake_mobe(tmp_path, stdout_text="", exit_code=0, emit_challenge=emit_challenge, sleep_seconds=5.0)
     login_fn = runner["staging_login_account"]
     monkeypatch.setitem(login_fn.__globals__, "LOGIN_TIMEOUT_SECONDS", 0.3)
     daemon = runner["IsolatedDaemon"](executable, tmp_path / "tmo", "n1a-a", listen="tcp/127.0.0.1:49006")
     with pytest.raises(runner["ScenarioFailure"]) as exc_info:
         login_fn(
-            daemon,
-            _profile(),
-            "/opt/mobe-tailcat",
-            _staging_account(runner, 0),
-            checked_result_fn=runner["checked_result"],
-            approve_fn=lambda *_a, **_kw: None,
+            daemon, _profile(), "/opt/mobe-tailcat", _staging_account(runner, 0),
+            checked_result_fn=runner["checked_result"], approve_fn=lambda *_a, **_kw: None,
         )
     assert exc_info.value.code == "LOGIN_TIMEOUT"
     assert exc_info.value.detail == expected_detail
@@ -615,3 +509,441 @@ def test_edge_challenge_header_raises_staging_edge_challenge(
     assert status == 403
     assert parsed == {"code": "EMAIL_NOT_VERIFIED"}
     assert set_cookies == ["session=abc; Path=/"]
+
+
+def test_e2_integrated_login_forwarding_s2_first_order_and_non_orphaning_authority_cleanup(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    main_globals = runner["main"].__globals__
+    core_globals = main_globals["run_s1"].__globals__
+    reg_globals = main_globals["run_s2"].__globals__
+    auth_globals = main_globals["staging_login_account"].__globals__
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    labrelay_derp = {"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": True}
+
+    execution_log: list[str] = []
+    registry_defaults: dict[int, dict[str, Any]] = {}
+    live_authorities: dict[str, Any] = {}
+    deleted_on_daemon: list[tuple[str, str]] = []
+    login_envs: list[dict[str, Any]] = []
+
+    def _make_stub_segment(seg_name: str, accounts_used: tuple[int, ...]) -> Any:
+        def _run(root: Path, executable: Path, cfg: Any, profile: Any, derp: dict[str, Any], counter: Any, protected: set[str], **kwargs: Any) -> Any:
+            _ = (executable, cfg, profile, counter)
+            execution_log.append(seg_name)
+            tracker = kwargs.get("default_tracker")
+            assert tracker is not None, "segment must receive shared RunDefaultTracker"
+            if seg_name == "S2":
+                assert 0 not in registry_defaults, "S2 must run before any segment creates account 0 default"
+                d1_root = root / "s2-d1"
+                d2_root = root / "s2-d2"
+                d1_root.mkdir(parents=True, exist_ok=True)
+                d2_root.mkdir(parents=True, exist_ok=True)
+                winner_uuid = "11111111-1111-4111-8111-111111111111"
+                registry_defaults[0] = {"id": winner_uuid, "type": "personal", "creator": "ou_0"}
+                d2_store = d2_root / "home" / "tailnet" / "membership.json"
+                d2_store.parent.mkdir(parents=True, exist_ok=True)
+                d2_store.write_text(json.dumps({"tailnets": {winner_uuid: {"role": "authority", "members": {}}}}), encoding="utf-8")
+                d1_store = d1_root / "home" / "tailnet" / "membership.json"
+                d1_store.parent.mkdir(parents=True, exist_ok=True)
+                d1_store.write_text(json.dumps({"tailnets": {winner_uuid: {"role": "member", "members": {}}}}), encoding="utf-8")
+                live_authorities[winner_uuid] = "s2-d2"
+                deleted_on_daemon.append(("s2-d2", winner_uuid))
+                registry_defaults.pop(0, None)
+                live_authorities.pop(winner_uuid, None)
+                return runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}
+            for acc_idx in accounts_used:
+                existing = registry_defaults.get(acc_idx)
+                if existing is not None and existing["id"] not in live_authorities:
+                    raise AssertionError(f"{seg_name} hit orphaned default authority for accounts[{acc_idx}]")
+                login_envs.append({"segment": seg_name, "account": acc_idx, "derp": derp})
+            return runner["SegmentVerdict"](seg_name, "PASS"), {"verdict": "PASS"}
+        return _run
+
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(main_globals, "_run_s2", _make_stub_segment("S2", (0,)))
+    monkeypatch.setitem(main_globals, "_run_s1", _make_stub_segment("S1", (0, 1)))
+    monkeypatch.setitem(main_globals, "_run_s3", _make_stub_segment("S3", (0, 1)))
+    monkeypatch.setitem(main_globals, "_run_s4", _make_stub_segment("S4", (0, 2)))
+    monkeypatch.setitem(main_globals, "_run_s5", _make_stub_segment("S5", (0, 1)))
+    monkeypatch.setitem(main_globals, "_run_s6", _make_stub_segment("S6", (0, 1, 2)))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), labrelay_derp))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: None)
+    _ = (core_globals, reg_globals, auth_globals)
+
+    verdicts, evidence, _protected = main_globals["_execute_staging"](config)
+    assert execution_log == ["S2", "S1", "S3", "S4", "S5", "S6"]
+    assert [v.segment for v in verdicts] == ["S1", "S2", "S3", "S4", "S5", "S6"]
+    assert evidence.get("executionOrder") == ["S2", "S1", "S3", "S4", "S5", "S6"]
+    assert all(v.status == "PASS" for v in verdicts)
+    assert all(item["derp"] == labrelay_derp for item in login_envs)
+    assert deleted_on_daemon == [("s2-d2", "11111111-1111-4111-8111-111111111111")]
+
+    tracker = main_globals["RunDefaultTracker"]()
+    preexisting_u2 = "22222222-2222-4222-8222-222222222222"
+    run_created_u0 = "33333333-3333-4333-8333-333333333333"
+    active_by_tok: dict[str, dict[str, Any] | None] = {"tok-0": None, "tok-2": {"id": preexisting_u2, "type": "personal"}}
+    deleted_calls: list[tuple[str, str]] = []
+    d_auth = SimpleNamespace(root=tmp_path / "auth-d2", name="d2")
+    d_mem = SimpleNamespace(root=tmp_path / "mem-d1", name="d1")
+    for node, role in ((d_auth, "authority"), (d_mem, "member")):
+        p = node.root / "home" / "tailnet" / "membership.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"tailnets": {run_created_u0: {"role": role, "members": {}}}}), encoding="utf-8")
+
+    def fake_get_def(_issuer: str, tok: str, **_k: Any) -> tuple[int, dict[str, Any] | None]:
+        row = active_by_tok.get(tok)
+        return (200, row) if row is not None else (404, None)
+
+    def fake_req(daemon: Any, method: str, params: dict[str, Any], **_k: Any) -> dict[str, Any]:
+        if method == "org.list":
+            return {"orgs": [{"org": "group-personal-u0", "spaceId": run_created_u0}]}
+        if method == "org.request_policy.set":
+            return {"ok": True}
+        if method == "org.delete":
+            if params.get("confirmed") is not True:
+                return {"operationId": "op-del-u0"}
+            deleted_calls.append((daemon.name, str(params["org"])))
+            active_by_tok["tok-0"] = None
+            return {"ok": True}
+        raise AssertionError(method)
+
+    prot: set[str] = set()
+    assert tracker.ensure_account_before_login(
+        STAGING, config.accounts[0], protected=prot, step="pre",
+        mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
+    ) is None
+    assert tracker.ensure_account_before_login(
+        STAGING, config.accounts[2], protected=prot, step="pre",
+        mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
+    ) == preexisting_u2
+    active_by_tok["tok-0"] = {"id": run_created_u0, "type": "personal"}
+    c0 = tracker.cleanup_run_created_default(
+        STAGING, config.accounts[0], [("d1", d_mem), ("d2", d_auth)],
+        protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
+        get_default_fn=fake_get_def, request_fn=fake_req,
+    )
+    assert c0 == {"cleaned": True, "authoritySlot": "d2", "preexistingPreserved": False}
+    assert deleted_calls == [("d2", "group-personal-u0")]
+    c2 = tracker.cleanup_run_created_default(
+        STAGING, config.accounts[2], [("c1", d_mem)],
+        protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
+        get_default_fn=fake_get_def, request_fn=fake_req,
+    )
+    assert c2 == {"cleaned": False, "preexistingPreserved": True}
+    assert active_by_tok["tok-2"] == {"id": preexisting_u2, "type": "personal"}
+    active_by_tok["tok-0"] = {"id": run_created_u0, "type": "personal"}
+    with pytest.raises(runner["ScenarioFailure"]) as leftover_exc:
+        tracker.ensure_account_before_login(
+            STAGING, config.accounts[0], protected=prot, step="pre",
+            mint_fn=lambda _i, a, **_k: f"tok-{a.index}", get_default_fn=fake_get_def,
+        )
+    assert leftover_exc.value.code == "DEFAULT_ORG_LEFTOVER"
+    with pytest.raises(runner["ScenarioFailure"]) as unavail_exc:
+        tracker.cleanup_run_created_default(
+            STAGING, config.accounts[0], [("d1", d_mem)],
+            protected=prot, step="teardown", mint_fn=lambda _i, a, **_k: f"tok-{a.index}",
+            get_default_fn=fake_get_def, request_fn=fake_req,
+        )
+    assert unavail_exc.value.code == "DEFAULT_AUTHORITY_UNAVAILABLE"
+
+
+def test_staging_login_requires_forwarding_on_and_pinned_labrelay_before_login(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    receipt = json.dumps({"ok": True, "identity": {"committed": True, "issuer": STAGING}})
+    script = tmp_path / "fake-mobe-e2"
+    script.write_text(
+        "\n".join(
+            [
+                f"#!{sys.executable}",
+                "import json, os, sys",
+                "from pathlib import Path",
+                "if sys.argv[1:3] == ['daemon', 'run']:",
+                "    Path(os.environ['HOME'], 'bootstrap-env.json').write_text(json.dumps({",
+                "        'forwarding': os.environ.get('MOBE_FORWARDING'),",
+                "        'listen': os.environ.get('MOBE_ZENOH_LISTEN'),",
+                "        'target': os.environ.get('MOBE_FORWARDING_INBOUND_TARGET'),",
+                "        'derp': os.environ.get('MOBE_TAILCAT_DERP'),",
+                "        'owner': os.environ.get('MOBE_OWNER'),",
+                "        'isolated': os.environ.get('MOBE_NETWORK_ISOLATED'),",
+                "    }), encoding='utf-8')",
+                "    raise SystemExit(0)",
+                "Path(os.environ['HOME'], 'login-env.json').write_text(json.dumps({",
+                "    'forwarding': os.environ.get('MOBE_FORWARDING'),",
+                "    'listen': os.environ.get('MOBE_ZENOH_LISTEN'),",
+                "    'target': os.environ.get('MOBE_FORWARDING_INBOUND_TARGET'),",
+                "    'derp': os.environ.get('MOBE_TAILCAT_DERP'),",
+                "    'node_id': os.environ.get('MOBE_NODE_ID'),",
+                "    'isolated': os.environ.get('MOBE_NETWORK_ISOLATED'),",
+                "}), encoding='utf-8')",
+                f"sys.stderr.write({json.dumps({'event': 'device', 'verificationUri': f'{STAGING}/device', 'userCode': 'ABCD-EFGH'})!r} + '\\n')",
+                "sys.stderr.flush()",
+                f"sys.stdout.write({(receipt + chr(10))!r})",
+                "sys.stdout.flush()",
+                "raise SystemExit(0)",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    derp = {"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": True}
+    daemon = runner["IsolatedDaemon"](
+        script,
+        tmp_path / "e2-d1",
+        "e2-d1",
+        listen="tcp/127.0.0.1:49010",
+        tailcat_forwarding=True,
+    )
+    login_fn = runner["staging_login_account"]
+    auth_globals = login_fn.__globals__
+    bootstrap_started: list[dict[str, Any]] = []
+
+    def fake_start_bootstrap(d: Any) -> Any:
+        bootstrap_started.append(dict(d.env))
+        return None
+
+    def fake_read_identity(_home: Path) -> tuple[Any, Any, Any]:
+        recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
+        dev_id = recorded["node_id"]
+        return (
+            SimpleNamespace(owner="owner-zero", issuer=STAGING, user_id="ou_zero"),
+            SimpleNamespace(owner="owner-zero", device_id=dev_id, client_public="", server_public=""),
+            SimpleNamespace(user_id="ou_zero"),
+        )
+
+    monkeypatch.setitem(auth_globals, "read_onboarding_identity", fake_read_identity)
+    monkeypatch.setitem(auth_globals, "start_bootstrap_daemon_for_login", fake_start_bootstrap)
+    monkeypatch.setattr(daemon, "stop", lambda: None)
+    monkeypatch.setattr(daemon, "wait_stopped", lambda: None)
+    monkeypatch.setattr(daemon, "use_committed_tailcat_identity", lambda *_a, **_k: None)
+
+    logged = login_fn(
+        daemon,
+        _profile(),
+        "/opt/mobe-tailcat",
+        _staging_account(runner, 0),
+        checked_result_fn=runner["checked_result"],
+        approve_fn=lambda *_a, **_k: None,
+        derp=derp,
+        keep_running=True,
+    )
+    assert logged.owner == "owner-zero"
+    assert len(bootstrap_started) == 1
+    boot_env = bootstrap_started[0]
+    assert boot_env["MOBE_FORWARDING"] == "on"
+    assert boot_env["MOBE_ZENOH_LISTEN"].startswith("unixsock-stream/")
+    assert boot_env["MOBE_FORWARDING_INBOUND_TARGET"].startswith("unix:")
+    assert json.loads(boot_env["MOBE_TAILCAT_DERP"]) == derp
+    assert boot_env.get("MOBE_OWNER") is None
+    assert boot_env.get("MOBE_NETWORK_ISOLATED") == "0"
+    recorded = json.loads((daemon.root / "login-env.json").read_text(encoding="utf-8"))
+    assert recorded["forwarding"] == "on"
+    assert json.loads(recorded["derp"]) == derp
+
+
+@pytest.mark.parametrize("trigger_kind", ["http_500", "missing_table", "login_org_registry_unavailable"])
+def test_stop_on_first_registry_error_halts_later_segments_with_cleanup_and_redaction(
+    runner: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    trigger_kind: str,
+) -> None:
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    main_globals = runner["main"].__globals__
+    reg_globals = main_globals["run_s2"].__globals__
+    reg_client_globals = reg_globals["registry_get_default"].__globals__
+    auth_globals = main_globals["staging_login_account"].__globals__
+    labrelay_stopped = [False]
+    later_segments_called: list[str] = []
+
+    def _forbidden_later(seg_name: str) -> Any:
+        def _run(*_a: Any, **_kw: Any) -> Any:
+            later_segments_called.append(seg_name)
+            return runner["SegmentVerdict"](seg_name, "PASS"), {"verdict": "PASS"}
+        return _run
+
+    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+        monkeypatch.setitem(main_globals, key, _forbidden_later(seg))
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
+    monkeypatch.setitem(reg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-stop-secret-99")
+
+    if trigger_kind == "http_500":
+        monkeypatch.setitem(
+            reg_client_globals,
+            "default_http_request",
+            lambda *_a, **_k: (500, {"error": "SQLITE_ERROR: no such table: org_member secret-body-xyz"}, []),
+        )
+    elif trigger_kind == "missing_table":
+        monkeypatch.setitem(
+            reg_client_globals,
+            "default_http_request",
+            lambda *_a, **_k: (400, {"message": "no such table: org_registry secret-body-xyz"}, []),
+        )
+    else:
+        payload = {
+            "ok": False,
+            "code": "ORG_REGISTRY_UNAVAILABLE",
+            "error": "raw upstream sqlite no such table secret-body-xyz",
+            "data": {"state": "authenticated", "stage": "stopped", "failure": {"code": "ORG_REGISTRY_UNAVAILABLE"}},
+        }
+        fake_bin = _write_fake_mobe(tmp_path, stdout_text=json.dumps(payload) + "\n", exit_code=1, emit_challenge=True)
+        monkeypatch.setitem(main_globals, "mobe_executable", lambda: fake_bin)
+        monkeypatch.setitem(reg_globals, "registry_get_default", lambda *_a, **_k: (404, None))
+        real_login = main_globals["staging_login_account"]
+        monkeypatch.setitem(auth_globals, "start_bootstrap_daemon_for_login", lambda _d: None)
+        monkeypatch.setitem(
+            reg_globals,
+            "staging_login_account",
+            lambda *a, **kw: real_login(*a, **{**kw, "approve_fn": lambda *_x, **_y: None}),
+        )
+
+    rc = runner["main"]([])
+    assert rc == 1
+    assert labrelay_stopped[0] is True
+    assert later_segments_called == []
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if line.startswith("RESULT ")]
+    assert len(lines) == 6
+    by_seg = {line.split()[1]: line for line in lines}
+    assert by_seg["S2"].startswith("RESULT S2 FAIL ")
+    for rem in ("S1", "S3", "S4", "S5", "S6"):
+        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ")
+        assert "REGISTRY_UNAVAILABLE" in by_seg[rem]
+        assert "stopped-after=S2" in by_seg[rem]
+    for leaked in ("no such table", "SQLITE_ERROR", "secret-body-xyz", "tok-stop-secret-99", STAGING, "tester-1"):
+        assert leaked not in out
+
+
+def test_fatal_teardown_after_nonfatal_primary_stops_later_segments_and_skips_reentry(
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    env = _valid_env(tmp_path)
+    artifacts = _apply_env(monkeypatch, env, tmp_path)
+    main_globals = runner["main"].__globals__
+    core_globals = main_globals["run_s1"].__globals__
+    reg_client_globals = core_globals["registry_get_default"].__globals__
+    later_called: list[str] = []
+    stopped_daemons: list[str] = []
+    labrelay_stopped = [False]
+    default_reads: list[str] = []
+
+    class _FakeDaemon:
+        def __init__(self, _exe: Path, root: Path, name: str, **_kw: Any) -> None:
+            self.root, self.name, self.node_id, self.env = root, name, name, {}
+            self.root.mkdir(parents=True, exist_ok=True)
+        def command(self, *args: str) -> dict[str, Any]:
+            raise runner["ScenarioFailure"]("nonfatal root create error", step="step2", item="org.create", code="ORG_CREATE_FAILED")
+        def stop(self) -> None:
+            stopped_daemons.append(self.name)
+        def wait_stopped(self) -> None:
+            return None
+
+    def _fake_http(url: str, *, method: str, headers: dict[str, str], body: bytes | None) -> tuple[int, dict[str, Any], list[str]]:
+        _ = (method, body)
+        tok = headers.get("authorization", "")
+        default_reads.append(tok)
+        if len(default_reads) <= 2:
+            return 404, {"error": "not_found"}, []
+        return 500, {"error": "SQLITE_ERROR: no such table: org_default secret-td-xyz"}, []
+
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    monkeypatch.setitem(main_globals, "_run_s2", lambda *_a, **_k: (runner["SegmentVerdict"]("S2", "PASS"), {"verdict": "PASS"}))
+    for key, seg in (("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+        monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
+    monkeypatch.setitem(core_globals, "IsolatedDaemon", _FakeDaemon)
+    monkeypatch.setitem(core_globals, "mint_mobe_access_token", lambda _i, acc, **_k: f"tok-td-{acc.index}")
+    monkeypatch.setitem(reg_client_globals, "default_http_request", _fake_http)
+    login_seq = [0]
+    monkeypatch.setitem(core_globals, "staging_login_account", lambda d, _p, _b, acc, **_k: SimpleNamespace(account_index=acc.index, owner=f"owner-{acc.index}", user_id=f"ou_{acc.index}", device_id=f"d.td{login_seq.__setitem__(0, login_seq[0]+1) or login_seq[0]:030x}", device=None))
+    monkeypatch.setitem(core_globals, "configure_and_start_daemon", lambda *_a, **_k: None)
+    monkeypatch.setitem(core_globals, "capture_home_baseline", lambda *_a, **_k: SimpleNamespace(tailnet_ids=frozenset(), org_space_ids=frozenset()))
+    monkeypatch.setitem(core_globals, "assert_target_group_absent", lambda *_a, **_k: {"targetRosterPresent": False})
+    monkeypatch.setitem(core_globals, "probe_neighbors_unreachable", lambda *_a, **_k: {"reachable": False})
+
+    rc = runner["main"]([])
+    assert rc == 1
+    assert later_called == []
+    assert labrelay_stopped[0] is True
+    assert set(stopped_daemons) >= {"s1-a1", "s1-a2", "s1-b1", "s1-b2"}
+    assert len(default_reads) == 3
+    out = capsys.readouterr().out
+    by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
+    assert by_seg["S1"].startswith("RESULT S1 FAIL ")
+    for rem in ("S3", "S4", "S5", "S6"):
+        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "REGISTRY_UNAVAILABLE" in by_seg[rem] and "stopped-after=S1" in by_seg[rem]
+    ev_text = next(artifacts.glob("e2e-034-evidence-*.json")).read_text(encoding="utf-8")
+    ev = json.loads(ev_text)
+    assert ev["S1"].get("stopRun") is True and ev["S1"].get("cleanupIncomplete") is True
+    for leaked in ("no such table", "secret-td-xyz", "tok-td-0", "tok-td-1"):
+        assert leaked not in out and leaked not in ev_text
+
+
+def test_s2_concurrent_login_prioritizes_fatal_registry_error_and_skips_teardown_reentry(
+    runner: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    main_globals = runner["main"].__globals__
+    reg_globals = main_globals["run_s2"].__globals__
+    RegistryFatalFailure = main_globals["staging_login_account"].__globals__["RegistryFatalFailure"]
+    later_called: list[str] = []
+    stopped_daemons: list[str] = []
+    default_calls = [0]
+    labrelay_stopped = [False]
+    first_done = threading.Event()
+
+    class _FakeS2:
+        def __init__(self, _exe: Path, root: Path, name: str, **_kw: Any) -> None:
+            self.root, self.name, self.node_id, self.env = root, name, name, {}
+            self.root.mkdir(parents=True, exist_ok=True)
+        def stop(self) -> None:
+            stopped_daemons.append(self.name)
+        def wait_stopped(self) -> None:
+            return None
+
+    def _racy_login(daemon: Any, *_a: Any, **_k: Any) -> Any:
+        if daemon.name == "s2-d1":
+            first_done.set()
+            raise runner["ScenarioFailure"]("nonfatal d1 login error", step="login", item="accounts[0].login", code="LOGIN_FAILED", detail="reason=SUBMIT_OUTCOME_UNKNOWN")
+        first_done.wait(timeout=5.0)
+        raise RegistryFatalFailure("d2 registry unavailable", step="login", item="accounts[0].login", code="LOGIN_FAILED", detail="reason=ORG_REGISTRY_UNAVAILABLE")
+
+    def _counting_get_default(*_a: Any, **_k: Any) -> tuple[int, dict[str, Any] | None]:
+        default_calls[0] += 1
+        return 404, None
+
+    monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
+    for key, seg in (("_run_s1", "S1"), ("_run_s3", "S3"), ("_run_s4", "S4"), ("_run_s5", "S5"), ("_run_s6", "S6")):
+        monkeypatch.setitem(main_globals, key, lambda *_a, _s=seg, **_k: (later_called.append(_s) or runner["SegmentVerdict"](_s, "PASS"), {"verdict": "PASS"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
+    monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: labrelay_stopped.__setitem__(0, True))
+    monkeypatch.setitem(reg_globals, "IsolatedDaemon", _FakeS2)
+    monkeypatch.setitem(reg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-s2-race")
+    monkeypatch.setitem(reg_globals, "registry_get_default", _counting_get_default)
+    monkeypatch.setitem(reg_globals, "staging_login_account", _racy_login)
+
+    rc = runner["main"]([])
+    assert rc == 1
+    assert later_called == []
+    assert default_calls[0] == 1
+    assert labrelay_stopped[0] is True
+    assert set(stopped_daemons) >= {"s2-d1", "s2-d2"}
+    out = capsys.readouterr().out
+    by_seg = {line.split()[1]: line for line in out.splitlines() if line.startswith("RESULT ")}
+    assert by_seg["S2"].startswith("RESULT S2 FAIL ") and "ORG_REGISTRY_UNAVAILABLE" in by_seg["S2"]
+    for rem in ("S1", "S3", "S4", "S5", "S6"):
+        assert by_seg[rem].startswith(f"RESULT {rem} BLOCKED ") and "stopped-after=S2" in by_seg[rem]

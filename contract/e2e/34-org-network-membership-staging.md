@@ -55,12 +55,33 @@
 
 ## Steps
 
-Login-time environment (applies to every non-interactive `mobe login --no-open --json` call
-across `S1`–`S6`): before starting the login subprocess, the runner sets
-`MOBE_FORWARDING=off` and assigns a device-shaped `MOBE_NODE_ID` (`d.<32 hex chars>`,
-matching `^[A-Za-z0-9][A-Za-z0-9._:-]*$`) synced to `daemon.node_id`. After login
-succeeds, the login-time daemon is stopped and `configure_and_start_daemon` restarts it
-with forwarding enabled and a private Unix listener.
+Segment execution order and stop-on-first-registry-error:
+- Segments execute in the order **`S2 -> S1 -> S3 -> S4 -> S5 -> S6`** (recorded in
+  `executionOrder`) so `S2` observes `U1`'s pre-run default-organization state before any
+  later segment logs in `U1`; public stdout still emits six deterministic `RESULT` lines
+  in canonical `S1`–`S6` order.
+- The first observed registry HTTP `5xx`, missing-table response, or E2 login returning
+  the sanitized `ORG_REGISTRY_UNAVAILABLE` code stops further segments immediately: the
+  failing segment records a filtered `FAIL` verdict, owned teardown cleans up runner-owned
+  daemons/temp homes/labrelay, and unrun later segments report
+  `BLOCKED code=REGISTRY_UNAVAILABLE stopped-after=<segment>` without exposing upstream
+  text, bodies, tokens, or IDs. Unrelated login/auth failures keep their existing handling.
+
+Login-time environment and non-orphaning default-org teardown (applies to every
+non-interactive `mobe login --no-open --json` call across `S1`–`S6`):
+- Before any login that can create or attach a network, the runner pins `MOBE_TAILCAT_DERP`
+  to this run's private `labrelay`, configures `MOBE_FORWARDING=on` with a private Unix
+  inbound listener/target under `<home>/net/zenoh.sock` (`0700`), assigns a device-shaped
+  `MOBE_NODE_ID` (`d.<32 hex chars>`), and starts the isolated ownerless bootstrap daemon
+  (`mobe daemon run --json`) before invoking ordinary `mobe login --no-open --json` so
+  in-process promotion carries the pinned `labrelay` into E2 default-org claim/join.
+- A shared `RunDefaultTracker` snapshots pre-existing default org UUIDs per account before
+  login, preserves any pre-existing default untouched, verifies which local daemon owns
+  authority for any exact UUID positively created by this run, deletes only run-created
+  UUIDs via ordinary confirmed `org.delete` on the verified local authority before
+  stopping homes, verifies absence via `GET /orgs/default`, and surfaces unexpected
+  leftovers or unavailable authority as checked failures (`DEFAULT_AUTHORITY_UNAVAILABLE`,
+  `DEFAULT_CLEANUP_FAILED`, `DEFAULT_ORG_LEFTOVER`).
 
 Per-home baseline network sets: after each isolated daemon starts, the runner captures a
 private baseline snapshot of its `org.list` space IDs, `tailnet/membership.json` active
@@ -96,19 +117,24 @@ and raw baseline UUIDs are never emitted to logs or evidence.
    `rootUuid` on root join, keeps the same network set on child join, preserves `U2`'s
    `role` and `added_at` on both orgs, and passes bidirectional `A1↔B2` and `B1↔B2` probes.
 
-### Segment S2: concurrent default claims yielding one canonical root
+### Segment S2: concurrent default claims yielding one canonical root (executed first)
 
 1. Query `GET /api/auth/mobe/org-registry/orgs/default` for `U1` via an independent
    opaque `mobe` access token (never touching any daemon home's `secrets/login.json`). If
-   an active default org already exists (`200`), report `BLOCKED code=DEFAULT_ORG_PREEXISTING`
-   without mutating it.
+   an active default org already exists (`200`), record it as pre-existing and report
+   `BLOCKED code=DEFAULT_ORG_PREEXISTING` without mutating it.
 2. Synchronize two fresh isolated homes (`D1`, `D2`) for `U1` at a start barrier for
-   ordinary `mobe login`, verify `uidEqual=true` and `deviceIdDiffers=true`, and record
-   whether login execution windows overlapped.
+   ordinary `mobe login` with forwarding enabled and this run's `labrelay` pinned before
+   login; verify `uidEqual=true` and `deviceIdDiffers=true`, keep the promoted daemons
+   running so the winning authority serves the second device's default-org join, and
+   record whether login execution windows overlapped.
 3. Verify BetterAuth holds `defaultCount == 1` with canonical UUID4 `winningUuid`, both
    `D1` and `D2` converge on `winningUuid` (`orgIdEqual=true`) with active Tailnet
-   matching `winningUuid` and one preserved account seat, and bidirectional `D1↔D2`
-   neighbor probes pass.
+   matching `winningUuid`, verify which of `D1`/`D2` actually owns local authority
+   (`authorityVerified=true`, `winningAuthoritySlot`, never assuming `D1`), check one
+   preserved account seat on the verified authority, run bidirectional `D1↔D2` neighbor
+   probes, then run ordinary confirmed `org.delete` for `winningUuid` on the verified
+   local authority and confirm `GET /orgs/default` is absent before stopping homes.
 
 ### Segment S3: discovery for created and joined human organizations
 
@@ -140,11 +166,20 @@ and raw baseline UUIDs are never emitted to logs or evidence.
 
 1. **Leg S5a (removal before redemption):** `A1` creates `G_fence` and child `C_fence`;
    `B1` (`U2`) joins `G_fence`. Stop `A1`, submit `B2`'s `org.request` so it persists a
-   `REQUEST_PENDING` outgoing record, then stop `B2`. Restart `A1` to issue the bound
-   invitation, execute `org.remove` preview and confirmation for `U2` (allowing one
-   bounded retry on `MEMBERSHIP_SIDECAR_TIMEOUT`), then restart `B2` and confirm
-   redemption fails closed, `B2` stays detached, `B1` is revoked on `A1`, and `A1↔B1` /
-   `A1↔B2` probes fail cleanly.
+   `REQUEST_PENDING` outgoing record and capture `B2`'s local `requestId` (kept private
+   and protected), then stop `B2`. Restart `A1` and wait boundedly (`30.0 s`, no blind
+   fixed delay) on `A1`'s runner-owned home for the matching committed issuance record
+   (`issuances/*.json`: exact `spaceId == root_space_id`, `tailnetId`, `requestId`, bound
+   `sub`/`preferredUsername`/`seatVersion`, `inviteStored=true`, non-empty
+   `storedInviteId`) and matching approved reply (`requests/*.json`: matching `operationId`,
+   `decision=approve`, `state=replied`, non-empty `replyCiphertext`). Execute `org.remove`
+   preview and confirmation for `U2` (allowing one bounded retry on
+   `MEMBERSHIP_SIDECAR_TIMEOUT`) and require the exact matched issuance record to record
+   `seatWithdrawal=complete`. Restart `B2`, confirm redemption fails closed (rejecting
+   `REQUEST_PENDING`/`REQUEST_TIMEOUT` as `S5A_PENDING_NOT_WITHDRAWN`), verify `B2`'s
+   local outgoing mailbox record consumed the previously approved reply ciphertext without
+   joining, confirm `B2` stays detached, `B1` is revoked on `A1`, and `A1↔B1` / `A1↔B2`
+   probes fail cleanly.
 2. **Leg S5b (concurrent removal during redemption):** Re-join `B1` to `G_fence` and
    `C_fence`. Run `B2`'s `org.request` concurrently with `A1`'s `org.remove` of `U2` on
    `C_fence` behind a start barrier and confirm `U2`'s child seat is removed while `U2`'s
@@ -212,6 +247,12 @@ and raw baseline UUIDs are never emitted to logs or evidence.
     Tailcat device keys on every exit path (including timeout and unexpected errors),
     closes each created org's request policy, and deletes created child orgs before root
     orgs.
+  - On the first fatal registry error (HTTP 5xx, missing-table response, or sanitized
+    `ORG_REGISTRY_UNAVAILABLE` from E2 login or `org.delete`), the runner halts all
+    further registry-touching teardown (`org.delete` and default-org cleanup) and all
+    subsequent segments (`BLOCKED code=REGISTRY_UNAVAILABLE`), retains a filtered
+    `cleanupIncomplete=true` evidence verdict, and still stops all owned local daemons,
+    backends, and `labrelay`.
   - No daemon log is preserved on a failed run (`state/daemon-launch.log` is unredacted);
     a failed run is diagnosed solely from the `RESULT` lines and the filtered
     `e2e-034-evidence-*.json` artifact.

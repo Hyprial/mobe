@@ -45,9 +45,11 @@ if _SIBLINGS not in sys.path:
 from _daemon_runner import IsolatedDaemon, free_tcp_endpoint  # noqa: E402
 from _org_network_membership_auth import (  # noqa: E402
     LoggedInIdentity,
+    RegistryFatalFailure,
     ScenarioFailure,
     inspect_local_membership_state,
     read_authority_member_state,
+    reap_bootstrap_daemon,
 )
 from _org_network_membership_unexpected import sanitize_errno  # noqa: E402
 from _service_grant_fixture import (  # noqa: E402
@@ -101,6 +103,19 @@ def elapsed_since(started: float) -> float:
     return round(max(0.0, time.monotonic() - started), 3)
 
 
+def is_daemon_registry_fatal(error: BaseException) -> bool:
+    """Return True when an exception indicates a fatal org-registry failure."""
+
+    if isinstance(error, RegistryFatalFailure) or getattr(error, "stop_run", False) is True:
+        return True
+    if isinstance(error, RequestPortError):
+        if error.code in ("ORG_REGISTRY_UNAVAILABLE", "REGISTRY_UNAVAILABLE"):
+            return True
+        if error.code == "DAEMON_ERROR" and "ORG_REGISTRY_UNAVAILABLE" in str(error):
+            return True
+    return False
+
+
 def daemon_request(
     daemon: IsolatedDaemon,
     method: str,
@@ -108,12 +123,22 @@ def daemon_request(
     *,
     timeout: float = 20.0,
 ) -> dict[str, Any]:
-    result = daemon_request_once(
-        method,
-        params,
-        socket_path=daemon.root / "state" / "daemon.sock",
-        timeout=timeout,
-    )
+    try:
+        result = daemon_request_once(
+            method,
+            params,
+            socket_path=daemon.root / "state" / "daemon.sock",
+            timeout=timeout,
+        )
+    except RequestPortError as error:
+        if is_daemon_registry_fatal(error):
+            raise RegistryFatalFailure(
+                "staging org-registry unavailable during daemon request",
+                step="daemon-request",
+                item=method,
+                code="ORG_REGISTRY_UNAVAILABLE",
+            ) from None
+        raise
     if not isinstance(result, dict):
         raise ScenarioFailure(
             f"{method} returned non-object",
@@ -724,6 +749,17 @@ def expose_and_connect_echo(
         raise
 
 
+def _daemon_already_serving(daemon: IsolatedDaemon) -> bool:
+    sock = daemon.root / "state" / "daemon.sock"
+    if not sock.exists():
+        return False
+    try:
+        probe = daemon_request_once("ping", {}, socket_path=sock, timeout=1.5)
+    except Exception:
+        return False
+    return isinstance(probe, Mapping) and probe.get("running") is True and probe.get("phase") != "bootstrap"
+
+
 def configure_and_start_daemon(
     daemon: IsolatedDaemon,
     identity: LoggedInIdentity,
@@ -734,17 +770,18 @@ def configure_and_start_daemon(
     issuer: str,
     protected: set[str],
 ) -> None:
-    daemon.env["MOBE_USER_ID"] = identity.user_id
-    TAILCAT["_configure_tailcat"](
-        daemon,
-        owner=identity.owner,
-        listen=listen,
-        binary=binary,
-        derp=derp,
-        loopback_identity=False,
-        staging_issuer=issuer,
-    )
-    daemon.start()
+    if not _daemon_already_serving(daemon):
+        daemon.env["MOBE_USER_ID"] = identity.user_id
+        TAILCAT["_configure_tailcat"](
+            daemon,
+            owner=identity.owner,
+            listen=listen,
+            binary=binary,
+            derp=derp,
+            loopback_identity=False,
+            staging_issuer=issuer,
+        )
+        daemon.start()
     address = wait_until(
         "sidecar address file",
         lambda: TAILCAT["_read_address"](daemon),
@@ -767,6 +804,17 @@ def create_accepting_root_org(
 ) -> tuple[str, str]:
     created = authority.command("org", "create", org_name, "--json")
     if created.get("ok") is not True or created.get("devicePublished") is not True:
+        err_code = str(created.get("code") or "")
+        err_msg = str(created.get("error") or "")
+        if err_code in ("ORG_REGISTRY_UNAVAILABLE", "REGISTRY_UNAVAILABLE") or (
+            err_code == "DAEMON_ERROR" and "ORG_REGISTRY_UNAVAILABLE" in err_msg
+        ):
+            raise RegistryFatalFailure(
+                "staging org-registry unavailable during org create",
+                step=step,
+                item="org.create",
+                code="ORG_REGISTRY_UNAVAILABLE",
+            )
         raise ScenarioFailure(
             "org create failed", step=step, item="org.create", code="ORG_CREATE_FAILED",
         )
@@ -787,25 +835,43 @@ def create_accepting_root_org(
     return space_id, address
 
 
-def cleanup_org_on_authority(authority: IsolatedDaemon, org_name: str) -> None:
+def cleanup_org_on_authority(
+    authority: IsolatedDaemon,
+    org_name: str,
+    *,
+    request_fn: Callable[..., dict[str, Any]] | None = None,
+) -> None:
+    call = request_fn or daemon_request
+    if not (authority.root / "state" / "daemon.sock").exists():
+        return
     try:
-        if not (authority.root / "state" / "daemon.sock").exists():
-            return
-        try:
-            daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
-        except Exception:
-            pass
-        preview = daemon_request(authority, "org.delete", {"org": org_name}, timeout=15.0)
+        call(authority, "org.request_policy.set", {"org": org_name, "accept": False}, timeout=15.0)
+    except Exception as error:
+        if is_daemon_registry_fatal(error):
+            raise RegistryFatalFailure(
+                "staging org-registry unavailable during org policy teardown",
+                step="teardown",
+                item="org.request_policy.set",
+                code="ORG_REGISTRY_UNAVAILABLE",
+            ) from None
+    try:
+        preview = call(authority, "org.delete", {"org": org_name}, timeout=15.0)
         op_id = preview.get("operationId")
         if isinstance(op_id, str) and op_id:
-            daemon_request(
+            call(
                 authority,
                 "org.delete",
                 {"org": org_name, "confirmed": True, "operationId": op_id},
                 timeout=30.0,
             )
-    except Exception:
-        pass
+    except Exception as error:
+        if is_daemon_registry_fatal(error):
+            raise RegistryFatalFailure(
+                "staging org-registry unavailable during org.delete teardown",
+                step="teardown",
+                item="org.delete",
+                code="ORG_REGISTRY_UNAVAILABLE",
+            ) from None
 
 
 def stop_daemons(daemons: Sequence[IsolatedDaemon]) -> None:
@@ -815,6 +881,7 @@ def stop_daemons(daemons: Sequence[IsolatedDaemon]) -> None:
             daemon.wait_stopped()
         except Exception:
             pass
+        reap_bootstrap_daemon(daemon)
 
 
 def assert_post_restart_detached(

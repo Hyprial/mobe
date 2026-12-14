@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import os
 import secrets
 import sys
 import threading
@@ -64,12 +63,18 @@ from _org_network_membership_probes import (  # noqa: E402
     stop_daemons,
 )
 from _org_network_membership_registry import (  # noqa: E402
+    RunDefaultTracker,
+    cleanup_segment_defaults,
+    finalize_segment_teardown,
     mint_mobe_access_token,
+    registry_get_default,
     registry_get_join_address,
 )
 from _org_network_membership_topology import (  # noqa: E402
     assert_network_delta,
     assert_network_set_unchanged,
+    assert_s5a_issuance_withdrawn,
+    assert_s5a_negative_used_approved_reply,
     assert_seat_preserved,
     assert_target_group_absent,
     assert_v2_address_matches,
@@ -77,31 +82,18 @@ from _org_network_membership_topology import (  # noqa: E402
     capture_home_baseline,
     create_accepting_child_org,
     is_canonical_uuid4,
+    read_b2_pending_request_id,
     read_org_seat_snapshot,
     remove_preview_and_confirm,
+    wait_s5a_committed_issuance_and_reply,
 )
 from _org_network_membership_unexpected import (  # noqa: E402
-    PathContext,
-    format_unexpected_error_detail,
+    build_segment_exception_verdict,
 )
 from _service_grant_fixture import EchoBackend  # noqa: E402
 from _service_grant_runtime import checked_result  # noqa: E402
 
-S5_ISSUANCE_SETTLE_SECONDS = 2.0
-
-
-def _path_context(
-    config: PreconditionConfig,
-    executable: Path,
-    run_root: Path,
-) -> PathContext:
-    return PathContext(
-        sidecar_binary=config.tailcat_binary,
-        labrelay_binary=config.labrelay_binary,
-        mobe_binary=executable,
-        evidence_dir=os.environ.get("MOBE_E2E_ARTIFACTS", "").strip() or None,
-        run_root=run_root,
-    )
+S5_ISSUANCE_OBSERVE_WINDOW_SECONDS = 30.0
 
 
 def segment_exception_verdict(
@@ -114,62 +106,10 @@ def segment_exception_verdict(
     executable: Path,
     root: Path,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    elapsed = elapsed_since(started)
-    if isinstance(error, PrerequisiteUnavailable):
-        blocked_item = error.item or "precondition"
-        evidence["verdict"] = "BLOCKED"
-        evidence["failedItem"] = blocked_item
-        evidence["elapsedSeconds"] = elapsed
-        return (
-            SegmentVerdict(
-                segment,
-                "BLOCKED",
-                step="precondition",
-                item=blocked_item,
-                detail=str(error),
-                elapsed_seconds=elapsed,
-            ),
-            evidence,
-        )
-    if isinstance(error, ScenarioFailure):
-        evidence["verdict"] = "FAIL"
-        evidence["failedStep"] = error.step
-        evidence["failedItem"] = error.item
-        evidence["code"] = error.code
-        if error.detail:
-            evidence["detail"] = error.detail
-        evidence["elapsedSeconds"] = elapsed
-        return (
-            SegmentVerdict(
-                segment,
-                "FAIL",
-                step=error.step,
-                item=error.item,
-                code=error.code,
-                detail=error.detail,
-                elapsed_seconds=elapsed,
-            ),
-            evidence,
-        )
-    code = unexpected_error_code(error)
-    detail = format_unexpected_error_detail(error, _path_context(config, executable, root))
-    evidence["verdict"] = "FAIL"
-    evidence["failedStep"] = "execution"
-    evidence["failedItem"] = "unexpected"
-    evidence["code"] = code
-    evidence["detail"] = detail
-    evidence["elapsedSeconds"] = elapsed
-    return (
-        SegmentVerdict(
-            segment,
-            "FAIL",
-            step="execution",
-            item="unexpected",
-            code=code,
-            detail=detail,
-            elapsed_seconds=elapsed,
-        ),
-        evidence,
+    return build_segment_exception_verdict(
+        segment, error, started, evidence, config=config, executable=executable, root=root,
+        elapsed_fn=elapsed_since, prereq_cls=PrerequisiteUnavailable,
+        failure_cls=ScenarioFailure, verdict_cls=SegmentVerdict, unexpected_code_fn=unexpected_error_code,
     )
 
 
@@ -182,6 +122,63 @@ def _member_present_in_orgfs(daemon: IsolatedDaemon, space_id: str, owner: str) 
     return any(isinstance(row, Mapping) and row.get("user") in accepted for row in members)
 
 
+def _cleanup_segment_defaults(
+    tracker: RunDefaultTracker | None,
+    config: PreconditionConfig,
+    account_groups: tuple[tuple[int, list[tuple[str, IsolatedDaemon]]], ...],
+    *,
+    protected: set[str],
+    step: str,
+    best_effort: bool = False,
+) -> dict[str, Any]:
+    return cleanup_segment_defaults(
+        tracker, config, account_groups, protected=protected, step=step,
+        mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+        request_fn=daemon_request, best_effort=best_effort,
+    )
+
+
+def _login_and_start(
+    daemon: IsolatedDaemon,
+    listen: str,
+    account: Any,
+    *,
+    profile: NetworkProfile,
+    config: PreconditionConfig,
+    derp: dict[str, Any],
+    protected: set[str],
+) -> Any:
+    ident = staging_login_account(
+        daemon, profile, config.tailcat_binary, account,
+        checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
+    )
+    configure_and_start_daemon(
+        daemon, ident, listen=listen, binary=config.tailcat_binary,
+        derp=derp, issuer=config.staging_issuer, protected=protected,
+    )
+    return ident
+
+
+def _finalize_core_teardown(
+    verdict: SegmentVerdict,
+    evidence: dict[str, Any],
+    *,
+    tracker: RunDefaultTracker | None,
+    config: PreconditionConfig,
+    protected: set[str],
+    step: str,
+    cleanup_orgs: tuple[tuple[IsolatedDaemon, str], ...],
+    default_groups: tuple[tuple[int, list[tuple[str, IsolatedDaemon]]], ...],
+    defaults_cleaned: bool,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return finalize_segment_teardown(
+        verdict, evidence, tracker=tracker, config=config, protected=protected, step=step,
+        cleanup_orgs=cleanup_orgs, default_groups=default_groups, defaults_cleaned=defaults_cleaned,
+        cleanup_org_fn=cleanup_org_on_authority, mint_fn=mint_mobe_access_token,
+        get_default_fn=registry_get_default, request_fn=daemon_request,
+    )
+
+
 def run_s1(
     root: Path,
     executable: Path,
@@ -190,6 +187,8 @@ def run_s1(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S1: two-device same-UID join into root and inherited child for owner U1 and non-owner U2."""
 
@@ -197,10 +196,8 @@ def run_s1(
     evidence: dict[str, Any] = {"ownerAccountIndex": 0, "memberAccountIndex": 1}
     root_org = f"group-s1-{secrets.token_hex(4)}"
     child_org = f"group-s1c-{secrets.token_hex(4)}"
-    a1_listen = free_tcp_endpoint()
-    a2_listen = free_tcp_endpoint()
-    b1_listen = free_tcp_endpoint()
-    b2_listen = free_tcp_endpoint()
+    a1_listen, a2_listen = free_tcp_endpoint(), free_tcp_endpoint()
+    b1_listen, b2_listen = free_tcp_endpoint(), free_tcp_endpoint()
     daemon_a1 = IsolatedDaemon(executable, root / "s1-a1", "s1-a1", listen=a1_listen, tailcat_forwarding=True)
     daemon_a2 = IsolatedDaemon(executable, root / "s1-a2", "s1-a2", listen=a2_listen, tailcat_forwarding=True)
     daemon_b1 = IsolatedDaemon(executable, root / "s1-b1", "s1-b1", listen=b1_listen, tailcat_forwarding=True)
@@ -208,23 +205,19 @@ def run_s1(
     backends: list[EchoBackend] = []
     root_created = False
     child_created = False
+    defaults_cleaned = False
+    verdict: SegmentVerdict | None = None
     try:
-        id_a1 = staging_login_account(
-            daemon_a1, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
-        )
-        id_a2 = staging_login_account(
-            daemon_a2, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
-        )
-        id_b1 = staging_login_account(
-            daemon_b1, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
-        )
-        id_b2 = staging_login_account(
-            daemon_b2, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
-        )
+        if default_tracker is not None:
+            for acc_idx in (0, 1):
+                default_tracker.ensure_account_before_login(
+                    config.staging_issuer, config.accounts[acc_idx], protected=protected, step="step1-prelogin",
+                    mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                )
+        id_a1 = _login_and_start(daemon_a1, a1_listen, config.accounts[0], profile=profile, config=config, derp=derp, protected=protected)
+        id_a2 = _login_and_start(daemon_a2, a2_listen, config.accounts[0], profile=profile, config=config, derp=derp, protected=protected)
+        id_b1 = _login_and_start(daemon_b1, b1_listen, config.accounts[1], profile=profile, config=config, derp=derp, protected=protected)
+        id_b2 = _login_and_start(daemon_b2, b2_listen, config.accounts[1], profile=profile, config=config, derp=derp, protected=protected)
         evidence["ownerUidEqual"] = id_a1.user_id == id_a2.user_id
         evidence["ownerDeviceIdDiffers"] = id_a1.device_id != id_a2.device_id
         evidence["memberUidEqual"] = id_b1.user_id == id_b2.user_id
@@ -242,17 +235,6 @@ def run_s1(
                 step="step1-identity",
                 item="identities",
                 code="IDENTITY_INVARIANT_FAILED",
-            )
-
-        for daemon, ident, listen in (
-            (daemon_a1, id_a1, a1_listen),
-            (daemon_a2, id_a2, a2_listen),
-            (daemon_b1, id_b1, b1_listen),
-            (daemon_b2, id_b2, b2_listen),
-        ):
-            configure_and_start_daemon(
-                daemon, ident, listen=listen, binary=config.tailcat_binary,
-                derp=derp, issuer=config.staging_issuer, protected=protected,
             )
 
         base_a1 = capture_home_baseline(daemon_a1)
@@ -324,22 +306,14 @@ def run_s1(
 
         joined_a2, _, err_a2 = join_via_org_request(daemon_a2, root_addr)
         if not joined_a2:
-            verdict = classify_s1_join_error(err_a2 or "UNCLASSIFIED")
-            elapsed = elapsed_since(started)
-            evidence["joinCode"] = verdict.code
-            evidence["verdict"] = verdict.status
-            evidence["elapsedSeconds"] = elapsed
-            return (
-                SegmentVerdict(
-                    segment=verdict.segment,
-                    status=verdict.status,
-                    step=verdict.step,
-                    item=verdict.item,
-                    code=verdict.code,
-                    detail=verdict.detail,
-                    elapsed_seconds=elapsed,
-                ),
-                evidence,
+            classified = classify_s1_join_error(err_a2 or "UNCLASSIFIED")
+            evidence["joinCode"] = classified.code
+            raise ScenarioFailure(
+                "S1 same-account join rejected",
+                step=classified.step,
+                item=classified.item,
+                code=classified.code,
+                detail=classified.detail,
             )
 
         evidence["ownerRootNetworkDelta"] = assert_network_delta(
@@ -498,14 +472,27 @@ def run_s1(
                 step="step4-non-owner", item=f"probe-{label}",
             )
 
+        if child_created:
+            cleanup_org_on_authority(daemon_a1, child_org)
+            child_created = False
+        if root_created:
+            cleanup_org_on_authority(daemon_a1, root_org)
+            root_created = False
+        if default_tracker is not None:
+            evidence["defaultCleanup"] = _cleanup_segment_defaults(
+                default_tracker, config,
+                ((0, [("a1", daemon_a1), ("a2", daemon_a2)]), (1, [("b1", daemon_b1), ("b2", daemon_b2)])),
+                protected=protected, step="step5-teardown",
+            )
+            defaults_cleaned = True
         elapsed = elapsed_since(started)
         evidence["verdict"] = "PASS"
         evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict("S1", "PASS", detail="root-and-child-same-uid=ok", elapsed_seconds=elapsed), evidence
+        verdict = SegmentVerdict("S1", "PASS", detail="root-and-child-same-uid=ok", elapsed_seconds=elapsed)
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return segment_exception_verdict(
+        verdict, evidence = segment_exception_verdict(
             "S1", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
@@ -514,11 +501,19 @@ def run_s1(
                 backend.close()
             except Exception:
                 pass
-        if child_created:
-            cleanup_org_on_authority(daemon_a1, child_org)
-        if root_created:
-            cleanup_org_on_authority(daemon_a1, root_org)
+        if verdict is not None:
+            orgs_to_clean = tuple(
+                pair for flag, pair in ((child_created, (daemon_a1, child_org)), (root_created, (daemon_a1, root_org))) if flag
+            )
+            verdict, evidence = _finalize_core_teardown(
+                verdict, evidence, tracker=default_tracker, config=config, protected=protected, step="step5-teardown",
+                cleanup_orgs=orgs_to_clean,
+                default_groups=((0, [("a1", daemon_a1), ("a2", daemon_a2)]), (1, [("b1", daemon_b1), ("b2", daemon_b2)])),
+                defaults_cleaned=defaults_cleaned,
+            )
         stop_daemons((daemon_b2, daemon_b1, daemon_a2, daemon_a1))
+    assert verdict is not None
+    return verdict, evidence
 
 
 def run_s4(
@@ -529,26 +524,35 @@ def run_s4(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S4: UUID group locator validation, ordinary v2 join, and mobe-org:v1 boundary refusal."""
 
     started = time.monotonic()
     evidence: dict[str, Any] = {"authorityAccountIndex": 0, "joinerAccountIndex": 2}
     org_name = f"group-s4-{secrets.token_hex(4)}"
-    a1_listen = free_tcp_endpoint()
-    c1_listen = free_tcp_endpoint()
+    a1_listen, c1_listen = free_tcp_endpoint(), free_tcp_endpoint()
     daemon_a1 = IsolatedDaemon(executable, root / "s4-a1", "s4-a1", listen=a1_listen, tailcat_forwarding=True)
     daemon_c1 = IsolatedDaemon(executable, root / "s4-c1", "s4-c1", listen=c1_listen, tailcat_forwarding=True)
     backends: list[EchoBackend] = []
     org_created = False
+    defaults_cleaned = False
+    verdict: SegmentVerdict | None = None
     try:
+        if default_tracker is not None:
+            for acc_idx in (0, 2):
+                default_tracker.ensure_account_before_login(
+                    config.staging_issuer, config.accounts[acc_idx], protected=protected, step="step1-prelogin",
+                    mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                )
         id_a1 = staging_login_account(
             daemon_a1, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         id_c1 = staging_login_account(
             daemon_c1, profile, config.tailcat_binary, config.accounts[2],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         if id_a1.user_id == id_c1.user_id:
             raise PrerequisiteUnavailable("accounts[0] and accounts[2] are not distinct")
@@ -641,14 +645,24 @@ def run_s4(
                 code="V1_ADDRESS_ACCEPTED",
             )
 
+        if org_created:
+            cleanup_org_on_authority(daemon_a1, org_name)
+            org_created = False
+        if default_tracker is not None:
+            evidence["defaultCleanup"] = _cleanup_segment_defaults(
+                default_tracker, config,
+                ((0, [("a1", daemon_a1)]), (2, [("c1", daemon_c1)])),
+                protected=protected, step="step4-teardown",
+            )
+            defaults_cleaned = True
         elapsed = elapsed_since(started)
         evidence["verdict"] = "PASS"
         evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict("S4", "PASS", detail="v2-locator=ok v1-rejected=true", elapsed_seconds=elapsed), evidence
+        verdict = SegmentVerdict("S4", "PASS", detail="v2-locator=ok v1-rejected=true", elapsed_seconds=elapsed)
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return segment_exception_verdict(
+        verdict, evidence = segment_exception_verdict(
             "S4", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
@@ -657,9 +671,16 @@ def run_s4(
                 backend.close()
             except Exception:
                 pass
-        if org_created:
-            cleanup_org_on_authority(daemon_a1, org_name)
+        if verdict is not None:
+            verdict, evidence = _finalize_core_teardown(
+                verdict, evidence, tracker=default_tracker, config=config, protected=protected, step="step4-teardown",
+                cleanup_orgs=((daemon_a1, org_name),) if org_created else (),
+                default_groups=((0, [("a1", daemon_a1)]), (2, [("c1", daemon_c1)])),
+                defaults_cleaned=defaults_cleaned,
+            )
         stop_daemons((daemon_c1, daemon_a1))
+    assert verdict is not None
+    return verdict, evidence
 
 
 def run_s5(
@@ -670,6 +691,8 @@ def run_s5(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S5: removal before redemption (S5a) and concurrent child/root removal during redemption (S5b)."""
 
@@ -677,39 +700,26 @@ def run_s5(
     evidence: dict[str, Any] = {"authorityAccountIndex": 0, "memberAccountIndex": 1}
     root_org = f"group-s5-{secrets.token_hex(4)}"
     child_org = f"group-s5c-{secrets.token_hex(4)}"
-    a1_listen = free_tcp_endpoint()
-    b1_listen = free_tcp_endpoint()
-    b2_listen = free_tcp_endpoint()
+    a1_listen, b1_listen, b2_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
     daemon_a1 = IsolatedDaemon(executable, root / "s5-a1", "s5-a1", listen=a1_listen, tailcat_forwarding=True)
     daemon_b1 = IsolatedDaemon(executable, root / "s5-b1", "s5-b1", listen=b1_listen, tailcat_forwarding=True)
     daemon_b2 = IsolatedDaemon(executable, root / "s5-b2", "s5-b2", listen=b2_listen, tailcat_forwarding=True)
     root_created = False
     child_created = False
+    defaults_cleaned = False
+    verdict: SegmentVerdict | None = None
     try:
-        id_a1 = staging_login_account(
-            daemon_a1, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
-        )
-        id_b1 = staging_login_account(
-            daemon_b1, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
-        )
-        id_b2 = staging_login_account(
-            daemon_b2, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
-        )
+        if default_tracker is not None:
+            for acc_idx in (0, 1):
+                default_tracker.ensure_account_before_login(
+                    config.staging_issuer, config.accounts[acc_idx], protected=protected, step="s5a-prelogin",
+                    mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                )
+        id_a1 = _login_and_start(daemon_a1, a1_listen, config.accounts[0], profile=profile, config=config, derp=derp, protected=protected)
+        id_b1 = _login_and_start(daemon_b1, b1_listen, config.accounts[1], profile=profile, config=config, derp=derp, protected=protected)
+        id_b2 = _login_and_start(daemon_b2, b2_listen, config.accounts[1], profile=profile, config=config, derp=derp, protected=protected)
         if id_b1.user_id != id_b2.user_id or id_b1.device_id == id_b2.device_id or id_a1.user_id == id_b1.user_id:
             raise PrerequisiteUnavailable("S5 account/device invariants unmet")
-
-        for daemon, ident, listen in (
-            (daemon_a1, id_a1, a1_listen),
-            (daemon_b1, id_b1, b1_listen),
-            (daemon_b2, id_b2, b2_listen),
-        ):
-            configure_and_start_daemon(
-                daemon, ident, listen=listen, binary=config.tailcat_binary,
-                derp=derp, issuer=config.staging_issuer, protected=protected,
-            )
 
         root_space_id, root_addr = create_accepting_root_org(
             daemon_a1, root_org, protected=protected, step="s5a-setup",
@@ -737,26 +747,40 @@ def run_s5(
 
         daemon_a1.stop()
         daemon_a1.wait_stopped()
-        pending_ok = False
+        pending_err: RequestPortError | None = None
         try:
             daemon_request(daemon_b2, "org.request", {"address": root_addr}, timeout=30.0)
-        except RequestPortError as pending_err:
-            pending_ok = pending_err.code == "REQUEST_PENDING"
-        if not pending_ok:
+        except RequestPortError as err:
+            if err.code == "REQUEST_PENDING":
+                pending_err = err
+        if pending_err is None:
             raise ScenarioFailure(
                 "B2 did not hold pending request while authority stopped",
                 step="s5a-hold",
                 item="b2.request-pending",
                 code="PENDING_HOLD_FAILED",
             )
+        b2_request_id = read_b2_pending_request_id(
+            daemon_b2.root / "home", pending_err, protected=protected, step="s5a-hold",
+        )
         daemon_b2.stop()
         daemon_b2.wait_stopped()
 
         daemon_a1.start()
-        time.sleep(S5_ISSUANCE_SETTLE_SECONDS)
+        s5a_match, s5a_issuance = wait_s5a_committed_issuance_and_reply(
+            daemon_a1.root / "home",
+            space_id=root_space_id,
+            request_id=b2_request_id,
+            owner=id_b1.owner,
+            user_id=id_b1.user_id,
+            timeout=S5_ISSUANCE_OBSERVE_WINDOW_SECONDS,
+            protected=protected,
+            step="s5a-issue",
+        )
         rm_s5a = remove_preview_and_confirm(
             daemon_a1, root_org, id_b1.owner, step="s5a-remove", retry_on_timeout=True,
         )
+        s5a_withdrawal = assert_s5a_issuance_withdrawn(s5a_match, step="s5a-remove")
 
         daemon_b2.start()
         joined_b2_s5a, _, err_b2_s5a = join_via_org_request(daemon_b2, root_addr, timeout=30.0)
@@ -767,6 +791,13 @@ def run_s5(
                 item="b2.redeem",
                 code="WITHDRAWN_INVITE_REDEEMED",
             )
+        s5a_reply_used = assert_s5a_negative_used_approved_reply(
+            daemon_b2.root / "home",
+            request_id=b2_request_id,
+            expected_reply_ciphertext=str(s5a_match["replyCiphertext"]),
+            error_code=err_b2_s5a,
+            step="s5a-redeem",
+        )
         b2_state_s5a = assert_post_restart_detached(
             daemon_b2, root_space_id, id_a1.device_id, a1_keys_on_b2,
             step="s5a-redeem", item="device-b2",
@@ -788,6 +819,9 @@ def run_s5(
             step="s5a-redeem", item="probe-a1-b2", require_settled_unreachable=True,
         )
         evidence["s5aBeforeRedemption"] = {
+            "issuanceProof": s5a_issuance,
+            "withdrawalRecorded": s5a_withdrawal["withdrawalRecorded"],
+            "approvedReplyUsed": s5a_reply_used["approvedReplyUsed"],
             "redemptionRejected": True,
             "rejectionCode": sanitize_upper_code(err_b2_s5a),
             "removeRetried": rm_s5a["retried"],
@@ -917,19 +951,40 @@ def run_s5(
             "probeA1B2": s5b_unreach_b2,
         }
 
+        if child_created:
+            cleanup_org_on_authority(daemon_a1, child_org)
+            child_created = False
+        if root_created:
+            cleanup_org_on_authority(daemon_a1, root_org)
+            root_created = False
+        if default_tracker is not None:
+            evidence["defaultCleanup"] = _cleanup_segment_defaults(
+                default_tracker, config,
+                ((0, [("a1", daemon_a1)]), (1, [("b1", daemon_b1), ("b2", daemon_b2)])),
+                protected=protected, step="s5-teardown",
+            )
+            defaults_cleaned = True
         elapsed = elapsed_since(started)
         evidence["verdict"] = "PASS"
         evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict("S5", "PASS", detail="s5a-and-s5b=ok", elapsed_seconds=elapsed), evidence
+        verdict = SegmentVerdict("S5", "PASS", detail="s5a-and-s5b=ok", elapsed_seconds=elapsed)
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return segment_exception_verdict(
+        verdict, evidence = segment_exception_verdict(
             "S5", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
-        if child_created:
-            cleanup_org_on_authority(daemon_a1, child_org)
-        if root_created:
-            cleanup_org_on_authority(daemon_a1, root_org)
+        if verdict is not None:
+            orgs_to_clean = tuple(
+                pair for flag, pair in ((child_created, (daemon_a1, child_org)), (root_created, (daemon_a1, root_org))) if flag
+            )
+            verdict, evidence = _finalize_core_teardown(
+                verdict, evidence, tracker=default_tracker, config=config, protected=protected, step="s5-teardown",
+                cleanup_orgs=orgs_to_clean,
+                default_groups=((0, [("a1", daemon_a1)]), (1, [("b1", daemon_b1), ("b2", daemon_b2)])),
+                defaults_cleaned=defaults_cleaned,
+            )
         stop_daemons((daemon_b2, daemon_b1, daemon_a1))
+    assert verdict is not None
+    return verdict, evidence

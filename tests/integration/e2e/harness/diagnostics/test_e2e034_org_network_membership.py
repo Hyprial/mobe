@@ -487,6 +487,8 @@ def _patch_s1_failure_harness(
     SegmentVerdict = runner["SegmentVerdict"]
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
     monkeypatch.setitem(s1_globals, "IsolatedDaemon", daemon_cls)
+    monkeypatch.setitem(s1_globals, "mint_mobe_access_token", lambda *_a, **_kw: "tok-s1-fail")
+    monkeypatch.setitem(s1_globals, "registry_get_default", lambda *_a, **_kw: (404, None))
     monkeypatch.setitem(s1_globals, "staging_login_account", _fake_login)
     monkeypatch.setitem(s1_globals, "configure_and_start_daemon", lambda *_a, **_kw: None)
     monkeypatch.setitem(
@@ -664,17 +666,17 @@ def test_overall_deadline_preserves_completed_segment_and_fails_unfinished_segme
         def wait_stopped(self) -> None:
             return None
 
-    def fake_s1(*_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
-        return SegmentVerdict("S1", "PASS"), {"verdict": "PASS"}
+    def fake_s2(*_a: Any, **_kw: Any) -> tuple[Any, dict[str, Any]]:
+        return SegmentVerdict("S2", "PASS"), {"verdict": "PASS"}
 
-    def timeout_inside_s2(*_a: Any, **_kw: Any) -> Any:
-        raise ScenarioTimeout("deadline fired during S2", step="deadline", item="overall", code="OVERALL_TIMEOUT")
+    def timeout_inside_s1(*_a: Any, **_kw: Any) -> Any:
+        raise ScenarioTimeout("deadline fired during S1", step="deadline", item="overall", code="OVERALL_TIMEOUT")
 
-    s2_globals = main_globals["run_s2"].__globals__
+    s1_globals = main_globals["run_s1"].__globals__
     monkeypatch.setitem(main_globals, "mobe_executable", lambda: Path(sys.executable))
-    monkeypatch.setitem(s2_globals, "IsolatedDaemon", _CleanDaemon)
-    monkeypatch.setitem(s2_globals, "mint_mobe_access_token", timeout_inside_s2)
-    monkeypatch.setitem(main_globals, "_run_s1", fake_s1)
+    monkeypatch.setitem(s1_globals, "IsolatedDaemon", _CleanDaemon)
+    monkeypatch.setitem(s1_globals, "mint_mobe_access_token", timeout_inside_s1)
+    monkeypatch.setitem(main_globals, "_run_s2", fake_s2)
     monkeypatch.setitem(main_globals["TAILCAT"], "_start_labrelay", lambda _p: (object(), {"host": "127.0.0.1"}))
     monkeypatch.setitem(main_globals["TAILCAT"], "_stop_labrelay", lambda _p: stopped.append("labrelay"))
 
@@ -683,9 +685,10 @@ def test_overall_deadline_preserves_completed_segment_and_fails_unfinished_segme
     assert "labrelay" in stopped and "daemon" in stopped
     result_lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("RESULT ")]
     assert len(result_lines) == 6
-    assert result_lines[0].startswith("RESULT S1 PASS")
-    for seg, line in zip(("S2", "S3", "S4", "S5", "S6"), result_lines[1:], strict=True):
-        assert line.startswith(f"RESULT {seg} FAIL ") and "OVERALL_TIMEOUT" in line
+    by_seg = {line.split()[1]: line for line in result_lines}
+    assert by_seg["S2"].startswith("RESULT S2 PASS")
+    for seg in ("S1", "S3", "S4", "S5", "S6"):
+        assert by_seg[seg].startswith(f"RESULT {seg} FAIL ") and "OVERALL_TIMEOUT" in by_seg[seg]
 
 
 def test_positive_controls_block_when_inspectors_cannot_read_joined_or_active_state(

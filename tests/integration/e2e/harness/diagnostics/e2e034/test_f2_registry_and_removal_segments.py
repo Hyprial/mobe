@@ -72,14 +72,9 @@ def _write_tailnet_store(home: Path, tailnets: dict[str, dict[str, str]]) -> Non
         "schemaVersion": 1,
         "tailnets": {
             tid: {
-                "tailnetId": tid,
-                "closed": False,
+                "tailnetId": tid, "closed": False,
                 "members": {
-                    dev: {
-                        "deviceId": dev,
-                        "state": state,
-                        "clientPublicByServer": {"nodekey:srv": f"nodekey:derived-{dev}"},
-                    }
+                    dev: {"deviceId": dev, "state": state, "clientPublicByServer": {"nodekey:srv": f"nodekey:derived-{dev}"}}
                     for dev, state in dev_states.items()
                 },
             }
@@ -93,11 +88,7 @@ def _ps_snapshot(*, member_ready: bool, assigned_peers: list[str]) -> dict[str, 
     return {
         "forwarding": {
             "readiness": {"sidecar": True, "control": True, "member": member_ready},
-            "slots": {
-                "poolSize": 32,
-                "free": max(0, 32 - len(assigned_peers)),
-                "assigned": [{"slot": idx, "peer": peer} for idx, peer in enumerate(assigned_peers)],
-            },
+            "slots": {"poolSize": 32, "free": max(0, 32 - len(assigned_peers)), "assigned": [{"slot": idx, "peer": peer} for idx, peer in enumerate(assigned_peers)]},
             "peers": [{"peer": peer, "dialed": True} for peer in assigned_peers],
         }
     }
@@ -119,43 +110,19 @@ def test_c2_registry_client_routes_5xx_fail_closed_and_cross_account_controls() 
     v2_group = _encode_v2(GROUP_UUID)
     calls: list[tuple[str, str, str]] = []
 
-    def fake_http(
-        url: str,
-        *,
-        method: str,
-        headers: dict[str, str],
-        body: bytes | None,
-    ) -> tuple[int, dict[str, Any], list[str]]:
+    def fake_http(url: str, *, method: str, headers: dict[str, str], body: bytes | None) -> tuple[int, dict[str, Any], list[str]]:
         token = headers.get("authorization", "")
         calls.append((method, url, token))
         if url == f"{STAGING}/api/auth/mobe/org-registry/orgs":
             if token == "Bearer tok-500":
                 return 500, {"error": "internal_error", "error_description": "no such table: org"}, []
             if token == "Bearer tok-u2":
-                return 200, {
-                    "orgs": [
-                        {
-                            "id": GROUP_UUID,
-                            "type": "group",
-                            "creator": None,
-                            "createdAt": 1700000000000,
-                            "joinAddress": v2_group,
-                        }
-                    ]
-                }, []
+                return 200, {"orgs": [{"id": GROUP_UUID, "type": "group", "creator": None, "createdAt": 1700000000000, "joinAddress": v2_group}]}, []
             return 200, {"orgs": []}, []
         if url == f"{STAGING}/api/auth/mobe/org-registry/orgs/default":
             if token == "Bearer tok-u3":
                 return 404, {"error": "org_not_found"}, []
-            return 200, {
-                "org": {
-                    "id": DEFAULT_UUID,
-                    "type": "personal",
-                    "creator": "ou_u1",
-                    "createdAt": 1700000000000,
-                    "joinAddress": None,
-                }
-            }, []
+            return 200, {"org": {"id": DEFAULT_UUID, "type": "personal", "creator": "ou_u1", "createdAt": 1700000000000, "joinAddress": None}}, []
         if url == f"{STAGING}/api/auth/mobe/org-registry/orgs/{GROUP_UUID}/join-address":
             if method == "POST":
                 assert body is not None
@@ -173,26 +140,16 @@ def test_c2_registry_client_routes_5xx_fail_closed_and_cross_account_controls() 
         registry["registry_list_orgs"](STAGING, "tok-500", http_request=fake_http)
     assert err_500.value.code == "REGISTRY_API_FAILED"
     assert "http-status=500" in err_500.value.detail
-    assert "tok-500" not in str(err_500.value)
-    assert "no such table" not in err_500.value.detail
+    assert "tok-500" not in str(err_500.value) and "no such table" not in err_500.value.detail
 
     result = registry["assert_cross_account_registry_controls"](
-        STAGING,
-        u1_token="tok-u1",
-        u2_token="tok-u2",
-        u3_token="tok-u3",
-        u1_default_id=DEFAULT_UUID,
-        group_id=GROUP_UUID,
-        group_address=v2_group,
-        u2_uid="ou_u2",
-        http_request=fake_http,
+        STAGING, u1_token="tok-u1", u2_token="tok-u2", u3_token="tok-u3",
+        u1_default_id=DEFAULT_UUID, group_id=GROUP_UUID, group_address=v2_group,
+        u2_uid="ou_u2", http_request=fake_http,
     )
     assert result == {
-        "u3DefaultIsolated": True,
-        "u3JoinAddressWriteRejected": True,
-        "u3MemberRemoveRejected": True,
-        "u1GroupAddressIntact": True,
-        "u2MembershipIntact": True,
+        "u3DefaultIsolated": True, "u3JoinAddressWriteRejected": True,
+        "u3MemberRemoveRejected": True, "u1GroupAddressIntact": True, "u2MembershipIntact": True,
     }
     serialized = json.dumps(result)
     for secret in ("tok-u1", "tok-u2", "tok-u3", DEFAULT_UUID, GROUP_UUID, "ou_u2", "mobe-org:v2:"):
@@ -224,10 +181,7 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
     v_blocked, ev_blocked = seg_reg["run_s2"](
         tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set(),
     )
-    assert v_blocked.segment == "S2"
-    assert v_blocked.status == "BLOCKED"
-    assert v_blocked.code == "DEFAULT_ORG_PREEXISTING"
-    assert ev_blocked["verdict"] == "BLOCKED"
+    assert (v_blocked.segment, v_blocked.status, v_blocked.code, ev_blocked["verdict"]) == ("S2", "BLOCKED", "DEFAULT_ORG_PREEXISTING", "BLOCKED")
     assert DEFAULT_UUID not in json.dumps(ev_blocked)
 
     daemons: dict[str, Any] = {}
@@ -237,11 +191,7 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
 
     class _FakeS2Daemon:
         def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
-            self.executable = executable
-            self.root = root
-            self.name = name
-            self.node_id = name
-            self.env: dict[str, str] = {}
+            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
             self.root.mkdir(parents=True, exist_ok=True)
             daemons[name] = self
 
@@ -251,7 +201,13 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
             addr.write_text(f"tc-addr-{self.name}", encoding="utf-8")
             (self.root / "state").mkdir(parents=True, exist_ok=True)
             dev_states = {d.node_id: "active" for d in daemons.values()}
-            _write_tailnet_store(self.root / "home", {DEFAULT_UUID: dev_states})
+            role = "authority" if self.name == "s2-d2" else "member"
+            store_path = self.root / "home" / "tailnet" / "membership.json"
+            store_path.parent.mkdir(parents=True, exist_ok=True)
+            store_path.write_text(
+                json.dumps({"tailnets": {DEFAULT_UUID: {"role": role, "members": {k: {"state": v} for k, v in dev_states.items()}}}}),
+                encoding="utf-8",
+            )
 
         def stop(self) -> None:
             return None
@@ -279,9 +235,11 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
         daemon.node_id = dev_id
         return _identity(account.index, "owner-0", "ou_0", dev_id)
 
+    default_deleted_on: list[str] = []
+
     def fake_get_default(*_a: Any, **_kw: Any) -> tuple[int, dict[str, Any] | None]:
         default_calls[0] += 1
-        if default_calls[0] == 1:
+        if default_calls[0] == 1 or default_deleted_on:
             return 404, None
         return 200, {"id": DEFAULT_UUID, "type": "personal", "creator": "ou_0", "joinAddress": _encode_v2(DEFAULT_UUID)}
 
@@ -293,29 +251,18 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
         if method == "org.list":
             return {"orgs": [{"org": "personal-0", "spaceId": DEFAULT_UUID, "role": "owner", "devices": 2}]}
         if method == "orgfs.members":
-            return {
-                "members": [
-                    {
-                        "space_id": DEFAULT_UUID,
-                        "user": "user:owner-0",
-                        "mode": "rw",
-                        "added_by": "user:owner-0",
-                        "added_at": "2026-12-14T02:00:00Z",
-                    }
-                ]
-            }
+            return {"members": [{"space_id": DEFAULT_UUID, "user": "user:owner-0", "mode": "rw", "added_by": "user:owner-0", "added_at": "2026-12-14T02:00:00Z"}]}
         if method == "orgfs.ls":
             return {"nodes": [{"name": f"{d.node_id}.json", "deleted": False} for d in daemons.values()]}
         if method == "org.fetch":
-            cands = [
-                {"source": src, "publisher": pub, "version": ver}
-                for n, (src, pub, ver) in seeded.items()
-                if n != daemon.name
-            ]
+            cands = [{"source": src, "publisher": pub, "version": ver} for n, (src, pub, ver) in seeded.items() if n != daemon.name]
             return {"receivedCount": len(cands), "candidates": cands}
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.delete":
+            if params.get("confirmed") is not True:
+                return {"operationId": "op-s2-del"}
+            default_deleted_on.append(daemon.name)
             return {"ok": True}
         raise AssertionError(f"unexpected daemon_request: {method}")
 
@@ -336,12 +283,10 @@ def test_segment_s2_blocks_on_preexisting_default_and_passes_on_converged_concur
     v_pass, ev_pass = seg_reg["run_s2"](
         tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set(),
     )
-    assert v_pass.segment == "S2"
-    assert v_pass.status == "PASS"
-    assert ev_pass["defaultCount"] == 1
-    assert ev_pass["winningUuidValid"] is True
-    assert ev_pass["orgIdEqual"] is True
-    assert ev_pass["singleSeatPreserved"] is True
+    assert (v_pass.segment, v_pass.status) == ("S2", "PASS")
+    assert ev_pass["defaultCount"] == 1 and ev_pass["winningUuidValid"] is True and ev_pass["orgIdEqual"] is True
+    assert ev_pass["singleSeatPreserved"] is True and ev_pass["authorityVerified"] is True and ev_pass["winningAuthoritySlot"] == "d2"
+    assert default_deleted_on == ["s2-d2"]
     assert DEFAULT_UUID not in json.dumps(ev_pass)
 
 
@@ -373,6 +318,33 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
     s5b_lock = threading.Lock()
     seeded: dict[str, tuple[str, str, int]] = {}
 
+    s5a_req_id = "req-s5a-pos-1001"
+    s5a_op_id = "mbxop-pos-1001"
+    s5a_inv_id = "inv-pos-1001"
+    s5a_reply_ct = "ct-pos-sealed-1001"
+
+    def _write_s5a_mailbox(*, withdrawn: bool) -> None:
+        mbx = daemons["s5-a1"].root / "home" / "state" / "org" / "request-mailbox"
+        (mbx / "issuances").mkdir(parents=True, exist_ok=True)
+        (mbx / "requests").mkdir(parents=True, exist_ok=True)
+        iss: dict[str, Any] = {
+            "version": 1, "operationId": s5a_op_id, "replyBindingVersion": 2, "org": root_name[0],
+            "spaceId": GROUP_UUID, "tailnetId": GROUP_UUID, "mailboxId": "mbx-s5",
+            "requestId": s5a_req_id, "sub": "ou_1", "preferredUsername": "owner-1",
+            "devicePublicKey": "nodekey:" + "5" * 64, "token": "tok-s5a-secret", "tokenDigest": "dig-s5a",
+            "expiresAtMs": 4_102_444_800_000, "inviteStored": True, "storedInviteId": s5a_inv_id,
+            "seatVersion": {"spaceId": GROUP_UUID, "sub": "ou_1", "principal": "user:owner-1", "aclSpaceId": GROUP_UUID},
+        }
+        if withdrawn:
+            iss["seatWithdrawal"] = "complete"
+        (mbx / "issuances" / "row.json").write_text(json.dumps(iss), encoding="utf-8")
+        (mbx / "requests" / "row.json").write_text(json.dumps({
+            "version": 1, "spaceId": GROUP_UUID, "mailboxId": "mbx-s5", "requestId": s5a_req_id,
+            "operationId": s5a_op_id, "sub": "ou_1", "preferredUsername": "owner-1",
+            "devicePublicKey": "nodekey:" + "5" * 64, "state": "replied",
+            "decision": "approve", "replyCiphertext": s5a_reply_ct,
+        }), encoding="utf-8")
+
     def _sync_stores() -> None:
         if "s5-a1" in daemons:
             dev_states: dict[str, str] = {}
@@ -395,11 +367,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
 
     class _FakeS5Daemon:
         def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
-            self.executable = executable
-            self.root = root
-            self.name = name
-            self.node_id = name
-            self.env: dict[str, str] = {}
+            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
             self.root.mkdir(parents=True, exist_ok=True)
             daemons[name] = self
 
@@ -408,6 +376,8 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
             addr.parent.mkdir(parents=True, exist_ok=True)
             addr.write_text(f"tc-addr-{self.name}", encoding="utf-8")
             (self.root / "state").mkdir(parents=True, exist_ok=True)
+            if self.name == "s5-a1" and b2_pending_submitted[0] and not withdrawn_b2_s5a[0]:
+                _write_s5a_mailbox(withdrawn=False)
             _sync_stores()
 
         def stop(self) -> None:
@@ -453,24 +423,12 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
             if daemon.name in active_root:
                 rows.append({"org": root_name[0], "spaceId": GROUP_UUID, "role": "owner" if daemon.name == "s5-a1" else "member"})
             if daemon.name in active_child:
-                rows.append({
-                    "org": child_name[0],
-                    "spaceId": CHILD_UUID,
-                    "parent": root_name[0],
-                    "tailnetId": GROUP_UUID,
-                    "role": "owner" if daemon.name == "s5-a1" else "member",
-                })
+                rows.append({"org": child_name[0], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": GROUP_UUID, "role": "owner" if daemon.name == "s5-a1" else "member"})
             return {"orgs": rows}
         if method == "org.create":
             child_name[0] = str(params["org"])
             active_child.add(daemon.name)
-            return {
-                "org": child_name[0],
-                "spaceId": CHILD_UUID,
-                "parent": root_name[0],
-                "tailnetId": GROUP_UUID,
-                "devicePublished": True,
-            }
+            return {"org": child_name[0], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": GROUP_UUID, "devicePublished": True}
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
@@ -481,9 +439,14 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
             addr = str(params["address"])
             if daemon.name == "s5-b2" and addr == _encode_v2(GROUP_UUID) and not b2_pending_submitted[0]:
                 b2_pending_submitted[0] = True
-                raise RequestPortError("REQUEST_PENDING", "pending while authority stopped")
+                out_p = daemon.root / "home" / "state" / "org" / "request-mailbox" / "outgoing" / "local.json"
+                out_p.parent.mkdir(parents=True, exist_ok=True)
+                out_p.write_text(json.dumps({"nonce": "n-pos", "requestId": s5a_req_id}), encoding="utf-8")
+                raise RequestPortError("REQUEST_PENDING", "pending while authority stopped", {"requestId": s5a_req_id})
             if daemon.name == "s5-b2" and addr == _encode_v2(GROUP_UUID) and withdrawn_b2_s5a[0]:
                 withdrawn_b2_s5a[0] = False
+                out_p = daemon.root / "home" / "state" / "org" / "request-mailbox" / "outgoing" / "local.json"
+                out_p.write_text(json.dumps({"nonce": "n-pos", "requestId": s5a_req_id, "reply": s5a_reply_ct}), encoding="utf-8")
                 raise RequestPortError("INVITE_REVOKED", "generation withdrawn")
             with s5b_lock:
                 if addr == _encode_v2(GROUP_UUID):
@@ -526,6 +489,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
                 active_child.discard("s5-b2")
                 if confirm_calls[0] == 2:
                     withdrawn_b2_s5a[0] = True
+                    _write_s5a_mailbox(withdrawn=True)
                 else:
                     root_removed_s5b[0] = True
                 _sync_stores()
@@ -537,32 +501,14 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
         if method == "orgfs.members":
             sid = params["spaceId"]
             active = active_root if sid == GROUP_UUID else active_child
-            members = [
-                {
-                    "space_id": sid,
-                    "user": "user:owner-0",
-                    "mode": "rw",
-                    "added_by": "user:owner-0",
-                    "added_at": "2026-12-14T01:00:00Z",
-                }
-            ]
+            members = [{"space_id": sid, "user": "user:owner-0", "mode": "rw", "added_by": "user:owner-0", "added_at": "2026-12-14T01:00:00Z"}]
             if "s5-b1" in active or "s5-b2" in active:
-                members.append({
-                    "space_id": sid,
-                    "user": "user:owner-1",
-                    "mode": "rw",
-                    "added_by": "user:owner-0",
-                    "added_at": "2026-12-14T01:01:00Z",
-                })
+                members.append({"space_id": sid, "user": "user:owner-1", "mode": "rw", "added_by": "user:owner-0", "added_at": "2026-12-14T01:01:00Z"})
             return {"members": members}
         if method == "org.fetch":
             if daemon.name not in active_root:
                 return {"receivedCount": 0, "candidates": []}
-            cands = [
-                {"source": src, "publisher": pub, "version": ver}
-                for n, (src, pub, ver) in seeded.items()
-                if n in active_root and n != daemon.name
-            ]
+            cands = [{"source": src, "publisher": pub, "version": ver} for n, (src, pub, ver) in seeded.items() if n in active_root and n != daemon.name]
             return {"receivedCount": len(cands), "candidates": cands}
         if method == "org.delete":
             return {"ok": True}
@@ -575,7 +521,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
         kwargs["poll_interval"] = 0.01
         return real_unreach(*args, **kwargs)
 
-    monkeypatch.setitem(seg_globals, "S5_ISSUANCE_SETTLE_SECONDS", 0.0)
+    monkeypatch.setitem(seg_globals, "S5_ISSUANCE_OBSERVE_WINDOW_SECONDS", 2.0)
     monkeypatch.setitem(seg_globals, "IsolatedDaemon", _FakeS5Daemon)
     monkeypatch.setitem(seg_globals, "staging_login_account", fake_login)
     monkeypatch.setitem(seg_globals, "probe_neighbors_unreachable", fast_unreach)
@@ -583,18 +529,16 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
     monkeypatch.setitem(probes_globals, "daemon_request", fake_request)
     monkeypatch.setitem(topo_globals, "daemon_request", fake_request)
     monkeypatch.setitem(probes_globals["TAILCAT"], "_configure_tailcat", lambda *_a, **_kw: None)
-    monkeypatch.setitem(
-        probes_globals["TAILCAT"],
-        "_read_address",
-        lambda d: (d.root / "home" / "state" / "tailcat" / "address").read_text(encoding="utf-8").strip(),
-    )
+    monkeypatch.setitem(probes_globals["TAILCAT"], "_read_address", lambda d: (d.root / "home/state/tailcat/address").read_text(encoding="utf-8").strip())
 
     protected: set[str] = set()
     verdict, evidence = seg_core["run_s5"](
         tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), protected,
     )
-    assert verdict.segment == "S5"
-    assert verdict.status == "PASS"
+    assert verdict.segment == "S5" and verdict.status == "PASS"
+    assert evidence["s5aBeforeRedemption"]["issuanceProof"]["issuanceMatched"] is True
+    assert evidence["s5aBeforeRedemption"]["withdrawalRecorded"] is True
+    assert evidence["s5aBeforeRedemption"]["approvedReplyUsed"] is True
     assert evidence["s5aBeforeRedemption"]["redemptionRejected"] is True
     assert evidence["s5aBeforeRedemption"]["removeRetried"] is True
     assert evidence["s5bChildRemoval"]["childSeatRemoved"] is True
@@ -602,9 +546,8 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
     assert evidence["s5bRootRemoval"]["rootSeatsAbsent"] is True
     assert isinstance(evidence["s5bRootRemoval"]["redemptionWonBeforeWithdraw"], bool)
     dumped = json.dumps(runner["redact_structure"](evidence, protected))
-    assert GROUP_UUID not in dumped
-    assert CHILD_UUID not in dumped
-    assert "mobe-org:v2:" not in dumped
+    for secret in (GROUP_UUID, CHILD_UUID, "mobe-org:v2:", s5a_req_id, s5a_op_id, s5a_inv_id, s5a_reply_ct):
+        assert secret not in dumped
 
 
 def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal_absence(
@@ -632,11 +575,7 @@ def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal
 
     class _FakeS3Daemon:
         def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
-            self.executable = executable
-            self.root = root
-            self.name = name
-            self.node_id = name
-            self.env: dict[str, str] = {}
+            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
             self.root.mkdir(parents=True, exist_ok=True)
             daemons[name] = self
 
@@ -743,19 +682,15 @@ def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal
     verdict, evidence = seg_reg["run_s3"](
         tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), protected,
     )
-    assert verdict.segment == "S3"
-    assert verdict.status == "PASS"
-    assert evidence["creatorDiscoveryIncludesGroup"] is True
-    assert evidence["creatorDiscoveryIncludesChild"] is True
-    assert evidence["memberDiscoveryIncludesGroup"] is True
-    assert evidence["memberDiscoveryExcludesCreatorDefault"] is True
-    assert evidence["memberDiscoveryCreatorRedactedNull"] is True
-    assert evidence["memberJoinedViaDiscoveredLocator"] is True
-    assert evidence["agentExcludedFromRegistry"] is True
-    assert evidence["deviceDetachPreservedDiscovery"] is True
-    assert evidence["postRemovalDiscoveryAbsent"] is True
-    assert agent_created[0] is True
-    assert b2_detached[0] is True
+    assert (verdict.segment, verdict.status) == ("S3", "PASS")
+    for key in (
+        "creatorDiscoveryIncludesGroup", "creatorDiscoveryIncludesChild", "memberDiscoveryIncludesGroup",
+        "memberDiscoveryExcludesCreatorDefault", "memberDiscoveryCreatorRedactedNull",
+        "memberJoinedViaDiscoveredLocator", "agentExcludedFromRegistry",
+        "deviceDetachPreservedDiscovery", "postRemovalDiscoveryAbsent",
+    ):
+        assert evidence[key] is True
+    assert agent_created[0] is True and b2_detached[0] is True
     dumped = json.dumps(runner["redact_structure"](evidence, protected))
     for secret in ("tok-s3-0", "tok-s3-1", GROUP_UUID, CHILD_UUID, DEFAULT_UUID, "mobe-org:v2:"):
         assert secret not in dumped
@@ -805,11 +740,7 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
 
     class _FakeS6Daemon:
         def __init__(self, executable: Path, root: Path, name: str, **_kw: Any) -> None:
-            self.executable = executable
-            self.root = root
-            self.name = name
-            self.node_id = name
-            self.env: dict[str, str] = {}
+            self.executable, self.root, self.name, self.node_id, self.env = executable, root, name, name, {}
             self.root.mkdir(parents=True, exist_ok=True)
             daemons[name] = self
 
@@ -959,16 +890,107 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
             for fwd in forwarders:
                 fwd.close()
 
-    assert verdict.segment == "S6"
-    assert verdict.status == "PASS"
-    assert recorded_timeouts["pre-probe-B->C"] == 90.0
-    assert recorded_timeouts["pre-probe-C->B"] == 90.0
-    assert evidence["probeControlPairAB"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert evidence["probeControlPairAC"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert evidence["probeControlPairBC"] == {"pairSlotAssigned": True, "dialingSides": 1}
-    assert evidence["offlineLegCompleted"] is True
-    assert evidence["step5Cutoff"]["heldConnectionClosed"] is True
+    assert (verdict.segment, verdict.status) == ("S6", "PASS")
+    assert recorded_timeouts["pre-probe-B->C"] == 90.0 and recorded_timeouts["pre-probe-C->B"] == 90.0
+    for key in ("probeControlPairAB", "probeControlPairAC", "probeControlPairBC"):
+        assert evidence[key] == {"pairSlotAssigned": True, "dialingSides": 1}
+    assert evidence["offlineLegCompleted"] is True and evidence["step5Cutoff"]["heldConnectionClosed"] is True
     assert evidence["crossAccountRegistryControls"]["u3DefaultIsolated"] is True
     dumped = json.dumps(runner["redact_structure"](evidence, protected))
     for secret in (GROUP_UUID, DEFAULT_UUID, "mobe-org:v2:", "tok-s6-0", "tok-s6-1", "tok-s6-2"):
         assert secret not in dumped
+
+
+def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validation(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    runner = runpy.run_path(str(RUNNER))
+    seg_reg = runpy.run_path(str(SEG_REG))
+    reg_mod = runpy.run_path(str(REGISTRY))
+    seg_globals = seg_reg["run_s2"].__globals__
+    reg_client_globals = seg_globals["registry_get_default"].__globals__
+    env = _valid_env(tmp_path)
+    _apply_env(monkeypatch, env, tmp_path)
+    config = runner["validate_preconditions"](env)
+    profile = NetworkProfile(org="e2e-034", issuer=STAGING, client_id="mobe")
+
+    http_calls = [0]
+    monkeypatch.setitem(seg_globals, "mint_mobe_access_token", lambda *_a, **_k: "tok-s2-500")
+    monkeypatch.setitem(
+        reg_client_globals, "default_http_request",
+        lambda *_a, **_k: (http_calls.__setitem__(0, http_calls[0] + 1) or 500, {"error": "no such table: org_default raw-500"}, []),
+    )
+    verdict, ev = seg_reg["run_s2"](tmp_path, Path(sys.executable), config, profile, {"host": "127.0.0.1"}, runner["ProbeCounter"](), set())
+    assert verdict.status == "FAIL" and verdict.extra.get("stopRun") is True
+    assert http_calls[0] == 1 and "raw-500" not in json.dumps(ev)
+
+    probes_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_probes.py")))
+    fake_auth = type("_D", (), {"root": tmp_path / "del-auth"})()
+    (fake_auth.root / "state").mkdir(parents=True, exist_ok=True)
+    (fake_auth.root / "state" / "daemon.sock").write_text("", encoding="utf-8")
+    monkeypatch.setitem(
+        probes_mod["cleanup_org_on_authority"].__globals__,
+        "daemon_request",
+        lambda _d, m, p, **_k: {"operationId": "op-1"} if m == "org.delete" and not p.get("confirmed") else (
+            (_ for _ in ()).throw(RequestPortError("DAEMON_ERROR", "organization registry failed (ORG_REGISTRY_UNAVAILABLE: raw-db-msg)"))
+            if m == "org.delete" else {"ok": True}
+        ),
+    )
+    with pytest.raises(probes_mod["cleanup_org_on_authority"].__globals__["RegistryFatalFailure"]) as del_err:
+        probes_mod["cleanup_org_on_authority"](fake_auth, "group-x")
+    assert "raw-db-msg" not in str(del_err.value) and "raw-db-msg" not in del_err.value.detail
+
+    tracker = reg_mod["RunDefaultTracker"]()
+    prot: set[str] = set()
+    for bad_body in ({"org": {"type": "personal"}}, {"org": {"id": "not-uuid4"}}, {"org": None}):
+        with pytest.raises(reg_mod["ScenarioFailure"]) as mal_err:
+            reg_mod["registry_get_default"](STAGING, "tok-mal", http_request=lambda *_a, _b=bad_body, **_k: (200, _b, []))
+        assert mal_err.value.code in {"REGISTRY_RESPONSE_INVALID", "REGISTRY_API_FAILED"}
+    untracked_calls = [0]
+    res_no_snap = tracker.cleanup_run_created_default(
+        STAGING, config.accounts[0], [], protected=prot, step="td",
+        mint_fn=lambda *_a, **_k: (untracked_calls.__setitem__(0, untracked_calls[0] + 1) or "t"),
+        get_default_fn=lambda *_a, **_k: (untracked_calls.__setitem__(0, untracked_calls[0] + 1) or 200, {"id": DEFAULT_UUID}),
+    )
+    assert res_no_snap["cleaned"] is False and untracked_calls[0] == 0
+
+    d_bad = type("_D", (), {"root": tmp_path / "bad-auth"})()
+    store_p = d_bad.root / "home" / "tailnet" / "membership.json"
+    store_p.parent.mkdir(parents=True, exist_ok=True)
+    store_p.write_text(json.dumps({"tailnets": {DEFAULT_UUID: {"role": "authority", "tailnetId": DEFAULT_UUID, "members": {}}}}), encoding="utf-8")
+    assert reg_mod["find_verified_default_authority"](
+        [("d1", d_bad)], DEFAULT_UUID,
+        request_fn=lambda *_a, **_k: {"orgs": [{"org": "child-x", "spaceId": DEFAULT_UUID, "parent": "root-x", "tailnetId": GROUP_UUID}]},
+    ) is None
+
+    org_del_calls: list[str] = []
+    def_calls = [0]
+    td_tracker = reg_mod["RunDefaultTracker"]()
+    td_tracker.record_preexisting(0, None)
+    td_verdict, td_ev = reg_mod["finalize_segment_teardown"](
+        reg_mod["SegmentVerdict"]("S1", "FAIL", step="step2", item="org.create", code="ORG_CREATE_FAILED"),
+        {"verdict": "FAIL"},
+        tracker=td_tracker, config=config, protected=prot, step="td",
+        cleanup_orgs=((fake_auth, "child-1"), (fake_auth, "root-1")),
+        default_groups=((0, [("a1", fake_auth)]),),
+        defaults_cleaned=False,
+        cleanup_org_fn=lambda _a, name: (
+            org_del_calls.append(name) or (_ for _ in ()).throw(
+                reg_mod["RegistryFatalFailure"]("reg down", step="td", item="org.delete", code="ORG_REGISTRY_UNAVAILABLE")
+            )
+        ),
+        get_default_fn=lambda *_a, **_k: (def_calls.__setitem__(0, def_calls[0] + 1) or 404, None),
+    )
+    assert td_verdict.extra.get("stopRun") is True and td_ev.get("cleanupIncomplete") is True
+    assert td_ev.get("teardownFatalCode") == "ORG_REGISTRY_UNAVAILABLE"
+    assert org_del_calls == ["child-1"] and def_calls[0] == 0
+
+    td_tracker_pre = reg_mod["RunDefaultTracker"]()
+    td_tracker_pre.record_preexisting(0, DEFAULT_UUID)
+    with pytest.raises(reg_mod["ScenarioFailure"]) as chg_err:
+        td_tracker_pre.cleanup_run_created_default(
+            STAGING, config.accounts[0], [], protected=prot, step="td",
+            mint_fn=lambda *_a, **_k: "tok-pre",
+            get_default_fn=lambda *_a, **_k: (200, {"id": GROUP_UUID}),
+        )
+    assert chg_err.value.code == "DEFAULT_ORG_CHANGED"

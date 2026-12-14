@@ -58,6 +58,7 @@ from _org_network_membership_probes import (  # noqa: E402
     elapsed_since,
     expose_and_connect_echo,
     held_connection_closed_outcome,
+    is_daemon_registry_fatal,
     join_via_org_request,
     leave_preview_and_confirm,
     probe_neighbors_reachable,
@@ -68,8 +69,13 @@ from _org_network_membership_probes import (  # noqa: E402
     wait_until,
 )
 from _org_network_membership_registry import (  # noqa: E402
+    RunDefaultTracker,
     assert_cross_account_registry_controls,
+    cleanup_segment_defaults,
+    finalize_segment_teardown,
+    find_verified_default_authority,
     mint_mobe_access_token,
+    parse_default_read_uuid,
     registry_get_default,
     registry_list_orgs,
 )
@@ -115,6 +121,42 @@ def _orgs_referencing_tailnet(daemon: IsolatedDaemon, target_space_id: str) -> i
     return count
 
 
+def _start_node(
+    daemon: IsolatedDaemon, ident: Any, listen: str, config: PreconditionConfig, derp: dict[str, Any], protected: set[str],
+) -> None:
+    configure_and_start_daemon(
+        daemon, ident, listen=listen, binary=config.tailcat_binary,
+        derp=derp, issuer=config.staging_issuer, protected=protected,
+    )
+
+
+def _cleanup_reg_defaults(
+    tracker: RunDefaultTracker | None, config: PreconditionConfig,
+    account_groups: tuple[tuple[int, list[tuple[str, IsolatedDaemon]]], ...],
+    *, protected: set[str], step: str, best_effort: bool = False,
+) -> dict[str, Any]:
+    return cleanup_segment_defaults(
+        tracker, config, account_groups, protected=protected, step=step,
+        mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+        request_fn=daemon_request, best_effort=best_effort,
+    )
+
+
+def _finalize_reg_teardown(
+    verdict: SegmentVerdict, evidence: dict[str, Any], *,
+    tracker: RunDefaultTracker | None, config: PreconditionConfig, protected: set[str], step: str,
+    cleanup_orgs: tuple[tuple[IsolatedDaemon, str], ...],
+    default_groups: tuple[tuple[int, list[tuple[str, IsolatedDaemon]]], ...],
+    defaults_cleaned: bool, expected_uuid: str | None = None,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    return finalize_segment_teardown(
+        verdict, evidence, tracker=tracker, config=config, protected=protected, step=step,
+        cleanup_orgs=cleanup_orgs, default_groups=default_groups, defaults_cleaned=defaults_cleaned,
+        expected_uuid=expected_uuid, cleanup_org_fn=cleanup_org_on_authority,
+        mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default, request_fn=daemon_request,
+    )
+
+
 def run_s2(
     root: Path,
     executable: Path,
@@ -123,191 +165,199 @@ def run_s2(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S2: concurrent default-org claims yielding one canonical UUID root."""
 
     started = time.monotonic()
     evidence: dict[str, Any] = {"accountIndex": 0}
-    d1_listen = free_tcp_endpoint()
-    d2_listen = free_tcp_endpoint()
+    tracker = default_tracker if default_tracker is not None else RunDefaultTracker()
+    d1_listen, d2_listen = free_tcp_endpoint(), free_tcp_endpoint()
     daemon_d1 = IsolatedDaemon(executable, root / "s2-d1", "s2-d1", listen=d1_listen, tailcat_forwarding=True)
     daemon_d2 = IsolatedDaemon(executable, root / "s2-d2", "s2-d2", listen=d2_listen, tailcat_forwarding=True)
-    default_org_name: str | None = None
+    winning_uuid: str | None = None
+    default_cleaned = False
+    verdict: SegmentVerdict | None = None
     try:
-        u1_token = mint_mobe_access_token(
-            config.staging_issuer, config.accounts[0], account_index=0, protected=protected,
+        u1_token = tracker.token_for(
+            config.staging_issuer, config.accounts[0], protected=protected, mint_fn=mint_mobe_access_token,
         )
         pre_status, pre_default = registry_get_default(
             config.staging_issuer, u1_token, step="precondition", item="default-org",
         )
-        if pre_status == 200 and isinstance(pre_default, Mapping):
-            pre_id = pre_default.get("id")
-            if isinstance(pre_id, str) and pre_id:
-                protected.add(pre_id)
+        pre_id = parse_default_read_uuid(
+            pre_status, pre_default, step="precondition", item="default-org", protected=protected,
+        )
+        if pre_id is not None:
+            tracker.record_preexisting(0, pre_id)
+            default_cleaned = True
             elapsed = elapsed_since(started)
             evidence["verdict"] = "BLOCKED"
             evidence["code"] = "DEFAULT_ORG_PREEXISTING"
             evidence["elapsedSeconds"] = elapsed
-            return (
-                SegmentVerdict(
-                    "S2",
-                    "BLOCKED",
-                    step="precondition",
-                    item="default-org",
-                    code="DEFAULT_ORG_PREEXISTING",
-                    detail="existing-default-org-preserved",
-                    elapsed_seconds=elapsed,
-                ),
-                evidence,
+            verdict = SegmentVerdict(
+                "S2", "BLOCKED", step="precondition", item="default-org",
+                code="DEFAULT_ORG_PREEXISTING", detail="existing-default-org-preserved",
+                elapsed_seconds=elapsed,
             )
+        else:
+            tracker.record_preexisting(0, None)
 
-        barrier = threading.Barrier(2)
-        login_results: dict[str, Any] = {}
-        login_errors: list[BaseException] = []
-        windows: dict[str, tuple[float, float]] = {}
+            barrier = threading.Barrier(2)
+            login_results: dict[str, Any] = {}
+            login_errors: list[BaseException] = []
+            errors_lock = threading.Lock()
+            windows: dict[str, tuple[float, float]] = {}
 
-        def _concurrent_login(slot: str, daemon: IsolatedDaemon) -> None:
-            try:
-                barrier.wait(timeout=15.0)
-                t0 = time.monotonic()
-                ident = staging_login_account(
-                    daemon, profile, config.tailcat_binary, config.accounts[0],
-                    checked_result_fn=checked_result, protected=protected,
-                )
-                t1 = time.monotonic()
-                windows[slot] = (t0, t1)
-                login_results[slot] = ident
-            except BaseException as exc:
-                login_errors.append(exc)
+            def _concurrent_login(slot: str, daemon: IsolatedDaemon) -> None:
+                try:
+                    barrier.wait(timeout=15.0)
+                    t0 = time.monotonic()
+                    ident = staging_login_account(
+                        daemon, profile, config.tailcat_binary, config.accounts[0],
+                        checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
+                    )
+                    t1 = time.monotonic()
+                    windows[slot] = (t0, t1)
+                    login_results[slot] = ident
+                except BaseException as exc:
+                    with errors_lock:
+                        login_errors.append(exc)
 
-        t1 = threading.Thread(target=_concurrent_login, args=("d1", daemon_d1), daemon=True)
-        t2 = threading.Thread(target=_concurrent_login, args=("d2", daemon_d2), daemon=True)
-        t1.start()
-        t2.start()
-        t1.join(timeout=200.0)
-        t2.join(timeout=200.0)
-        if login_errors:
-            raise login_errors[0]
-        if "d1" not in login_results or "d2" not in login_results:
-            raise ScenarioFailure(
-                "concurrent login threads did not both complete",
-                step="step1-login",
-                item="concurrent-login",
-                code="CONCURRENT_LOGIN_INCOMPLETE",
-            )
-        id_d1 = login_results["d1"]
-        id_d2 = login_results["d2"]
-        evidence["uidEqual"] = id_d1.user_id == id_d2.user_id
-        evidence["deviceIdDiffers"] = id_d1.device_id != id_d2.device_id
-        if not evidence["uidEqual"] or not evidence["deviceIdDiffers"]:
-            raise ScenarioFailure(
-                "S2 devices failed uid/device invariants",
-                step="step1-login",
-                item="identity",
-                code="IDENTITY_INVARIANT_FAILED",
-            )
-        w1 = windows["d1"]
-        w2 = windows["d2"]
-        evidence["concurrentOverlapObserved"] = max(w1[0], w2[0]) <= min(w1[1], w2[1])
-
-        configure_and_start_daemon(
-            daemon_d1, id_d1, listen=d1_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
-        configure_and_start_daemon(
-            daemon_d2, id_d2, listen=d2_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
-
-        post_status, winning_org = registry_get_default(
-            config.staging_issuer, u1_token, step="step2-registry", item="default-org",
-        )
-        if post_status != 200 or not isinstance(winning_org, Mapping):
-            raise ScenarioFailure(
-                "no active default org found after concurrent logins",
-                step="step2-registry",
-                item="default-org",
-                code="DEFAULT_ORG_MISSING",
-            )
-        winning_uuid = winning_org.get("id")
-        if not is_canonical_uuid4(winning_uuid):
-            raise ScenarioFailure(
-                "winning default org id is not canonical UUID4",
-                step="step2-registry",
-                item="winningUuid",
-                code="WINNING_UUID_INVALID",
-            )
-        assert isinstance(winning_uuid, str)
-        protected.add(winning_uuid)
-        all_rows = registry_list_orgs(config.staging_issuer, u1_token, step="step2-registry")
-        personal_rows = [r for r in all_rows if r.get("type") == "personal"]
-        evidence["defaultCount"] = len(personal_rows)
-        evidence["winningUuidValid"] = True
-        if len(personal_rows) != 1 or personal_rows[0].get("id") != winning_uuid:
-            raise ScenarioFailure(
-                "registry did not hold exactly one winning personal org",
-                step="step2-registry",
-                item="defaultCount",
-                code="DUPLICATE_DEFAULT_ORG",
-            )
-
-        row_d1 = read_org_list_row(daemon_d1, space_id=winning_uuid)
-        row_d2 = read_org_list_row(daemon_d2, space_id=winning_uuid)
-        if row_d1 is None or row_d2 is None:
-            raise ScenarioFailure(
-                "D1 and D2 did not converge on winning default org UUID",
-                step="step3-convergence",
-                item="orgIdEqual",
-                code="DEFAULT_ORG_DIVERGED",
-            )
-        evidence["orgIdEqual"] = True
-        default_org_name = str(row_d1.get("org") or row_d1.get("name") or "")
-
-        for label, d_node in (("d1", daemon_d1), ("d2", daemon_d2)):
-            store = read_membership_store(d_node.root / "home")
-            tailnets = store.get("tailnets")
-            if not isinstance(tailnets, dict) or winning_uuid not in tailnets:
+            t1 = threading.Thread(target=_concurrent_login, args=("d1", daemon_d1), daemon=True)
+            t2 = threading.Thread(target=_concurrent_login, args=("d2", daemon_d2), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join(timeout=200.0)
+            t2.join(timeout=200.0)
+            if login_errors:
+                fatal_login = next((exc for exc in login_errors if is_daemon_registry_fatal(exc)), None)
+                raise fatal_login if fatal_login is not None else login_errors[0]
+            if "d1" not in login_results or "d2" not in login_results:
                 raise ScenarioFailure(
-                    f"{label} active Tailnet did not match winning default UUID",
-                    step="step3-convergence",
-                    item=f"{label}.tailnet",
-                    code="DEFAULT_TAILNET_MISMATCH",
+                    "concurrent login threads did not both complete",
+                    step="step1-login", item="concurrent-login", code="CONCURRENT_LOGIN_INCOMPLETE",
                 )
-        seat_d1 = read_org_seat_snapshot(
-            daemon_d1, default_org_name, winning_uuid, id_d1.owner,
-            step="step3-convergence", item="d1-seat",
-        )
-        evidence["singleSeatPreserved"] = seat_d1.seat_count == 1 and seat_d1.active_device_count >= 2
-        if not evidence["singleSeatPreserved"]:
-            raise ScenarioFailure(
-                "converged default org seat or device count invalid",
-                step="step3-convergence",
-                item="seat",
-                code="DEFAULT_SEAT_INVALID",
-            )
-        evidence["probeD1D2"] = probe_neighbors_reachable(
-            daemon_d1, daemon_d2, counter, timeout=PROBE_WINDOW_SECONDS,
-            step="step3-convergence", item="probe-d1-to-d2",
-        )
-        evidence["probeD2D1"] = probe_neighbors_reachable(
-            daemon_d2, daemon_d1, counter, timeout=PROBE_WINDOW_SECONDS,
-            step="step3-convergence", item="probe-d2-to-d1",
-        )
+            id_d1, id_d2 = login_results["d1"], login_results["d2"]
+            evidence["uidEqual"] = id_d1.user_id == id_d2.user_id
+            evidence["deviceIdDiffers"] = id_d1.device_id != id_d2.device_id
+            if not evidence["uidEqual"] or not evidence["deviceIdDiffers"]:
+                raise ScenarioFailure(
+                    "S2 devices failed uid/device invariants",
+                    step="step1-login", item="identity", code="IDENTITY_INVARIANT_FAILED",
+                )
+            w1, w2 = windows["d1"], windows["d2"]
+            evidence["concurrentOverlapObserved"] = max(w1[0], w2[0]) <= min(w1[1], w2[1])
 
-        elapsed = elapsed_since(started)
-        evidence["verdict"] = "PASS"
-        evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict("S2", "PASS", detail="defaultCount=1 orgIdEqual=true", elapsed_seconds=elapsed), evidence
+            _start_node(daemon_d1, id_d1, d1_listen, config, derp, protected)
+            _start_node(daemon_d2, id_d2, d2_listen, config, derp, protected)
+
+            post_status, winning_org = registry_get_default(
+                config.staging_issuer, u1_token, step="step2-registry", item="default-org",
+            )
+            if post_status != 200 or not isinstance(winning_org, Mapping):
+                raise ScenarioFailure(
+                    "no active default org found after concurrent logins",
+                    step="step2-registry", item="default-org", code="DEFAULT_ORG_MISSING",
+                )
+            winning_raw = winning_org.get("id")
+            if not is_canonical_uuid4(winning_raw):
+                raise ScenarioFailure(
+                    "winning default org id is not canonical UUID4",
+                    step="step2-registry", item="winningUuid", code="WINNING_UUID_INVALID",
+                )
+            assert isinstance(winning_raw, str)
+            winning_uuid = winning_raw
+            protected.add(winning_uuid)
+            all_rows = registry_list_orgs(config.staging_issuer, u1_token, step="step2-registry")
+            personal_rows = [r for r in all_rows if r.get("type") == "personal"]
+            evidence["defaultCount"] = len(personal_rows)
+            evidence["winningUuidValid"] = True
+            if len(personal_rows) != 1 or personal_rows[0].get("id") != winning_uuid:
+                raise ScenarioFailure(
+                    "registry did not hold exactly one winning personal org",
+                    step="step2-registry", item="defaultCount", code="DUPLICATE_DEFAULT_ORG",
+                )
+
+            row_d1 = read_org_list_row(daemon_d1, space_id=winning_uuid)
+            row_d2 = read_org_list_row(daemon_d2, space_id=winning_uuid)
+            if row_d1 is None or row_d2 is None:
+                raise ScenarioFailure(
+                    "D1 and D2 did not converge on winning default org UUID",
+                    step="step3-convergence", item="orgIdEqual", code="DEFAULT_ORG_DIVERGED",
+                )
+            evidence["orgIdEqual"] = True
+            found_auth = find_verified_default_authority(
+                [("d1", daemon_d1), ("d2", daemon_d2)], winning_uuid, request_fn=daemon_request,
+            )
+            if found_auth is None:
+                raise ScenarioFailure(
+                    "could not verify single local default authority among S2 devices",
+                    step="step3-convergence", item="default-authority", code="DEFAULT_AUTHORITY_UNAVAILABLE",
+                )
+            auth_slot, auth_daemon, default_org_name = found_auth
+            evidence["authorityVerified"] = True
+            evidence["winningAuthoritySlot"] = auth_slot
+
+            for label, d_node in (("d1", daemon_d1), ("d2", daemon_d2)):
+                store = read_membership_store(d_node.root / "home")
+                tailnets = store.get("tailnets")
+                if not isinstance(tailnets, dict) or winning_uuid not in tailnets:
+                    raise ScenarioFailure(
+                        f"{label} active Tailnet did not match winning default UUID",
+                        step="step3-convergence",
+                        item=f"{label}.tailnet",
+                        code="DEFAULT_TAILNET_MISMATCH",
+                    )
+            seat_auth = read_org_seat_snapshot(
+                auth_daemon, default_org_name, winning_uuid, id_d1.owner,
+                step="step3-convergence", item=f"{auth_slot}-seat",
+            )
+            evidence["singleSeatPreserved"] = seat_auth.seat_count == 1 and seat_auth.active_device_count >= 2
+            if not evidence["singleSeatPreserved"]:
+                raise ScenarioFailure(
+                    "converged default org seat or device count invalid",
+                    step="step3-convergence",
+                    item="seat",
+                    code="DEFAULT_SEAT_INVALID",
+                )
+            evidence["probeD1D2"] = probe_neighbors_reachable(
+                daemon_d1, daemon_d2, counter, timeout=PROBE_WINDOW_SECONDS,
+                step="step3-convergence", item="probe-d1-to-d2",
+            )
+            evidence["probeD2D1"] = probe_neighbors_reachable(
+                daemon_d2, daemon_d1, counter, timeout=PROBE_WINDOW_SECONDS,
+                step="step3-convergence", item="probe-d2-to-d1",
+            )
+            evidence["defaultCleanup"] = tracker.cleanup_run_created_default(
+                config.staging_issuer, config.accounts[0], [("d1", daemon_d1), ("d2", daemon_d2)],
+                protected=protected, step="step4-teardown",
+                mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                request_fn=daemon_request, expected_uuid=winning_uuid,
+            )
+            default_cleaned = True
+
+            elapsed = elapsed_since(started)
+            evidence["verdict"] = "PASS"
+            evidence["elapsedSeconds"] = elapsed
+            verdict = SegmentVerdict("S2", "PASS", detail="defaultCount=1 orgIdEqual=true", elapsed_seconds=elapsed)
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return _segment_exception_verdict(
+        verdict, evidence = _segment_exception_verdict(
             "S2", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
-        if default_org_name:
-            cleanup_org_on_authority(daemon_d1, default_org_name)
+        if verdict is not None:
+            verdict, evidence = _finalize_reg_teardown(
+                verdict, evidence, tracker=tracker, config=config, protected=protected, step="step4-teardown",
+                cleanup_orgs=(), default_groups=((0, [("d1", daemon_d1), ("d2", daemon_d2)]),),
+                defaults_cleaned=default_cleaned, expected_uuid=winning_uuid,
+            )
         stop_daemons((daemon_d2, daemon_d1))
+    assert verdict is not None
+    return verdict, evidence
 
 
 def run_s3(
@@ -318,6 +368,8 @@ def run_s3(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S3: discovery for created and joined human organizations with redaction and agent exclusion."""
 
@@ -327,11 +379,8 @@ def run_s3(
     group_org = f"group-s3-{secrets.token_hex(4)}"
     child_org = f"group-s3c-{secrets.token_hex(4)}"
     agent_name = f"s3-agent-{secrets.token_hex(3)}"
-    a1_listen = free_tcp_endpoint()
-    a3_listen = free_tcp_endpoint()
-    b1_listen = free_tcp_endpoint()
-    b2_listen = free_tcp_endpoint()
-    b3_listen = free_tcp_endpoint()
+    a1_listen, a3_listen = free_tcp_endpoint(), free_tcp_endpoint()
+    b1_listen, b2_listen, b3_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
     daemon_a1 = IsolatedDaemon(executable, root / "s3-a1", "s3-a1", listen=a1_listen, tailcat_forwarding=True)
     daemon_a3 = IsolatedDaemon(executable, root / "s3-a3", "s3-a3", listen=a3_listen, tailcat_forwarding=True)
     daemon_b1 = IsolatedDaemon(executable, root / "s3-b1", "s3-b1", listen=b1_listen, tailcat_forwarding=True)
@@ -339,26 +388,28 @@ def run_s3(
     daemon_b3 = IsolatedDaemon(executable, root / "s3-b3", "s3-b3", listen=b3_listen, tailcat_forwarding=True)
     root_created = False
     child_created = False
+    defaults_cleaned = False
+    verdict: SegmentVerdict | None = None
     try:
+        if default_tracker is not None:
+            for acc_idx in (0, 1):
+                default_tracker.ensure_account_before_login(
+                    config.staging_issuer, config.accounts[acc_idx], protected=protected, step="step1-prelogin",
+                    mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                )
         id_a1 = staging_login_account(
             daemon_a1, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         id_b1 = staging_login_account(
             daemon_b1, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         if id_a1.user_id == id_b1.user_id:
             raise PrerequisiteUnavailable("accounts[0] and accounts[1] are not distinct")
 
-        configure_and_start_daemon(
-            daemon_a1, id_a1, listen=a1_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
-        configure_and_start_daemon(
-            daemon_b1, id_b1, listen=b1_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
+        _start_node(daemon_a1, id_a1, a1_listen, config, derp, protected)
+        _start_node(daemon_b1, id_b1, b1_listen, config, derp, protected)
 
         group_space_id, group_addr = create_accepting_root_org(
             daemon_a1, group_org, protected=protected, step="step1-setup",
@@ -385,7 +436,7 @@ def run_s3(
 
         staging_login_account(
             daemon_a3, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=False,
         )
         u1_token = mint_mobe_access_token(
             config.staging_issuer, config.accounts[0], account_index=0, protected=protected,
@@ -422,12 +473,9 @@ def run_s3(
 
         id_b2 = staging_login_account(
             daemon_b2, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
-        configure_and_start_daemon(
-            daemon_b2, id_b2, listen=b2_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
+        _start_node(daemon_b2, id_b2, b2_listen, config, derp, protected)
         u2_token = mint_mobe_access_token(
             config.staging_issuer, config.accounts[1], account_index=1, protected=protected,
         )
@@ -508,7 +556,7 @@ def run_s3(
         )
         staging_login_account(
             daemon_b3, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=False,
         )
         u2_rows_after_rm = registry_list_orgs(config.staging_issuer, u2_token, step="step4-post-removal")
         if any(r.get("id") == group_space_id for r in u2_rows_after_rm):
@@ -519,23 +567,44 @@ def run_s3(
                 code="STALE_DISCOVERY_AFTER_REMOVAL",
             )
         evidence["postRemovalDiscoveryAbsent"] = True
+        if child_created:
+            cleanup_org_on_authority(daemon_a1, child_org)
+            child_created = False
+        if root_created:
+            cleanup_org_on_authority(daemon_a1, group_org)
+            root_created = False
+        if default_tracker is not None:
+            evidence["defaultCleanup"] = _cleanup_reg_defaults(
+                default_tracker, config,
+                ((0, [("a1", daemon_a1)]), (1, [("b1", daemon_b1)])),
+                protected=protected, step="step5-teardown",
+            )
+            defaults_cleaned = True
 
         elapsed = elapsed_since(started)
         evidence["verdict"] = "PASS"
         evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict("S3", "PASS", detail="discovery-and-redaction=ok", elapsed_seconds=elapsed), evidence
+        verdict = SegmentVerdict("S3", "PASS", detail="discovery-and-redaction=ok", elapsed_seconds=elapsed)
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return _segment_exception_verdict(
+        verdict, evidence = _segment_exception_verdict(
             "S3", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
-        if child_created:
-            cleanup_org_on_authority(daemon_a1, child_org)
-        if root_created:
-            cleanup_org_on_authority(daemon_a1, group_org)
+        if verdict is not None:
+            orgs_to_clean = tuple(
+                pair for flag, pair in ((child_created, (daemon_a1, child_org)), (root_created, (daemon_a1, group_org))) if flag
+            )
+            verdict, evidence = _finalize_reg_teardown(
+                verdict, evidence, tracker=default_tracker, config=config, protected=protected, step="step5-teardown",
+                cleanup_orgs=orgs_to_clean,
+                default_groups=((0, [("a1", daemon_a1)]), (1, [("b1", daemon_b1)])),
+                defaults_cleaned=defaults_cleaned,
+            )
         stop_daemons((daemon_b3, daemon_b2, daemon_b1, daemon_a3, daemon_a1))
+    assert verdict is not None
+    return verdict, evidence
 
 
 def run_s6(
@@ -548,6 +617,7 @@ def run_s6(
     protected: set[str],
     *,
     include_registry_controls: bool = True,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
     """S6: preserved distinct-account N1b + N2 controls and cross-account registry controls."""
 
@@ -560,38 +630,38 @@ def run_s6(
         "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
     }
     org_name = f"group-s6-{secrets.token_hex(4)}"
-    a_listen = free_tcp_endpoint()
-    b_listen = free_tcp_endpoint()
-    c_listen = free_tcp_endpoint()
+    a_listen, b_listen, c_listen = free_tcp_endpoint(), free_tcp_endpoint(), free_tcp_endpoint()
     daemon_a = IsolatedDaemon(executable, root / "shared-a", "shared-a", listen=a_listen, tailcat_forwarding=True)
     daemon_b = IsolatedDaemon(executable, root / "shared-b", "shared-b", listen=b_listen, tailcat_forwarding=True)
     daemon_c = IsolatedDaemon(executable, root / "shared-c", "shared-c", listen=c_listen, tailcat_forwarding=True)
     backends: list[EchoBackend] = []
     held_conn: socket.socket | None = None
     org_created = False
+    defaults_cleaned = False
+    verdict: SegmentVerdict | None = None
 
     try:
+        if default_tracker is not None:
+            for acc_idx in (0, 1, 2):
+                default_tracker.ensure_account_before_login(
+                    config.staging_issuer, config.accounts[acc_idx], protected=protected, step="step1-prelogin",
+                    mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default,
+                )
         id_a = staging_login_account(
             daemon_a, profile, config.tailcat_binary, config.accounts[0],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         id_b = staging_login_account(
             daemon_b, profile, config.tailcat_binary, config.accounts[1],
-            checked_result_fn=checked_result, protected=protected,
+            checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
         )
         evidence["uidsDistinct"] = id_a.user_id != id_b.user_id
         evidence["devicesDistinct"] = id_a.device_id != id_b.device_id
         if not evidence["uidsDistinct"] or not evidence["devicesDistinct"]:
             raise PrerequisiteUnavailable("accounts[0] and accounts[1] are not distinct")
 
-        configure_and_start_daemon(
-            daemon_a, id_a, listen=a_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
-        configure_and_start_daemon(
-            daemon_b, id_b, listen=b_listen, binary=config.tailcat_binary,
-            derp=derp, issuer=config.staging_issuer, protected=protected,
-        )
+        _start_node(daemon_a, id_a, a_listen, config, derp, protected)
+        _start_node(daemon_b, id_b, b_listen, config, derp, protected)
         base_a = capture_home_baseline(daemon_a)
         base_b = capture_home_baseline(daemon_b)
         evidence["preJoinStateA"] = assert_target_group_absent(
@@ -685,13 +755,9 @@ def run_s6(
                 config.staging_issuer, config.accounts[2], account_index=2, protected=protected,
             )
             def_status, def_org = registry_get_default(config.staging_issuer, u1_token, step="step3-registry")
-            u1_default_id = (
-                str(def_org["id"])
-                if def_status == 200 and isinstance(def_org, Mapping) and isinstance(def_org.get("id"), str)
-                else None
+            u1_default_id = parse_default_read_uuid(
+                def_status, def_org, step="step3-registry", item="u1.default-org", protected=protected,
             )
-            if u1_default_id:
-                protected.add(u1_default_id)
             evidence["crossAccountRegistryControls"] = assert_cross_account_registry_controls(
                 config.staging_issuer,
                 u1_token=u1_token,
@@ -706,14 +772,11 @@ def run_s6(
         try:
             id_c = staging_login_account(
                 daemon_c, profile, config.tailcat_binary, config.accounts[2],
-                checked_result_fn=checked_result, protected=protected,
+                checked_result_fn=checked_result, protected=protected, derp=derp, keep_running=True,
             )
             if len({id_a.user_id, id_b.user_id, id_c.user_id}) != 3:
                 raise PrerequisiteUnavailable("accounts[0..2] do not map to 3 distinct users")
-            configure_and_start_daemon(
-                daemon_c, id_c, listen=c_listen, binary=config.tailcat_binary,
-                derp=derp, issuer=config.staging_issuer, protected=protected,
-            )
+            _start_node(daemon_c, id_c, c_listen, config, derp, protected)
             base_c = capture_home_baseline(daemon_c)
             joined_c, _, err_c = join_via_org_request(daemon_c, address)
             if not joined_c:
@@ -883,16 +946,27 @@ def run_s6(
                 code="OFFLINE_LEG_MISSING",
             )
 
+        if org_created:
+            cleanup_org_on_authority(daemon_a, org_name)
+            org_created = False
+        if default_tracker is not None:
+            evidence["defaultCleanup"] = _cleanup_reg_defaults(
+                default_tracker, config,
+                ((0, [("a", daemon_a)]), (1, [("b", daemon_b)]), (2, [("c", daemon_c)])),
+                protected=protected, step="step8-teardown",
+            )
+            defaults_cleaned = True
+
         elapsed = elapsed_since(started)
         evidence["verdict"] = "PASS"
         evidence["elapsedSeconds"] = elapsed
-        return SegmentVerdict(
+        verdict = SegmentVerdict(
             "S6", "PASS", detail="distinct-uid=ok offline-leg=ok online-leg=ok", elapsed_seconds=elapsed,
-        ), evidence
+        )
     except ScenarioTimeout:
         raise
     except Exception as error:
-        return _segment_exception_verdict(
+        verdict, evidence = _segment_exception_verdict(
             "S6", error, started, evidence, config=config, executable=executable, root=root,
         )
     finally:
@@ -906,6 +980,13 @@ def run_s6(
                 backend.close()
             except Exception:
                 pass
-        if org_created:
-            cleanup_org_on_authority(daemon_a, org_name)
+        if verdict is not None:
+            verdict, evidence = _finalize_reg_teardown(
+                verdict, evidence, tracker=default_tracker, config=config, protected=protected, step="step8-teardown",
+                cleanup_orgs=((daemon_a, org_name),) if org_created else (),
+                default_groups=((0, [("a", daemon_a)]), (1, [("b", daemon_b)]), (2, [("c", daemon_c)])),
+                defaults_cleaned=defaults_cleaned,
+            )
         stop_daemons((daemon_c, daemon_b, daemon_a))
+    assert verdict is not None
+    return verdict, evidence

@@ -238,3 +238,78 @@ def format_unexpected_error_detail(
     if at is not None:
         tokens.append(f"at={at}")
     return " ".join(tokens)
+
+
+def build_segment_exception_verdict(
+    segment: str,
+    error: BaseException,
+    started: float,
+    evidence: dict[str, Any],
+    *,
+    config: Any,
+    executable: Path,
+    root: Path,
+    elapsed_fn: Any,
+    prereq_cls: type[BaseException],
+    failure_cls: type[BaseException],
+    verdict_cls: Any,
+    unexpected_code_fn: Any,
+) -> tuple[Any, dict[str, Any]]:
+    """Map a segment exception to a filtered BLOCKED/FAIL verdict and redacted evidence."""
+
+    elapsed = elapsed_fn(started)
+    if isinstance(error, prereq_cls):
+        blocked_item = getattr(error, "item", "") or "precondition"
+        evidence["verdict"] = "BLOCKED"
+        evidence["failedItem"] = blocked_item
+        evidence["elapsedSeconds"] = elapsed
+        return (
+            verdict_cls(
+                segment, "BLOCKED", step="precondition", item=blocked_item,
+                detail=str(error), elapsed_seconds=elapsed,
+            ),
+            evidence,
+        )
+    if isinstance(error, failure_cls):
+        stop_run = getattr(error, "stop_run", False) is True
+        evidence["verdict"] = "FAIL"
+        evidence["failedStep"] = getattr(error, "step", "execution")
+        evidence["failedItem"] = getattr(error, "item", "check")
+        evidence["code"] = getattr(error, "code", "FAILED")
+        detail_val = getattr(error, "detail", "")
+        if detail_val:
+            evidence["detail"] = detail_val
+        if stop_run:
+            evidence["stopRun"] = True
+        evidence["elapsedSeconds"] = elapsed
+        return (
+            verdict_cls(
+                segment, "FAIL", step=getattr(error, "step", "execution"),
+                item=getattr(error, "item", "check"), code=getattr(error, "code", "FAILED"),
+                detail=detail_val, elapsed_seconds=elapsed,
+                extra={"stopRun": True, "stopReason": "registry_unavailable"} if stop_run else {},
+            ),
+            evidence,
+        )
+    code = unexpected_code_fn(error)
+    ctx = PathContext(
+        sidecar_binary=config.tailcat_binary,
+        labrelay_binary=config.labrelay_binary,
+        mobe_binary=executable,
+        evidence_dir=os.environ.get("MOBE_E2E_ARTIFACTS", "").strip() or None,
+        run_root=root,
+    )
+    detail = format_unexpected_error_detail(error, ctx)
+    evidence["verdict"] = "FAIL"
+    evidence["failedStep"] = "execution"
+    evidence["failedItem"] = "unexpected"
+    evidence["code"] = code
+    evidence["detail"] = detail
+    evidence["elapsedSeconds"] = elapsed
+    return (
+        verdict_cls(
+            segment, "FAIL", step="execution", item="unexpected",
+            code=code, detail=detail, elapsed_seconds=elapsed,
+        ),
+        evidence,
+    )

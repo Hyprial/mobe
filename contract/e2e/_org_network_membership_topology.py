@@ -19,6 +19,7 @@ import binascii
 import json
 import re
 import sys
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -741,3 +742,239 @@ def remove_preview_and_confirm(
         "tailnetUnchanged": bool(receipt.get("tailnetUnchanged")),
         "retried": retried,
     }
+
+
+def _read_json_mapping(path: Path) -> dict[str, Any] | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def read_b2_pending_request_id(
+    joiner_home: Path,
+    pending_error: RequestPortError,
+    *,
+    protected: set[str],
+    step: str = "s5a-hold",
+) -> str:
+    """Extract and protect B2's local pending requestId from REQUEST_PENDING and runner-owned outgoing state."""
+
+    err_data = getattr(pending_error, "data", None)
+    err_req_id = err_data.get("requestId") if isinstance(err_data, Mapping) else None
+    err_req = err_req_id if isinstance(err_req_id, str) and err_req_id.strip() else None
+
+    outgoing_dir = joiner_home / "state" / "org" / "request-mailbox" / "outgoing"
+    outgoing_ids: list[str] = []
+    if outgoing_dir.is_dir():
+        for path in sorted(outgoing_dir.glob("*.json")):
+            rec = _read_json_mapping(path)
+            if rec is None or "joined" in rec:
+                continue
+            rid = rec.get("requestId")
+            if isinstance(rid, str) and rid.strip():
+                outgoing_ids.append(rid.strip())
+
+    if err_req and outgoing_ids and err_req not in outgoing_ids:
+        raise ScenarioFailure(
+            "B2 REQUEST_PENDING requestId disagreed with local outgoing mailbox record",
+            step=step,
+            item="b2.request-id",
+            code="PENDING_REQUEST_ID_MISMATCH",
+        )
+    chosen = err_req or (outgoing_ids[0] if len(outgoing_ids) == 1 else None)
+    if not chosen:
+        raise ScenarioFailure(
+            "B2 pending hold did not expose a local requestId",
+            step=step,
+            item="b2.request-id",
+            code="PENDING_REQUEST_ID_MISSING",
+        )
+    protected.add(chosen)
+    return chosen
+
+
+def wait_s5a_committed_issuance_and_reply(
+    authority_home: Path,
+    *,
+    space_id: str,
+    request_id: str,
+    owner: str,
+    user_id: str,
+    timeout: float,
+    protected: set[str],
+    step: str = "s5a-issue",
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Wait boundedly on runner-owned authority home for matching committed issuance and approved reply."""
+
+    mbx_root = authority_home / "state" / "org" / "request-mailbox"
+    issuances_dir = mbx_root / "issuances"
+    requests_dir = mbx_root / "requests"
+    started = time.monotonic()
+    deadline = started + timeout
+    saw_issuance = False
+    saw_reply = False
+
+    while True:
+        matched_issuance: tuple[Path, dict[str, Any]] | None = None
+        if issuances_dir.is_dir():
+            for path in sorted(issuances_dir.glob("*.json")):
+                row = _read_json_mapping(path)
+                if row is None:
+                    continue
+                seat = row.get("seatVersion")
+                dev_key = row.get("devicePublicKey")
+                op_id = row.get("operationId")
+                inv_id = row.get("storedInviteId")
+                if (
+                    row.get("spaceId") == space_id
+                    and row.get("tailnetId") == space_id
+                    and row.get("requestId") == request_id
+                    and row.get("preferredUsername") == owner
+                    and row.get("sub") == user_id
+                    and row.get("inviteStored") is True
+                    and isinstance(op_id, str)
+                    and bool(op_id)
+                    and isinstance(inv_id, str)
+                    and bool(inv_id)
+                    and isinstance(seat, Mapping)
+                    and seat.get("spaceId") == space_id
+                    and seat.get("sub") == user_id
+                    and isinstance(dev_key, str)
+                    and dev_key.startswith("nodekey:")
+                ):
+                    matched_issuance = (path, row)
+                    saw_issuance = True
+                    break
+
+        if matched_issuance is not None and requests_dir.is_dir():
+            iss_path, iss_row = matched_issuance
+            op_id = str(iss_row["operationId"])
+            for path in sorted(requests_dir.glob("*.json")):
+                req_row = _read_json_mapping(path)
+                if req_row is None:
+                    continue
+                reply_ct = req_row.get("replyCiphertext")
+                if (
+                    req_row.get("spaceId") == space_id
+                    and req_row.get("requestId") == request_id
+                    and req_row.get("operationId") == op_id
+                    and req_row.get("sub") == user_id
+                    and req_row.get("preferredUsername") == owner
+                    and req_row.get("devicePublicKey") == iss_row["devicePublicKey"]
+                    and req_row.get("decision") in {"approve", "approved"}
+                    and req_row.get("state") == "replied"
+                    and req_row.get("terminalCode") is None
+                    and isinstance(reply_ct, str)
+                    and bool(reply_ct)
+                ):
+                    saw_reply = True
+                    for secret_val in (
+                        op_id,
+                        str(iss_row["storedInviteId"]),
+                        str(iss_row.get("token") or ""),
+                        str(iss_row.get("tokenDigest") or ""),
+                        str(iss_row["devicePublicKey"]),
+                        reply_ct,
+                    ):
+                        if secret_val:
+                            protected.add(secret_val)
+                    elapsed = round(max(0.0, time.monotonic() - started), 3)
+                    private_match = {
+                        "issuancePath": iss_path,
+                        "spaceId": space_id,
+                        "requestId": request_id,
+                        "operationId": op_id,
+                        "storedInviteId": str(iss_row["storedInviteId"]),
+                        "replyCiphertext": reply_ct,
+                    }
+                    summary = {
+                        "issuanceMatched": True,
+                        "inviteStored": True,
+                        "seatBound": True,
+                        "replyApproved": True,
+                        "replyState": "replied",
+                        "elapsedSeconds": elapsed,
+                    }
+                    return private_match, summary
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.1, remaining))
+
+    raise ScenarioFailure(
+        "authority did not commit matching bound issuance and approved reply within window",
+        step=step,
+        item="authority.issuance",
+        code="S5A_ISSUANCE_NOT_OBSERVED",
+        detail=f"issuance-matched={'true' if saw_issuance else 'false'} reply-replied={'true' if saw_reply else 'false'}",
+    )
+
+
+def assert_s5a_issuance_withdrawn(
+    match: Mapping[str, Any],
+    *,
+    step: str = "s5a-remove",
+) -> dict[str, bool]:
+    """Verify the exact matched authority issuance record shows seatWithdrawal == complete."""
+
+    iss_path = match.get("issuancePath")
+    row = _read_json_mapping(iss_path) if isinstance(iss_path, Path) else None
+    if (
+        row is None
+        or row.get("spaceId") != match.get("spaceId")
+        or row.get("requestId") != match.get("requestId")
+        or row.get("operationId") != match.get("operationId")
+        or row.get("storedInviteId") != match.get("storedInviteId")
+        or row.get("seatWithdrawal") != "complete"
+    ):
+        raise ScenarioFailure(
+            "authority removal did not record matching completed seat withdrawal",
+            step=step,
+            item="authority.withdrawal",
+            code="S5A_WITHDRAWAL_NOT_RECORDED",
+        )
+    return {"withdrawalRecorded": True}
+
+
+def assert_s5a_negative_used_approved_reply(
+    joiner_home: Path,
+    *,
+    request_id: str,
+    expected_reply_ciphertext: str,
+    error_code: str,
+    step: str = "s5a-redeem",
+) -> dict[str, bool]:
+    """Reject pending/unissued negatives and verify B2 consumed the previously approved reply."""
+
+    if not error_code or error_code in {"REQUEST_PENDING", "REQUEST_TIMEOUT"}:
+        raise ScenarioFailure(
+            "S5a negative was pending or timed out rather than withdrawn-reply redemption failure",
+            step=step,
+            item="b2.redeem",
+            code="S5A_PENDING_NOT_WITHDRAWN",
+        )
+    outgoing_dir = joiner_home / "state" / "org" / "request-mailbox" / "outgoing"
+    matched_reply = False
+    if outgoing_dir.is_dir():
+        for path in sorted(outgoing_dir.glob("*.json")):
+            rec = _read_json_mapping(path)
+            if rec is None:
+                continue
+            if (
+                rec.get("requestId") == request_id
+                and "joined" not in rec
+                and rec.get("reply") == expected_reply_ciphertext
+            ):
+                matched_reply = True
+                break
+    if not matched_reply:
+        raise ScenarioFailure(
+            "B2 negative did not consume the previously approved reply",
+            step=step,
+            item="b2.reply",
+            code="S5A_APPROVED_REPLY_NOT_CONSUMED",
+        )
+    return {"approvedReplyUsed": True}

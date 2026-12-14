@@ -42,6 +42,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import signal
@@ -111,6 +112,9 @@ from _org_network_membership_probes import (  # noqa: E402
     wait_leave_record_present as wait_leave_record_present,
     wait_until as wait_until,
 )
+from _org_network_membership_registry import (  # noqa: E402
+    RunDefaultTracker,
+)
 from _org_network_membership_segments_core import (  # noqa: E402
     run_s1,
     run_s4,
@@ -137,6 +141,7 @@ from mobe.daemon import NetworkProfile  # noqa: E402
 
 SCENARIO = "E2E-034"
 OVERALL_TIMEOUT_SECONDS = 1200
+EXECUTION_ORDER = ("S2", "S1", "S3", "S4", "S5", "S6")
 
 _daemon_request = daemon_request
 _leave_preview_and_confirm = leave_preview_and_confirm
@@ -186,8 +191,10 @@ def _run_s1(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s1(root, executable, config, profile, derp, counter, protected)
+    return run_s1(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
 def _run_s2(
@@ -198,8 +205,10 @@ def _run_s2(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s2(root, executable, config, profile, derp, counter, protected)
+    return run_s2(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
 def _run_s3(
@@ -210,8 +219,10 @@ def _run_s3(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s3(root, executable, config, profile, derp, counter, protected)
+    return run_s3(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
 def _run_s4(
@@ -222,8 +233,10 @@ def _run_s4(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s4(root, executable, config, profile, derp, counter, protected)
+    return run_s4(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
 def _run_s5(
@@ -234,8 +247,10 @@ def _run_s5(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s5(root, executable, config, profile, derp, counter, protected)
+    return run_s5(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
 
 
 def _run_s6(
@@ -246,8 +261,34 @@ def _run_s6(
     derp: dict[str, Any],
     counter: ProbeCounter,
     protected: set[str],
+    *,
+    default_tracker: RunDefaultTracker | None = None,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    return run_s6(root, executable, config, profile, derp, counter, protected)
+    return run_s6(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+
+
+def _invoke_segment(
+    fn: Callable[..., tuple[SegmentVerdict, dict[str, Any]]],
+    root: Path,
+    executable: Path,
+    config: PreconditionConfig,
+    profile: NetworkProfile,
+    derp: dict[str, Any],
+    counter: ProbeCounter,
+    protected: set[str],
+    default_tracker: RunDefaultTracker,
+) -> tuple[SegmentVerdict, dict[str, Any]]:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return fn(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+    params = sig.parameters
+    accepts_tracker = "default_tracker" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
+    if accepts_tracker:
+        return fn(root, executable, config, profile, derp, counter, protected, default_tracker=default_tracker)
+    return fn(root, executable, config, profile, derp, counter, protected)
 
 
 def _execute_staging(
@@ -259,16 +300,18 @@ def _execute_staging(
     protected: set[str] = set(config.secret_literals())
     labrelay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
     counter = ProbeCounter()
+    default_tracker = RunDefaultTracker()
     evidence: dict[str, Any] = {
         "scenario": SCENARIO,
         "sha": _git_sha(),
+        "executionOrder": list(EXECUTION_ORDER),
         "sweepPeriodSeconds": AUTHORITY_SWEEP_PERIOD_SECONDS,
         "sweepWindowSeconds": SWEEP_WINDOW_SECONDS,
     }
     completed: dict[str, SegmentVerdict] = {}
     segment_runners: tuple[tuple[str, Callable[..., tuple[SegmentVerdict, dict[str, Any]]]], ...] = (
-        ("S1", _run_s1),
         ("S2", _run_s2),
+        ("S1", _run_s1),
         ("S3", _run_s3),
         ("S4", _run_s4),
         ("S5", _run_s5),
@@ -281,12 +324,31 @@ def _execute_staging(
         ) as temporary:
             root = Path(temporary)
             _run_context["run_root"] = root
-            ordered_verdicts: list[SegmentVerdict] = []
-            for seg_name, fn in segment_runners:
-                verdict, seg_evidence = fn(root, executable, config, profile, derp, counter, protected)
+            for idx, (seg_name, fn) in enumerate(segment_runners):
+                verdict, seg_evidence = _invoke_segment(
+                    fn, root, executable, config, profile, derp, counter, protected, default_tracker,
+                )
                 completed[seg_name] = verdict
                 evidence[seg_name] = seg_evidence
-                ordered_verdicts.append(verdict)
+                if verdict.extra.get("stopRun") is True or seg_evidence.get("stopRun") is True:
+                    evidence["stoppedEarlyAfter"] = seg_name
+                    evidence["stopReason"] = "registry_unavailable"
+                    for rem_name, _rem_fn in segment_runners[idx + 1 :]:
+                        completed[rem_name] = SegmentVerdict(
+                            rem_name,
+                            "BLOCKED",
+                            step="precondition",
+                            item="org-registry",
+                            code="REGISTRY_UNAVAILABLE",
+                            detail=f"stopped-after={seg_name}",
+                        )
+                        evidence[rem_name] = {
+                            "verdict": "BLOCKED",
+                            "code": "REGISTRY_UNAVAILABLE",
+                            "stoppedAfter": seg_name,
+                        }
+                    break
+            ordered_verdicts = [completed[seg] for seg in SEGMENT_NAMES]
         return ordered_verdicts, redact_structure(evidence, protected), protected
     except ScenarioTimeout as timeout_err:
         timeout_err.completed_verdicts = dict(completed)  # type: ignore[attr-defined]
