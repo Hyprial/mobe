@@ -54,11 +54,12 @@ def config_set(
     ``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes
     effect on the next daemon start.
     """
+    from mobe.daemon import updates
+
     services = get_services()
+    before_init = key == UPDATE_TRACK_KEY and not services._mobe_home().exists()
 
     def _configure_update(params: JsonObject, field: str, expected: str | bool) -> None:
-        from mobe.daemon import updates
-
         try:
             if before_init:
                 result = updates.UpdateSettings(services._mobe_home()).configure(params)
@@ -76,7 +77,6 @@ def config_set(
     def operation() -> JsonObject:
         from mobe.daemon import ForwardingConfigurationError
         services = get_services()
-        from mobe.daemon import updates
         from mobe.daemon import (
             FORWARDING_SETTINGS_KEY,
             write_forwarding_mode,
@@ -175,7 +175,6 @@ def config_set(
             "path": str(path),
         }
 
-    before_init = key == UPDATE_TRACK_KEY and not services._mobe_home().exists()
     services.runtime.execute(
         operation,
         json_output=json_output,
