@@ -200,6 +200,7 @@ class DispatchOfferCoordinator:
             raise ValueError("actor_host is required")
         self._guard = threading.Lock()
         self._replies: dict[str, _Reply] = {}
+        self._tracked: set[str] = set()
         self._active: dict[str, DispatchOffer] = {}
         self._active_since: dict[str, float] = {}
         self._completed: dict[str, DispatchOfferOutcome] = {}
@@ -227,6 +228,15 @@ class DispatchOfferCoordinator:
         original: InboxMessage, retry: bool, notice: bool,
     ) -> bool:
         return self._offer(worker, delivery, original=original, retry=retry, notice=notice)
+
+    def offer_tracked(
+        self, worker: str, delivery: CellDispatchEnvelope, *, original: InboxMessage,
+    ) -> bool:
+        """Transfer ownership to the lane until completed() reports accept or refusal."""
+
+        return self._submit(
+            worker, delivery, original=original, retry=False, notice=False, wait_seconds=None,
+        ) is not None
 
     def offer_sync(
         self, worker: str, delivery: CellDispatchEnvelope, *,
@@ -272,7 +282,7 @@ class DispatchOfferCoordinator:
     def _submit(
         self, worker: str, delivery: CellDispatchEnvelope, *,
         original: InboxMessage, retry: bool, notice: bool,
-        wait_seconds: float = 1.0,
+        wait_seconds: float | None = 1.0,
     ) -> tuple[DispatchOffer, _Reply] | None:
         command = DispatchOffer(
             uuid.uuid4().hex, self._generation, worker, delivery,
@@ -280,15 +290,16 @@ class DispatchOfferCoordinator:
         )
         reply = _Reply()
         with self._guard:
-            if self._closing or len(self._replies) >= self._capacity:
+            if self._closing or len(self._replies) + len(self._tracked) >= self._capacity:
                 self._overloaded += 1
                 return None
+            if self._cell.tell(command) is not AdmissionResult.ACCEPTED:
+                self._overloaded += 1
+                return None
+            if wait_seconds is None:
+                self._tracked.add(command.operation_id)
+                return command, reply
             self._replies[command.operation_id] = reply
-            admission = self._cell.tell(command)
-            if admission is not AdmissionResult.ACCEPTED:
-                self._replies.pop(command.operation_id)
-                self._overloaded += 1
-                return None
         if not reply.ready.wait(wait_seconds):
             # The accepted command still runs. A duplicate offer is fenced by
             # the actor's per-worker active slot when this command is handled.
@@ -335,17 +346,28 @@ class DispatchOfferCoordinator:
             tuple(command.delivery.message_ids),
         )
 
+    def _finish_admission(self, command: DispatchOffer, accepted: bool) -> None:
+        with self._guard:
+            if command.operation_id in self._tracked:
+                if not accepted:
+                    self._completed[command.operation_id] = DispatchOfferOutcome(
+                        command.operation_id, command.generation, command.worker,
+                        command.delivery.delivery_id, command.delivery.recipient,
+                        command.original, False, command.retry, command.notice,
+                    )
+                return
+            reply = self._replies.pop(command.operation_id, None)
+            if reply is not None:
+                reply.value = accepted
+                reply.ready.set()
+
     def _receive(self, command: object) -> None:
         if isinstance(command, DispatchOffer):
             if (
                 command.worker in self._active
                 or len(self._active) + len(self._completed) >= self._capacity
             ):
-                with self._guard:
-                    reply = self._replies.pop(command.operation_id, None)
-                    if reply is not None:
-                        reply.value = False
-                        reply.ready.set()
+                self._finish_admission(command, False)
                 self._overloaded += 1
                 return
             admitted = self._effects.submit(
@@ -357,11 +379,7 @@ class DispatchOfferCoordinator:
                 self._active_since[command.worker] = time.monotonic()
             else:
                 self._overloaded += 1
-            with self._guard:
-                reply = self._replies.pop(command.operation_id, None)
-                if reply is not None:
-                    reply.value = admitted is AdmissionResult.ACCEPTED
-                    reply.ready.set()
+            self._finish_admission(command, admitted is AdmissionResult.ACCEPTED)
             return
         if isinstance(command, EffectCompleted):
             result = command.result
@@ -409,6 +427,7 @@ class DispatchOfferCoordinator:
             outcomes = tuple(self._completed.values())
             self._completed.clear()
             with self._guard:
+                self._tracked.difference_update(outcome.operation_id for outcome in outcomes)
                 reply = self._replies.pop(command.operation_id, None)
                 if reply is not None:
                     reply.value = outcomes

@@ -67,6 +67,13 @@ def _held_origins(bridge: Any) -> set[str]:
     return origins
 
 
+def held_cell_origins(bridge: Any) -> frozenset[str]:
+    """Exclude the durable originals while their next members own execution."""
+
+    with _hop_lock(bridge):
+        return frozenset(_held_origins(bridge))
+
+
 def pop_cell_hop(bridge: Any, delivery_id: str) -> CellHopState | None:
     """Remove and return the active cell hop state for ``delivery_id``."""
 
@@ -205,11 +212,14 @@ def settle_cell_result(
         with _hop_lock(bridge):
             _active_hops(bridge)[hop_id] = hop_state
             _held_origins(bridge).add(original.message_id)
-        if _dispatch_hop_envelope(bridge, route.envelope, original):
-            return "routed"
-        pop_cell_hop(bridge, hop_id)
-        bridge._release_origin_claims_if_present((original.message_id,))
-        return "pending"
+        submitted = False
+        try:
+            submitted = _dispatch_hop_envelope(bridge, route.envelope, original)
+            return "routed" if submitted else "pending"
+        finally:
+            if not submitted:
+                pop_cell_hop(bridge, hop_id)
+                bridge._release_origin_claims_if_present((original.message_id,))
     bridge._release_origin_claims_if_present((original.message_id,))
     return "pending"
 
@@ -226,6 +236,7 @@ __all__ = [
     "CELL_RETIRED",
     "CELL_WORK_REFUSED",
     "CellHopState",
+    "held_cell_origins",
     "normalize_root_result",
     "pop_cell_hop",
     "release_held_cell_origin",

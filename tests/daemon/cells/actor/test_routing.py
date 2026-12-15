@@ -184,6 +184,72 @@ def test_headless_port_builds_next_hop_envelope_with_incremented_hop_index() -> 
         )
 
 
+@pytest.mark.parametrize("disposition", ["active", "rejected", "refused", "exception"])
+def test_only_active_hops_withhold_the_original_from_dispatch(disposition):
+    from types import SimpleNamespace
+
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.app.runtime import DaemonEventBridge
+    from mobe.core.app.runtime.cell_results import settle_cell_result
+    from mobe.core.domain.messaging.dispatch.runtime.offers import DispatchOfferOutcome
+    from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+
+    root = InboxMessage(
+        message_id="root", conversation_id="conv", sender="user", recipient="router",
+        payload=b"{}", intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+        created_at_ms=1,
+    )
+    offered, completed, releases, exclusions = [], [], [], []
+
+    def submit(actor, envelope, **kwargs):
+        offered.append(envelope)
+        if disposition == "exception":
+            raise RuntimeError("dispatch failed")
+        if disposition == "refused":
+            return False
+        if disposition == "rejected":
+            completed.append(DispatchOfferOutcome(
+                "operation", 1, actor, envelope.delivery_id, envelope.recipient,
+                root, False, False, False,
+            ))
+        return True
+
+    bridge = SimpleNamespace(
+        _cell_delivery=HeadlessCellDelivery(lambda _: "c.route", lambda _: _snapshot()),
+        _submit_envelope=submit,
+        _release_origin_claims_if_present=releases.append,
+        _release_origin_claims=releases.append,
+        _dispatch_offers=SimpleNamespace(completed=lambda: tuple(completed)),
+        _retry_batch_fetches=lambda: None,
+        _pending_batch_fetches={},
+        _drain_dispatch_offer_outcomes=lambda: DaemonEventBridge._drain_dispatch_offer_outcomes(bridge),
+        _dispatch_actor_deliveries=lambda actor, pending: exclusions.append(pending) or 0,
+        harnesses=SimpleNamespace(
+            streaming_actors=lambda: ("router",),
+            pending_result_delivery_ids=lambda: frozenset({"unrelated"}),
+        ),
+    )
+    result = HarnessResult(
+        root.message_id, root.recipient, HarnessResultStatus.COMPLETED,
+        output="work", route_outcome="next", route_label="code",
+    )
+    if disposition == "exception":
+        with pytest.raises(RuntimeError, match="dispatch failed"):
+            settle_cell_result(bridge, root, result)
+    else:
+        settle_cell_result(bridge, root, result)
+    assert len(offered) == 1
+    DaemonEventBridge._dispatch_harness_deliveries(bridge)
+    if disposition == "active":
+        assert exclusions == [frozenset({"unrelated", "root"})]
+        assert releases == []
+    else:
+        assert exclusions == [frozenset({"unrelated"})]
+        assert releases == [("root",)]
+        assert not bridge._active_cell_hops
+        assert not bridge._held_cell_origins
+
+
 def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) -> None:
     import time
 
@@ -233,6 +299,7 @@ def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) 
             presence=None,  # type: ignore[arg-type]
             delivery=None,  # type: ignore[arg-type]
             cell_delivery=port,
+            harness_actor_uri=lambda name: f"agent:alice:node-route:{name}",
         )
         router_uri = "agent:alice:node-route:router"
         sender_uri = "agent:alice:node-route:asker"
@@ -270,6 +337,8 @@ def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) 
         assert hop_env.hop_index == 1
         assert hop_env.stamp.member == "coder"
         assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-hop"]
+        assert bridge._dispatch_harness_deliveries() == 0
+        assert harnesses.dispatched == [hop_env]
 
         harnesses.results.append(
             HarnessResult(
