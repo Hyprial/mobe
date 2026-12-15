@@ -19,7 +19,7 @@
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已归档 · #907 合入 `164ea4f29`，两种宽度实测、dev CI 与 Windows 冒烟通过 |
-| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | #961 定位首跳，#964 修复。#971 `403c5f414` 和 #972 `bbaf7ba3f` 联合实测六条通过，待合入复验。具名成员用自己的身份直接回复原问题仍被拒绝。 |
+| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | #961 定位首跳，#964 修复。#971 `26052c347` 和 #972 `bbaf7ba3f` 联合实测 6 条通过。具名成员直接回复的授权边界单列 #975。 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 已归档 · #950 `f55f5b26a` 合并后原窗口与 221 项通过，后继 #951 相关文件相同，dev CI 与 Windows 通过 |
 | [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已归档 · #952 合入 `ceac2ceb7`，本机 37、226、2 项复验，后继 #962 的 dev CI 通过。 |
 | [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | 已归档 · #954 合入 `223ebf443`，在 `398c6a936` 复验和 dev CI 通过。 |
@@ -30,8 +30,10 @@
 | [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | #966 合入 `cbd91245d`。编辑后摘录、旧引用及 dev CI 通过，已归档。 |
 | [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | #967 合入 `e5c40d185`。后端 410 项、浏览器 10 项及 dev CI 通过，已归档。 |
 | [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | #964 合入 `db30e2e77`。真实入口成员已选中，后继 CI 通过，首跳已归档。显式回复仍被拒绝，后续动作在 GUI22 单列。 |
-| [GUI33](#gui33) | P0 · 让受管 Pi 明确提交转交和求助动作 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/pi-cell-routing` | Draft #972 `bbaf7ba3f`。修复自动压缩重试沿用旧动作，撤回共用执行层的路由字段。723 过、3 跳过、1 XPASS，复审通过。依赖 #971，等待 CI。 |
-| [GUI34](#gui34) | P0 · 第二位成员执行时不再把原问交给入口 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/cell-hop-admission` | Draft #971 `403c5f414`。修复重派、步骤丢失与重复计错，收件箱按本次执行去重。独立进程重放通过。741 过、3 跳过，已送复审。 |
+| [GUI33](#gui33) | P0 · 让受管 Pi 明确提交转交和求助动作 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/pi-cell-routing` | Draft #972 `bbaf7ba3f` 独审通过。723 过、3 跳过、1 XPASS，待 #971。CI 分片 3 恢复时读数不一致，单独复现并交给 GUI35。 |
+| [GUI34](#gui34) | P0 · 第二位成员执行时不再把原问交给入口 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/cell-hop-admission` | Draft #971 `26052c347` 独审通过。修重复执行、丢失步骤、重复计错和旧回执释放新占用。独立进程重放通过。745 过、3 跳过。 |
+| [GUI35](#gui35) | P1 · 恢复完成时能读到最后一个进程的状态 | #972 的 CI 额外发现 | 无 | `fix/restore-publish-before-receipt` | Draft #976 `255e087fe`。2 红转绿，228 项通过，复审通过。 |
+| [GUI36](#gui36) | P1 · 重启后各成员恢复自己的会话 | GUI35 的双进程复验发现 | 无 | `fix/member-session-recovery` | 双 Pi 重启前均在线，重启后 1 成功、1 失败。已复现会话编号错位。 |
 
 ## 各批交付要求
 
@@ -130,6 +132,22 @@
 [GUI22](#gui22) 中，入口已交给第二位，原问仍在等待最终结果。旧调度会把原问再次交给入口。若第二位拒收，系统按临时步骤编号释放，遗漏原问。
 
 **验收**　第二位执行时再调度，原问投递数保持一次。第二位正常完成后原问结算。进程忙、明确拒收和提交异常要释放原号。未获最终结果时不能单凭等待超时再次派发。核对单一消息、批量和通知未改变。
+
+<a name="gui35"></a>
+
+### GUI35 · 恢复完成与状态查询一致
+
+#972 分片 3、未改动的 dev、同范围的隔离对照均能复现。启动 20 个进程，恢复完成时查列表只有 19 个运行中，随后可见 20 个。原因为先通知等待方，后更新供查询的状态。
+
+**验收**　在恢复通知到达时立即读取，启动成功显示运行中，启动失败不能仍显示正在启动。不得修改失败预算或用等待绕过。
+
+<a name="gui36"></a>
+
+### GUI36 · 重启后按成员恢复原会话
+
+#976 验证发现同一 Agent 启用两个 Pi 后重启，第一名收到第二名的会话编号，第二名没有收到编号。该问题在改动前也能复现。与 GUI35 的读数先后问题分开。
+
+**验收**　追踪会话从进程、观测、写入到重启恢复的同一成员标识。按本体与具名成员、同名 Agent 边界和停止状态分别验证。已保存的会话一一对应。区分未产生会话文件和既有会话丢失，不能按名称猜测、取消原授权或冒充恢复成功。两卡均为调查中另发现的问题，不增加 #891 的操作总数。
 
 ## 登录
 
