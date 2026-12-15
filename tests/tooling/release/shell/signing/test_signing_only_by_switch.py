@@ -11,15 +11,15 @@ brought five-platform packaging into CI under one workflow,
 ``.github/workflows/package-clients.yml``, while keeping the former two
 workflows deleted:
 - S1/S2: candidate ad-hoc packaging only in ``desktop-macos`` (no ``--developer-id``).
-- S4a (owner 2026-12-09 ruling; communicator runner constraints): macOS formal
-  Developer ID signing + notarization returned to CI strictly inside one job,
-  ``package-clients.yml::desktop-macos-signed``, bound by every constraint below:
-  * Dedicated runner ``runs-on: [macos-signing]`` (single label, never ``self-hosted``).
-  * Approval-gated ``environment: release-signing`` (protected branches only).
-  * Dedicated keychain ``/Users/mobe-release-ci/signing.keychain-db``, unlocked via
-    secret ``MACOS_SIGNING_KEYCHAIN_PASSWORD`` scoped strictly to the unlock step's
-    ``env``, added to the user search list, and always (``if: always()``) locked
-    with the original user search list restored on job exit.
+- S4a (owner option B, 2026-12-15, supersedes the dedicated signing runner):
+  formal Developer ID signing and notarization run only in
+  ``package-clients.yml::desktop-macos-signed`` under these constraints:
+  * GitHub-hosted macOS arm64 runner (``macos-15``).
+  * Approval-gated ``environment: release-signing`` (dev only).
+  * The five environment secrets are scoped to one credential setup step's
+    ``env``. It creates a temporary keychain under ``RUNNER_TEMP`` after the
+    unsigned build. The unconditional cleanup step restores the user search
+    list and deletes the keychain before verification and smokes.
   * Notary profile ``mobe-notary`` and Team ID ``X477ZWLC8H``.
   * Invokes ``scripts/build/package-macos-shell.sh --developer-id --discover-identity
     --notary-profile mobe-notary --source-sha <sha>`` (never ``sign_bundle.py`` directly).
@@ -43,17 +43,14 @@ Two halves:
   Behaviour of the switch (no signing without it, fail closed with it) is
   pinned with fake tools in ``candidate/test_package_script_signed.py`` and
   ``signing/bundle/``.
-- Workflow and repository boundaries: no workflow file (``*.yml`` or ``*.yaml``)
-  invokes ``sign_bundle.py``, runs ``notarytool``, ``stapler``, ``altool``, a
-  keychain import or a non-ad-hoc ``codesign --sign``, or sets the test-only
-  tool path. Only ``package-clients.yml`` may invoke ``package-macos-shell.sh``
-  (``desktop-macos`` ad hoc, ``desktop-macos-signed`` formal), and ONLY
-  ``package-clients.yml::desktop-macos-signed`` may pass ``--developer-id``,
-  reference ``secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD`` (strictly in its unlock
-  step's ``env``), or run ``unlock-keychain`` / ``lock-keychain`` /
-  ``list-keychains -d user -s``; all other keychain mutations stay banned
-  everywhere. Every other workflow, job, and repository file stays strictly
-  free of Apple secrets and key material.
+- Workflow and repository boundaries: no workflow invokes ``sign_bundle.py``,
+  ``stapler``, ``altool`` or non-ad-hoc ``codesign --sign``, or sets the
+  test-only tool path. Only ``package-clients.yml`` invokes the package script
+  (``desktop-macos`` ad hoc, ``desktop-macos-signed`` formal). Only the formal
+  job may pass ``--developer-id``. Its provisioning step alone may reference
+  Apple secrets (in its ``env``), create and populate the keychain, and store
+  the notary profile. Its cleanup step may only restore the list and delete
+  the keychain. No other workflow or step may mutate Apple keychains.
 
 Who names the entry points (PR #2980 re-review, item 2): a wrapper script
 that calls ``package-macos-shell.sh --developer-id`` and is itself called
@@ -83,9 +80,9 @@ These tests are a regression check for this repository's files, NOT a
 security boundary. They guard against packaging or signing being switched
 on in CI by ACCIDENT. They cannot stop deliberate misuse: whoever can push a
 branch or dispatch an unprotected ref could edit workflows and tests together.
-The real control points are outside the repository: the dedicated runner
-account (``mobe-release-ci`` on label ``macos-signing``), the owner-approved
-``release-signing`` GitHub environment, and branch protection on ``dev``.
+The real control points are outside the repository: the owner-approved GitHub
+``release-signing`` environment holding the secrets, deployment restricted to
+``dev``, and branch protection on ``dev``.
 """
 
 from __future__ import annotations
@@ -115,36 +112,34 @@ PACKAGE_SCRIPT_WORKFLOWS = frozenset({"package-clients.yml"})
 SIGNING_WORKFLOW = "package-clients.yml"
 SIGNING_JOB = "desktop-macos-signed"
 CANDIDATE_MACOS_JOB = "desktop-macos"
-SIGNING_RUNNER_LABEL = "macos-signing"
-SIGNING_ENVIRONMENT = "release-signing"
-SIGNING_SECRET_NAME = "MACOS_SIGNING_KEYCHAIN_PASSWORD"
-SIGNING_SECRET_REF = "${{ secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD }}"
-SIGNING_KEYCHAIN_PATH = "/Users/mobe-release-ci/signing.keychain-db"
+SIGNING_SECRET_NAMES = (
+    "MACOS_DEVELOPER_ID_P12_BASE64",
+    "MACOS_DEVELOPER_ID_P12_PASSWORD",
+    "APPLE_NOTARY_API_KEY_P8_BASE64",
+    "APPLE_NOTARY_API_KEY_ID",
+    "APPLE_NOTARY_API_ISSUER_ID",
+)
+SIGNING_SECRET_ENV = {name: "${{ secrets." + name + " }}" for name in SIGNING_SECRET_NAMES}
+PREPARE_CREDENTIALS = "prepare_signing_credentials"
+CLEANUP_CREDENTIALS = "cleanup_signing_credentials"
 SIGNING_NOTARY_PROFILE = "mobe-notary"
 SIGNING_TEAM_ID = "X477ZWLC8H"
-ALLOWED_SIGNING_JOB_KEYCHAIN_COMMANDS = frozenset({
-    "unlock-keychain",
-    "lock-keychain",
-    "list-keychains -d user -s",
+PREPARE_COMMANDS = frozenset({
+    "security import", "create-keychain", "unlock-keychain", "set-keychain-settings",
+    "list-keychains -d user -s", "set-key-partition-list", "notarytool store-credentials",
 })
+CLEANUP_COMMANDS = frozenset({"list-keychains -d user -s", "delete-keychain"})
 DELETED_WORKFLOWS = ("shell-macos-candidate", "shell-macos-signed")
 SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)")
-APPLE_SECRET = re.compile(r"secrets\.[A-Za-z0-9_]*(APPLE|P12|PFX|PASSWORD|CERTIFICATE|NOTAR|KEYCHAIN|SIGNING|IDENTITY|DEVELOPER)", re.I)
+APPLE_SECRET = re.compile(r"""\bsecrets\s*(?:\.\s*|\[\s*['"])[a-z0-9_]*(?:APPLE|P12|PFX|PASSWORD|CERTIFICATE|NOTAR|KEYCHAIN|SIGNING|IDENTITY|DEVELOPER)[a-z0-9_]*""", re.I)
 SCAN_ROOTS = (".github", ".github", ".agents", ".claude", "scripts", "packaging", "clients")
 CODE_SUFFIXES = {".sh", ".py", ".yml", ".yaml", ".mjs", ".js", ".ps1", ".json", ".toml"}
 KEY_MATERIAL = re.compile(r"\.(p12|pfx|cer|der|p8|key|mobileprovision|provisionprofile|keychain|keychain-db)$", re.I)
 FORBIDDEN_IN_WORKFLOWS = (
-    "APPLE_",
-    "notarytool",
-    "stapler",
-    "altool",
-    "keychain-profile",
-    "sign_release",
-    "sign_keychain",
-    "import-certificate",
-    "security import",
-    "create-keychain",
+    "APPLE_", "stapler", "altool", "keychain-profile", "sign_release", "sign_keychain", "import-certificate",
 )
+SECURITY_IMPORT = re.compile(r"\b(?:security(?:\s+-[a-z]+)*|run_security)\s+import\b")
+NOTARY_TOOL = re.compile(r"\bnotarytool(?:\s+store-credentials\b)?")
 CODESIGN_SIGN = re.compile(r"codesign\b[^\n]*?(?:--sign|\s-s)(?:=|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
 SCRUBBING_LINES = (
     "for name in $(compgen -v APPLE_) $(compgen -v TAURI_SIGNING_PRIVATE_KEY); do",
@@ -155,12 +150,18 @@ FORBIDDEN_KEYCHAIN_COMMANDS = (
     "default-keychain -d user -s",
     "list-keychains -s",
     "list-keychains -d user -s",
+    "create-keychain",
     "unlock-keychain",
     "lock-keychain",
+    "set-keychain-settings",
+    "set-keychain-password",
     "set-key-partition-list",
+    "set-generic-password-partition-list",
+    "set-internet-password-partition-list",
     "add-generic-password",
     "add-internet-password",
-    "store-credentials",
+    "add-certificates",
+    "add-trusted-cert",
     "delete-keychain",
     "delete-identity",
     "delete-certificate",
@@ -168,7 +169,7 @@ FORBIDDEN_KEYCHAIN_COMMANDS = (
 ENTRY_POINT = re.compile(r"package-macos-shell|sign_bundle\.py|--developer-id")
 _SHELL_TESTS = "tests/tooling/release/shell/"
 ENTRY_POINT_NAMERS = {
-    ".github/workflows/package-clients.yml": "owner 2026-12-09 S1/S4a ruling: desktop-macos (ad hoc) and desktop-macos-signed (--developer-id behind release-signing + [macos-signing]); never calls sign_bundle.py directly",
+    ".github/workflows/package-clients.yml": "owner option B: desktop-macos (ad hoc) and desktop-macos-signed (--developer-id behind release-signing); never calls sign_bundle.py directly",
     "scripts/build/package-macos-shell.sh": "the package script itself (its usage text and the sign stages)",
     "scripts/build/macos-package/signed-collect.sh": "the package script's signed collection, sourced by it (BUILD-INFO.txt names the switch)",
     "scripts/ci/wheel_source_remote.py": "docstring: the signed run uses it for BUILD-INFO.txt; it calls nothing",
@@ -245,32 +246,6 @@ def _packaging_lines(path: Path, entries: tuple[str, ...] = PACKAGING_ENTRY_POIN
     return _packaging_lines_of_text("\n".join(_code_lines(path)), entries)
 
 
-def _workflow_triggers(document: dict[str, Any]) -> set[str]:
-    raw = document.get("on")
-    if raw is None and True in document:
-        raw = document[True]
-    if isinstance(raw, str):
-        return {raw}
-    if isinstance(raw, list):
-        return {str(item) for item in raw}
-    if isinstance(raw, dict):
-        return {str(key) for key in raw}
-    return set()
-
-
-def _as_list(value: Any) -> list[Any]:
-    if value is None:
-        return []
-    return value if isinstance(value, list) else [value]
-
-
-def _environment_name(job: dict[str, Any]) -> str | None:
-    declared = job.get("environment")
-    if isinstance(declared, dict):
-        declared = declared.get("name")
-    return declared if isinstance(declared, str) else None
-
-
 def _strings_of(value: Any) -> list[str]:
     found: list[str] = []
     if isinstance(value, dict):
@@ -286,21 +261,56 @@ def _strings_of(value: Any) -> list[str]:
     return found
 
 
-def _signing_job_shape_offenders(document: dict[str, Any], workflow_name: str, job_name: str, job: dict[str, Any]) -> list[str]:
+def _command_hits(text: str) -> set[str]:
+    text = re.sub(r"\\\r?\n[ \t]*", " ", text)
+    text = re.sub(r"[ \t]+", " ", text)
+    hits = {cmd for cmd in FORBIDDEN_KEYCHAIN_COMMANDS if re.search(rf"(?<![\w-]){re.escape(cmd)}\b", text)}
+    if SECURITY_IMPORT.search(text):
+        hits.add("security import")
+    hits.update(NOTARY_TOOL.findall(text))
+    return hits
+
+
+def _step_signing_offenders(step: dict[str, Any], where: str, *, signing: bool = False) -> list[str]:
+    step_id = step.get("id")
+    prepare = signing and step_id == PREPARE_CREDENTIALS
+    cleanup = signing and step_id == CLEANUP_CREDENTIALS
+    env = step.get("env") or {}
+    body = {key: value for key, value in step.items() if key != "env"} if prepare else step
+    offenders = _unprivileged_signing_offenders(
+        body, where, allowed=PREPARE_COMMANDS if prepare else CLEANUP_COMMANDS if cleanup else frozenset(), prepare=prepare,
+    )
+    run = str(step.get("run") or "")
+    if prepare:
+        if env != SIGNING_SECRET_ENV:
+            offenders.append(f"{where}: expected the five signing secrets only in provisioning env")
+        if not PREPARE_COMMANDS <= _command_hits(run) or "-T /usr/bin/codesign" not in run or re.search(r"(?:^|\s)-A\b", run):
+            offenders.append(f"{where}: provisioning must install credentials without allow-all access")
+        if re.search(r"\b(?:set\s+-[^\s]*x|set\s+-o\s+xtrace|bash\s+-[^\s]*x)\b", run):
+            offenders.append(f"{where}: provisioning cannot trace commands")
+    if cleanup and (step.get("if") != "always()" or not CLEANUP_COMMANDS <= _command_hits(run)):
+        offenders.append(f"{where}: cleanup must always restore the search list and delete the keychain")
+    return offenders
+
+
+def _unprivileged_signing_offenders(
+    value: Any, where: str, *, allowed: frozenset[str] = frozenset(), prepare: bool = False,
+) -> list[str]:
     offenders: list[str] = []
-    if _workflow_triggers(document) != {"workflow_dispatch"}:
-        offenders.append(f"{workflow_name}: triggers must be strictly ['workflow_dispatch'], got {sorted(_workflow_triggers(document))}")
-    if job.get("runs-on") != [SIGNING_RUNNER_LABEL]:
-        offenders.append(f"{workflow_name}::{job_name}: runs-on must be [{SIGNING_RUNNER_LABEL!r}], got {job.get('runs-on')!r}")
-    if _environment_name(job) != SIGNING_ENVIRONMENT:
-        offenders.append(f"{workflow_name}::{job_name}: environment must be {SIGNING_ENVIRONMENT!r}, got {_environment_name(job)!r}")
-    cond = str(job.get("if") or "")
-    for required in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/dev'", "'formal'"):
-        if required not in cond:
-            offenders.append(f"{workflow_name}::{job_name}: if must include {required!r}")
-    job_env = job.get("env") if isinstance(job.get("env"), dict) else {}
-    if job_env.get("SIGNING_KEYCHAIN") != SIGNING_KEYCHAIN_PATH:
-        offenders.append(f"{workflow_name}::{job_name}: env.SIGNING_KEYCHAIN must be {SIGNING_KEYCHAIN_PATH!r}")
+    for text in _strings_of(value):
+        if APPLE_SECRET.search(text):
+            offenders.append(f"{where}: Apple/keychain secrets are allowed only in provisioning env")
+        for forbidden in FORBIDDEN_IN_WORKFLOWS:
+            if forbidden in text and not (prepare and forbidden == "APPLE_"):
+                offenders.append(f"{where}: forbidden signing reference {forbidden!r}")
+        for cmd in sorted(_command_hits(text) - allowed):
+            offenders.append(f"{where}: forbidden keychain command {cmd!r}")
+    return offenders
+
+
+def _signing_job_shape_offenders(workflow_name: str, job_name: str, job: dict[str, Any]) -> list[str]:
+    offenders: list[str] = []
+    job_env = job.get("env") or {}
     if job_env.get("NOTARY_PROFILE") != SIGNING_NOTARY_PROFILE:
         offenders.append(f"{workflow_name}::{job_name}: env.NOTARY_PROFILE must be {SIGNING_NOTARY_PROFILE!r}")
     if job_env.get("EXPECTED_TEAM_ID") != SIGNING_TEAM_ID:
@@ -311,7 +321,7 @@ def _signing_job_shape_offenders(document: dict[str, Any], workflow_name: str, j
         offenders.append(f"{workflow_name}::{job_name}: checkout must set persist-credentials: false")
     for step in steps:
         uses = str(step.get("uses") or "")
-        with_block = step.get("with") if isinstance(step.get("with"), dict) else {}
+        with_block = step.get("with") or {}
         if uses.startswith("actions/cache@"):
             offenders.append(f"{workflow_name}::{job_name}: actions/cache is forbidden in signing job")
         if uses.startswith("astral-sh/setup-uv@") and with_block.get("enable-cache") is not False:
@@ -320,106 +330,31 @@ def _signing_job_shape_offenders(document: dict[str, Any], workflow_name: str, j
             offenders.append(f"{workflow_name}::{job_name}: setup-go must set cache: false")
         if uses.startswith("actions/setup-node@") and with_block.get("package-manager-cache") is not False:
             offenders.append(f"{workflow_name}::{job_name}: setup-node must set package-manager-cache: false")
-    non_step_job = {key: value for key, value in job.items() if key != "steps"}
-    if any(APPLE_SECRET.search(text) for text in _strings_of(non_step_job)):
-        offenders.append(f"{workflow_name}::{job_name}: Apple/keychain secret must appear only in the unlock step's env")
-    secret_steps: list[dict[str, Any]] = []
-    build_step_idx: int | None = None
-    unlock_step_idx: int | None = None
-    record_step_idx: int | None = None
-    package_step_idx: int | None = None
-    lock_step_idx: int | None = None
-    smoke_step_idx: int | None = None
-    team_step_idx: int | None = None
-    cleanup_steps: list[dict[str, Any]] = []
-    for idx, step in enumerate(steps):
-        run_text = str(step.get("run") or "")
-        step_without_env = {key: value for key, value in step.items() if key != "env"}
-        if any(APPLE_SECRET.search(text) for text in _strings_of(step_without_env)):
-            offenders.append(f"{workflow_name}::{job_name}: step[{idx}] references signing secret outside step.env")
-        step_env = step.get("env") if isinstance(step.get("env"), dict) else {}
-        env_secret_hits = [
-            (key, value)
-            for key, value in step_env.items()
-            if APPLE_SECRET.search(str(value))
-        ]
-        if env_secret_hits:
-            secret_steps.append(step)
-            if env_secret_hits != [(SIGNING_SECRET_NAME, SIGNING_SECRET_REF)]:
-                offenders.append(f"{workflow_name}::{job_name}: step[{idx}] unexpected signing secret env {env_secret_hits!r}")
-            if "unlock-keychain" not in run_text or "list-keychains -d user -s" not in run_text:
-                offenders.append(f"{workflow_name}::{job_name}: step[{idx}] holds {SIGNING_SECRET_NAME} but is not the unlock step")
-            unlock_step_idx = idx
-        if "security list-keychains -d user" in run_text and "list-keychains -d user -s" not in run_text:
-            record_step_idx = idx
-        if "package-macos-shell.sh" in run_text:
-            if "--build-only" in run_text:
-                build_step_idx = idx
-                if "--developer-id" in run_text or "--from-staged" in run_text or "--smoke-signed" in run_text:
-                    offenders.append(f"{workflow_name}::{job_name}: build-only step must not pass --developer-id, --from-staged, or --smoke-signed")
-                if "--source-sha" not in run_text:
-                    offenders.append(f"{workflow_name}::{job_name}: build-only step missing '--source-sha'")
-            elif "--smoke-signed" in run_text:
-                smoke_step_idx = idx
-                if "--developer-id" in run_text or "--from-staged" in run_text or "--build-only" in run_text:
-                    offenders.append(f"{workflow_name}::{job_name}: smoke-signed step must not pass --developer-id, --from-staged, or --build-only")
-                if "--source-sha" not in run_text:
-                    offenders.append(f"{workflow_name}::{job_name}: smoke-signed step missing '--source-sha'")
-            else:
-                package_step_idx = idx
-                for required_flag in ("--developer-id", "--from-staged", "--skip-prenotarize-launch", "--discover-identity", "--notary-profile", "--source-sha"):
-                    if required_flag not in run_text:
-                        offenders.append(f"{workflow_name}::{job_name}: package step missing {required_flag!r}")
-        if "TeamIdentifier=" in run_text and "EXPECTED_TEAM_ID" in run_text:
-            team_step_idx = idx
-        if str(step.get("if") or "").strip() == "always()" and "lock-keychain" in run_text and "list-keychains -d user -s" in run_text:
-            cleanup_steps.append(step)
-            lock_step_idx = idx
-    if len(secret_steps) != 1:
-        offenders.append(f"{workflow_name}::{job_name}: expected exactly 1 step holding {SIGNING_SECRET_NAME}, found {len(secret_steps)}")
-    if None in (build_step_idx, record_step_idx, unlock_step_idx, package_step_idx, lock_step_idx, smoke_step_idx, team_step_idx):
-        offenders.append(
-            f"{workflow_name}::{job_name}: missing required step(s) (build={build_step_idx}, record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, lock={lock_step_idx}, smoke={smoke_step_idx}, team={team_step_idx})"
-        )
-    elif not (build_step_idx < record_step_idx < unlock_step_idx < package_step_idx < lock_step_idx < smoke_step_idx < team_step_idx):
-        offenders.append(
-            f"{workflow_name}::{job_name}: steps out of order (build={build_step_idx}, record={record_step_idx}, unlock={unlock_step_idx}, package={package_step_idx}, lock={lock_step_idx}, smoke={smoke_step_idx}, team={team_step_idx})"
-        )
-    if len(cleanup_steps) != 1:
-        offenders.append(f"{workflow_name}::{job_name}: expected exactly 1 if: always() lock+restore keychain cleanup step, found {len(cleanup_steps)}")
+    for step_id in (PREPARE_CREDENTIALS, CLEANUP_CREDENTIALS):
+        if sum(step.get("id") == step_id for step in steps) != 1:
+            offenders.append(f"{workflow_name}::{job_name}: expected exactly one {step_id} step")
     return offenders
 
 
 def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> list[str]:
-    offenders: list[str] = []
-    triggers = _workflow_triggers(document)
-    jobs = document.get("jobs") if isinstance(document.get("jobs"), dict) else {}
+    offenders = [finding.message for finding in gate_scope_policy.signing_runner_offenders(document, workflow_name)]
+    jobs = document.get("jobs") or {}
     top_level = {key: value for key, value in document.items() if key != "jobs"}
+    offenders.extend(_unprivileged_signing_offenders(top_level, workflow_name))
     for text in _strings_of(top_level):
         if "sign_bundle" in text or SWITCH in text:
             offenders.append(f"{workflow_name}: top-level names signing entry point in {text!r}")
-        if APPLE_SECRET.search(text):
-            offenders.append(f"{workflow_name}: top-level references Apple/keychain secret in {text!r}")
-        for cmd in FORBIDDEN_KEYCHAIN_COMMANDS:
-            if cmd in text:
-                offenders.append(f"{workflow_name}: top-level uses keychain command {cmd!r}")
-    if workflow_name == SIGNING_WORKFLOW:
-        if triggers != {"workflow_dispatch"}:
-            offenders.append(f"{workflow_name}: triggers must be strictly ['workflow_dispatch'], got {sorted(triggers)}")
-        if SIGNING_JOB not in jobs:
-            offenders.append(f"{workflow_name}: missing required signing job {SIGNING_JOB!r}")
     for job_name, job in jobs.items():
         if not isinstance(job, dict):
             continue
         is_signing_job = (workflow_name, job_name) == (SIGNING_WORKFLOW, SIGNING_JOB)
-        labels = [str(item) for item in _as_list(job.get("runs-on"))]
-        env_name = _environment_name(job)
-        if workflow_name == SIGNING_WORKFLOW and "self-hosted" in labels:
-            offenders.append(f"{workflow_name}::{job_name}: forbidden 'self-hosted' runner label")
-        if not is_signing_job and (SIGNING_RUNNER_LABEL in labels or env_name == SIGNING_ENVIRONMENT):
-            offenders.append(f"{workflow_name}::{job_name}: only {SIGNING_WORKFLOW}::{SIGNING_JOB} may use {SIGNING_RUNNER_LABEL}/{SIGNING_ENVIRONMENT}")
-        job_strings = _strings_of(job)
-        for text in job_strings:
+        where = f"{workflow_name}::{job_name}"
+        non_steps = {key: value for key, value in job.items() if key != "steps"}
+        offenders.extend(_unprivileged_signing_offenders(non_steps, where))
+        for idx, step in enumerate(job.get("steps") or []):
+            if isinstance(step, dict):
+                offenders.extend(_step_signing_offenders(step, f"{where} step[{idx}]", signing=is_signing_job))
+        for text in _strings_of(job):
             if "sign_bundle" in text:
                 offenders.append(f"{workflow_name}::{job_name}: direct sign_bundle reference is forbidden")
             if SWITCH in text and not is_signing_job:
@@ -428,15 +363,8 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
                 workflow_name != SIGNING_WORKFLOW or job_name not in {CANDIDATE_MACOS_JOB, SIGNING_JOB}
             ):
                 offenders.append(f"{workflow_name}::{job_name}: package-macos-shell is allowed only in {SIGNING_WORKFLOW} macOS jobs")
-            if not is_signing_job and APPLE_SECRET.search(text):
-                offenders.append(f"{workflow_name}::{job_name}: Apple/keychain secret is allowed only in {SIGNING_WORKFLOW}::{SIGNING_JOB}")
-            for cmd in FORBIDDEN_KEYCHAIN_COMMANDS:
-                if cmd not in text:
-                    continue
-                if not is_signing_job or cmd not in ALLOWED_SIGNING_JOB_KEYCHAIN_COMMANDS:
-                    offenders.append(f"{workflow_name}::{job_name}: forbidden keychain command {cmd!r}")
         if is_signing_job:
-            offenders.extend(_signing_job_shape_offenders(document, workflow_name, job_name, job))
+            offenders.extend(_signing_job_shape_offenders(workflow_name, job_name, job))
     return offenders
 
 
@@ -550,15 +478,6 @@ def test_signed_mode_has_no_ad_hoc_fallback() -> None:
     assert "SHA1_PATTERN.match(self.args.identity" in text and "self.identity not in known" in text
 
 
-def test_no_workflow_names_a_signing_credential_or_runs_a_signing_tool() -> None:
-    for path in _scanned():
-        for line in _code_lines(path):
-            if line.strip() in SCRUBBING_LINES and path == PACKAGE_SCRIPT:
-                continue
-            for forbidden in FORBIDDEN_IN_WORKFLOWS:
-                assert forbidden not in line, f"{path.name}: {line.strip()}"
-
-
 def test_codesign_in_a_workflow_or_the_package_script_signs_only_ad_hoc() -> None:
     for path in _scanned():
         for line in _code_lines(path):
@@ -602,7 +521,7 @@ def test_no_repository_file_names_an_apple_secret_or_holds_key_material() -> Non
         text = path.read_text(encoding="utf-8", errors="ignore")
         if path == signing_workflow_path:
             matches = [match.group(0) for match in APPLE_SECRET.finditer(text)]
-            assert matches == [f"secrets.{SIGNING_SECRET_NAME}"], matches
+            assert sorted(matches) == sorted(f"secrets.{name}" for name in SIGNING_SECRET_NAMES), matches
             assert signing_workflow_offenders(_load_workflow(SIGNING_WORKFLOW), SIGNING_WORKFLOW) == []
             continue
         assert not APPLE_SECRET.search(text), path
@@ -633,13 +552,10 @@ def _signing_code() -> list[Path]:
 def test_no_workflow_or_signing_code_changes_the_account_keychains() -> None:
     signing = _signing_code()
     assert SIGN_MODES in signing and PACKAGING / "signing" / "notary.py" in signing
-    signing_workflow_path = WORKFLOW_DIRS[0] / SIGNING_WORKFLOW
-    for path in [*_scanned(), *signing]:
+    for path in [PACKAGE_SCRIPT, SIGNED_COLLECT, *signing]:
         for line in _code_lines(path):
-            for forbidden in FORBIDDEN_KEYCHAIN_COMMANDS:
-                if path == signing_workflow_path and forbidden in ALLOWED_SIGNING_JOB_KEYCHAIN_COMMANDS:
-                    continue
-                assert forbidden not in line, f"{path.name}: {line.strip()}"
+            hits = _command_hits(line) - {"notarytool"}
+            assert not hits, f"{path.name}: {sorted(hits)}"
     assert signing_workflow_offenders(_load_workflow(SIGNING_WORKFLOW), SIGNING_WORKFLOW) == []
     text = "".join(path.read_text(encoding="utf-8") for path in signing)
     assert re.findall(r'"security", "([a-z-]+)"', text) == ["find-identity"]
@@ -649,6 +565,15 @@ def test_no_workflow_or_signing_code_changes_the_account_keychains() -> None:
 def test_the_retired_signing_helpers_stay_gone() -> None:
     assert not (PACKAGING / "sign_keychain.py").exists()
     assert not (PACKAGING / "sign_release.py").exists()
+
+
+def test_formal_signing_provisions_credentials_on_the_hosted_runner() -> None:
+    job = _load_workflow(SIGNING_WORKFLOW)["jobs"][SIGNING_JOB]
+    assert job["runs-on"] == "macos-15"
+    provision, = [step for step in job["steps"] if step.get("id") == "prepare_signing_credentials"]
+    assert provision["env"] == SIGNING_SECRET_ENV
+    cleanup, = [step for step in job["steps"] if step.get("id") == "cleanup_signing_credentials"]
+    assert cleanup["if"] == "always()"
 
 
 def test_signing_workflow_policy_rejects_missing_or_wrong_environment() -> None:
@@ -680,7 +605,7 @@ def test_signing_workflow_policy_rejects_pull_request_triggers() -> None:
 def test_signing_workflow_policy_rejects_self_hosted_label() -> None:
     baseline = _load_workflow(SIGNING_WORKFLOW)
     on_signed = copy.deepcopy(baseline)
-    on_signed["jobs"][SIGNING_JOB]["runs-on"] = ["self-hosted", SIGNING_RUNNER_LABEL]
+    on_signed["jobs"][SIGNING_JOB]["runs-on"] = ["self-hosted", "macos-15"]
     assert signing_workflow_offenders(on_signed, SIGNING_WORKFLOW) != []
     assert gate_scope_policy.signing_runner_offenders(on_signed, SIGNING_WORKFLOW) != []
 
@@ -705,27 +630,30 @@ def test_signing_workflow_policy_rejects_developer_id_secret_or_keychain_elsewhe
     )
     assert signing_workflow_offenders(direct_sign_bundle, SIGNING_WORKFLOW) != []
 
-    secret_in_other_job = copy.deepcopy(baseline)
-    secret_in_other_job["jobs"][CANDIDATE_MACOS_JOB]["steps"].append(
-        {"name": "Leak", "env": {"PW": SIGNING_SECRET_REF}, "run": "true"}
-    )
-    assert signing_workflow_offenders(secret_in_other_job, SIGNING_WORKFLOW) != []
+    for name, ref in SIGNING_SECRET_ENV.items():
+        secret_in_job_env = copy.deepcopy(baseline)
+        secret_in_job_env["jobs"][SIGNING_JOB]["env"][name] = ref
+        assert signing_workflow_offenders(secret_in_job_env, SIGNING_WORKFLOW) != [], name
+        for job in (SIGNING_JOB, CANDIDATE_MACOS_JOB):
+            misplaced = copy.deepcopy(baseline)
+            misplaced["jobs"][job]["steps"].append({"env": {"BAD": "${{ secrets['" + name + "'] }}"}, "run": "true"})
+            assert signing_workflow_offenders(misplaced, SIGNING_WORKFLOW) != [], (job, name)
 
-    secret_in_job_env = copy.deepcopy(baseline)
-    secret_in_job_env["jobs"][SIGNING_JOB]["env"][SIGNING_SECRET_NAME] = SIGNING_SECRET_REF
-    assert signing_workflow_offenders(secret_in_job_env, SIGNING_WORKFLOW) != []
+    for run in (
+        "security create-keychain /tmp/k", "security -v import /tmp/cert.p12",
+        "security list-keychains -d user -s /tmp/k", "security set-key-partition-list /tmp/k",
+        "security delete-keychain /tmp/k", "xcrun notarytool store-credentials p",
+    ):
+        for job in (SIGNING_JOB, CANDIDATE_MACOS_JOB):
+            misplaced = copy.deepcopy(baseline)
+            misplaced["jobs"][job]["steps"].append({"run": run})
+            assert signing_workflow_offenders(misplaced, SIGNING_WORKFLOW) != [], (job, run)
+        assert signing_workflow_offenders({"jobs": {"build": {"steps": [{"run": run}]}}}, "other.yml") != [], run
 
-    keychain_in_other_job = copy.deepcopy(baseline)
-    keychain_in_other_job["jobs"][CANDIDATE_MACOS_JOB]["steps"].append(
-        {"name": "Unlock", "run": "security unlock-keychain /tmp/k"}
-    )
-    assert signing_workflow_offenders(keychain_in_other_job, SIGNING_WORKFLOW) != []
-
-    forbidden_keychain_in_signed = copy.deepcopy(baseline)
-    forbidden_keychain_in_signed["jobs"][SIGNING_JOB]["steps"].append(
-        {"name": "Delete", "run": "security delete-keychain /tmp/k"}
-    )
-    assert signing_workflow_offenders(forbidden_keychain_in_signed, SIGNING_WORKFLOW) != []
+    privileged_cleanup = copy.deepcopy(baseline)
+    cleanup = next(step for step in privileged_cleanup["jobs"][SIGNING_JOB]["steps"] if step.get("id") == CLEANUP_CREDENTIALS)
+    cleanup["run"] += "\nsecurity import /tmp/cert.p12\n"
+    assert signing_workflow_offenders(privileged_cleanup, SIGNING_WORKFLOW) != []
 
     other_workflow = {
         "on": {"workflow_dispatch": {}},
@@ -738,7 +666,7 @@ def test_signing_workflow_policy_rejects_developer_id_secret_or_keychain_elsewhe
     }
     assert signing_workflow_offenders(other_workflow, "other.yml") != []
 
-    other_job_on_signing_runner = copy.deepcopy(baseline)
-    other_job_on_signing_runner["jobs"][CANDIDATE_MACOS_JOB]["runs-on"] = [SIGNING_RUNNER_LABEL]
-    assert signing_workflow_offenders(other_job_on_signing_runner, SIGNING_WORKFLOW) != []
-    assert gate_scope_policy.signing_runner_offenders(other_job_on_signing_runner, SIGNING_WORKFLOW) != []
+    other_job_in_signing_env = copy.deepcopy(baseline)
+    other_job_in_signing_env["jobs"][CANDIDATE_MACOS_JOB]["environment"] = "release-signing"
+    assert signing_workflow_offenders(other_job_in_signing_env, SIGNING_WORKFLOW) != []
+    assert gate_scope_policy.signing_runner_offenders(other_job_in_signing_env, SIGNING_WORKFLOW) != []

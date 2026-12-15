@@ -16,10 +16,9 @@ directory.
 
 What it does NOT catch, stated plainly: a tool name or the switch assembled
 at run time (string concatenation, a variable holding ``codesign``, base64)
-in any file. Since 2026-11-20 no workflow packages or signs (owner decision:
-packaging is not done in CI; both packaging workflows are deleted) and every
-workflow is barred from the package script, the sign tool and the switch by
-``test_signing_only_by_switch.py``; but a new script with an assembled name,
+in any file. Formal signing and temporary credential provisioning are confined
+by ``test_signing_only_by_switch.py`` to the signed job in ``package-clients.yml``;
+but a new script with an assembled name,
 called from a workflow, or such a line inside an exempt file or the package
 script, is deliberate misuse and is out of reach of a text scan (KP-100: the
 control points are outside the repository).
@@ -27,7 +26,8 @@ control points are outside the repository).
 ``uses: ./...`` (a local composite action, whose steps no scan above sees in
 the workflow file) is refused in every job that runs on the release Mac
 (``release-macos-arm64`` and ``macos-host``, two runner processes of the same
-macOS account), job-level ``uses:`` included. Workflows are read from
+macOS account) and in the hosted formal signing job, job-level ``uses:``
+included. Workflows are read from
 ``.github/workflows`` and, when present, ``.github/workflows`` (PR #2980
 re-review, item 3). Not covered: a remote action (``uses: owner/action@ref``)
 or a remote reusable workflow on a Mac job runs code that is outside this
@@ -59,10 +59,11 @@ SECURITY = re.compile(r"(?<![\w.-])security\b[\"',\s]+(?:-[a-z]\b[\"',\s]+)*(" +
 CODESIGN_SHELL = re.compile(r"codesign\b[^\n]*?(?:--sign|\s-s)(?:=|\s+)(\"[^\"]*\"|'[^']*'|\S+)")
 CODESIGN_ARGV = re.compile(r"[\"']codesign[\"'][^\n]*[\"'](?:--sign|-s)[\"']\s*,\s*+(?![\"']-[\"'])")
 HASH_COMMENTS = {".sh", ".bash", ".py", ".yml", ".yaml", ".toml", ".ps1", ""}
-MAC_LABELS = {"release-macos-arm64", "macos-host", "macos-signing"}
+MAC_LABELS = {"release-macos-arm64", "macos-host"}
+HOSTED_SIGNING_JOB = ("package-clients.yml", "desktop-macos-signed")
 
 EXEMPT = {
-    ".github/workflows/package-clients.yml": "owner 2026-12-09 S4a: desktop-macos-signed job unlocks/locks /Users/mobe-release-ci/signing.keychain-db and restores user search list; per-job boundaries enforced by test_signing_only_by_switch.py",
+    ".github/workflows/package-clients.yml": "owner option B: hosted signed job provisions and deletes a temporary keychain; per-step boundaries enforced by test_signing_only_by_switch.py",
     "packaging/clients/sign_bundle.py": "the Developer ID signing tool: the one place that signs, notarizes, staples and assesses",
     "packaging/clients/signing/modes.py": "sign_bundle's --check-only / --verify-only (test signature, notary history, final checks)",
     "packaging/clients/signing/notary.py": "sign_bundle's notarization (submit, history poll for the id, wait, log)",
@@ -179,18 +180,13 @@ def _mac_jobs() -> list[tuple[str, str, dict]]:
         for name, job in (document.get("jobs") or {}).items():
             labels = job.get("runs-on", [])
             labels = {labels} if isinstance(labels, str) else set(labels)
-            if labels & MAC_LABELS:
+            if labels & MAC_LABELS or (path.name, name) == HOSTED_SIGNING_JOB:
                 found.append((path.name, name, job))
     return found
 
 
 def test_no_job_on_the_release_mac_uses_a_local_action() -> None:
-    """Every job on the release Mac, job-level ``uses:`` included.
-
-    No workflow in the tree runs on the release Mac as of PR #78 (2026-11-26),
-    so the loop below is empty until one does; the scan stays fail-closed
-    because any Mac job with a local ``uses:`` is reported.
-    """
+    """Disallow local actions on release Macs and in the hosted signing job."""
 
     for workflow, name, job in _mac_jobs():
         uses = [str(job.get("uses", ""))] + [str(step.get("uses", "")) for step in job.get("steps") or []]

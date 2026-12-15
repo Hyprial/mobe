@@ -1,25 +1,10 @@
-"""Policy test for the S4b macOS signing keychain unlock window.
+"""Policy test for the S4b macOS signing credential window.
 
-Decision record (t1rd / owner 2026-12-10, S4b):
-- In `.github/workflows/package-clients.yml::desktop-macos-signed`, the signing
-  keychain must stay locked during dependency installation and building
-  (npm, cargo, rustup, tauri build, uv pip/sync and other dependency tools)
-  AND during post-sign verification (`verify_signed`, `--verify-only`,
-  bootstrap validation), launch smokes, and app execution (`smoke_bundle.py`,
-  `smoke_sigterm`, `smoke_kill9`, `mobe-desktop`, `open -a`).
-- The keychain may be unlocked only after the unsigned thin app bundle and
-  bootstrap metadata are staged by a dedicated pre-unlock `--build-only` step, and must be locked
-  (with original search list restored) by an `if: always()` step immediately
-  after the `--developer-id --from-staged` signing step (which runs ONLY
-  `sign_preflight`, `sign`, and unverified handoff recording) — before
-  post-lock `--smoke-signed` (`verify_signed` + both launch smokes + fail-closed
-  `collect_signed`), Team ID verification, manifest emission, and artifact
-  upload.
-- Every step inside the unlock..lock window is checked for forbidden build,
-  dependency-install, verification, smoke, and app-launch commands and must
-  invoke `package-macos-shell.sh` strictly in `--developer-id --from-staged`
-  mode; the script's `SIGN_ONLY_STAGES` itself must exclude `verify_signed`,
-  `smoke_sigterm`, and `smoke_kill9`.
+Owner option B (2026-12-15) keeps the credential isolation from S4b: install
+and build before provisioning the keychain, then run exactly one staged
+signing step. An unconditional cleanup deletes the temporary keychain before
+verification, launches, manifest emission or upload. No build or app launch
+may execute with the signing identity available.
 """
 
 from __future__ import annotations
@@ -62,8 +47,8 @@ FORBIDDEN_IN_UNLOCK_WINDOW: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-LOCK_KEYCHAIN_RE = re.compile(r"(?<![a-z-])lock-keychain\b")
-UNLOCK_KEYCHAIN_RE = re.compile(r"(?<![a-z-])unlock-keychain\b")
+PREPARE_ID = "prepare_signing_credentials"
+CLEANUP_ID = "cleanup_signing_credentials"
 
 
 def _load_workflow() -> dict[str, Any]:
@@ -84,108 +69,56 @@ def keychain_window_offenders(document: dict[str, Any]) -> list[str]:
         return [f"missing job {SIGNING_JOB!r}"]
     steps = [step for step in (job.get("steps") or []) if isinstance(step, dict)]
 
-    build_idxs: list[int] = []
-    record_idxs: list[int] = []
-    unlock_idxs: list[int] = []
-    lock_idxs: list[int] = []
-    smoke_idxs: list[int] = []
-    team_idxs: list[int] = []
-    manifest_idxs: list[int] = []
-    upload_idxs: list[int] = []
+    runs = [_collapse_continuations(str(step.get("run") or "")) for step in steps]
+    package_modes = ("--build-only", "--developer-id", "--smoke-signed")
+    stage_indices = {mode: [] for mode in package_modes}
+    for idx, run in enumerate(runs):
+        if "package-macos-shell.sh" not in run:
+            continue
+        modes = [mode for mode in package_modes if mode in run]
+        if len(modes) != 1 or "--source-sha" not in run:
+            offenders.append(f"step[{idx}] must select exactly one packaging mode and pass --source-sha")
+            continue
+        mode, = modes
+        stage_indices[mode].append(idx)
+        if mode == "--developer-id":
+            for flag in ("--from-staged", "--skip-prenotarize-launch", "--discover-identity", "--notary-profile"):
+                if flag not in run:
+                    offenders.append(f"step[{idx}] signed build must pass {flag}")
+        elif "--from-staged" in run:
+            offenders.append(f"step[{idx}] {mode} must not pass --from-staged")
 
-    for idx, step in enumerate(steps):
-        run_text = _collapse_continuations(str(step.get("run") or ""))
-        uses_text = str(step.get("uses") or "")
-        if "package-macos-shell.sh" in run_text and "--build-only" in run_text:
-            build_idxs.append(idx)
-            if "--developer-id" in run_text or "--from-staged" in run_text or "--smoke-signed" in run_text:
-                offenders.append(f"step[{idx}] pre-unlock build step must not pass --developer-id, --from-staged, or --smoke-signed")
-        if "package-macos-shell.sh" in run_text and "--smoke-signed" in run_text:
-            smoke_idxs.append(idx)
-            if "--developer-id" in run_text or "--build-only" in run_text or "--from-staged" in run_text:
-                offenders.append(f"step[{idx}] post-lock smoke step must not pass --developer-id, --build-only, or --from-staged")
-        if "list-keychains -d user" in run_text and "list-keychains -d user -s" not in run_text:
-            record_idxs.append(idx)
-        if UNLOCK_KEYCHAIN_RE.search(run_text):
-            unlock_idxs.append(idx)
-        if LOCK_KEYCHAIN_RE.search(run_text):
-            lock_idxs.append(idx)
-            if str(step.get("if") or "").strip() != "always()":
-                offenders.append(f"step[{idx}] lock-keychain step must set `if: always()`")
-            if "list-keychains -d user -s" not in run_text:
-                offenders.append(f"step[{idx}] lock-keychain step must restore original user keychain search list")
-        if "TeamIdentifier=" in run_text and "EXPECTED_TEAM_ID" in run_text:
-            team_idxs.append(idx)
-        if "client_packaging_manifest.py" in run_text and "emit-macos" in run_text:
-            manifest_idxs.append(idx)
-        if uses_text.startswith("actions/upload-artifact@"):
-            upload_idxs.append(idx)
-
-    if len(build_idxs) != 1:
-        offenders.append(f"expected exactly 1 pre-unlock --build-only step, found {build_idxs}")
-    if len(record_idxs) != 1:
-        offenders.append(f"expected exactly 1 keychain search-list record step, found {record_idxs}")
-    if len(unlock_idxs) != 1:
-        offenders.append(f"expected exactly 1 unlock-keychain step, found {unlock_idxs}")
-    if len(lock_idxs) != 1:
-        offenders.append(f"expected exactly 1 lock-keychain step, found {lock_idxs}")
-    if len(smoke_idxs) != 1:
-        offenders.append(f"expected exactly 1 post-lock --smoke-signed step, found {smoke_idxs}")
-    if not team_idxs:
-        offenders.append("missing post-lock Team ID verification step")
-    if not manifest_idxs:
-        offenders.append("missing post-lock manifest emission step")
-    if not upload_idxs:
-        offenders.append("missing post-lock artifact upload step(s)")
-    if len(unlock_idxs) != 1 or len(lock_idxs) != 1:
+    positions = {
+        **stage_indices,
+        PREPARE_ID: [idx for idx, step in enumerate(steps) if step.get("id") == PREPARE_ID],
+        CLEANUP_ID: [idx for idx, step in enumerate(steps) if step.get("id") == CLEANUP_ID],
+        "Team ID verification": [idx for idx, run in enumerate(runs) if "TeamIdentifier=" in run and "EXPECTED_TEAM_ID" in run],
+        "manifest": [idx for idx, run in enumerate(runs) if "client_packaging_manifest.py" in run and "emit-macos" in run],
+    }
+    for stage, indices in positions.items():
+        if len(indices) != 1:
+            offenders.append(f"expected one {stage} step, found {indices}")
+    if any(len(indices) != 1 for indices in positions.values()):
         return offenders
 
-    unlock_idx = unlock_idxs[0]
-    lock_idx = lock_idxs[0]
-
-    if len(build_idxs) == 1 and len(record_idxs) == 1:
-        build_idx = build_idxs[0]
-        record_idx = record_idxs[0]
-        if not (build_idx < record_idx < unlock_idx < lock_idx):
-            offenders.append(
-                f"step order must be build < record < unlock < lock, got build={build_idx}, record={record_idx}, unlock={unlock_idx}, lock={lock_idx}"
-            )
-    elif unlock_idx >= lock_idx:
-        offenders.append(f"unlock step[{unlock_idx}] must precede lock step[{lock_idx}]")
-    for idx in smoke_idxs:
-        if idx <= lock_idx:
-            offenders.append(f"smoke step[{idx}] must run after lock-keychain step[{lock_idx}]")
-        for team_idx in team_idxs:
-            if idx >= team_idx:
-                offenders.append(f"smoke step[{idx}] must run before Team ID verification step[{team_idx}]")
-    for idx in team_idxs:
-        if idx <= lock_idx:
-            offenders.append(f"Team ID verification step[{idx}] must run after lock-keychain step[{lock_idx}]")
-    for idx in manifest_idxs:
-        if idx <= lock_idx:
-            offenders.append(f"manifest step[{idx}] must run after lock-keychain step[{lock_idx}]")
-    for idx in upload_idxs:
-        if idx <= lock_idx:
-            offenders.append(f"upload step[{idx}] must run after lock-keychain step[{lock_idx}]")
-
-    window = list(range(unlock_idx + 1, lock_idx))
-    if not window:
-        offenders.append("no signing step found between unlock-keychain and lock-keychain")
-    for idx in window:
-        step = steps[idx]
-        if step.get("uses"):
-            offenders.append(f"step[{idx}] inside unlock window must not execute external action {step.get('uses')!r}")
-        run_text = _collapse_continuations(str(step.get("run") or ""))
+    build, prepare, sign, cleanup, smoke, team, manifest = (
+        positions[stage][0] for stage in ("--build-only", PREPARE_ID, "--developer-id", CLEANUP_ID, "--smoke-signed", "Team ID verification", "manifest")
+    )
+    if not (build < prepare == sign - 1 and cleanup == sign + 1 < smoke < team < manifest):
+        offenders.append("expected build, then consecutive provision/sign/cleanup steps, then smoke, Team ID check and manifest")
+    uploads = [idx for idx, step in enumerate(steps) if str(step.get("uses") or "").startswith("actions/upload-artifact@")]
+    if not uploads or min(uploads) <= cleanup:
+        offenders.append("artifact uploads must run after cleanup")
+    if steps[cleanup].get("if") != "always()":
+        offenders.append("cleanup must set if: always()")
+    if (steps[sign].get("env") or {}).get("MOBE_NOTARY_KEYCHAIN") != "${{ runner.temp }}/mobe-signing/signing.keychain-db":
+        offenders.append("signing must use the new notary profile's temporary keychain")
+    for idx in (prepare, sign, cleanup):
+        if steps[idx].get("uses") or steps[idx].get("continue-on-error"):
+            offenders.append(f"step[{idx}] may not invoke an action or ignore errors")
         for label, pattern in FORBIDDEN_IN_UNLOCK_WINDOW:
-            if pattern.search(run_text):
-                offenders.append(f"step[{idx}] inside unlock window runs forbidden build/install/smoke/launch command {label!r}")
-        if "package-macos-shell.sh" in run_text:
-            if "--build-only" in run_text:
-                offenders.append(f"step[{idx}] inside unlock window must not run --build-only")
-            if "--developer-id" not in run_text or "--from-staged" not in run_text or "--skip-prenotarize-launch" not in run_text:
-                offenders.append(
-                    f"step[{idx}] inside unlock window must pass --developer-id, --from-staged, and --skip-prenotarize-launch"
-                )
+            if pattern.search(runs[idx]):
+                offenders.append(f"step[{idx}] in credential window runs forbidden command {label!r}")
     return offenders
 
 
@@ -256,8 +189,8 @@ def test_keychain_window_policy_rejects_build_smoke_launch_and_missing_always_lo
 
     def _indices(doc: dict[str, Any]) -> tuple[int, int]:
         steps = doc["jobs"][SIGNING_JOB]["steps"]
-        unlock_idx = next(i for i, s in enumerate(steps) if UNLOCK_KEYCHAIN_RE.search(str(s.get("run") or "")))
-        lock_idx = next(i for i, s in enumerate(steps) if LOCK_KEYCHAIN_RE.search(str(s.get("run") or "")))
+        unlock_idx = next(i for i, s in enumerate(steps) if s.get("id") == PREPARE_ID)
+        lock_idx = next(i for i, s in enumerate(steps) if s.get("id") == CLEANUP_ID)
         return unlock_idx, lock_idx
 
     for bad_cmd in (

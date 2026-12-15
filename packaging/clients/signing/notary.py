@@ -28,12 +28,21 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 from typing import Any
+
+
+def profile_args(profile: str) -> tuple[str, ...]:
+    """Use the job's temporary keychain when provided; local runs use their existing profile."""
+
+    keychain = os.environ.get("MOBE_NOTARY_KEYCHAIN")
+    args = ("--keychain-profile", profile)
+    return (*args, "--keychain", keychain) if keychain else args
 
 
 def reply_json(stdout: str) -> dict[str, Any]:
@@ -58,7 +67,7 @@ def history(sb: Any, tools: Any, profile: str) -> list[dict[str, Any]] | None:
     """The account's submission history, or None when it cannot be read."""
 
     try:
-        result = tools.run("xcrun", "notarytool", "history", "--keychain-profile", profile, "--output-format", "json", timeout=sb.NOTARY_LOG_SECONDS)
+        result = tools.run("xcrun", "notarytool", "history", *profile_args(profile), "--output-format", "json", timeout=sb.NOTARY_LOG_SECONDS)
     except sb.SignError:
         return None
     entries = reply_json(result.stdout).get("history") if result.returncode == 0 else None
@@ -82,7 +91,7 @@ def submit(sb: Any, tools: Any, path: Path, profile: str, record: dict[str, Any]
     started = time.monotonic()
     polled = started
     with tempfile.TemporaryDirectory(prefix="hsb-notary-") as scratch:
-        process, entry = tools.start("xcrun", "notarytool", "submit", str(path), "--keychain-profile", profile, "--output-format", "json", sink=Path(scratch))
+        process, entry = tools.start("xcrun", "notarytool", "submit", str(path), *profile_args(profile), "--output-format", "json", sink=Path(scratch))
         try:
             while process.poll() is None:
                 if not record["id"] and time.monotonic() - polled >= sb.NOTARY_POLL_SECONDS:
@@ -131,7 +140,7 @@ def notarize(sb: Any, tools: Any, path: Path, label: str, profile: str, evidence
     saved()
     with tempfile.TemporaryDirectory(prefix="hsb-notary-") as scratch:
         try:
-            result = tools.run("xcrun", "notarytool", "wait", record["id"], "--keychain-profile", profile, "--timeout", f"{minutes}m", "--output-format", "json", timeout=minutes * 60.0 + sb.NOTARY_WAIT_SLACK_SECONDS, sink=Path(scratch))
+            result = tools.run("xcrun", "notarytool", "wait", record["id"], *profile_args(profile), "--timeout", f"{minutes}m", "--output-format", "json", timeout=minutes * 60.0 + sb.NOTARY_WAIT_SLACK_SECONDS, sink=Path(scratch))
         except (sb.SignError, KeyboardInterrupt) as error:
             record.update({"seconds": round(time.monotonic() - started, 1), "detail": tools.redact(str(error) or "interrupted")})
             raise sb.SignError(f"notarization of the {label} cut short ({record['detail']}); submission {record['id']} still counts, check it with `notarytool info` and do not resubmit") from error
@@ -141,7 +150,7 @@ def notarize(sb: Any, tools: Any, path: Path, label: str, profile: str, evidence
     log = evidence_path.with_name(f"{evidence_path.stem}-notary-{label}.json")
     log.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="hsb-notary-") as scratch:
-        fetched = tools.run("xcrun", "notarytool", "log", record["id"], "--keychain-profile", profile, str(Path(scratch) / "log.json"), timeout=sb.NOTARY_LOG_SECONDS)
+        fetched = tools.run("xcrun", "notarytool", "log", record["id"], *profile_args(profile), str(Path(scratch) / "log.json"), timeout=sb.NOTARY_LOG_SECONDS)
         if fetched.returncode == 0 and (Path(scratch) / "log.json").is_file():
             shutil.copyfile(Path(scratch) / "log.json", log)
     if fetched.returncode == 0 and log.is_file():

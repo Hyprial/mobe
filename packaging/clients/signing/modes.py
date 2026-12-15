@@ -105,7 +105,7 @@ def check(run: Any, sb: Any) -> None:
 
     def profile() -> None:
         try:
-            run.tools.must("xcrun", "notarytool", "history", "--keychain-profile", run.args.notary_profile, "--output-format", "json")
+            run.tools.must("xcrun", "notarytool", "history", *sb.notary.profile_args(run.args.notary_profile), "--output-format", "json")
         except sb.SignError as error:
             raise sb.Refused(f"the notary profile does not answer: {error}") from error
 
