@@ -49,6 +49,7 @@ the evidence file keep only public codes.
 """
 
 from __future__ import annotations
+from uuid import uuid4
 
 import argparse
 import json
@@ -96,7 +97,7 @@ from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors  # noq
 
 SCENARIO = "E2E-025"
 OVERALL_TIMEOUT_SECONDS = 300
-ORG = "group-demo"
+ORG = f"group-{uuid4()}"
 ADDRESS_WAIT_SECONDS = 45
 DIRECTORY_WAIT_SECONDS = 60
 REPLICATE_WAIT_SECONDS = 60
@@ -593,7 +594,7 @@ def _run(
                         lambda value: isinstance(value, str),
                         timeout=ADDRESS_WAIT_SECONDS,
                     )
-                created = daemon_a.command("org", "create", ORG, "--json")
+                created = daemon_a.command("org", "create", "Test organization", "--space-id", ORG.removeprefix("group-"), "--json")
                 if created.get("ok") is not True or created.get("org") != ORG:
                     raise ScenarioFailure("org create failed")
                 if created.get("devicePublished") is not True:

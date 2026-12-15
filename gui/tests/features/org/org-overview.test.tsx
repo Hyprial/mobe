@@ -209,7 +209,8 @@ describe('organisation overview page', () => {
     await openOrg(port);
     const page = shellPage();
     expect(await within(page).findByRole('heading', { level: 1, name: 'acme' })).toBeTruthy();
-    expect(within(page).getByText('OrgFS 空间 · /group-acme')).toBeTruthy();
+    expect(within(page).queryByText('组织 ID · group-acme')).toBeNull();
+    expect(within(page).queryByText('OrgFS 空间 · /group-acme')).toBeNull();
     await within(page).findByText('bob');
     expect(tabNames()).toEqual(['概览', '成员', '子组织', '机器', '文件', '邀请']);
     expect(within(stat('成员')).getByText('2')).toBeTruthy();
@@ -251,7 +252,7 @@ describe('organisation overview page', () => {
     const port = backend();
     await openOrg(port, { page: 'org', orgId: 'group-design', tab: 'machines' });
     const page = shellPage();
-    expect(await within(page).findByText('OrgFS 空间 · /group-design')).toBeTruthy();
+    expect(within(page).queryByText('组织 ID · group-design')).toBeNull();
     expect(await within(page).findByText('设备在根组织 acme 管理')).toBeTruthy();
     fireEvent.click(within(page).getByRole('button', { name: '查看 acme 的机器' }));
     expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-acme', tab: 'machines' });
@@ -271,9 +272,9 @@ describe('organisation overview page', () => {
     const port = backend();
     await openOrg(port, { page: 'org', tab: 'files' });
     const page = shellPage();
-    expect(await within(page).findByText('/group-acme')).toBeTruthy();
+    expect(await within(page).findByText('/acme')).toBeTruthy();
     expect(within(page).getByText('3 份文档')).toBeTruthy();
-    expect(within(page).getByText('/group-acme/designs')).toBeTruthy();
+    expect(within(page).getByText('/acme/designs')).toBeTruthy();
     expect(within(page).getByText('2 份文档')).toBeTruthy();
     const panel = page.querySelector<HTMLElement>('[data-org-section="files"]')!;
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);

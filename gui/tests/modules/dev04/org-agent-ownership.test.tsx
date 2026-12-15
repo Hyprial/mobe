@@ -17,8 +17,12 @@ const NO_ORG = 'a.' + 'd'.repeat(26);
 
 const LIST_RESULT = {
   orgs: [
-    { org: ORG, spaceId: 'space-team', role: 'owner', devices: 2, state: 'active' },
-    { org: OTHER_ORG, spaceId: null, role: null, devices: 0, state: 'legacy-active' },
+    { org: ORG,
+        name: String(ORG).replace(/^group-/, ''),
+        spaceId: 'space-team', role: 'owner', devices: 2, state: 'active' },
+    { org: OTHER_ORG,
+        name: String(OTHER_ORG).replace(/^group-/, ''),
+        spaceId: null, role: null, devices: 0, state: 'legacy-active' },
   ],
   leftOrgs: [],
 };

@@ -12,17 +12,24 @@ import {
   orgPortDouble,
   renderOrgShell,
   type OrgHandler,
+  type OrgRow,
 } from '../../support/org/shell-harness';
 import { orgBackendFor } from '../../support/org-backend';
 
 const LINK = 'https://mobe.example/join#v2.secret-token';
 
 function port(write: OrgHandler) {
-  const rows = [{ org: 'group-acme', role: 'owner' as const, current: true }];
+  const rows: OrgRow[] = [{ org: 'group-acme', role: 'owner', current: true }];
   return orgPortDouble((method, params) => {
     if (method === 'org.list') return orgList(rows);
     if (method === 'targets') return { targets: [] };
-    if (method === 'org.create' || method === 'org.join') return write(method, params);
+    if (method === 'org.create') return write(method, params);
+    if (method === 'org.join') {
+      return Promise.resolve(write(method, params)).then((result) => {
+        rows.push({ org: 'group-partner', name: 'partner', role: 'member' });
+        return result;
+      });
+    }
     return notServed(method);
   });
 }
@@ -57,21 +64,19 @@ describe('the organisation dialog: create', () => {
     expect(within(dialog).getByLabelText('组织名称')).toHaveAttribute('placeholder', '例如 acme');
     createIn(dialog, '');
     expect(await within(dialog).findByText('请填写组织名称')).toBeInTheDocument();
-    createIn(dialog, 'Acme');
-    expect(await within(dialog).findByText('只能使用小写字母、数字和连字符')).toBeInTheDocument();
-    createIn(dialog, 'team-acl');
-    expect(await within(dialog).findByText('不能以 -acl 结尾')).toBeInTheDocument();
+    createIn(dialog, 'bad\u0007name');
+    expect(await within(dialog).findByText('不能包含控制字符')).toBeInTheDocument();
     expect(writes(double, 'org.create')).toEqual([]);
   });
 
-  it('creates group-<name>, closes and says the space is ready', async () => {
-    const double = port((_method, params) => createResult(String(params.org)));
+  it('creates with one generated space ID, closes and says the space is ready', async () => {
+    const double = port((_method, params) => createResult('group-design', { spaceId: String(params.spaceId) }));
     const dialog = await openDialog(double);
 
     createIn(dialog, 'design');
 
     expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
-    expect(writes(double, 'org.create').map((call) => call.params)).toEqual([{ org: 'group-design' }]);
+    expect(writes(double, 'org.create').map((call) => call.params)).toEqual([{ name: 'design', spaceId: expect.any(String) }]);
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入或创建组织' })).toBeNull());
   });
 
@@ -90,7 +95,10 @@ describe('the organisation dialog: create', () => {
   });
 
   it('keeps the draft and shows the failure when the device record was not published', async () => {
-    const double = port((_method, params) => createResult(String(params.org), { published: false }));
+    const double = port((_method, params) => createResult('group-design', {
+      spaceId: String(params.spaceId),
+      published: false,
+    }));
     const dialog = await openDialog(double);
 
     createIn(dialog, 'design');
@@ -99,6 +107,49 @@ describe('the organisation dialog: create', () => {
     expect(within(dialog).getByLabelText('组织名称')).toHaveValue('design');
     expect(screen.queryByText(/已创建组织 design/)).toBeNull();
     expect(harnessViewedOrg()).toBeNull();
+  });
+
+  it('retains the space ID for an explicit retry in the same unresolved dialog', async () => {
+    let attempts = 0;
+    const double = port((_method, params) => {
+      attempts += 1;
+      if (attempts === 1) throw domainError('INTERNAL', 'org.create', 'unknown');
+      return createResult('group-design', { spaceId: String(params.spaceId) });
+    });
+    const dialog = await openDialog(double);
+    createIn(dialog, 'design');
+    await within(dialog).findByText('结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。');
+    createIn(dialog, 'design');
+    expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
+
+    const ids = writes(double, 'org.create').map((call) => call.params.spaceId);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).toBe(ids[0]);
+  });
+
+  it('uses a fresh space ID for a new dialog after a failed publication', async () => {
+    let attempts = 0;
+    const double = port((_method, params) => {
+      attempts += 1;
+      return createResult('group-design', {
+        spaceId: String(params.spaceId),
+        published: attempts > 1,
+      });
+    });
+    let dialog = await openDialog(double);
+    createIn(dialog, 'design');
+    await within(dialog).findByText('组织已创建，但本机设备记录未发布，请刷新后重试。');
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入或创建组织' })).toBeNull());
+
+    act(() => harnessShell().openPopover('org-dialog'));
+    dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
+    createIn(dialog, 'design');
+    expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
+
+    const ids = writes(double, 'org.create').map((call) => call.params.spaceId);
+    expect(ids).toHaveLength(2);
+    expect(ids[1]).not.toBe(ids[0]);
   });
 
   it('reports an unknown result without retrying', async () => {
@@ -128,7 +179,7 @@ describe('the organisation dialog: create', () => {
       if (method === 'targets') return { targets: [] };
       if (method === 'org.create') {
         failNext = true;
-        return createResult(String(params.org));
+        return createResult('group-design', { spaceId: String(params.spaceId) });
       }
       return notServed(method);
     });

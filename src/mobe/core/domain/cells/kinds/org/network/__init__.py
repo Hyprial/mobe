@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove as ipc_org_remove
     from mobe.core.domain.cells.kinds.org.network.ipc import process_leave_requests_for_app as process_leave_requests_for_app
     from mobe.core.domain.cells.kinds.org.network.ipc import publish_self_for_app as publish_self_for_app
+    from mobe.core.domain.cells.kinds.org.network.rename import ipc_org_rename as ipc_org_rename
+    from mobe.core.domain.cells.kinds.org.network.rename import rename_org as rename_org
+    from mobe.core.domain.cells.kinds.org.network.rename import validate_name as validate_name
     from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy as OrgFsDerivedPolicy
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError as OrgNetworkError
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService as OrgNetworkService
@@ -32,6 +35,9 @@ _EXPORTS = {
     'ipc_org_remove': ('mobe.core.domain.cells.kinds.org.network.ipc', 'ipc_org_remove'),
     'process_leave_requests_for_app': ('mobe.core.domain.cells.kinds.org.network.ipc', 'process_leave_requests_for_app'),
     'publish_self_for_app': ('mobe.core.domain.cells.kinds.org.network.ipc', 'publish_self_for_app'),
+    'ipc_org_rename': ('mobe.core.domain.cells.kinds.org.network.rename', 'ipc_org_rename'),
+    'rename_org': ('mobe.core.domain.cells.kinds.org.network.rename', 'rename_org'),
+    'validate_name': ('mobe.core.domain.cells.kinds.org.network.rename', 'validate_name'),
     'OrgFsDerivedPolicy': ('mobe.core.domain.cells.kinds.org.network.policy', 'OrgFsDerivedPolicy'),
     'OrgNetworkError': ('mobe.core.domain.cells.kinds.org.network.service', 'OrgNetworkError'),
     'OrgNetworkService': ('mobe.core.domain.cells.kinds.org.network.service', 'OrgNetworkService'),
@@ -51,6 +57,9 @@ __all__ = [
     "ipc_org_list",
     "ipc_org_network",
     "ipc_org_remove",
+    "ipc_org_rename",
+    "rename_org",
+    "validate_name",
     "process_leave_requests_for_app",
     "publish_self_for_app",
 ]

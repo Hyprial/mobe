@@ -38,8 +38,9 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     ALICE_UID,
     _OrgApp,
 )
+from tests.support.org_keys import create_params, org_key
 
-ORG = "group-acme"
+ORG = org_key("acme")
 
 
 @pytest.fixture
@@ -84,7 +85,7 @@ def test_never_created_org_cell_is_not_backfilled(app: _OrgApp) -> None:
     )
     ipc_org_repair(app, {"org": ORG, "apply": True})
     assert _org_cell(app, space_id) is None
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
     assert _org_cell(app, space_id) is None
     org_cell_actors(app).for_org(ORG).roster()
     assert _org_cell(app, space_id) is None
@@ -101,7 +102,7 @@ def test_unbound_error_keeps_its_code_on_the_wire(app: _OrgApp) -> None:
 
 
 def test_deletion_errors_keep_their_codes_on_the_wire(app: _OrgApp) -> None:
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
     registry = _build_registry()
     preview = registry.invoke(app, "org.delete", {"org": ORG})
 
@@ -119,13 +120,13 @@ def test_deletion_errors_keep_their_codes_on_the_wire(app: _OrgApp) -> None:
         {"org": ORG, "confirmed": True, "operationId": preview["operationId"]},
     )
     assert done["phase"] == "complete"
-    assert _wire_code(app, "org.create", {"org": ORG}) == "ORG_ALREADY_DELETED"
+    assert _wire_code(app, "org.create", create_params(ORG)) == "ORG_ALREADY_DELETED"
 
 
 def test_owner_leave_with_marker_deleted_and_tailnet_open_is_refused(
     app: _OrgApp,
 ) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     _build_service(app)._store.put_org_meta(ORG, {"state": "deleted"})
 
     assert (
@@ -139,7 +140,7 @@ def test_owner_leave_with_marker_deleted_and_tailnet_open_is_refused(
 def test_authority_finishes_a_marker_deleted_org_through_the_actor(
     app: _OrgApp,
 ) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     _build_service(app)._store.put_org_meta(ORG, {"state": "deleted"})
 
     preview = ipc_org_delete(app, {"org": ORG})
@@ -154,7 +155,7 @@ def test_authority_finishes_a_marker_deleted_org_through_the_actor(
 
 def test_repair_of_an_incomplete_legacy_org_creates_no_org_cell(app: _OrgApp) -> None:
     facade = app._runtime.facade
-    directory = facade.create_space(ORG)
+    directory = facade.create_space(ORG, space_id=ORG.removeprefix("group-"))
     acl = facade.create_space(f"{ORG}-acl")
     facade.update_space_meta(directory.space_id, {"aclSpaceId": acl.space_id})
 
@@ -165,7 +166,7 @@ def test_repair_of_an_incomplete_legacy_org_creates_no_org_cell(app: _OrgApp) ->
 
 
 def test_owner_leave_after_deletion_is_local_cleanup_on_the_wire(app: _OrgApp) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     registry = _build_registry()
     preview = registry.invoke(app, "org.delete", {"org": ORG})
     registry.invoke(
@@ -182,7 +183,7 @@ def test_owner_leave_after_deletion_is_local_cleanup_on_the_wire(app: _OrgApp) -
 
 
 def test_delete_without_a_supervisor_fails_closed_on_the_wire(app: _OrgApp) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     sidecar = app._forwarding_supervisor
     app._forwarding_supervisor = None
 
@@ -197,7 +198,7 @@ def test_delete_without_a_supervisor_fails_closed_on_the_wire(app: _OrgApp) -> N
 
 
 def test_sidecar_error_details_do_not_become_daemon_error(app: _OrgApp) -> None:
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
 
     def timed_out(op: str, params: dict, *, timeout: float | None = None) -> dict:
         raise ForwardingSidecarError(
@@ -228,7 +229,7 @@ def test_sidecar_error_details_do_not_become_daemon_error(app: _OrgApp) -> None:
 def test_reachable_sidecar_codes_are_declared_on_delete(
     app: _OrgApp, code: str
 ) -> None:
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
     app._forwarding_supervisor.failures["membership-status"] = code
 
     assert _wire_code(app, "org.delete", {"org": ORG}) == code
@@ -278,7 +279,7 @@ def _malformed_status(app: _OrgApp) -> None:
 def test_unavailable_tailnet_status_is_a_network_data_problem(
     app: _OrgApp, break_sidecar, params: dict
 ) -> None:
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
     break_sidecar(app)
 
     view = ipc_org_network(app, params)
@@ -296,7 +297,7 @@ def test_unavailable_tailnet_status_is_a_network_data_problem(
 def test_network_view_bounds_the_tailnet_status_probe_under_doctor(
     app: _OrgApp,
 ) -> None:
-    ipc_org_create(app, {"org": ORG})
+    ipc_org_create(app, create_params(ORG))
     sidecar = app._forwarding_supervisor
     sidecar.timeouts.clear()
 
@@ -312,12 +313,12 @@ def test_network_view_bounds_the_tailnet_status_probe_under_doctor(
     )
 
 
-SUB = "group-dept"
+SUB = org_key("dept")
 
 
 def _sub_org(app: _OrgApp) -> dict:
-    ipc_org_create(app, {"org": ORG})
-    return ipc_org_create(app, {"org": SUB, "parent": ORG})
+    ipc_org_create(app, create_params(ORG))
+    return ipc_org_create(app, create_params(SUB, ORG))
 
 
 def _conflict(app: _OrgApp, params: dict) -> DaemonRequestError:
@@ -342,9 +343,9 @@ def test_parent_delete_is_refused_while_a_sub_org_is_live(app: _OrgApp) -> None:
 def test_parent_confirmation_is_refused_when_a_sub_org_appears_after_preview(
     app: _OrgApp,
 ) -> None:
-    root = ipc_org_create(app, {"org": ORG})
+    root = ipc_org_create(app, create_params(ORG))
     preview = _build_registry().invoke(app, "org.delete", {"org": ORG})
-    ipc_org_create(app, {"org": SUB, "parent": ORG})
+    ipc_org_create(app, create_params(SUB, ORG))
 
     error = _conflict(
         app, {"org": ORG, "confirmed": True, "operationId": preview["operationId"]}
@@ -414,7 +415,7 @@ def test_sub_org_delete_revokes_its_members_but_not_the_parent_membership(
 
 
 def test_completed_delete_retires_the_owner_org_cell(app: _OrgApp) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     assert _org_cell(app, created["spaceId"]) is not None
     registry = _build_registry()
 
@@ -427,7 +428,7 @@ def test_completed_delete_retires_the_owner_org_cell(app: _OrgApp) -> None:
 
 
 def test_finishing_a_marker_deleted_org_retires_the_owner_org_cell(app: _OrgApp) -> None:
-    created = ipc_org_create(app, {"org": ORG})
+    created = ipc_org_create(app, create_params(ORG))
     _build_service(app)._store.put_org_meta(ORG, {"state": "deleted"})
 
     preview = ipc_org_delete(app, {"org": ORG})
@@ -484,7 +485,7 @@ def test_parent_delete_consults_the_sub_org_cell_parent(app: _OrgApp) -> None:
 
 
 def test_parent_delete_counts_an_interrupted_sub_org_create(app: _OrgApp) -> None:
-    root = ipc_org_create(app, {"org": ORG})
+    root = ipc_org_create(app, create_params(ORG))
     begin_org_create(
         app.mobe_home,
         org=SUB,

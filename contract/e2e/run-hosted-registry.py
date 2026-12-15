@@ -868,7 +868,7 @@ class Scenario:
         space_id = created.get("spaceId", created.get("space_id"))
         if not isinstance(space_id, str) or not space_id:
             raise AssertionError(f"org create returned no space id: {created}")
-        self.cli("org", "acl", "grant", name, actor)
+        self.cli("org", "acl", "grant", created["org"], actor)
         return space_id
 
     def _record_command(self, entry):

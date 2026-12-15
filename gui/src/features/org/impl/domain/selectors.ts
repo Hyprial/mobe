@@ -25,14 +25,6 @@ export function orgDisplayName(org: OrgSummary): string {
   return org.name;
 }
 
-/**
- * 组织 id 的展示名：只剥一次 `group-` 前缀，与 CLI 的同一规则一致。
- * id 本身保留完整组织名；这里只用于显示，不改变任何请求参数。
- */
-export function orgNameFromId(org: string): string {
-  return org.startsWith('group-') ? org.slice('group-'.length) : org;
-}
-
 export function findOrg(
   snapshot: OrgDomainSnapshot,
   orgId: string | null | undefined,

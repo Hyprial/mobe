@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.daemon_wiring.onboarding.org_registry import OrgRegistryLifecycle
-from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable, org_space_name
+from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
 from mobe.kernel import DaemonRequestError
 
 from .support import UID
@@ -23,6 +23,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
     monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
     monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "default_create_intent", lambda *_: intent)
+    monkeypatch.setattr(org_registry, "org_create_intent", lambda *_: None)
     monkeypatch.setattr(org_registry, "committed_org_deletion", lambda *_: None)
     calls = []
     registry = SimpleNamespace(
@@ -51,7 +52,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
         ),
         org_registry_claim=lambda: registry, principal=lambda: principal,
         claim_and_create_default_org=lambda org, **kwargs: calls.append(("create", org, kwargs))
-        or SimpleNamespace(org_id=ORG_ID, created={"org": org, "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
+        or SimpleNamespace(org_id=ORG_ID, created={"org": f"group-{ORG_ID}", "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
         request=lambda address, **_: calls.append(("request", address)) or {"spaceId": ORG_ID},
         address=lambda _: {"address": "verified-address"},
         set_policy=lambda *args: calls.append(("policy", *args)),
@@ -417,7 +418,7 @@ def test_committed_default_uses_exact_uuid_after_rename(monkeypatch):
     local = {ORG_ID: SimpleNamespace(name="group-renamed", seat="active", attached=True)}
     lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True)], local=local)
     lifecycle.discover()
-    assert ("create", "group-renamed", {"verified_default_org_id": ORG_ID}) in calls
+    assert ("create", "我的个人组织", {"verified_default_org_id": ORG_ID}) in calls
     assert ("upsert", ORG_ID) in calls
 
 
@@ -566,65 +567,36 @@ def test_discovery_starts_the_cold_forwarding_supervisor_before_request(monkeypa
     assert calls == ["list", "start-forwarding", ("request", "verified-address")]
 
 
-def test_confirmed_default_teardown_releases_uuid_without_reusing_tombstoned_name(monkeypatch):
+def test_default_name_does_not_use_tombstoned_machine_keys(monkeypatch):
     from mobe.core.app.daemon_wiring.onboarding import org_registry
 
     lifecycle, _, calls = harness(monkeypatch)
     monkeypatch.setattr(
-        org_registry, "committed_org_deletion",
-        lambda _, name: {"phase": "complete", "spaceId": OTHER_ID} if name == f"group-personal-{UID}" else None,
+        org_registry,
+        "committed_org_deletion",
+        lambda *_: (_ for _ in ()).throw(AssertionError("display naming must not read tombstones")),
     )
     lifecycle.discover()
-    assert ("create", f"group-personal-{UID}-2", {}) in calls
+    assert ("create", "我的个人组织", {}) in calls
 
 
-
-@pytest.mark.parametrize(
-    ("uid", "expected"),
-    [
-        (UID, f"group-personal-{UID}"),
-        (OTHER_ID, f"group-personal-{OTHER_ID}"),
-        ("ou_" + "a" * 16, "group-personal-ou-" + "a" * 16),
-        ("ou_" + "b" * 45, "group-personal-ou-" + "b" * 45),
-    ],
-)
-def test_first_discovery_names_default_from_bound_uid(monkeypatch, uid, expected):
-    lifecycle, _, calls = harness(monkeypatch, uid=uid)
-    lifecycle.discover()
-    assert ("create", expected, {}) in calls
-    assert org_space_name(expected) == expected
-
-
-def test_first_discovery_uses_stable_bounded_name_for_long_feishu_uid(monkeypatch):
-    uid = "ou_" + "a" * 64
-    names = []
-    for subject in (uid, uid, "ou_" + "a" * 63 + "b"):
-        lifecycle, _, calls = harness(monkeypatch, uid=subject)
-        lifecycle.discover()
-        name = next(call[1] for call in calls if isinstance(call, tuple) and call[0] == "create")
-        assert org_space_name(name) == name
-        assert name.startswith("group-personal-ou-h-")
-        names.append(name)
-    assert names[0] == names[1] != names[2]
-
-
-@pytest.mark.parametrize("completed_teardown", [False, True])
-def test_verified_default_resumes_only_matching_named_intent(monkeypatch, completed_teardown):
+def test_verified_default_resumes_matching_uuid_intent_with_original_name(monkeypatch):
     from mobe.core.app.daemon_wiring.onboarding import org_registry
 
     lifecycle, _, calls = harness(monkeypatch, rows=[record(default=True)])
-    initial = f"group-personal-{UID}"
-    name = f"{initial}-2" if completed_teardown else initial
-    if completed_teardown:
-        monkeypatch.setattr(
-            org_registry, "committed_org_deletion",
-            lambda _, candidate: {"phase": "complete"} if candidate == initial else None,
-        )
+    org_key = f"group-{ORG_ID}"
     monkeypatch.setattr(
-        org_registry, "default_create_intent", lambda _, candidate, org_id: (candidate, org_id) == (name, ORG_ID),
+        org_registry,
+        "default_create_intent",
+        lambda _, candidate, org_id: (candidate, org_id) == (org_key, ORG_ID),
+    )
+    monkeypatch.setattr(
+        org_registry,
+        "org_create_intent",
+        lambda _, candidate: {"initialName": "最初的个人组织"} if candidate == org_key else None,
     )
     lifecycle.discover()
-    assert ("create", name, {"verified_default_org_id": ORG_ID}) in calls
+    assert ("create", "最初的个人组织", {"verified_default_org_id": ORG_ID}) in calls
 
 
 def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monkeypatch):
@@ -673,7 +645,7 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
         run.freeze(operation)
         assert raised.value.data == {"registryReason": "server-error", "registryHttpStatus": 503}
         run.stop(raised.value.code, registry_diagnostics=raised.value.data)
-        assert committed == {"org": f"group-personal-{UID}", "accept": True}
+        assert committed == {"org": f"group-{ORG_ID}", "accept": True}
         assert calls[-1] == "policy-commit"
         assert "no such table" not in str(raised.value)
         reply = run.answer()["operation"]
@@ -690,7 +662,7 @@ def test_login_policy_reports_registry_outage_after_policy_commit(tmp_path, monk
         assert cli_error.data["identityCommitted"] is True
         assert cli_error.data["failure"] == reply["completion"]["failure"]
         with pytest.raises(DaemonRequestError) as ordinary:
-            admission.set_policy(f"group-personal-{UID}", True)
+            admission.set_policy(f"group-{ORG_ID}", True)
         assert ordinary.value.code == "DAEMON_ERROR"
         assert str(ordinary.value) == "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"
         assert ordinary.value.data is None
@@ -733,3 +705,27 @@ def test_public_teardown_registry_error_keeps_existing_fold(monkeypatch):
     assert str(wire.value) == "org.delete handler raised an undeclared error code"
     assert wire.value.data is None
     assert calls == ["delete-commit", "registry-read", "delete-commit", "registry-read"]
+
+
+def test_first_discovery_uses_the_committed_display_username(monkeypatch):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    monkeypatch.setattr(org_registry, "read_settings_username", lambda _home: "小星")
+    lifecycle, _, calls = harness(monkeypatch)
+
+    lifecycle.discover()
+
+    assert ("create", "小星的个人组织", {}) in calls
+    assert all(UID not in str(call) for call in calls if isinstance(call, tuple) and call[0] == "create")
+
+
+@pytest.mark.parametrize("username", [None, UID, f"u.{UID}", "ou_internal_identifier"])
+def test_first_discovery_falls_back_without_exposing_internal_identity(monkeypatch, username):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    monkeypatch.setattr(org_registry, "read_settings_username", lambda _home: username)
+    lifecycle, _, calls = harness(monkeypatch)
+
+    lifecycle.discover()
+
+    assert ("create", "我的个人组织", {}) in calls

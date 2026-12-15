@@ -151,6 +151,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "org.network",
         "org.publish",
         "org.remove",
+        "org.rename",
         "org.repair",
         "org.address",
         "org.request",

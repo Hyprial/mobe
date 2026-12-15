@@ -243,7 +243,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.network",
         "org.publish",
         "org.remove",
-        "org.repair",
+        "org.rename","org.repair",
         "orgfs.checkout",
         "orgfs.create",
         "orgfs.export",

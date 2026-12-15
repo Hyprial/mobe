@@ -332,6 +332,8 @@ class OrgCellActor:
         reserve_uuid: bool = True,
         claim_op: Any = "ordinary",
         verified_default_org_id: str | None = None,
+        initial_name: str | None = None,
+        requested_space_id: str | None = None,
     ) -> Any:
         def _op() -> Any:
             return self._service_factory().prepare_create_claim(
@@ -340,6 +342,8 @@ class OrgCellActor:
                 reserve_uuid=reserve_uuid,
                 claim_op=claim_op,
                 verified_default_org_id=verified_default_org_id,
+                initial_name=initial_name,
+                requested_space_id=requested_space_id,
             )
 
         return self._dispatch(_op)
@@ -355,7 +359,11 @@ class OrgCellActor:
         return self._dispatch(_op)
 
     def org_create(
-        self, *, parent: str | None = None, claimed_space_id: str | None = None
+        self,
+        *,
+        parent: str | None = None,
+        claimed_space_id: str | None = None,
+        initial_name: str | None = None,
     ) -> dict[str, Any]:
         with self._serialize_mutation():
             service = self._dispatch(self._service_factory)
@@ -364,9 +372,26 @@ class OrgCellActor:
                 kwargs["parent"] = parent
             if claimed_space_id is not None:
                 kwargs["claimed_space_id"] = claimed_space_id
+            if initial_name is not None:
+                kwargs["initial_name"] = initial_name
             result = service.create(self._org, **kwargs)
             self._dispatch(lambda: self._refresh_snapshot(retired=False))
             return result
+
+    def org_rename(self, space_id: str, name: str) -> dict[str, Any]:
+        def _op() -> dict[str, Any]:
+            from mobe.core.domain.cells.kinds.org.network.rename import rename_org
+
+            snapshot = self._require_writable()
+            if snapshot.space_id != space_id:
+                raise OrgNetworkError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "spaceId does not match the organization actor",
+                    {"org": self._org, "spaceId": space_id},
+                )
+            return rename_org(self._service_factory(), self._org, space_id, name)
+
+        return self._dispatch(_op)
 
     def org_repair(self, *, apply: bool = False) -> dict[str, Any]:
         if apply:

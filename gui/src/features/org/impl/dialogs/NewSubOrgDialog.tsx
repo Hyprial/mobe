@@ -1,7 +1,7 @@
 /*
  * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4 子组织, §3 新建子组织):
  * - Only a name, with the same rules as creating an organisation; the lead is the creator, so there is no lead
- *   picker. The write is `org.create {org, parent}` through the gateway labelled 新建子组织, so an unavailable
+ *   picker. The write is `org.create {name, spaceId, parent}` through the gateway labelled 新建子组织, so an unavailable
  *   result is one toast naming the control.
  * - `AUTHORITY_REQUIRED` means this computer is not the root owner's managing device; the dialog says where it can
  *   be done and keeps the draft. Any other failure keeps the draft with its reason; an unknown result says the
@@ -33,6 +33,7 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
   const [outcome, setOutcome] = useState<{ readonly tone: 'danger' | 'warning'; readonly text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -46,11 +47,16 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
     const invalid = validateOrgName(name);
     setFieldError(invalid);
     if (invalid) return;
+    const value = name.trim();
+    const intent = createIntent.current?.name === value
+      ? createIntent.current
+      : { name: value, spaceId: globalThis.crypto.randomUUID() };
+    createIntent.current = intent;
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     try {
-      const result = await domain.labelled('新建子组织').createOrg(name.trim(), parentId);
+      const result = await domain.labelled('新建子组织').createOrg(value, parentId, intent.spaceId);
       if (!alive.current) return;
       if (result.kind === 'ok') {
         onCreated(result.value);
@@ -85,7 +91,7 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
       <Field
         label="子组织名称"
         htmlFor={fieldId}
-        hint="只用小写字母、数字和连字符，最长 57 个字符，不能以 -acl 结尾。"
+        hint="名称仅用于显示，不改变组织 ID。可使用中文、空格和标点。"
         error={fieldError ?? undefined}
         required
       >
@@ -96,6 +102,7 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => {
+            if (createIntent.current?.name !== event.target.value.trim()) createIntent.current = null;
             setName(event.target.value);
             setFieldError(null);
           }}
