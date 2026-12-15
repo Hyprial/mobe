@@ -116,6 +116,37 @@ def test_start_leaves_no_desired_row_while_the_process_is_starting(
     assert actor.close_runtime(2.0)
 
 
+def test_ready_pi_members_keep_native_sessions_before_first_reconcile(tmp_path: Path) -> None:
+    class Launcher(_Launcher):
+        def start(self, spec: HarnessLaunchSpec) -> Any:
+            process: Any = super().start(spec)
+            process.session_ref = f"session-{spec.member}"
+            return process
+
+    path = tmp_path / "desired-state.json"
+    events = _Events()
+    actor = HarnessRuntimeActor(Launcher(), event_sink=events, desired_state=DesiredStateStore(path))
+    try:
+        for member in ("worker", "helper"):
+            request = _request(
+                f"start-{member}",
+                0,
+                EnsureHarnessCommand(
+                    f"start-{member}-payload",
+                    HarnessLaunchProjection("pi", "worker", True, member=member),
+                ),
+            )
+            assert actor.submit(request) is PortAdmission.ACCEPTED
+            assert isinstance(events.wait(request.correlation_id), LifecycleMutationCompleted)
+        saved = DesiredStateStore(path).load().harnesses
+        assert {spec.member: spec.session_ref for spec in saved} == {
+            "worker": "session-worker",
+            "helper": "session-helper",
+        }
+    finally:
+        assert actor.close_runtime(2.0)
+
+
 @pytest.mark.parametrize('claim', ['absent', 'active', 'inactive'])
 def test_handover_of_a_legacy_row_respects_new_ownership(tmp_path, claim):
     store = DesiredStateStore(tmp_path / 'desired-state.json')

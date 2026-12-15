@@ -672,7 +672,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 event.correlation_id, self._handler_generation, self._version))
             return
         refs = tuple(
-            HarnessSessionRefProjection(item.harness, item.name, item.session_ref)
+            HarnessSessionRefProjection(item.harness, item.name, item.session_ref, item.member)
             for item in observed
             if item.session_ref is not None
         )
