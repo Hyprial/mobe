@@ -669,25 +669,50 @@ def test_bootstrap_pipe_proxy_requires_verified_desktop_ancestry(
     _install_seam_registry(
         monkeypatch, extra_callable=frozenset(), observed_preauth=[], observed_handlers=handlers
     )
-    parent, shell = 41004, 41005
-    parents = {OPERATOR_PID: parent, parent: shell}
+    parent, desktop, shell = 41004, 41005, 41006
+    parents = {OPERATOR_PID: parent, parent: desktop, desktop: shell}
+    runtime = tmp_path / "bundle" / "runtime" / "python.exe"
+    launcher = tmp_path / "bundle" / "mobe-desktop.exe"
+    images = {os.getpid(): runtime, OPERATOR_PID: runtime, parent: runtime, desktop: launcher}
     monkeypatch.setattr(router_module, "process_parent_pid", parents.get)
+    monkeypatch.setattr(wire_module.manysys, "process_parent_pid", parents.get)
+    monkeypatch.setattr(wire_module.manysys, "windows_process_image_path", images.get)
     monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: shell)
     peer = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True, pipe_client_pid=OPERATOR_PID)
     host, _ = _open_seam_host(tmp_path, monkeypatch)
     try:
+        from mobe.core.app.application import DaemonApplication
+
+        app = host.dispatcher._app
+        app._ipc_peer.pid = OPERATOR_PID
+        try:
+            assert DaemonApplication._is_local_operator(app, {}, "ipc") is False
+        finally:
+            del app._ipc_peer.pid
         assert _send_via_wire(host, method, {}, peer=peer)["result"]["pid"] == OPERATOR_PID
         assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
         denied = ipc_errors.CALLER_NOT_AUTHORIZED
-        for invalid in (None, OPERATOR_PID, os.getpid()):
+        for pid in (OPERATOR_PID, parent, desktop):
+            expected = images[pid]
+            images[pid] = tmp_path / "elsewhere" / expected.name
+            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
+            images[pid] = None
+            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
+            images[pid] = expected
+        for invalid in (None, OPERATOR_PID, os.getpid(), shell):
             parents[parent] = invalid
             assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
-        parents[parent] = shell
+        parents[parent] = desktop
         forged = _send_via_wire(host, method, {"actor": "agent:a"}, peer=peer)
         assert forged["error"]["code"] == denied
         monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: None)
         unknown = _send_via_wire(host, method, {}, peer=peer, desktop_shell_pid=shell)
         assert unknown["error"]["code"] == denied
+        missing = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True)
+        both_missing = _send_via_wire(
+            host, method, {}, peer=missing, peer_pid=OPERATOR_PID, desktop_shell_pid=shell
+        )
+        assert both_missing["error"]["code"] == denied
         assert handlers == [(method, "ipc", OPERATOR_PID)]
     finally:
         host.close()

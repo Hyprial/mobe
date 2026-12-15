@@ -218,7 +218,7 @@ class _IpcDispatchMixin:
         for _ in range(64):
             if pid in visited or pid == os.getpid():
                 return False
-            if pid == desktop_shell_pid:
+            if type(desktop_shell_pid) is int and desktop_shell_pid > 1 and pid == desktop_shell_pid:
                 return True
             visited.add(pid)
             pid = process_parent_pid(pid)

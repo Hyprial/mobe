@@ -46,6 +46,7 @@ from mobe.kernel.impl.manysys.process.ports import (
     open_descriptor_count,
     posix_runtime_bus_dir,
     windows_process_identity,
+    windows_process_image_path,
 )
 from mobe.kernel.impl.manysys.process.spawn import (
     hidden_subprocess_kwargs,
@@ -99,4 +100,5 @@ __all__ = [
     "terminate_process_tree",
     "unregister_macos_app_bundle",
     "windows_process_identity",
+    "windows_process_image_path",
 ]

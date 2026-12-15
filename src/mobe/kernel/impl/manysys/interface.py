@@ -93,6 +93,7 @@ from mobe.kernel.impl.manysys.process import (
     terminate_process_tree,
     unregister_macos_app_bundle,
     windows_process_identity,
+    windows_process_image_path,
 )
 from mobe.kernel.impl.manysys.signals import (
     STDIN_SHUTDOWN_LINE,
@@ -190,5 +191,6 @@ __all__ = [
     "unlink_directory_link",
     "unlock",
     "windows_process_identity",
+    "windows_process_image_path",
     "write_private_file_atomic",
 ]

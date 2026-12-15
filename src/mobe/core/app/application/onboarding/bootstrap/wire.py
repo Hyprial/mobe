@@ -130,7 +130,7 @@ from mobe.kernel import (
 
 from .. import _OnboardingAssemblyMixin
 from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
-from .peer import own_uid
+from .peer import own_uid, proxy_peer_pid
 
 STOP = "stop"
 PROMOTE = "promote"
@@ -151,13 +151,6 @@ PeerView = Callable[[LocalIpcPeer], LocalIpcPeer]
 
 def _reported_peer(peer: LocalIpcPeer) -> LocalIpcPeer:
     return peer
-
-
-def _proxy_peer_pid(peer: LocalIpcPeer) -> int | None:
-    """Use named-pipe topology only for proxy calls on the admitted bootstrap wire."""
-    if peer.same_user_enforced and peer.pipe_client_pid is not None:
-        return peer.pipe_client_pid
-    return peer.pid
 
 
 def _response_write_is_never_aborted() -> bool:
@@ -601,7 +594,7 @@ class BootstrapWireHost:
                 result = self._dispatcher.call(
                     method, params,
                     trusted_message_origin="ipc" if peer is not None else None,
-                    peer_pid=_proxy_peer_pid(peer) if peer is not None else None,
+                    peer_pid=proxy_peer_pid(peer) if peer is not None else None,
                 )
                 return _Reply(self._encode({"version": 1, "id": request_id, "result": result}))
             seconds = self._dispatcher.wait_seconds(method, params)
@@ -626,7 +619,7 @@ class BootstrapWireHost:
                             method,
                             params,
                             trusted_message_origin="ipc",
-                            peer_pid=_proxy_peer_pid(peer),
+                            peer_pid=proxy_peer_pid(peer),
                         )
                     else:
                         result = self._dispatcher.call(method, params)
