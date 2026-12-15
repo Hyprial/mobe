@@ -1244,6 +1244,10 @@
    "covered": false,
    "reason": "The golden harness has no gateway to mutate. Dedicated switch tests cover admission, version support and verified read-back."
   },
+  "user.provider.update": {
+   "covered": false,
+   "reason": "No mutable gateway in the golden harness. Isolated management tests cover settings updates and explicit removal."
+  },
   "userKey.renew": {
    "covered": false,
    "reason": "User-key lifecycle was added after G0; the golden harness has no signed user-key authority."

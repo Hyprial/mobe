@@ -384,6 +384,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
         </Button>
       )}
       <ProviderAddChoiceDialog
+        onCreate={writeBlocked || switchBusy || model.refreshing ? undefined : actions.onUpdate}
         preferred={preferred}
         open={choiceOpen && dialog === null && catalog !== null}
         query={choiceQuery}

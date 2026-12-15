@@ -6,16 +6,18 @@
  *   subscriptions omit `new`. Respects capabilities and ports via `canChooseTarget`, notifying unavailable
  *   without collecting secrets when denied or when `catalog === null`.
  */
-import { useEffect, useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { UserProviderCatalogResult } from '../../../../../client/generated/types';
 import { Button, Dialog, Icon, IconButton, ListRow, type IconName } from '../../../../../components/primitives';
-import type { AddPreset } from '../../use-provider-keys-controller';
+import type { AddPreset, ProviderKeysActions } from '../../use-provider-keys-controller';
+import { CustomProvider } from './settings/CustomProvider';
 import { validProviderName, type AddMethod } from '../../provider-keys-view-model';
 import { canChooseTarget, filterCatalogChoices } from './provider-capabilities';
 import { ProviderIcon } from './ProviderDirectoryRow';
 import './provider-add.css';
 
 export interface ProviderAddChoiceDialogProps {
+  readonly onCreate?: ProviderKeysActions['onUpdate'];
   readonly preferred?: AddMethod;
   readonly open: boolean;
   readonly query: string;
@@ -65,6 +67,7 @@ const SECTIONS: readonly {
 ];
 
 export function ProviderAddChoiceDialog({
+  onCreate,
   preferred,
   open,
   query,
@@ -78,6 +81,10 @@ export function ProviderAddChoiceDialog({
   onClose,
 }: ProviderAddChoiceDialogProps) {
   const searchId = useId();
+  const [custom, setCustom] = useState(false);
+  useEffect(() => {
+    if (!open || !onCreate) setCustom(false);
+  }, [open, onCreate]);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const trimmed = query.trim();
@@ -190,7 +197,8 @@ export function ProviderAddChoiceDialog({
             ) : null}
           </div>
           {directory && <>
-            <Button size="compact" variant="ghost" onClick={() => onUnavailable('自定义供应商', 'user.provider.login')}>
+            <Button size="compact" variant="ghost" onClick={() =>
+              onCreate ? setCustom(true) : onUnavailable('自定义供应商', 'user.provider.update')}>
               <Icon name="plus" size="sm" />自定义供应商
             </Button>
             <Button size="compact" variant="ghost" onClick={() => onUnavailable('导入供应商', 'user.provider.login')}>导入…</Button>
@@ -275,6 +283,13 @@ export function ProviderAddChoiceDialog({
         ? '选择订阅或输入供应商 ID 开始登录。授权后请核对账号状态。'
         : '选择供应商后输入 API 密钥。保存后请核对可用模型。'}</p>}
       {content}
+      {custom && onCreate && (
+        <CustomProvider
+          configured={configuredProviders}
+          onClose={() => setCustom(false)}
+          onSubmit={(target) => { setCustom(false); onClose(); onCreate(target); }}
+        />
+      )}
     </section>
   ) : (
     <Dialog open title="选择模型服务商" onClose={onClose} closeOnBackdrop={false} initialFocusRef={searchRef}

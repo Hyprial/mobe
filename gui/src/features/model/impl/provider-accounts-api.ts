@@ -23,6 +23,7 @@ import type { GeneratedClient } from '../../../client/generated';
 import type {
   UserProviderCatalogResult,
   UserProviderSetEnabledParams,
+  UserProviderUpdateParams,
 } from '../../../client/generated/types';
 
 export interface ProviderCredential {
@@ -56,6 +57,7 @@ export type ProviderAction =
   | 'callback'
   | 'cancel'
   | 'remove'
+  | 'update'
   | 'set-enabled';
 export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
@@ -92,6 +94,7 @@ export interface ProviderAccountsApi {
   readonly cancelLogin?: (operationId: string) => Promise<void>;
   readonly removeCredential?: (provider: string, credential: ProviderCredential) => Promise<void>;
   readonly setEnabled?: (target: UserProviderSetEnabledParams) => Promise<void>;
+  readonly update?: (target: UserProviderUpdateParams) => Promise<void>;
 }
 
 export interface ProviderAccountsInput {
@@ -189,6 +192,9 @@ function validDirectory(value: unknown): value is Directory {
     && (row.added === undefined || typeof row.added === 'boolean'))) return false;
   return Array.isArray(value.providers) && value.providers.every((row) =>
     named(row) && typeof row.subscription === 'boolean' && optionalString(row.host)
+    && (row.revision === undefined || typeof row.revision === 'string' && /^[0-9a-f]{64}$/.test(row.revision))
+    && (row.selected === undefined || strings(row.selected))
+    && (row.canEditModels === undefined || typeof row.canEditModels === 'boolean')
     && (row.mode === undefined || ['all', 'selected', 'usage', 'best', 'free'].some((mode) => row.mode === mode))
     && [row.ready, row.keyOptional, row.hasKey, row.listOff, row.unlisted].every((b) => b === undefined || typeof b === 'boolean')
     && (row.fallback === undefined || strings(row.fallback)) && (row.protocols === undefined || strings(row.protocols))
@@ -367,6 +373,15 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
       const target = credential.kind === 'account' ? { accountId: credential.id } : { keyId: credential.id };
       const result: unknown = await provider.logout({ provider: name, ...target });
       if (!isRecord(result) || result.state !== 'removed') throw invalid('remove', 'user.provider.logout', true);
+    });
+  }
+  if (can('user.provider.update', provider.update)) {
+    const update = provider.update;
+    api.update = (target) => call('update', 'user.provider.update', async () => {
+      const result: unknown = await update(target);
+      if (!isRecord(result) || result.provider !== target.provider || result.action !== target.action) {
+        throw invalid('update', 'user.provider.update', true);
+      }
     });
   }
   if (can('user.provider.setEnabled', provider.setEnabled)) {

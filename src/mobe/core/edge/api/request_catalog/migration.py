@@ -239,6 +239,7 @@ MIGRATED_METHODS = frozenset(
         'user.provider.login.callback',
         'user.provider.login.cancel',
         'user.provider.setEnabled',
+        'user.provider.update',
         'userKey.renew',
         'userKey.revoke',
         'userKey.rotate',

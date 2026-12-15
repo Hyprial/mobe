@@ -44,7 +44,7 @@ function isListResult(value: unknown): value is UserProviderListResult {
   return value !== null && typeof value === 'object' && 'providers' in value && Array.isArray(value.providers);
 }
 
-function contractCatalog(name: 'accepted' | 'empty'): UserProviderCatalogResult {
+function contractCatalog(name: 'accepted' | 'empty' | 'directory'): UserProviderCatalogResult {
   const found = contractExamples('user.provider.catalog').find((item) => item.name === name);
   if (!found || !('result' in found) || !isCatalogResult(found.result)) {
     throw new Error(`Missing contract example user.provider.catalog:${name}`);
@@ -152,6 +152,51 @@ describe('catalog add flow', () => {
     renderWithNotifications(<FirstClick />);
     expect(screen.getByRole('checkbox', { name: '选择 example' })).not.toBeChecked();
     expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('passes a custom configuration through a single explicit action and clears the secret input', () => {
+    const onUpdate = vi.fn();
+    renderView(makeModel({ catalog: contractCatalog('directory') }), makeActions({ onUpdate }));
+    fireEvent.click(screen.getByRole('button', { name: '添加供应商' }));
+    fireEvent.click(screen.getByRole('button', { name: '自定义供应商' }));
+    const dialog = within(screen.getByRole('dialog', { name: '自定义供应商' }));
+    fireEvent.change(dialog.getByLabelText('名称'), { target: { value: 'Sample' } });
+    fireEvent.change(dialog.getByLabelText('ID'), { target: { value: 'sample' } });
+    const entered = dialog.getByLabelText('ID') as HTMLInputElement;
+    fireEvent.change(dialog.getByLabelText('Base URL'), { target: { value: `https://${entered.value}/v1` } });
+    const key = dialog.getByLabelText('API 密钥');
+    fireEvent.change(key, { target: { value: 'example-not-a-credential' } });
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(onUpdate).toHaveBeenCalledOnce();
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({ provider: 'sample', action: 'create' }));
+    expect(key).toHaveValue('');
+  });
+
+  it('saves an ordered model draft and never removes a provider on the first click', () => {
+    const catalog = contractCatalog('directory');
+    const onUpdate = vi.fn();
+    renderView(makeModel({
+      catalog, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), catalog.directory),
+    }), makeActions({ onUpdate }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    fireEvent.click(dialog.getByText('模型设置'));
+    fireEvent.change(dialog.getByLabelText('demo 上下文窗口'), { target: { value: '16384' } });
+    fireEvent.click(dialog.getByRole('button', { name: '供应商列表' }));
+    fireEvent.click(dialog.getByText('高级'));
+    fireEvent.click(dialog.getByRole('button', { name: '移除回退 group/work' }));
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(onUpdate).toHaveBeenCalledWith({
+      action: 'save', provider: 'example', expectedRevision: catalog.directory!.providers[0].revision,
+      settings: { mode: 'all', models: [], fallback: [], unlisted: false, windows: [{ id: 'demo', tokens: 16384 }] },
+    });
+    fireEvent.click(dialog.getByRole('button', { name: '移除供应商' }));
+    expect(onUpdate).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: '确认移除' }));
+    expect(onUpdate).toHaveBeenLastCalledWith({
+      action: 'remove', provider: 'example', expectedRevision: catalog.directory!.providers[0].revision, confirm: true,
+    });
   });
 
   it('keeps selection across equivalent renders and clears it when the directory changes', () => {

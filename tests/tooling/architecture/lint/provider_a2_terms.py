@@ -54,6 +54,7 @@ _ACCOUNT_TERMS = {
         "'user.provider.catalog',",
         "'user.provider.models',",
         "'user.provider.setEnabled',",
+        "'user.provider.update',",
         *(f"'user.provider.login.{action}'," for action in ("status", "callback", "cancel")),
     ),
     f"{_CATALOG}/registry.py": (
@@ -64,6 +65,7 @@ _ACCOUNT_TERMS = {
         '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),',
         '"user.provider.models": (PICKER, MODEL_CHOICES),',
         '"user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),',
+        '"user.provider.update": (UPDATE, UPDATE_RESULT),',
         '"managed_provider": (',
         '"user.provider.login": (',
         '"user.provider.logout": (TARGET, REMOVED),',

@@ -1,8 +1,11 @@
 """Synthetic examples shared by the published contract and its mock."""
 
+from hashlib import sha256
+
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
 
+_REVISION = sha256(b"example-not-a-credential").hexdigest()
 _REF = {"provider": "example", "keyId": "sample-key-id"}
 _TOGGLE_KEY = {**_REF, "scope": "key", "enabled": False}
 _TOGGLE_ENTRY = {"provider": "example", "scope": "provider", "enabled": False}
@@ -22,6 +25,11 @@ _EXAMPLES = {
             {"kind": "model", "id": "example/demo", "name": "Demo", "context": 8192,
              "provider": "example", "label": "Example API", "icon": "deepseek-color"},
         ]},
+    ),
+    "update": (
+        {"provider": "example", "action": "save", "expectedRevision": _REVISION,
+         "settings": {"mode": "selected", "models": ["demo"], "fallback": [], "unlisted": False}},
+        {"provider": "example", "action": "save"},
     ),
     "list": (
         {},
@@ -138,6 +146,7 @@ def examples(action, params, result):
                         "providers": [{
                             "provider": "example", "name": "Example API", "subscription": False,
                             "ready": True, "hasKey": True, "mode": "selected", "unlisted": False,
+                            "revision": _REVISION, "selected": ["demo"], "canEditModels": True,
                             "models": [{"id": "demo", "name": "Demo", "on": True, "context": 8192}],
                             "fallback": ["group/work"],
                         }],
@@ -158,7 +167,13 @@ def examples(action, params, result):
                 _SUBSCRIPTION, _WAITING,
             )
         )
-    if action in ("catalog", "login", "logout", "setEnabled"):
+    if action == "update":
+        cases.append(MethodExample(
+            "remove", "success", "Remove one confirmed entry.",
+            {"provider": "example", "action": "remove", "expectedRevision": _REVISION, "confirm": True},
+            result={"provider": "example", "action": "remove"},
+        ))
+    if action in ("catalog", "login", "logout", "setEnabled", "update"):
         cases.append(
             MethodExample(
                 "ledger-unavailable",
