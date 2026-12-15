@@ -667,9 +667,7 @@ class _WiringTransportMixin:
             actor = self._canonical_harness_uri(spec.name, spec)
             session_ref = (spec.session_ref or str(uuid4())) if not spec.headless else uuid4().hex
 
-            home_actor = actor
-            if spec.harness in {"pi", "codex"} and not spec.headless and spec.member != spec.name:
-                home_actor = self._agent_address(spec.name, spec.pinned_owner)
+            home_actor = actor if spec.member == spec.name else self._agent_address(spec.name, spec.pinned_owner)
             runtime_context = self._agent_session_domains.agent.prepare_runtime_context(
                 home_actor,
                 spec.harness,
