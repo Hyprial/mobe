@@ -680,12 +680,11 @@ class _BridgeResultsMixin:
                 now_ms=self._clock_ms(),
             )
         except KeyError:
-            # A concurrent public ack can retire the row after the
-            # read above.  That is a completed ownership decision,
-            # not a reason to crash/restart the inbox authority.
-            self._forget_origin_claim_if_present(original.message_id)
+            claims = getattr(self, "_origin_claim_seqs", {})
+            if hop is None or claims.get(original.message_id) == hop.origin_claim:
+                self._forget_origin_claim_if_present(original.message_id)
             self._settle_delivery_hooks(result)
-            return False
+            return hop is not None
         if self._logger is not None:
             self._logger(
                 "error" if failure.terminal else "warn",

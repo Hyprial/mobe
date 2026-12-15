@@ -510,6 +510,56 @@ def test_hop_answer_retry_keeps_member_identity(active_hop, monkeypatch, claimed
     assert bridge.harnesses.dispatched == [first]
 
 
+@pytest.mark.parametrize("claimed", [True, False])
+@pytest.mark.parametrize("reused", [True, False])
+def test_retired_hop_failure_releases_only_its_own_claim(active_hop, claimed, reused):
+    from dataclasses import replace
+
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+
+    bridge, first, _, _ = active_hop
+    step = bridge._active_cell_hops[first.delivery_id]
+    root = step.original
+    bridge._record_origin_claims((root.message_id,), "router", 41)
+    bridge._active_cell_hops[first.delivery_id] = replace(step, origin_claim=("router", 41))
+    inbox = bridge.inbox
+    result = HarnessResult(
+        first.delivery_id, first.recipient, HarnessResultStatus.FAILED,
+        failure_code="HARNESS_TRANSIENT_FAILURE",
+    )
+
+    def settle(delivery_id, now):
+        return inbox.settle_harness_failure(
+            root.recipient, root.message_id, result.failure_code, permanent=False,
+            max_attempts=3, backoff_ms=(100,), delivery_id=delivery_id, now_ms=now,
+        )
+
+    now = root.created_at_ms
+    if reused:
+        assert settle(first.delivery_id, now + 1).attempts == 1
+    assert inbox.ack(root.recipient, root.message_id).acknowledged
+    if reused:
+        assert inbox.receive(root, now_ms=now + 90_000_000).accepted
+        fresh = settle("fresh-step", now + 90_000_001)
+        assert fresh.cycle == 2 and fresh.attempts == 1
+        bridge._record_origin_claims((root.message_id,), "router", 42)
+    if claimed:
+        assert bridge._settle_claimed_result_member(result)
+    else:
+        bridge.harnesses.results.append(result)
+        assert bridge._complete_harness_results() == 1
+    assert not bridge._active_cell_hops
+    assert not bridge._pending_settle_results
+    assert first.delivery_id not in bridge._inflight
+    if reused:
+        assert bridge._origin_claim_seqs[root.message_id] == ("router", 42)
+        assert inbox.harness_failure_settlement(root.message_id) == fresh
+        assert inbox.pending_messages(root.recipient) == (root,)
+    else:
+        assert inbox.harness_failure_settlement(root.message_id) is None
+        assert root.message_id not in bridge._origin_claim_seqs
+
+
 def test_new_hop_execution_has_a_distinct_id_even_on_the_same_step(active_hop):
     from mobe.core.app.api import HarnessResult, HarnessResultStatus
     from mobe.core.app.runtime.cell_results import _next_hop_delivery

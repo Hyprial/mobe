@@ -44,6 +44,7 @@ class CellHopState:
     stamp: Any
     root_sender: str
     root_recipient: str
+    origin_claim: tuple[str, int] | None = None
 
 
 def _hop_lock(bridge: Any) -> threading.Lock:
@@ -208,6 +209,7 @@ def settle_cell_result(
             stamp=route.envelope.stamp,
             root_sender=original.sender,
             root_recipient=original.recipient,
+            origin_claim=getattr(bridge, "_origin_claim_seqs", {}).get(original.message_id),
         )
         hop_id = route.envelope.delivery_id
         with _hop_lock(bridge):
