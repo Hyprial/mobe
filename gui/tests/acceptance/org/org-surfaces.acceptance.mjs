@@ -141,6 +141,29 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     assert.equal(await page.getByText(/已加入组织/).count(), 0, 'no joined state');
     const orgsAfter = (await ipcCall(daemon.socketPath, 'org.list', {})).orgs.map((row) => row.org).sort();
     assert.deepEqual(orgsAfter, orgsBefore, 'nothing joined');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await openOrganisation(page, 'overview');
+    const people = await tabPanel(page, 'members');
+    const open = people.getByRole('button', { name: `给 ${account} 发消息`, exact: true });
+    const writes = [];
+    page.on('request', request => {
+      const method = new URL(request.url()).pathname.split('/').at(-1);
+      if (method === 'message.send' || method === 'conversations.post') writes.push(method);
+    });
+    await open.click();
+    const unavailable = main.getByText('当前无法给这位成员发私信。', { exact: true });
+    await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await main.locator('textarea:visible').count(), 0);
+    const [retry] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/targets')),
+      main.getByRole('button', { name: '重试', exact: true }).click(),
+    ]);
+    assert.equal(retry.status(), 200);
+    assert.equal(retry.request().postDataJSON().kind, 'agent');
+    await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await main.locator('textarea:visible').count(), 0);
+    assert.deepEqual(writes, []);
     await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets, 'not-a-credential']);
     assert.deepEqual(app.errors, []);
 

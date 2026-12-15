@@ -6,8 +6,8 @@
  *   hook only selects, projects the snapshots into `ChatViewModel` and maps actions back.
  * - The route names the conversation. The route is applied to the controllers once per change; a target route
  *   moves to the conversation's document id once one is known, and the route it leaves is not re-applied while
- *   that navigation is on its way. A route the directory does not list yet shows loading; a failed directory read
- *   shows its error. The landing route closes the open conversation.
+ *   that navigation is on its way. Only pending reads show loading. An unlisted recipient is retryable after the
+ *   directory resolves. The landing route closes the open conversation.
  * - The subject shown is the controller's active conversation only when it matches the route, so a stale
  *   selection never flashes under a new route.
  * - Actions exist only when their port does: no send without the send port and a trusted identity, no older page
@@ -436,6 +436,11 @@ function useChatProjection({
 
   const opening = !subject && selection.kind !== 'none';
   const directoryFailed = state.status === 'error';
+  const targetMissing = state.status === 'ready' && selection.kind === 'unresolved'
+    && target && (resolution.kind === 'legacy' || startNew);
+  const missingReason = !targetMissing || state.targetRefresh?.status === 'loading' ? null
+    : state.targetRefresh?.status === 'error' ? state.targetRefresh.error
+    : target.startsWith('user:') ? '当前无法给这位成员发私信。' : '没有找到可对话的对象。';
   const model = chatViewModel({
     ...input,
     subject,
@@ -445,7 +450,7 @@ function useChatProjection({
       : directoryFailed ? state.error ?? '对话目录暂时读不到。'
       : resolution.kind === 'error' ? '对话查找失败。'
       : state.status === 'ready' && selection.kind === 'unresolved' && foundId ? '这个对话尚未出现在目录中。'
-      : state.status === 'ready' && startNew && !recipient ? '没有找到可对话的对象。' : null,
+      : missingReason,
     notice: !controller
       ? '当前连接不能读取对话。'
       : state.recoveryPending ? null : (directEntry?.notice ?? state.notice ?? null),
@@ -509,7 +514,7 @@ function useChatProjection({
         else if (state.status === 'error') void controller.retry();
         else if (resolution.kind === 'error') retryFind();
         else if (foundId && selection.kind === 'unresolved') void controller.refreshDirectory();
-        else if (startNew && !recipient) void controller.retry();
+        else if (targetMissing) void controller.refreshTargets();
         else void controller.refresh(true);
       }
       : undefined,
