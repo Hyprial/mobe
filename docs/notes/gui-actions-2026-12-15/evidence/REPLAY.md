@@ -67,3 +67,29 @@ npm --prefix gui run build
 (cd gui; node --test --test-reporter=tap --test-concurrency=1 tests/acceptance/agents/{agent-create-loss,lark-unbind}.acceptance.mjs tests/acceptance/chat/{chat-daemon,group-daemon-admin,group-daemon-flow}.acceptance.mjs tests/acceptance/feed/feed-unavailable.acceptance.mjs tests/acceptance/shell/{mobile-footer,remaining-unavailable}.acceptance.mjs)
 (node --import "$LAB/fixture.mjs" --test --test-reporter=tap --test-concurrency=1 gui/tests/acceptance/org/{org-create,org-invite,org-surfaces,contacts-local-user}.acceptance.mjs gui/tests/acceptance/shell/settings.acceptance.mjs)
 ```
+
+## 离线核对 HTML 数据
+
+报告的 304 项操作、测试范围、判断、界面结果和后台对照逐行保存在 `index.html` 的 `embedded` 数据段。回执、索引和补充字段以 gzip 压缩后嵌入 `receipts` 数据段，按操作编号匹配。页面仅在本地解压 JSON，交互脚本和样式可直接阅读。浏览器不支持解压时仍可阅读逐项结果。完整交互功能已在 Chrome 验证。
+
+在这份报告的目录执行下列命令可核对编号和压缩数据摘要，无需运行网页脚本或安装依赖。
+
+```sh
+node --input-type=module <<'NODE'
+import {readFileSync} from 'node:fs'
+import {gunzipSync} from 'node:zlib'
+import {createHash} from 'node:crypto'
+import assert from 'node:assert/strict'
+const html = readFileSync('index.html', 'utf8')
+const segment = id => html.split('<script id="' + id + '"')[1].split('</script>')[0].split('>').slice(1).join('>')
+const actions = JSON.parse(segment('embedded'))
+const bytes = Buffer.from(segment('receipts'), 'base64')
+assert.equal(createHash('sha256').update(bytes).digest('hex'), 'b74f79c5ce71ff9629ed6f7d73fde2465c140e1cf91190b843aecf2da309a1a1')
+const evidence = JSON.parse(gunzipSync(bytes))
+assert.deepEqual(actions.rows.map(row => row[0]), evidence.rows.map(row => row.id))
+assert.equal(new Set(evidence.rows.map(row => row.id)).size, 304)
+console.log(actions.rows.length, Object.keys(evidence.traces).length)
+NODE
+```
+
+输出应为 `304 898`，分别对应操作数与现场记录数。
