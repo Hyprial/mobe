@@ -39,7 +39,14 @@ FLAG = {"type": "boolean"}
 KEY = obj({"keyId": TEXT, "enabled": FLAG})
 ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
 PROVIDER = obj(
-    {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
+    {
+        "provider": NAME,
+        "icon": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
+        "enabled": FLAG,
+        "keys": items(KEY),
+        "accounts": items(ACCOUNT),
+    },
+    ["provider", "enabled", "keys", "accounts"],
 )
 CHOICE = obj(
     {

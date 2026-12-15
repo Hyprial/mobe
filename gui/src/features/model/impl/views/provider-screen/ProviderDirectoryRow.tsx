@@ -6,12 +6,26 @@
  * - Enforces per-row `canAddAccount`/`canImportKey` and per-child `canRemove` via `catalogAllows`, denying
  *   mutations on `catalog: null` until refresh while preserving legacy `catalog: undefined` port-gated actions.
  */
+import { useState } from 'react';
 import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../../../client/generated/types';
 import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
 import { CredentialRow } from './CredentialRow';
 import { canSwitchTarget, catalogAllows } from './provider-capabilities';
+
+const icons = import.meta.glob<string>('/src/assets/magpie/*.svg', {
+  eager: true,
+  import: 'default',
+  query: '?url&no-inline',
+});
+
+function ProviderIcon({ icon, initial }: Pick<ProviderRowModel, 'icon' | 'initial'>) {
+  const [failed, setFailed] = useState(false);
+  const src = icon && icons[`/src/assets/magpie/${icon}.svg`];
+  if (!src || failed) return <span className="model-provider__initial" aria-hidden="true">{initial}</span>;
+  return <img className="model-provider__logo" src={src} alt="" draggable={false} onError={() => setFailed(true)} />;
+}
 
 export interface ProviderDirectoryRowProps {
   readonly row: ProviderRowModel;
@@ -96,7 +110,7 @@ export function ProviderDirectoryRow({
           aria-controls={panelId}
           onClick={() => actions.onToggle(row.provider)}
         >
-          <span className="model-provider__initial" aria-hidden="true">{row.initial}</span>
+          <ProviderIcon key={row.icon} icon={row.icon} initial={row.initial} />
           <span className="model-provider__identity">
             <span className="model-provider__name">{row.provider}</span>
             <span className="model-provider__summary">
