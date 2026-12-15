@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { ipcCall } from './acceptance/support/daemon.mjs';
 import { withOrgApp } from './acceptance/org/org-page.mjs';
@@ -10,7 +11,7 @@ test('isolated daemon with local membership fixture covers both sides of the she
     prefix: 'panels-',
     mode: 'normal',
     daemonOptions: { membershipDouble: true },
-    seed: daemon => ipcCall(daemon.socketPath, 'org.create', { org: 'group-' + longName }),
+    seed: daemon => ipcCall(daemon.socketPath, 'org.create', { name: longName, spaceId: randomUUID() }),
   }, async ({ app: { page, errors } }) => {
     const sidebar = page.getByRole('navigation', { name: '侧栏' });
     const account = sidebar.getByRole('button', { name: '我的账号' });
