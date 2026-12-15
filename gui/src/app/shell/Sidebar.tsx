@@ -91,7 +91,7 @@ export function Sidebar(props: SidebarProps) {
         <Anchored open={popover === 'plus'} onClose={close} trigger={
           <IconButton icon="plus" label="新建" expanded={popover === 'plus'} onClick={() => toggle('plus')} className="app-sidebar__round" />
         }>
-          <div className="app-popover"><Menu label="新建" items={props.plusItems} autoFocus /></div>
+          <Menu label="新建" items={props.plusItems} autoFocus />
         </Anchored>
       ) : null}
       {props.collapsible === false ? null : (

@@ -46,7 +46,7 @@ export function Anchored({ open, onClose, trigger, children, placement = 'below-
   return (
     <div ref={rootRef} className={['app-anchored', className].filter(Boolean).join(' ')}>
       <div data-anchor-trigger="">{trigger}</div>
-      {open && children ? <div className={`app-anchored__layer app-anchored__layer--${placement}`}>{children}</div> : null}
+      {open && children ? <div className={`app-popover app-anchored__layer app-anchored__layer--${placement}`}>{children}</div> : null}
     </div>
   );
 }
