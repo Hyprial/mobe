@@ -345,6 +345,10 @@
    "covered": false,
    "reason": "Interactive owner authentication was added after G0; the golden harness has no login browser or credential authority."
   },
+  "autoupdate.configure": {
+   "covered": false,
+   "reason": "Requires a matching wheel and installer receipt. Isolated maintenance IPC and HTTP tests exercise operator admission, persistence and readback."
+  },
   "autoupdate.history": {
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import typer
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.common.services import get_services
@@ -66,13 +66,17 @@ def config_set(
             else:
                 result = services.runtime.request("autoupdate.configure", params)
         except (DaemonRequestError, services.CliError) as error:
-            if error.code in ("INVALID_ARGUMENT", "UNSUPPORTED_CAPABILITY", "SERVICE_UNAVAILABLE"):
+            if error.code in (
+                ipc_errors.INVALID_ARGUMENT, ipc_errors.UNSUPPORTED_CAPABILITY, ipc_errors.SERVICE_UNAVAILABLE,
+            ):
                 raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
             if isinstance(error, services.CliError):
                 raise
             raise services.CliError(error.code, str(error)) from error
         if not isinstance(result, dict) or result.get(field) != expected or result.get("installKind") != "script":
-            raise services.CliError("SUBMIT_OUTCOME_UNKNOWN", "Check update settings before trying again.")
+            raise services.CliError(
+                ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Check update settings before trying again."
+            )
 
     def operation() -> JsonObject:
         from mobe.daemon import ForwardingConfigurationError
