@@ -193,6 +193,7 @@ describe('restoring a device login in Settings', () => {
       const client = pendingClient(uri, remaining);
       render(<Shell actions={actionsOf(client, refusing())} />);
       expect(await screen.findByRole('button', { name: '取消授权' })).toBeEnabled();
+      expect(screen.getByText('请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。')).toBeVisible();
       expect(screen.queryByRole('link', { name: '打开授权页' })).toBeNull();
       expect(screen.queryByText('授权码：ABCD')).toBeNull();
       expect(client.auth.login.begin).not.toHaveBeenCalled();

@@ -371,7 +371,7 @@ export function createConnectedAccountPort(
           status: 'unknown', pendingAuthorization,
           message: pendingAuthorization
             ? '正在等待授权完成，请在授权页继续。'
-            : '当前授权链接不可用。请刷新账号状态，或取消授权后重新登录。',
+            : '请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。',
         };
       } else {
         return unknown('未收到登录结果，请刷新账号状态。');
