@@ -410,9 +410,9 @@ class MagpieAccounts:
                     "providers": [_directory_provider(name, row) for name, row in raw_rows.items()],
                     "presets": display_presets,
                 }
-                gateway = state.get("gateway")
-                if isinstance(gateway, dict):
-                    groups = _directory_models(gateway.get("groups"), groups=True)
+                gateway_data = state.get("gateway")
+                if isinstance(gateway_data, dict) and "groups" in gateway_data:
+                    groups = _directory_models(gateway_data["groups"], groups=True)
                     if groups is not None:
                         directory["groups"] = groups
                 result["directory"] = directory
