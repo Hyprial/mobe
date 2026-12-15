@@ -31,7 +31,11 @@ package-clients.yml::desktop-macos-signed may use the approval-gated
 workflow must stay workflow_dispatch-only with no `self-hosted` runner
 label on any job. The old signing runner label is retired.
 
-The one exception is the publish job of internal-publish.yml (owner 2026-12-07,
+The nightly-auto.yml orchestrator (owner 2026-12-15) may dispatch the
+full suite, both dev-only E2Es and the nightly promoter. It shares the
+scheduled job constraints below. Only the promoter holds the release App.
+
+The other exception is the publish job of internal-publish.yml (owner 2026-12-07,
 KP-256 step 2): the internal wheels are published once a day from a schedule,
 and nothing can start that by hand every day. It is a whole-shape exception
 rather than a row in the grants table because the danger it answers is not the
@@ -391,16 +395,19 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard
 
 
-SCHEDULED_PUBLICATION_JOB = ("internal-publish.yml", "publish")
+SCHEDULED_PUBLICATION_JOBS = {
+    ("internal-publish.yml", "publish"),
+    ("nightly-auto.yml", "orchestrate"),
+}
 SCHEDULED_PUBLICATION_GRANTS = frozenset({("actions", "write"), ("actions", "read")})
 SCHEDULED_PUBLICATION_GUARD = "github.ref == 'refs/heads/dev'"
 SECRET_CONTEXT = re.compile(r"\bsecrets\b")
 
 
 def scheduled_publication_grant_allowed(document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any) -> bool:
-    """Return whether an actions grant is the registered daily internal publication."""
+    """Return whether an actions grant is one of the registered scheduled dispatchers."""
 
-    if (name, job_name) != SCHEDULED_PUBLICATION_JOB or (scope, level) not in SCHEDULED_PUBLICATION_GRANTS:
+    if (name, job_name) not in SCHEDULED_PUBLICATION_JOBS or (scope, level) not in SCHEDULED_PUBLICATION_GRANTS:
         return False
     return (
         trigger_names(document) == {"schedule", "workflow_dispatch"}
@@ -606,7 +613,7 @@ def selector_wiring_offenders(document: dict[str, Any], name: str) -> list[Findi
 
 
 def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Finding]:
-    """Validate the independent scheduled full-suite workflow."""
+    """Validate the full suite and its single scheduled dispatcher."""
 
     name = "nightly-full.yml"
     document = documents.get(name)
@@ -614,8 +621,14 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         return [Finding(name, 0, "nightly-full.yml is missing")]
     found: list[Finding] = []
     trigger = triggers(document)
-    if not isinstance(trigger, dict) or not isinstance(trigger.get("schedule"), list) or not any(isinstance(item, dict) and item.get("cron") for item in trigger.get("schedule", [])):
-        found.append(Finding(name, 0, "nightly workflow must have a schedule cron"))
+    if trigger_names(document) != {"workflow_dispatch"}:
+        found.append(Finding(name, 0, "full suite must only accept workflow_dispatch"))
+    timer = "nightly-auto.yml"
+    automatic = documents.get(timer, {})
+    if trigger_names(automatic) != {"workflow_dispatch", "schedule"}:
+        found.append(Finding(timer, 0, "nightly needs the daily schedule and manual dispatch"))
+    if not isinstance(triggers(automatic), dict) or triggers(automatic).get("schedule") != [{"cron": "37 16 * * *"}]:
+        found.append(Finding(timer, 0, "nightly schedule must run daily at 16:37 UTC"))
     if isinstance(trigger, dict) and any(
         isinstance(config, dict) and any(key in config for key in NIGHTLY_TRIGGER_FILTERS)
         for config in trigger.values()
