@@ -49,7 +49,7 @@ function ModelDirectory({ detail }: { readonly detail: NonNullable<ProviderRowMo
               <li key={item.id}>
                 <span>{item.on && <Icon name="check" size="sm" />}<strong>{item.id}</strong></span>
                 {item.name !== item.id && <span>{item.name}</span>}
-                <span>{item.noAPI ? '协议不可用' : item.on ? '已选' : '未选'}</span>
+                <span>{item.noAPI ? '此供应商没有匹配的协议端点' : item.on ? '已选' : '未选'}</span>
                 <span>上下文窗口 {item.context?.toLocaleString('en-US') ?? '未知'}</span>
                 {item.output && <span>最大输出 {item.output.toLocaleString('en-US')}</span>}
                 {item.images && <span>支持图片输入</span>}
