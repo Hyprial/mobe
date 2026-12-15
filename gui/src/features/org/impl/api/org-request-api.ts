@@ -41,8 +41,10 @@
  * - 加入组织只用 `org.join`；`org.execute` 别名已于 2026-12-10 删除。
  *
  * 决策（组织与通讯录重做，2026-12-09）
- * - `org.create` 接受可选 `parent`，新建子组织；根组织不发送该字段。返回的摘要以
- *   `parent` 为 `parentId`，`tailnetId` 留 null，由随后的 org.list 刷新补齐。
+ * - `org.create` 接受 `{name, spaceId, parent?}`，新建子组织；根组织不发送 parent。返回的摘要以
+ *   回执 `name` 为人读名称、`spaceId` 为目录 UUID、`parent` 为 `parentId`，`tailnetId` 留 null，由随后的 org.list 刷新补齐。
+ * - `org.list` 每行必须声明 nullable `name`；`org.rename {spaceId,name}` 只接受同 UUID 的回执，
+ *   加入回执的显示名由随后的 org.list 解析，不从稳定 org 键推导。
  *
  * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
  * - 新增 `org.address({ org })`、`org.request({ address })`、`org.request_policy.set({ org, accept })`。
@@ -66,14 +68,14 @@ import type {
   OrgNetworkResult,
   OrgPublishResult,
   OrgRemoveResult,
+  OrgRenameResult,
   OrgRepairResult,
   OrgRequestPolicySetResult,
   OrgRequestResult,
   TopSnapshotResult,
 } from '../../../../client/generated/types';
 import { ORG_COPY } from '../domain/copy';
-import { orgNameFromId } from '../domain/selectors';
-import { decodeOrgAddressV2 } from '../domain/validation';
+import { decodeOrgAddressV2, isOrgSpaceId } from '../domain/validation';
 import type {
   InviteResult,
   JoinStep,
@@ -167,7 +169,8 @@ export interface OrgRepairApplied {
 export interface OrgRequestApi {
   listOrgs(): Promise<OrgListResult>;
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
-  createOrg(org: string, parent?: string): Promise<OrgCreateOutcome>;
+  createOrg(name: string, spaceId: string, parent?: string): Promise<OrgCreateOutcome>;
+  renameOrg(spaceId: string, name: string): Promise<{ readonly spaceId: string; readonly name: string }>;
   invite(org: string): Promise<InviteResult>;
   address(org: string): Promise<OrgAddressView>;
   join(link: string): Promise<OrgJoinOutcome>;
@@ -246,6 +249,7 @@ function checkList(result: OrgListResult): OrgListResult {
       throw bad('org');
     }
     if (row.spaceId !== null && typeof row.spaceId !== 'string') throw bad('spaceId');
+    if (row.name !== null && typeof row.name !== 'string') throw bad('name');
     if (row.role !== null && typeof row.role !== 'string') throw bad('role');
     if (!isCount(row.devices)) throw bad('devices');
     if (typeof row.state !== 'string' || row.state.length === 0) throw bad('state');
@@ -334,10 +338,11 @@ function checkSpace(value: unknown, shape: string): void {
   }
 }
 
-function createdOrg(org: string, parent: string | null): OrgSummary {
+function createdOrg(org: string, name: string | null, parent: string | null, spaceId: string): OrgSummary {
   return {
     id: org,
-    name: orgNameFromId(org),
+    name: name ?? ORG_COPY.nameSyncing,
+    spaceId,
     kind: 'work',
     role: null,
     lifecycle: 'unknown',
@@ -349,9 +354,17 @@ function createdOrg(org: string, parent: string | null): OrgSummary {
   };
 }
 
-function checkCreate(result: OrgCreateResult, parent: string | null): OrgCreateOutcome {
-  if (!isRecord(result) || typeof result.org !== 'string' || result.org.length === 0) {
-    throw bad('org');
+function checkCreate(result: OrgCreateResult, parent: string | null, expectedSpaceId: string): OrgCreateOutcome {
+  if (
+    !isRecord(result) ||
+    typeof result.org !== 'string' ||
+    result.org.length === 0 ||
+    !isOrgSpaceId(result.spaceId) ||
+    result.spaceId !== expectedSpaceId ||
+    typeof result.name !== 'string' ||
+    result.name.trim().length === 0
+  ) {
+    throw bad('org/name/spaceId');
   }
   checkSpace(result.space, 'space');
   checkSpace(result.aclSpace, 'aclSpace');
@@ -368,12 +381,28 @@ function checkCreate(result: OrgCreateResult, parent: string | null): OrgCreateO
     throw bad('published');
   }
   return {
-    org: createdOrg(result.org, parent),
+    org: createdOrg(result.org, result.name, parent, result.spaceId),
     tailnetInitialized: result.tailnetInitialized,
     published: result.published,
     devicePublished: result.devicePublished,
     existed: result.existed,
   };
+}
+
+function checkRename(
+  result: OrgRenameResult,
+  expectedSpaceId: string,
+): { readonly spaceId: string; readonly name: string } {
+  if (
+    !isRecord(result) ||
+    !isOrgSpaceId(result.spaceId) ||
+    result.spaceId !== expectedSpaceId ||
+    typeof result.name !== 'string' ||
+    result.name.trim().length === 0
+  ) {
+    throw bad('rename');
+  }
+  return { spaceId: result.spaceId, name: result.name };
 }
 
 function localClock(expiresAt: string): string {
@@ -462,8 +491,7 @@ function checkJoin(result: OrgJoinResult | OrgRequestResult): OrgJoinOutcome {
     !isRecord(result) ||
     typeof result.org !== 'string' ||
     result.org.length === 0 ||
-    typeof result.spaceId !== 'string' ||
-    result.spaceId.length === 0
+    !isOrgSpaceId(result.spaceId)
   ) {
     throw bad('org');
   }
@@ -476,7 +504,7 @@ function checkJoin(result: OrgJoinResult | OrgRequestResult): OrgJoinOutcome {
     if (!mapped) throw bad('step');
     return mapped;
   });
-  return { org: createdOrg(result.org, null), steps };
+  return { org: createdOrg(result.org, null, null, result.spaceId), steps };
 }
 
 function checkNetwork(result: OrgNetworkResult): OrgNetworkResult {
@@ -694,9 +722,14 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
         }),
       );
     },
-    async createOrg(org, parent) {
-      const params = parent === undefined ? { org } : { org, parent };
-      return checkCreate(await client.org.create(params), parent ?? null);
+    async createOrg(name, spaceId, parent) {
+      if (!isOrgSpaceId(spaceId)) throw bad('spaceId');
+      const params = parent === undefined ? { name, spaceId } : { name, spaceId, parent };
+      return checkCreate(await client.org.create(params), parent ?? null, spaceId);
+    },
+    async renameOrg(spaceId, name) {
+      if (!isOrgSpaceId(spaceId)) throw bad('spaceId');
+      return checkRename(await client.org.rename({ spaceId, name }), spaceId);
     },
     async invite(org) {
       return checkInvite(await client.org.invite({ org }));

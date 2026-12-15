@@ -29,9 +29,9 @@ def main() -> int:
             # persona, never the bare node id.
             daemon.command("agent", "create", "--name", DRIVER, "--json")
             org = f"group-e2e002-{DRIVER}"
-            daemon.command(
+            org = daemon.command(
                 "org", "create", org, "--json", exits=(0, 1)
-            )
+            )["org"]
             daemon.command("org", "acl", "grant", org, DRIVER, "--json")
             first = daemon.command(
                 "message",

@@ -321,29 +321,40 @@ def _org_ipc_env(monkeypatch, tmp_path: Path):
     return home
 
 
-def test_org_create_passes_the_org_name_through(monkeypatch, tmp_path: Path) -> None:
+def test_org_create_passes_display_name_and_space_id_through(
+    monkeypatch, tmp_path: Path
+) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
     observed: dict[str, object] = {}
+    space_id = "12345678-1234-4234-8234-123456789abc"
 
     def request(method, params=None, **_kwargs):
         observed.update(method=method, params=params)
         return {
-            "org": "group-acme",
-            "spaceId": "space-1",
+            "name": params["name"],
+            "org": f"group-{space_id}",
+            "spaceId": space_id,
             "existed": False,
             "devicePublished": True,
         }
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "create", "group-acme", "--json"])
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "create", "ACME", "--space-id", space_id, "--json"],
+    )
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.stdout)
     assert payload["ok"] is True
-    assert payload["org"] == "group-acme"
-    assert payload["spaceId"] == "space-1"
-    assert observed == {"method": "org.create", "params": {"org": "group-acme"}}
+    assert payload["name"] == "ACME"
+    assert payload["org"] == f"group-{space_id}"
+    assert payload["spaceId"] == space_id
+    assert observed == {
+        "method": "org.create",
+        "params": {"name": "ACME", "spaceId": space_id},
+    }
 
 
 def test_org_repair_defaults_to_dry_run_and_apply_is_explicit(
@@ -360,7 +371,14 @@ def test_org_repair_defaults_to_dry_run_and_apply_is_explicit(
 
     preview = CliRunner().invoke(_cli_root_app, ["org", "repair", "--json"])
     applied = CliRunner().invoke(
-        _cli_root_app, ["org", "repair", "acme", "--apply", "--json"]
+        _cli_root_app,
+        [
+            "org",
+            "repair",
+            "group-12345678-1234-4234-8234-123456789abc",
+            "--apply",
+            "--json",
+        ],
     )
 
     assert preview.exit_code == 0, preview.output
@@ -369,33 +387,43 @@ def test_org_repair_defaults_to_dry_run_and_apply_is_explicit(
     assert json.loads(applied.stdout)["apply"] is True
     assert observed == [
         ("org.repair", {"apply": False}),
-        ("org.repair", {"apply": True, "org": "group-acme"}),
+        (
+            "org.repair",
+            {
+                "apply": True,
+                "org": "group-12345678-1234-4234-8234-123456789abc",
+            },
+        ),
     ]
 
 
-def test_org_create_rejects_a_non_group_name_before_ipc(
+def test_org_create_does_not_apply_legacy_name_grammar(
     monkeypatch, tmp_path: Path
 ) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(
-        _cli_support,
-        "_daemon_request",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("invalid org names must not reach IPC")
-        ),
+    space_id = "12345678-1234-4234-8234-123456789abc"
+    observed: list[tuple[str, object]] = []
+
+    def request(method, params=None, **_kwargs):
+        observed.append((method, params))
+        return {
+            "name": params["name"],
+            "org": f"group-{space_id}",
+            "spaceId": space_id,
+        }
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "create", "ACME / 根", "--space-id", space_id, "--json"],
     )
 
-    # A bare name is now a valid organization name: `org-acme` becomes
-    # `group-org-acme`, so rejection needs a name that is invalid on its own
-    # terms (uppercase here).  The message must stay actionable without naming
-    # the internal `group-` prefix.
-    result = CliRunner().invoke(_cli_root_app, ["org", "create", "ACME", "--json"])
-
-    assert result.exit_code == 1
-    payload = json.loads(result.stdout)
-    assert payload["code"] == "INVALID_ARGUMENT"
-    assert "letters, digits and hyphens" in payload["error"]
-    assert "group-" not in payload["error"]
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["name"] == "ACME / 根"
+    assert observed == [
+        ("org.create", {"name": "ACME / 根", "spaceId": space_id})
+    ]
 
 
 def _invite_result() -> dict[str, object]:
@@ -453,6 +481,8 @@ def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
 
     def request(method, params=None, **_kwargs):
         calls.append((method, params))
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return _invite_result()
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -476,7 +506,10 @@ def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
     assert "user" not in payload
     assert "member" not in payload
     assert "aclMember" not in payload
-    assert calls == [("org.invite", {"org": "group-acme"})]
+    assert calls == [
+        ("org.resolve", {"org": "acme"}),
+        ("org.invite", {"org": "group-acme"}),
+    ]
 
 
 def test_org_invite_human_prints_the_link_and_the_command(
@@ -485,6 +518,8 @@ def test_org_invite_human_prints_the_link_and_the_command(
     _org_ipc_env(monkeypatch, tmp_path)
 
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.invite"
         assert params == {"org": "group-acme"}
         return _invite_result()
@@ -618,6 +653,8 @@ def test_org_leave_and_remove_pass_their_arguments_through(
 
     def request(method, params=None, **_kwargs):
         calls.append({"method": method, "params": params})
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {"org": "group-acme", "operationId": "preview-id", "deviceIds": ["b1"],
                 "phase": "complete" if params['confirmed'] else 'pending-confirmation'}
 
@@ -637,12 +674,12 @@ def test_org_leave_and_remove_pass_their_arguments_through(
     assert removed.exit_code == 0, removed.output
     assert "global propagation" in removed.stderr
     assert calls == [
+        {"method": "org.resolve", "params": {"org": "group-acme"}},
         {"method": "org.leave", "params": {"org": "group-acme", "confirmed": False}},
-        {"method": "org.leave", "params": {"org": "group-acme", "confirmed": True,
-                                           "operationId": "preview-id", "deviceIds": ["b1"]}},
+        {"method": "org.leave", "params": {"org": "group-acme", "confirmed": True, "operationId": "preview-id", "deviceIds": ["b1"]}},
+        {"method": "org.resolve", "params": {"org": "group-acme"}},
         {"method": "org.remove", "params": {"org": "group-acme", "user": "bob", "confirmed": False}},
-        {"method": "org.remove", "params": {"org": "group-acme", "user": "bob", "confirmed": True,
-                                            "operationId": "preview-id", "deviceIds": ["b1"]}},
+        {"method": "org.remove", "params": {"org": "group-acme", "user": "bob", "confirmed": True, "operationId": "preview-id", "deviceIds": ["b1"]}},
     ]
 
 
@@ -660,6 +697,8 @@ def test_org_leave_confirmation_failure_does_not_direct_members_to_authority(
     _org_ipc_env(monkeypatch, tmp_path)
 
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {"operationId": "preview-id", "deviceIds": [],
                 "phase": "tailnet-pending" if params["confirmed"] else "pending-confirmation"}
 
@@ -690,6 +729,8 @@ def test_org_leave_cli_uses_declared_sixty_second_deadline(
 
     def fake_once(method, params=None, *, timeout=None, **_kwargs):
         observed_timeouts.append((method, timeout))
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {
             "org": "group-acme",
             "operationId": "preview-id",
@@ -703,7 +744,11 @@ def test_org_leave_cli_uses_declared_sixty_second_deadline(
         _cli_root_app, ["org", "leave", "group-acme", "--yes", "--json"]
     )
     assert result.exit_code == 0, result.output
-    assert observed_timeouts == [("org.leave", 60.0), ("org.leave", 60.0)]
+    assert observed_timeouts == [
+        ("org.resolve", 15.0),
+        ("org.leave", 60.0),
+        ("org.leave", 60.0),
+    ]
 
 
 def test_org_list_asks_the_daemon_for_this_nodes_orgs(
@@ -742,6 +787,8 @@ def test_org_network_defaults_to_all_orgs_and_honors_an_explicit_one(
 
     def request(method, params=None, **_kwargs):
         calls.append({"method": method, "params": params})
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {"orgs": ["group-acme"], "directory": {}, "sources": {}}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -750,9 +797,9 @@ def test_org_network_defaults_to_all_orgs_and_honors_an_explicit_one(
     assert default.exit_code == 0, default.output
     explicit = CliRunner().invoke(_cli_root_app, ["org", "network", "group-acme", "--json"])
     assert explicit.exit_code == 0, explicit.output
-
     assert calls == [
         {"method": "org.network", "params": {}},
+        {"method": "org.resolve", "params": {"org": "group-acme"}},
         {"method": "org.network", "params": {"org": "group-acme"}},
     ]
 
@@ -787,6 +834,8 @@ def test_org_acl_grant_sends_the_operator_claim_and_until(
 
     def request(method, params=None, **_kwargs):
         observed.update(method=method, params=params)
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {
             "org": "group-acme",
             "agent": "agent:alice:node-a:worker",
@@ -821,6 +870,8 @@ def test_org_acl_grant_rejects_a_malformed_until(monkeypatch, tmp_path: Path) ->
     monkeypatch.delenv("MOBE_WORKER_ACTOR", raising=False)
 
     def request(method, params=None, **_kwargs):  # pragma: no cover - must not run
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         raise AssertionError("the daemon must not be asked")
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -846,6 +897,8 @@ def test_org_acl_worker_claim_carries_its_session_fence(
 
     def request(method, params=None, **_kwargs):
         observed.update(method=method, params=params)
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {"org": "group-acme", "agent": "agent:alice:node-a:worker", "revoked": True}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -865,6 +918,8 @@ def test_org_acl_ls_renders_the_grant_table(monkeypatch, tmp_path: Path) -> None
     monkeypatch.delenv("MOBE_WORKER_ACTOR", raising=False)
 
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.acl.ls"
         return {
             "org": "group-acme",
@@ -901,6 +956,8 @@ def test_org_invite_keeps_the_membership_timeout_code(monkeypatch, tmp_path: Pat
     _org_ipc_env(monkeypatch, tmp_path)
 
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.invite"
         assert params == {"org": "group-acme"}
         raise _cli_support.CliError(

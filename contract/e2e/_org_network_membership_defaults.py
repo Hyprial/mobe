@@ -167,7 +167,7 @@ def find_verified_default_authority(
             continue
         if matching[0].get("tailnetId") not in (None, "", space_id):
             continue
-        org_name = str(matching[0].get("org") or matching[0].get("name") or "")
+        org_name = str(matching[0].get("org") or "")
         if org_name:
             matches.append((slot, daemon, org_name))
     return matches[0] if len(matches) == 1 else None

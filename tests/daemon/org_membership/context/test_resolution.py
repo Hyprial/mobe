@@ -5,19 +5,20 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network import ipc
+from tests.support.org_keys import org_key
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import joined_org as joined_org
 
-A = "group-a"
-B = "group-b"
+A = org_key("a")
+B = org_key("b")
 
 
 @pytest.fixture
 def context_app(tmp_path, monkeypatch):
     rows = [
-        {"org": name, "spaceId": "space-" + name, "state": "active", "role": "owner", "devices": 0}
+        {"org": name, "name": "Same label", "spaceId": name.removeprefix("group-"), "state": "active", "role": "owner", "devices": 0}
         for name in (A, B)
     ]
     events = []
@@ -70,15 +71,15 @@ def test_context_reports_unreadable_directory_without_writing_current(joined_org
 def test_current_explicit_clear_and_ambiguity(context_app):
     app, rows, events = context_app
     assert call(app, "org.use", org=B)["current"] == B
-    assert call(app, "org.resolve")["spaceId"] == "space-" + B
-    assert call(app, "org.resolve", org=A)["spaceId"] == "space-" + A
+    assert call(app, "org.resolve")["spaceId"] == B.removeprefix("group-")
+    assert call(app, "org.resolve", org=A)["spaceId"] == A.removeprefix("group-")
     listing = call(app, "org.list")["orgs"]
     assert [(r["kind"], r["current"]) for r in listing] == [("work", False), ("work", True)]
     call(app, "org.use", clear=True)
     with pytest.raises(DaemonRequestError) as error:
         call(app, "org.resolve")
     assert error.value.code == "ORG_REQUIRED"
-    assert error.value.data["candidates"] == [A, B]
+    assert error.value.data["candidates"] == sorted([A, B])
     assert any("org.current.changed" in args for args, kw in events)
 
 
@@ -108,7 +109,7 @@ def test_home_isolation_and_work_org_listing(context_app, tmp_path):
     assert call(app, "org.list")["orgs"][0]["kind"] == "work"
 
 
-@pytest.mark.parametrize("params", [{"spaceId": "space-group-a", "org": B}, {"org": "../bad"}])
+@pytest.mark.parametrize("params", [{"spaceId": A.removeprefix("group-"), "org": B}, {"org": "../bad"}])
 def test_untrusted_selection_refused(context_app, params):
     app, rows, events = context_app
     with pytest.raises(DaemonRequestError) as error:

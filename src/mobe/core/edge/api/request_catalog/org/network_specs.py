@@ -100,6 +100,7 @@ _CREATE_RESULT = {
     "type": "object",
     "properties": {
         "org": _ORG,
+        "name": {"type": ["string", "null"]},
         "spaceId": _ORG,
         "aclSpaceId": _ORG,
         "space": _SPACE_JSON,
@@ -115,6 +116,7 @@ _CREATE_RESULT = {
     },
     "required": [
         "org",
+        "name",
         "spaceId",
         "aclSpaceId",
         "space",

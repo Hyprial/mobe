@@ -52,7 +52,9 @@ function deletePort(answer: Answer) {
       if (method === 'org.delete') return answer(params);
       if (method === 'org.list') {
         return {
-          orgs: [{ org: ORG, spaceId: 'space-x', role: 'owner', devices: 1, state: 'active' }],
+          orgs: [{ org: ORG,
+              name: String(ORG).replace(/^group-/, ''),
+            spaceId: 'space-x', role: 'owner', devices: 1, state: 'active' }],
           leftOrgs: [],
         };
       }

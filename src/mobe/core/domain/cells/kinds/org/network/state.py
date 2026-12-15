@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from mobe.identity import org_space_name
-from mobe.kernel import ProcessFileLock, atomic_json_write, fsync_directory
+from mobe.kernel import ProcessFileLock, atomic_json_write, canonical_user_uri, fsync_directory
 
 __all__ = [
     "LEFT_ORGS_RELPATH",
@@ -27,6 +27,7 @@ __all__ = [
     "add_org_acl_grant",
     "begin_org_create",
     "clear_left_org",
+    "default_org_create_intent",
     "finish_org_create",
     "inspect_org_create_intent",
     "org_create_intent",
@@ -92,7 +93,7 @@ def _org_create_intents_path(home: Path) -> Path:
 _INTENT_REQUIRED = frozenset(
     {"nodeId", "owner", "startedAt", "directorySpaceId", "aclSpaceId"}
 )
-_INTENT_OPTIONAL = frozenset({"parent", "parentSpaceId", "tailnetId", "claimOp"})
+_INTENT_OPTIONAL = frozenset({"parent", "parentSpaceId", "tailnetId", "claimOp", "initialName"})
 _INTENT_CLAIM_OPS = frozenset({"ordinary", "default"})
 
 
@@ -120,8 +121,11 @@ def _validate_org_create_intent_record(
             "parentSpaceId",
             "tailnetId",
             "claimOp",
+            "initialName",
         )
     ):
+        return None
+    if record.get("initialName") is not None and not record.get("initialName"):
         return None
     claim_op = record.get("claimOp")
     if claim_op is not None and claim_op not in _INTENT_CLAIM_OPS:
@@ -179,6 +183,26 @@ def org_create_intent(home: Path, org: str) -> dict[str, str | None] | None:
     return None if record is None else dict(record)
 
 
+def default_org_create_intent(
+    home: Path,
+    *,
+    owner: str,
+    node_id: str,
+) -> tuple[str, dict[str, str | None]] | None:
+    principal = canonical_user_uri(owner)
+    matches = [
+        (org, record)
+        for org, record in _read_org_create_intents(home).items()
+        if record.get("claimOp") == "default"
+        and record.get("owner") == principal
+        and record.get("nodeId") == node_id
+        and record.get("directorySpaceId") is not None
+    ]
+    if len(matches) > 1:
+        raise ValueError("multiple pending default organization intents are present")
+    return matches[0] if matches else None
+
+
 def begin_org_create(
     home: Path,
     *,
@@ -186,6 +210,7 @@ def begin_org_create(
     node_id: str,
     owner: str,
     started_at: str,
+    initial_name: str | None = None,
     directory_space_id: str | None = None,
     claim_op: str | None = None,
     parent: str | None = None,
@@ -208,6 +233,8 @@ def begin_org_create(
     }
     if claim_op is not None:
         record["claimOp"] = claim_op
+    if initial_name is not None:
+        record["initialName"] = initial_name
     if parent is not None:
         record["parent"] = parent
     if parent_space_id is not None:

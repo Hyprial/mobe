@@ -49,6 +49,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     _OrgApp,
 )
 from tests.support.tailnet_membership import FakeMembershipSidecar
+from tests.support.org_keys import create_params, org_key
 
 
 def _leave_journal_path(home: Path, org: str) -> Path:
@@ -87,8 +88,8 @@ def test_normal_leave_writes_admitted_record_publishes_once_discards_and_detache
     """Confirming root-exclusive org.leave executes all four steps in order with single publish."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
@@ -193,8 +194,8 @@ def test_resume_pending_journal_recovers_after_forget_failure_and_missing_sideca
     """Repeating exact confirmation resumes pending leave across transient failure or already-completed forget."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
@@ -245,8 +246,8 @@ def test_resume_pre_slice3_pending_journal_without_target_kind_detaches_root_tai
     """An existing orgfs-pending root journal without targetKind or ownsNetwork still resumes and detaches."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
@@ -289,19 +290,19 @@ def test_resume_pending_inherited_journal_and_incomplete_inherited_metadata_neve
     """Pending inherited leave replay and same-ID inherited metadata remain non-owning and keep parent safe."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_created = ipc_org_create(owner, create_params(org_key("root")))
         root_space = root_created["spaceId"]
-        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        root_inv = ipc_org_invite(owner, {"org": org_key("root")})
         link_replicas(owner, bob)
         ipc_org_join(bob, {"link": root_inv["link"]})
 
-        dept_created = ipc_org_create(owner, {"org": "group-dept", "parent": "group-root"})
+        dept_created = ipc_org_create(owner, create_params(org_key("dept"), org_key("root")))
         dept_space = dept_created["spaceId"]
-        dept_inv = ipc_org_invite(owner, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(owner, {"org": org_key("dept")})
         ipc_org_join(bob, {"link": dept_inv["link"]})
 
-        dept_preview = ipc_org_leave(bob, {"org": "group-dept"})
-        path = _leave_journal_path(bob.mobe_home, "group-dept")
+        dept_preview = ipc_org_leave(bob, {"org": org_key("dept")})
+        path = _leave_journal_path(bob.mobe_home, org_key("dept"))
         saved = json.loads(path.read_text("utf-8"))
         assert "targetKind" not in saved["binding"]
         assert saved["binding"]["ownsNetwork"] is False
@@ -315,7 +316,7 @@ def test_resume_pending_inherited_journal_and_incomplete_inherited_metadata_neve
         resumed = ipc_org_leave(
             bob,
             {
-                "org": "group-dept",
+                "org": org_key("dept"),
                 "confirmed": True,
                 "operationId": dept_preview["operationId"],
                 "deviceIds": dept_preview["deviceIds"],
@@ -330,9 +331,9 @@ def test_resume_pending_inherited_journal_and_incomplete_inherited_metadata_neve
 
         service = _build_service(bob)
         incomplete_same_id = service._resolve_leave_target(
-            "group-dept",
+            org_key("dept"),
             space_id=dept_space,
-            parent_org="group-root",
+            parent_org=org_key("root"),
             tailnet_id=dept_space,
         )
         assert incomplete_same_id.owns_network is False
@@ -358,15 +359,15 @@ def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_disca
     """Old equal-ID inherited orgfs-pending journals stay non-owning across discard and post-discard resume."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_created = ipc_org_create(owner, create_params(org_key("root")))
         root_space = root_created["spaceId"]
-        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        root_inv = ipc_org_invite(owner, {"org": org_key("root")})
         link_replicas(owner, bob)
         ipc_org_join(bob, {"link": root_inv["link"]})
 
-        dept_created = ipc_org_create(owner, {"org": "group-dept", "parent": "group-root"})
+        dept_created = ipc_org_create(owner, create_params(org_key("dept"), org_key("root")))
         dept_space = dept_created["spaceId"]
-        dept_inv = ipc_org_invite(owner, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(owner, {"org": org_key("dept")})
         ipc_org_join(bob, {"link": dept_inv["link"]})
 
         owner._forwarding_supervisor.seed(
@@ -374,8 +375,8 @@ def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_disca
             members=[owner._forwarding_supervisor.local, bob._forwarding_supervisor.local],
         )
 
-        dept_preview = ipc_org_leave(bob, {"org": "group-dept"})
-        path = _leave_journal_path(bob.mobe_home, "group-dept")
+        dept_preview = ipc_org_leave(bob, {"org": org_key("dept")})
+        path = _leave_journal_path(bob.mobe_home, org_key("dept"))
         saved = json.loads(path.read_text("utf-8"))
         saved["receipt"]["phase"] = "orgfs-pending"
         saved["receipt"]["confirmed"] = True
@@ -389,7 +390,7 @@ def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_disca
         detached: list[str] = []
         monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached.append, raising=False)
         confirm = {
-            "org": "group-dept",
+            "org": org_key("dept"),
             "confirmed": True,
             "operationId": dept_preview["operationId"],
             "deviceIds": dept_preview["deviceIds"],
@@ -424,20 +425,20 @@ def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_disca
         mid_status = bob._forwarding_supervisor.membership_request("membership-status", {})
         assert {row["tailnetId"] for row in mid_status["tailnets"]} >= {root_space, dept_space}
 
-        dept2_created = ipc_org_create(owner, {"org": "group-dept2", "parent": "group-root"})
+        dept2_created = ipc_org_create(owner, create_params(org_key("dept2"), org_key("root")))
         dept2_space = dept2_created["spaceId"]
-        dept2_inv = ipc_org_invite(owner, {"org": "group-dept2"})
+        dept2_inv = ipc_org_invite(owner, {"org": org_key("dept2")})
         ipc_org_join(bob, {"link": dept2_inv["link"]})
         owner._forwarding_supervisor.seed(
             dept2_space,
             members=[owner._forwarding_supervisor.local, bob._forwarding_supervisor.local],
         )
 
-        dept2_preview = ipc_org_leave(bob, {"org": "group-dept2"})
-        dept2_path = _leave_journal_path(bob.mobe_home, "group-dept2")
+        dept2_preview = ipc_org_leave(bob, {"org": org_key("dept2")})
+        dept2_path = _leave_journal_path(bob.mobe_home, org_key("dept2"))
         dept2_saved = json.loads(dept2_path.read_text("utf-8"))
         runtime.discard_member_replicas(
-            "group-dept2",
+            org_key("dept2"),
             dept2_space,
             dept2_saved["binding"]["aclId"],
             expected_owner=dept2_saved["binding"]["spaceOwner"],
@@ -465,7 +466,7 @@ def test_old_equal_id_inherited_pending_journal_pre_discard_crash_and_post_disca
         resumed_legacy = ipc_org_leave(
             bob,
             {
-                "org": "group-dept2",
+                "org": org_key("dept2"),
                 "confirmed": True,
                 "operationId": dept2_preview["operationId"],
                 "deviceIds": dept2_preview["deviceIds"],
@@ -493,8 +494,8 @@ def test_old_slice3_root_pending_journal_post_discard_resume_forgets_root_tailne
     """An already-discarded legacy slice-3 root orgfs-pending journal still resumes and forgets the root tailnet."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
@@ -549,28 +550,28 @@ def test_pre_leave_references_root_shared_sub_org_and_stale_rebind(
     """Covers root shared with sub-org, sub-org leave, and stale confirmation on reference change."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_created = ipc_org_create(owner, create_params(org_key("root")))
         root_space = root_created["spaceId"]
-        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        root_inv = ipc_org_invite(owner, {"org": org_key("root")})
         link_replicas(owner, bob)
         ipc_org_join(bob, {"link": root_inv["link"]})
 
-        ipc_org_create(owner, {"org": "group-dept", "parent": "group-root"})
-        dept_inv = ipc_org_invite(owner, {"org": "group-dept"})
+        ipc_org_create(owner, create_params(org_key("dept"), org_key("root")))
+        dept_inv = ipc_org_invite(owner, {"org": org_key("dept")})
         ipc_org_join(bob, {"link": dept_inv["link"]})
 
         detached: list[str] = []
         monkeypatch.setattr(bob, "_detach_zenoh_tailnet", detached.append, raising=False)
 
-        shared_preview = ipc_org_leave(bob, {"org": "group-root"})
+        shared_preview = ipc_org_leave(bob, {"org": org_key("root")})
         assert shared_preview["tailnetUnchanged"] is True
 
-        dept_preview = ipc_org_leave(bob, {"org": "group-dept"})
+        dept_preview = ipc_org_leave(bob, {"org": org_key("dept")})
         assert dept_preview["tailnetUnchanged"] is True
         dept_done = ipc_org_leave(
             bob,
             {
-                "org": "group-dept",
+                "org": org_key("dept"),
                 "confirmed": True,
                 "operationId": dept_preview["operationId"],
                 "deviceIds": dept_preview["deviceIds"],
@@ -585,7 +586,7 @@ def test_pre_leave_references_root_shared_sub_org_and_stale_rebind(
             ipc_org_leave(
                 bob,
                 {
-                    "org": "group-root",
+                    "org": org_key("root"),
                     "confirmed": True,
                     "operationId": shared_preview["operationId"],
                     "deviceIds": shared_preview["deviceIds"],
@@ -593,12 +594,12 @@ def test_pre_leave_references_root_shared_sub_org_and_stale_rebind(
             )
         assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
 
-        exclusive_preview = ipc_org_leave(bob, {"org": "group-root"})
+        exclusive_preview = ipc_org_leave(bob, {"org": org_key("root")})
         assert exclusive_preview["tailnetUnchanged"] is False
         exclusive_done = ipc_org_leave(
             bob,
             {
-                "org": "group-root",
+                "org": org_key("root"),
                 "confirmed": True,
                 "operationId": exclusive_preview["operationId"],
                 "deviceIds": exclusive_preview["deviceIds"],
@@ -621,8 +622,8 @@ def test_authority_refusal_and_org_deletion_path_preserved(tmp_path: Path) -> No
     """Owner/authority leave stays refused and deleted-org leave keeps orgDeleted:true."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-del"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("del")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)
