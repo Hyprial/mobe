@@ -251,3 +251,12 @@ GUI31 对应 D19.4、D20.1，#967 `41178494d`。在 `398c6a936` 建群，发小�
 ## GUI17 · 确认回信查询哪台设备
 
 #969 末次提交 `58eb2f637`。架构检查询问在线专用消息是否也要使用设备。回信的唯一构造入口固定为持久服务，接收时同样检查。用同时实现两种在线查询的隔离传输复验，原设备在线而用户地址离线时立即送达，原设备离线而用户地址在线时留在待发。两者都只查询原设备。另设仅在线生命周期的对照，确实只走收件人在线检查。三项临时对照加上 `test_user_return.py`、`test_user_reply.py` 共 29 过。已在 #969 说明，检查通过。四个分片、静态、规范、GUI 和总检查均通过，已交协调者。
+
+## 12 月 16 日 · 跨机回信、名册和转交复验
+
+- GUI17 #969 已合入 `d5057d910`。GUI18 #970 先合入 `a2c1c4746`。用 `git diff --exit-code` 比对合入两项后的 dev 和原双机验收组合，`src`、`gui`、`tests` 无差异。沿用上面五组双机问答及两个宽度的双机名册记录，没有为复验再发送私信。
+- 在 `d5057d910` 的隔离目录运行 `uv run pytest -q tests/daemon/conversations/user_target tests/daemon/conversations/two_node tests/daemon/transport/inbox tests/daemon/inbox -rs`，762 项通过，2 项跳过。缺历史安装包的解释器，旧版载荷互通 UNKNOWN。`npm --prefix gui run build` 后，在 gui 下运行 `node_modules/.bin/vitest run --maxWorkers=2 tests/chat-channels tests/features/chat tests/features/chat-entry tests/features/agent-chat tests/app-shell.test.tsx tests/app/sidebar.test.tsx tests/features/org`，603 项通过。真实 daemon 运行 `node --test gui/tests/acceptance/org/org-surfaces.acceptance.mjs`，1 项通过。C01.1 只修复页面等待，外部平台推送没有提供两人的站内历史。
+- GUI22 的两条原问分别对应 A08.2、A09.2。入口能够执行后，真实 Pi 普通结束不会按两条连接交给下一位。让受管 Pi 显式选择其中一个动作后，发现下一位执行时入口又收到原问。前者归 GUI33，后者另拆 GUI34 #971。两张只记录根因，不增加原清单的条数。
+- 在 `e5c40d185` 给 `tests/daemon/cells/actor/test_routing.py` 的真实收件箱用例增加一次调度。第二位已接收、尚未返回时触发，修前多派一次，修后为零。异步拒收原来只释放内部步骤号，提交异常时占用也未清。加入进程忙与超时的对照，在 `d5057d910` 运行 `uv run pytest -q tests/daemon/cells/actor tests/daemon/harnesses/carrier/headless tests/daemon/dispatch tests/daemon/turns/test_consumed_result_settlement.py tests/daemon/harnesses/python/test_route_terminal.py -rs`，214 项通过。拒收按原号释放，调用方尚未取走结果时不能重复占用有限位置。
+- 本机真实 Chrome、隔离 daemon、合成测试主体和两个真实 Pi 进程。页面配置“完成后交给”“需要帮助时问”指向第二位，第一位经页面启动，第二位通过公开 `agent.start` 单独启动。只带 GUI34 时在入口返回处按原问指定动作作为后台对照。固定时间截取只观察到第一种动作，改为等各自结果事件，分别确认第二名返回正确标记。仅凭这个对照不认定原页面会发起动作。
+- 同时带 GUI33 和 GUI34 的联合运行改为只观察，未注入动作。按三次页面 `message.send` 返回的原问编号逐条核对两个独立进程。普通结束仅入口执行一次。明确转交和明确求助各有一次入口执行、一次目标执行，分别返回对应标记。此记录限单机双进程。不能由此推断第二名能直接回复原用户。
