@@ -209,3 +209,19 @@ GUI31 对应 D19.4、D20.1，#967 `41178494d`。在 `398c6a936` 建群，发小�
 - GUI30 #966 和 GUI32 #964 独审、检查通过，均按原提交交给协调者。#964 首轮 pytest 第四片在测试准备阶段等初始化超时，基线与变更单跑均通过。原任务 152739010558，同提交重跑任务 152758847898 通过。
 - GUI31 #967 已独审。本地把 #965、#966 与 #967 合并作对照，保留同一导入行的两种类型。后端 410 项、三个浏览器验收文件 12 项通过，包含正常续写后摘录新正文、下架拒绝和草稿。合入 dev 时仍需按实际提交复核。
 - GUI17 恢复调查。对 `3e438e643` 做隔离内存网络对照。对方节点在线，原问题已确认，回复给本地绑定者立即进入收件箱。只改为另一位用户，回复仍在队列，投递尝试为 0，未发平台推送。此对照用于定位选路，尚未通过跨机回信验收。
+
+## 12 月 16 日 · 合入复查与跨机回信
+
+### 聊天、动态和成员
+
+- #965 合入后的 dev CI 49607935020 在 pytest 分片 2 的 `tests/daemon/application/actors/harness_args_lifecycle/test_own_member_restore.py -k unchanged_document` 建立运行环境时失败，未进入该测试的恢复断言。作业 152780563635 另有 10597 过、32 跳过、2 预期失败。合入只改 GUI。以相同隔离设置在合前、PR 分支、合入结果各单跑一次，均通过。没有足够证据归入某个已知问题，保留原失败，等后继检查。
+- #964 合入 `db30e2e77`，#966 随后合入 `cbd91245d`。在后者运行两项相关的 754 个后端测试与 4 个浏览器用例，通过。重新运行两名 Pi 的实机流程，入口已选中。原问题的显式回复得到 `MESSAGE_REPLY_UNAVAILABLE`，历史仍只有原问，转交和求助未据此通过。
+- #967 在合并 #966 后的 `ac9ea7c04` 重新独审，CI 和架构检查通过，由协调者合入 `e5c40d185`。合入后再次执行群会话、动态和请求契约测试 410 过。重建后按原命令运行 `withdrawal.acceptance.mjs` 和 `feed-unavailable.acceptance.mjs`，10 项通过，0 跳过。两档宽度均返回 `BLOCK_NOT_FOUND`，草稿保留，历史仍为 3 条，同一来源在群内仍可引用。
+
+### GUI17 · #969
+
+1. 原因一。原问的收件确认只证明被问的 Agent 收到了，回复另有自己的去向。在 #965 上增加 `test_remote_user_reply_returns_to_question_device`，原设备在线和稍后恢复两项均失败。回信按用户地址寻找在线设备，投递尝试为 0。保留原问来源设备，将其作为回信唯一物理去向。收端用当前绑定、本地发件副本、原问与回复 ID、双方和会话核对，拒绝其他消息。
+2. 原因二。两个独立测试账号分别使用 macOS arm64 和 Linux x86_64 主机。通过隔离桌面浏览器的两个会话连接各自真实 daemon，在页面创建组织、生成 v3 邀请和加入，三次均为 200。核对同一组织两端分别为所有者和成员。两端分别 `agent.attach` 专用外接 Agent。首版 `38a4a51ee` 两个方向各发一问，回答已经到达，回信端却仍有一条待发，分别至少重试了 61 次和 63 次。补查只识别 Agent 类型的收件人。新测试 `test_user_return.py -k retry_confirms` 先失败，改成按原设备及消息身份核实持久回执后通过。
+3. `b9af0096b` 两机换装，设备与身份未变，旧两条积压自动结清。外接测试进程在各自机器上先等候，提问人从原会话各发一条新消息。发送操作约 1.44 秒和 1.34 秒，均为 200。回复进程按唯一标记、收件人、发件人和原问 ID 检查后调用 `message.reply`，两端均读到回复。另将第二台机器上的测试 Agent 分离，保持 daemon 在线。第一台留言 200，第二台先读到唯一待处理原问，原身份接回后回答，积压清零。
+4. 两端重开原窗口，共 3 对和 2 对不同标记的问答。浏览器历史各有 6 条和 4 条，独立 `conversations.list` 取得会话后以 `conversations.history` 对照正文和作者。仅核查本轮合成消息的收件与发件副本，原始引用、确定性回复 ID 与同一会话逐对相符，两端回执均已确认，相关待发为 0。单聊历史没有单列引用字段。回信由脚本驱动专用外接 Agent，未验模型生成和整机长时离线。
+5. `uv run pytest -q tests/daemon/conversations/user_target tests/daemon/conversations/two_node tests/daemon/transport/inbox tests/daemon/inbox/admission tests/daemon/inbox/authority tests/daemon/inbox/envelope tests/daemon/inbox/origin_custody tests/daemon/inbox/lifecycle tests/daemon/inbox/idempotency -rs`，665 过，旧版解释器不可用 2 跳过。隔离执行 E2E-002 重启通过，E2E-017 死信 7 过。后续以独审、合入和 dev 复查为准。
