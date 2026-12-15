@@ -39,15 +39,15 @@
 //!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
 //!   scheme/host so status and error navigation are allowed by `on_navigation`.
 
+#[cfg(all(not(mobile), not(target_os = "macos")))]
+use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
     allowed_main_frame, app_environment, ensure_app_home, external_target, spawn, start,
-    status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
+    status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
 use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
-#[cfg(all(not(mobile), not(target_os = "macos")))]
-use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
 #[cfg(all(not(mobile), any(target_os = "macos", windows)))]
 use mobe_shell_launcher::{BootstrapChildSlot, BootstrapError, SupervisedChildProcessRunner};
 #[cfg(not(mobile))]
@@ -75,6 +75,7 @@ struct Shell {
     #[cfg(any(target_os = "macos", windows))]
     bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
+    retry: Mutex<Option<&'static str>>,
     stop_lock: Mutex<()>,
     stopping: AtomicBool,
     stopped: AtomicBool,
@@ -141,7 +142,50 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 }
 
 #[cfg(not(mobile))]
-fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
+fn start_error(app: &AppHandle, shell: &Shell, code: &'static str) {
+    if matches!(
+        code,
+        "GUI_RUNTIME_BUSY" | "GUI_START_FAILED" | "RETRY_INIT" | "SERVICE_INSTALL_FAILED"
+    ) {
+        *lock(&shell.retry) = Some(code);
+    }
+    show_error(app, code);
+}
+
+#[cfg(not(mobile))]
+fn take_retry(shell: &Shell, request: &Url) -> Option<bool> {
+    let mut page = status_page();
+    let once = match request.query()? {
+        "retry" => false,
+        "once" => true,
+        _ => return None,
+    };
+    page.set_query(request.query());
+    if request != &page || shell.stopping.load(Ordering::SeqCst) {
+        return None;
+    }
+    let mut failure = lock(&shell.retry);
+    if once && *failure != Some("SERVICE_INSTALL_FAILED") {
+        return None;
+    }
+    failure.take().map(|_| once)
+}
+
+#[cfg(not(mobile))]
+fn gui_error_code(error: &LauncherError) -> &'static str {
+    match error {
+        LauncherError::Failure {
+            code: Some(code), ..
+        } if code == "GUI_RUNTIME_BUSY" => "GUI_RUNTIME_BUSY",
+        _ => "GUI_START_FAILED",
+    }
+}
+
+#[cfg(not(mobile))]
+fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
+    if shell.stopping.load(Ordering::SeqCst) {
+        return;
+    }
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
     let user_home = app.path().home_dir().ok();
@@ -186,8 +230,9 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             uv_tool_dir,
             xdg_data_home,
             user_home: Some(user_home),
-            install_service: std::env::var_os("MOBE_SHELL_NO_SERVICE").as_deref()
-                != Some(std::ffi::OsStr::new("1")),
+            install_service: !_once
+                && std::env::var_os("MOBE_SHELL_NO_SERVICE").as_deref()
+                    != Some(std::ffi::OsStr::new("1")),
             install_timeout: std::time::Duration::from_secs(15 * 60),
             init_timeout: STARTUP_TIMEOUT,
         };
@@ -202,7 +247,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         let bootstrap_runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
         let command = match prepare_gui(&config, &bootstrap_runner) {
             Ok(command) => command.with_environment(changes.clone()),
-            Err(error) => return show_error(&app, bootstrap_error_code(&error)),
+            Err(error) => return start_error(&app, &shell, bootstrap_error_code(&error)),
         };
         if ensure_app_home(&changes).is_err() {
             return show_error(&app, "APP_HOME_INVALID");
@@ -242,7 +287,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             if let Err(error) =
                 mobe_shell_launcher::initialize_bundled_home(&home, &command, &runner)
             {
-                return show_error(&app, bootstrap_error_code(&error));
+                return start_error(&app, &shell, bootstrap_error_code(&error));
             }
         }
         command
@@ -267,9 +312,9 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     };
     let session = match start(&process, STARTUP_TIMEOUT, StopBudget::PLANNED) {
         Ok(session) => session,
-        Err(_) => {
+        Err(error) => {
             if !shell.stopping.load(Ordering::SeqCst) {
-                show_error(&app, "GUI_START_FAILED");
+                start_error(&app, &shell, gui_error_code(&error));
             }
             return;
         }
@@ -299,6 +344,7 @@ fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
     match error {
         BootstrapError::RetryInstall => "RETRY_INSTALL",
         BootstrapError::RetryInit => "RETRY_INIT",
+        BootstrapError::ServiceInstallFailed => "SERVICE_INSTALL_FAILED",
         BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
         BootstrapError::Home => "APP_HOME_INVALID",
         BootstrapError::Lock => "BOOTSTRAP_LOCK",
@@ -370,6 +416,7 @@ fn main() {
         .setup(move |app| {
             let status = status_page();
             let navigation_shell = Arc::clone(&setup_shell);
+            let retry_app = app.handle().clone();
             let window_shell = Arc::clone(&setup_shell);
             let window =
                 WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()));
@@ -380,6 +427,14 @@ fn main() {
                 .inner_size(1180.0, 820.0)
                 .on_navigation(move |candidate| {
                     let origin = lock(&navigation_shell.origin).clone();
+                    if origin.is_none() {
+                        if let Some(once) = take_retry(&navigation_shell, candidate) {
+                            let handle = retry_app.clone();
+                            let shell = Arc::clone(&navigation_shell);
+                            thread::spawn(move || run_launcher(handle, shell, once));
+                            return false;
+                        }
+                    }
                     #[cfg(target_os = "macos")]
                     if let Some(target) = clicked_external_target(candidate, origin.as_ref()) {
                         let _ = open::that_detached(target.as_str());
@@ -396,7 +451,7 @@ fn main() {
                 .build()?;
             let handle = app.handle().clone();
             let launcher_shell = Arc::clone(&setup_shell);
-            thread::spawn(move || run_launcher(handle, launcher_shell));
+            thread::spawn(move || run_launcher(handle, launcher_shell, false));
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -427,6 +482,39 @@ fn main() {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_requires_a_failed_launch_and_an_exact_status_page_action() {
+        let shell = Shell::default();
+        let retry = status_page().join("?retry").unwrap();
+        let once = status_page().join("?once").unwrap();
+        assert_eq!(take_retry(&shell, &retry), None);
+        *lock(&shell.retry) = Some("GUI_RUNTIME_BUSY");
+        assert_eq!(take_retry(&shell, &once), None);
+        assert_eq!(
+            take_retry(&shell, &Url::parse("https://example.org/?retry").unwrap()),
+            None
+        );
+        assert_eq!(take_retry(&shell, &retry), Some(false));
+        assert_eq!(take_retry(&shell, &retry), None);
+        *lock(&shell.retry) = Some("SERVICE_INSTALL_FAILED");
+        assert_eq!(take_retry(&shell, &once), Some(true));
+        assert_eq!(take_retry(&shell, &once), None);
+    }
+
+    #[test]
+    fn only_the_busy_code_is_exposed_from_gui_failures() {
+        for (code, expected) in [
+            ("GUI_RUNTIME_BUSY", "GUI_RUNTIME_BUSY"),
+            ("private", "GUI_START_FAILED"),
+        ] {
+            let error = LauncherError::Failure {
+                code: Some(code.into()),
+                error: "private".into(),
+            };
+            assert_eq!(gui_error_code(&error), expected);
+        }
+    }
 
     fn request(target: &str) -> Url {
         let mut request = Url::parse("mobe-external://open/").unwrap();

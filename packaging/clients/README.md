@@ -245,7 +245,17 @@ With a valid receipt, including one just written by the installer, every
 launch runs idempotent `init --service --json` for the selected home before
 starting the GUI. The shell requires exit 0 and a JSON response with
 `service.ok` exactly `true`. If init fails or times out, the app reports
-`RETRY_INIT`. Reopen the app to retry init with the valid installation.
+`RETRY_INIT`. Retry startup from the status page with the valid installation.
+When init exits 0 with top-level success and explicitly reports
+`service.ok=false` and `reason=service-install-failed`, the status page
+reports `SERVICE_INSTALL_FAILED`. The user can also choose to start once
+without registering autostart. This runs a new `init --no-service --json`
+and requires exit 0 and top-level success. The next ordinary launch again
+requests service registration. No other failure enables this option.
+
+When the GUI reports `GUI_RUNTIME_BUSY`, keep the existing session running.
+Use that session or stop the foreground `mobe gui` and select Retry startup.
+The shell never takes over another session or exposes its launch URL.
 The shell saves no readiness state. It ignores any old `shell-bootstrap.json`
 and leaves it on disk without migration.
 

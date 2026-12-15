@@ -209,6 +209,7 @@ pub struct BootstrapConfig {
 pub enum BootstrapError {
     RetryInstall,
     RetryInit,
+    ServiceInstallFailed,
     Repair(BootstrapRepair),
     Home,
     Lock,
@@ -223,6 +224,7 @@ impl Display for BootstrapError {
             Self::RetryInit => {
                 f.write_str("mobe service initialization did not complete; reopen the app to retry")
             }
+            Self::ServiceInstallFailed => f.write_str("mobe could not register automatic startup"),
             Self::Repair(error) => Display::fmt(error, f),
             Self::Home => f.write_str("the app home could not be created safely"),
             Self::Lock => {
@@ -371,7 +373,11 @@ fn initialize(
     run_init(command, config.install_service, config.init_timeout, runner).map_err(
         |(code, status)| {
             record_failure(config, "init", code, status);
-            BootstrapError::RetryInit
+            if code == "SERVICE_INSTALL_FAILED" {
+                BootstrapError::ServiceInstallFailed
+            } else {
+                BootstrapError::RetryInit
+            }
         },
     )
 }
@@ -422,9 +428,22 @@ fn run_init(
         {
             Ok(())
         }
+        Ok(output)
+            if service && output.status == Some(0) && service_install_failed(&output.stdout) =>
+        {
+            Err(("SERVICE_INSTALL_FAILED", output.status))
+        }
         Ok(output) => Err(("NOT_READY", output.status)),
         Err(error) => Err((process_error_code(&error), None)),
     }
+}
+
+fn service_install_failed(stdout: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(stdout).is_ok_and(|record| {
+        record["ok"] == true
+            && record["service"]["ok"] == false
+            && record["service"]["reason"] == "service-install-failed"
+    })
 }
 
 fn with_home(config: &BootstrapConfig, command: LaunchCommand) -> LaunchCommand {

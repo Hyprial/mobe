@@ -22,7 +22,18 @@ test('the same native status document follows install, service failure and retry
   await navigate('error=RETRY_INIT');
   assert.match(label('error'), /^RETRY_INIT: .*service/);
   assert.equal(document.getElementById('guidance').hidden, false);
+  assert.equal(document.getElementById('retry').hidden, false);
+  assert.equal(document.getElementById('once').hidden, true);
+  await navigate('error=SERVICE_INSTALL_FAILED');
+  assert.equal(document.getElementById('once').hidden, false);
+  assert.equal(document.getElementById('once').getAttribute('href'), '?once');
+  await navigate('error=GUI_RUNTIME_BUSY');
+  assert.equal(document.getElementById('once').hidden, true);
+  assert.match(label('error'), /mobe gui/);
+  assert.equal(document.getElementById('retry').hidden, false);
+  assert.equal(document.getElementById('retry').getAttribute('href'), '?retry');
   await navigate('starting');
+  assert.equal(document.getElementById('retry').hidden, true);
   assert.equal(label('status'), 'Starting GUI…');
   assert.equal(label('error'), '');
   assert.equal(document.getElementById('guidance').hidden, true);
