@@ -4,7 +4,7 @@
 
 ## 在交互表内核对一次操作
 
-1. 下载并打开 `index.html`。输入操作编号，例如 `C08.2`，点“查看证据”。每一项列出测试范围、所用版本、实际回执、设计依据和相关 PR。
+1. 按[目录说明](../README.md)打开单文件版或带有三份附页的 `index.html`。输入操作编号，例如 `C08.2`，点“查看证据”。每一项列出测试范围、所用版本、实际回执、设计依据和相关 PR。
 2. 对照明细中的回执编号。898 条现场记录和 143 条补测记录保存在页面内。另有源码、命令和回归测试说明。所有大写编号均可在对应操作下展开。原编号的历史背景与当次结论分开。
 3. 进入“原型与接口”，可按方法名查浏览器请求和独立调用。实查两台机器各有 257 个后台方法，151 个列在网页契约中。其中 132 个标为可用，19 个在两版两台机器上共 76 次调用均报 `METHOD_NOT_FOUND`。其余 106 个没有向网页开放，CLI 实际能否使用逐项列在模块表中。
 4. 点“查看版本与测试条件”核对提交号、包摘要和 #890 的命令、测试计数及首次运行遇到的问题。源文件位置默认按 #883 查阅，可用 `git show 0bc1e6767:路径` 查看当时版本。
@@ -70,9 +70,9 @@ npm --prefix gui run build
 
 ## 离线核对 HTML 数据
 
-报告的 304 项操作、测试范围、判断、界面结果和后台对照逐行保存在 `index.html` 的 `embedded` 数据段。回执、索引和补充字段以 gzip 压缩后嵌入 `receipts` 数据段，按操作编号匹配。页面仅在本地解压 JSON，交互脚本和样式可直接阅读。浏览器不支持解压时仍可阅读逐项结果。完整交互功能已在 Chrome 验证。
+主表的 `embedded` 数据段包含全部操作与结果。三份附页的 `archive` 数据段分别保留现场记录、补测和设计依据。页面只在本地解压 JSON。主表核对随附文件的 SHA-256 和操作编号后才展示详细回执。跨文件检查不读取用户的首版选择。各页均可在 Chrome 中离线使用。
 
-在这份报告的目录执行下列命令可核对编号和压缩数据摘要，无需运行网页脚本或安装依赖。
+在这份报告的目录执行下列命令可核对操作编号、数据摘要及回执引用，无需安装依赖或运行网页脚本。
 
 ```sh
 node --input-type=module <<'NODE'
@@ -80,15 +80,24 @@ import {readFileSync} from 'node:fs'
 import {gunzipSync} from 'node:zlib'
 import {createHash} from 'node:crypto'
 import assert from 'node:assert/strict'
-const html = readFileSync('index.html', 'utf8')
-const segment = id => html.split('<script id="' + id + '"')[1].split('</script>')[0].split('>').slice(1).join('>')
-const actions = JSON.parse(segment('embedded'))
-const bytes = Buffer.from(segment('receipts'), 'base64')
-assert.equal(createHash('sha256').update(bytes).digest('hex'), 'b74f79c5ce71ff9629ed6f7d73fde2465c140e1cf91190b843aecf2da309a1a1')
-const evidence = JSON.parse(gunzipSync(bytes))
-assert.deepEqual(actions.rows.map(row => row[0]), evidence.rows.map(row => row.id))
-assert.equal(new Set(evidence.rows.map(row => row.id)).size, 304)
-console.log(actions.rows.length, Object.keys(evidence.traces).length)
+const segment = (f,id) => readFileSync(f,'utf8').split('<script id="' + id + '"')[1].split('</script>')[0].split('>').slice(1).join('>')
+const read = bytes => JSON.parse(gunzipSync(bytes))
+const data = read(Buffer.from(segment('index.html','embedded'),'base64'))
+const manifest = JSON.parse(segment('index.html','manifest'))
+assert.equal(manifest.length,3)
+for (const [part,digest] of manifest) {
+  const bytes = Buffer.from(segment('evidence/' + part + '.html','archive'),'base64')
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),digest)
+  Object.assign(data,read(bytes))
+}
+assert.deepEqual(data.rows.map(r=>r.id),data.details.map(r=>r.id))
+assert.equal(new Set(data.rows.map(r=>r.id)).size,304)
+for (const r of data.details) {
+  for (const id of [...r.events,...r.background]) assert.ok(data.traces[id])
+  for (const id of r.extras) assert.ok(data.proof[id])
+  for (const id of r.tickets) assert.ok(data.refs[id])
+}
+console.log(data.rows.length,Object.keys(data.traces).length)
 NODE
 ```
 
