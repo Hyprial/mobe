@@ -3,14 +3,12 @@
 Decision record (cell model I5-2, second review round 2026-11-20): this
 module is the split-out admission half of ``behaviors/delivery`` — the file
 grew past the thousand-line budget when the typed envelope gate landed.
-The commands carry no worker name; the record is selected by resolving the
-stamp's member through the agent identity projection, and a member that
-resolves nowhere is used as-is only when it is already a bare local name
-form — a URI-shaped member the projection cannot name is an explicit
-``accepted=False`` refusal.  The dispatch entry refuses steer envelopes and
-the steer entry refuses turn envelopes; both refuse a stamp whose source is
-not headless.  Epoch, revision and cell id stay diagnostic and are never
-read here.  The origin reservation is taken over the stamp's origin
+The command carries no worker name. The identity projection maps a launch
+to its owning cell and member at start and again at delivery. Both
+must match the stamp at both points in time. Standalone
+runtimes without this projection may select only self launches by name.
+Dispatch and steer refuse one another's envelopes and non-headless sources.
+Epoch and revision stay diagnostic.  The origin reservation is taken over the stamp's origin
 message ids before the process enqueue, and the process itself still
 receives the immutable input, never the envelope.  ``steer`` is an
 OPTIONAL process capability — deliberately not part of the
@@ -38,11 +36,20 @@ from mobe.core.runtime.harness.runtime.ports import (
 )
 from mobe.kernel import parse_agent_uri
 
-from ...contracts import _DeliveryReservation
+from ...contracts import _DeliveryReservation, _Record
 
 
 class _DeliveryGateMixin:
     """The envelope admission and steer gate of the delivery behaviour."""
+
+    def _launch_cell_member(self, record: _Record) -> tuple[str, str] | None:
+        resolve = getattr(self._agent_identity, "launch_cell_member", None)
+        if not callable(resolve):
+            return None
+        try:
+            return resolve(record.spec)
+        except Exception:
+            return None
 
     def _member_record_name(self, member: str) -> str:
         resolve = getattr(self._agent_identity, "actor_name", None)
@@ -53,6 +60,30 @@ class _DeliveryGateMixin:
         if parse_agent_uri(member) is None:
             return member
         return ""
+
+    def _select_member(
+        self, cell_id: str, member: str, *, require_ready: bool
+    ) -> tuple[str, _Record] | None:
+        resolve = getattr(self._agent_identity, "launch_cell_member", None)
+        name = None if callable(resolve) else self._member_record_name(member)
+        requested = (cell_id, member)
+        selected = None
+        for key, record in self._records.items():
+            spec = record.spec
+            if callable(resolve):
+                if record.delivery_member != requested or self._launch_cell_member(record) != requested:
+                    continue
+            elif spec.name != name or spec.member != spec.name:
+                continue
+            process = record.process
+            if not isinstance(process, StreamingHarnessProcess) or not process.running:
+                continue
+            if require_ready and not getattr(process, "dispatch_ready", False):
+                continue
+            if selected is not None:
+                return None
+            selected = key, record
+        return selected
 
     def _on_dispatch(self, command: DispatchHarnessDeliveryCommand) -> None:
         envelope = command.envelope
@@ -96,17 +127,8 @@ class _DeliveryGateMixin:
                 )
             )
             return
-        record_name = self._member_record_name(envelope.stamp.member)
-        selected = next(
-            (
-                (key, record)
-                for key, record in self._records.items()
-                if record.spec.name == record_name
-                and isinstance(record.process, StreamingHarnessProcess)
-                and record.process.running
-                and bool(getattr(record.process, "dispatch_ready", False))
-            ),
-            None,
+        selected = self._select_member(
+            envelope.stamp.cell_id, envelope.stamp.member, require_ready=True
         )
         if selected is None or selected[1].process is None:
             self._emit_event(
@@ -183,16 +205,8 @@ class _DeliveryGateMixin:
             )
             return
         delivery_id = envelope.stamp.origin_message_ids[0]
-        record_name = self._member_record_name(envelope.stamp.member)
-        selected = next(
-            (
-                (key, record)
-                for key, record in self._records.items()
-                if record.spec.name == record_name
-                and isinstance(record.process, StreamingHarnessProcess)
-                and record.process.running
-            ),
-            None,
+        selected = self._select_member(
+            envelope.stamp.cell_id, envelope.stamp.member, require_ready=False
         )
         if selected is None or selected[1].process is None:
             self._emit_event(

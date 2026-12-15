@@ -708,6 +708,17 @@ class AgentIdentityProjectionView(AgentIdentityProjectionPort):
     def binding_key(self, actor: str) -> tuple[int, str | None, str | None, str | None]:
         return self._agent.read_binding_key(actor)
 
+    def launch_cell_member(self, spec: HarnessLaunchSpec) -> tuple[str, str] | None:
+        from mobe.core.app.composition.cells.reconcile import launch_member_name
+
+        owner = self._agent.read_agent(spec.name)
+        if owner is None or owner.actor != spec.name:
+            return None
+        cell_id = owner.cell_id
+        if cell_id is None:
+            return None
+        return cell_id, launch_member_name(owner, spec)
+
     def actor_name(self, actor: str) -> str | None:
         projection = self._agent.read_agent(actor)
         return None if projection is None else projection.actor
