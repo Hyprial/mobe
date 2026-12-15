@@ -91,7 +91,7 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
   return (
     <div className="member-model">
       <label className="agent-edit__label" htmlFor={id}>模型</label>
-      <Button variant="ghost" size="compact"
+      <Button variant="ghost" size="sm"
         type="button" id={id} ref={trigger} className="member-model__trigger"
         aria-expanded={open} aria-controls={open ? id + '-list' : undefined}
         aria-label={current ? '切换模型 ' + current : '选择模型'} disabled={!read}
@@ -114,9 +114,9 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
                   {current && !models.some((item) => item.id === current) && <p>当前选择已不在可用目录中，请重新选择。</p>}
                   <div className="member-model__body">
                     <div className="member-model__sources" role="group" aria-label="按来源筛选">
-                      <Button variant="ghost" size="compact" type="button" aria-label="全部模型" aria-pressed={!filter} onClick={() => setFilter('')}>全部</Button>
+                      <Button variant="ghost" size="sm" type="button" aria-label="全部模型" aria-pressed={!filter} onClick={() => setFilter('')}>全部</Button>
                       {[...sources].map(([key, item]) => (
-                        <Button variant="ghost" size="compact" key={key} type="button" title={source(item)} aria-label={source(item)}
+                        <Button variant="ghost" size="sm" key={key} type="button" title={source(item)} aria-label={source(item)}
                           aria-pressed={key === filter} onClick={() => setFilter(key)}>
                           {item.kind === 'group' ? <Icon name="users" size="sm" />
                             : <ProviderIcon icon={item.icon} initial={source(item).charAt(0).toUpperCase()} />}
@@ -129,7 +129,7 @@ export function ModelPicker({ harness, current, read, onPick, onConfigure }: Pro
                         <section key={key}>
                           <h4>{source(entries[0])}</h4>
                           {entries.map((item) => (
-                            <Button variant="ghost" size="compact" key={item.id} type="button" className="member-model__item"
+                            <Button variant="ghost" size="sm" key={item.id} type="button" className="member-model__item"
                               aria-pressed={item.id === current} onClick={() => { onPick(item.id); close(); }}>
                               <span><strong>{item.name}</strong><small>{item.id}</small></span>
                               {item.context && <span>上下文 {item.context.toLocaleString('en-US')}</span>}
