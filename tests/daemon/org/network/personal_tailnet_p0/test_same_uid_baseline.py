@@ -132,7 +132,7 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
 ) -> None:
     """Positive control: two distinct synthetic uids become both-way reachable after org join."""
 
-    org = "group-p0-ctl"
+    name = "Two account control"
     with real_sidecar_pair(
         sidecar_binaries,
         owner_a="alice-p0-ctl",
@@ -171,9 +171,11 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         assert pre_ab["reachable"] is False and pre_ab["cleanAnswers"] >= 3
         assert pre_ba["reachable"] is False and pre_ba["cleanAnswers"] >= 3
 
-        created = node_a.daemon.command("org", "create", org, "--json")
-        assert created.get("ok") is True and created.get("org") == org
+        created = node_a.daemon.command("org", "create", name, "--json")
+        assert created.get("ok") is True and created.get("name") == name
         space_id = str(created["spaceId"])
+        org = created["org"]
+        assert org == f"group-{space_id}"
 
         invited = tailcat["_invite_command"](node_a.daemon, "invite", org)
         link = str(invited["link"])

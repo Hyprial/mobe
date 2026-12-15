@@ -865,7 +865,7 @@ def create_default_org(
     """Direct service-level narrow E2 seam for claiming and creating the default root org."""
 
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
-    from ..rename import validate_name
+    from .metadata import validate_name
 
     initial_name = validate_name(initial_name)
     port = registry_claim if registry_claim is not None else getattr(service, "_org_registry_claim", None)

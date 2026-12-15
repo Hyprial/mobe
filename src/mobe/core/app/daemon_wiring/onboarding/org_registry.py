@@ -42,7 +42,7 @@ from mobe.identity import (
     is_canonical_uuid4,
     read_settings_username,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
 
 def claim_and_create_default_org_for_app(
@@ -315,7 +315,7 @@ class OrgRegistryLifecycle:
         internal = username is None or username in {
             uid,
             f"u.{uid}",
-            f"user:{uid}",
+            canonical_user_uri(uid),
         } or username.startswith("ou_")
         candidate = "我的个人组织" if internal else f"{username}的个人组织"
         try:

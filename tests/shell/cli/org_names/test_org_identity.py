@@ -465,3 +465,10 @@ def test_org_target_help_describes_selectors(argv: list[str]) -> None:
     assert "Organization name" not in result.stdout
     assert "group-NAME" not in result.stdout
     assert "selector" in result.stdout.lower()
+
+
+def test_resolve_help_describes_disambiguation_and_literal_names() -> None:
+    result = CliRunner().invoke(_cli_root_app, ["org", "resolve", "--help"])
+    assert result.exit_code == 0, result.output
+    for token in ("id:", "8", "name:", "UUID"):
+        assert token in result.stdout

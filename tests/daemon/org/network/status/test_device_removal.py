@@ -202,8 +202,12 @@ def test_cli_selected_removal_requires_yes_and_keeps_memberships(runtime, home, 
     from tests.shell.cli.org.test_cli_org import _cli_root_app, _cli_support
     service, table = setup(runtime, home)
     calls = []
+    resolved = []
 
     def request(method, params, **_kwargs):
+        if method == 'org.resolve':
+            resolved.append(params)
+            return {'ok': True, 'org': ORG, 'spaceId': service._require_space(ORG).space_id, 'notices': []}
         assert method == 'org.remove'
         calls.append(params)
         return service.remove(params['org'], params['user'], confirmed=params['confirmed'],
@@ -213,6 +217,7 @@ def test_cli_selected_removal_requires_yes_and_keeps_memberships(runtime, home, 
     args = ['org', 'remove', ORG, USER, '--device', 'b1', '--json']
     result = CliRunner().invoke(_cli_root_app, args + (['--yes'] if yes else []))
     payload = json.loads(result.stdout)
+    assert resolved == [{'org': ORG}]
     if yes:
         assert result.exit_code == 0, result.output
         assert payload['deviceIds'] == ['b1']

@@ -178,7 +178,13 @@ def org_create(
 
 @org_app.command("resolve")
 def org_resolve(
-    org: str = typer.Argument(..., help="Organization selector to resolve."),
+    org: str = typer.Argument(
+        ...,
+        help=(
+            "Use a full UUID or group-UUID. For duplicate names, use id: followed by "
+            "at least 8 UUID characters. Use name: to match a literal display name."
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Resolve an organization selector without changing the current selection."""
