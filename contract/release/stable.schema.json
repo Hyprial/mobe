@@ -33,7 +33,7 @@
         {"$ref": "#/$defs/installer", "properties": {"os": {"const": "linux"}, "arch": {"const": "x64"}, "kind": {"const": "deb"}, "signed": {"const": false}}}
       ]
     },
-    "release_notes": {"type": "string", "pattern": "^https://github\\.com/Hyprial/mobe/releases/tag/v[0-9]+(\\.[0-9]+)+$"},
+    "release_notes": {"type": "string", "pattern": "^https://github\\.com/[^/]+/mobe/releases/tag/v[0-9]+(\\.[0-9]+)+$"},
     "changelog": {"type": "string", "minLength": 1, "description": "The original Markdown section, including the heading, from CHANGELOG.md at this release's source commit."}
   },
   "$defs": {
@@ -49,7 +49,7 @@
         "name": {"type": "string", "pattern": "^mobe_[A-Za-z0-9_.-]+$"},
         "bytes": {"type": "integer", "minimum": 1},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-        "url": {"type": "string", "pattern": "^https://dl\\.hyprial\\.com/desktop/v[0-9]+(\\.[0-9]+)+/mobe_[A-Za-z0-9_.-]+$"}
+        "url": {"type": "string", "pattern": "^https://[^/]+/desktop/v[0-9]+(\\.[0-9]+)+/mobe_[A-Za-z0-9_.-]+$"}
       }
     }
   }

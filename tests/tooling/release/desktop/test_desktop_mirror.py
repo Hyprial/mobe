@@ -50,7 +50,7 @@ def mirror(hub, monkeypatch):
     _, github, tracks, _, _ = hub
     github.releases[TAG]["published_at"] = "2026-12-14T19:00:53Z"
     bucket = Bucket()
-    monkeypatch.setattr(module, "repo", lambda: "Hyprial/mobe")
+    monkeypatch.setattr(module, "repo", lambda: "example-org/mobe")
     monkeypatch.setattr(module, "_released_tags", lambda: {"v0.5.5.7", TAG})
     monkeypatch.setattr(module, "_read_changelog", lambda _tracks, sha: CHANGELOG if sha == SHA else None)
     monkeypatch.setattr(r2_upload, "verify_public", bucket.read)
@@ -159,7 +159,7 @@ def test_release_listing_excludes_internal_rollups_candidate_and_drafts(hub, mon
             ("stable", "stable (v0.5.6.1)", False, False, "2026-12-14T19:00:53Z"),
         ]
     ]
-    monkeypatch.setattr(module, "repo", lambda: "Hyprial/mobe")
+    monkeypatch.setattr(module, "repo", lambda: "example-org/mobe")
     monkeypatch.setattr(module, "gh", lambda *_args: "\n".join(map(json.dumps, rows)))
     assert module._released_tags() == {TAG}
 
