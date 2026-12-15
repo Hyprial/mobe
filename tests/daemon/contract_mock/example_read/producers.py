@@ -32,7 +32,7 @@ SUB_SPACE = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 SUB_AT = "2026-11-03T09:05:00Z"
 SUB_JOINED_AT = "2026-11-03T09:06:00Z"
 SUB_ORG_CASE = ("orgfs.members", "sub-org-members")
-MOBE_DEV_SPACE = "space-mobe-dev"
+MOBE_DEV_SPACE = '12345678-1234-4234-8234-123456789abc'
 MOBE_DEV_AT = "2026-11-03T09:04:00Z"
 SPACES_CASE = ("orgfs.spaces", "producer-success")
 MOBE_DEV_MEMBERS_CASE = ("orgfs.members", "mobe-dev-members")
@@ -137,7 +137,7 @@ def observation(path: Path, method: str, case_name: str):
             if generic_space is not None:
                 result.bind(generic_space.space_id, SPACE)
                 result.bind(generic_space.created_at, AT)
-            space = runtime.facade.create_space("group-mobe-dev")
+            space = runtime.facade.create_space(f"group-{MOBE_DEV_SPACE}", space_id=MOBE_DEV_SPACE)
             result.bind(space.space_id, MOBE_DEV_SPACE)
             result.bind(space.created_at, MOBE_DEV_AT)
             yield result
