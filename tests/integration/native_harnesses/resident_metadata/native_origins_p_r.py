@@ -89,6 +89,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/request_catalog/maintenance/read_specs.py": ("resident", ("new-module: settings upgrade read MethodSpecs",)),
     "daemon/impl/request_catalog/maintenance/status.py": ("resident", ("new-module: settings daemon status projection",)),
     "daemon/impl/request_catalog/maintenance/steps.py": ("resident", ("new-module: settings upgrade steps read projection",)),
+    "daemon/impl/request_catalog/maintenance/update_settings/__init__.py": ("resident", ("new-module: automatic update settings request and operator admission",)),
     "daemon/impl/request_catalog/setup/__init__.py": ("resident", ("new-module: settings legacy secret write bindings",)),
     "daemon/impl/request_catalog/setup/specs.py": ("resident", ("new-module: settings legacy secret write contracts and examples",)),
     "daemon/impl/request_catalog/setup/routes.py": ("resident", ("new-module: configured model service operator requests",)),

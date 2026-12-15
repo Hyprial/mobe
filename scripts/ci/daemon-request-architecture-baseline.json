@@ -994,12 +994,6 @@
     },
     {
       "kind": "command-without-request",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "settings.py",
-      "count": 1
-    },
-    {
-      "kind": "command-without-request",
       "path": "src/mobe/cli/commands/daemon/service.py",
       "subject": "service.py",
       "count": 1
