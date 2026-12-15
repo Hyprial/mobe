@@ -191,7 +191,7 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
     assert blocker.done.is_set() and blocker.error is None
     if method == "org.rename":
         assert isinstance(commands[0].error, OrgNetworkError)
-        assert commands[0].error.code == "ORG_ACTION_NOT_AUTHORIZED"
+        assert commands[0].error.code == "unknown-space"
         return
     assert commands[0].error is None
     if runs_off_turn:

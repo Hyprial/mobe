@@ -312,7 +312,7 @@ def capture_home_baseline(
             sid = row.get("spaceId")
             if isinstance(sid, str) and sid:
                 space_ids.add(sid)
-            name = row.get("org") or row.get("name")
+            name = row.get("org")
             if isinstance(name, str) and name:
                 org_names.add(name)
     tailnet_ids = _active_tailnet_ids(daemon.root / "home")
@@ -357,7 +357,7 @@ def assert_target_group_absent(
         sid = row.get("spaceId")
         if isinstance(sid, str) and sid:
             current_spaces.add(sid)
-        name = row.get("org") or row.get("name")
+        name = row.get("org")
         if isinstance(name, str) and name:
             current_names.add(name)
 

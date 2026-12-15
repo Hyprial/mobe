@@ -860,11 +860,14 @@ def create_default_org(
     registry_claim: OrgRegistryClaimPort | None = None,
     timeout: float | None = None,
     verified_default_org_id: str | None = None,
+    initial_name: str = "我的个人组织",
 ) -> DefaultOrgClaimOutcome:
     """Direct service-level narrow E2 seam for claiming and creating the default root org."""
 
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+    from ..rename import validate_name
 
+    initial_name = validate_name(initial_name)
     port = registry_claim if registry_claim is not None else getattr(service, "_org_registry_claim", None)
     requested_space_id = org.removeprefix("group-") if org.startswith("group-") else None
     if not is_canonical_uuid4(requested_space_id):
@@ -877,10 +880,11 @@ def create_default_org(
         claim_op="default",
         verified_default_org_id=verified_default_org_id,
         requested_space_id=requested_space_id,
+        initial_name=initial_name,
     )
     if not plan.needs_claim:
         target_org = plan.resolved_org or org
-        created = service.create(target_org)
+        created = service.create(target_org, initial_name=initial_name)
         return DefaultOrgClaimOutcome(
             status="created",
             org_id=str(created["spaceId"]),
@@ -913,7 +917,7 @@ def create_default_org(
             created=None,
             winning_org=claim_result.org,
         )
-    created = service.create(org, claimed_space_id=plan.candidate_space_id)
+    created = service.create(org, claimed_space_id=plan.candidate_space_id, initial_name=initial_name)
     return DefaultOrgClaimOutcome(
         status="created",
         org_id=str(created["spaceId"]),

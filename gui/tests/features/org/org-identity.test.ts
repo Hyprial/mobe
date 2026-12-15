@@ -108,6 +108,7 @@ describe('organisation display names', () => {
       [OTHER_ORG_ID, '同一个名字'],
       ['group-33333333-3333-4333-8333-333333333333', '名称同步中'],
     ]);
+    expect(store.get().orgs?.[2]).toMatchObject({ namePending: true });
   });
 
   it('requires every org.list row to declare its nullable name', async () => {
@@ -159,6 +160,20 @@ describe('organisation UUID create intent', () => {
 });
 
 describe('organisation rename', () => {
+  it('does not report an unknown write outcome when the space is missing', async () => {
+    const port = fakePort((method) => {
+      if (method === 'org.list') return { orgs: [{ ...listRow('同步中'), spaceId: null }], leftOrgs: [] };
+      if (method === 'targets') return { targets: [] };
+      throw new Error(`unused ${method}`);
+    });
+    const source = createOrgLiveSourceForPort(port);
+    const gateway = source.createGateway(memoryStore(source.initial));
+    await gateway.refresh(null);
+    const result = await gateway.renameOrg!(ORG_ID, '新的名称');
+    expect(result).toMatchObject({ kind: 'failed', unknown: false });
+    expect(port.calls.some((call) => call.method === 'org.rename')).toBe(false);
+  });
+
   it('calls org.rename with the full UUID and validates its receipt', async () => {
     const port = fakePort(() => ({ spaceId: SPACE_ID, name: '新 名称/group-acl' }));
     const result = await createOrgRequestApiForPort(port).renameOrg(SPACE_ID, '新 名称/group-acl');

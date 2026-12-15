@@ -28,3 +28,12 @@ def test_members_receive_the_name_but_cannot_change_it(joined_org):
     assert refreshed["org"] == key
     assert fs.space_meta(space_id)["aclSpaceId"] == before["aclSpaceId"]
     assert fs.members(space_id) == roster
+
+
+def test_rename_missing_uuid_reports_unknown_space(joined_org):
+    owner, _, _, _ = joined_org
+    missing = "da98ae46-8062-4794-810b-345c21525c14"
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(owner, "org.rename", {"spaceId": missing, "name": "New name"})
+    assert refused.value.code == "unknown-space"
+    assert refused.value.data == {"spaceId": missing}

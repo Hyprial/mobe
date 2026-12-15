@@ -32,19 +32,19 @@ Each create intent has a `spaceId`. The CLI generates a UUID4 when `--space-id` 
 mobe org create "Research" --space-id 12345678-1234-4234-8234-123456789abc
 ```
 
-If the reply is lost or the outcome is otherwise unknown, the error includes that `spaceId` and a `--space-id` retry hint. Retry the same intent with the same value. Do not search by name and do not start a replacement create with a new UUID. An unknown outcome is not reported as success.
+When a registry claim or IPC reply times out, the error includes the attempted `spaceId` and a `--space-id` retry hint. Retry the original request with that UUID and the same name. A retry of a completed creation returns the current name, including any later edits. Use `org rename` to change it.
 
 ## Resolve and select organizations
 
-`mobe org use <selector>` and `mobe org resolve <selector>` accept the same selector forms:
+`mobe org use <selector>` and `mobe org resolve <selector>` accept the same selectors.
 
-- a full space UUID;
-- a canonical `group-UUID` organization ID;
-- `id:<prefix>` with at least eight characters of the UUID;
-- a complete display name;
-- `name:<text>` to require display-name matching.
+- A full space UUID
+- A canonical `group-UUID` organization ID
+- `id:<prefix>` with at least eight lowercase characters of the UUID
+- A complete display name
+- `name:<text>` for a literal name, including one that looks like a UUID or starts with `id:`
 
-`org use` changes the daemon-owned current selection and returns it as `current`. `org resolve` only resolves and returns `{ok, org, spaceId, notices}`; it does not change the selection. For example:
+`org use` changes the current selection and returns it as `current`. `org resolve` returns `{ok, org, spaceId, notices}` without selecting a new organization.
 
 ```sh
 mobe org resolve "name:Research" --json
@@ -52,11 +52,11 @@ mobe org use group-12345678-1234-4234-8234-123456789abc
 mobe org use --clear
 ```
 
-The daemon resolves selectors. The CLI does not pick the first matching name. An unknown or ambiguous selector fails with `INVALID_ARGUMENT`; ambiguity diagnostics may include candidate organization IDs. A failed selection leaves the current organization unchanged. Full UUIDs and canonical IDs remain available for scripting and technical diagnostics.
+The daemon resolves selectors. An unknown or ambiguous selector fails with `INVALID_ARGUMENT` and includes candidate IDs. A failed selection preserves the current active organization. Use the full UUID in scripts and `name:` to select names that look like IDs.
 
-Resolution is exact, not fuzzy discovery. `mobe org resolve` cannot find an organization from a partial name or locate an incomplete creation whose ID you do not know. To discover incomplete creations, run `mobe org repair` without an ID and without `--apply`; its dry-run candidate list includes the canonical `org` and `spaceId` values. Use those explicit IDs for the next operation.
+Resolution uses exact names and active organizations. To discover incomplete creations, run `mobe org repair` without an ID and without `--apply`. Its preview includes the `org` and `spaceId` fields.
 
-Other org-taking CLI commands resolve a supplied selector through the daemon before sending the operation with its canonical ID. Delete, leave, and member-removal confirmations resolve once and reuse the same ID for preview and confirmation; they do not resolve a potentially renamed or duplicated display name again.
+Delete, leave and member removal resolve each selector once. Preview and confirmation both use that ID.
 
 ## Rename an organization
 
@@ -70,7 +70,7 @@ The CLI resolves the selector once and sends `org.rename {spaceId, name}`. The r
 
 A rename does not change organization identity. Existing memberships, invitations, parent links, grants, and stable-ID references continue to address the same organization.
 
-`mobe org list --json` includes a required `name` field in every row. Its value may be `null` while display metadata is still synchronizing; the canonical `org` and `spaceId` remain the identity fields.
+`mobe org list --json` includes a required `name` field in every row. Its value may be `null` while display metadata is still synchronizing. The `org` and `spaceId` fields always identify the same directory.
 
 ## Repair incomplete creation explicitly
 

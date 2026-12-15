@@ -450,6 +450,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const orgs: OrgSummary[] = rows.map((row) => ({
             id: row.org,
             name: row.name ?? ORG_COPY.nameSyncing,
+            ...(row.name === null ? { namePending: true } : {}),
             spaceId: row.spaceId,
             kind: 'work',
             role: roleOf(row.role),
@@ -639,7 +640,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         async renameOrg(orgId, name) {
           try {
             const spaceId = spaceByOrg.get(orgId);
-            if (spaceId === undefined) throw new OrgResultShapeError('spaceId');
+            if (spaceId === undefined) return { kind: 'failed', message: ORG_COPY.spaceUnknownReason, unknown: false };
             const renamed = await api.renameOrg(spaceId, name);
             const reread = await refresh(orgId);
             const org = store.get().orgs?.find((row) => row.id === orgId);

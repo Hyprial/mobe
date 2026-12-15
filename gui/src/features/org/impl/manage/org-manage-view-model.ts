@@ -178,7 +178,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     roster: people?.map(personRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     canInvite: owner && offers.invite,
-    canRename: owner && offers.rename,
+    canRename: owner && offers.rename && !!summary.spaceId && !summary.namePending && summary.lifecycle === 'active',
     canCreateSubOrg: owner && offers.createSubOrg,
     member,
     subOrg,

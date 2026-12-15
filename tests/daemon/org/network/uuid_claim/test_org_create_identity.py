@@ -248,7 +248,7 @@ def test_org_rename_dispatches_inside_turn_after_writable_and_space_checks(monke
     events = []
     service = object()
     actor._service_factory = lambda: events.append("service") or service
-    actor._require_writable = lambda: events.append("writable") or SimpleNamespace(space_id=SPACE_A)
+    actor._require_writable = lambda *, target_space_id: events.append("writable") or SimpleNamespace(space_id=target_space_id)
     actor._dispatch = lambda operation: events.append("dispatch") or operation()
 
     module = ModuleType("mobe.core.domain.cells.kinds.org.network.rename")
@@ -273,7 +273,7 @@ def test_org_rename_rejects_a_snapshot_for_another_space_before_calling_rename(m
     actor = OrgCellActor.__new__(OrgCellActor)
     actor._org = f"group-{SPACE_A}"
     actor._service_factory = lambda: object()
-    actor._require_writable = lambda: SimpleNamespace(space_id=SPACE_B)
+    actor._require_writable = lambda *, target_space_id: SimpleNamespace(space_id=SPACE_B)
     actor._dispatch = lambda operation: operation()
     module = ModuleType("mobe.core.domain.cells.kinds.org.network.rename")
     module.rename_org = lambda *_args: (_ for _ in ()).throw(AssertionError("must not be called"))

@@ -86,8 +86,9 @@ cross-node networking is ready. `org.invite` and `org.join` still return
 `MEMBERSHIP_NOT_INITIALIZED`. Repeating `org.create` after normal forwarding is
 available initializes the missing tailnet without creating duplicate spaces.
 
-`org.repair {org?, apply?}` is the recovery inspection surface. `apply`
-defaults to `false`. Its result is:
+`org.repair {org?, apply?}` inspects incomplete creations. The default is
+`apply: false`. A repaired directory has a nullable `name` when no initial
+name was recorded. The following example shows an inspection before repair.
 
 ```json
 {

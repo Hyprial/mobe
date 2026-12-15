@@ -413,6 +413,8 @@ def test_direct_service_default_seam_and_resume_after_directory_creation_without
         svc = _direct_service(app, registry_claim=registry)
         outcome = create_default_org(svc, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert outcome.status == "created"
+        assert outcome.created["name"] == "我的个人组织"
+        assert app._runtime.facade.space_meta(outcome.org_id)["orgName"] == outcome.created["name"]
         assert outcome.org_id in app.space_ids()
         assert outcome.org_id in app.tailnet_ids()
         assert len(registry.calls) == 1

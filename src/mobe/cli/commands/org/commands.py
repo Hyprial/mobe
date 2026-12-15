@@ -17,6 +17,7 @@ from uuid import UUID
 import typer
 
 from mobe.error import codes
+from mobe.identity import ORG_SPACE_PREFIX
 from mobe.kernel import ipc_errors
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
@@ -99,7 +100,7 @@ def _validated_org(value: str) -> str:
 
 def _repair_org(value: str) -> str:
     services = get_services()
-    prefix = "group-"
+    prefix = ORG_SPACE_PREFIX
     try:
         space_id = UUID(value[len(prefix) :]) if value.startswith(prefix) else None
     except ValueError:
@@ -112,7 +113,7 @@ def _repair_org(value: str) -> str:
         raise services.CliError(
             codes.INVALID_ARGUMENT,
             "org repair requires a canonical group-UUID organization ID; "
-            "use mobe org resolve to look one up",
+            "run mobe org repair without an ID to list incomplete creations",
         )
     return value
 
@@ -143,19 +144,25 @@ def org_create(
             payload["parent"] = _validated_org(parent)
         try:
             result = services.runtime.request("org.create", payload)
-        except Exception as error:
-            code = getattr(error, "code", None)
-            if code not in (
+        except services.CliError as error:
+            code = error.code
+            data = error.data
+            pending_claim = (
+                code == "unavailable" and isinstance(data, dict)
+                and data.get("leg") == "org-registry-claim"
+            )
+            if not pending_claim and code not in (
                 codes.DAEMON_DISCONNECTED,
                 codes.IPC_TIMEOUT,
                 codes.SUBMIT_OUTCOME_UNKNOWN,
+                codes.MEMBERSHIP_SIDECAR_TIMEOUT,
+                ipc_errors.ORG_ACTOR_TIMEOUT,
             ):
                 raise
-            data = getattr(error, "data", None)
             retry_data = dict(data) if isinstance(data, dict) else {}
             retry_data["spaceId"] = retry_space_id
             raise services.CliError(
-                codes.SUBMIT_OUTCOME_UNKNOWN,
+                code if pending_claim else codes.SUBMIT_OUTCOME_UNKNOWN,
                 "org.create outcome is unknown; retry the same intent with "
                 f"--space-id {retry_space_id}",
                 retry_data,

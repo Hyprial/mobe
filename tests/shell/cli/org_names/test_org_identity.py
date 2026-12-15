@@ -129,6 +129,24 @@ def test_create_resolves_parent_exactly_once(
     ]
 
 
+def test_create_retains_the_generated_uuid_on_registry_failure(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path)
+    attempted = {}
+
+    def request(method, params=None, **_kwargs):
+        assert method == "org.create"
+        attempted.update(params)
+        raise _cli_get_services().CliError("unavailable", "claim outcome unknown", {"leg": "org-registry-claim"})
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(_cli_root_app, ["org", "create", "Research", "--json"])
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "unavailable"
+    assert payload["data"] == {"leg": "org-registry-claim", "spaceId": attempted["spaceId"]}
+    assert f"--space-id {attempted['spaceId']}" in payload["error"]
+
+
 def test_create_unknown_outcome_contains_the_retry_space_id(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

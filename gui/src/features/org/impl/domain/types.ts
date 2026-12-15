@@ -20,6 +20,7 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
 export interface OrgSummary {
   readonly id: string;
   readonly name: string;
+  readonly namePending?: boolean;
   readonly spaceId?: string | null;
   readonly kind: OrgKind;
   readonly role: OrgRole | null;

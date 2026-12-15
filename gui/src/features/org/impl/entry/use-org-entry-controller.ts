@@ -210,6 +210,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
 
   const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null): void => {
     if (result.kind === 'ok') {
+      createIntent.current = null;
       finish(result.value, verb);
       return;
     }
