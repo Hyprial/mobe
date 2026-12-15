@@ -56,6 +56,7 @@ from .lifecycle.identity import (
     VerifiedIdentity,
     build_bootstrap_status,
     classify_auth_failure,
+    classify_begin_failure,
     prepare_permit_binding,
     verify_promotion_identity,
     verify_worker_commit,
@@ -346,6 +347,7 @@ class BootstrapRuntime:
             legacy_business_data=legacy_business_data,
         )
         self._admission.locks.require_active()
+        begin = None
         try:
             identity = self._identity_factory()
             self._identity = identity
@@ -363,9 +365,17 @@ class BootstrapRuntime:
             self._operation_intent = intent
             self._last_begin = begin
         except BaseException as error:
-            if _begin_outcome_unknown(error):
-                self._mark_auth_unknown(context, operation_id)
-            self._close_identity()
+            try:
+                result = ("unknown", None) if begin is not None else classify_begin_failure(
+                    self._admission, error
+                )
+                if result is not None:
+                    outcome, reason = result
+                    self._operations.mark_auth_ended(
+                        context, operation_id, outcome, error=reason
+                    )
+            finally:
+                self._close_identity()
             raise
         return begin
 
@@ -986,11 +996,3 @@ class BootstrapRuntime:
         self._identity = None
         if identity is not None:
             identity.close()
-
-
-def _begin_outcome_unknown(error: BaseException) -> bool:
-    """Never replay a worker start whose dispatch may have reached the child."""
-    if getattr(error, "dispatched", False) is True:
-        return True
-    data = getattr(error, "data", None)
-    return isinstance(data, dict) and data.get("outcome") == "unknown"

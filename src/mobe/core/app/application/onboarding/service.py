@@ -286,7 +286,12 @@ def _translated(*, unavailable_code: str) -> Iterator[None]:
             ipc_errors.DAEMON_ERROR, str(error)
         ) from error
     except IdentityError as error:
-        data = error.data if error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE else None
+        data = None
+        if (
+            error.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE
+            and error.data.get("reason") == "casdoor-retired"
+        ):
+            data = error.data
         raise OnboardingGatewayError(
             ipc_errors.IDENTITY_SOURCE_UNAVAILABLE, str(error), data
         ) from error
