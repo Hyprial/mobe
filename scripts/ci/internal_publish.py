@@ -265,9 +265,10 @@ def read_run(run_id: int) -> dict:
     return run
 
 
-def wait_for(run_id: int) -> dict:
+def wait_for(run_id: int, *, after_attempt: int = 0) -> dict:
     """Poll one run until it completes or MAX_POLLS readings have passed.
 
+    After a rerun request the previous completed attempt may still be visible.
     A reading that answers 404 before the run was read once is followed by
     the next reading after POLL_SECONDS, at most MAX_UNSEEN_READINGS times.
     """
@@ -295,7 +296,7 @@ def wait_for(run_id: int) -> dict:
             run = read_run(run_id)
         if run.get("id") != run_id:
             raise PublishError(f"run {run_id} returned a record with id {run.get('id')!r}")
-        if run.get("status") == "completed":
+        if run.get("status") == "completed" and not (after_attempt and run.get("run_attempt") == after_attempt):
             return run
         if reading < MAX_POLLS - 1:
             sleep(POLL_SECONDS)
