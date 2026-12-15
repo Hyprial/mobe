@@ -15,13 +15,11 @@
 # - Owner 2026-12-15 replaces D7. Automatic admission binds all three
 #   dispatched run IDs to their tested SHA and fails on NOT-READY. Direct
 #   queries retain historical evidence. New full runs name their checkout
-#   in the title because dev can move before dispatch. The dev gate is
-#   judged by its latest completed dev-push run only (an in-progress run is
-#   no verdict, a red latest run is RED even when an older green one exists).
-#   A successful latest gate whose head does not contain the candidate is
-#   NOT-COVERED, not RED: its own green verdict says nothing about the newer
-#   candidate. A malformed green-run head is ERROR. The candidate must be an
-#   ancestor of that run's head; each E2E needs
+#   in the title because dev can move before dispatch. Only completed dev
+#   pushes with a success or failure verdict can decide admission. Take
+#   the newest such verdict whose head contains the candidate. A cancelled
+#   push has no verdict. A covering failure blocks even with older greens.
+#   The coordinator waits for coverage. Admission reads once. Each E2E needs
 #   a completed successful dispatch on dev whose display_title names the
 #   exact candidate.  No time window.  A missing item is MISSING, a present
 #   but failing or mismatched one is RED, and an API or JSON read failure is
@@ -80,8 +78,10 @@ EVIDENCE = {
 }
 
 
-def _runs(workflow: str) -> list[dict]:
-    filters = ["-f", "branch=dev", "-f", "event=push"] if workflow == GATE else []
+def _runs(workflow: str, page: int = 1) -> list[dict]:
+    filters = []
+    if workflow == GATE:
+        filters = ["-f", "branch=dev", "-f", "event=push", "-f", "status=completed", "-f", f"page={page}"]
     try:
         answer = json.loads(
             gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "--method", "GET", "-f", "per_page=100", *filters)
@@ -147,29 +147,46 @@ def _nightly_full(candidate: str) -> dict:
     return _verdict("MISSING", detail="no completed nightly-full run of the candidate")
 
 
+def _gate_verdicts():
+    """Walk the Actions search limit of 1,000 runs, newest page first."""
+
+    for page in range(1, 11):
+        rows = _runs(GATE, page)
+        for run in rows:
+            if (
+                run.get("path") == f".github/workflows/{GATE}"
+                and run.get("event") == "push"
+                and run.get("head_branch") == "dev"
+                and run.get("status") == "completed"
+                and run.get("conclusion") in ("success", "failure")
+                and _same_repo(run)
+            ):
+                yield run
+        if len(rows) < 100:
+            return
+
+
 def dev_gate(tracks: Tracks, candidate: str) -> dict:
-    runs = [
-        run for run in _runs(GATE)
-        if run.get("path") == f".github/workflows/{GATE}"
-        and run.get("event") == "push"
-        and run.get("head_branch") == "dev"
-        and run.get("status") == "completed"
-        and _same_repo(run)
-    ]
-    if not runs:
-        return _verdict("MISSING", detail="no completed dev-push gate run")
-    latest = runs[0]
-    if type(latest.get("id")) is not int or latest["id"] <= 0:
-        return _verdict("ERROR", detail="the latest completed dev-push gate has no run ID")
-    if latest.get("conclusion") != "success":
-        return _verdict("RED", latest, "the latest completed dev-push gate is not green")
-    head = str(latest.get("head_sha") or "")
-    if not SHA.fullmatch(head):
-        return _verdict("ERROR", latest, "the gate run names no full head commit")
-    tracks.network("fetch", "--no-tags", tracks.remote, head)
-    if not tracks.ancestor(candidate, head):
-        return _verdict("NOT-COVERED", latest, "the latest completed green gate does not cover the candidate")
-    return _verdict("PASS", latest)
+    """Select the first covering success or failure in GitHub's newest-first list."""
+
+    latest = None
+    for run in _gate_verdicts():
+        if latest is None:
+            latest = run
+            tracks.network("fetch", "--no-tags", tracks.remote, "refs/heads/dev")
+        if type(run.get("id")) is not int or run["id"] <= 0:
+            return _verdict("ERROR", detail="the dev-push gate has no run ID")
+        head = str(run.get("head_sha") or "")
+        if not SHA.fullmatch(head):
+            return _verdict("ERROR", run, "the gate run names no full head commit")
+        if not tracks.ancestor(candidate, head):
+            continue
+        if run["conclusion"] == "failure":
+            return _verdict("RED", run, "the newest dev-push gate covering the candidate failed")
+        return _verdict("PASS", run)
+    if latest is None:
+        return _verdict("MISSING", detail="no dev-push gate has a success or failure verdict")
+    return _verdict("NOT-COVERED", latest, "no dev-push gate verdict covers the candidate")
 
 
 def _e2e(workflow: str, title: str, candidate: str) -> dict:

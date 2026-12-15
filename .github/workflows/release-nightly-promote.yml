@@ -1,7 +1,8 @@
 # Decisions (Gap 1, owner plan D4-D8/D13; rules in docs/guides/release-rules.md):
 # - Owner 2026-12-15 supersedes D7. nightly-auto dispatches on dev with
 #   the tested SHA and three fresh run IDs. Missing or failed evidence,
-#   including the latest completed dev-push gate, fails that admission.
+#   including the newest covering dev-push verdict, fails that admission.
+#   Cancelled pushes have no verdict. A covering failure blocks immediately.
 #   Independent dispatch remains available for inspection and recovery.
 #   It defaults to dry_run=true and uses historical evidence when IDs are
 #   omitted. This workflow never dispatches evidence itself.
