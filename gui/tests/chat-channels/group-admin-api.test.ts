@@ -107,6 +107,31 @@ describe('createGroupAdminApiFromClient', () => {
 });
 
 describe('GroupAdminController', () => {
+  it('does not roll a newer member change back when an earlier get finishes late', async () => {
+    let finish!: (detail: GroupDetail) => void;
+    const slow = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn(async () => makeDetail()).mockResolvedValueOnce(makeDetail()).mockReturnValueOnce(slow);
+    const controller = new GroupAdminController({
+      api: {
+        getGroup,
+        createGroup: vi.fn(),
+        addMember: vi.fn(),
+        removeMember: async () => ({
+          conversationId: GROUP_ID, entryId: 'removal', members: makeDetail().members.slice(0, 1),
+        }),
+      },
+    });
+    await controller.loadMembers(GROUP_ID);
+    const refresh = controller.loadMembers(GROUP_ID);
+    await controller.removeMember(GROUP_ID, WORKER_ID);
+    finish(makeDetail());
+    await refresh;
+    const state = controller.getSnapshot();
+    expect(state.groups[GROUP_ID]?.detail?.members.map(row => row.memberId)).toEqual([OWNER]);
+    expect(state.memberCountOverrides[GROUP_ID]).toBe(1);
+    expect(getGroup).toHaveBeenCalledTimes(2);
+  });
+
   it('issues exactly one port call per action and updates members from mutation response without re-reading getGroup', async () => {
     const counts = { create: 0, get: 0, add: 0, remove: 0 };
     const memberCallbacks: Array<[string, number]> = [];

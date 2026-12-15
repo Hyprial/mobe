@@ -448,7 +448,10 @@ export class GroupAdminController {
 
   private applyMembersMutation(groupId: string, members: readonly GroupMember[]): void {
     const current = this.snapshot.groups[groupId];
-    const nextGroups = current?.detail
+    if (current?.detail && current.status === 'loading') {
+      this.loadEpochByGroup.set(groupId, (this.loadEpochByGroup.get(groupId) ?? 0) + 1);
+    }
+    const nextGroups = current?.detail && current.status !== 'error'
       ? {
         ...this.snapshot.groups,
         [groupId]: { status: 'ready' as const, detail: { ...current.detail, members } },
@@ -582,13 +585,7 @@ export class GroupAdminController {
       if (this.loadEpochByGroup.get(groupId) !== epoch) return null;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
-        if (prior) {
-          this.setGroupEntry(groupId, { status: 'ready', detail: prior });
-        } else {
-          const next = { ...this.snapshot.groups };
-          delete next[groupId];
-          this.update({ groups: next });
-        }
+        this.setGroupEntry(groupId, { status: 'error', message: '暂时无法查看群成员。' });
         this.port.reportUnavailable?.('查看群成员', refusal);
         return null;
       }
