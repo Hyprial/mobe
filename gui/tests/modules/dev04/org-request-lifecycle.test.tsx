@@ -415,7 +415,7 @@ describe('org lifecycle live source', () => {
       message: ORG_COPY.createUnknown,
       unknown: true,
     });
-    expect(port.calls).toHaveLength(1);
+    expect(port.calls.map((call) => call.method)).toEqual(['org.create', 'org.list']);
   });
 
   it('maps a refused create to its code and reason', async () => {
@@ -541,7 +541,7 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('keeps a malformed create result unknown and skips refresh/retry', async () => {
+  it('keeps a malformed create result unknown and only checks the list', async () => {
     const { published: _published, ...withoutPublished } = CREATE_RESULT;
     const port = fakePort(() => withoutPublished);
     const source = createOrgLiveSourceForPort(port);
@@ -555,7 +555,7 @@ describe('org lifecycle live source', () => {
       message: ORG_COPY.createUnknown,
       unknown: true,
     });
-    expect(port.calls.map((call) => call.method)).toEqual(['org.create']);
+    expect(port.calls.map((call) => call.method)).toEqual(['org.create', 'org.list']);
   });
 
   it('keeps a malformed invite result unknown and never invents a link', async () => {

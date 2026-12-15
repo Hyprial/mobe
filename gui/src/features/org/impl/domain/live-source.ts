@@ -87,6 +87,7 @@
  * - `setRequestPolicy` 以返回的 `accept` 更新策略；在途明细仍发布，策略字段保留更新后的值。
  */
 import {
+  accessRefusal,
   ClientError,
   DomainError,
   methodRefusal,
@@ -431,15 +432,22 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return { detail, policyWrite };
       }
 
-      async function refresh(orgId: string | null): Promise<OrgResult> {
+      async function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
+        const checkEmpty = options?.checkEmpty;
+        if (checkEmpty && (before.status !== 'ready' || before.orgs?.length !== 0)) {
+          return { kind: 'ok', value: undefined };
+        }
         const generation = Symbol();
         listReadGeneration = generation;
-        store.update((state) => ({ ...state, status: 'loading', readError: null }));
+        if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
         try {
           const { orgs: rows } = await api.listOrgs();
+          if (listReadGeneration !== generation || (checkEmpty && rows.length === 0)) {
+            return { kind: 'ok', value: undefined };
+          }
           if (rows.some((row) => row.kind !== undefined && row.kind !== 'work')) {
             throw new OrgResultShapeError('kind');
           }
@@ -534,6 +542,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           return { kind: 'ok', value: undefined };
         } catch (error) {
           if (listReadGeneration !== generation) return { kind: 'ok', value: undefined };
+          if (checkEmpty) return failed(error);
           const refused = methodRefusal(error);
           if (refused !== null) {
             const initialLoad = before.status === 'loading';
@@ -581,6 +590,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       const requestActions = createOrgRequestActions({
         api,
+        policyVersion: (orgId) => confirmedPolicyByOrg.get(orgId)?.write,
+        canReadNetwork: (orgId) => accessRefusal(access, 'org.network', { org: orgId }) === null,
         commitPolicy(orgId, accept) {
           confirmedPolicyByOrg.set(orgId, { accept, write: Symbol() });
           store.update((state) => {
@@ -625,7 +636,11 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             outcome = await api.createOrg(name, spaceId, parent);
           } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.createUnknown);
+            if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
+              const read = await refresh(null);
+              const listed = read.kind === 'ok' && store.get().orgs?.some((row) => row.spaceId === spaceId);
+              return unknownFailure(error, listed ? ORG_COPY.createListed : ORG_COPY.createUnknown);
+            }
             return failed(error);
           }
           await refresh(null);
