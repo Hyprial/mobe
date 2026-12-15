@@ -88,6 +88,17 @@ function cellResult(): AgentCellGetResult {
   } as AgentCellGetResult;
 }
 
+const readLead = async () => ({
+  agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
+  cell: { revision: 3, intentMatches: null },
+});
+
+function launchPorts() {
+  const cell = cellResult();
+  cell.cell.params['cell.entry'] = 'lead';
+  return { cellGet: async () => cell, readMember: readLead };
+}
+
 function preview(expiresAt: number, operationId = 'op-1'): AgentDestroyPreviewResult {
   return {
     ok: true,
@@ -296,6 +307,15 @@ describe('Agent panel on fake ports', () => {
     expect(runtime).not.toHaveBeenCalled();
   });
 
+  it.each(['cellGet', 'readMember'] as const)('refuses to launch when %s cannot verify the selected member', async (missing) => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const ports: AgentPanelPorts = { list: async () => [row('offline')], runtime, ...launchPorts(), [missing]: undefined };
+    const { shell } = mount(ports);
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
   it('starts the selected entry and honors its published runtime, not the first member', async () => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const cell = cellResult();
@@ -339,7 +359,7 @@ describe('Agent panel on fake ports', () => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const cellGet = vi.fn(async () => structuredClone(cell));
     const shell = fakeShell();
-    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet }, shell, avatar: { look: null, image: null } };
+    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet, readMember: readLead }, shell, avatar: { look: null, image: null } };
     const { result } = renderHook(() => useAgentPanelController(input));
     function start() {
       result.current.actions.onToggle?.(true);
@@ -361,14 +381,14 @@ describe('Agent panel on fake ports', () => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
     const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
       result.current.actions.onToggle?.(true);
       result.current.actions.onToggle?.(true);
     });
-    expect(runtime).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
     unmount();
     await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
     expect(input.shell.toast).not.toHaveBeenCalled();
@@ -382,13 +402,13 @@ describe('Agent panel on fake ports', () => {
       return { tone: 'status' as const, text: '启动已受理，运行中。', dispatched: true };
     });
     const list = vi.fn(async () => [row(running ? 'online' : 'offline')]);
-    const { shell } = mount({ list, runtime });
+    const { shell } = mount({ list, runtime, ...launchPorts() });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker');
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', mode: 'headless' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });

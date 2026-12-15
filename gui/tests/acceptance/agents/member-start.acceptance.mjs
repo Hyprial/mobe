@@ -63,7 +63,7 @@ test('the real Agent panel checks the published member and an explicit Pi approv
       await dialog.waitFor();
       const decision = await dialog.innerText();
       assert.ok(decision.includes('review') && decision.includes(agent.cwd));
-      await dialog.getByRole('button', { name: '暂不启动' }).click();
+      await dialog.getByRole('button', { name: '取消启动' }).click();
       await page.getByText(/未授权 Pi 工作目录/).waitFor();
       await page.getByRole('switch', { name: '启用' }).click();
       await dialog.waitFor();

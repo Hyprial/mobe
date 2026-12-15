@@ -237,8 +237,8 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     setToggling(on);
     try {
       let launch;
-      if (on && ports?.cellGet) {
-        if (!loaded.row || !loaded.cell) {
+      if (on) {
+        if (!ports?.cellGet || !loaded.row || !loaded.cell) {
           shellRef.current.notify({ tone: 'warning', text: '未能读取成员信息，请刷新后再启用。' });
           return;
         }
@@ -251,7 +251,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
           return;
         }
       }
-      const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime(on ? 'start' : 'stop', agentId);
+      const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
       if (current !== lifecycle.current) return;
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {

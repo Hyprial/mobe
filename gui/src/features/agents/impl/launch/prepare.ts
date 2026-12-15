@@ -65,7 +65,7 @@ export function useDirectoryApproval(scope: string) {
       title: '允许 Pi 在此目录运行？',
       body: `成员「${member}」将能在 ${cwd} 中读取和修改文件、执行命令。请只批准你信任的目录。`,
       confirmLabel: '允许并启动',
-      cancelLabel: '暂不启动',
+      cancelLabel: '取消启动',
       onConfirm: () => settle(true),
       onCancel: () => settle(false),
     });
@@ -86,20 +86,19 @@ export async function prepareLaunch(input: LaunchInput): Promise<Preparation> {
   const kind = data?.kind;
   let harness = typeof kind === 'string' && kind ? kind : self ? agent.preferredHarness : null;
   let mode: AgentStartOptions['mode'] = 'headless';
-  if (readMember) {
-    try {
-      const status = await readMember({ name, member });
-      if (!active() || status.member !== member || (agent.agentId && status.agentId !== agent.agentId)
-          || status.cell.revision !== cell.revision) return { reason: START_REFRESH };
-      if (status.operation?.phase === 'prepared' || status.cleanupPending) return { reason: MODEL_CONFIGURING_TEXT };
-      if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
-      if (status.binding) {
-        if (status.cell.intentMatches !== true) return { reason: MODEL_INTENT_CHANGED_TEXT };
-        ({ harness, mode } = status.binding.configuration);
-      }
-    } catch (error) {
-      return { reason: modelReadFailureText(error) };
+  if (!readMember) return { reason: '未能读取成员的运行设置，请刷新后再启用。' };
+  try {
+    const status = await readMember({ name, member });
+    if (!active() || status.member !== member || (agent.agentId && status.agentId !== agent.agentId)
+        || status.cell.revision !== cell.revision) return { reason: START_REFRESH };
+    if (status.operation?.phase === 'prepared' || status.cleanupPending) return { reason: MODEL_CONFIGURING_TEXT };
+    if (status.binding === null && data?.model) return { reason: MODEL_INTENT_CHANGED_TEXT };
+    if (status.binding) {
+      if (status.cell.intentMatches !== true) return { reason: MODEL_INTENT_CHANGED_TEXT };
+      ({ harness, mode } = status.binding.configuration);
     }
+  } catch (error) {
+    return { reason: modelReadFailureText(error) };
   }
   if (!harness) return { reason: START_NO_MODEL };
   const options = { ...(self ? {} : { member }), harness, mode };
