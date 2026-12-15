@@ -74,7 +74,6 @@ class TurnResultProjection:
     error: str | None = None
     failure_code: str | None = None
     message_ids: tuple[str, ...] = ()
-    route_label: str | None = None
 
     def to_payload(self) -> dict[str, object]:
         return {

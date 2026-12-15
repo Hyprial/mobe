@@ -30,7 +30,7 @@ class _PiRouteChoice:
 
     def observe(self, event: Mapping[str, object]) -> None:
         if event.get("type") == "auto_retry_start" or (
-            event.get("type") == "agent_end" and event.get("willRetry") is True
+            event.get("type") in ("agent_end", "compaction_end") and event.get("willRetry") is True
         ):
             self.seen = False
             self.route = None

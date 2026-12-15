@@ -289,6 +289,29 @@ def main() -> None:
                 emit({"type": "agent_start"})
             if mode == "cell-auto-retry":
                 emit({"type": "auto_retry_start"})
+            if mode.startswith("cell-compact-"):
+                retry = mode != "cell-compact-threshold"
+                reason = "overflow" if retry else "threshold"
+                attempt = assistant("first answer")
+                if mode == "cell-compact-overflow":
+                    attempt.update(stopReason="error", errorMessage="context window exceeded")
+                elif retry:
+                    attempt.update(stopReason="length")
+                emit({"type": "agent_end", "messages": [attempt], "willRetry": False})
+                emit({"type": "compaction_start", "reason": reason})
+                emit({"type": "compaction_end", "reason": reason, "willRetry": retry})
+                if not retry:
+                    emit({"type": "agent_settled"})
+                    continue
+                emit({"type": "agent_start"})
+                if mode == "cell-compact-reselect":
+                    emit({
+                        "type": "tool_execution_end",
+                        "toolName": "harness_route",
+                        "toolCallId": "new-route",
+                        "isError": False,
+                        "result": {"details": {"route": dict(decision, label="ask", message="new work")}},
+                    })
             if mode == "cell-fallback":
                 emit({"type": "agent_end", "messages": []})
                 emit({"type": "agent_settled"})
