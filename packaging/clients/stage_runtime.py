@@ -39,6 +39,8 @@
 #   `INSTALLER`, `REQUESTED` and `direct_url.json` (which names the local
 #   wheel path) and their RECORD lines, and the console-script `bin/`
 #   directory uv writes under `--target` (absolute shebangs).
+# - Windows removes explicit test/demo directories and stores Lark source and
+#   adjacent bytecode in one importable ZIP before compiling the remaining tree.
 # - Bytecode: the tree is compiled once here, with
 #   `--invalidation-mode unchecked-hash`, `PYTHONHASHSEED=0` and the staging
 #   root stripped from the recorded file names. The bundle is then never
@@ -430,6 +432,12 @@ def stage(*, target: str, wheel: Path, out: Path = DEFAULT_OUT, lock_path: Path 
         site = tree / site_packages_relpath(target)
         site.mkdir(parents=True, exist_ok=True)
         install(site, requirements or export_requirements(work), wheel, lock, entry, offline=offline)
+        if is_windows_target(target):
+            env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
+            _run(
+                [sys.executable, "-B", "-S", str(Path(__file__).with_name("compact_runtime.py")), "--windows", str(site)],
+                env={**env, "PYTHONHASHSEED": "0"},
+            )
         compile_bytecode(tree, lib_dir=lib_root_relpath(target))
         normalise(tree)
         needles = list({

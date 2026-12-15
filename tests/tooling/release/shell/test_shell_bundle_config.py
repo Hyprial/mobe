@@ -28,6 +28,15 @@ from tests.tooling.release.shell.support import PACKAGING, ROOT
 TAURI_CONF = ROOT / "clients" / "native" / "src-tauri" / "tauri.conf.json"
 
 
+def test_windows_installer_does_not_fill_details_list_per_file() -> None:
+    config = json.loads(TAURI_CONF.with_name("tauri.windows.conf.json").read_text(encoding="utf-8"))
+    hooks = TAURI_CONF.parent / config["bundle"]["windows"]["nsis"]["installerHooks"]
+    content = hooks.read_text(encoding="utf-8")
+    for action in ("INSTALL", "UNINSTALL"):
+        assert f"!macro NSIS_HOOK_PRE{action}\n  SetDetailsPrint textonly" in content
+        assert f"!macro NSIS_HOOK_POST{action}\n  SetDetailsPrint both" in content
+
+
 def test_runtime_enters_the_bundle_only_through_the_overlay() -> None:
     overlay = json.loads((PACKAGING / "tauri.bundle.json").read_text(encoding="utf-8"))
     assert overlay == {"bundle": {"resources": {"runtime/": "runtime/"}}}

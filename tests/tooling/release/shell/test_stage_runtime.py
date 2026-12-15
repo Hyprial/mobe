@@ -7,6 +7,8 @@ are written into the test's temporary directory and installed by uv with
 
 from __future__ import annotations
 
+import base64
+import csv
 import hashlib
 import io
 import json
@@ -25,8 +27,43 @@ COMMIT = "c" * 40
 WHEEL_VERSION = "0.0.1+gccccccc"
 
 
+def test_windows_short_license_paths_keep_text_and_all_references(tmp_path: Path) -> None:
+    compact = load("compact_runtime")
+    info = tmp_path / "mobe-1.dist-info"
+    legal = info / "licenses/packaging/legal/wheel"
+    old = legal / "third-party/go/example__dep/example__dep__sub__LICENSE"
+    new = old.with_name("sub__LICENSE")
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"copyright\r\n")
+    notices = legal / "third-party-notices.md"
+    notices.write_text(old.relative_to(legal).as_posix(), encoding="utf-8")
+    metadata = info / "METADATA"
+    metadata.write_text(f"License-File: {old.relative_to(info / 'licenses').as_posix()}\n", encoding="utf-8")
+    record = info / "RECORD"
+    record.write_text("".join(f"{p.relative_to(tmp_path).as_posix()},,\n" for p in (notices, old, metadata, record)), encoding="utf-8")
+    compact._shorten_notices(tmp_path)
+    assert not old.exists() and new.read_bytes() == b"copyright\r\n"
+    assert notices.read_text(encoding="utf-8") == new.relative_to(legal).as_posix()
+    assert metadata.read_text(encoding="utf-8") == f"License-File: {new.relative_to(info / 'licenses').as_posix()}\n"
+    rows = {name: (digest, size) for name, digest, size in csv.reader(record.read_text(encoding="utf-8").splitlines())}
+    assert old.relative_to(tmp_path).as_posix() not in rows
+    for path in (notices, metadata, new):
+        data = path.read_bytes()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode("ascii")
+        assert rows[path.relative_to(tmp_path).as_posix()] == (f"sha256={digest}", str(len(data)))
+
+
 def _sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def test_windows_drops_only_removed_launcher_rows_from_record(tmp_path: Path) -> None:
+    info = tmp_path / "demo-1.dist-info"
+    info.mkdir()
+    record = info / "RECORD"
+    record.write_bytes(b"bin/demo.exe,,\nScripts/demo.exe,,\ndemo/bin/keep.py,,\ndemo-1.dist-info/RECORD,,\n")
+    load("compact_runtime")._prune_examples(tmp_path)
+    assert record.read_bytes() == b"demo/bin/keep.py,,\ndemo-1.dist-info/RECORD,,\n"
 
 
 def _member(archive: tarfile.TarFile, name: str, *, data: bytes = b"", mode: int = 0o644, kind: bytes = tarfile.REGTYPE, link: str = "") -> None:
@@ -288,6 +325,12 @@ def test_windows_target_stages_pbs_windows_layout_and_prunes(tmp_path: Path) -> 
     requirements = source / "requirements.txt"
     requirements.write_text(f"fakedep @ {dependency.as_uri()} --hash=sha256:{_sha(dependency.read_bytes())}\n", encoding="utf-8")
 
+    sdk = _wheel(source, "lark_oapi", "1.7.3", {"lark_oapi/__init__.py": b"X = 4\n", "lark_oapi/api/docs/__init__.py": b""})
+    colorama = _wheel(source, "colorama", "1.0", {"colorama/tests/test_it.py": b"", "colorama/__init__.py": b""})
+    pywin = _wheel(source, "pywin32", "312", {"win32/Demos/images/frowny.bmp": b"BM", "win32/test/win32rcparser/test.rc": b""})
+    with requirements.open("a", encoding="utf-8") as stream:
+        for name, dep in (("lark-oapi", sdk), ("colorama", colorama), ("pywin32", pywin)):
+            stream.write(f"{name} @ {dep.as_uri()} --hash=sha256:{_sha(dep.read_bytes())}\n")
     win_target = "x86_64-pc-windows-msvc"
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     lock["targets"][win_target]["sha256"] = _sha(data)
@@ -306,6 +349,19 @@ def test_windows_target_stages_pbs_windows_layout_and_prunes(tmp_path: Path) -> 
         offline=True,
     )
     assert manifest["target"] == win_target
+    site = out / "Lib/site-packages"
+    assert not (site / "colorama/tests").exists()
+    assert not (site / "win32/Demos").exists()
+    assert not (site / "win32/test").exists()
+    assert (site / "colorama/__init__.py").is_file()
+    assert "colorama/tests/" not in (site / "colorama-1.0.dist-info/RECORD").read_text(encoding="utf-8")
+    assert not (site / "lark_oapi").exists()
+    assert (site / "lark_oapi.pth").read_bytes() == b"lark_oapi.zip\n"
+    with zipfile.ZipFile(site / "lark_oapi.zip") as sdk_zip:
+        assert "lark_oapi/api/docs/__init__.py" in sdk_zip.namelist()
+        assert "lark_oapi/__init__.pyc" in sdk_zip.namelist()
+        assert all(entry.compress_type == zipfile.ZIP_STORED for entry in sdk_zip.infolist())
+    assert "Lib/site-packages/lark_oapi.zip" in manifest["files"]
     assert (out / "python.exe").is_file()
     assert (out / "python312.dll").is_file()
     assert (out / "DLLs" / "_ssl.pyd").is_file()

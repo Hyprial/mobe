@@ -483,20 +483,21 @@ def lark_ws_default_loop():
         asyncio.set_event_loop(previous)
 
 
-def _mp_noop() -> None:
-    """Spawn-warmup target; must live at module level to be picklable."""
-
-
 def _warm_multiprocessing_tracker() -> None:
     """Pay the spawn context's one-time descriptors (resource tracker pipe
     et al.) in this process before measurement; verified one-time: a second
-    spawn round trip adds nothing (card #77)."""
+    spawn round trip adds nothing (card #77).
+
+    A targetless process still starts the tracker. A target defined here
+    makes spawn import this conftest and repeat every warmup in the child,
+    consuming much of the nested pytest probe's 30-second budget.
+    """
 
     import multiprocessing
 
     try:
         context = multiprocessing.get_context("spawn")
-        process = context.Process(target=_mp_noop)
+        process = context.Process()
         process.start()
         process.join(timeout=10)
     except Exception:

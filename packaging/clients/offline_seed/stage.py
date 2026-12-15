@@ -42,6 +42,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
@@ -594,7 +595,18 @@ def stage(
             dest = wheels_root / wheel_file.name
             _require(not dest.exists() and not dest.is_symlink(), f"expanded wheel destination exists: {dest}")
             wheels_helper.expand_wheel(wheel_file, dest)
-            shutil.copy2(wheel_file, find_links_scratch / wheel_file.name)
+            dry_run_wheel = find_links_scratch / wheel_file.name
+            if wheel_file.name.startswith("lark_oapi-"):
+                compact = Path(__file__).resolve().parents[1] / "compact_runtime.py"
+                env = {key: value for key, value in os.environ.items() if not key.startswith("PYTHON")}
+                result = subprocess.run(
+                    [sys.executable, "-B", "-S", str(compact), str(dest)],
+                    env={**env, "PYTHONHASHSEED": "0"}, capture_output=True, text=True, check=False,
+                )
+                _require(result.returncode == 0, f"Lark ZIP staging failed: {result.stderr[-1000:]}")
+                wheels_helper.rebuild_wheel(dest, dry_run_wheel)
+            else:
+                shutil.copy2(wheel_file, dry_run_wheel)
 
         for helper_name in HELPER_FILES:
             target_helper = staging / helper_name

@@ -20,6 +20,23 @@ shared-install follow-ups:
   `verify_runtime.py` remain in use by those platforms. For the macOS smoke,
   `verify_runtime.py` supplies only its shared isolation and process helpers.
 
+## Desktop dependency layout
+
+Windows and the macOS offline seed run `compact_runtime.py` with Python 3.12
+after verifying the input wheels. The Lark SDK stays available offline. A
+relative `lark_oapi.pth` lets the interpreter load source and adjacent
+unchecked-hash bytecode directly from `lark_oapi.zip`. A new native or data
+file under the SDK stops staging for review. The distribution metadata and
+license files remain on disk. Stored ZIP entries leave compression to
+the outer NSIS installer or DMG. The seed import audit reads archived sources
+and the mounted DMG smoke imports the SDK in the offline installation.
+
+Windows staging also removes an explicit list of upstream test and example
+directories. It shortens duplicate Go module names in installed license
+filenames and updates the notice index, METADATA and RECORD. License text
+and the input wheel stay unchanged. The Windows NSIS hooks keep live status
+and progress without adding a details row for every resource.
+
 ## Verification status
 
 The commands below are operator procedures, not claims of completed real-world
