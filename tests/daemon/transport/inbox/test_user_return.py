@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.domain.messaging.inbox import (
-    DeliveryLifecycle, InboxMessage, InboxService, MemoryDeliveryTransport,
+    DeliveryLifecycle, DeliveryStatusEndpoint, InboxMessage, InboxService, MemoryDeliveryTransport,
     ZenohDeliveryTransport, ZenohInboxEndpoint,
 )
 from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
@@ -73,6 +73,30 @@ def test_user_return_uses_device_transport_and_committed_receipt(tmp_path):
         agent.close()
         respondent.close()
         requester.close()
+        right.close()
+        left.close()
+
+
+def test_retry_confirms_user_return_only_on_the_requesting_device(tmp_path):
+    endpoint = f"tcp/{IPv4Address(socket.INADDR_LOOPBACK)}:{_port()}"
+    left = ZenohTransport(ZenohConfig(listen=(endpoint,)))
+    right = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    receiver = InboxService(tmp_path / "recv.db", MemoryDeliveryTransport(), node_id=HERE)
+    status = DeliveryStatusEndpoint(left, receiver.delivery_status, holder=HERE)
+    transport = ZenohDeliveryTransport(right, _Presence(HERE), origin_node=THERE)
+    reply = replace(answer(), reply_device=HERE)
+    try:
+        time.sleep(0.5)
+        receiver.submit(question(), defer_direct=True)
+        assert not transport.ack_received(reply)
+        assert receiver.receive(answer(), require_original=True).acknowledged
+        assert not transport.ack_received(replace(reply, reply_device=THERE))
+        assert not transport.ack_received(replace(reply, reply_device=None))
+        assert not transport.ack_received(replace(reply, recipient=canonical_user_uri("u.ou_" + "b" * 32)))
+        assert transport.ack_received(reply)
+    finally:
+        status.close()
+        receiver.close()
         right.close()
         left.close()
 

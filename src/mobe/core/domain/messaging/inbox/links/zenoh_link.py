@@ -137,7 +137,14 @@ class ZenohDeliveryTransport:
         """Return only a recipient-held durable ACK for this exact message."""
 
         parsed = parse_agent_uri(message.recipient)
-        if parsed is None:
+        if parsed is not None:
+            recipient_holder = parsed[1].casefold()
+        elif (
+            message.reply_device and message.intent == "reply"
+            and is_user_id_segment(parse_user_uri(message.recipient) or "")
+        ):
+            recipient_holder = message.reply_device.casefold()
+        else:
             return False
         try:
             report = query_delivery_status(
@@ -149,7 +156,6 @@ class ZenohDeliveryTransport:
             )
         except Exception:  # noqa: BLE001 - a missed hint must not replace retry
             return False
-        recipient_holder = parsed[1].casefold()
         return any(
             record.message_id == message.message_id
             and record.sender == message.sender
