@@ -198,7 +198,7 @@
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进）；核实 2026-12-14 |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修复（v0.5.5.5，#304） |
 | KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 待核实 |
-| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 待核实 |
+| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 已修复（测试，unreleased (dev)） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式）；核实 2026-12-14 |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 已修复（v0.5.5.5，#275） |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 已修复（v0.5.5.5，#275） |
@@ -2871,12 +2871,14 @@
 
 ## KP-199 tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`
 
-- 决定：待核实
-- 核实依据：`tests/identity/devices/tailnet/test_retire_recovery.py:43-75` 的用例与 `LoopbackAuthority` 续接窗口未变且无修复提交。人为延迟 0.7 秒虽可复现 `NOT_SENT`，但首次 CI 未记录首个 `TransportClientError` 错误码与夹具连接计数，需复发时采集上述现场与窗口核实根因。
+- 决定：已修复（测试，unreleased (dev)）
+- 复发。2026-12-16，`dev` 的 `d5057d910d`，gate `49632705687` attempt 1，pytest (4) 作业 `152870755817` 与 JUnit `16925294747` 记录同一断言失败。两次 CI 均未记录首个传输错误码和夹具连接数，现场触发原因仍为 UNKNOWN。
+- 隔离复现。在该提交的 Linux 测试中，首次退役前延迟 0.7 秒，`LoopbackAuthority` 在入网后等了 0.5 秒便退出服务线程，只接收 1 个连接、1 个请求。随后客户端 TLS 握手超时，退役请求尚未发送，按 `contract/identity/transport-client.md` 返回 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`。只延迟重放也会错过续接窗口。
+- 修复。该用例让夹具等到后续连接就绪、达到 3 次会话上限或退出上下文。首次退役丢失应答时核对 `TRANSPORT_RESPONSE_UNKNOWN` / `UNKNOWN`、2 个连接和 2 个请求，重放后核对 3 个连接和 3 个请求，保留冻结目标、请求一致性和本地凭据不变的断言。退役和重放前分别注入 0.7 秒或 4.5 秒延迟均通过。其他用例的默认窗口与产品行为不变。
 
 - 现象：2026-12-06，#315 的 `tests/identity/devices/tailnet/test_retire_recovery.py::test_retire_unknown_replays_frozen_target_without_cleanup` 首次运行时，`remoteOutcome` 实得 `NOT_SENT`，断言期望 `UNKNOWN`。
 - 影响：`pytest (4)` 因唯一失败用例阻断合入。测试未执行后续重放与本地未清理断言；没有证据表明真实 tailnet 出现相同故障。
-- 规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
+- 原规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
 - 原决定：登记偶发，暂不改产品、测试窗口或门禁。隔离实验在首次退役前人为延迟 0.7 秒：`LoopbackAuthority` 的默认 0.5 秒续接窗口下只收到入网请求，实得 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`，复现同一断言。相同延迟、仅把夹具窗口设为 4 秒时，夹具收到退役请求，用例通过。该实验说明续接窗口能产生同样现象；首次 CI 未记录首个错误与夹具观察值，原因仍为 UNKNOWN。
 - 依据：#315 的 gate `47633744056` attempt 1，分片 4 job `146031963791`、JUnit `15981554046` 记录失败。同一 head `f5217b3d1d3d70829faf4f8d623ce4140fb85817`、同一 base 的 attempt 2，分片 4 job `146040842540` 及汇总 gate 通过，JUnit `15983355794` 记录同名用例通过。#314 的基线 `b100aa43e0eab41bdf901834e9c7ab8d61c5b4e7` 上同名用例通过（run `47632030599`）；#315 未改产品或该夹具。隔离运行退役恢复测试文件，19 项通过。
 - 负责人：身份与设备传输凭据线（tailnet 退役恢复；该测试的维护提交 `faf8a47632` 属于 `test(identity)`）。
