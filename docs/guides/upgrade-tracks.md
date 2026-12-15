@@ -86,7 +86,7 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 ### 自动升级
 
 - `settings.json` 的 `autoUpgrade`：脚本安装未显式设置时缺省**开**；
-  `mobe config set autoUpgrade false` 关闭。开发者安装恒为关，显式 `true` 也不生效。
+  `mobe config set autoUpgrade false` 关闭。开发者安装恒为关，修改开关返回 `INVALID_CONFIGURATION`。
   安装脚本不写 mobe home。settings.json 读不出时按关处理。
 - daemon 调度器每日 03:17 / 15:17（本地时间）起子进程安装新 wheel，安装时不重启，
   写下 pending restart；随后读 `top.snapshot`，没有 agent 处于打开的 turn

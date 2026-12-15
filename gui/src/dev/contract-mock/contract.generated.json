@@ -6050,6 +6050,122 @@
         }
       ]
     },
+    "autoupdate.configure": {
+      "path": "/daemon/request/autoupdate.configure",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "enabled": false
+          },
+          {
+            "track": "stable"
+          },
+          {
+            "enabled": true
+          }
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "enabled"
+            ],
+            "type": "object"
+          },
+          {
+            "required": [
+              "track"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "track": {
+            "enum": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "selectors": [
+        "track"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A confirmed write returns the effective update settings."
+      },
+      "examples": [
+        {
+          "description": "Disable scheduled upgrades for this home.",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "enabled": false
+          },
+          "result": {
+            "autoUpgradeEnabled": false,
+            "installKind": "script",
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Use stable on the next upgrade.",
+          "kind": "success",
+          "name": "stable",
+          "params": {
+            "track": "stable"
+          },
+          "result": {
+            "autoUpgradeEnabled": true,
+            "installKind": "script",
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "stable"
+          }
+        },
+        {
+          "description": "Only one setting per request.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Specify one setting."
+          },
+          "kind": "invalid-params",
+          "name": "combined",
+          "params": {
+            "enabled": true,
+            "track": "stable"
+          }
+        },
+        {
+          "description": "Developer installs are managed manually.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "Script install required."
+          },
+          "kind": "domain-error",
+          "name": "developer",
+          "params": {
+            "enabled": true
+          }
+        }
+      ]
+    },
     "autoupdate.history": {
       "path": "/daemon/request/autoupdate.history",
       "paramsSchema": {
@@ -6189,6 +6305,7 @@
             "active": false,
             "autoUpgradeEnabled": true,
             "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "installKind": "script",
             "lastExitCode": null,
             "lastRun": null,
             "lastSkipReason": null,
@@ -6204,6 +6321,12 @@
                 "minute": 0
               }
             ],
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "nightly",
             "trigger": "daemon"
           }
         },

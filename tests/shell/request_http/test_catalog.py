@@ -129,6 +129,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "routine.status",
         "workflow.list",
         "hosts",
+        "autoupdate.configure",
         "autoupdate.status",
         "daemon.status",
         "identity.users.list",

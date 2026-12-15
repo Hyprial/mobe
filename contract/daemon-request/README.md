@@ -505,6 +505,25 @@ On the private local operator IPC path, `message.query` with `view: inbox` and `
 
 `message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
 
+### Update preferences
+
+`autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
+and `supportedTracks` alongside scheduler observations. The daemon matches
+the running wheel to its installer receipt. Developer installations always
+report false, a null track and an empty list of choices.
+
+An admitted local operator can send `autoupdate.configure` once with exactly
+one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
+(a supported track shared by all homes on this installation). The result
+contains the four preference fields read back after the write. Changing tracks
+takes effect at the next upgrade. It never starts an upgrade or permits an
+automatic downgrade. The existing trigger stays IPC-only.
+
+Invalid shapes and unsupported tracks return `INVALID_ARGUMENT`. Developer
+installs reject writes with `UNSUPPORTED_CAPABILITY`. An unavailable store
+returns `SERVICE_UNAVAILABLE`. On `SUBMIT_OUTCOME_UNKNOWN` or a lost response,
+read status before deciding whether to submit another change.
+
 ### Regenerating clients
 
 A pull request that changes `contract/daemon-request/openapi.json` (a new,

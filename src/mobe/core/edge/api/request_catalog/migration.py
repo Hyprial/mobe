@@ -83,6 +83,7 @@ MIGRATED_METHODS = frozenset(
         'agent.start',
         'agent.stop',
         'agent.unblock',
+        'autoupdate.configure',
         'autoupdate.status',
         'doctor.model-catalog',
         'conversations.history',

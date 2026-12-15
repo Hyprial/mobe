@@ -29208,6 +29208,384 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/autoupdate.configure": {
+      "post": {
+        "operationId": "autoupdate.configure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "developer": {
+                  "description": "Developer installs are managed manually.",
+                  "summary": "developer",
+                  "value": {
+                    "enabled": true
+                  }
+                },
+                "disabled": {
+                  "description": "Disable scheduled upgrades for this home.",
+                  "summary": "disabled",
+                  "value": {
+                    "enabled": false
+                  }
+                },
+                "stable": {
+                  "description": "Use stable on the next upgrade.",
+                  "summary": "stable",
+                  "value": {
+                    "track": "stable"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "enabled": false
+                  },
+                  {
+                    "track": "stable"
+                  },
+                  {
+                    "enabled": true
+                  }
+                ],
+                "oneOf": [
+                  {
+                    "required": [
+                      "enabled"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "required": [
+                      "track"
+                    ],
+                    "type": "object"
+                  }
+                ],
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "track": {
+                    "enum": [
+                      "stable",
+                      "nightly",
+                      "internal"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "autoUpgradeEnabled": false,
+                      "installKind": "script",
+                      "supportedTracks": [
+                        "stable",
+                        "nightly",
+                        "internal"
+                      ],
+                      "track": "nightly"
+                    },
+                    {
+                      "autoUpgradeEnabled": true,
+                      "installKind": "script",
+                      "supportedTracks": [
+                        "stable",
+                        "nightly",
+                        "internal"
+                      ],
+                      "track": "stable"
+                    }
+                  ],
+                  "properties": {
+                    "autoUpgradeEnabled": {
+                      "type": "boolean"
+                    },
+                    "installKind": {
+                      "enum": [
+                        "script",
+                        "developer-local",
+                        "developer-index",
+                        "developer-vcs"
+                      ],
+                      "type": "string"
+                    },
+                    "supportedTracks": {
+                      "items": {
+                        "enum": [
+                          "stable",
+                          "nightly",
+                          "internal"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "track": {
+                      "enum": [
+                        "stable",
+                        "nightly",
+                        "internal",
+                        null
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "installKind",
+                    "track",
+                    "supportedTracks",
+                    "autoUpgradeEnabled"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "autoupdate.configure result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_RESTORING"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "UNSUPPORTED_CAPABILITY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SERVICE_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SUBMIT_OUTCOME_UNKNOWN"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_ERROR"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_NOT_READY"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.autoupdate: autoupdate.configure",
+        "tags": [
+          "daemon.autoupdate"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A confirmed write returns the effective update settings."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Disable scheduled upgrades for this home.",
+            "kind": "success",
+            "name": "disabled",
+            "params": {
+              "enabled": false
+            },
+            "result": {
+              "autoUpgradeEnabled": false,
+              "installKind": "script",
+              "supportedTracks": [
+                "stable",
+                "nightly",
+                "internal"
+              ],
+              "track": "nightly"
+            }
+          },
+          {
+            "description": "Use stable on the next upgrade.",
+            "kind": "success",
+            "name": "stable",
+            "params": {
+              "track": "stable"
+            },
+            "result": {
+              "autoUpgradeEnabled": true,
+              "installKind": "script",
+              "supportedTracks": [
+                "stable",
+                "nightly",
+                "internal"
+              ],
+              "track": "stable"
+            }
+          },
+          {
+            "description": "Only one setting per request.",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "Specify one setting."
+            },
+            "kind": "invalid-params",
+            "name": "combined",
+            "params": {
+              "enabled": true,
+              "track": "stable"
+            }
+          },
+          {
+            "description": "Developer installs are managed manually.",
+            "error": {
+              "code": "UNSUPPORTED_CAPABILITY",
+              "message": "Script install required."
+            },
+            "kind": "domain-error",
+            "name": "developer",
+            "params": {
+              "enabled": true
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/autoupdate.history": {
       "post": {
         "operationId": "autoupdate.history",
@@ -29610,6 +29988,7 @@
                       "active": false,
                       "autoUpgradeEnabled": true,
                       "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                      "installKind": "script",
                       "lastExitCode": null,
                       "lastRun": null,
                       "lastSkipReason": null,
@@ -29625,6 +30004,12 @@
                           "minute": 0
                         }
                       ],
+                      "supportedTracks": [
+                        "stable",
+                        "nightly",
+                        "internal"
+                      ],
+                      "track": "nightly",
                       "trigger": "daemon"
                     }
                   ],
@@ -29640,6 +30025,15 @@
                     },
                     "environmentPathDigest": {
                       "pattern": "^[a-f0-9]{64}$",
+                      "type": "string"
+                    },
+                    "installKind": {
+                      "enum": [
+                        "script",
+                        "developer-local",
+                        "developer-index",
+                        "developer-vcs"
+                      ],
                       "type": "string"
                     },
                     "lastError": {
@@ -29728,6 +30122,29 @@
                       },
                       "type": "array"
                     },
+                    "supportedTracks": {
+                      "items": {
+                        "enum": [
+                          "stable",
+                          "nightly",
+                          "internal"
+                        ],
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "track": {
+                      "enum": [
+                        "stable",
+                        "nightly",
+                        "internal",
+                        null
+                      ],
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "trigger": {
                       "const": "daemon"
                     }
@@ -29746,7 +30163,10 @@
                     "lastExitCode",
                     "autoUpgradeEnabled",
                     "lastSkipReason",
-                    "lastRun"
+                    "lastRun",
+                    "installKind",
+                    "track",
+                    "supportedTracks"
                   ],
                   "type": "object"
                 }
@@ -29879,6 +30299,7 @@
               "active": false,
               "autoUpgradeEnabled": true,
               "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+              "installKind": "script",
               "lastExitCode": null,
               "lastRun": null,
               "lastSkipReason": null,
@@ -29894,6 +30315,12 @@
                   "minute": 0
                 }
               ],
+              "supportedTracks": [
+                "stable",
+                "nightly",
+                "internal"
+              ],
+              "track": "nightly",
               "trigger": "daemon"
             }
           },
@@ -127496,6 +127923,216 @@
       "errors": [
         {
           "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_RESTORING",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "UNSUPPORTED_CAPABILITY",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SERVICE_UNAVAILABLE",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SUBMIT_OUTCOME_UNKNOWN",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_ERROR",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "DAEMON_NOT_READY",
+          "dataSchema": null,
+          "description": ""
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "autoupdate.configure"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "autoupdate.configure",
+      "owner": "daemon.autoupdate",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "enabled"
+            ],
+            "type": "object"
+          },
+          {
+            "required": [
+              "track"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "track": {
+            "enum": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "autoUpgradeEnabled": {
+            "type": "boolean"
+          },
+          "installKind": {
+            "enum": [
+              "script",
+              "developer-local",
+              "developer-index",
+              "developer-vcs"
+            ],
+            "type": "string"
+          },
+          "supportedTracks": {
+            "items": {
+              "enum": [
+                "stable",
+                "nightly",
+                "internal"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "track": {
+            "enum": [
+              "stable",
+              "nightly",
+              "internal",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "installKind",
+          "track",
+          "supportedTracks",
+          "autoUpgradeEnabled"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A confirmed write returns the effective update settings."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Disable scheduled upgrades for this home.",
+          "kind": "success",
+          "name": "disabled",
+          "params": {
+            "enabled": false
+          },
+          "result": {
+            "autoUpgradeEnabled": false,
+            "installKind": "script",
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "nightly"
+          }
+        },
+        {
+          "description": "Use stable on the next upgrade.",
+          "kind": "success",
+          "name": "stable",
+          "params": {
+            "track": "stable"
+          },
+          "result": {
+            "autoUpgradeEnabled": true,
+            "installKind": "script",
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "stable"
+          }
+        },
+        {
+          "description": "Only one setting per request.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Specify one setting."
+          },
+          "kind": "invalid-params",
+          "name": "combined",
+          "params": {
+            "enabled": true,
+            "track": "stable"
+          }
+        },
+        {
+          "description": "Developer installs are managed manually.",
+          "error": {
+            "code": "UNSUPPORTED_CAPABILITY",
+            "message": "Script install required."
+          },
+          "kind": "domain-error",
+          "name": "developer",
+          "params": {
+            "enabled": true
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
@@ -127803,6 +128440,15 @@
             "pattern": "^[a-f0-9]{64}$",
             "type": "string"
           },
+          "installKind": {
+            "enum": [
+              "script",
+              "developer-local",
+              "developer-index",
+              "developer-vcs"
+            ],
+            "type": "string"
+          },
           "lastError": {
             "type": [
               "string",
@@ -127889,6 +128535,29 @@
             },
             "type": "array"
           },
+          "supportedTracks": {
+            "items": {
+              "enum": [
+                "stable",
+                "nightly",
+                "internal"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "track": {
+            "enum": [
+              "stable",
+              "nightly",
+              "internal",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "trigger": {
             "const": "daemon"
           }
@@ -127907,7 +128576,10 @@
           "lastExitCode",
           "autoUpgradeEnabled",
           "lastSkipReason",
-          "lastRun"
+          "lastRun",
+          "installKind",
+          "track",
+          "supportedTracks"
         ],
         "type": "object"
       },
@@ -127925,6 +128597,7 @@
             "active": false,
             "autoUpgradeEnabled": true,
             "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "installKind": "script",
             "lastExitCode": null,
             "lastRun": null,
             "lastSkipReason": null,
@@ -127940,6 +128613,12 @@
                 "minute": 0
               }
             ],
+            "supportedTracks": [
+              "stable",
+              "nightly",
+              "internal"
+            ],
+            "track": "nightly",
             "trigger": "daemon"
           }
         },
