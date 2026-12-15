@@ -87,8 +87,11 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
       setLastGoodProviders(null);
       setStaleExpanded(new Set());
     }
-    setSelection(null);
   }, [model.gateway, model.providers]);
+
+  useEffect(() => {
+    setSelection(null);
+  }, [directory, model.gateway]);
 
   const handleUnavailable = useCallback((subject: string, source: string) => {
     notifyUnavailable(subject, { source });
