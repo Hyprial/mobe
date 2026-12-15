@@ -55,7 +55,7 @@
 | KP-046 | B6 基线的本地 HTTP 夹具返回空响应 | 待核实 |
 | KP-047 | agent teleport 首版不做对端认证，依赖尚未实现的 Zenoh ACL | 不修（首版，Allen 2026-11-12）；后续由 Zenoh ACL 拦截；核实 2026-12-14 |
 | KP-048 | OrgFS 定时同步的 Zenoh 查询导致 pytest worker 原生崩溃 | 待核实 |
-| KP-049 | GUI 自动升级只有状态查询，暂无配置入口 | 登记，待确认升级旅程；核实 2026-12-14 |
+| KP-049 | GUI 自动升级只有状态查询，暂无配置入口 | 已修复（#935、#939，2026-12-15） |
 | KP-050 | macOS 上 Playwright 缓存脚本的 Linux 测试失败 | 保留 Linux CI 配置，待跨平台核验；核实 2026-12-14 |
 | KP-051 | adapter 旧 CLI 测试直接构造空 Typer 入口 | 已过时（绑定测试已退役，归档 #3119） |
 | KP-052 | GUI 创建页的 provider 范围不等于完整启动组合 | 已过时（旧创建页已删除，#569） |
@@ -943,14 +943,11 @@
 
 ## KP-049 GUI 自动升级只有状态查询，暂无配置入口
 
-- 决定：登记，待确认升级旅程；核实 2026-12-14
-- 核实依据：`gui/src/features/settings/impl/updates/updates-view-model.ts:96` 仍仅通过 `autoupdate.status` 只读展示「自动升级」开关状态，GUI 仍无修改 `autoUpgrade` 的配置入口，仍需经 CLI `mobe config set autoUpgrade` 配置。
-
-- 现象：`autoupdate.status` 已接入设备页；每日计划是本机时间 03:17/15:17 的调度时刻，是否执行仍由 `autoUpgrade` 控制。GUI 未提供对应设置入口。
-- 影响：用户可以查看开关和计划，不能在 GUI 改自动升级开关；计划存在不代表自动升级已开启。
-- 规避：保持只读，不从状态读取触发升级。现有 CLI `mobe config set autoUpgrade true/false` 是配置能力，本轮没有执行。
-- 原决定：按用户 2026-11-12 要求记录，后续确认升级旅程再做 GUI 设置，不顺带加入本轮登录/初始化开发。
-- 依据：`src/mobe/core/app/autoupdate/__init__.py`、`gui/src/features/settings/impl/UpgradeStatusSection.tsx`、统一旅程对账。
+- 决定：已修复（2026-12-15）。[daemon 与契约 #935](/../../pull/935) 和 [GUI 设置 #939](/../../pull/939) 落实新的产品决定，取代 2026-11-12 的暂缓安排。
+- 使用方式：在「设备 → 这台设备的设置 → 服务更新与迁移记录」中，脚本安装可选择更新轨道、开关自动升级。轨道由同一安装的所有配置目录共享，下次升级生效，不自动降级。开关只作用于当前配置目录。开发者安装按原安装方式手动更新（见 KP-251）。
+- 验证：隔离的 `mobe gui` 与 `mobe gui dev` 连接真实测试 daemon，以临时 wheel 元数据及安装回执验证单项写入、刷新持久化、CLI 换轨与开关读回。开发者 checkout 只读。未执行实际升级或降级。回执不明时先刷新，页面不会自动重发。
+- 依据：`autoupdate.status`、`autoupdate.configure`、`gui/src/features/settings/impl/updates/UpdatesView.tsx` 和 [升级轨道指南](../guides/upgrade-tracks.md#自动升级)。
+- 原现象（2026-12-14 核实）：GUI 只能查询调度和开关状态，设置自动升级需通过 CLI。2026-11-12 决定登记问题并暂缓 GUI 配置。
 - 负责人：GUI 设备页及 daemon 自动升级维护者。
 
 

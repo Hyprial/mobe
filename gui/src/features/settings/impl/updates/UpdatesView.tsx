@@ -5,8 +5,8 @@
  *   presentation, so it stays in the view.
  */
 import type { ReactNode } from 'react';
-import { Button, InfoTip, Notice } from '../../../../components/primitives';
-import type { Problem, UpdatesActions, UpdatesViewModel } from './updates-view-model';
+import { Button, InfoTip, Notice, Select, Switch } from '../../../../components/primitives';
+import type { AutoupdateModel, Problem, UpdatesActions, UpdatesViewModel } from './updates-view-model';
 
 export interface UpdatesViewProps {
   readonly onReadHistory?: () => void;
@@ -41,16 +41,58 @@ function focusStep(anchor: string): void {
   row?.focus();
 }
 
+function UpdatePreferences({ model, onConfigure }: {
+  readonly model: Extract<AutoupdateModel, { kind: 'ready' }>;
+  readonly onConfigure: UpdatesActions['onConfigure'];
+}) {
+  if (model.developer) return <p className="device-updates__hint">当前为开发者安装。请按原安装方式手动更新。</p>;
+  const { preferences, write } = model;
+  if (!preferences || !onConfigure) return null;
+  const disabled = write === 'saving' || write === 'unknown';
+  return (
+    <div className="device-updates">
+      <div className="device-updates__row">
+        <label htmlFor="update-track">更新轨道</label>
+        <Select
+          id="update-track" aria-describedby="update-track-help"
+          value={preferences.track}
+          options={preferences.tracks.map((track) => ({ value: track, label: track }))}
+          disabled={disabled}
+          onValueChange={(next) => {
+            const track = preferences.tracks.find((item) => item === next);
+            if (track && track !== preferences.track) onConfigure({ track });
+          }}
+        />
+      </div>
+      <p id="update-track-help">共用此安装的所有配置目录都使用该轨道。下次升级生效，不会自动降级。</p>
+      <div className="device-updates__row">
+        <span>自动升级</span>
+        <Switch label="自动升级" hideLabel checked={preferences.enabled} disabled={disabled}
+          onChange={(enabled) => onConfigure({ enabled })} />
+      </div>
+      <p>仅影响当前配置目录的计划升级。</p>
+      {write === 'saving' && <p role="status">正在保存…</p>}
+      {write === 'failed' && <Notice tone="warning" title="更新设置保存失败">请检查本机服务和操作权限后重试。</Notice>}
+      {write === 'unknown' && <Notice tone="warning" title="保存结果未知">请刷新核对后再修改。</Notice>}
+    </div>
+  );
+}
+
 export function UpdatesView({ model, actions, onReadHistory }: UpdatesViewProps) {
   const { autoupdate, steps, history } = model;
   return (
     <div className="device-page">
       {autoupdate ? (
-        <Block title="自动更新" busy={autoupdate.kind === 'loading'} onRefresh={actions.onRefreshAutoupdate}>
+        <Block
+          title="自动更新"
+          busy={autoupdate.kind === 'loading' || (autoupdate.kind === 'ready' && autoupdate.write === 'saving')}
+          onRefresh={actions.onRefreshAutoupdate}
+        >
           {autoupdate.kind === 'loading' ? <p role="status">正在读取…</p> : null}
           {autoupdate.kind === 'problem' ? <ProblemNotice problem={autoupdate.problem} /> : null}
           {autoupdate.kind === 'ready' ? (
             <>
+              <UpdatePreferences model={autoupdate} onConfigure={actions.onConfigure} />
               <dl className="device-facts">
                 {autoupdate.rows.map((row) => (
                   <div key={row.label}>

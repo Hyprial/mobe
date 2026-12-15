@@ -8,8 +8,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError } from '../../../../client';
-import type { DeviceApis } from '../api/device-apis';
-import { toUpdatesViewModel, type Loaded, type UpdatesActions, type UpdatesViewModel } from './updates-view-model';
+import type { DeviceApis, UpdateChange } from '../api/device-apis';
+import { toUpdatesViewModel, type Loaded, type UpdatesActions, type UpdatesViewModel, type WriteState } from './updates-view-model';
 
 const NOT_READY = new Set(['HTTP_NOT_READY', 'DAEMON_NOT_READY', 'DAEMON_RESTORING']);
 
@@ -23,7 +23,7 @@ function useBlock<T>(read: ((signal?: AbortSignal) => Promise<T>) | undefined, n
   const [state, setState] = useState<Loaded<T> | null>(read ? { kind: 'loading' } : null);
   const generation = useRef(0);
   const pending = useRef<AbortController | null>(null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (preserve = false) => {
     if (!read) {
       setState(null);
       return;
@@ -32,12 +32,17 @@ function useBlock<T>(read: ((signal?: AbortSignal) => Promise<T>) | undefined, n
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
-    setState({ kind: 'loading' });
+    if (!preserve) setState({ kind: 'loading' });
     try {
       const value = await read(controller.signal);
-      if (current === generation.current && !controller.signal.aborted) setState({ kind: 'ready', value });
+      if (current === generation.current && !controller.signal.aborted) {
+        setState({ kind: 'ready', value });
+        return value;
+      }
     } catch (error) {
-      if (current === generation.current && !controller.signal.aborted) setState({ kind: failureKind(error, notReady) });
+      if (!preserve && current === generation.current && !controller.signal.aborted) {
+        setState({ kind: failureKind(error, notReady) });
+      }
     }
   }, [read, notReady]);
   useEffect(() => {
@@ -50,16 +55,55 @@ function useBlock<T>(read: ((signal?: AbortSignal) => Promise<T>) | undefined, n
   return { state, refresh };
 }
 
+function matches(change: UpdateChange, value: { track: string | null; autoUpgradeEnabled: boolean | null }) {
+  return 'enabled' in change ? value.autoUpgradeEnabled === change.enabled : value.track === change.track;
+}
+
 export function useUpdatesController(
   apis: DeviceApis,
 ): { readonly model: UpdatesViewModel; readonly actions: UpdatesActions } {
   const autoupdate = useBlock(apis.autoupdate, true);
   const steps = useBlock(apis.steps, false);
   const history = useBlock(apis.history, false);
+  const [write, setWrite] = useState<WriteState>('idle');
+  const active = useRef<UpdateChange | null>(null);
+  const configureUpdate = apis.autoupdate ? apis.configureUpdate : undefined;
+  useEffect(() => {
+    setWrite('idle');
+    return () => { active.current = null; };
+  }, [apis.autoupdate, configureUpdate]);
+
+  async function configure(change: UpdateChange) {
+    if (!configureUpdate || active.current || write === 'unknown') return;
+    active.current = change;
+    setWrite('saving');
+    try {
+      const receipt = await configureUpdate(change);
+      if (active.current !== change) return;
+      const current = await autoupdate.refresh(true);
+      if (active.current !== change) return;
+      setWrite(current && matches(change, receipt) && matches(change, current) ? 'idle' : 'unknown');
+    } catch (error) {
+      if (active.current !== change) return;
+      const unknown = !(error instanceof ClientError) || error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN';
+      setWrite(unknown ? 'unknown' : 'failed');
+    } finally {
+      if (active.current === change) active.current = null;
+    }
+  }
+
   return {
-    model: toUpdatesViewModel({ autoupdate: autoupdate.state, steps: steps.state, history: history.state }),
+    model: toUpdatesViewModel({
+      autoupdate: autoupdate.state, steps: steps.state, history: history.state,
+      write: configureUpdate ? write : undefined,
+    }),
     actions: {
-      onRefreshAutoupdate: () => void autoupdate.refresh(),
+      onConfigure: configureUpdate ? configure : undefined,
+      onRefreshAutoupdate: () => {
+        if (active.current) return;
+        setWrite('idle');
+        void autoupdate.refresh();
+      },
       onRefreshSteps: () => void steps.refresh(),
       onRefreshHistory: () => void history.refresh(),
     },
