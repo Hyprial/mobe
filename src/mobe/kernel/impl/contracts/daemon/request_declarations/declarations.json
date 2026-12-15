@@ -12173,6 +12173,97 @@
     "params": {}
    },
    {
+    "description": "Read the local model directory for display.",
+    "kind": "success",
+    "name": "directory",
+    "params": {
+     "includeDirectory": true
+    },
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": true,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ],
+     "directory": {
+      "groups": [
+       {
+        "id": "group/work",
+        "name": "Work"
+       }
+      ],
+      "presets": [
+       {
+        "added": true,
+        "category": "vendor",
+        "icon": "deepseek-color",
+        "name": "Example API",
+        "provider": "example"
+       }
+      ],
+      "providers": [
+       {
+        "fallback": [
+         "group/work"
+        ],
+        "hasKey": true,
+        "mode": "selected",
+        "models": [
+         {
+          "context": 8192,
+          "id": "demo",
+          "name": "Demo",
+          "on": true
+         }
+        ],
+        "name": "Example API",
+        "provider": "example",
+        "ready": true,
+        "subscription": false,
+        "unlisted": false
+       }
+      ]
+     }
+    }
+   },
+   {
     "description": "Local grant ownership cannot be determined.",
     "error": {
      "code": "PROVIDER_STORE_UNAVAILABLE",
@@ -87237,7 +87328,11 @@
    "owner": "daemon.provider-accounts",
    "paramsSchema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "includeDirectory": {
+      "type": "boolean"
+     }
+    },
     "required": [],
     "type": "object"
    },
@@ -87352,6 +87447,212 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "directory": {
+      "additionalProperties": false,
+      "properties": {
+       "groups": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "context": {
+           "maximum": 9007199254740991,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "id": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "output": {
+           "maximum": 9007199254740991,
+           "minimum": 1,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "id",
+          "name"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "presets": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "added": {
+           "type": "boolean"
+          },
+          "category": {
+           "enum": [
+            "vendor",
+            "relay",
+            "local",
+            "remote",
+            "partner"
+           ]
+          },
+          "icon": {
+           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+           "type": "string"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "provider": {
+           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+           "type": "string"
+          }
+         },
+         "required": [
+          "provider",
+          "name"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "providers": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "fallback": {
+           "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "hasKey": {
+           "type": "boolean"
+          },
+          "host": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "keyOptional": {
+           "type": "boolean"
+          },
+          "listOff": {
+           "type": "boolean"
+          },
+          "mode": {
+           "enum": [
+            "all",
+            "selected",
+            "usage",
+            "best",
+            "free"
+           ]
+          },
+          "models": {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "context": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+             },
+             "efforts": {
+              "items": {
+               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+             },
+             "images": {
+              "type": "boolean"
+             },
+             "name": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+             },
+             "noAPI": {
+              "type": "boolean"
+             },
+             "on": {
+              "type": "boolean"
+             },
+             "output": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+             }
+            },
+            "required": [
+             "id",
+             "name",
+             "on"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "protocols": {
+           "items": {
+            "enum": [
+             "chat",
+             "responses",
+             "anthropic",
+             "gemini",
+             "decide"
+            ]
+           },
+           "type": "array"
+          },
+          "provider": {
+           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+           "type": "string"
+          },
+          "ready": {
+           "type": "boolean"
+          },
+          "subscription": {
+           "type": "boolean"
+          },
+          "unlisted": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "provider",
+          "name",
+          "subscription"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "providers",
+       "presets"
+      ],
+      "type": "object"
      }
     },
     "required": [
