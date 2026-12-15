@@ -41,6 +41,7 @@ from mobe.core.domain.cells.kinds.user.device import (
 )
 
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, make_tailnet_service
+from tests.support.org_keys import create_params, org_key
 
 OWNER = "owner@example"
 NODE_ID = "node-a"
@@ -111,23 +112,23 @@ def app(tmp_path: Path) -> _FakeApp:
 
 
 def test_ipc_org_create_and_network_round_trip(app: _FakeApp) -> None:
-    created = ipc_org_create(app, {"org": "group-acme"})
-    assert created["org"] == "group-acme"
+    created = ipc_org_create(app, create_params(org_key("acme")))
+    assert created["org"] == org_key("acme")
     assert created["devicePublished"] is True
     spaces = {space.name: space for space in app._runtime.facade.spaces()}
-    assert set(spaces) == {"group-acme", "group-acme-acl"}
-    assert created["spaceId"] == spaces["group-acme"].space_id
-    assert created["aclSpaceId"] == spaces["group-acme-acl"].space_id
-    assert spaces["group-acme-acl"].owner == f"user:{OWNER}"
+    assert set(spaces) == {org_key("acme"), org_key("acme") + "-acl"}
+    assert created["spaceId"] == spaces[org_key("acme")].space_id
+    assert created["aclSpaceId"] == spaces[org_key("acme") + "-acl"].space_id
+    assert spaces[org_key("acme") + "-acl"].owner == f"user:{OWNER}"
     policy, _version = app._runtime.facade.read_text(
         created["aclSpaceId"], "policy/role-grants.json"
     )
     assert '"role":"owner"' in policy
 
     view = ipc_org_network(app, {})
-    assert view["orgs"] == ["group-acme"]
-    assert [device["deviceId"] for device in view["directory"]["group-acme"]] == [NODE_ID]
-    assert "address" not in view["directory"]["group-acme"][0]
+    assert view["orgs"] == [org_key("acme")]
+    assert [device["deviceId"] for device in view["directory"][org_key("acme")]] == [NODE_ID]
+    assert "address" not in view["directory"][org_key("acme")][0]
     assert view["mappedPeers"] == []
     assert view["sidecar"]["policy"] == "auto"
     assert view["self"] == {
@@ -153,15 +154,15 @@ def test_ipc_org_create_translates_membership_initialization_errors(app, failure
     else:
         app._forwarding_supervisor.failures[failure] = code
     with pytest.raises(DaemonRequestError) as caught:
-        ipc_org_create(app, {'org': 'group-acme'})
+        ipc_org_create(app, create_params(org_key("acme")))
     assert caught.value.code == code
     assert app._forwarding_supervisor.tailnets == {}
 
 
 def test_ipc_org_network_presence_cannot_remove_orgfs_devices(app: _FakeApp) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     OrgFsDirectoryStore(app._runtime.facade).put_device(
-        "group-acme",
+        org_key("acme"),
         DirectoryDevice(
             device_id="node-b",
             owner=OWNER,
@@ -175,7 +176,7 @@ def test_ipc_org_network_presence_cannot_remove_orgfs_devices(app: _FakeApp) -> 
 
     view = ipc_org_network(app, {})
 
-    devices = view["directory"]["group-acme"]
+    devices = view["directory"][org_key("acme")]
     assert [device["deviceId"] for device in devices] == [NODE_ID, "node-b"]
     assert {device["presence"] for device in devices} == {"unknown"}
     assert view["mappedPeers"] == []
@@ -190,7 +191,7 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
     monkeypatch.setattr(directory_module.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(directory_module, "_INVALID_DEVICE_QUIET_SECONDS", 10.0)
     monkeypatch.setattr(directory_module, "_INVALID_DEVICE_RETRY_MAX_SECONDS", 20.0)
-    created = ipc_org_create(app, {"org": "group-acme"})
+    created = ipc_org_create(app, create_params(org_key("acme")))
     path = f"directory/devices/{OWNER}/{NODE_ID}.json"
     app._runtime.facade.write_text(created["spaceId"], path, "not json")
     node = app._runtime.facade.stat(created["spaceId"], path)
@@ -207,7 +208,7 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
 
     def scan():
         # The network view owns directory diagnostics, not candidate selection.
-        assert ipc_org_network(app, {})["directory"]["group-acme"] == []
+        assert ipc_org_network(app, {})["directory"][org_key("acme")] == []
 
     scan()
     clock[0] = 105.0
@@ -238,7 +239,7 @@ def test_directory_discovery_quarantines_invalid_version_across_service_builds(
 def test_ipc_org_network_keeps_sidecar_when_directory_scan_hangs(
     app: _FakeApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
 
     def hung_scan(
         _store: OrgFsDirectoryStore, _org: str
@@ -259,9 +260,9 @@ def test_ipc_org_network_keeps_sidecar_when_directory_scan_hangs(
 
 
 def test_ipc_org_invite_rejects_a_named_recipient(app: _FakeApp) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     with pytest.raises(DaemonRequestError) as raised:
-        ipc_org_invite(app, {"org": "group-acme", "user": "bob"})
+        ipc_org_invite(app, {"org": org_key("acme"), "user": "bob"})
     assert raised.value.code == "INVALID_ARGUMENT"
 
 
@@ -278,7 +279,7 @@ def test_ipc_org_member_mutations_reject_invalid_user_before_orgfs_side_effect(
     handler: Any,
     side_effect_method: str,
 ) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     facade = app._require_orgfs_runtime().facade
     called = False
 
@@ -289,7 +290,7 @@ def test_ipc_org_member_mutations_reject_invalid_user_before_orgfs_side_effect(
 
     monkeypatch.setattr(facade, side_effect_method, forbidden)
     with pytest.raises(DaemonRequestError) as raised:
-        handler(app, {"org": "group-acme", "user": "a:b"})
+        handler(app, {"org": org_key("acme"), "user": "a:b"})
 
     assert raised.value.code == "INVALID_ARGUMENT"
     assert called is False
@@ -302,16 +303,16 @@ def test_ipc_org_network_rejects_non_string_org(app: _FakeApp) -> None:
 
 
 def test_ipc_org_create_rejects_bad_names(app: _FakeApp) -> None:
-    for bad in ("Not A Name", "acme", "org-acme"):
+    for bad in ("", "  ", "control\x00character"):
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_create(app, {"org": bad})
+            ipc_org_create(app, {**create_params(org_key("acme")), "name": bad})
         assert raised.value.code == "INVALID_ARGUMENT"
-        assert "group-" in str(raised.value)
+    assert not app._runtime.facade.spaces()
 
 
 def test_ipc_org_network_unknown_org_is_a_typed_error(app: _FakeApp) -> None:
     with pytest.raises(DaemonRequestError) as raised:
-        ipc_org_network(app, {"org": "group-nosuchorg"})
+        ipc_org_network(app, {"org": org_key("nosuchorg")})
     assert raised.value.code == "unknown-space"
 
 
@@ -319,11 +320,11 @@ def test_ipc_org_network_unknown_org_is_a_typed_error(app: _FakeApp) -> None:
 
 
 def test_ipc_org_list_reports_the_created_org(app: _FakeApp) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
 
     result = ipc_org_list(app, {})
 
-    assert [item["org"] for item in result["orgs"]] == ["group-acme"]
+    assert [item["org"] for item in result["orgs"]] == [org_key("acme")]
     item = result["orgs"][0]
     assert item["role"] == "owner"
     assert item["devices"] == 1
@@ -334,7 +335,7 @@ def test_ipc_org_list_reports_the_created_org(app: _FakeApp) -> None:
 def test_ipc_org_list_distinguishes_unreadable_membership(
     app: _FakeApp, monkeypatch: pytest.MonkeyPatch, role: str | None,
 ) -> None:
-    created = ipc_org_create(app, {"org": "group-acme"})
+    created = ipc_org_create(app, create_params(org_key("acme")))
     space_id = created["spaceId"]
     facade = app._runtime.facade
     if role != "owner":
@@ -371,9 +372,9 @@ def test_ipc_org_list_distinguishes_unreadable_membership(
 def test_ipc_org_list_projects_roles_from_the_selected_space(
     app: _FakeApp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    space_id = ipc_org_create(app, {"org": "group-acme"})["spaceId"]
+    space_id = ipc_org_create(app, create_params(org_key("acme")))["spaceId"]
     facade = app._runtime.facade
-    same_name = facade.create_space("group-acme")
+    same_name = facade.create_space(org_key("acme"))
     app.owner = "bob@example"
     facade.invite(same_name.space_id, f"user:{app.owner}", "rw")
     snapshot = facade.spaces()
@@ -396,54 +397,52 @@ def test_ipc_org_list_projects_roles_from_the_selected_space(
     assert row["spaceId"] == space_id
     assert row["role"] is None
 
-    with pytest.raises(DaemonRequestError) as ambiguous:
-        ipc_org_list(app, {})
-    assert ambiguous.value.code == "ambiguous-space"
+    assert ipc_org_list(app, {})["orgs"] == [row]
 
 
 def test_ipc_org_list_includes_read_only_members_without_granting_writes(app: _FakeApp) -> None:
-    created = ipc_org_create(app, {"org": "group-acme"})
+    created = ipc_org_create(app, create_params(org_key("acme")))
     facade = app._runtime.facade
     facade.invite(created["spaceId"], "user:bob@example", "ro")
     app.owner = "bob@example"
 
     with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_leave(app, {"org": "group-acme"})
+        ipc_org_leave(app, {"org": org_key("acme")})
     assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
     assert ipc_org_list(app, {})["orgs"][0]["role"] == "member"
 
 
 def test_ipc_authority_leave_refuses_without_changing_local_state(app: _FakeApp) -> None:
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     for confirmed in (False, True):
         with pytest.raises(DaemonRequestError) as refused:
-            ipc_org_leave(app, {"org": "group-acme", "confirmed": confirmed})
+            ipc_org_leave(app, {"org": org_key("acme"), "confirmed": confirmed})
         assert refused.value.code == (
             "REMOVAL_CONFIRMATION_STALE" if confirmed else "LAST_AUTHORITY_REFUSED")
     assert ipc_org_list(app, {})["leftOrgs"] == []
-    assert [row["org"] for row in ipc_org_list(app, {})["orgs"]] == ["group-acme"]
+    assert [row["org"] for row in ipc_org_list(app, {})["orgs"]] == [org_key("acme")]
 
 
 def test_ipc_org_remove_and_delete_round_trip(app: _FakeApp) -> None:
-    created = ipc_org_create(app, {"org": "group-acme"})
+    created = ipc_org_create(app, create_params(org_key("acme")))
     fs = app._require_orgfs_runtime().facade
     fs.invite(created["spaceId"], "user:bob@example", "rw")
     fs.invite(created["aclSpaceId"], "user:bob@example", "ro")
 
-    pending = ipc_org_remove(app, {"org": "group-acme", "user": "user:bob@example"})
+    pending = ipc_org_remove(app, {"org": org_key("acme"), "user": "user:bob@example"})
     assert pending["phase"] == "pending-confirmation"
-    removed = confirm_ipc_removal(ipc_org_remove, app, {"org": "group-acme", "user": "user:bob@example"})
+    removed = confirm_ipc_removal(ipc_org_remove, app, {"org": org_key("acme"), "user": "user:bob@example"})
     assert removed["user"] == "user:bob@example"
     assert removed["phase"] == "complete"
-    preview = ipc_org_delete(app, {"org": "group-acme"})
+    preview = ipc_org_delete(app, {"org": org_key("acme")})
     assert preview["phase"] == "pending-confirmation"
     with pytest.raises(DaemonRequestError) as stale:
-        ipc_org_delete(app, {"org": "group-acme", "confirmed": True, "operationId": "not-the-id"})
+        ipc_org_delete(app, {"org": org_key("acme"), "confirmed": True, "operationId": "not-the-id"})
     assert stale.value.code == "REMOVAL_CONFIRMATION_STALE"
     deleted = ipc_org_delete(
         app,
-        {"org": "group-acme", "confirmed": True, "operationId": preview["operationId"]},
+        {"org": org_key("acme"), "confirmed": True, "operationId": preview["operationId"]},
     )
     assert deleted["phase"] == "complete"
     assert deleted["orgfsMarked"] is True
@@ -467,13 +466,13 @@ def test_ipc_org_join_publishes_no_identity_binding(app: _FakeApp) -> None:
         "mobe.core.domain.cells.kinds.org.network.ipc._build_service"
     ) as build_service:
         build_service.return_value.join.return_value = {
-            "org": "group-acme",
+            "org": org_key("acme"),
             "spaceId": "space-1",
             "steps": [],
         }
         result = ipc_org_join(app, {"link": "v1.payload"})
 
-    assert result["org"] == "group-acme"
+    assert result["org"] == org_key("acme")
 
 
 @pytest.mark.parametrize(
@@ -481,7 +480,7 @@ def test_ipc_org_join_publishes_no_identity_binding(app: _FakeApp) -> None:
     [
         (ipc_org_join, {}),
         (ipc_org_leave, {}),
-        (ipc_org_remove, {"org": "group-acme"}),
+        (ipc_org_remove, {"org": org_key("acme")}),
         (ipc_org_remove, {"user": "user:bob@example"}),
         (ipc_org_delete, {}),
     ],
@@ -515,7 +514,7 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
         ForwardingReconcileRequests,
     )
 
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     held = threading.Event()
     reconciled = threading.Event()
 
@@ -535,7 +534,7 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
         lambda reason, **fields: cadence.submit(requests.record(reason, **fields))
     )
     try:
-        result = ipc_org_invite(app, {"org": "group-acme"})
+        result = ipc_org_invite(app, {"org": org_key("acme")})
         assert "user" not in result
         assert result["link"].startswith("mobe://join#v3.")
         assert requests.pending() == 1
@@ -556,7 +555,7 @@ def test_ipc_org_invite_replies_before_the_forwarding_reconcile(
     fields = settled[0]["fields"]
     assert fields["ok"] is True
     assert fields["code"] is None
-    assert fields["org"] == "group-acme"
+    assert fields["org"] == org_key("acme")
     assert fields.get("user") is None
     assert isinstance(fields["durationMs"], int) and fields["durationMs"] >= 0
     # The invite itself was stored before the reply: the directory holds it.
@@ -576,8 +575,8 @@ def test_ipc_org_invite_rejects_an_inconsistent_sidecar_reply_before_registratio
 ) -> None:
     from mobe.identity import INVITES_DIR
 
-    params = {"org": "group-acme"}
-    space_id = ipc_org_create(app, params)["spaceId"]
+    params = {"org": org_key("acme")}
+    space_id = ipc_org_create(app, create_params(params["org"]))["spaceId"]
     ipc_org_invite(app, params)
     fs = app._runtime.facade
     before = {entry.name for entry in fs.listdir(space_id, INVITES_DIR)}
@@ -609,23 +608,23 @@ def test_ipc_org_invite_bounds_the_sidecar_call_and_keeps_its_code(app: _FakeApp
     from mobe.core.domain.cells.kinds.org.network.ipc import _request_service
     from mobe.kernel import ipc_errors
 
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     sidecar = app._forwarding_supervisor
     sidecar.timeouts.clear()
 
-    ipc_org_invite(app, {"org": "group-acme"})
+    ipc_org_invite(app, {"org": org_key("acme")})
     assert ("invite-create", REQUEST_MEMBERSHIP_WAIT_SECONDS) in sidecar.timeouts
     assert REQUEST_MEMBERSHIP_WAIT_SECONDS <= 10.0
     assert all(timeout == REQUEST_MEMBERSHIP_WAIT_SECONDS for _op, timeout in sidecar.timeouts)
 
     sidecar.failures["invite-create"] = ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
     with pytest.raises(DaemonRequestError) as timed_out:
-        ipc_org_invite(app, {"org": "group-acme"})
+        ipc_org_invite(app, {"org": org_key("acme")})
     assert timed_out.value.code == ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT
 
     sidecar.failures["invite-create"] = "AUTHORITY_REQUIRED"
     with pytest.raises(DaemonRequestError) as refused:
-        ipc_org_invite(app, {"org": "group-acme"})
+        ipc_org_invite(app, {"org": org_key("acme")})
     assert refused.value.code == "AUTHORITY_REQUIRED"
 
     # The ``peerKey`` network read is a CLI request path too.
@@ -641,7 +640,7 @@ def test_org_invite_does_not_run_forwarding_reconcile_inline(
 ) -> None:
     """A slow reconcile item must not occupy the management IPC handler."""
 
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
 
     class Cadence:
         def __init__(self) -> None:
@@ -656,7 +655,7 @@ def test_org_invite_does_not_run_forwarding_reconcile_inline(
     )
     app._reconcile_forwarding_endpoints = lambda: time.sleep(7)  # type: ignore[method-assign]
     started = time.monotonic()
-    ipc_org_invite(app, {"org": "group-acme"})
+    ipc_org_invite(app, {"org": org_key("acme")})
     assert time.monotonic() - started < 1.0
     assert cadence.submitted == 1
 
@@ -666,7 +665,7 @@ def test_org_invite_without_scheduler_never_runs_reconcile_inline(
 ) -> None:
     """No scheduler: record the request, return, and never run I/O on the IPC thread."""
 
-    ipc_org_create(app, {"org": "group-acme"})
+    ipc_org_create(app, create_params(org_key("acme")))
     app._request_forwarding_reconcile = None  # type: ignore[method-assign]
     calls: list[str] = []
 
@@ -674,7 +673,7 @@ def test_org_invite_without_scheduler_never_runs_reconcile_inline(
         calls.append(threading.current_thread().name)
 
     app._reconcile_forwarding_endpoints = reconcile  # type: ignore[method-assign]
-    ipc_org_invite(app, {"org": "group-acme"})
+    ipc_org_invite(app, {"org": org_key("acme")})
 
     assert calls == []
     assert ("warn", "org.org.reconcile.unscheduled") in app.events

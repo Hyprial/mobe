@@ -883,6 +883,7 @@ def test_http_exposure_is_explicit() -> None:
         "org.network",
         "org.publish",
         "org.remove",
+        "org.rename",
         "org.repair",
         "org.request",
         "org.request_policy.set",

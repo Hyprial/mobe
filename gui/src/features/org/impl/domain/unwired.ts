@@ -37,6 +37,7 @@ export type OrgGuardKey = OrgGatewayMethod;
 
 export const ORG_ACTION_SUBJECTS: Readonly<Record<OrgGatewayMethod, string>> = {
   createOrg: '创建',
+  renameOrg: '保存组织名称',
   previewDelete: '删除组织',
   deleteOrg: '确认删除',
   createInvite: '生成邀请',

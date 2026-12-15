@@ -10,6 +10,7 @@ OrgFS directory address or invoking the Zenoh transport reconfigure path.
 """
 
 from __future__ import annotations
+from uuid import uuid4
 
 import hashlib
 import json
@@ -35,7 +36,7 @@ from _daemon_runner import (  # noqa: E402
 
 SCENARIO = "E2E-028"
 DRIVER = "remote-drop-driver"
-ORG = "group-remote-drop"
+ORG = f"group-{uuid4()}"
 OVERALL_TIMEOUT_SECONDS = 300
 BUILD_TIMEOUT_SECONDS = 180
 WAIT_SECONDS = 60
@@ -330,7 +331,7 @@ def _run(root: Path) -> int:
             )
             daemon.command("agent", "create", "--name", DRIVER, "--json")
 
-        created = daemon_a.command("org", "create", ORG, "--json", timeout=30)
+        created = daemon_a.command("org", "create", "Test organization", "--space-id", ORG.removeprefix("group-"), "--json", timeout=30)
         if created.get("ok") is not True or created.get("devicePublished") is not True:
             raise AssertionError(f"org create did not publish the device: {created}")
         space_id = created.get("spaceId")

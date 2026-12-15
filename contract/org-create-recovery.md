@@ -1,24 +1,29 @@
 # org.create recovery contract
 
-`org.create {org}` is idempotent for one creator after any completed OrgFS
-step. A retry by the same owner on the same node resumes the durable local
-create intent and returns one directory space plus one bound ACL space. A
-retry by another owner returns `ORG_ACTION_NOT_AUTHORIZED` and performs no
-OrgFS write.
+`org.create {name, spaceId, parent?}` is idempotent for one creator after any
+completed OrgFS step. The caller generates a canonical UUID4 once for each
+create intent. The directory key is `group-<spaceId>` and the public `name`
+comes from directory metadata. A retry by the same owner on the same node with the same UUID
+resumes the durable local create intent without overwriting a renamed `orgName`
+and returns one directory space plus one bound ACL space. A different UUID with
+the same name creates a different organization. A retry by another owner returns
+`ORG_ACTION_NOT_AUTHORIZED` and performs no OrgFS write.
 
 The daemon executes an admitted IPC request to completion before writing the
-response. Therefore client timeout or disconnect is an unknown outcome, not
-cancellation; callers retry with the same org name. Once the directory space
-exists, creation writes `directory/org.json` with `state: creating` before
+response. After a timeout or disconnect the outcome is unknown. Callers retry
+with the same `spaceId`. Once the directory space exists, creation writes
+`directory/org.json` with `state: creating` before
 creating the ACL space. It writes `state: active` only after all applicable
 create steps have finished. The normal path includes tailnet initialization and
 the device publication attempt; the isolated path includes only local creation.
 
 `org.list` exposes lifecycle state. The method is now declared as a
 daemon-request MethodSpec and the legacy router shadow mapping is removed; the
-fields and classification below are unchanged. A row may carry `spaceId: null`
-or `role: null` when the source cannot confirm them; consumers must render an
-unknown state rather than invent a space or role. Only explicit `state: creating`
+fields and classification below are unchanged except for the additive required
+`name`. A row carries `name: null` until its replicated `orgName` metadata is
+available; it may also carry `spaceId: null` or `role: null` when the source
+cannot confirm them. Consumers must render an unknown state rather than invent
+a name, space, or role. Only explicit `state: creating`
 and `state: partial` markers classify an otherwise bound org as incomplete. A
 missing marker or malformed marker uses the legacy classification: a space
 with an `aclSpaceId` binding is `legacy-active`; an unbound space is `partial`.
@@ -50,8 +55,21 @@ event for each observed data problem, and `mobe doctor` reports them as
 but is not an `org.network` unavailable reason: the lifecycle classification
 for that unbound space is `partial`.
 
-The create result includes `tailnetInitialized`, `published`, and the
-compatibility alias `devicePublished`. On the normal path,
+The create result includes the committed display `name`, `tailnetInitialized`,
+`published`, and the compatibility alias `devicePublished`.
+
+`org.rename {spaceId, name}` changes only the directory space's replicated
+`orgName` metadata and returns `{spaceId, name}` after readback. It is a
+local-operator-only unary write with `retry=never`. The caller must be the
+current owner of the exact active, bound `group-<spaceId>` directory; members,
+administrators who are not the owner, unbound organizations, and deleted or
+partial organizations cannot rename. Names are trimmed, nonempty Unicode
+without control characters. Slashes, spaces, `group-` prefixes, and `-acl`
+suffixes remain display text and never enter a path or stable identity. Invalid
+input returns `INVALID_ARGUMENT`; a non-owner returns
+`ORG_ACTION_NOT_AUTHORIZED`; an unknown target returns `unknown-space`; an
+unavailable binding or mismatched readback returns `unavailable`. Actor timeout
+keeps the declared unknown-outcome error and is never wrapped as success. On the normal path,
 `tailnetInitialized` is `true` after membership initialization. Device
 publication returns `true` on success and `false` when an attempted publication
 fails; a failure makes `org create` emit `ok:false` and exit 1 without claiming
@@ -68,16 +86,17 @@ cross-node networking is ready. `org.invite` and `org.join` still return
 `MEMBERSHIP_NOT_INITIALIZED`. Repeating `org.create` after normal forwarding is
 available initializes the missing tailnet without creating duplicate spaces.
 
-`org.repair {org?, apply?}` is the recovery inspection surface. `apply`
-defaults to `false`. Its result is:
+`org.repair {org?, apply?}` inspects incomplete creations. The default is
+`apply: false`. A repaired directory has a nullable `name` when no initial
+name was recorded. The following example shows an inspection before repair.
 
 ```json
 {
   "apply": false,
   "candidates": [
     {
-      "org": "group-example",
-      "spaceId": "uuid",
+      "org": "group-12345678-1234-4234-8234-123456789abc",
+      "spaceId": "12345678-1234-4234-8234-123456789abc",
       "reason": "missing-acl-binding",
       "repairable": true
     }

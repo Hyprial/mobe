@@ -153,6 +153,7 @@ from .removal_specs import (
     ORG_LEAVE_SPEC,
     ORG_REMOVE_SPEC,
 )
+from .rename import ORG_RENAME_SPEC, org_rename
 from .wire import (
     AMBIGUOUS_SPACE_DATA as _AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS as _ORG_CREATE_ERRORS,
@@ -275,10 +276,11 @@ _SPACE_JSON = {
 _CREATE_PARAMS = {
     "type": "object",
     "properties": {
-        "org": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "spaceId": {"type": "string", "minLength": 1},
         "parent": {"type": "string", "minLength": 1},
     },
-    "required": ["org"],
+    "required": ["name", "spaceId"],
     "additionalProperties": False,
 }
 
@@ -302,6 +304,7 @@ _ORG_CREATE_RESULT = {
     "type": "object",
     "properties": {
         "org": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
         "spaceId": {"type": "string", "minLength": 1},
         "aclSpaceId": {"type": "string", "minLength": 1},
         "space": _SPACE_JSON,
@@ -317,6 +320,7 @@ _ORG_CREATE_RESULT = {
     },
     "required": [
         "org",
+        "name",
         "spaceId",
         "aclSpaceId",
         "space",
@@ -912,6 +916,7 @@ ORG_BINDINGS = (
     (ORG_INVITE_SPEC, org_invite),
     (ORG_JOIN_SPEC, org_join),
     (ORG_LIST_SPEC, org_list),
+    (ORG_RENAME_SPEC, org_rename),
 ) + MEMBERSHIP_BINDINGS + BATCH1_ORG_BINDINGS + BATCH2_ORG_BINDINGS + BATCH3_ORGFS_BINDINGS + BATCH4_ORGFS_BINDINGS + BATCH5_VIEW_BINDINGS + BATCH6_ACL_BINDINGS
 
 __all__ = [
@@ -926,10 +931,12 @@ __all__ = [
     "ORG_NETWORK_SPEC",
     "ORG_PUBLISH_SPEC",
     "ORG_REMOVE_SPEC",
+    "ORG_RENAME_SPEC",
     "ORG_REPAIR_SPEC",
     "org_create",
     "org_fetch",
     "org_invite",
     "org_join",
     "org_list",
+    "org_rename",
 ]

@@ -20,6 +20,8 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
 export interface OrgSummary {
   readonly id: string;
   readonly name: string;
+  readonly namePending?: boolean;
+  readonly spaceId?: string | null;
   readonly kind: OrgKind;
   readonly role: OrgRole | null;
   readonly lifecycle: OrgLifecycle;
@@ -483,7 +485,8 @@ export interface OrgRepairApplied {
  */
 export interface OrgGateway {
   /** `parent` 为上级组织 id 时新建子组织（org.create 的 parent）。 */
-  createOrg(name: string, parent?: string): Promise<OrgResult<OrgSummary>>;
+  createOrg(name: string, parent?: string, spaceId?: string): Promise<OrgResult<OrgSummary>>;
+  renameOrg?(orgId: string, name: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
   createInvite(orgId: string): Promise<OrgResult<InviteResult>>;

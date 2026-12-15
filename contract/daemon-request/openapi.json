@@ -59364,14 +59364,14 @@
                   "description": "requests are disabled",
                   "summary": "closed",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "public-address": {
                   "description": "share the organization's mailbox address",
                   "summary": "public-address",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 }
               },
@@ -59379,10 +59379,10 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   },
                   {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 ],
                 "properties": {
@@ -59412,7 +59412,7 @@
                       "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
                       "issuer": "https://issuer.example.invalid",
                       "mailboxId": "abcdefghijklmnopqrstuv",
-                      "org": "group-mobe-dev"
+                      "org": "group-12345678-1234-4234-8234-123456789abc"
                     }
                   ],
                   "properties": {
@@ -59648,14 +59648,14 @@
             "kind": "success",
             "name": "public-address",
             "params": {
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             },
             "result": {
               "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
               "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
               "issuer": "https://issuer.example.invalid",
               "mailboxId": "abcdefghijklmnopqrstuv",
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           },
           {
@@ -59677,7 +59677,7 @@
             "kind": "domain-error",
             "name": "closed",
             "params": {
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           }
         ],
@@ -59704,43 +59704,49 @@
                   "description": "two spaces carry the same org directory name",
                   "summary": "ambiguous-directory-space",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "created-and-published": {
                   "description": "a first create with a current device row",
                   "summary": "created-and-published",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "device-record-missing": {
                   "description": "the node has no device key to seed the new tailnet with",
                   "summary": "device-record-missing",
                   "value": {
-                    "org": "group-mobe-dev"
-                  }
-                },
-                "org-name-rejected": {
-                  "description": "the org name must be a group-<slug> name",
-                  "summary": "org-name-rejected",
-                  "value": {
-                    "org": "Not A Name"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "resumed-without-republishing": {
                   "description": "a resumed create whose device row was already current, so both publish flags confirm the requested state without another write",
                   "summary": "resumed-without-republishing",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  }
+                },
+                "space-id-rejected": {
+                  "description": "spaceId must be a canonical UUID4",
+                  "summary": "space-id-rejected",
+                  "value": {
+                    "name": "Not A Name",
+                    "spaceId": "not-a-uuid"
                   }
                 },
                 "sub-org-created": {
                   "description": "a sub-org created under a parent: its own directory and ACL spaces, and the parent's tailnet",
                   "summary": "sub-org-created",
                   "value": {
-                    "org": "group-mobe-design",
-                    "parent": "group-mobe-dev"
+                    "name": "mobe design",
+                    "parent": "group-12345678-1234-4234-8234-123456789abc",
+                    "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   }
                 }
               },
@@ -59748,37 +59754,48 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   },
                   {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   },
                   {
-                    "org": "group-mobe-design",
-                    "parent": "group-mobe-dev"
+                    "name": "mobe design",
+                    "parent": "group-12345678-1234-4234-8234-123456789abc",
+                    "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   },
                   {
-                    "org": "Not A Name"
+                    "name": "Not A Name",
+                    "spaceId": "not-a-uuid"
                   },
                   {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   },
                   {
-                    "org": "group-mobe-dev"
+                    "name": "mobe dev",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
                   }
                 ],
                 "properties": {
-                  "org": {
+                  "name": {
                     "minLength": 1,
                     "type": "string"
                   },
                   "parent": {
                     "minLength": 1,
                     "type": "string"
+                  },
+                  "spaceId": {
+                    "minLength": 1,
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "org"
+                  "name",
+                  "spaceId"
                 ],
                 "type": "object"
               }
@@ -59797,69 +59814,72 @@
                       "aclExisted": false,
                       "aclSpace": {
                         "createdAt": "2026-11-02T09:30:00Z",
-                        "name": "group-mobe-dev-acl",
+                        "name": "group-12345678-1234-4234-8234-123456789abc-acl",
                         "owner": "user:lin",
-                        "spaceId": "space-mobe-dev-acl"
+                        "spaceId": "22345678-1234-4234-8234-123456789abc"
                       },
-                      "aclSpaceId": "space-mobe-dev-acl",
+                      "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
                       "devicePublished": true,
                       "existed": false,
-                      "org": "group-mobe-dev",
+                      "name": "mobe dev",
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
                       "published": true,
                       "space": {
                         "createdAt": "2026-11-02T09:30:00Z",
-                        "name": "group-mobe-dev",
+                        "name": "group-12345678-1234-4234-8234-123456789abc",
                         "owner": "user:lin",
-                        "spaceId": "space-mobe-dev"
+                        "spaceId": "12345678-1234-4234-8234-123456789abc"
                       },
-                      "spaceId": "space-mobe-dev",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc",
                       "tailnetInitialized": true
                     },
                     {
                       "aclExisted": true,
                       "aclSpace": {
                         "createdAt": "2026-11-02T09:30:00Z",
-                        "name": "group-mobe-dev-acl",
+                        "name": "group-12345678-1234-4234-8234-123456789abc-acl",
                         "owner": "user:lin",
-                        "spaceId": "space-mobe-dev-acl"
+                        "spaceId": "22345678-1234-4234-8234-123456789abc"
                       },
-                      "aclSpaceId": "space-mobe-dev-acl",
+                      "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
                       "devicePublished": true,
                       "existed": true,
-                      "org": "group-mobe-dev",
+                      "name": "mobe dev",
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
                       "published": true,
                       "space": {
                         "createdAt": "2026-11-02T09:30:00Z",
-                        "name": "group-mobe-dev",
+                        "name": "group-12345678-1234-4234-8234-123456789abc",
                         "owner": "user:lin",
-                        "spaceId": "space-mobe-dev"
+                        "spaceId": "12345678-1234-4234-8234-123456789abc"
                       },
-                      "spaceId": "space-mobe-dev",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc",
                       "tailnetInitialized": true
                     },
                     {
                       "aclExisted": false,
                       "aclSpace": {
                         "createdAt": "2026-11-03T09:05:00Z",
-                        "name": "group-mobe-design-acl",
+                        "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-acl",
                         "owner": "user:alice",
                         "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
                       },
                       "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
                       "devicePublished": true,
                       "existed": false,
-                      "org": "group-mobe-design",
-                      "parent": "group-mobe-dev",
-                      "parentSpaceId": "space-mobe-dev",
+                      "name": "mobe design",
+                      "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                      "parent": "group-12345678-1234-4234-8234-123456789abc",
+                      "parentSpaceId": "12345678-1234-4234-8234-123456789abc",
                       "published": true,
                       "space": {
                         "createdAt": "2026-11-03T09:05:00Z",
-                        "name": "group-mobe-design",
+                        "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
                         "owner": "user:alice",
                         "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                       },
                       "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-                      "tailnetId": "space-mobe-dev",
+                      "tailnetId": "12345678-1234-4234-8234-123456789abc",
                       "tailnetInitialized": true
                     }
                   ],
@@ -59907,6 +59927,10 @@
                     },
                     "existed": {
                       "type": "boolean"
+                    },
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
                     },
                     "org": {
                       "minLength": 1,
@@ -59970,6 +59994,7 @@
                   },
                   "required": [
                     "org",
+                    "name",
                     "spaceId",
                     "aclSpaceId",
                     "space",
@@ -60346,28 +60371,30 @@
             "kind": "success",
             "name": "created-and-published",
             "params": {
-              "org": "group-mobe-dev"
+              "name": "mobe dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             },
             "result": {
               "aclExisted": false,
               "aclSpace": {
                 "createdAt": "2026-11-02T09:30:00Z",
-                "name": "group-mobe-dev-acl",
+                "name": "group-12345678-1234-4234-8234-123456789abc-acl",
                 "owner": "user:lin",
-                "spaceId": "space-mobe-dev-acl"
+                "spaceId": "22345678-1234-4234-8234-123456789abc"
               },
-              "aclSpaceId": "space-mobe-dev-acl",
+              "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
               "devicePublished": true,
               "existed": false,
-              "org": "group-mobe-dev",
+              "name": "mobe dev",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
               "published": true,
               "space": {
                 "createdAt": "2026-11-02T09:30:00Z",
-                "name": "group-mobe-dev",
+                "name": "group-12345678-1234-4234-8234-123456789abc",
                 "owner": "user:lin",
-                "spaceId": "space-mobe-dev"
+                "spaceId": "12345678-1234-4234-8234-123456789abc"
               },
-              "spaceId": "space-mobe-dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc",
               "tailnetInitialized": true
             }
           },
@@ -60376,28 +60403,30 @@
             "kind": "success",
             "name": "resumed-without-republishing",
             "params": {
-              "org": "group-mobe-dev"
+              "name": "mobe dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             },
             "result": {
               "aclExisted": true,
               "aclSpace": {
                 "createdAt": "2026-11-02T09:30:00Z",
-                "name": "group-mobe-dev-acl",
+                "name": "group-12345678-1234-4234-8234-123456789abc-acl",
                 "owner": "user:lin",
-                "spaceId": "space-mobe-dev-acl"
+                "spaceId": "22345678-1234-4234-8234-123456789abc"
               },
-              "aclSpaceId": "space-mobe-dev-acl",
+              "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
               "devicePublished": true,
               "existed": true,
-              "org": "group-mobe-dev",
+              "name": "mobe dev",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
               "published": true,
               "space": {
                 "createdAt": "2026-11-02T09:30:00Z",
-                "name": "group-mobe-dev",
+                "name": "group-12345678-1234-4234-8234-123456789abc",
                 "owner": "user:lin",
-                "spaceId": "space-mobe-dev"
+                "spaceId": "12345678-1234-4234-8234-123456789abc"
               },
-              "spaceId": "space-mobe-dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc",
               "tailnetInitialized": true
             }
           },
@@ -60406,55 +60435,58 @@
             "kind": "success",
             "name": "sub-org-created",
             "params": {
-              "org": "group-mobe-design",
-              "parent": "group-mobe-dev"
+              "name": "mobe design",
+              "parent": "group-12345678-1234-4234-8234-123456789abc",
+              "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
             },
             "result": {
               "aclExisted": false,
               "aclSpace": {
                 "createdAt": "2026-11-03T09:05:00Z",
-                "name": "group-mobe-design-acl",
+                "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-acl",
                 "owner": "user:alice",
                 "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
               },
               "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
               "devicePublished": true,
               "existed": false,
-              "org": "group-mobe-design",
-              "parent": "group-mobe-dev",
-              "parentSpaceId": "space-mobe-dev",
+              "name": "mobe design",
+              "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+              "parent": "group-12345678-1234-4234-8234-123456789abc",
+              "parentSpaceId": "12345678-1234-4234-8234-123456789abc",
               "published": true,
               "space": {
                 "createdAt": "2026-11-03T09:05:00Z",
-                "name": "group-mobe-design",
+                "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
                 "owner": "user:alice",
                 "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
               },
               "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-              "tailnetId": "space-mobe-dev",
+              "tailnetId": "12345678-1234-4234-8234-123456789abc",
               "tailnetInitialized": true
             }
           },
           {
-            "description": "org is required",
+            "description": "name and spaceId are required",
             "error": {
               "code": "INVALID_ARGUMENT",
-              "message": "org must be a non-empty string"
+              "message": "missing required fields"
             },
             "kind": "invalid-params",
             "name": "org-missing",
             "params": {}
           },
           {
-            "description": "the org name must be a group-<slug> name",
+            "description": "spaceId must be a canonical UUID4",
             "error": {
               "code": "INVALID_ARGUMENT",
-              "message": "org name must start with 'group-', match [a-z0-9][a-z0-9-]{0,62}, and not end with reserved '-acl': 'Not A Name'"
+              "message": "spaceId must be a canonical UUID4"
             },
             "kind": "semantic-param-error",
-            "name": "org-name-rejected",
+            "name": "space-id-rejected",
             "params": {
-              "org": "Not A Name"
+              "name": "Not A Name",
+              "spaceId": "not-a-uuid"
             }
           },
           {
@@ -60463,14 +60495,15 @@
               "code": "ambiguous-space",
               "data": {
                 "count": 2,
-                "space": "group-mobe-dev"
+                "space": "group-12345678-1234-4234-8234-123456789abc"
               },
               "message": "ambiguous-space: ambiguous-space"
             },
             "kind": "domain-error",
             "name": "ambiguous-directory-space",
             "params": {
-              "org": "group-mobe-dev"
+              "name": "mobe dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             }
           },
           {
@@ -60482,7 +60515,8 @@
             "kind": "domain-error",
             "name": "device-record-missing",
             "params": {
-              "org": "group-mobe-dev"
+              "name": "mobe dev",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             }
           }
         ],
@@ -62018,8 +62052,8 @@
               "code": "ambiguous-space",
               "data": {
                 "count": 2,
-                "org": "group-mobe-dev",
-                "space": "group-mobe-dev"
+                "org": "group-12345678-1234-4234-8234-123456789abc",
+                "space": "group-12345678-1234-4234-8234-123456789abc"
               },
               "message": "more than one space carries the org directory name"
             },
@@ -62054,14 +62088,14 @@
                   "description": "the forwarding sidecar has not written this device's address",
                   "summary": "address-not-written",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "invite-created": {
                   "description": "one recipient-free invitation with its join command",
                   "summary": "invite-created",
                   "value": {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "policy-denies-missing-org": {
@@ -62076,13 +62110,13 @@
                 "additionalProperties": false,
                 "examples": [
                   {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   },
                   {
                     "org": "group-missing"
                   },
                   {
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 ],
                 "properties": {
@@ -62108,14 +62142,14 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "aclSpaceId": "space-mobe-dev-acl",
+                      "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
                       "command": "mobe org join 'mobe://join#v3.example-payload'",
                       "deepLink": "mobe://join#v3.example-payload",
                       "expiresAt": "2026-11-02T10:30:00Z",
                       "invite": "mobe-invite:v3:example-payload",
                       "link": "mobe://join#v3.example-payload",
-                      "org": "group-mobe-dev",
-                      "spaceId": "space-mobe-dev"
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc"
                     }
                   ],
                   "properties": {
@@ -62476,17 +62510,17 @@
             "kind": "success",
             "name": "invite-created",
             "params": {
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             },
             "result": {
-              "aclSpaceId": "space-mobe-dev-acl",
+              "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
               "command": "mobe org join 'mobe://join#v3.example-payload'",
               "deepLink": "mobe://join#v3.example-payload",
               "expiresAt": "2026-11-02T10:30:00Z",
               "invite": "mobe-invite:v3:example-payload",
               "link": "mobe://join#v3.example-payload",
-              "org": "group-mobe-dev",
-              "spaceId": "space-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             }
           },
           {
@@ -62498,7 +62532,7 @@
             "kind": "invalid-params",
             "name": "recipient-field-rejected",
             "params": {
-              "org": "group-mobe-dev",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
               "user": "user:bob@example"
             }
           },
@@ -62523,7 +62557,7 @@
             "kind": "domain-error",
             "name": "address-not-written",
             "params": {
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           }
         ],
@@ -62614,8 +62648,8 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "org": "group-mobe-dev",
-                      "spaceId": "space-mobe-dev",
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc",
                       "steps": [
                         {
                           "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -63351,8 +63385,8 @@
               "link": "mobe://join#v3.example-payload"
             },
             "result": {
-              "org": "group-mobe-dev",
-              "spaceId": "space-mobe-dev",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "spaceId": "12345678-1234-4234-8234-123456789abc",
               "steps": [
                 {
                   "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -63416,7 +63450,7 @@
             "error": {
               "code": "no-holder-online",
               "data": {
-                "spaceId": "space-mobe-dev"
+                "spaceId": "12345678-1234-4234-8234-123456789abc"
               },
               "message": "no-holder-online: sync timed out waiting for a holder"
             },
@@ -64386,9 +64420,10 @@
                           "current": false,
                           "devices": 3,
                           "kind": "work",
-                          "org": "group-mobe-dev",
+                          "name": "mobe dev",
+                          "org": "group-12345678-1234-4234-8234-123456789abc",
                           "role": "owner",
-                          "spaceId": "space-mobe-dev",
+                          "spaceId": "12345678-1234-4234-8234-123456789abc",
                           "state": "active"
                         }
                       ]
@@ -64399,42 +64434,45 @@
                       "ok": true,
                       "orgs": [
                         {
-                          "authorityDevice": false,
-                          "current": false,
-                          "devices": 2,
-                          "kind": "work",
-                          "org": "group-acme-lab",
-                          "role": "member",
-                          "spaceId": "space-acme-lab",
-                          "state": "active"
-                        },
-                        {
-                          "authorityDevice": true,
-                          "current": false,
-                          "devices": 2,
-                          "kind": "work",
-                          "org": "group-mobe-design",
-                          "parent": "group-mobe-dev",
-                          "role": "owner",
-                          "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-                          "state": "active",
-                          "tailnetId": "space-mobe-dev"
-                        },
-                        {
                           "authorityDevice": true,
                           "current": true,
                           "devices": 2,
                           "kind": "work",
-                          "org": "group-mobe-dev",
+                          "name": "mobe dev",
+                          "org": "group-12345678-1234-4234-8234-123456789abc",
                           "role": "owner",
-                          "spaceId": "space-mobe-dev",
+                          "spaceId": "12345678-1234-4234-8234-123456789abc",
                           "state": "active"
+                        },
+                        {
+                          "authorityDevice": false,
+                          "current": false,
+                          "devices": 2,
+                          "kind": "work",
+                          "name": "acme lab",
+                          "org": "group-33345678-1234-4234-8234-123456789abc",
+                          "role": "member",
+                          "spaceId": "33345678-1234-4234-8234-123456789abc",
+                          "state": "active"
+                        },
+                        {
+                          "authorityDevice": true,
+                          "current": false,
+                          "devices": 2,
+                          "kind": "work",
+                          "name": "mobe design",
+                          "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                          "parent": "group-12345678-1234-4234-8234-123456789abc",
+                          "role": "owner",
+                          "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                          "state": "active",
+                          "tailnetId": "12345678-1234-4234-8234-123456789abc"
                         }
                       ]
                     },
                     {
                       "leftOrgs": [
-                        "group-acme-lab"
+                        "group-33345678-1234-4234-8234-123456789abc"
                       ],
                       "notices": [],
                       "ok": true,
@@ -64478,6 +64516,12 @@
                               "work"
                             ]
                           },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "org": {
                             "type": "string"
                           },
@@ -64507,6 +64551,7 @@
                         },
                         "required": [
                           "org",
+                          "name",
                           "spaceId",
                           "role",
                           "devices",
@@ -64753,9 +64798,10 @@
                   "current": false,
                   "devices": 3,
                   "kind": "work",
-                  "org": "group-mobe-dev",
+                  "name": "mobe dev",
+                  "org": "group-12345678-1234-4234-8234-123456789abc",
                   "role": "owner",
-                  "spaceId": "space-mobe-dev",
+                  "spaceId": "12345678-1234-4234-8234-123456789abc",
                   "state": "active"
                 }
               ]
@@ -64772,36 +64818,39 @@
               "ok": true,
               "orgs": [
                 {
-                  "authorityDevice": false,
-                  "current": false,
-                  "devices": 2,
-                  "kind": "work",
-                  "org": "group-acme-lab",
-                  "role": "member",
-                  "spaceId": "space-acme-lab",
-                  "state": "active"
-                },
-                {
-                  "authorityDevice": true,
-                  "current": false,
-                  "devices": 2,
-                  "kind": "work",
-                  "org": "group-mobe-design",
-                  "parent": "group-mobe-dev",
-                  "role": "owner",
-                  "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-                  "state": "active",
-                  "tailnetId": "space-mobe-dev"
-                },
-                {
                   "authorityDevice": true,
                   "current": true,
                   "devices": 2,
                   "kind": "work",
-                  "org": "group-mobe-dev",
+                  "name": "mobe dev",
+                  "org": "group-12345678-1234-4234-8234-123456789abc",
                   "role": "owner",
-                  "spaceId": "space-mobe-dev",
+                  "spaceId": "12345678-1234-4234-8234-123456789abc",
                   "state": "active"
+                },
+                {
+                  "authorityDevice": false,
+                  "current": false,
+                  "devices": 2,
+                  "kind": "work",
+                  "name": "acme lab",
+                  "org": "group-33345678-1234-4234-8234-123456789abc",
+                  "role": "member",
+                  "spaceId": "33345678-1234-4234-8234-123456789abc",
+                  "state": "active"
+                },
+                {
+                  "authorityDevice": true,
+                  "current": false,
+                  "devices": 2,
+                  "kind": "work",
+                  "name": "mobe design",
+                  "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                  "parent": "group-12345678-1234-4234-8234-123456789abc",
+                  "role": "owner",
+                  "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                  "state": "active",
+                  "tailnetId": "12345678-1234-4234-8234-123456789abc"
                 }
               ]
             }
@@ -64814,7 +64863,7 @@
             "reason": "a node that left its only organization has a legal empty list",
             "result": {
               "leftOrgs": [
-                "group-acme-lab"
+                "group-33345678-1234-4234-8234-123456789abc"
               ],
               "notices": [],
               "ok": true,
@@ -64847,7 +64896,7 @@
               "code": "ambiguous-space",
               "data": {
                 "count": 2,
-                "space": "group-mobe-dev"
+                "space": "group-12345678-1234-4234-8234-123456789abc"
               },
               "message": "more than one space carries the org directory name"
             },
@@ -64891,7 +64940,7 @@
                   "description": "the sub-org selected among two root organizations and the sub-org, with two mapped peers",
                   "summary": "sub-org-network",
                   "value": {
-                    "org": "group-mobe-design"
+                    "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   }
                 },
                 "unknown-space": {
@@ -64909,7 +64958,7 @@
                     "org": "group-mobe-dev"
                   },
                   {
-                    "org": "group-mobe-design"
+                    "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   },
                   {},
                   {
@@ -65051,37 +65100,13 @@
                     },
                     {
                       "acceptRequests": {
-                        "group-acme-lab": false,
-                        "group-mobe-design": false,
-                        "group-mobe-dev": true
+                        "group-12345678-1234-4234-8234-123456789abc": true,
+                        "group-33345678-1234-4234-8234-123456789abc": false,
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": false
                       },
                       "dataProblems": [],
                       "directory": {
-                        "group-acme-lab": [
-                          {
-                            "addressPresent": true,
-                            "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
-                            "clientPublicByServer": {},
-                            "deviceId": "node-1",
-                            "keyGeneration": 1,
-                            "owner": "alice",
-                            "presence": "unknown",
-                            "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
-                            "updatedAt": "2026-11-03T00:00:00+00:00"
-                          },
-                          {
-                            "addressPresent": true,
-                            "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
-                            "clientPublicByServer": {},
-                            "deviceId": "node-3",
-                            "keyGeneration": 1,
-                            "owner": "carol",
-                            "presence": "unknown",
-                            "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
-                            "updatedAt": "2026-11-03T00:00:00+00:00"
-                          }
-                        ],
-                        "group-mobe-design": [
+                        "group-12345678-1234-4234-8234-123456789abc": [
                           {
                             "addressPresent": true,
                             "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -65105,7 +65130,31 @@
                             "updatedAt": "2026-11-03T00:00:00+00:00"
                           }
                         ],
-                        "group-mobe-dev": [
+                        "group-33345678-1234-4234-8234-123456789abc": [
+                          {
+                            "addressPresent": true,
+                            "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                            "clientPublicByServer": {},
+                            "deviceId": "node-1",
+                            "keyGeneration": 1,
+                            "owner": "alice",
+                            "presence": "unknown",
+                            "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                            "updatedAt": "2026-11-03T00:00:00+00:00"
+                          },
+                          {
+                            "addressPresent": true,
+                            "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+                            "clientPublicByServer": {},
+                            "deviceId": "node-3",
+                            "keyGeneration": 1,
+                            "owner": "carol",
+                            "presence": "unknown",
+                            "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+                            "updatedAt": "2026-11-03T00:00:00+00:00"
+                          }
+                        ],
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": [
                           {
                             "addressPresent": true,
                             "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -65131,13 +65180,13 @@
                         ]
                       },
                       "directoryPending": {
-                        "group-acme-lab": {
+                        "group-12345678-1234-4234-8234-123456789abc": {
                           "contentPending": []
                         },
-                        "group-mobe-design": {
+                        "group-33345678-1234-4234-8234-123456789abc": {
                           "contentPending": []
                         },
-                        "group-mobe-dev": {
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": {
                           "contentPending": []
                         }
                       },
@@ -65154,9 +65203,9 @@
                         }
                       ],
                       "orgs": [
-                        "group-acme-lab",
-                        "group-mobe-design",
-                        "group-mobe-dev"
+                        "group-12345678-1234-4234-8234-123456789abc",
+                        "group-33345678-1234-4234-8234-123456789abc",
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                       ],
                       "paneStatus": {
                         "directory": {
@@ -66256,41 +66305,17 @@
             "kind": "success",
             "name": "sub-org-network",
             "params": {
-              "org": "group-mobe-design"
+              "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
             },
             "result": {
               "acceptRequests": {
-                "group-acme-lab": false,
-                "group-mobe-design": false,
-                "group-mobe-dev": true
+                "group-12345678-1234-4234-8234-123456789abc": true,
+                "group-33345678-1234-4234-8234-123456789abc": false,
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": false
               },
               "dataProblems": [],
               "directory": {
-                "group-acme-lab": [
-                  {
-                    "addressPresent": true,
-                    "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
-                    "clientPublicByServer": {},
-                    "deviceId": "node-1",
-                    "keyGeneration": 1,
-                    "owner": "alice",
-                    "presence": "unknown",
-                    "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
-                    "updatedAt": "2026-11-03T00:00:00+00:00"
-                  },
-                  {
-                    "addressPresent": true,
-                    "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
-                    "clientPublicByServer": {},
-                    "deviceId": "node-3",
-                    "keyGeneration": 1,
-                    "owner": "carol",
-                    "presence": "unknown",
-                    "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
-                    "updatedAt": "2026-11-03T00:00:00+00:00"
-                  }
-                ],
-                "group-mobe-design": [
+                "group-12345678-1234-4234-8234-123456789abc": [
                   {
                     "addressPresent": true,
                     "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -66314,7 +66339,31 @@
                     "updatedAt": "2026-11-03T00:00:00+00:00"
                   }
                 ],
-                "group-mobe-dev": [
+                "group-33345678-1234-4234-8234-123456789abc": [
+                  {
+                    "addressPresent": true,
+                    "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                    "clientPublicByServer": {},
+                    "deviceId": "node-1",
+                    "keyGeneration": 1,
+                    "owner": "alice",
+                    "presence": "unknown",
+                    "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                    "updatedAt": "2026-11-03T00:00:00+00:00"
+                  },
+                  {
+                    "addressPresent": true,
+                    "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+                    "clientPublicByServer": {},
+                    "deviceId": "node-3",
+                    "keyGeneration": 1,
+                    "owner": "carol",
+                    "presence": "unknown",
+                    "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+                    "updatedAt": "2026-11-03T00:00:00+00:00"
+                  }
+                ],
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": [
                   {
                     "addressPresent": true,
                     "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -66340,13 +66389,13 @@
                 ]
               },
               "directoryPending": {
-                "group-acme-lab": {
+                "group-12345678-1234-4234-8234-123456789abc": {
                   "contentPending": []
                 },
-                "group-mobe-design": {
+                "group-33345678-1234-4234-8234-123456789abc": {
                   "contentPending": []
                 },
-                "group-mobe-dev": {
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": {
                   "contentPending": []
                 }
               },
@@ -66363,9 +66412,9 @@
                 }
               ],
               "orgs": [
-                "group-acme-lab",
-                "group-mobe-design",
-                "group-mobe-dev"
+                "group-12345678-1234-4234-8234-123456789abc",
+                "group-33345678-1234-4234-8234-123456789abc",
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
               ],
               "paneStatus": {
                 "directory": {
@@ -67625,6 +67674,347 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/org.rename": {
+      "post": {
+        "operationId": "org.rename",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "blank-name-rejected": {
+                  "description": "schema-valid whitespace is empty after trimming",
+                  "summary": "blank-name-rejected",
+                  "value": {
+                    "name": "  ",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  }
+                },
+                "member-cannot-rename": {
+                  "description": "only the active bound directory owner may write orgName",
+                  "summary": "member-cannot-rename",
+                  "value": {
+                    "name": "Name",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  }
+                },
+                "owner-renamed": {
+                  "description": "the directory metadata readback contains the trimmed Unicode name",
+                  "summary": "owner-renamed",
+                  "value": {
+                    "name": "  新名称 / group-acl  ",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "name": "  新名称 / group-acl  ",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  },
+                  {
+                    "name": "  ",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  },
+                  {
+                    "name": "Name",
+                    "spaceId": "12345678-1234-4234-8234-123456789abc"
+                  }
+                ],
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "spaceId": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "spaceId",
+                  "name"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "name": "新名称 / group-acl",
+                      "spaceId": "12345678-1234-4234-8234-123456789abc"
+                    }
+                  ],
+                  "properties": {
+                    "name": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "spaceId": {
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "spaceId",
+                    "name"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "org.rename result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTION_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unknown-space"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "anyOf": [
+                            {
+                              "required": [
+                                "spaceId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "space"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "required": [
+                                "org",
+                                "reason"
+                              ],
+                              "type": "object"
+                            }
+                          ],
+                          "properties": {
+                            "org": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "space": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "unavailable"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "budgetSeconds": {
+                              "type": "number"
+                            },
+                            "leg": {
+                              "type": "string"
+                            },
+                            "message": {
+                              "type": "string"
+                            },
+                            "spaceId": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "ORG_ACTOR_TIMEOUT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "timeoutSeconds": {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "timeoutSeconds"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.org: org.rename",
+        "tags": [
+          "daemon.org"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "a rename returns the committed display name or a typed error"
+        },
+        "x-mobe-examples": [
+          {
+            "description": "the directory metadata readback contains the trimmed Unicode name",
+            "kind": "success",
+            "name": "owner-renamed",
+            "params": {
+              "name": "  新名称 / group-acl  ",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
+            },
+            "result": {
+              "name": "新名称 / group-acl",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
+            }
+          },
+          {
+            "description": "the target is a space UUID, not a second org field",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "unexpected parameter: org"
+            },
+            "kind": "invalid-params",
+            "name": "extra-field-rejected",
+            "params": {
+              "name": "Name",
+              "org": "group-old",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
+            }
+          },
+          {
+            "description": "schema-valid whitespace is empty after trimming",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "name must not be empty"
+            },
+            "kind": "semantic-param-error",
+            "name": "blank-name-rejected",
+            "params": {
+              "name": "  ",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
+            }
+          },
+          {
+            "description": "only the active bound directory owner may write orgName",
+            "error": {
+              "code": "ORG_ACTION_NOT_AUTHORIZED",
+              "message": "only the current owner of an active, bound organization may rename it"
+            },
+            "kind": "domain-error",
+            "name": "member-cannot-rename",
+            "params": {
+              "name": "Name",
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "none",
+            "param": null
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
     "/daemon/request/org.repair": {
       "post": {
         "operationId": "org.repair",
@@ -67711,6 +68101,7 @@
                           "aclSpaceId": "space-mobe-dev-acl",
                           "devicePublished": false,
                           "existed": true,
+                          "name": null,
                           "org": "group-mobe-dev",
                           "published": false,
                           "space": {
@@ -67829,6 +68220,12 @@
                           "existed": {
                             "type": "boolean"
                           },
+                          "name": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "org": {
                             "minLength": 1,
                             "type": "string"
@@ -67888,6 +68285,7 @@
                         },
                         "required": [
                           "org",
+                          "name",
                           "spaceId",
                           "aclSpaceId",
                           "space",
@@ -68310,6 +68708,7 @@
                   "aclSpaceId": "space-mobe-dev-acl",
                   "devicePublished": false,
                   "existed": true,
+                  "name": null,
                   "org": "group-mobe-dev",
                   "published": false,
                   "space": {
@@ -68452,7 +68851,7 @@
                   "additionalProperties": false,
                   "examples": [
                     {
-                      "org": "group-renamed",
+                      "org": "group-12345678-1234-4234-8234-123456789abc",
                       "spaceId": "12345678-1234-4234-8234-123456789abc",
                       "steps": [
                         {
@@ -69314,7 +69713,7 @@
               "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
             },
             "result": {
-              "org": "group-renamed",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
               "spaceId": "12345678-1234-4234-8234-123456789abc",
               "steps": [
                 {
@@ -69416,7 +69815,7 @@
                   "summary": "denied",
                   "value": {
                     "accept": true,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "disabled": {
@@ -69424,7 +69823,7 @@
                   "summary": "disabled",
                   "value": {
                     "accept": false,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 },
                 "enabled": {
@@ -69432,7 +69831,7 @@
                   "summary": "enabled",
                   "value": {
                     "accept": true,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 }
               },
@@ -69441,15 +69840,15 @@
                 "examples": [
                   {
                     "accept": true,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   },
                   {
                     "accept": false,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   },
                   {
                     "accept": true,
-                    "org": "group-mobe-dev"
+                    "org": "group-12345678-1234-4234-8234-123456789abc"
                   }
                 ],
                 "properties": {
@@ -69480,11 +69879,11 @@
                   "examples": [
                     {
                       "accept": true,
-                      "org": "group-mobe-dev"
+                      "org": "group-12345678-1234-4234-8234-123456789abc"
                     },
                     {
                       "accept": false,
-                      "org": "group-mobe-dev"
+                      "org": "group-12345678-1234-4234-8234-123456789abc"
                     }
                   ],
                   "properties": {
@@ -69717,11 +70116,11 @@
             "name": "enabled",
             "params": {
               "accept": true,
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             },
             "result": {
               "accept": true,
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           },
           {
@@ -69730,11 +70129,11 @@
             "name": "disabled",
             "params": {
               "accept": false,
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             },
             "result": {
               "accept": false,
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           },
           {
@@ -69757,7 +70156,7 @@
             "name": "denied",
             "params": {
               "accept": true,
-              "org": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc"
             }
           }
         ],
@@ -95165,9 +95564,9 @@
                     },
                     {
                       "orgDirectoryStatus": {
-                        "group-acme-lab": "ok",
-                        "group-mobe-design": "ok",
-                        "group-mobe-dev": "ok"
+                        "group-12345678-1234-4234-8234-123456789abc": "ok",
+                        "group-33345678-1234-4234-8234-123456789abc": "ok",
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": "ok"
                       },
                       "targets": [
                         {
@@ -95178,8 +95577,8 @@
                           "hosted": false,
                           "hostedBy": null,
                           "orgs": [
-                            "group-mobe-design",
-                            "group-mobe-dev"
+                            "group-12345678-1234-4234-8234-123456789abc",
+                            "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                           ],
                           "status": "online",
                           "targetKind": "agent",
@@ -95193,9 +95592,9 @@
                           "hosted": false,
                           "hostedBy": null,
                           "orgs": [
-                            "group-acme-lab",
-                            "group-mobe-design",
-                            "group-mobe-dev"
+                            "group-12345678-1234-4234-8234-123456789abc",
+                            "group-33345678-1234-4234-8234-123456789abc",
+                            "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                           ],
                           "status": "online",
                           "targetKind": "agent",
@@ -95207,8 +95606,8 @@
                           "deliverable": true,
                           "displayName": "designer",
                           "orgs": [
-                            "group-mobe-design",
-                            "group-mobe-dev"
+                            "group-12345678-1234-4234-8234-123456789abc",
+                            "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                           ],
                           "status": "unknown",
                           "targetKind": "agent",
@@ -95220,7 +95619,7 @@
                           "deliverable": true,
                           "displayName": "lab-assistant",
                           "orgs": [
-                            "group-acme-lab"
+                            "group-33345678-1234-4234-8234-123456789abc"
                           ],
                           "status": "unknown",
                           "targetKind": "agent",
@@ -95472,9 +95871,9 @@
             },
             "result": {
               "orgDirectoryStatus": {
-                "group-acme-lab": "ok",
-                "group-mobe-design": "ok",
-                "group-mobe-dev": "ok"
+                "group-12345678-1234-4234-8234-123456789abc": "ok",
+                "group-33345678-1234-4234-8234-123456789abc": "ok",
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": "ok"
               },
               "targets": [
                 {
@@ -95485,8 +95884,8 @@
                   "hosted": false,
                   "hostedBy": null,
                   "orgs": [
-                    "group-mobe-design",
-                    "group-mobe-dev"
+                    "group-12345678-1234-4234-8234-123456789abc",
+                    "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   ],
                   "status": "online",
                   "targetKind": "agent",
@@ -95500,9 +95899,9 @@
                   "hosted": false,
                   "hostedBy": null,
                   "orgs": [
-                    "group-acme-lab",
-                    "group-mobe-design",
-                    "group-mobe-dev"
+                    "group-12345678-1234-4234-8234-123456789abc",
+                    "group-33345678-1234-4234-8234-123456789abc",
+                    "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   ],
                   "status": "online",
                   "targetKind": "agent",
@@ -95514,8 +95913,8 @@
                   "deliverable": true,
                   "displayName": "designer",
                   "orgs": [
-                    "group-mobe-design",
-                    "group-mobe-dev"
+                    "group-12345678-1234-4234-8234-123456789abc",
+                    "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                   ],
                   "status": "unknown",
                   "targetKind": "agent",
@@ -95527,7 +95926,7 @@
                   "deliverable": true,
                   "displayName": "lab-assistant",
                   "orgs": [
-                    "group-acme-lab"
+                    "group-33345678-1234-4234-8234-123456789abc"
                   ],
                   "status": "unknown",
                   "targetKind": "agent",
@@ -153020,14 +153419,14 @@
           "kind": "success",
           "name": "public-address",
           "params": {
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
             "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
             "issuer": "https://issuer.example.invalid",
             "mailboxId": "abcdefghijklmnopqrstuv",
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -153049,7 +153448,7 @@
           "kind": "domain-error",
           "name": "closed",
           "params": {
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         }
       ]
@@ -153253,17 +153652,22 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
-          "org": {
+          "name": {
             "minLength": 1,
             "type": "string"
           },
           "parent": {
             "minLength": 1,
             "type": "string"
+          },
+          "spaceId": {
+            "minLength": 1,
+            "type": "string"
           }
         },
         "required": [
-          "org"
+          "name",
+          "spaceId"
         ],
         "type": "object"
       },
@@ -153313,6 +153717,10 @@
           },
           "existed": {
             "type": "boolean"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
           },
           "org": {
             "minLength": 1,
@@ -153376,6 +153784,7 @@
         },
         "required": [
           "org",
+          "name",
           "spaceId",
           "aclSpaceId",
           "space",
@@ -153398,28 +153807,30 @@
           "kind": "success",
           "name": "created-and-published",
           "params": {
-            "org": "group-mobe-dev"
+            "name": "mobe dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "aclExisted": false,
             "aclSpace": {
               "createdAt": "2026-11-02T09:30:00Z",
-              "name": "group-mobe-dev-acl",
+              "name": "group-12345678-1234-4234-8234-123456789abc-acl",
               "owner": "user:lin",
-              "spaceId": "space-mobe-dev-acl"
+              "spaceId": "22345678-1234-4234-8234-123456789abc"
             },
-            "aclSpaceId": "space-mobe-dev-acl",
+            "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
             "devicePublished": true,
             "existed": false,
-            "org": "group-mobe-dev",
+            "name": "mobe dev",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "published": true,
             "space": {
               "createdAt": "2026-11-02T09:30:00Z",
-              "name": "group-mobe-dev",
+              "name": "group-12345678-1234-4234-8234-123456789abc",
               "owner": "user:lin",
-              "spaceId": "space-mobe-dev"
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             },
-            "spaceId": "space-mobe-dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc",
             "tailnetInitialized": true
           }
         },
@@ -153428,28 +153839,30 @@
           "kind": "success",
           "name": "resumed-without-republishing",
           "params": {
-            "org": "group-mobe-dev"
+            "name": "mobe dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "aclExisted": true,
             "aclSpace": {
               "createdAt": "2026-11-02T09:30:00Z",
-              "name": "group-mobe-dev-acl",
+              "name": "group-12345678-1234-4234-8234-123456789abc-acl",
               "owner": "user:lin",
-              "spaceId": "space-mobe-dev-acl"
+              "spaceId": "22345678-1234-4234-8234-123456789abc"
             },
-            "aclSpaceId": "space-mobe-dev-acl",
+            "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
             "devicePublished": true,
             "existed": true,
-            "org": "group-mobe-dev",
+            "name": "mobe dev",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "published": true,
             "space": {
               "createdAt": "2026-11-02T09:30:00Z",
-              "name": "group-mobe-dev",
+              "name": "group-12345678-1234-4234-8234-123456789abc",
               "owner": "user:lin",
-              "spaceId": "space-mobe-dev"
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             },
-            "spaceId": "space-mobe-dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc",
             "tailnetInitialized": true
           }
         },
@@ -153458,55 +153871,58 @@
           "kind": "success",
           "name": "sub-org-created",
           "params": {
-            "org": "group-mobe-design",
-            "parent": "group-mobe-dev"
+            "name": "mobe design",
+            "parent": "group-12345678-1234-4234-8234-123456789abc",
+            "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
           },
           "result": {
             "aclExisted": false,
             "aclSpace": {
               "createdAt": "2026-11-03T09:05:00Z",
-              "name": "group-mobe-design-acl",
+              "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-acl",
               "owner": "user:alice",
               "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
             },
             "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
             "devicePublished": true,
             "existed": false,
-            "org": "group-mobe-design",
-            "parent": "group-mobe-dev",
-            "parentSpaceId": "space-mobe-dev",
+            "name": "mobe design",
+            "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+            "parent": "group-12345678-1234-4234-8234-123456789abc",
+            "parentSpaceId": "12345678-1234-4234-8234-123456789abc",
             "published": true,
             "space": {
               "createdAt": "2026-11-03T09:05:00Z",
-              "name": "group-mobe-design",
+              "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
               "owner": "user:alice",
               "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
             },
             "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-            "tailnetId": "space-mobe-dev",
+            "tailnetId": "12345678-1234-4234-8234-123456789abc",
             "tailnetInitialized": true
           }
         },
         {
-          "description": "org is required",
+          "description": "name and spaceId are required",
           "error": {
             "code": "INVALID_ARGUMENT",
-            "message": "org must be a non-empty string"
+            "message": "missing required fields"
           },
           "kind": "invalid-params",
           "name": "org-missing",
           "params": {}
         },
         {
-          "description": "the org name must be a group-<slug> name",
+          "description": "spaceId must be a canonical UUID4",
           "error": {
             "code": "INVALID_ARGUMENT",
-            "message": "org name must start with 'group-', match [a-z0-9][a-z0-9-]{0,62}, and not end with reserved '-acl': 'Not A Name'"
+            "message": "spaceId must be a canonical UUID4"
           },
           "kind": "semantic-param-error",
-          "name": "org-name-rejected",
+          "name": "space-id-rejected",
           "params": {
-            "org": "Not A Name"
+            "name": "Not A Name",
+            "spaceId": "not-a-uuid"
           }
         },
         {
@@ -153515,14 +153931,15 @@
             "code": "ambiguous-space",
             "data": {
               "count": 2,
-              "space": "group-mobe-dev"
+              "space": "group-12345678-1234-4234-8234-123456789abc"
             },
             "message": "ambiguous-space: ambiguous-space"
           },
           "kind": "domain-error",
           "name": "ambiguous-directory-space",
           "params": {
-            "org": "group-mobe-dev"
+            "name": "mobe dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -153534,7 +153951,8 @@
           "kind": "domain-error",
           "name": "device-record-missing",
           "params": {
-            "org": "group-mobe-dev"
+            "name": "mobe dev",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
           }
         }
       ]
@@ -154444,8 +154862,8 @@
             "code": "ambiguous-space",
             "data": {
               "count": 2,
-              "org": "group-mobe-dev",
-              "space": "group-mobe-dev"
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "space": "group-12345678-1234-4234-8234-123456789abc"
             },
             "message": "more than one space carries the org directory name"
           },
@@ -154686,17 +155104,17 @@
           "kind": "success",
           "name": "invite-created",
           "params": {
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "result": {
-            "aclSpaceId": "space-mobe-dev-acl",
+            "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
             "command": "mobe org join 'mobe://join#v3.example-payload'",
             "deepLink": "mobe://join#v3.example-payload",
             "expiresAt": "2026-11-02T10:30:00Z",
             "invite": "mobe-invite:v3:example-payload",
             "link": "mobe://join#v3.example-payload",
-            "org": "group-mobe-dev",
-            "spaceId": "space-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -154708,7 +155126,7 @@
           "kind": "invalid-params",
           "name": "recipient-field-rejected",
           "params": {
-            "org": "group-mobe-dev",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "user": "user:bob@example"
           }
         },
@@ -154733,7 +155151,7 @@
           "kind": "domain-error",
           "name": "address-not-written",
           "params": {
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         }
       ]
@@ -155193,8 +155611,8 @@
             "link": "mobe://join#v3.example-payload"
           },
           "result": {
-            "org": "group-mobe-dev",
-            "spaceId": "space-mobe-dev",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
+            "spaceId": "12345678-1234-4234-8234-123456789abc",
             "steps": [
               {
                 "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -155258,7 +155676,7 @@
           "error": {
             "code": "no-holder-online",
             "data": {
-              "spaceId": "space-mobe-dev"
+              "spaceId": "12345678-1234-4234-8234-123456789abc"
             },
             "message": "no-holder-online: sync timed out waiting for a holder"
           },
@@ -155989,6 +156407,12 @@
                     "work"
                   ]
                 },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "org": {
                   "type": "string"
                 },
@@ -156018,6 +156442,7 @@
               },
               "required": [
                 "org",
+                "name",
                 "spaceId",
                 "role",
                 "devices",
@@ -156056,9 +156481,10 @@
                 "current": false,
                 "devices": 3,
                 "kind": "work",
-                "org": "group-mobe-dev",
+                "name": "mobe dev",
+                "org": "group-12345678-1234-4234-8234-123456789abc",
                 "role": "owner",
-                "spaceId": "space-mobe-dev",
+                "spaceId": "12345678-1234-4234-8234-123456789abc",
                 "state": "active"
               }
             ]
@@ -156075,36 +156501,39 @@
             "ok": true,
             "orgs": [
               {
-                "authorityDevice": false,
-                "current": false,
-                "devices": 2,
-                "kind": "work",
-                "org": "group-acme-lab",
-                "role": "member",
-                "spaceId": "space-acme-lab",
-                "state": "active"
-              },
-              {
-                "authorityDevice": true,
-                "current": false,
-                "devices": 2,
-                "kind": "work",
-                "org": "group-mobe-design",
-                "parent": "group-mobe-dev",
-                "role": "owner",
-                "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-                "state": "active",
-                "tailnetId": "space-mobe-dev"
-              },
-              {
                 "authorityDevice": true,
                 "current": true,
                 "devices": 2,
                 "kind": "work",
-                "org": "group-mobe-dev",
+                "name": "mobe dev",
+                "org": "group-12345678-1234-4234-8234-123456789abc",
                 "role": "owner",
-                "spaceId": "space-mobe-dev",
+                "spaceId": "12345678-1234-4234-8234-123456789abc",
                 "state": "active"
+              },
+              {
+                "authorityDevice": false,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "name": "acme lab",
+                "org": "group-33345678-1234-4234-8234-123456789abc",
+                "role": "member",
+                "spaceId": "33345678-1234-4234-8234-123456789abc",
+                "state": "active"
+              },
+              {
+                "authorityDevice": true,
+                "current": false,
+                "devices": 2,
+                "kind": "work",
+                "name": "mobe design",
+                "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "parent": "group-12345678-1234-4234-8234-123456789abc",
+                "role": "owner",
+                "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+                "state": "active",
+                "tailnetId": "12345678-1234-4234-8234-123456789abc"
               }
             ]
           }
@@ -156117,7 +156546,7 @@
           "reason": "a node that left its only organization has a legal empty list",
           "result": {
             "leftOrgs": [
-              "group-acme-lab"
+              "group-33345678-1234-4234-8234-123456789abc"
             ],
             "notices": [],
             "ok": true,
@@ -156150,7 +156579,7 @@
             "code": "ambiguous-space",
             "data": {
               "count": 2,
-              "space": "group-mobe-dev"
+              "space": "group-12345678-1234-4234-8234-123456789abc"
             },
             "message": "more than one space carries the org directory name"
           },
@@ -157070,41 +157499,17 @@
           "kind": "success",
           "name": "sub-org-network",
           "params": {
-            "org": "group-mobe-design"
+            "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
           },
           "result": {
             "acceptRequests": {
-              "group-acme-lab": false,
-              "group-mobe-design": false,
-              "group-mobe-dev": true
+              "group-12345678-1234-4234-8234-123456789abc": true,
+              "group-33345678-1234-4234-8234-123456789abc": false,
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": false
             },
             "dataProblems": [],
             "directory": {
-              "group-acme-lab": [
-                {
-                  "addressPresent": true,
-                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
-                  "clientPublicByServer": {},
-                  "deviceId": "node-1",
-                  "keyGeneration": 1,
-                  "owner": "alice",
-                  "presence": "unknown",
-                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
-                  "updatedAt": "2026-11-03T00:00:00+00:00"
-                },
-                {
-                  "addressPresent": true,
-                  "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
-                  "clientPublicByServer": {},
-                  "deviceId": "node-3",
-                  "keyGeneration": 1,
-                  "owner": "carol",
-                  "presence": "unknown",
-                  "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
-                  "updatedAt": "2026-11-03T00:00:00+00:00"
-                }
-              ],
-              "group-mobe-design": [
+              "group-12345678-1234-4234-8234-123456789abc": [
                 {
                   "addressPresent": true,
                   "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -157128,7 +157533,31 @@
                   "updatedAt": "2026-11-03T00:00:00+00:00"
                 }
               ],
-              "group-mobe-dev": [
+              "group-33345678-1234-4234-8234-123456789abc": [
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-1",
+                  "keyGeneration": 1,
+                  "owner": "alice",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                },
+                {
+                  "addressPresent": true,
+                  "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+                  "clientPublicByServer": {},
+                  "deviceId": "node-3",
+                  "keyGeneration": 1,
+                  "owner": "carol",
+                  "presence": "unknown",
+                  "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+                  "updatedAt": "2026-11-03T00:00:00+00:00"
+                }
+              ],
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": [
                 {
                   "addressPresent": true,
                   "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -157154,13 +157583,13 @@
               ]
             },
             "directoryPending": {
-              "group-acme-lab": {
+              "group-12345678-1234-4234-8234-123456789abc": {
                 "contentPending": []
               },
-              "group-mobe-design": {
+              "group-33345678-1234-4234-8234-123456789abc": {
                 "contentPending": []
               },
-              "group-mobe-dev": {
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": {
                 "contentPending": []
               }
             },
@@ -157177,9 +157606,9 @@
               }
             ],
             "orgs": [
-              "group-acme-lab",
-              "group-mobe-design",
-              "group-mobe-dev"
+              "group-12345678-1234-4234-8234-123456789abc",
+              "group-33345678-1234-4234-8234-123456789abc",
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
             ],
             "paneStatus": {
               "directory": {
@@ -157999,6 +158428,219 @@
         {
           "code": "INVALID_ARGUMENT",
           "dataSchema": null,
+          "description": "the target identity or display name is invalid"
+        },
+        {
+          "code": "ORG_ACTION_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "the current principal is not the active bound org owner"
+        },
+        {
+          "code": "unknown-space",
+          "dataSchema": {
+            "additionalProperties": false,
+            "anyOf": [
+              {
+                "required": [
+                  "spaceId"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "space"
+                ],
+                "type": "object"
+              },
+              {
+                "required": [
+                  "org",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            ],
+            "properties": {
+              "org": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "space": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the canonical directory UUID is not joined here"
+        },
+        {
+          "code": "unavailable",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "budgetSeconds": {
+                "type": "number"
+              },
+              "leg": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "spaceId": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": "the binding or committed metadata could not be read"
+        },
+        {
+          "code": "ORG_ACTOR_TIMEOUT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "timeoutSeconds": {
+                "exclusiveMinimum": 0,
+                "type": "number"
+              }
+            },
+            "required": [
+              "timeoutSeconds"
+            ],
+            "type": "object"
+          },
+          "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "none",
+          "param": null
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "org-rename"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "org.rename",
+      "owner": "daemon.org",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "spaceId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "spaceId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "spaceId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "spaceId",
+          "name"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "a rename returns the committed display name or a typed error"
+      },
+      "x-mobe-examples": [
+        {
+          "description": "the directory metadata readback contains the trimmed Unicode name",
+          "kind": "success",
+          "name": "owner-renamed",
+          "params": {
+            "name": "  新名称 / group-acl  ",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          },
+          "result": {
+            "name": "新名称 / group-acl",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          }
+        },
+        {
+          "description": "the target is a space UUID, not a second org field",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "unexpected parameter: org"
+          },
+          "kind": "invalid-params",
+          "name": "extra-field-rejected",
+          "params": {
+            "name": "Name",
+            "org": "group-old",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          }
+        },
+        {
+          "description": "schema-valid whitespace is empty after trimming",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "name must not be empty"
+          },
+          "kind": "semantic-param-error",
+          "name": "blank-name-rejected",
+          "params": {
+            "name": "  ",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          }
+        },
+        {
+          "description": "only the active bound directory owner may write orgName",
+          "error": {
+            "code": "ORG_ACTION_NOT_AUTHORIZED",
+            "message": "only the current owner of an active, bound organization may rename it"
+          },
+          "kind": "domain-error",
+          "name": "member-cannot-rename",
+          "params": {
+            "name": "Name",
+            "spaceId": "12345678-1234-4234-8234-123456789abc"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": null,
           "description": "no data"
         },
         {
@@ -158305,6 +158947,12 @@
                 "existed": {
                   "type": "boolean"
                 },
+                "name": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "org": {
                   "minLength": 1,
                   "type": "string"
@@ -158364,6 +159012,7 @@
               },
               "required": [
                 "org",
+                "name",
                 "spaceId",
                 "aclSpaceId",
                 "space",
@@ -158416,6 +159065,7 @@
                 "aclSpaceId": "space-mobe-dev-acl",
                 "devicePublished": false,
                 "existed": true,
+                "name": null,
                 "org": "group-mobe-dev",
                 "published": false,
                 "space": {
@@ -159005,7 +159655,7 @@
             "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
           },
           "result": {
-            "org": "group-renamed",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "spaceId": "12345678-1234-4234-8234-123456789abc",
             "steps": [
               {
@@ -159243,11 +159893,11 @@
           "name": "enabled",
           "params": {
             "accept": true,
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "accept": true,
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -159256,11 +159906,11 @@
           "name": "disabled",
           "params": {
             "accept": false,
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "accept": false,
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -159283,7 +159933,7 @@
           "name": "denied",
           "params": {
             "accept": true,
-            "org": "group-mobe-dev"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         }
       ]
@@ -186778,9 +187428,9 @@
           },
           "result": {
             "orgDirectoryStatus": {
-              "group-acme-lab": "ok",
-              "group-mobe-design": "ok",
-              "group-mobe-dev": "ok"
+              "group-12345678-1234-4234-8234-123456789abc": "ok",
+              "group-33345678-1234-4234-8234-123456789abc": "ok",
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": "ok"
             },
             "targets": [
               {
@@ -186791,8 +187441,8 @@
                 "hosted": false,
                 "hostedBy": null,
                 "orgs": [
-                  "group-mobe-design",
-                  "group-mobe-dev"
+                  "group-12345678-1234-4234-8234-123456789abc",
+                  "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                 ],
                 "status": "online",
                 "targetKind": "agent",
@@ -186806,9 +187456,9 @@
                 "hosted": false,
                 "hostedBy": null,
                 "orgs": [
-                  "group-acme-lab",
-                  "group-mobe-design",
-                  "group-mobe-dev"
+                  "group-12345678-1234-4234-8234-123456789abc",
+                  "group-33345678-1234-4234-8234-123456789abc",
+                  "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                 ],
                 "status": "online",
                 "targetKind": "agent",
@@ -186820,8 +187470,8 @@
                 "deliverable": true,
                 "displayName": "designer",
                 "orgs": [
-                  "group-mobe-design",
-                  "group-mobe-dev"
+                  "group-12345678-1234-4234-8234-123456789abc",
+                  "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
                 ],
                 "status": "unknown",
                 "targetKind": "agent",
@@ -186833,7 +187483,7 @@
                 "deliverable": true,
                 "displayName": "lab-assistant",
                 "orgs": [
-                  "group-acme-lab"
+                  "group-33345678-1234-4234-8234-123456789abc"
                 ],
                 "status": "unknown",
                 "targetKind": "agent",

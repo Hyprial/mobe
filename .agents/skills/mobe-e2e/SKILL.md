@@ -276,8 +276,12 @@ only local fixtures and in-process composition were exercised.
 
 Run `tests/daemon/org_membership/context`, `tests/shell/cli/work`, and
 `tests/shell/cli/org_membership/test_defaults.py`.
-Use isolated homes. Set `org use group-b`; work defaults must target B and
-explicit `--org group-a` must target A. After `org use --clear`, two active
+Use isolated homes. Create two organizations with the same display name.
+Keep the returned `spaceId` values A and B. Set `org use <B>` and check that
+selecting the shared name fails with `INVALID_ARGUMENT` and preserves B.
+Verify that the owner can rename A and a member sees the change but cannot
+overwrite it. Work defaults must target B and explicit `--org <A>` must
+target A. After `org use --clear`, two active
 orgs must return `ORG_REQUIRED` with candidates. Left/deleted/partial current
 orgs clear durably on the next context/work command and emit a stderr notice,
 including with `--json` and when fallback fails. Personal orgs may host work.

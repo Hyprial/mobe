@@ -98,6 +98,7 @@ _IPC_STATS_METHODS = frozenset(
         "org.network",
         "org.publish",
         "org.remove",
+        "org.rename",
         "org.repair",
         "orgfs.create",
         "orgfs.checkout",

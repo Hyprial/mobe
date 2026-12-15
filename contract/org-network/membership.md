@@ -6,9 +6,10 @@ Frozen fixtures: `contract/fixtures/org-membership/records.json` and
 
 ## Work-only organizations and local owner storage
 
-- Only `work` organizations (`group-<slug>`) exist. A node with zero joined
-  organizations has a legal empty `org.list` (`orgs: []`) and no synthetic
-  default organization is created.
+- Only `work` organizations (`group-<spaceId>`) exist, where `spaceId` is the
+  directory's canonical UUID4. A node with zero joined organizations has a
+  legal empty `org.list` (`orgs: []`) and no synthetic default organization is
+  created.
 - Every agent may belong to zero or more work organizations; leaving the final
   organization is valid and leaves the agent unassigned.
 - Owner-scoped protected records (model credentials, grants, and owner-store
@@ -53,10 +54,16 @@ replica decides from `(doc id, author)` alone, never from the body.
 
 ## Current organization and work defaults (O2a)
 
-- `org.use {org}` and `org.use {clear:true}` are mutually exclusive. Only an
-  active organization can be selected. The daemon atomically writes
-  `state/org/current.json` under its own home; it never writes this selection
-  to OrgFS or changes membership, admission, or delivery policy.
+- `org.use {org}` and `org.use {clear:true}` are mutually exclusive. The `org`
+  selector accepts a full UUID4, its canonical `group-<spaceId>` form, an
+  `id:` prefix of at least 8 characters matched against the space UUID, or a
+  complete display name. `name:<text>` forces display-name matching even when
+  the text looks like an ID. Only an active organization can be selected. An
+  unknown or ambiguous selector returns `INVALID_ARGUMENT` with sorted stable
+  `group-<spaceId>` candidates and leaves the current selection unchanged. The
+  daemon atomically writes `state/org/current.json` under its own home; it never
+  writes this selection to OrgFS or changes membership, admission, or delivery
+  policy.
 - `org.resolve {org?, spaceId?}` selects explicit org, then current org, then
   the unique active org. No candidate or several candidates returns
   `ORG_REQUIRED` with sorted `data.candidates`.
@@ -64,7 +71,7 @@ replica decides from `(doc id, author)` alone, never from the body.
   0.5.5.3 is observe-only (design #2078): a `spaceId` not governed by an
   active organization passes through unchanged with an observe notice and a
   null `org` instead of being refused; enforcement moves to 0.5.5.4.
-- Candidates have a valid org name, a nonempty space ID, and state `active`.
+- Candidates have an exact `group-<spaceId>` identity and state `active`.
   Left, deleted, creating, partial, sync-problem and legacy-active rows cannot
   be selected. On the next context/work request an unavailable current value
   is durably cleared before fallback, even with an explicit target.
@@ -73,7 +80,9 @@ replica decides from `(doc id, author)` alone, never from the body.
   file returns `DAEMON_NOT_READY` without selecting a fallback.
 - `org.list` emits `kind=work`, `current` per row, and top-level
   `notices`; it retains `orgs`, `leftOrgs` and the nullable `authorityDevice`
-  on every row. An empty `orgs: []` list is legal and normal. `role` comes from
+  on every row. Every row also has required `name`, read from replicated
+  directory `orgName` metadata; `name: null` means that metadata has not arrived,
+  never that the machine `org` key is its display name. An empty `orgs: []` list is legal and normal. `role` comes from
   the directory space identified by the row's `spaceId`. The directory owner
   is `owner`, and `ro` and `rw` seats are both displayed as `member`. This
   display role carries no write permission. A successful lookup with no seat
@@ -93,8 +102,9 @@ replica decides from `(doc id, author)` alone, never from the body.
   ordinary OrgFS results, not work-item heads or approval classifications.
   A client-side organization selection is not authorization; ordinary OrgFS
   permissions and request identity rules still apply.
-- Unknown explicit targets use `INVALID_ARGUMENT`; ambiguous selection uses
-  `ORG_REQUIRED`. OrgFS errors retain their own structured details and frozen
+- Unknown or ambiguous explicit targets use `INVALID_ARGUMENT`; fallback with
+  no selected or unique active organization uses `ORG_REQUIRED`. OrgFS errors
+  retain their own structured details and frozen
   vocabulary. No work-specific validation or repair error is introduced by
   these shortcuts.
 - `org.use` and `org.resolve` remain local (`http_exposed=false`) and are marked

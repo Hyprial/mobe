@@ -367,7 +367,7 @@ def _run_shared_gui_segment(
                 daemon_auth.root / "home", base_auth.tailnet_ids | {org_id}, step=f"{slug}-verify", item="authority-networks", code="BASELINE_STATE_CHANGED",
             )
             evidence["durableMembershipVerified"] = True
-            cleanup_org_on_authority(daemon_auth, org_name, step=f"{slug}-teardown")
+            cleanup_org_on_authority(daemon_auth, f"group-{org_id}", step=f"{slug}-teardown")
             org_created = False
             if _org_space_ids(daemon_auth) != base_auth.org_space_ids:
                 raise ScenarioFailure("authority org.list did not return to baseline after org.delete", step=f"{slug}-teardown", item="authority.org.list", code="POST_DELETE_STATE_MISMATCH")
@@ -395,7 +395,7 @@ def _run_shared_gui_segment(
         if verdict is not None:
             verdict, evidence = finalize_segment_teardown(
                 verdict, evidence, tracker=default_tracker, config=config, protected=protected, step=f"{slug}-teardown",
-                cleanup_orgs=((daemon_auth, org_name),) if org_created else (),
+                cleanup_orgs=((daemon_auth, f"group-{org_id}"),) if org_created else (),
                 default_groups=default_groups, defaults_cleaned=defaults_cleaned,
                 cleanup_org_fn=lambda auth, org: cleanup_org_on_authority(auth, org, step=f"{slug}-teardown", best_effort=True),
                 mint_fn=mint_mobe_access_token, get_default_fn=registry_get_default, request_fn=daemon_request,

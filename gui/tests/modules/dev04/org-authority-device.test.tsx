@@ -33,6 +33,7 @@ function memoryStore(initial: OrgDomainSnapshot): OrgStore {
 function row(org: string, authorityDevice?: boolean | null) {
   return {
     org,
+      name: String(org).replace(/^group-/, ''),
     spaceId: `space-${org}`,
     role: 'owner',
     devices: 1,
