@@ -260,3 +260,30 @@ GUI31 对应 D19.4、D20.1，#967 `41178494d`。在 `398c6a936` 建群，发小�
 - 在 `e5c40d185` 给 `tests/daemon/cells/actor/test_routing.py` 的真实收件箱用例增加一次调度。第二位已接收、尚未返回时触发，修前多派一次，修后为零。异步拒收原来只释放内部步骤号，提交异常时占用也未清。加入进程忙与超时的对照，在 `d5057d910` 运行 `uv run pytest -q tests/daemon/cells/actor tests/daemon/harnesses/carrier/headless tests/daemon/dispatch tests/daemon/turns/test_consumed_result_settlement.py tests/daemon/harnesses/python/test_route_terminal.py -rs`，214 项通过。拒收按原号释放，调用方尚未取走结果时不能重复占用有限位置。
 - 本机真实 Chrome、隔离 daemon、合成测试主体和两个真实 Pi 进程。页面配置“完成后交给”“需要帮助时问”指向第二位，第一位经页面启动，第二位通过公开 `agent.start` 单独启动。只带 GUI34 时在入口返回处按原问指定动作作为后台对照。固定时间截取只观察到第一种动作，改为等各自结果事件，分别确认第二名返回正确标记。仅凭这个对照不认定原页面会发起动作。
 - 同时带 GUI33 和 GUI34 的联合运行改为只观察，未注入动作。按三次页面 `message.send` 返回的原问编号逐条核对两个独立进程。普通结束仅入口执行一次。明确转交和明确求助各有一次入口执行、一次目标执行，分别返回对应标记。此记录限单机双进程。不能由此推断第二名能直接回复原用户。
+
+## 12 月 16 日 · 入口只执行一次，第二位是否真的做了事
+
+**版本与操作。** 对应 #891 的 A08.2 和 A09.2。基线 `d5057d910db1b5138ae6df9d8469e85f33432d30`，联合 #971 `b44e01ef219ced0ab61bdedac4725c2ceb39d7b5` 与 #972 `5af2989310c07529c37f6eca887851cd20b18607`。两个分支改动的产品文件无交集，在同一基线上组合运行。本轮只观察事件，未给进程注入动作或答案。开发源码构建共享 GUI，真实 Chrome、本机守护进程、两个独立的受管 Pi、隔离测试模型和合成消息。每次用新的隔离环境。
+
+1. 从通讯录创建测试 Agent，编辑成员。第一轮选一位具名成员作入口，第二轮用本体作入口。分别把“完成后交给”和“需要帮助时问”指向另一位 Pi。检查并发布，从页面启用第一位，再通过公开的 `agent.start` 指定第二位、无界面模式和测试目录。确认两位均在线，重载页面，从通讯录进入对话。这里没有验证一次点击启动两位。
+2. 依次发送三个独立请求。第一条只要求输出对照标记。第二条明确要求按“完成后交给”把任务转给下一位，让他只输出 `B-ACK-done`。第三条换成“需要帮助时问”和 `B-ACK-ask`。两条都要求交出后结束，未在提示中指定工具名。
+3. 对每次 `message.send` 核对发送主体和目标。以返回的消息编号匹配本轮接收与结果事件，步骤号去掉内部后缀后再比对原号。检查入口进程、路由判定、第二位进程及其精确输出。保留重复事件，不凭界面文字、发送成功或进程在线推断执行。
+
+| 入口 | 用户要求 | 发送 | 入口实际执行 | 第二位实际执行 | 输出核对 |
+| --- | --- | --- | ---: | ---: | --- |
+| 指定成员 | 普通结束 | 200 | 1 | 0 | 没有选择下一步 |
+| 指定成员 | 完成后交给 | 200 | 1 | 1 | `next / done`，第二位仅返回 `B-ACK-done` |
+| 指定成员 | 需要帮助时问 | 200 | 1 | 1 | `next / ask`，第二位仅返回 `B-ACK-ask` |
+| 本体 | 普通结束 | 200 | 1 | 0 | 没有选择下一步 |
+| 本体 | 完成后交给 | 200 | 1 | 1 | `next / done`，第二位仅返回 `B-ACK-done` |
+| 本体 | 需要帮助时问 | 200 | 1 | 1 | `next / ask`，第二位仅返回 `B-ACK-ask` |
+
+两轮浏览器异常、失败请求均为零。转交和求助在这两种设置下通过。另有一项限制，指定成员用 `harness_reply` 直接给原用户回信时返回 `MESSAGE_REPLY_UNAVAILABLE`。本轮记录的是第二位的实际输出，没有证据表明用户收到该输出。未改变收件与回复权限。
+
+**为什么原来会重复执行。** 原问等最终结果时仍在收件箱，入口刚交出任务就可能再次被调度。即使等到第二位交回结果，过早释放原问也会在写入确认前重新派发。#971 用已有在途步骤标记原问，直到确认完成、下一步接手或明确释放。中途超时按成员步骤重试，写入仍指向原问。重试先核对已经写入的失败轮次与次数。
+
+- `uv run pytest -q tests/daemon/cells/actor/test_routing.py -k 'no_reentry or hop_settlement_retry or hop_failure or hop_answer'`。首审后四种并发组合从额外一次变为零。复审后又复现十条异常分支，包括观察器拒绝、记录失败或拒收时暂不可用、自动答复超时或未确认。再模拟失败已写入但确认丢失，两个入口原来均会把一次失败记两次。新增十二条全部转绿。
+- `uv run pytest -q tests/daemon/cells/actor tests/daemon/harnesses/carrier/headless tests/daemon/dispatch tests/daemon/turns/test_consumed_result_settlement.py tests/daemon/harnesses/python/test_route_terminal.py tests/daemon/delivery/providers/test_batch_failure_fanout.py tests/daemon/harnesses/actors/test_harness_reply_settlement.py tests/daemon/inbox/origin_custody tests/daemon/routing/addressing/test_id_form_read_aliases.py tests/tooling/architecture/authority/test_inbox_authority_gate.py tests/tooling/architecture/migration/test_authority_migration.py tests/daemon/routing/addressing/test_id_form_mechanism_kind.py tests/daemon/harnesses/carrier/test_carrier_boundaries.py -rs`。368 过，1 跳过。原用例对模型执行器跳过不适用的自动答复分支。独审在 `22b172a8f` 要求修订，`839b37921` 和 `b44e01ef2` 复审通过。
+- #972 在 Pi 扩展提供单次选择，适配器与流式进程保留本轮成功选择，最终仍由已有连接规则决定是否交出。修前 8 项失败，重复与重试检查另有 5 项失败，未受管注册检查另有 1 项失败。`uv run pytest -q tests/daemon/harnesses/pi tests/daemon/harnesses/turn_delivery tests/daemon/harnesses/carrier/test_batch_injection_paths.py tests/daemon/turns tests/daemon/cells/actor tests/daemon/harnesses/python/test_route_terminal.py tests/shell/plugins/test_plugin_load.py -rsX` 最终 659 过、3 跳过（两个 Windows 文件系统场景和隔离环境缺少命令行工具）、1 XPASS（#882 的跨节点钩子回信）。
+- 基线与 #972 各跑 `uv run python contract/e2e/run-two-machine-roundtrip.py --local`，准备阶段均因组织空间邀请方式被拒，见 KP-444。各跑 `uv run python contract/e2e/run-pac-workflow.py`，均为首个节点超时，见 KP-182。单跑 `uv run python contract/e2e/run-pac-cross-node.py`，#972 六项通过。
+- 两分支的结构、模块、行内注释、旧名、Ruff 和 172 项 CI 策略检查均通过。先交 #971，再交 #972。回退时先撤工具再撤调度。两个分支的联合结果不计入已合并数量。进程崩溃后的恢复、跨机转交、安装包和原生壳均未验证。
