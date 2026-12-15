@@ -45,3 +45,29 @@ mobe agent list --json
 - 回归文件 `tests/daemon/application/ports/test_daemon_home_runtime_wiring.py` 经 IPC 进入实际组装，替换最后的 Pi 进程。相同文件原版 1 失败、3 通过，修后 4 通过。另核对错误成员参数、目录拒绝、不同会话和所属 Agent 的身份。
 - 调用点及相关启动回归 58 文件收集 884 项，880 通过、3 跳过、1 失败。macOS Codex 临时符号链接被目录校验拒绝，原版同名测试单跑同样失败。详见 #905。保留原安全检查。
 - **尚未结案。** 两端 `agent.list` 仍显示父 Agent 离线。这一轮未发布入口成员、未配真实模型、未做跨机消息。只证明两台机器能分别显式启动两个成员。快捷启用见 GUI20，入口配置见 GUI21，转交和求助见 GUI22。
+
+## GUI18 · 已登录和已选择接收设备的区别
+
+两台 #883 留存测试机仅查登录状态和专用状态目录中接收设备记录文件是否存在。两台都是 serving、已登录、设备可用，均没有 `user-receiver.sqlite3`。未读取私信，未修改接收策略或发送消息。#883 至 #902 的 `composition/owner_devices.py`、`send_targets/incoming.py` 和 `user_delivery/receiver.py` 在这条路径上无差异。新建接收服务时，`ServingOwnerDevices.current` 缺少该文件就返回空，`accepts_owner_copy` 不能取得已授权的接收策略。
+
+在 #902 用 `tests/support/user_cell/serving.py` 的 `isolated_peer` 创建两份独立临时环境。两份均按 `bind_local_approvals` 确认本地配对，仅一份在启动接收端点前执行 `select_receiver`。用 `tests/daemon/user_agent/cell/test_cross_owner_receive.py` 的接收器和合成请求运行 `prepare_uid`。两个对照均符合以下断言。
+
+| 接收端条件 | 是否接管该用户的消息 | 模拟平台的推送次数 |
+| --- | --- | --- |
+| 已配对，未选择接收设备 | 否，没有接管者或历史回执 | 0 |
+| 已配对，已选择 | 是，处理成功，重复请求返回第一次回执 | 1 |
+
+这能解释为何只登录和加入组织不足以接收跨用户推送。原 CLI 超时当时的网络状态没有还原。该测试也没有写入双方的聊天历史。不能把推送成功计作 GUI18 私信通过，更不能替用户指定接收设备。
+
+## GUI19 · 保存两份模型配置后的补测
+
+#905 首审在 `3a1ceed3f` 留下通过意见。增量 `62e85d2184ca5ff5fe4fa1a0558a2623efc11977` 只加测试。产品代码相同。
+
+- 在 macOS 和 Linux 各以独立临时目录和合成登录主体装配 Cell 运行时，使用 `agent.cell.update` 设置两个具名成员并指定第一个为入口。用 `agent.model.configure` 各存一个不同的测试模型，再用 `agent.model.status` 查到各自的 `intentMatches=true`。模型目录是测试替身，没有付费调用。按上节命令启动真实 Pi。
+- 两台机器修前均有两个 `AGENT_NOT_FOUND`。修后每台有 2 个不同 PID，进程启动记录中的模型和各自绑定匹配，两个地址各自在线。另建单成员对照，修前和修后都能启动，父行 online。
+- 双成员的父行 offline 可稳定复现。父地址和简名都没有连接绑定，两个子地址各有绑定。`actors/agents_registry.py` 的 `_registered_agent_status` 只查父地址和简名，既不合并成员状态，也不按入口成员取值。该行不能用于判断具名成员是否启动。未调整状态展示规则。
+- 增加六个工作通道对照，覆盖默认、指定所有者、Pi、Claude、Codex 和不同启动模式。原版 3 项失败，修后 6 项通过。运行 `uv run pytest tests/daemon/application/ports/test_daemon_home_runtime_wiring.py tests/daemon/harnesses/carrier/headless/test_headless_carrier.py` 共 25 项通过。
+- 首版 CI 的 pytest (2) 作业 152418222328 仅在 `test_headless_carrier.py` 第 548 行报空列表索引错误。该行是 KP-306 指出的同类位置。正常运行该文件，原版和修后均 15 项通过。临时对照让假投递的首次追加延后到 30 毫秒超时之后，两版同一行均出现该错误。未更改原用例、时限或生产代码。链接见 #905 正文。
+- 本机全量 pytest 在 13% 长时间无进展，已中止。最后观察到的会话历史测试单独复跑通过。按维护者安排，由 CI 承担后续全量回归。本次未跑安装包 GUI、真实模型协作或跨机问答，均为 UNKNOWN。Docker 场景为 BLOCKED。
+- 同提交增量独审意见为 APPROVE，GitHub 记录为 COMMENTED。托管运行 49512780109 以 full 计划分四片收集 2773 个文件，39199 通过、99 跳过、4 预期失败、1 意外通过、0 失败。static、pr-hygiene、gui-unit、gate 和独立架构审核均通过。dev #906 无冲突。已转 Ready，正式批准与合入尚待确认。
+- #905 的交接评论编号为 7731670846。提交未变时不重复留言。若有新提交，重新核验后再交接。
