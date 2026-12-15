@@ -40,6 +40,101 @@ def _offer(worker: str) -> tuple[CellDispatchEnvelope, InboxMessage]:
     return envelope, message
 
 
+@pytest.mark.parametrize("actor_mode", [True, False])
+def test_cell_hops_report_late_admission_and_execution_refusals(actor_host, actor_mode):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from mobe.core.app.runtime import DaemonEventBridge
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def dispatch(worker, delivery):
+        calls.append(delivery.delivery_id)
+        entered.set()
+        assert release.wait(3)
+        return False
+
+    owner = DispatchOfferCoordinator(dispatch, actor_host=actor_host)
+    bridge = SimpleNamespace(
+        _dispatch_offers=owner, _actor_mode=actor_mode, _dispatch_agent_timeout_ms=20,
+    )
+
+    def submit(worker):
+        base, message = _offer(worker)
+        delivery = replace(base.input, delivery_id=f"{message.message_id}::hop::1")
+        stamp = replace(base.stamp, member="coder", origin_message_ids=(delivery.delivery_id,))
+        hop = replace(base, stamp=stamp, input=delivery, hop_index=1)
+        return DaemonEventBridge._submit_envelope(
+            bridge, "coder", hop, original=message, retry=False, notice=False,
+        )
+
+    try:
+        assert submit("first")
+        assert entered.wait(1)
+        assert submit("second")
+        refused, = owner.completed()
+        assert not refused.accepted
+        assert refused.delivery_id == "delivery-second::hop::1"
+        assert refused.original.message_id == "delivery-second"
+        release.set()
+        assert owner.drain(2)
+        late, = owner.completed()
+        assert not late.accepted
+        assert late.delivery_id == "delivery-first::hop::1"
+        assert late.original.message_id == "delivery-first"
+        assert calls == ["delivery-first::hop::1"]
+    finally:
+        release.set()
+        owner.close(3)
+
+
+def test_tracked_hop_slot_is_bounded_until_outcome_is_collected(actor_host):
+    owner = DispatchOfferCoordinator(lambda *_: True, capacity=1, actor_host=actor_host)
+    first, a = _offer("first")
+    second, b = _offer("second")
+    try:
+        assert owner.offer_tracked("first", first, original=a)
+        assert owner.drain(2)
+        assert not owner.offer_tracked("second", second, original=b)
+        accepted, = owner.completed()
+        assert accepted.accepted
+        assert accepted.original == a
+        assert owner.offer_tracked("second", second, original=b)
+        assert owner.drain(2)
+        next_accepted, = owner.completed()
+        assert next_accepted.accepted
+        assert next_accepted.original == b
+        assert owner.completed() == ()
+    finally:
+        owner.close(3)
+
+
+def test_ordinary_and_tracked_dispatch_use_the_same_bounded_slot(actor_host):
+    owner = DispatchOfferCoordinator(lambda *_: True, capacity=1, actor_host=actor_host)
+    ordinary, first = _offer("ordinary")
+    hop, second = _offer("continuation")
+    try:
+        assert owner.offer("ordinary", ordinary, original=first, retry=False, notice=False)
+        assert owner.drain(2)
+        assert not owner.offer_tracked("continuation", hop, original=second)
+        accepted, = owner.completed()
+        assert accepted.original == first
+        assert owner.offer_sync(
+            "ordinary", ordinary, original=first, retry=False, notice=False, timeout_ms=1000,
+        )
+        assert owner.offer_tracked("continuation", hop, original=second)
+        assert owner.drain(2)
+        assert not owner.offer("ordinary", ordinary, original=first, retry=False, notice=False)
+        assert owner.projection().completed == 1
+        accepted, = owner.completed()
+        assert accepted.original == second
+    finally:
+        owner.close(3)
+
+
 def test_one_worker_block_does_not_hold_another_and_close_is_fenced(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()

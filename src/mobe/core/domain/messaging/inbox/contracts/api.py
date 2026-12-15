@@ -288,6 +288,7 @@ class InboxPort(Protocol):
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement: ...
 
     def harness_failure_settlement(

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from .cell_results import held_cell_origins, pop_cell_hop
+
 from mobe.core.app.runtime.settlement import (
     _RETRY_PUMP_JOIN_SECONDS,
     _RETRY_PUMP_RETRY_FLOOR_SECONDS,
@@ -285,7 +287,7 @@ class _BridgeReconcileMixin:
             member
             for _, members in self._pending_batch_fetches.values()
             for member in members
-        )
+        ).union(held_cell_origins(self))
         for actor in self.harnesses.streaming_actors():
             try:
                 accepted += self._dispatch_actor_deliveries(actor, pending_result_ids)
@@ -372,6 +374,8 @@ class _BridgeReconcileMixin:
         if offers is None:
             dispatch = getattr(self.harnesses, "dispatch", None)
             return callable(dispatch) and bool(dispatch(envelope))
+        if envelope.hop_index > 0:
+            return offers.offer_tracked(actor, envelope, original=original)
         if getattr(self, "_actor_mode", False):
             return offers.offer(
                 actor, envelope, original=original, retry=retry, notice=notice
@@ -795,7 +799,9 @@ class _BridgeReconcileMixin:
                         outcome.delivery_id, outcome.message_ids, reason="offer-refused"
                     )
                 elif not outcome.notice:
-                    self._release_origin_claims((outcome.delivery_id,))
+                    hop = pop_cell_hop(self, outcome.delivery_id)
+                    origin = hop.original.message_id if hop is not None else outcome.delivery_id
+                    self._release_origin_claims((origin,))
                 continue
             if late_batch is not None:
                 pending_batches.pop(outcome.worker, None)

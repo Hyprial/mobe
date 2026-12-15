@@ -501,6 +501,13 @@ class InboxServiceCoreMixin:
                 DROP TABLE harness_failure_attempts_legacy;
                 """
             )
+        if "delivery_id" not in attempt_columns or "cycle" not in attempt_columns:
+            self._db.execute("ALTER TABLE harness_failure_attempts ADD COLUMN delivery_id TEXT")
+        self._db.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS harness_failure_delivery
+               ON harness_failure_attempts(message_id, delivery_id)
+               WHERE delivery_id IS NOT NULL"""
+        )
         # Created outside the executescript: on a legacy database the column
         # does not exist until the ALTER above runs, so the index has to come
         # after it.  ``IF NOT EXISTS`` keeps it a no-op on reopens.

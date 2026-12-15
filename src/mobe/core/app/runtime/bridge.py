@@ -237,7 +237,6 @@ class DaemonEventBridge(
         self._pending_settle_results: dict[str, HarnessResult] = {}
         self._cell_hop_lock = threading.Lock()
         self._active_cell_hops: dict[str, object] = {}
-        self._held_cell_origins: set[str] = set()
         #: Members an accepted managed batch already claimed, keyed only by
         #: actor.  The wrapper's transient turn id is never a settlement key.
         self._batch_claims: dict[str, tuple[str, ...]] = {}

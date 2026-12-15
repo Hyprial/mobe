@@ -13,8 +13,11 @@ Decision notes (I5-4):
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
+from uuid import uuid4
 
 from mobe.core.app.api import (
     HarnessDelivery,
@@ -41,6 +44,7 @@ class CellHopState:
     stamp: Any
     root_sender: str
     root_recipient: str
+    origin_claim: tuple[str, int] | None = None
 
 
 def _hop_lock(bridge: Any) -> threading.Lock:
@@ -59,29 +63,34 @@ def _active_hops(bridge: Any) -> dict[str, CellHopState]:
     return hops
 
 
-def _held_origins(bridge: Any) -> set[str]:
-    origins = getattr(bridge, "_held_cell_origins", None)
-    if origins is None:
-        origins = set()
-        bridge._held_cell_origins = origins
-    return origins
+def held_cell_origins(bridge: Any) -> frozenset[str]:
+    """Snapshot durable roots with an executing or settling step."""
+
+    with _hop_lock(bridge):
+        return frozenset(hop.original.message_id for hop in _active_hops(bridge).values())
 
 
 def pop_cell_hop(bridge: Any, delivery_id: str) -> CellHopState | None:
-    """Remove and return the active cell hop state for ``delivery_id``."""
+    """Release a step that never reached its worker."""
 
     with _hop_lock(bridge):
-        state = _active_hops(bridge).pop(delivery_id, None)
-        if state is not None:
-            _held_origins(bridge).discard(state.original.message_id)
-        return state
+        return _active_hops(bridge).pop(delivery_id, None)
 
 
-def release_held_cell_origin(bridge: Any, original: InboxMessage) -> None:
-    """Clear held cell tracking when a routed delivery ends or interrupts."""
+@contextmanager
+def settling_cell_hop(bridge: Any, delivery_id: str) -> Iterator[CellHopState | None]:
+    """Keep the step visible until its root settles or a successor takes over."""
 
     with _hop_lock(bridge):
-        _held_origins(bridge).discard(original.message_id)
+        step = _active_hops(bridge).get(delivery_id)
+    try:
+        yield step
+    finally:
+        if step is not None and delivery_id not in bridge._pending_settle_results:
+            with _hop_lock(bridge):
+                hops = _active_hops(bridge)
+                if hops.get(delivery_id) is step:
+                    del hops[delivery_id]
 
 
 def _settle_permanent_cell_code(
@@ -125,7 +134,7 @@ def _next_hop_delivery(
     origin_getter = getattr(bridge, "_stored_message_origin", None)
     origin = origin_getter(original) if callable(origin_getter) else {}
     return HarnessDelivery(
-        delivery_id=f"{original.message_id}::hop::{hop_index}",
+        delivery_id=f"{original.message_id}::hop::{hop_index}::{uuid4().hex}",
         conversation_id=original.conversation_id,
         sender=original.sender,
         recipient=original.recipient,
@@ -200,16 +209,19 @@ def settle_cell_result(
             stamp=route.envelope.stamp,
             root_sender=original.sender,
             root_recipient=original.recipient,
+            origin_claim=getattr(bridge, "_origin_claim_seqs", {}).get(original.message_id),
         )
         hop_id = route.envelope.delivery_id
         with _hop_lock(bridge):
             _active_hops(bridge)[hop_id] = hop_state
-            _held_origins(bridge).add(original.message_id)
-        if _dispatch_hop_envelope(bridge, route.envelope, original):
-            return "routed"
-        pop_cell_hop(bridge, hop_id)
-        bridge._release_origin_claims_if_present((original.message_id,))
-        return "pending"
+        submitted = False
+        try:
+            submitted = _dispatch_hop_envelope(bridge, route.envelope, original)
+            return "routed" if submitted else "pending"
+        finally:
+            if not submitted:
+                pop_cell_hop(bridge, hop_id)
+                bridge._release_origin_claims_if_present((original.message_id,))
     bridge._release_origin_claims_if_present((original.message_id,))
     return "pending"
 
@@ -226,8 +238,9 @@ __all__ = [
     "CELL_RETIRED",
     "CELL_WORK_REFUSED",
     "CellHopState",
+    "held_cell_origins",
     "normalize_root_result",
     "pop_cell_hop",
-    "release_held_cell_origin",
+    "settling_cell_hop",
     "settle_cell_result",
 ]
