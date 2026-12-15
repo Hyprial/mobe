@@ -17,6 +17,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
+from uuid import uuid4
 
 from mobe.core.app.api import (
     HarnessDelivery,
@@ -34,7 +35,7 @@ _TERMINAL_FAILURE_RETRY_ATTEMPTS = HARNESS_FAILURE_MAX_ATTEMPTS
 _TERMINAL_FAILURE_BACKOFF = HARNESS_FAILURE_BACKOFF_MS
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class CellHopState:
     """In-flight multi-hop cell delivery bound to its durable inbox row."""
 
@@ -43,18 +44,6 @@ class CellHopState:
     stamp: Any
     root_sender: str
     root_recipient: str
-    failure_baseline: tuple[int, int] | None = None
-
-    def committed_failure(self, inbox: Any, code: str) -> Any:
-        """Recognize an attempt committed before the authority reply was lost."""
-
-        failure = inbox.harness_failure_settlement(self.original.message_id)
-        position = (failure.cycle, failure.attempts) if failure else (0, 0)
-        if self.failure_baseline is None:
-            self.failure_baseline = position
-        elif position > self.failure_baseline and failure and failure.failure_code == code:
-            return failure
-        return None
 
 
 def _hop_lock(bridge: Any) -> threading.Lock:
@@ -144,7 +133,7 @@ def _next_hop_delivery(
     origin_getter = getattr(bridge, "_stored_message_origin", None)
     origin = origin_getter(original) if callable(origin_getter) else {}
     return HarnessDelivery(
-        delivery_id=f"{original.message_id}::hop::{hop_index}",
+        delivery_id=f"{original.message_id}::hop::{hop_index}::{uuid4().hex}",
         conversation_id=original.conversation_id,
         sender=original.sender,
         recipient=original.recipient,

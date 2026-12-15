@@ -116,6 +116,7 @@ class SettleHarnessFailureCommand:
     max_attempts: int
     backoff_ms: tuple[int, ...]
     now_ms: int | None = None
+    delivery_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -284,6 +284,7 @@ class DeliveryCustodyLifecycleMixin:
                     max_attempts=command.max_attempts,
                     backoff_ms=command.backoff_ms,
                     now_ms=command.now_ms,
+                    delivery_id=command.delivery_id,
                 )
             except KeyError:
                 self._publish_missing(command.correlation_id, command.message_id)

@@ -669,12 +669,12 @@ class _BridgeResultsMixin:
                     self._pending_settle_results[result.delivery_id] = result
                 return False
         try:
-            committed = hop.committed_failure(self.inbox, failure_code) if hop else None
-            failure = committed or self.inbox.settle_harness_failure(
+            failure = self.inbox.settle_harness_failure(
                 original.recipient,
                 original.message_id,
                 failure_code,
                 permanent=harness_failure_is_permanent(failure_code),
+                delivery_id=result.delivery_id if hop is not None else None,
                 max_attempts=HARNESS_FAILURE_MAX_ATTEMPTS,
                 backoff_ms=HARNESS_FAILURE_BACKOFF_MS,
                 now_ms=self._clock_ms(),

@@ -510,6 +510,22 @@ def test_hop_answer_retry_keeps_member_identity(active_hop, monkeypatch, claimed
     assert bridge.harnesses.dispatched == [first]
 
 
+def test_new_hop_execution_has_a_distinct_id_even_on_the_same_step(active_hop):
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.app.runtime.cell_results import _next_hop_delivery
+
+    bridge, first, _, _ = active_hop
+    state = bridge._active_cell_hops[first.delivery_id]
+    result = HarnessResult(
+        state.original.message_id, first.recipient, HarnessResultStatus.COMPLETED, output="pass to coder"
+    )
+    next_execution = _next_hop_delivery(bridge, state.original, result, first.hop_index)
+    assert next_execution.delivery_id != first.delivery_id
+    assert next_execution.conversation_id == state.original.conversation_id
+    assert next_execution.recipient == state.original.recipient
+    assert first.recipient == state.stamp.member
+
+
 @pytest.mark.parametrize("claimed", [True, False])
 def test_hop_failure_lost_reply_counts_attempt_once(active_hop, monkeypatch, claimed):
     from mobe.core.app.api import HarnessResult, HarnessResultStatus
@@ -535,6 +551,11 @@ def test_hop_failure_lost_reply_counts_attempt_once(active_hop, monkeypatch, cla
             assert bridge._complete_harness_results() == 0
     assert held_cell_origins(bridge) == {"m-hop"}
     assert bridge._dispatch_harness_deliveries() == 0
+    prior = bridge._active_cell_hops[first.delivery_id]
+    bridge._active_cell_hops[first.delivery_id] = type(prior)(
+        original=prior.original, hop_index=prior.hop_index, stamp=prior.stamp,
+        root_sender=prior.root_sender, root_recipient=prior.root_recipient,
+    )
     if claimed:
         assert bridge._settle_claimed_result_member(result)
     else:
