@@ -70,6 +70,7 @@ class _ProcessEventsBehavior:
             return
         record.generation += 1
         record.launch_attempt_token = None
+        record.delivery_member = self._launch_cell_member(record) if record.spec.headless else None
         # Capture diagnostic association once at this execution admission. Never
         # re-label an old running process from a later Agent binding on reads.
         record.observation_entity_token = None

@@ -304,6 +304,10 @@ class AgentIdentityProjectionPort(Protocol):
         self, actor: str
     ) -> tuple[int, str | None, str | None, str | None]: ...
 
+    def launch_cell_member(self, spec: HarnessLaunchSpec) -> tuple[str, str] | None:
+        """Return the published cell and local member of this launch."""
+        ...
+
     def actor_name(self, actor: str) -> str | None:
         """The local agent name behind ``actor`` (name, URI or ``a.`` id)."""
         ...

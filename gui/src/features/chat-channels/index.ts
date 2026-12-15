@@ -17,6 +17,7 @@ export {
   createMessageReadApi,
   createMessageReadApiFromClient,
 } from './impl/message-read-api';
+export type { RecapDraft } from './impl/composer-draft';
 export {
   EMPTY_GROUP_CHAT_SNAPSHOT,
   GroupChatController,

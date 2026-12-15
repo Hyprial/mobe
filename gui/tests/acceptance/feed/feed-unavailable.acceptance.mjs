@@ -114,7 +114,7 @@ async function seedLiveGroup(socketPath) {
     idempotencyKey: `gui14-live-group-${Date.now()}`,
   });
   assert.ok(group.conversationId);
-  return { groupId: group.conversationId, agentId: created.agent.agentId, agentName: AGENT_NAME };
+  return { socketPath, groupId: group.conversationId, agentId: created.agent.agentId, agentName: AGENT_NAME };
 }
 
 async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
@@ -241,8 +241,17 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
     page.waitForResponse(r => r.url() === `${origin}/daemon/request/conversations.post`),
     card.getByRole('button', { name: '续写', exact: true }).click(),
   ]);
-  assert.equal((await replyResp.json()).ok, true);
+  const replyPayload = await replyResp.json();
+  assert.equal(replyPayload.ok, true);
   await card.getByText(REPLY_TEXT).waitFor();
+  const history = await ipcCall(fixture.socketPath, 'conversations.history', {
+    from: `user:${OWNER}`, conversationId: fixture.groupId, mode: 'tail',
+  });
+  const source = history.entries.find(entry => entry.messageId === blockId);
+  const reply = history.entries.find(entry => entry.messageId === replyPayload.result.messageId);
+  assert.equal(source?.message, EDITED_RECAP);
+  assert.equal(reply?.message, REPLY_TEXT);
+  assert.deepEqual(reply.replyTo, { messageId: blockId, from: source.from, excerpt: EDITED_RECAP });
 
   await sidebar(page).getByRole('button', { name: '搜索', exact: true }).click();
   const search = page.getByRole('searchbox', { name: '搜索对话', exact: true });
@@ -269,6 +278,11 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   assert.equal(unpubPayload.ok, true, JSON.stringify(unpubPayload));
   assert.equal(unpubPayload.result.published, false);
   await feedPage(page).getByText('还没有动态。', { exact: true }).waitFor();
+  await toSidebar(page);
+  await row.click();
+  const quote = chat.locator(`li[data-message-id="${reply.messageId}"] .chat-message__quote-text`);
+  await quote.waitFor();
+  assert.equal(await quote.textContent(), EDITED_RECAP);
   return { blockId };
 }
 
