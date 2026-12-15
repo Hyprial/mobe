@@ -421,10 +421,15 @@ function classifyGroupGetError(error: unknown): {
   return { message: error instanceof Error && error.message ? error.message : '成员名单读取失败' };
 }
 
+interface PendingMemberRead {
+  members?: readonly GroupMember[];
+  readonly publish: Map<string, boolean>;
+}
+
 export class GroupAdminController {
   private snapshot: GroupAdminSnapshot = EMPTY_GROUP_ADMIN_SNAPSHOT;
   private listeners = new Set<() => void>();
-  private loadEpochByGroup = new Map<string, number>();
+  private readonly memberReads = new Map<string, PendingMemberRead>();
 
   constructor(private readonly port: GroupAdminPort) {}
 
@@ -448,10 +453,12 @@ export class GroupAdminController {
 
   private applyMembersMutation(groupId: string, members: readonly GroupMember[]): void {
     const current = this.snapshot.groups[groupId];
-    if (current?.detail && current.status === 'loading') {
-      this.loadEpochByGroup.set(groupId, (this.loadEpochByGroup.get(groupId) ?? 0) + 1);
+    const pending = this.memberReads.get(groupId);
+    if (pending) {
+      pending.members = members;
+      pending.publish.clear();
     }
-    const nextGroups = current?.detail && current.status !== 'error'
+    const nextGroups = current?.status === 'ready'
       ? {
         ...this.snapshot.groups,
         [groupId]: { status: 'ready' as const, detail: { ...current.detail, members } },
@@ -568,13 +575,20 @@ export class GroupAdminController {
 
   async loadMembers(groupId: string): Promise<GroupDetail | null> {
     if (!groupId) return null;
-    const epoch = (this.loadEpochByGroup.get(groupId) ?? 0) + 1;
-    this.loadEpochByGroup.set(groupId, epoch);
-    const prior = this.snapshot.groups[groupId]?.detail;
-    this.setGroupEntry(groupId, { status: 'loading', ...(prior ? { detail: prior } : {}) });
+    const read: PendingMemberRead = { publish: new Map() };
+    this.memberReads.set(groupId, read);
+    this.setGroupEntry(groupId, { status: 'loading' });
     try {
-      const detail = await this.port.api.getGroup(groupId);
-      if (this.loadEpochByGroup.get(groupId) !== epoch) return null;
+      const result = await this.port.api.getGroup(groupId);
+      if (this.memberReads.get(groupId) !== read) return null;
+      const members = read.members ?? result.members;
+      const detail = {
+        ...result,
+        members: read.publish.size === 0 ? members : members.map(member => {
+          const value = read.publish.get(member.memberId);
+          return value === undefined ? member : { ...member, canPublish: value };
+        }),
+      };
       this.setGroupEntry(groupId, { status: 'ready', detail });
       this.update({
         memberCountOverrides: { ...this.snapshot.memberCountOverrides, [groupId]: detail.members.length },
@@ -582,7 +596,7 @@ export class GroupAdminController {
       this.port.onGroupMembersUpdated?.(groupId, detail.members);
       return detail;
     } catch (error) {
-      if (this.loadEpochByGroup.get(groupId) !== epoch) return null;
+      if (this.memberReads.get(groupId) !== read) return null;
       const refusal = methodRefusal(error);
       if (refusal !== null) {
         this.setGroupEntry(groupId, { status: 'error', message: '暂时无法查看群成员。' });
@@ -594,9 +608,10 @@ export class GroupAdminController {
         status: 'error',
         message: classified.message,
         ...(classified.code ? { code: classified.code } : {}),
-        ...(prior ? { detail: prior } : {}),
       });
       return null;
+    } finally {
+      if (this.memberReads.get(groupId) === read) this.memberReads.delete(groupId);
     }
   }
 
@@ -711,7 +726,9 @@ export class GroupAdminController {
     try {
       const result = await this.port.api.setMemberPublish({ conversationId: groupId, memberId, canPublish });
       const current = this.snapshot.groups[groupId];
-      if (current?.detail) {
+      if (current?.status === 'loading') {
+        this.memberReads.get(groupId)?.publish.set(result.memberId, result.canPublish);
+      } else if (current?.status === 'ready') {
         const members = current.detail.members.map(member => (
           member.memberId === result.memberId ? { ...member, canPublish: result.canPublish } : member
         ));
