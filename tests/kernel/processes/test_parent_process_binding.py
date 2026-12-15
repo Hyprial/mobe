@@ -12,15 +12,13 @@ from mobe import kernel
 
 @pytest.mark.skipif(os.name == "nt", reason="native POSIX parent identity probe")
 @pytest.mark.parametrize("fault", ["pid", "birth", "probe", "callback", "blocked-callback"])
-def test_parent_binding_fails_closed_and_exits_after_cleanup(tmp_path, fault):
+def test_parent_binding_fails_closed_and_exits_after_cleanup(fault):
     assert callable(kernel.bind_current_process_to_parent)
-    marker = tmp_path / "parent-lost"
     script = """
 import os, sys, time
-from pathlib import Path
 from mobe.kernel import bind_current_process_to_parent
 from mobe.kernel.impl.manysys.process import owned_process
-pid, identity, fault, marker = int(sys.argv[1]), sys.argv[2], sys.argv[3], Path(sys.argv[4])
+pid, identity, fault = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 if fault == 'pid':
     pid += 1000000
 elif fault == 'birth':
@@ -30,7 +28,7 @@ elif fault == 'probe':
         raise OSError('probe unavailable')
     owned_process.process_birth_identity = broken
 def cleanup():
-    marker.write_text('parent-lost')
+    os.write(sys.stdout.fileno(), b'parent-lost')
     if fault == 'callback':
         raise RuntimeError('cleanup failed')
     if fault == 'blocked-callback':
@@ -41,10 +39,10 @@ bind_current_process_to_parent(pid, identity, before_exit=cleanup)
 time.sleep(30)
 """
     result = subprocess.run([sys.executable, "-c", script, str(os.getpid()),
-                             kernel.process_birth_identity(os.getpid()), fault, str(marker)],
+                             kernel.process_birth_identity(os.getpid()), fault],
                             capture_output=True, text=True, timeout=5)
     assert result.returncode == 0, result.stderr
-    assert marker.read_text() == "parent-lost"
+    assert result.stdout == "parent-lost"
 
 
 def test_parent_binding_release_is_idempotent():
