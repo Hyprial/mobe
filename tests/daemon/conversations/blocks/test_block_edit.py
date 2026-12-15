@@ -25,6 +25,7 @@ from tests.daemon.conversations.group_messages.group_message_support import (
     make_group,
     messages,
     refused,
+    reply,
     send,
 )
 from tests.support.golden.app import ALPHA, BETA, GAMMA, golden_daemon as golden_daemon
@@ -53,6 +54,46 @@ def _send_direct(
 def _edit(booted: Any, who: str, conv: str, block_id: str, **fields: Any) -> dict[str, Any]:
     ident = booted.caller(who) if hasattr(booted, "caller") else ({"from": OWNER} if who == OWNER else caller(who))
     return _invoke(booted.app, "conversations.block.edit", {**ident, "conversationId": conv, "blockId": block_id, **fields})
+
+
+@pytest.mark.parametrize("kind", ["message", "recap"])
+def test_new_group_replies_quote_the_source_as_edited_when_posted(
+    golden_daemon, monkeypatch, kind,
+) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    original = send(booted, group, "initial", key="source", kind=kind)["messageId"]
+    early = send(booted, group, "early", "alpha", key="early", replyTo=original)
+    booted.advance()
+    revision = "第二版" * 60
+    _edit(booted, OWNER, group, original, message=revision)
+    if kind == "recap":
+        _invoke(booted.app, "feed.blocks.publish", {
+            **booted.caller(OWNER), "conversationId": group, "blockId": original, "published": True,
+        })
+    late = send(booted, group, "later", "alpha", key="later", replyTo=original)
+    booted.advance()
+    _edit(booted, OWNER, group, original, message="third")
+    retried = send(booted, group, "later", "alpha", key="later", replyTo=original)
+    assert retried["messageId"] == late["messageId"]
+    rows = {entry["messageId"]: entry for entry in messages(booted, group)}
+    assert rows[original]["message"] == "third"
+    assert rows[early["messageId"]]["replyTo"]["excerpt"] == "initial"
+    assert rows[late["messageId"]]["replyTo"] == {
+        "messageId": original, "from": OWNER, "excerpt": revision[:120],
+    }
+
+
+def test_reply_to_a_pending_group_row_uses_the_current_authors_edit(golden_daemon, monkeypatch) -> None:
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    original = send(booted, group, "old", key="question", kind="recap")["messageId"]
+    deliver_row(booted, group, original, "alpha", row_id="row-alpha")
+    booted.advance()
+    _edit(booted, OWNER, group, original, message="current")
+    answer = reply(booted, "alpha", "row-alpha", "answer")
+    rows = {entry["messageId"]: entry for entry in messages(booted, group)}
+    assert rows[answer["replyMessageId"]]["replyTo"]["excerpt"] == "current"
 
 
 def test_group_block_edit_by_human_and_agent_is_author_only(

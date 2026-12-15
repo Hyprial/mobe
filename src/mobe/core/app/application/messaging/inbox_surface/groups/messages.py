@@ -73,12 +73,13 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupState,
     ReplyTo,
 )
-from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES
+from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES, BlockOverlays
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
+from .history import interaction_content
 from .members import member_id_of
-from .requests import _existing, _not_member, _stamp, _write, _writer, group_log
+from .requests import _existing_read, _not_member, _stamp, _write, _writer, group_log
 
 EXCERPT_CHARS = 120
 _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
@@ -102,8 +103,9 @@ def _mentions(value: object, state: GroupState) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _excerpt(entry: GroupEntry) -> str:
-    return entry.body.decode("utf-8", errors="replace")[:EXCERPT_CHARS]
+def _excerpt(entry: GroupEntry, overlays: BlockOverlays) -> str:
+    content = interaction_content(entry, overlays)
+    return content["message"][:EXCERPT_CHARS]
 
 
 def _replied(entries: tuple[GroupEntry, ...], message_id: str) -> GroupEntry | None:
@@ -126,6 +128,7 @@ def append_message(app: Any, log: GroupLog, entry: GroupEntry) -> GroupEntry:
 
 
 def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_id: str,
+             overlays: BlockOverlays,
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
              kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
@@ -146,7 +149,7 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_
         body=body,
         payload_sha256=hashlib.sha256(body).hexdigest(),
         reply_to=None if reply_to is None else ReplyTo(
-            reply_to.entry_id, reply_to.sender, _excerpt(reply_to)),
+            reply_to.entry_id, reply_to.sender, _excerpt(reply_to, overlays)),
         mentions=mentions,
     )
 
@@ -191,7 +194,8 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         raise _invalid("message is required")
     author = member_id_of(app, sender)
     log = group_log(app)
-    entries, state = _existing(log, group_id)
+    read, state = _existing_read(log, group_id)
+    entries = read.entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
@@ -207,6 +211,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         if reply_to is None:
             raise _invalid("replyTo must name a message of this group")
     entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
+                     overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
     append_message(app, log, entry)
@@ -268,7 +273,8 @@ def reply_in_group(
 
     group_id = str(row.conversation_id)
     log = group_log(app)
-    entries, state = _existing(log, group_id)
+    read, state = _existing_read(log, group_id)
+    entries = read.entries
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
@@ -285,6 +291,7 @@ def reply_in_group(
         replied, state, author=author, mentions=mentions, no_mention=no_mention
     )
     entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
+                     overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)
     return append_message(app, log, entry)
