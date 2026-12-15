@@ -346,6 +346,15 @@ def darwin_process_start_time(pid: int) -> tuple[int, int] | None:
     return int(info.start_sec), int(info.start_usec)
 
 
+def desktop_shell_pid() -> int | None:
+    """Windows interactive desktop root, absent on headless or other platforms."""
+    if sys.platform != "win32":
+        return None
+    from mobe.kernel.impl.manysys.process.windows_process import windows_desktop_shell_pid
+
+    return windows_desktop_shell_pid()
+
+
 def process_parent_pid(pid: int) -> int | None:
     """Return OS parent PID for ``pid``, or ``None`` if unavailable/reused."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:

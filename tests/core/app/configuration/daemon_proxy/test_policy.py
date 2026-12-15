@@ -252,3 +252,35 @@ def test_child_environment_projection_and_fail_closed() -> None:
             broken.child_environment(base, opt_in=True)
 
     assert base == base_copy and dict(os.environ) == before_os
+
+
+def test_desktop_bypass_rules_survive_forwarding_and_keep_external_proxy() -> None:
+    endpoint = "http://proxy.example.test:8080"
+    rules = "10.*,172.16.*,192.0.2.*,<LoCaL>,*.lab.test"
+    snapshot = policy.resolve("auto", None, [], environ={}, system=lambda: {"https": endpoint, "no": rules})
+    assert snapshot.source == "system"
+    child = snapshot.child_environment({}, opt_in=True)
+    assert child["MOBE_PROXY"] == child["HTTPS_PROXY"] == endpoint
+    assert "10.0.0.0/8,172.16.0.0/16,192.0.2.0/24,<local>,.lab.test" in child["NO_PROXY"]
+    inherited = policy.resolve("auto", None, [], environ=child, system=_no_system)
+    for item in (snapshot, inherited):
+        assert item.bypasses("Printer:8443")
+        assert item.bypasses("db.lab.test")
+        assert item.bypasses(_DOC_V4_HOST)
+        assert not item.bypasses(_DOC_V4_OUTSIDE)
+        assert not item.bypasses("printer.example.test")
+        assert not item.bypasses("[2001:db8::1]")
+
+
+@pytest.mark.parametrize("bad", ["192.*.1.*", "256.*", "00.1.*", "192.0.2.1.*", "<other>", "10.0*/8"])
+def test_malformed_desktop_exceptions_still_fail_closed(bad: str) -> None:
+    snap = policy.resolve("auto", None, [], environ={}, system=lambda: {"no": bad})
+    assert snap.source == "unavailable"
+    with pytest.raises(policy.ProxyUnavailableError):
+        snap.child_environment({}, opt_in=True)
+
+
+@pytest.mark.parametrize("rule", ["<local>", "10.*"])
+def test_desktop_only_syntax_is_not_accepted_as_saved_input(rule: str) -> None:
+    with pytest.raises(ValueError):
+        policy.normalize("auto", None, [rule])

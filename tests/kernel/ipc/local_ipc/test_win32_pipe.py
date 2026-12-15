@@ -21,6 +21,7 @@ import errno
 import importlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import threading
@@ -452,12 +453,31 @@ def test_the_endpoint_file_keeps_the_pipe_document_format(tmp_path) -> None:
 
 
 @_WIN32_ONLY
-def test_the_pipe_peer_has_no_credentials_but_enforces_same_user(tmp_path) -> None:
+def test_pipe_reports_os_client_pid_separately_from_unix_credentials(tmp_path) -> None:
     pair = connect_pair(tmp_path / "daemon.sock")
     try:
-        assert pair.peer == LocalIpcPeer(pid=None, uid=None, same_user_enforced=True)
+        assert pair.peer == LocalIpcPeer(
+            pid=None, uid=None, same_user_enforced=True, pipe_client_pid=os.getpid()
+        )
     finally:
         close_pair(pair)
+
+
+def test_pipe_client_pid_fails_closed_on_unavailable_or_invalid_identity(
+    fake_pipe_module, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, _ = fake_pipe_module
+    stream = module.PipeStream(object())
+    assert stream.client_pid() is None
+
+    def unreadable(_handle):
+        raise OSError("client disconnected")
+
+    monkeypatch.setattr(module.win32pipe, "GetNamedPipeClientProcessId", unreadable, raising=False)
+    assert stream.client_pid() is None
+    for invalid in (None, False, 0, 1, -1, "123"):
+        monkeypatch.setattr(module.win32pipe, "GetNamedPipeClientProcessId", lambda _, p=invalid: p)
+        assert stream.client_pid() is None
 
 
 @_WIN32_ONLY
@@ -780,4 +800,3 @@ def test_fake_pipe_module_restores_sys_modules_before_tmp_path(
         assert real is not module.win32security
         assert hasattr(real, "PROTECTED_DACL_SECURITY_INFORMATION")
         assert hasattr(real.ACL(), "AddAccessAllowedAceEx")
-

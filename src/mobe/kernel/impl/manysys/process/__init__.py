@@ -16,6 +16,7 @@ from mobe.kernel.impl.manysys.process.owned_process import (
     bind_current_process_to_parent,
     darwin_group_has_live_members,
     darwin_process_start_time,
+    desktop_shell_pid,
     linux_group_has_live_members,
     parse_linux_process_stat,
     parse_process_birth_marker,
@@ -45,6 +46,7 @@ from mobe.kernel.impl.manysys.process.ports import (
     open_descriptor_count,
     posix_runtime_bus_dir,
     windows_process_identity,
+    windows_process_image_path,
 )
 from mobe.kernel.impl.manysys.process.spawn import (
     hidden_subprocess_kwargs,
@@ -68,6 +70,7 @@ __all__ = [
     "create_owned_process_group",
     "darwin_group_has_live_members",
     "darwin_process_start_time",
+    "desktop_shell_pid",
     "executable_filename",
     "file_modes_are_significant",
     "user_service_manager",
@@ -97,4 +100,5 @@ __all__ = [
     "terminate_process_tree",
     "unregister_macos_app_bundle",
     "windows_process_identity",
+    "windows_process_image_path",
 ]

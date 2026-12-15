@@ -27,7 +27,7 @@
 //!   denied. No IPC command or capability; `withGlobalTauri` is false.
 //! - Quit or last window closed: exit is prevented once, the planned stop
 //!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
-//!   macOS bootstrap child and the GUI child on a separate thread, then the app
+//!   bootstrap child and the GUI child on a separate thread, then the app
 //!   exits. `RunEvent::Exit` without that stop (an exit path that skipped
 //!   `ExitRequested`) runs the same stop synchronously.
 //! - On macOS, SIGTERM and SIGINT are blocked before Tauri creates threads and
@@ -45,12 +45,11 @@ use mobe_shell_launcher::{
     status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
-use mobe_shell_launcher::{
-    prepare_gui, BootstrapChildSlot, BootstrapConfig, BootstrapError, SupervisedChildProcessRunner,
-    TerminationSignals,
-};
+use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
 #[cfg(all(not(mobile), not(target_os = "macos")))]
 use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
+#[cfg(all(not(mobile), any(target_os = "macos", windows)))]
+use mobe_shell_launcher::{BootstrapChildSlot, BootstrapError, SupervisedChildProcessRunner};
 #[cfg(not(mobile))]
 use std::path::PathBuf;
 #[cfg(not(mobile))]
@@ -73,7 +72,7 @@ const WINDOW: &str = "main";
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<ChildProcess>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
     stop_lock: Mutex<()>,
@@ -220,10 +219,33 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
                 ensure_app_home(&changes)?;
                 Ok(command.with_environment(changes))
             });
-        match command {
+        let command = match command {
             Ok(command) => command,
             Err(error) => return show_error(&app, &error.to_string()),
+        };
+        #[cfg(windows)]
+        if !command.prefix().is_empty()
+            && std::env::var("MOBE_NODE_ID")
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        {
+            let home = explicit_home
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| user_home.map(|dir| dir.join(mobe_shell_launcher::APP_HOME_DIR)));
+            let Some(home) = home else {
+                return show_error(&app, "NO_HOME");
+            };
+            show_stage(&app, "initializing");
+            let runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
+            if let Err(error) =
+                mobe_shell_launcher::initialize_bundled_home(&home, &command, &runner)
+            {
+                return show_error(&app, bootstrap_error_code(&error));
+            }
         }
+        command
     };
     if shell.stopping.load(Ordering::SeqCst) {
         return;
@@ -272,7 +294,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
-#[cfg(all(not(mobile), target_os = "macos"))]
+#[cfg(all(not(mobile), any(target_os = "macos", windows)))]
 fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
     match error {
         BootstrapError::RetryInstall => "RETRY_INSTALL",
@@ -290,7 +312,7 @@ fn stop_child(shell: &Shell) {
     if shell.stopped.load(Ordering::SeqCst) {
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     shell.bootstrap.stop();
     let process = lock(&shell.child).clone();
     if let Some(process) = process {

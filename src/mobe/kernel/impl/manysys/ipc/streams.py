@@ -35,13 +35,15 @@ class LocalIpcPeer:
     credentials (the bootstrap listener) checks ``uid_unreadable`` itself and
     decides.  Judging by ``uid is None`` alone is wrong usage: a platform
     that simply has no uid for this transport also reports ``uid is None``
-    with ``uid_unreadable`` False.
+    with ``uid_unreadable`` False.  The Windows pipe client PID is a separate
+    topology hint for bootstrap proxy admission, never a Unix peer credential.
     """
 
     pid: int | None
     uid: int | None
     same_user_enforced: bool
     uid_unreadable: bool = False
+    pipe_client_pid: int | None = None
 
 
 class LocalIpcStream:

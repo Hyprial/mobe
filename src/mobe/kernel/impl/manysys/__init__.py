@@ -31,6 +31,7 @@ from mobe.kernel.impl.manysys.interface import (
     current_uid as current_uid,
     darwin_group_has_live_members as darwin_group_has_live_members,
     darwin_process_start_time as darwin_process_start_time,
+    desktop_shell_pid as desktop_shell_pid,
     deliver_main_termination as deliver_main_termination,
     executable_filename as executable_filename,
     file_modes_are_significant as file_modes_are_significant,
@@ -84,5 +85,6 @@ from mobe.kernel.impl.manysys.interface import (
     unlink_directory_link as unlink_directory_link,
     unlock as unlock,
     windows_process_identity as windows_process_identity,
+    windows_process_image_path as windows_process_image_path,
     write_private_file_atomic as write_private_file_atomic,
 )
