@@ -50,6 +50,13 @@ def test_dispatch_only_inputs_run_name_permissions_and_concurrency() -> None:
     assert scope.triggers(workflow)["workflow_dispatch"]["inputs"] == {
         "tag": {"description": "Published version tag, for example v0.5.6", "required": True, "type": "string"},
         "dry_run": {"description": "Run admission checks only", "required": True, "type": "boolean", "default": True},
+        "macos_signing": {
+            "description": "macOS DMG signing (candidate is ad-hoc and not notarized)",
+            "required": True,
+            "type": "choice",
+            "default": "formal",
+            "options": ["formal", "candidate"],
+        },
         "clients_run_id": {
             "description": "Existing package-clients run to verify and attach; skip a new dispatch",
             "required": False,
@@ -166,6 +173,14 @@ def test_dispatch_resume_gate_does_not_invoke_the_script(tmp_path: Path) -> None
     assert "already supplied" in result.stdout
     for step in dispatch["steps"][1:]:
         assert step.get("if") == "steps.gate.outputs.new_run == 'yes'"
+
+
+def test_explicit_macos_signing_is_forwarded_to_all_release_checks() -> None:
+    for job_name, command in (("admit", "admit"), ("dispatch", "dispatch"), ("publish", "publish")):
+        (step,) = [step for step in jobs()[job_name]["steps"] if "desktop_release.py" in step.get("run", "")]
+        assert step["env"]["MACOS_SIGNING"] == "${{ inputs.macos_signing }}"
+        assert f"{command} " in step["run"] or f"args=({command} " in step["run"]
+        assert '--macos-signing "${MACOS_SIGNING}"' in step["run"]
 
 
 def test_wait_deadline_matches_the_publish_job_budget() -> None:
