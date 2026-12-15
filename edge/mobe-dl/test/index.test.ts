@@ -118,6 +118,37 @@ test("根安装脚本：可缓存但⛔ 不得 immutable（重跑 install-script
   }
 });
 
+for (const path of ["/release/stable.json", "/release/changelog.json"]) {
+  test(`${path} serves the current JSON with a short TTL on GET and HEAD`, async () => {
+    const key = path.slice(1);
+    const payload = '{"track":"stable"}';
+    const s = stubR2({ [key]: { bytes: bytes(payload), etag: "manifest" } });
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request(`https://example.test${path}`, { method }), s as any);
+      assert.equal(response.status, 200, method);
+      assert.equal(response.headers.get("content-type"), "application/json; charset=utf-8");
+      assert.equal(response.headers.get("cache-control"), "public, max-age=60, must-revalidate");
+      assert.equal(response.headers.get("content-length"), String(bytes(payload).length));
+      assert.equal(await response.text(), method === "GET" ? payload : "");
+    }
+    assert.deepEqual(s.calls, [key, key]);
+  });
+}
+
+test("release manifests accept only the two literal paths", async () => {
+  const s = stubR2({});
+  for (const path of [
+    "/release", "/release/", "/release/other.json", "/release/internal/stable.json",
+    "/release/stable.json/", "/release/stable.json.bak", "/release/changelog%2Ejson",
+    "/Release/stable.json", "/release//changelog.json", "//release/stable.json",
+  ]) {
+    const response = await worker.fetch(new Request(`https://example.test${path}`), s as any);
+    assert.equal(response.status, 404, path);
+  }
+  assert.equal(resolveKey("release/stable.json"), null);
+  assert.deepEqual(s.calls, []);
+});
+
 test("根安装脚本不影响 wheel/ 与 latest.json 的读数", async () => {
   const e = env({
     "wheel/internal/a.whl": { bytes: bytes("W"), etag: "e2" },
