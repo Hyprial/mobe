@@ -117,6 +117,8 @@ export const ORG_COPY = {
   requestPolicyUnknown: '结果未知：设置请求可能已生效，未自动重试；请刷新后核对当前状态。',
   createNotPublished: '组织已创建，但本机设备记录未发布，请刷新后重试。',
   createUnknown: '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。',
+  createListed: '创建回执结果未知，未自动重试。组织已出现在列表中，无需再次创建。',
+  policyObserved: (accept: boolean) => `设置回执结果未知，未自动重试。重新读取时，接受申请已${accept ? '开启' : '关闭'}。`,
   renameUnknown: '结果未知：改名请求可能已生效，未自动重试；请刷新组织列表确认。',
   renameRefreshUnknown: '改名已提交，但组织列表尚未确认新名称；请重新读取核对，不要重复提交。',
   removeUnknown: '结果未知：移出请求可能已生效，未自动重试；请刷新成员名册确认。',
