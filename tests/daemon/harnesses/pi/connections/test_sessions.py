@@ -6,7 +6,7 @@ import signal
 
 import pytest
 
-from .support import options, refused, reservation, running
+from .support import options, refused, reservation, running, start
 from mobe.core.edge.adapters.harness.pi.loader import PiLoaderReceipt
 
 
@@ -32,6 +32,35 @@ def test_sigterm_releases_owner(tmp_path, repeat):
             process.send_signal(signal.SIGTERM)
         process.wait(timeout=5)
     assert not reservation(payload).exists()
+
+
+@pytest.mark.parametrize("bound", [False, True])
+def test_empty_rpc_session_reopens_and_missing_transcript_stays_rejected(tmp_path, bound):
+    payload, env = options(tmp_path)
+    if not bound:
+        del payload["modelBinding"]
+    root = Path(payload["sessionRoot"])
+    with running(payload, env):
+        pass
+    payload["requireExistingSession"] = True
+    with running(payload, env):
+        [session] = root.glob("*.jsonl")
+        entries = [json.loads(line) for line in session.read_text().splitlines()]
+        assert entries[0]["type"] == "session"
+        assert entries[0]["id"] == payload["sessionId"]
+        assert all(entry["type"] != "message" for entry in entries)
+    assert list(root.glob("*.jsonl")) == [session]
+    before = Path(payload["receiptPath"]).read_bytes()
+    session.unlink()
+    if bound:
+        refused(payload, env, "MODEL_RESUME_MISMATCH")
+    else:
+        child = start(payload, env)
+        _, stderr = child.communicate("", timeout=10)
+        assert child.returncode != 0
+        assert "Pi session not found" in stderr
+    assert Path(payload["receiptPath"]).read_bytes() == before
+    assert not list(root.glob("*.jsonl"))
 
 
 def test_two_resources_cannot_write_same_session(tmp_path):
@@ -103,8 +132,6 @@ def test_missing_key_releases_early_claim(tmp_path):
 
 
 def test_early_sdk_failure_releases_before_receipt(tmp_path):
-    from .support import start
-
     payload, env = options(tmp_path)
     payload["piPackageRoot"] = str(tmp_path / "missing-sdk")
     child = start(payload, env)
