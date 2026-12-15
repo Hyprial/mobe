@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from mobe.core.app.api import HarnessResultStatus
+from mobe.core.app.api import HarnessResult, HarnessResultStatus
 from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
 from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
@@ -62,10 +62,14 @@ def test_no_route_from_text_or_an_unusable_decision(tmp_path, mode):
 
 @pytest.mark.parametrize(("label", "message"), [("push", "work"), ("done", "  ")])
 def test_invalid_route_cannot_override_successful_output(label, message):
-    from mobe.core.runtime.harness.streaming.protocol import TurnRoute, completed_turn
+    from mobe.core.runtime.harness.streaming.protocol import routed_turn
+    from mobe.core.runtime.ports.interface import TurnRoute
 
     item = delivery("delivery-1", "test")
-    result = completed_turn(item, "answer", TurnRoute(item.delivery_id, label, message))
+    answer = HarnessResult(
+        item.delivery_id, item.recipient, HarnessResultStatus.COMPLETED, output="answer"
+    )
+    result = routed_turn(item, answer, TurnRoute(item.delivery_id, label, message))
     assert result.route_outcome == "done"
     assert result.route_label is None
     assert result.output == "answer"

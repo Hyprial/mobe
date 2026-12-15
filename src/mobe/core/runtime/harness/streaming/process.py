@@ -46,7 +46,7 @@ from mobe.core.runtime.harness.streaming.protocol import (
     _TURN_FAILURE_OBSERVER_QUEUE_MAX,
     _TURN_CONDITION_EVENTS,
     ProgressObservation,
-    completed_turn,
+    routed_turn,
     TurnClient,
     TurnClientFactory,
     TurnStartedObserver,
@@ -978,7 +978,10 @@ class SequentialTurnProcess(
                     error=f"{self.label} response ended without a terminal result",
                     failure_code="HARNESS_TRANSIENT_FAILURE",
                 )
-            return completed_turn(delivery, output, route)
+            result = HarnessResult(
+                delivery.delivery_id, delivery.recipient, HarnessResultStatus.COMPLETED, output=output
+            )
+            return routed_turn(delivery, result, route)
 
 
 # Compatibility name retained for every existing Pi/Claude/Codex/DSH caller.
