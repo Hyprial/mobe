@@ -3,6 +3,7 @@ import type { UserProviderCatalogResult, UserProviderUpdateParams } from '../../
 import { Button, Dialog, type DialogAction } from '../../../../../../components/primitives';
 import type { ProviderRowModel } from '../../../provider-keys-view-model';
 import type { ProviderKeysActions } from '../../../use-provider-keys-controller';
+import { ModelPreferences, type Preference } from './ModelPreferences';
 import './provider-editor.css';
 
 type Detail = NonNullable<ProviderRowModel['detail']>;
@@ -44,17 +45,33 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
   const [query, setQuery] = useState('');
   const [extra, setExtra] = useState('');
   const [limits, setLimits] = useState<ReadonlyMap<string, string>>(new Map());
+  const [changes, setChanges] = useState<ReadonlyMap<string, Preference>>(new Map());
+  const preferences = [...changes.values()];
+  const editPreference = (id: string, change: Partial<Preference>) => setChanges((previous) => {
+    const next = new Map(previous);
+    const values = { ...previous.get(id), ...change, id };
+    if (Object.entries(values).some(([key, value]) => key !== 'id' && value !== undefined)) next.set(id, values);
+    else next.delete(id);
+    return next;
+  });
+  const invalidPreference = preferences.some(({ output, name }) =>
+    (output !== undefined && (!Number.isInteger(output) || output < 1 || output > 2147483647))
+    || (name !== undefined && (name.trim() !== name || name.includes('://'))));
   const windows = [...limits].map(([id, value]) => ({ id, tokens: Number(value) }));
   const invalidWindow = windows.some(({ tokens }) => !Number.isInteger(tokens) || tokens < 1 || tokens > 2147483647);
   const revision = detail.revision;
   const removable = Boolean(onUpdate && revision);
   const editable = Boolean(removable && detail.canEditModels && detail.models && detail.selected && detail.fallback && mode);
-  const dirty = editable && (detail.mode !== mode || unlisted !== detail.unlisted || limits.size > 0
+  const dirty = editable && (detail.mode !== mode || unlisted !== detail.unlisted || limits.size > 0 || preferences.length > 0
     || JSON.stringify(fallback) !== JSON.stringify(detail.fallback) || Boolean(extra.trim())
     || (mode === 'selected' && JSON.stringify(chosen) !== JSON.stringify(detail.selected)));
   const added = extra.trim();
   const invalidId = added.length > 512 || /[\s?#@\\]|:\/\//.test(added);
   const models = mode === 'selected' ? [...new Set([...chosen, ...(added ? [added] : [])])] : [];
+  const effortSummary = (item: NonNullable<Detail['models']>[number]) => {
+    const levels = changes.get(item.id)?.efforts ?? item.selectedEfforts ?? item.efforts;
+    return levels?.length ? levels.join(' · ') : item.unknownEfforts ? '未指定' : '不发送推理字段';
+  };
   const toggle = (id: string) => {
     const rows = mode === 'selected' ? chosen : detail.models?.filter((item) => item.on).map((item) => item.id) ?? [];
     setChosen(rows.includes(id) ? rows.filter((item) => item !== id) : [...rows, id]);
@@ -67,14 +84,16 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
   };
   const target = { provider: detail.provider, expectedRevision: revision ?? '' };
   const save = () => {
-    if (!mode || busy || !editable || !dirty || invalidId || invalidWindow || (mode === 'selected' && !models.length)) return;
-    onUpdate?.({ ...target, action: 'save', settings: { mode, models, unlisted, fallback, ...(windows.length ? { windows } : {}) } });
+    if (!mode || busy || !editable || !dirty || invalidId || invalidWindow || invalidPreference || (mode === 'selected' && !models.length)) return;
+    onUpdate?.({ ...target, action: 'save', settings: {
+      mode, models, unlisted, fallback, ...(windows.length ? { windows } : {}), ...(preferences.length ? { preferences } : {}),
+    } });
   };
   const buttons: DialogAction[] = [
     ...(removable ? [{ label: '移除供应商', variant: 'danger' as const, disabled: busy, onClick: () => setConfirmation('remove') }] : []),
     { label: dirty ? '取消' : '关闭', disabled: busy, onClick: discard },
     ...(editable ? [{ label: '保存', variant: 'primary' as const, onClick: save,
-      disabled: busy || !dirty || invalidId || invalidWindow || (mode === 'selected' && !models.length) }] : []),
+      disabled: busy || !dirty || invalidId || invalidWindow || invalidPreference || (mode === 'selected' && !models.length) }] : []),
   ];
   if (confirmation) {
     const remove = confirmation === 'remove';
@@ -122,7 +141,7 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
                 <span>上下文窗口 {item.context?.toLocaleString('en-US') ?? '未知'}</span>
                 {item.output && <span>最大输出 {item.output.toLocaleString('en-US')}</span>}
                 {item.images && <span>支持图片输入</span>}
-                {item.efforts?.length ? <span>推理档位 {item.efforts.join(' · ')}</span> : null}
+                {item.efforts?.length ? <span>推理档位 {effortSummary(item)}</span> : null}
               </li>
             ))}
             {mode === 'selected' && chosen.filter((id) => !detail.models?.some((m) => m.id === id)).map((id) => (
@@ -146,18 +165,22 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
           <details>
             <summary>模型设置</summary>
             {detail.models.map((item) => (
-              <label key={item.id} className="provider-editor__add">{item.id} 上下文窗口
-                <input type="number" min={1} max={2147483647} className="ui-native-control"
-                  placeholder={item.context?.toString() ?? '未知'} value={limits.get(item.id) ?? ''}
-                  onChange={(event) => {
-                    const next = new Map(limits);
-                    if (event.target.value) next.set(item.id, event.target.value);
-                    else next.delete(item.id);
-                    setLimits(next);
-                  }} />
-              </label>
+              <div className="provider-editor__preference" key={item.id}>
+                <label className="provider-editor__add">{item.id} 上下文窗口
+                  <input type="number" min={1} max={2147483647} className="ui-native-control"
+                    placeholder={item.context?.toString() ?? '未知'} value={limits.get(item.id) ?? ''}
+                    onChange={(event) => {
+                      const next = new Map(limits);
+                      if (event.target.value) next.set(item.id, event.target.value);
+                      else next.delete(item.id);
+                      setLimits(next);
+                    }} />
+                </label>
+                <ModelPreferences item={item} draft={changes.get(item.id)} onChange={(values) => editPreference(item.id, values)} />
+              </div>
             ))}
             {invalidWindow && <p>上下文窗口必须是有效的正整数。</p>}
+            {invalidPreference && <p>最大输出须为有效正整数。名称不能包含网址或首尾空格。</p>}
           </details>
         ) : null}
         <label><input type="checkbox" checked={unlisted} onChange={(event) => setUnlisted(event.target.checked)} />只通过路由分组使用</label>

@@ -98165,9 +98165,19 @@
                             "models": [
                               {
                                 "context": 8192,
+                                "efforts": [
+                                  "low",
+                                  "high"
+                                ],
                                 "id": "demo",
+                                "imageOverride": false,
+                                "images": false,
                                 "name": "Demo",
-                                "on": true
+                                "on": true,
+                                "selectedEfforts": [
+                                  "low",
+                                  "high"
+                                ]
                               }
                             ],
                             "name": "Example API",
@@ -98419,6 +98429,11 @@
                                       "minimum": 1,
                                       "type": "integer"
                                     },
+                                    "defaultName": {
+                                      "maxLength": 512,
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
                                     "efforts": {
                                       "items": {
                                         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
@@ -98430,6 +98445,9 @@
                                       "maxLength": 512,
                                       "minLength": 1,
                                       "type": "string"
+                                    },
+                                    "imageOverride": {
+                                      "type": "boolean"
                                     },
                                     "images": {
                                       "type": "boolean"
@@ -98449,6 +98467,16 @@
                                       "maximum": 9007199254740991,
                                       "minimum": 1,
                                       "type": "integer"
+                                    },
+                                    "selectedEfforts": {
+                                      "items": {
+                                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "unknownEfforts": {
+                                      "type": "boolean"
                                     }
                                   },
                                   "required": [
@@ -98883,9 +98911,19 @@
                     "models": [
                       {
                         "context": 8192,
+                        "efforts": [
+                          "low",
+                          "high"
+                        ],
                         "id": "demo",
+                        "imageOverride": false,
+                        "images": false,
                         "name": "Demo",
-                        "on": true
+                        "on": true,
+                        "selectedEfforts": [
+                          "low",
+                          "high"
+                        ]
                       }
                     ],
                     "name": "Example API",
@@ -102807,6 +102845,45 @@
                           "maxLength": 512,
                           "minLength": 1,
                           "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "preferences": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "efforts": {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "id": {
+                              "maxLength": 512,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "images": {
+                              "type": "boolean"
+                            },
+                            "name": {
+                              "maxLength": 512,
+                              "type": "string"
+                            },
+                            "output": {
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "resetImages": {
+                              "const": true
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ],
+                          "type": "object"
                         },
                         "type": "array"
                       },
@@ -193588,6 +193665,11 @@
                             "minimum": 1,
                             "type": "integer"
                           },
+                          "defaultName": {
+                            "maxLength": 512,
+                            "minLength": 1,
+                            "type": "string"
+                          },
                           "efforts": {
                             "items": {
                               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
@@ -193599,6 +193681,9 @@
                             "maxLength": 512,
                             "minLength": 1,
                             "type": "string"
+                          },
+                          "imageOverride": {
+                            "type": "boolean"
                           },
                           "images": {
                             "type": "boolean"
@@ -193618,6 +193703,16 @@
                             "maximum": 9007199254740991,
                             "minimum": 1,
                             "type": "integer"
+                          },
+                          "selectedEfforts": {
+                            "items": {
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "unknownEfforts": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -193856,9 +193951,19 @@
                   "models": [
                     {
                       "context": 8192,
+                      "efforts": [
+                        "low",
+                        "high"
+                      ],
                       "id": "demo",
+                      "imageOverride": false,
+                      "images": false,
                       "name": "Demo",
-                      "on": true
+                      "on": true,
+                      "selectedEfforts": [
+                        "low",
+                        "high"
+                      ]
                     }
                   ],
                   "name": "Example API",
@@ -196075,6 +196180,45 @@
                   "maxLength": 512,
                   "minLength": 1,
                   "type": "string"
+                },
+                "type": "array"
+              },
+              "preferences": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "efforts": {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "id": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "images": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "output": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "resetImages": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
                 },
                 "type": "array"
               },

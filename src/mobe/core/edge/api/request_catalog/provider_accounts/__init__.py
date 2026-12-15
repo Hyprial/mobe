@@ -86,7 +86,10 @@ MODEL_CHOICE = obj(
 )
 MODEL_CHOICES = obj({"models": items(MODEL_CHOICE)})
 DIRECTORY_MODEL = obj(
-    {**MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME)},
+    {
+        **MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME),
+        "defaultName": TEXT, "imageOverride": FLAG, "selectedEfforts": items(NAME), "unknownEfforts": FLAG,
+    },
     ["id", "name", "on"],
 )
 DIRECTORY_PROVIDER = obj(
@@ -209,6 +212,14 @@ SET_ENABLED["oneOf"] = [
     },
 ]
 UPDATE_RESULT = obj({"provider": NAME, "action": {"enum": ["save", "remove", "create"]}})
+MODEL_PREFERENCE = obj(
+    {
+        "id": TEXT, "name": {"type": "string", "maxLength": 512},
+        "images": FLAG, "resetImages": {"const": True}, "efforts": items(NAME),
+        "output": {**WINDOW, "maximum": 2**31 - 1},
+    },
+    ["id"],
+)
 UPDATE = obj(
     {
         **UPDATE_RESULT["properties"],
@@ -222,6 +233,7 @@ UPDATE = obj(
             {
                 "mode": MODEL_MODE, "models": items(TEXT), "unlisted": FLAG, "fallback": items(TEXT),
                 "windows": items(obj({"id": TEXT, "tokens": {**WINDOW, "maximum": 2**31 - 1}})),
+                "preferences": items(MODEL_PREFERENCE),
             },
             ["mode", "models", "unlisted", "fallback"],
         ),

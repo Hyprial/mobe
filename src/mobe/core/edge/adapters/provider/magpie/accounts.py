@@ -21,6 +21,7 @@ from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import current_request_cancellation
 
 from .admin import MagpieManagement
+from .editor.preferences import apply_preferences, preferences_match, project_efforts
 
 if TYPE_CHECKING:
     from .grants import MagpieMutationPolicy
@@ -169,6 +170,11 @@ def _directory_models(rows, *, groups=False):
             levels = row.get("efforts")
             if isinstance(levels, list) and all(_valid_id(level) for level in levels):
                 item["efforts"] = levels
+                project_efforts(row, item, levels)
+            if "images" in item and type(row.get("imageSet", False)) is bool:
+                item["imageOverride"] = row.get("imageSet", False)
+            if _valid_text(row.get("default")):
+                item["defaultName"] = _display(row["default"], ident)
         models.append(item)
     return models
 
@@ -316,7 +322,7 @@ def _edit_target(entry, raw):
     if editable:
         detail["selected"] = raw["chosen"]
     detail["canEditModels"] = editable
-    data = json.dumps([entry, detail, raw.get("contexts")], ensure_ascii=True, sort_keys=True).encode()
+    data = json.dumps([entry, detail, raw.get("contexts"), raw.get("outputs")], ensure_ascii=True, sort_keys=True).encode()
     detail["revision"] = hashlib.sha256(data).hexdigest()
     return detail
 
@@ -324,7 +330,7 @@ def _edit_target(entry, raw):
 def _save_settings(raw, settings, rows, state):
     if not _editable_selection(raw):
         raise ModelProviderError("edit_unavailable")
-    if not isinstance(settings, dict) or set(settings) - {"windows"} != {"mode", "models", "unlisted", "fallback"}:
+    if not isinstance(settings, dict) or set(settings) - {"windows", "preferences"} != {"mode", "models", "unlisted", "fallback"}:
         raise ModelProviderError("invalid_target")
     mode = settings["mode"]
     models, fallback = settings["models"], settings["fallback"]
@@ -370,6 +376,8 @@ def _save_settings(raw, settings, rows, state):
                 raise ModelProviderError("invalid_target")
             updated[ident] = tokens
         body["contexts"] = {**overrides, **updated}
+    if "preferences" in settings:
+        apply_preferences(body, raw, _directory_models(raw["models"]), _rows(settings, "preferences"))
     if raw.get("account") is None:
         for key in (
             "name", "preset", "chat", "responses", "anthropic", "gemini", "decide",
@@ -390,6 +398,7 @@ def _settings_match(raw, settings):
         and isinstance(raw.get("chosen"), list)
         and all(_model_ref(item) for item in raw["chosen"])
         and set(raw["chosen"]) == set(settings["models"])
+        and preferences_match(raw, actual, settings.get("preferences"))
         and all(
             isinstance(overrides, dict) and overrides.get(change["id"]) == change["tokens"]
             for change in settings.get("windows", [])

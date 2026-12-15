@@ -31,6 +31,17 @@
   min-width: 0;
 }
 
+.provider-editor__preference {
+  padding-block: var(--ui-space-2);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.provider-editor__levels {
+  display: flex;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
 .provider-editor__suggestions {
   flex-wrap: wrap;
   margin-top: var(--ui-space-2);

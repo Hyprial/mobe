@@ -200,7 +200,10 @@ function validDirectory(value: unknown): value is Directory {
     && (row.fallback === undefined || strings(row.fallback)) && (row.protocols === undefined || strings(row.protocols))
     && (row.models === undefined || (Array.isArray(row.models) && row.models.every((entry) =>
       model(entry) && typeof entry.on === 'boolean' && (entry.efforts === undefined || strings(entry.efforts))
-      && [entry.images, entry.noAPI].every((b) => b === undefined || typeof b === 'boolean')))));
+      && optionalString(entry.defaultName)
+      && (entry.selectedEfforts === undefined || strings(entry.selectedEfforts))
+      && [entry.images, entry.noAPI, entry.imageOverride, entry.unknownEfforts]
+        .every((b) => b === undefined || typeof b === 'boolean')))));
 }
 
 function toCatalog(value: unknown): UserProviderCatalogResult | null {

@@ -173,6 +173,28 @@ describe('catalog add flow', () => {
     expect(key).toHaveValue('');
   });
 
+  it('sends one model preference draft with only the edited fields on save', () => {
+    const catalog = contractCatalog('directory');
+    const onUpdate = vi.fn();
+    renderView(makeModel({
+      catalog, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), catalog.directory),
+    }), makeActions({ onUpdate }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    fireEvent.click(dialog.getByText('模型设置'));
+    fireEvent.change(dialog.getByLabelText('demo 名称'), { target: { value: 'Brief' } });
+    fireEvent.change(dialog.getByLabelText('demo 最大输出'), { target: { value: '256' } });
+    fireEvent.click(dialog.getByLabelText('demo 图片输入'));
+    fireEvent.click(dialog.getByLabelText('demo 推理档位 low'));
+    expect(dialog.getByText('推理档位 high')).toBeInTheDocument();
+    expect(onUpdate).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      settings: expect.objectContaining({
+        preferences: [{ id: 'demo', name: 'Brief', output: 256, images: true, efforts: ['high'] }],
+      }),
+    }));
+  });
+
   it('saves an ordered model draft and never removes a provider on the first click', () => {
     const catalog = contractCatalog('directory');
     const onUpdate = vi.fn();
