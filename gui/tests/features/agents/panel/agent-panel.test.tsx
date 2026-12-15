@@ -88,6 +88,17 @@ function cellResult(): AgentCellGetResult {
   } as AgentCellGetResult;
 }
 
+const readLead = async () => ({
+  agentId: 'a.worker', member: 'lead', binding: null, operation: null, cleanupPending: false,
+  cell: { revision: 3, intentMatches: null },
+});
+
+function launchPorts() {
+  const cell = cellResult();
+  cell.cell.params['cell.entry'] = 'lead';
+  return { cellGet: async () => cell, readMember: readLead };
+}
+
 function preview(expiresAt: number, operationId = 'op-1'): AgentDestroyPreviewResult {
   return {
     ok: true,
@@ -270,18 +281,114 @@ describe('Agent panel on fake ports', () => {
     expect(screen.queryByRole('button', { name: /recap/ })).toBeNull();
   });
 
+  it('does not send a name-only start when a multi-member Agent has no entry', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const { shell } = mount({ list: async () => [row('offline')], runtime, cellGet: async () => cellResult() });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('入口成员') })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it.each(['alias', 'unbound', 'stale'])('blocks a start with an unsafe %s member configuration', async (issue) => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    const agent = row('offline');
+    const member = issue === 'alias' ? agent.actor : 'lead';
+    cell.cell.members = [{ ref: agent.uri, role: 'harness' }, { ref: member, role: 'harness' }];
+    cell.cell.params['cell.entry'] = member;
+    cell.cell.params['cell.members'] = { [member]: { kind: 'claude', ...(issue === 'unbound' ? { model: 'test/m1' } : {}) } };
+    const readMember = vi.fn(async () => ({
+      agentId: agent.agentId!, member, cleanupPending: false, operation: null, binding: null,
+      cell: { revision: issue === 'stale' ? 4 : 3, intentMatches: null },
+    }));
+    const { shell } = mount({ list: async () => [agent], runtime, cellGet: async () => cell, readMember });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it.each(['cellGet', 'readMember'] as const)('refuses to launch when %s cannot verify the selected member', async (missing) => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const ports: AgentPanelPorts = { list: async () => [row('offline')], runtime, ...launchPorts(), [missing]: undefined };
+    const { shell } = mount(ports);
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('starts the selected entry and honors its published runtime, not the first member', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'review';
+    const readMember = vi.fn(async () => ({
+      agentId: 'a.worker', member: 'review', cleanupPending: false, operation: null,
+      cell: { revision: 3, intentMatches: true },
+      binding: { bindingRevision: 1, bindingRef: 'b', configuration: {
+        harness: 'codex' as const, model: 'test/m1', mode: 'interactive' as const, schemaVersion: 2 as const, intentDigest: 'd',
+      } },
+    }));
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', mode: 'interactive' });
+  });
+
+  it.each([
+    ['node-1', 'worker', 'depart%2Fhere', true],
+    ['foreign', 'worker', 'depart%2Fhere', false],
+    ['node-1', 'another', 'depart%2Fhere', false],
+    ['node-1', 'worker', 'review', false],
+    ['node-1', 'worker', 'bad%escape', false],
+  ] as const)('checks the selected local entry on %s for %s and %s', async (node, actor, ref, checked) => {
+    const targetUri = `agent:acme:${node}:${actor}@${ref}`;
+    const cell = cellResult();
+    cell.cell.members[0]!.ref = 'depart/here';
+    cell.cell.params['cell.entry'] = 'depart/here';
+    const targets = vi.fn(async () => [{ targetKind: 'agent' as const, actor: targetUri, targetUri, status: 'online', deliverable: true as const }]);
+    const runtime = vi.fn<RuntimeActionHandler>();
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, targets });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    expect(toggle.getAttribute('aria-checked')).toEqual(String(checked));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('cancels or rechecks the directory decision before starting a Pi member', async () => {
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'lead';
+    cell.cell.params['cell.members'] = { lead: { kind: 'pi' } };
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cellGet = vi.fn(async () => structuredClone(cell));
+    const shell = fakeShell();
+    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet, readMember: readLead }, shell, avatar: { look: null, image: null } };
+    const { result } = renderHook(() => useAgentPanelController(input));
+    function start() {
+      result.current.actions.onToggle?.(true);
+    }
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    await act(async () => { start(); start(); });
+    const first = result.current.directoryDialog!;
+    expect(first.body).toContain('/work/worker');
+    await act(async () => first.onCancel());
+    expect(runtime).not.toHaveBeenCalled();
+    await act(async () => start());
+    cell.cell.revision += 1;
+    await act(async () => result.current.directoryDialog?.onConfirm());
+    expect(runtime).not.toHaveBeenCalled();
+    expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') }));
+  });
+
   it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
     const list = vi.fn(async () => [row('offline')]);
-    const input = { agentId: 'worker', ports: { list, runtime }, shell: fakeShell(), avatar: { look: null, image: null } };
+    const input = { agentId: 'worker', ports: { list, runtime, ...launchPorts() }, shell: fakeShell(), avatar: { look: null, image: null } };
     const { result, unmount } = renderHook(() => useAgentPanelController(input));
     await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
     act(() => {
       result.current.actions.onToggle?.(true);
       result.current.actions.onToggle?.(true);
     });
-    expect(runtime).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
     unmount();
     await act(async () => { finish({ tone: 'status', text: '启动已受理。', dispatched: true }); });
     expect(input.shell.toast).not.toHaveBeenCalled();
@@ -295,13 +402,13 @@ describe('Agent panel on fake ports', () => {
       return { tone: 'status' as const, text: '启动已受理，运行中。', dispatched: true };
     });
     const list = vi.fn(async () => [row(running ? 'online' : 'offline')]);
-    const { shell } = mount({ list, runtime });
+    const { shell } = mount({ list, runtime, ...launchPorts() });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('false'));
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: '启用' })); });
 
     await waitFor(() => expect(screen.getByRole('switch', { name: '启用' }).getAttribute('aria-checked')).toBe('true'));
-    expect(runtime).toHaveBeenCalledWith('start', 'worker');
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'lead', harness: 'claude', mode: 'headless' });
     expect(shell.toast).toHaveBeenCalledWith('启动已受理，运行中。');
     expect(screen.getByText('运行中 · 本机')).toBeTruthy();
   });
