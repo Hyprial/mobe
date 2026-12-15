@@ -140,6 +140,19 @@ function renderView(initialModel: ProviderKeysViewModel, initialActions: Provide
 }
 
 describe('catalog add flow', () => {
+  it('keeps selection across equivalent renders and clears it when the directory changes', () => {
+    const actions = makeActions();
+    const catalog = { ...ACCEPTED_CATALOG, directory: { providers: [], presets: [] } };
+    const rows = () => toProviderRows([...ACCEPTED_LIST, MANAGED_ROW], new Set());
+    const view = renderView(makeModel({ catalog, providers: rows() }), actions);
+    fireEvent.click(screen.getByRole('button', { name: '选择' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 example' }));
+    view.update(makeModel({ catalog, providers: rows() }), actions);
+    expect(screen.getByRole('checkbox', { name: '选择 example' })).toBeChecked();
+    view.update(makeModel({ catalog: { ...catalog, directory: { ...catalog.directory } }, providers: rows() }), actions);
+    expect(screen.queryByRole('checkbox', { name: '选择 example' })).toBeNull();
+  });
+
   it('opens searchable grouped catalog tiles from one Add button, supports keyboard nav and preserves query on Back', async () => {
     const actions = makeActions();
     const view = renderView(makeModel(), actions);

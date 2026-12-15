@@ -59,6 +59,25 @@ function typeKey(dialog: HTMLElement, provider: string, secret: string) {
 }
 
 describe('provider list', () => {
+  it('opens an inline catalog in Magpie order and keeps the search on return from a key form', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const api = createProviderAccountsApi({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess })!;
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: '添加供应商' }));
+    const sheet = await screen.findByRole('region', { name: '添加供应商' });
+    expect(within(sheet).getByRole('heading', { name: '订阅' })).toBeVisible();
+    expect(within(sheet).getByRole('heading', { name: '供应商' })).toBeVisible();
+    const search = within(sheet).getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'API' } });
+    const preset = within(sheet).getByRole('button', { name: /Example API/ });
+    expect(within(preset).getByAltText('')).toHaveAttribute('src', expect.stringContaining('deepseek-color'));
+    fireEvent.click(preset);
+    const dialog = await screen.findByRole('dialog', { name: 'Example API' });
+    expect(within(dialog).getByLabelText('API 密钥')).toHaveAttribute('type', 'password');
+    fireEvent.click(within(dialog).getByRole('button', { name: '返回' }));
+    expect(within(await screen.findByRole('region', { name: '添加供应商' })).getByRole('searchbox')).toHaveValue('API');
+  });
+
   it('masks account references and keeps multi-selection independent of enable switches', async () => {
     const entries = [openai, { ...openai, provider: 'second' }];
     const api = fakeApi(entries, {
