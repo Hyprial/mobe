@@ -416,8 +416,19 @@ def _normalize_no_proxy_entry(raw: object, *, allow_inherited: bool) -> str:
     if any(ch in text for ch in ("?", "#", "@", "\\", "%", ",")):
         raise ValueError(message)
     if allow_inherited:
+        if text.lower() == "<local>":
+            return "<local>"
         if text == "*":
             return "*"
+        if text.endswith(".*"):
+            parts = text[:-2].split(".")
+            if not 1 <= len(parts) <= 3:
+                raise ValueError(message)
+            try:
+                network = ipaddress.IPv4Address(".".join(parts + ["0"] * (4 - len(parts))))
+            except ValueError:
+                raise ValueError(message) from None
+            return str(ipaddress.IPv4Network((network, len(parts) * 8)))
         if text.startswith("*."):
             if any(ch in text[2:] for ch in ("*", "/", ":")):
                 raise ValueError(message)
@@ -554,6 +565,8 @@ def _ip_matches_rules(addr: _IPAddress, rules: tuple[str, ...]) -> bool:
 
 def _hostname_matches_rules(hostname: str, rules: tuple[str, ...]) -> bool:
     for rule in rules:
+        if rule == "<local>" and "." not in hostname:
+            return True
         if rule == "*" or rule == hostname:
             return True
         if rule.startswith("*.") and hostname.endswith(rule[1:]):

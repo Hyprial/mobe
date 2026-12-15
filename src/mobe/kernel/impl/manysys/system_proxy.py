@@ -190,21 +190,21 @@ def _parse_darwin_settings(settings: Mapping[str, object]) -> dict[str, str]:
         if any(_is_enabled(settings.get(flag)) for flag in _DARWIN_UNSUPPORTED_FLAGS):
             raise ValueError(_UNSUPPORTED_ERROR)
         return {}
-    if _is_enabled(settings.get("ExcludeSimpleHostnames")):
-        raise ValueError(_UNSUPPORTED_ERROR)
+    cleaned: list[str] = []
     exceptions = settings.get("ExceptionsList")
     if exceptions is not None:
         if not isinstance(exceptions, (list, tuple)):
             raise ValueError(_UNREADABLE_ERROR)
-        cleaned: list[str] = []
         for item in exceptions:
             if not isinstance(item, str):
                 raise ValueError(_UNREADABLE_ERROR)
             stripped = item.strip()
             if stripped:
                 cleaned.append(stripped)
-        if cleaned:
-            proxies["no"] = ",".join(cleaned)
+    if _is_enabled(settings.get("ExcludeSimpleHostnames")) and "<local>" not in cleaned:
+        cleaned.append("<local>")
+    if cleaned:
+        proxies["no"] = ",".join(cleaned)
     return proxies
 
 
