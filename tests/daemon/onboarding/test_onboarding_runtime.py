@@ -304,21 +304,23 @@ def test_committed_worker_without_matching_settings_never_authenticates(tmp_path
 
 
 @pytest.mark.parametrize(
-    "details",
+    "code, details",
     [
-        {"dispatched": True},
-        {"outcome": "unknown"},
-        {"credentialCommitted": True},
-        {"settingsCommitted": True},
-        {"identityCommitted": True},
-        {"owner": OWNER},
-        {"outcome": "committed"},
+        ("ISSUER_UNREACHABLE", {"dispatched": True}),
+        ("ISSUER_UNREACHABLE", {"outcome": "unknown"}),
+        ("ISSUER_UNREACHABLE", {"credentialCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"settingsCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"identityCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"owner": OWNER}),
+        ("ISSUER_UNREACHABLE", {"outcome": "committed"}),
+        ("ISSUER_UNREACHABLE", {"outcome": "not_executed", "dispatched": True}),
+        ("UNRECOGNIZED_BEGIN", {"outcome": "not_executed"}),
     ],
 )
-def test_uncertain_begin_is_never_projected_as_an_unstarted_login(tmp_path, details):
+def test_uncertain_begin_is_never_projected_as_an_unstarted_login(tmp_path, code, details):
     home = tmp_path / "home"
     home.mkdir()
-    failure = IdentityWorkerError("ISSUER_UNREACHABLE", "private path", details)
+    failure = IdentityWorkerError(code, "private path", details)
     fake = FakeIdentity(begin_errors=[failure])
     runtime = _admit(home, fake)
     try:
