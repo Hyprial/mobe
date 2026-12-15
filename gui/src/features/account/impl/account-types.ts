@@ -22,7 +22,7 @@ export type AccountActionResult =
       readonly message: string;
       readonly retryable?: boolean;
     }
-  | { readonly status: 'unknown'; readonly message: string }
+  | { readonly status: 'unknown'; readonly message: string; readonly pendingAuthorization?: AccountProgress | null }
   | { readonly status: 'unavailable'; readonly message?: string; readonly refusal?: MethodRefusal };
 
 export type DeviceActionResult =
@@ -48,6 +48,7 @@ export interface AccountProgress {
   readonly verificationUri?: string;
   readonly userCode?: string;
   readonly expiresIn?: number;
+  readonly expiresAt?: number;
   readonly interval?: number;
   readonly restarted?: boolean;
   readonly code?: string;
@@ -83,7 +84,7 @@ export interface AccountActions {
   readonly getAccountState?: () => Promise<AccountSnapshot>;
   readonly readLoginOperation?: (operationId: string) => Promise<AccountActionResult>;
   readonly subscribeAccountProgress?: (listener: (progress: AccountProgress) => void) => () => void;
-  readonly cancelAccount?: () => Promise<AuthCancelResult>;
+  readonly cancelAccount?: (operationId?: string) => Promise<AuthCancelResult>;
   /** Synchronous: the refusal a login or cancellation would meet, known before any side effect starts. */
   readonly loginRefusal?: () => MethodRefusal | null;
   readonly cancelRefusal?: () => MethodRefusal | null;

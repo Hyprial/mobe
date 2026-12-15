@@ -67,6 +67,8 @@ export function signInOf(session: AccountSession, canRead: boolean): SignInModel
   const account = session.snapshot.account;
   if (account.status === 'authenticated' || (!session.hasLogin && !canRead)) return null;
   const loading = !session.statusLoaded && session.busy === 'read';
+  const restored = account.status === 'unknown' && session.snapshot.pendingLogin && session.busy === null
+    ? account.pendingAuthorization : undefined;
   const status: SignInModel['status'] = loading ? null
     : account.status === 'unauthenticated' ? { tone: 'status', text: '未登录' }
       : account.status === 'failed' ? { tone: 'error', text: account.message }
@@ -76,13 +78,13 @@ export function signInOf(session: AccountSession, canRead: boolean): SignInModel
     loading,
     confirmedSignedOut: !loading && account.status === 'unauthenticated',
     status,
-    canLogin: session.hasLogin,
+    canLogin: session.hasLogin && restored === undefined,
     signingIn: session.busy === 'login',
     busy: session.busy !== null,
     loginBlocked: session.busy !== null || !session.canLogout,
-    cancellable: session.busy === 'device',
-    progress: session.progress,
-    active: session.busy === 'login' || session.busy === 'read',
+    cancellable: session.busy === 'device' || restored !== undefined,
+    progress: restored ?? (session.busy === 'login' ? session.progress : null),
+    active: session.busy === 'login' || session.busy === 'read' || !!restored,
   };
 }
 
