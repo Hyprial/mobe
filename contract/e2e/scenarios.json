@@ -106,13 +106,16 @@
       "assertions": [
         "cell apply requires an existing agent",
         "binding is visible in adapter list as the canonical agent URI",
-        "the same adapter on two cells fails closed",
+        "reapplying the binding preserves the cell ID, revision and route",
+        "the same adapter on two registered agents' cells fails closed",
         "restart does not change the binding",
         "agent destroy removes the binding",
+        "a new agent with the same name starts unbound and can bind explicitly",
         "unbind via cell apply survives restart"
       ],
       "covers": [
         "src/mobe/core/edge/adapters/platform/**",
+        "src/mobe/core/app/application/actors/agents_admin/adapters.py",
         "src/mobe/core/domain/cells/adapter_routing/**",
         "src/mobe/cli/commands/agent/cell/**",
         "contract/adapter-pins/**",
