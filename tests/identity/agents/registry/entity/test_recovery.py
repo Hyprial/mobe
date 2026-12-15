@@ -123,6 +123,37 @@ def test_destroy_drains_canonical_and_pre_fix_legacy_bare_messages(
         inbox.close()
 
 
+def test_reusing_agent_name_leaves_no_pending_member_mail_from_the_old_agent(tmp_path: Path):
+    from mobe.kernel import canonical_agent_uri, member_actor_uri
+
+    inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
+    try:
+        app = application(tmp_path)
+        app._inbox = inbox
+        app.handle("agent.create", {"name": "foo"})
+        original_id = app.agents.require("foo").agent_id
+        actor = member_actor_uri("foo", "first/now")
+        member = canonical_agent_uri(OWNER, NODE, actor)
+        previous = canonical_agent_uri(OWNER, NODE, member_actor_uri("foo", "former"))
+        others = (
+            canonical_agent_uri(OWNER, NODE, member_actor_uri("foobar", "former")),
+            canonical_agent_uri("another", NODE, actor),
+            canonical_agent_uri(OWNER, "another-node", actor),
+        )
+        for index, target in enumerate((member, previous, *others)):
+            assert inbox.receive(message_for(target, f"item-{index}")).accepted
+        result = destroy_agent(app, "foo")
+        assert result["destroyedMessages"] == 2
+        app.handle("agent.create", {"name": "foo"})
+        assert app.agents.require("foo").agent_id != original_id
+        for target in (member, previous):
+            assert inbox.pending_messages(target) == ()
+        for target in others:
+            assert len(inbox.pending_messages(target)) == 1
+    finally:
+        inbox.close()
+
+
 def test_destroy_of_an_unknown_agent_fails_loudly(tmp_path: Path) -> None:
     app = application(tmp_path)
 

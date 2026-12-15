@@ -49,6 +49,8 @@ from mobe.kernel import (
     PortAdmission,
     canonical_agent_uri,
     ipc_errors,
+    member_actor_parts,
+    parse_agent_uri,
 )
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
@@ -527,17 +529,25 @@ class _AgentDestroyMixin:
 
         Rows queued before the id-form flip under its actor-name URI are
         drained too: no agent reads that key any more, and an agent created
-        later with the same name must not find them.
+        later with the same name must not find them. Named launch addresses
+        use that same reusable name, including members no longer configured.
         """
 
         if self._inbox is None:
             return 0
         discarded = 0
-        spellings = (
+        spellings = [
             agent.uri,
             canonical_agent_uri(agent.owner, agent.machine, agent.actor),
             agent.actor,
-        )
+        ]
+        for recipient in self._pending_recipient_stats():
+            address = parse_agent_uri(recipient)
+            if address is None or address[:2] != (agent.owner, agent.machine):
+                continue
+            member = member_actor_parts(address[2])
+            if member is not None and member[0] == agent.actor:
+                spellings.append(recipient)
         for spelling in dict.fromkeys(spellings):
             for message in self._inbox.pending_messages(spelling):
                 if self._inbox.ack(spelling, message.message_id).acknowledged:
