@@ -232,6 +232,102 @@ def test_restart_sweep_reddeclares_every_registered_agent(tmp_path: Path) -> Non
         _close_application(app2, inbox2)
 
 
+def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Path) -> None:
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        app.handle("agent.create", {"name": "persona"})
+        parent = _official(app, "persona")
+        for member, status in (
+            ("author", "running"), ("copy editor", "running"),
+            ("retired", "stopped"), ("failed", "failed"),
+        ):
+            app.desired_state.upsert_harness(HarnessLaunchSpec(
+                "pi", "persona", True, member=member, status=status,
+            ))
+    finally:
+        _close_application(app, inbox)
+
+    fresh, transport, reopened = _application(tmp_path)
+    try:
+        fresh._restore_persona_routes()
+        fresh._seed_agent_bindings()
+        author = f"{URI}@author"
+        editor = f"{URI}@copy%20editor"
+        assert set(fresh._routes.registered()) == {parent, author, editor}
+        assert fresh._routes.owners(parent) == (f"persona:{parent}",)
+        assert len(transport.liveliness_keys) == 3
+        assert [row.uri for row in fresh.agents.list()] == [parent]
+        spec = fresh._actor_route_spec(editor)
+        message = InboxMessage(
+            message_id="m-member-restart",
+            conversation_id="c-member",
+            sender="agent:op:node-2:sender",
+            recipient=editor,
+            payload=json.dumps({"message": "hi"}).encode(),
+            intent="request",
+            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=1,
+        )
+
+        class Sample:
+            payload = encode_delivery_frame(message)
+
+        transport.subscriptions[spec.inbox_key](Sample())
+        assert [row.message_id for row in reopened.pending_messages(editor)] == [message.message_id]
+        assert not reopened.pending_messages(parent)
+        assert not reopened.pending_messages(author)
+        fresh._routes.drop(editor, owner_lease=f"managed:{editor}")
+        assert set(fresh._routes.registered()) == {parent, author}
+    finally:
+        _close_application(fresh, reopened)
+
+
+def test_restart_does_not_advertise_a_member_of_another_owner_or_external_agent(tmp_path: Path) -> None:
+    import pytest
+    from mobe.core.app.composition.events import DomainCommandError
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        parent = app.agents.create("persona")
+        external = app.agents.create("external", capabilities={"custody": "external"})
+        for spec in (
+            HarnessLaunchSpec("pi", "external", True, member="attached"),
+            HarnessLaunchSpec("pi", "persona", True),
+        ):
+            app.desired_state.upsert_harness(spec)
+        app._restore_persona_routes()
+        app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {parent.uri, external.uri}
+        assert app._routes.owners(parent.uri) == (f"persona:{parent.uri}",)
+        app.desired_state.upsert_harness(
+            HarnessLaunchSpec("pi", "persona", True, member="other", pinned_owner="different")
+        )
+        with pytest.raises(DomainCommandError, match="no local member binding target"):
+            app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {parent.uri, external.uri}
+    finally:
+        _close_application(app, inbox)
+
+
+def test_rebuilding_an_absent_parent_does_not_publish_an_unverified_sibling(tmp_path: Path) -> None:
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        for member in ("writer", "editor"):
+            app.desired_state.upsert_harness(
+                HarnessLaunchSpec("pi", "persona", True, member=member)
+            )
+        app._restore_persona_routes()
+        app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {_official(app, "persona")}
+    finally:
+        _close_application(app, inbox)
+
+
 def test_create_without_transport_is_a_noop_not_a_crash(tmp_path: Path) -> None:
     """Unit-level handle() seams never start transport; declaration skips."""
 
