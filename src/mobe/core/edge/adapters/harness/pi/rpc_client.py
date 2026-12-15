@@ -45,6 +45,7 @@ from mobe.core.edge.adapters.harness.pi.loader  import (
     without_pi_reserved_arguments,
 )
 from mobe.core.edge.adapters.harness.pi.messages import (
+    _PiRouteChoice,
     _PiTurnOutcome,
     _assistant_context_exhaustion,
     _assistant_failure_detail,
@@ -79,6 +80,7 @@ class PiRpcClient:
             require_existing_session: bool = False,
         ) -> None:
             self.spec = spec
+            self._managed_worker = worker_channel is not None
             self.session_ref = session_ref
             # P1b B1: a complete child environment REPLACES the ambient one
             # (design §3.1).  It is kept verbatim; the spawn seam never merges
@@ -577,6 +579,7 @@ class PiRpcClient:
             recovery_attempted = False
             while True:
                 last_run_messages: list[object] = []
+                choice = _PiRouteChoice()
                 pending_settle = False
                 settle_probe: str | None = None
                 while True:
@@ -595,6 +598,8 @@ class PiRpcClient:
                     else:
                         message = await self._read()
                     kind = message.get("type")
+                    if self._managed_worker:
+                        choice.observe(message)
                     observation = _pi_progress_observation(message)
                     if observation is not None:
                         yield observation
@@ -687,6 +692,7 @@ class PiRpcClient:
                     # Older Pi versions can omit agent_end messages entirely.
                     # A concrete current empty/failed final must not recover
                     # an older answer from the session-wide fallback.
+                    choice = _PiRouteChoice()
                     text = await self._last_assistant_text_fallback()
                 if text is None:
                     yield _PiTurnOutcome(
@@ -695,7 +701,7 @@ class PiRpcClient:
                         is_error=True,
                     )
                     return
-                yield _PiTurnOutcome(text)
+                yield _PiTurnOutcome(text, route=choice.route)
                 return
 
         async def interrupt(self) -> None:
