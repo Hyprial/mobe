@@ -8,7 +8,8 @@ Decision record (ipc-seam 2026-11-19): this adapter lazily loads
 ``kernel/impl/manysys/ipc/windows_pipe`` (which stays unimported on POSIX) and
 presents it as a local IPC backend.  The pipe's DACL grants only the current
 user plus an explicit desktop-launcher capability, so the accepted peer reports
-``same_user_enforced=True`` with no OS credentials; ``backlog`` and ``clock``
+``same_user_enforced=True``.  Keep its OS-reported client PID separate from
+the general peer credentials.  ``backlog`` and ``clock``
 have no pipe equivalent and are accepted unused.
 """
 
@@ -23,11 +24,11 @@ from mobe.kernel.impl.manysys.ipc.streams import (
     LocalIpcStream,
 )
 
-_PIPE_PEER = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True)
 
-
-def _pipe_peer(_connection: Any) -> LocalIpcPeer:
-    return _PIPE_PEER
+def _pipe_peer(connection: Any) -> LocalIpcPeer:
+    return LocalIpcPeer(
+        pid=None, uid=None, same_user_enforced=True, pipe_client_pid=connection.client_pid()
+    )
 
 
 class WindowsPipeBackend:

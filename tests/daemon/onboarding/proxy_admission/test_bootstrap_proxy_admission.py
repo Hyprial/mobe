@@ -659,3 +659,35 @@ def test_link_test_does_not_hold_the_onboarding_lock(tmp_path, monkeypatch):
         host.close()
     assert set(outcomes) == {"daemon.proxy.test", "daemon.proxy.get"}
     assert all(row["result"]["pid"] == OPERATOR_PID for row in outcomes.values())
+
+
+@pytest.mark.parametrize("method", sorted(dispatcher_module.LOCAL_OPERATOR_IPC_METHODS))
+def test_bootstrap_pipe_proxy_requires_verified_desktop_ancestry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    handlers = []
+    _install_seam_registry(
+        monkeypatch, extra_callable=frozenset(), observed_preauth=[], observed_handlers=handlers
+    )
+    parent, shell = 41004, 41005
+    parents = {OPERATOR_PID: parent, parent: shell}
+    monkeypatch.setattr(router_module, "process_parent_pid", parents.get)
+    monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: shell)
+    peer = LocalIpcPeer(pid=None, uid=None, same_user_enforced=True, pipe_client_pid=OPERATOR_PID)
+    host, _ = _open_seam_host(tmp_path, monkeypatch)
+    try:
+        assert _send_via_wire(host, method, {}, peer=peer)["result"]["pid"] == OPERATOR_PID
+        assert getattr(host.dispatcher._app._ipc_peer, "pid", None) is None
+        denied = ipc_errors.CALLER_NOT_AUTHORIZED
+        for invalid in (None, OPERATOR_PID, os.getpid()):
+            parents[parent] = invalid
+            assert _send_via_wire(host, method, {}, peer=peer)["error"]["code"] == denied
+        parents[parent] = shell
+        forged = _send_via_wire(host, method, {"actor": "agent:a"}, peer=peer)
+        assert forged["error"]["code"] == denied
+        monkeypatch.setattr(wire_module.manysys, "desktop_shell_pid", lambda: None)
+        unknown = _send_via_wire(host, method, {}, peer=peer, desktop_shell_pid=shell)
+        assert unknown["error"]["code"] == denied
+        assert handlers == [(method, "ipc", OPERATOR_PID)]
+    finally:
+        host.close()

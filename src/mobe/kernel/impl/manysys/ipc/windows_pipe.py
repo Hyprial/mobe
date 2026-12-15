@@ -173,6 +173,15 @@ class PipeStream:
             if self._close_requested:
                 self._finish_requested_close()
 
+    def client_pid(self) -> int | None:
+        """Read only the connected server handle, never a caller's declared PID."""
+        try:
+            with self._owned_io():
+                pid = win32pipe.GetNamedPipeClientProcessId(self.handle)
+        except (AttributeError, OSError, pywintypes.error):
+            return None
+        return pid if type(pid) is int and pid > 1 else None
+
     def recv(self, size):
         with self._owned_io():
             return self._recv(size)

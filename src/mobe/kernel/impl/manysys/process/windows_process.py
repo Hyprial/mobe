@@ -211,6 +211,25 @@ def _toolhelp_parent_pid(kernel: ctypes.WinDLL, pid: int) -> int | None:
     return None
 
 
+def windows_desktop_shell_pid() -> int | None:
+    """Identify the current desktop shell by its OS window, never by image name."""
+    try:
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        shell = user.GetShellWindow
+        shell.argtypes = []
+        shell.restype = wintypes.HWND
+        owner = user.GetWindowThreadProcessId
+        owner.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        owner.restype = wintypes.DWORD
+        window = shell()
+        pid = wintypes.DWORD()
+        if window and owner(window, ctypes.byref(pid)) and pid.value > 1:
+            return pid.value
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
 def windows_process_parent_pid(pid: int) -> int | None:
     """Return verified live parent PID on Windows, rejecting reused parent PIDs."""
     if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
