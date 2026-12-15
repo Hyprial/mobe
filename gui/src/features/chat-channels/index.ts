@@ -3,8 +3,8 @@ export {
   ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
-  useConnectedChat,
 } from './impl/connected-chat';
+export { useConnectedChat } from './impl/use-connected-chat';
 export {
   type ConversationHead,
   type ConversationKind,
