@@ -230,3 +230,39 @@ def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(
         ("inbox", recipient, recipient), ("sender_copies", recipient, recipient),
     }
     assert app._inbox.pending_messages(recipient) == ()
+
+
+REMOTE_USER = "user:u.ou_" + "c" * 32
+REMOTE_DEVICE = "d." + "d" * 32
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_remote_user_reply_returns_to_question_device(golden_daemon, monkeypatch, late):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    app = booted.app
+    network = booted.daemon.transport
+    network.set_online(REMOTE_DEVICE, not late)
+    question = InboxMessage(
+        message_id="from-another-user", conversation_id="remote-question",
+        sender=REMOTE_USER, recipient=ALPHA, payload=b'{"message":"ready?"}',
+        intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+        created_at_ms=time.time_ns() // 1_000_000, origin_node=REMOTE_DEVICE,
+    )
+    app._inbox.receive(question)
+    expected = reply_message_id(question.message_id)
+    network.confirm_direct(expected)
+    answer = _reply(app, question.message_id)
+    assert answer["acknowledged"] is True
+    assert answer["queued"] is late
+    assert not app._inbox.pending_messages(ALPHA)
+    assert not app._inbox.pending_messages(REMOTE_USER)
+    assert not booted.daemon.user_delivery.requests
+    if late:
+        pending, = app._inbox.outbox_items()
+        assert pending.message.recipient == REMOTE_USER
+        assert pending.message.conversation_id == question.conversation_id
+        assert json.loads(pending.message.payload)["replyTo"] == question.message_id
+        network.set_online(REMOTE_DEVICE, True)
+        app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    assert expected not in _outbox_ids(app)
+    assert network.delivered.count(expected) == 1

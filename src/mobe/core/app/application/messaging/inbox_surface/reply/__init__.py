@@ -45,6 +45,7 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
 from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
+    is_device_id_segment,
     is_group_id_segment,
     reply_message_id,
 )
@@ -262,6 +263,15 @@ class _MessageReplyMixin:
             intent="reply",
             lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
             idempotency_key=f"reply:{message_id}",
+            reply_device=(
+                original.origin_node
+                if local_target is not None and recipient != local_target
+                and original.sender == recipient and original.recipient == caller.sender
+                and classify_target_identity(caller.sender) == TARGET_KIND_AGENT
+                and is_device_id_segment(original.origin_node or "")
+                and original.origin_node != self.node_id
+                else None
+            ),
             created_at_ms=time.time_ns() // 1_000_000,
             summary=summary,
         )

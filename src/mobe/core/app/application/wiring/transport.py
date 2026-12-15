@@ -794,6 +794,7 @@ class _WiringTransportMixin:
             # subscriber.  The actor endpoints below (and interactive-route
             # endpoints) deliberately do not pass progress_node.
             progress_node=self.node_id,
+            bound_uid=self._bound_inbox_uid,
             consume_fetch_receipts=True,
         )
         # One status queryable serves the whole node: terminal records are
