@@ -5,6 +5,7 @@ from .settlement import (
     HARNESS_FAILURE_BACKOFF_MS, HARNESS_FAILURE_MAX_ATTEMPTS, _InflightAttempt,
 )
 from .cell_results import (
+    CellHopState,
     normalize_root_result,
     settling_cell_hop,
     settle_cell_result,
@@ -209,12 +210,6 @@ class _BridgeResultsMixin:
             return acknowledged
         received = result
         with settling_cell_hop(self, received.delivery_id) as hop_state:
-            hop_index = hop_state.hop_index if hop_state is not None else 0
-            hop_stamp = (
-                hop_state.stamp
-                if hop_state is not None
-                else (terminal_attempt.stamp if terminal_attempt is not None else None)
-            )
             if result.status is HarnessResultStatus.INTERRUPTED:
                 target_id = (
                     hop_state.original.message_id
@@ -249,21 +244,14 @@ class _BridgeResultsMixin:
                     else:
                         self._log_missing_failure_route(result)
                 return True
-            if result.status is HarnessResultStatus.FAILED:
-                settled = self._settle_failed_result(
-                    result, original, attempt=terminal_attempt
-                )
-                if not settled and terminal_attempt is not None:
-                    self._inflight[result.delivery_id] = terminal_attempt
-                return settled
             if hop_state is not None:
-                result = normalize_root_result(original, result)
-            cell_outcome = settle_cell_result(
-                self, original, result, hop_index=hop_index, stamp=hop_stamp
+                result = normalize_root_result(original, received)
+            cell_outcome = self._settle_cell_step(
+                original, received, result, hop_state, terminal_attempt, claimed=True
             )
             if cell_outcome is not None:
-                return True
-            mechanism = self._settle_mechanism_answer(original, result)
+                return cell_outcome != "deferred"
+            mechanism = self._settle_mechanism_answer(original, result, received=received)
             if mechanism is not None:
                 return mechanism
             try:
@@ -374,12 +362,6 @@ class _BridgeResultsMixin:
                 continue
             received = result
             with settling_cell_hop(self, received.delivery_id) as hop_state:
-                hop_index = hop_state.hop_index if hop_state is not None else 0
-                hop_stamp = (
-                    hop_state.stamp
-                    if hop_state is not None
-                    else (terminal_attempt.stamp if terminal_attempt is not None else None)
-                )
                 if result.status is HarnessResultStatus.INTERRUPTED:
                     target_id = (
                         hop_state.original.message_id
@@ -414,23 +396,17 @@ class _BridgeResultsMixin:
                             continue
                         self._log_missing_failure_route(result)
                     continue
-                if result.status is HarnessResultStatus.FAILED:
-                    if self._settle_failed_result(
-                        result, original, attempt=terminal_attempt
-                    ):
-                        settled += 1
-                    continue
                 if hop_state is not None:
-                    result = normalize_root_result(original, result)
-                cell_outcome = settle_cell_result(
-                    self, original, result, hop_index=hop_index, stamp=hop_stamp
+                    result = normalize_root_result(original, received)
+                cell_outcome = self._settle_cell_step(
+                    original, received, result, hop_state, terminal_attempt, claimed=False
                 )
                 if cell_outcome is not None:
                     if cell_outcome == "settled":
                         settled += 1
                     continue
                 self._finish_attempt(result.delivery_id)
-                mechanism = self._settle_mechanism_answer(original, result)
+                mechanism = self._settle_mechanism_answer(original, result, received=received)
                 if mechanism is not None:
                     if mechanism:
                         settled += 1
@@ -463,8 +439,43 @@ class _BridgeResultsMixin:
                 settled += 1
         return settled
 
+    def _settle_cell_step(
+        self,
+        original: InboxMessage,
+        received: HarnessResult,
+        result: HarnessResult,
+        hop: CellHopState | None,
+        attempt: _InflightAttempt | None,
+        *,
+        claimed: bool,
+    ) -> str | None:
+        """Keep retries on the received step while settling against its durable root."""
+
+        try:
+            if result.status is not HarnessResultStatus.FAILED:
+                return settle_cell_result(
+                    self,
+                    original,
+                    result,
+                    hop_index=hop.hop_index if hop else 0,
+                    stamp=hop.stamp if hop else (attempt.stamp if attempt else None),
+                )
+            if self._settle_failed_result(received, original, attempt=attempt, hop=hop):
+                return "settled"
+        except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
+            if hop is None:
+                raise
+            self._defer_ordinary_settlement(original, received, error)
+        if attempt is not None and (claimed or hop is not None):
+            self._inflight[received.delivery_id] = attempt
+        return "deferred"
+
     def _settle_mechanism_answer(
-        self, original: InboxMessage, result: HarnessResult
+        self,
+        original: InboxMessage,
+        result: HarnessResult,
+        *,
+        received: HarnessResult | None = None,
     ) -> bool | None:
         """Answer a mechanism exchange, or None when this is not one.
 
@@ -486,8 +497,10 @@ class _BridgeResultsMixin:
                 else self._answer_mechanism_result(original, result)
             )
         except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
-            self._mechanism_answer_settled(original, result, error)
+            self._mechanism_answer_settled(original, received or result, error)
             return False
+        if not acknowledged and received is not None and received.delivery_id != result.delivery_id:
+            self._pending_settle_results[received.delivery_id] = received
         if acknowledged:
             self._forget_origin_claim_if_present(original.message_id)
             self._pending_settle_results.pop(result.delivery_id, None)
@@ -640,6 +653,7 @@ class _BridgeResultsMixin:
         original: InboxMessage,
         *,
         attempt: _InflightAttempt | None = None,
+        hop: CellHopState | None = None,
     ) -> bool:
         """Settle one FAILED turn against its still-pending inbox row."""
 
@@ -651,9 +665,12 @@ class _BridgeResultsMixin:
                 None if attempt is None else attempt.agent_entity_token,
             )
             if admission is not AdmissionResult.ACCEPTED:
+                if hop is not None:
+                    self._pending_settle_results[result.delivery_id] = result
                 return False
         try:
-            failure = self.inbox.settle_harness_failure(
+            committed = hop.committed_failure(self.inbox, failure_code) if hop else None
+            failure = committed or self.inbox.settle_harness_failure(
                 original.recipient,
                 original.message_id,
                 failure_code,

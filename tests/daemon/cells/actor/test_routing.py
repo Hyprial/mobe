@@ -252,7 +252,7 @@ def test_only_active_hops_withhold_the_original_from_dispatch(disposition):
 
 
 @pytest.fixture
-def active_hop(tmp_path):
+def active_hop(tmp_path, request):
     import time
 
     from mobe.core.app.api import HarnessResult, HarnessResultStatus
@@ -322,7 +322,7 @@ def active_hop(tmp_path):
                 now_ms=now_ms,
             ).accepted
 
-        seed("m-hop")
+        seed("m-hop", intent=getattr(request, "param", "event"))
         harnesses.results.append(
             HarnessResult(
                 "m-hop",
@@ -396,6 +396,8 @@ def test_no_reentry_during_hop_settlement_or_advance(active_hop, monkeypatch, cl
     assert not bridge._active_cell_hops
     assert not held_cell_origins(bridge)
     assert not bridge.inbox.pending_messages("agent:alice:node-route:router")
+
+
 @pytest.mark.parametrize("claimed", [True, False])
 def test_hop_settlement_retry_keeps_the_original_until_ack(active_hop, monkeypatch, claimed):
     from mobe.core.app.api import HarnessResult, HarnessResultStatus
@@ -424,6 +426,124 @@ def test_hop_settlement_retry_keeps_the_original_until_ack(active_hop, monkeypat
     assert not bridge._active_cell_hops
     assert not bridge._pending_settle_results
     assert not bridge.inbox.pending_messages("agent:alice:node-route:router")
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+@pytest.mark.parametrize("reason", ["observer", "authority", "refusal"])
+def test_hop_failure_retries_only_its_settlement(active_hop, monkeypatch, claimed, reason):
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.domain.messaging.inbox import InboxAuthorityUnavailable
+    from mobe.kernel import AdmissionResult
+
+    bridge, first, _, _ = active_hop
+    status = HarnessResultStatus.COMPLETED if reason == "refusal" else HarnessResultStatus.FAILED
+    result = HarnessResult(
+        first.delivery_id, first.recipient, status,
+        failure_code=None if reason == "refusal" else "PROVIDER_AUTHENTICATION_FAILED",
+        route_outcome="refused" if reason == "refusal" else "done",
+    )
+
+    def unavailable(*args, **kwargs):
+        raise InboxAuthorityUnavailable("defer terminal failure")
+
+    with monkeypatch.context() as patch:
+        if reason == "observer":
+            patch.setattr(bridge, "_observe_blocking_failure", lambda *_: AdmissionResult.OVERLOADED)
+        else:
+            patch.setattr(bridge.inbox, "settle_harness_failure", unavailable)
+        if claimed:
+            assert not bridge._settle_claimed_result_member(result)
+        else:
+            bridge.harnesses.results.append(result)
+            assert bridge._complete_harness_results() == 0
+    assert bridge._dispatch_harness_deliveries() == 0
+    assert bridge._pending_settle_results == {first.delivery_id: result}
+    assert held_cell_origins(bridge) == {"m-hop"}
+    if claimed:
+        assert bridge._settle_claimed_result_member(result)
+    else:
+        assert bridge._complete_harness_results() == 1
+    assert bridge.inbox.harness_failure_settlement("m-hop").terminal
+    assert not bridge._active_cell_hops
+    assert not bridge._pending_settle_results
+    assert bridge.harnesses.dispatched == [first]
+
+
+@pytest.mark.parametrize("active_hop", ["request"], indirect=True)
+@pytest.mark.parametrize("claimed", [True, False])
+@pytest.mark.parametrize("timeout", [True, False])
+def test_hop_answer_retry_keeps_member_identity(active_hop, monkeypatch, claimed, timeout):
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
+
+    bridge, first, _, _ = active_hop
+    result = HarnessResult(first.delivery_id, first.recipient, HarnessResultStatus.COMPLETED, output="ok")
+    monkeypatch.setattr(bridge, "_mechanism_is_python_worker", lambda _: True)
+    submissions = []
+
+    def confirm(original, reply):
+        submissions.append((original.message_id, reply.message_id))
+        if len(submissions) == 1:
+            if timeout:
+                raise InboxAuthorityTimeout("delayed answer")
+            return False
+        return bridge.inbox.ack(original.recipient, original.message_id).acknowledged
+
+    monkeypatch.setattr(bridge, "_confirm_mechanism_answer", confirm)
+    if claimed:
+        assert not bridge._settle_claimed_result_member(result)
+    else:
+        bridge.harnesses.results.append(result)
+        assert bridge._complete_harness_results() == 0
+    assert bridge._pending_settle_results == {first.delivery_id: result}
+    assert held_cell_origins(bridge) == {"m-hop"}
+    assert bridge._dispatch_harness_deliveries() == 0
+    if claimed:
+        assert bridge._settle_claimed_result_member(result)
+    else:
+        assert bridge._complete_harness_results() == 1
+    assert len(submissions) == 2
+    assert submissions[0] == submissions[1]
+    assert submissions[0][0] == "m-hop"
+    assert not bridge._active_cell_hops
+    assert not bridge._pending_settle_results
+    assert bridge.harnesses.dispatched == [first]
+
+
+@pytest.mark.parametrize("claimed", [True, False])
+def test_hop_failure_lost_reply_counts_attempt_once(active_hop, monkeypatch, claimed):
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
+
+    bridge, first, _, _ = active_hop
+    result = HarnessResult(
+        first.delivery_id, first.recipient, HarnessResultStatus.FAILED,
+        failure_code="HARNESS_TRANSIENT_FAILURE",
+    )
+    commit = bridge.inbox.settle_harness_failure
+
+    def lose_receipt(*args, **kwargs):
+        commit(*args, **kwargs)
+        raise InboxAuthorityTimeout("failure committed before timeout")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bridge.inbox, "settle_harness_failure", lose_receipt)
+        if claimed:
+            assert not bridge._settle_claimed_result_member(result)
+        else:
+            bridge.harnesses.results.append(result)
+            assert bridge._complete_harness_results() == 0
+    assert held_cell_origins(bridge) == {"m-hop"}
+    assert bridge._dispatch_harness_deliveries() == 0
+    if claimed:
+        assert bridge._settle_claimed_result_member(result)
+    else:
+        assert bridge._complete_harness_results() == 1
+    failure = bridge.inbox.harness_failure_settlement("m-hop")
+    assert failure.attempts == 1
+    assert not failure.terminal
+    assert not bridge._active_cell_hops
+    assert not bridge._pending_settle_results
 
 
 def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(active_hop) -> None:
