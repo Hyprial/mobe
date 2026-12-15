@@ -370,6 +370,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
 
         state = self.desired_state.load()
         routes = self._routes
+        self._seeded_member_routes: dict[tuple[str, str, str], tuple[str, str]] = {}
         registered = {
             agent.uri: agent.entity_token for agent in self.agents.list()
             if agent_custody(agent) != CUSTODY_EXTERNAL
@@ -401,7 +402,10 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 and registered.get(owner_uri) == agent.entity_token
                 and agent_custody(agent) != CUSTODY_EXTERNAL
             ):
-                routes.ensure(self._actor_route_spec(actor), owner_lease=f"managed:{actor}")
+                claim = routes.ensure(self._actor_route_spec(actor), owner_lease=f"managed:{actor}")
+                if claim.changed:
+                    key = (spec.harness, spec.name, f"{spec.harness}:{spec.member}")
+                    self._seeded_member_routes[key] = (actor, claim.provenance.resource_token)
             if not spec.headless and spec.harness in {'claude', 'pi', 'codex'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
 

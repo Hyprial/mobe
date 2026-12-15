@@ -6,6 +6,7 @@ from __future__ import annotations
 from __future__ import annotations
 import time
 import uuid
+from dataclasses import replace
 from mobe.kernel import PortAdmission
 from mobe.core.app.correlation.correlation  import CorrelationEventRouter
 from mobe.kernel import LifecycleMutationRequest
@@ -51,14 +52,12 @@ class RouteRegistrationClient:
         )
 
     def drop(
-        self, route_id: str, *, owner_lease: str | None = None
+        self, route_id: str, *, owner_lease: str | None = None,
+        expected_resource_token: str | None = None,
     ) -> RouteMutationCompleted:
         token = f"route-client:drop:{route_id}:{uuid.uuid4().hex}"
-        return self._call(
-            _route_request(
-                DropRouteCommand(token, token, 0, 0, route_id, owner_lease)
-            )
-        )
+        request = _route_request(DropRouteCommand(token, token, 0, 0, route_id, owner_lease))
+        return self._call(replace(request, expected_resource_token=expected_resource_token))
 
     def call_settled(
         self, request: LifecycleMutationRequest
