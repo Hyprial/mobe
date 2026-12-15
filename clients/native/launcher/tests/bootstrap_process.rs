@@ -675,7 +675,7 @@ fn only_a_confirmed_service_install_failure_allows_a_one_time_no_service_retry()
         Ok(output(0, r#"{"ok":true}"#))
     });
     prepare_gui(&config, &once).unwrap();
-    assert_eq!(once.init_calls(), 1);
+    assert_eq!(once.calls().len(), 1);
     assert_eq!(once.installer_calls(), 0);
 }
 
