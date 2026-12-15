@@ -119,7 +119,7 @@ def test_login_user_key_step_composes_profile_identity_and_binding(monkeypatch):
     assert result == {"state": "bound", "code": None}
     assert identity.closed is True
     assert calls["binding"][1]["issuer"] == "https://issuer.example"
-    assert calls["binding"][1]["now"] == 12.5
+    assert calls["binding"][1]["now"]() == 12.5
     assert calls["binding"][1]["issue_binding"].__name__ == "issue_binding"
     assert callable(calls["binding"][1]["keys"])
 
