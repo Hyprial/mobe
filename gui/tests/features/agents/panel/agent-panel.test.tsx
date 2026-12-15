@@ -270,6 +270,93 @@ describe('Agent panel on fake ports', () => {
     expect(screen.queryByRole('button', { name: /recap/ })).toBeNull();
   });
 
+  it('does not send a name-only start when a multi-member Agent has no entry', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const { shell } = mount({ list: async () => [row('offline')], runtime, cellGet: async () => cellResult() });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('入口成员') })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it.each(['alias', 'unbound', 'stale'])('blocks a start with an unsafe %s member configuration', async (issue) => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    const agent = row('offline');
+    const member = issue === 'alias' ? agent.actor : 'lead';
+    cell.cell.members = [{ ref: agent.uri, role: 'harness' }, { ref: member, role: 'harness' }];
+    cell.cell.params['cell.entry'] = member;
+    cell.cell.params['cell.members'] = { [member]: { kind: 'claude', ...(issue === 'unbound' ? { model: 'test/m1' } : {}) } };
+    const readMember = vi.fn(async () => ({
+      agentId: agent.agentId!, member, cleanupPending: false, operation: null, binding: null,
+      cell: { revision: issue === 'stale' ? 4 : 3, intentMatches: null },
+    }));
+    const { shell } = mount({ list: async () => [agent], runtime, cellGet: async () => cell, readMember });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' })));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('starts the selected entry and honors its published runtime, not the first member', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'review';
+    const readMember = vi.fn(async () => ({
+      agentId: 'a.worker', member: 'review', cleanupPending: false, operation: null,
+      cell: { revision: 3, intentMatches: true },
+      binding: { bindingRevision: 1, bindingRef: 'b', configuration: {
+        harness: 'codex' as const, model: 'test/m1', mode: 'interactive' as const, schemaVersion: 2 as const, intentDigest: 'd',
+      } },
+    }));
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember });
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
+    expect(runtime).toHaveBeenCalledWith('start', 'worker', { member: 'review', harness: 'codex', mode: 'interactive' });
+  });
+
+  it.each([
+    ['node-1', 'worker', 'depart%2Fhere', true],
+    ['foreign', 'worker', 'depart%2Fhere', false],
+    ['node-1', 'another', 'depart%2Fhere', false],
+    ['node-1', 'worker', 'review', false],
+    ['node-1', 'worker', 'bad%escape', false],
+  ] as const)('checks the selected local entry on %s for %s and %s', async (node, actor, ref, checked) => {
+    const targetUri = `agent:acme:${node}:${actor}@${ref}`;
+    const cell = cellResult();
+    cell.cell.members[0]!.ref = 'depart/here';
+    cell.cell.params['cell.entry'] = 'depart/here';
+    const targets = vi.fn(async () => [{ targetKind: 'agent' as const, actor: targetUri, targetUri, status: 'online', deliverable: true as const }]);
+    const runtime = vi.fn<RuntimeActionHandler>();
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, targets });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    expect(toggle.getAttribute('aria-checked')).toEqual(String(checked));
+    expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('cancels or rechecks the directory decision before starting a Pi member', async () => {
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'lead';
+    cell.cell.params['cell.members'] = { lead: { kind: 'pi' } };
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cellGet = vi.fn(async () => structuredClone(cell));
+    const shell = fakeShell();
+    const input = { agentId: 'worker', ports: { list: async () => [row('offline')], runtime, cellGet }, shell, avatar: { look: null, image: null } };
+    const { result } = renderHook(() => useAgentPanelController(input));
+    function start() {
+      result.current.actions.onToggle?.(true);
+    }
+    await waitFor(() => expect(result.current.actions.onToggle).toBeDefined());
+    await act(async () => { start(); start(); });
+    const first = result.current.directoryDialog!;
+    expect(first.body).toContain('/work/worker');
+    await act(async () => first.onCancel());
+    expect(runtime).not.toHaveBeenCalled();
+    await act(async () => start());
+    cell.cell.revision += 1;
+    await act(async () => result.current.directoryDialog?.onConfirm());
+    expect(runtime).not.toHaveBeenCalled();
+    expect(shell.notify).toHaveBeenCalledWith(expect.objectContaining({ text: expect.stringContaining('刷新') }));
+  });
+
   it('deduplicates runtime actions and ignores an answer after the panel closes', async () => {
     let finish: (outcome: RuntimeActionOutcome) => void = () => {};
     const runtime = vi.fn(() => new Promise<RuntimeActionOutcome>((resolve) => { finish = resolve; }));
