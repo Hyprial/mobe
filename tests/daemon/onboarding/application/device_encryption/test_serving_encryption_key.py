@@ -410,11 +410,13 @@ def test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded
 
     monkeypatch.setattr(recovery_module, "_KEY_LOCK_SECONDS", 0.2)
     home = KeyHome(tmp_path).registered()
-    started = time.monotonic()
+    recovery = home.recovery()
     with _identity_lock_held_elsewhere(home.dir):
-        outcome = home.recovery().run()
+        started = time.monotonic()
+        outcome = recovery.run()
+        elapsed = time.monotonic() - started
 
     assert outcome == "initialized"
-    assert 0.2 <= time.monotonic() - started < 5.0
+    assert 0.2 <= elapsed < 5.0
     assert home.initialize_states() == [(OWNER, "completed")]
     assert not (home.state / "identity").exists()
