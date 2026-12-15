@@ -39,11 +39,10 @@ function stubR2(
 const env = (objs: Record<string, { bytes: Uint8Array; etag: string }>) => stubR2(objs) as any;
 const bytes = (s: string) => new TextEncoder().encode(s);
 
-test("合法路径：三类不可变前缀 + latest.json", () => {
+test("合法路径：wheel 与 desktop 前缀", () => {
   assert.equal(resolveKey("/wheel/internal/a.whl"), "wheel/internal/a.whl");
   assert.equal(resolveKey("/desktop/v1/a.dmg"), "desktop/v1/a.dmg");
   assert.equal(resolveKey("/desktop/v1/a.exe"), "desktop/v1/a.exe");
-  assert.equal(resolveKey("/latest.json"), "meta/latest.json");
 });
 
 test("同目录规则：SUMS 与资产同前缀可达（安装器按 SUMS 目录推导资产 URL）", () => {
@@ -149,24 +148,13 @@ test("release manifests accept only the two literal paths", async () => {
   assert.deepEqual(s.calls, []);
 });
 
-test("根安装脚本不影响 wheel/ 与 latest.json 的读数", async () => {
-  const e = env({
-    "wheel/internal/a.whl": { bytes: bytes("W"), etag: "e2" },
-    "meta/latest.json": { bytes: bytes('{"tag":"stable"}'), etag: "e1" },
-  });
-  const w = await worker.fetch(new Request("https://dl.hyprial.com/wheel/internal/a.whl"), e);
-  assert.equal(w.headers.get("cache-control"), "public, max-age=31536000, immutable");
-  const l = await worker.fetch(new Request("https://dl.hyprial.com/latest.json"), e);
-  assert.equal(l.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
-});
-
-test("latest.json：60s TTL + 命中 meta 对象", async () => {
-  const e = env({ "meta/latest.json": { bytes: bytes('{"tag":"stable"}'), etag: "e1" } });
-  const r = await worker.fetch(new Request("https://dl.hyprial.com/latest.json"), e);
-  assert.equal(r.status, 200);
-  assert.equal(r.headers.get("cache-control"), "public, max-age=60, s-maxage=60");
-  assert.equal(r.headers.get("content-type"), "application/json; charset=utf-8");
-  assert.equal(await r.text(), '{"tag":"stable"}');
+test("/latest.json returns 404 without accessing R2 even if the legacy object exists", async () => {
+  const s = stubR2({ "meta/latest.json": { bytes: bytes('{"tag":"stable"}'), etag: "legacy" } });
+  for (const method of ["GET", "HEAD"]) {
+    const response = await worker.fetch(new Request("https://example.test/latest.json", { method }), s as any);
+    assert.equal(response.status, 404, method);
+  }
+  assert.deepEqual(s.calls, []);
 });
 
 test("不可变路径：immutable 缓存 + 类型按扩展名", async () => {
@@ -230,7 +218,7 @@ test("目录与未知前缀 → 404，且不触达 R2（不泄露桶内是否存
 
 test("非 GET/HEAD → 405 且带 Allow", async () => {
   const e = env({});
-  const r = await worker.fetch(new Request("https://dl.hyprial.com/latest.json", { method: "POST" }), e);
+  const r = await worker.fetch(new Request("https://example.test/release/stable.json", { method: "POST" }), e);
   assert.equal(r.status, 405);
   assert.equal(r.headers.get("allow"), "GET, HEAD");
 });
