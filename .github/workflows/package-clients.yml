@@ -409,6 +409,12 @@ jobs:
       NOTARY_PROFILE: mobe-notary
       SIGNING_KEYCHAIN: /Users/mobe-release-ci/signing.keychain-db
       UV_PYTHON: "3.12"
+      HTTPS_PROXY: http://127.0.0.1:7896
+      HTTP_PROXY: http://127.0.0.1:7896
+      https_proxy: http://127.0.0.1:7896
+      http_proxy: http://127.0.0.1:7896
+      NO_PROXY: 127.0.0.1,localhost,::1
+      no_proxy: 127.0.0.1,localhost,::1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
