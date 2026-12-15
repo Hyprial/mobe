@@ -32,6 +32,9 @@ LINUX_DEB = f"mobe_{VERSION}_amd64.deb"
 INSTALLERS = (WINDOWS_EXE, LINUX_APPIMAGE, LINUX_DEB)
 DESKTOP_PLATFORMS = "macos,windows,linux"
 UNSIGNED = {"mode": "candidate", "method": "none", "distributable": False}
+MACOS_NOTICE = "The macOS DMG is ad-hoc signed and not notarized."
+CANDIDATE_DMG = f"mobe_{VERSION}_aarch64.dmg"
+CANDIDATE_EXE = f"mobe_{VERSION}_x64-setup.exe"
 PLATFORMS = (
     "macosx_13_0_arm64",
     "macosx_13_0_x86_64",
@@ -90,6 +93,7 @@ class GitHub:
         self.public = b"public stable manifest\n"
         self.on_upload = None
         self.dmg = b"signed and notarized DMG bytes"
+        self.dmg_name = f"mobe_{VERSION}_aarch64-signed.dmg"
         self.combined: dict = {}
         self.platform: dict = {}
         self.unsigned_platforms: dict = {}
@@ -219,11 +223,26 @@ class GitHub:
         }
         self.refresh_artifact()
 
+    def select_candidate(self) -> None:
+        signing = {"mode": "candidate", "method": "ad-hoc", "distributable": False}
+        self.combined["signing"].update(mode="candidate", formalPlatforms=[], candidatePlatforms=DESKTOP_PLATFORMS.split(","))
+        self.combined["signing"]["byPlatform"]["macos"] = signing
+        self.combined["files"][0].update(signing=signing, filename=CANDIDATE_DMG)
+        self.combined["wheels"].insert(0, {"slug": "darwin-arm64", "sourceCommit": SHA, "version": VERSION, "track": "stable"})
+        self.platform["signing"] = signing
+        self.platform["artifacts"][0]["filename"] = self.dmg_name = CANDIDATE_DMG
+        self.combined["files"][1]["filename"] = CANDIDATE_EXE
+        self.unsigned_platforms["windows"]["artifacts"][0]["filename"] = CANDIDATE_EXE
+        self.installers[CANDIDATE_EXE] = self.installers.pop(WINDOWS_EXE)
+        self.runs[self.next_id]["display_title"] = self.runs[self.next_id]["display_title"].replace("signing=formal", "signing=candidate")
+        self.releases[TAG]["body"] = f"Existing release notes.\n\n- {MACOS_NOTICE}"
+        self.refresh_source()
+
     def refresh_source(self, *, artifact: bool = True) -> None:
         combined = json_bytes(self.combined)
         platform = json_bytes(self.platform)
         bodies = {
-            f"mobe_{VERSION}_aarch64-signed.dmg": self.dmg,
+            self.dmg_name: self.dmg,
             "clients-manifest.json": combined,
             "manifest-macos-arm64.json": platform,
             **self.installers,
@@ -511,15 +530,60 @@ def test_valid_publish_uploads_all_nine_assets_and_reports(hub) -> None:
     assert f"run={github.next_id}" in files["summary"].read_text(encoding="utf-8")
 
 
-def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch, tmp_path) -> None:
+def test_candidate_dispatch_pins_signing_and_source(hub) -> None:
+    module, github, _tracks, files, _state = hub
+    assert module.main(["dispatch", SHA, "--macos-signing", "candidate"]) == 0
+    assert github.dispatches == [{
+        "ref": "dev", "inputs[track]": "stable", "inputs[sha]": SHA,
+        "inputs[platforms]": DESKTOP_PLATFORMS, "inputs[signing]": "candidate",
+    }]
+    assert f"run_id={github.next_id}" in output_of(files)
+
+
+@pytest.mark.parametrize("selected,run_mode", [("formal", "candidate"), ("candidate", "formal")])
+def test_publish_cannot_switch_packaging_signing_mode(hub, selected, run_mode) -> None:
+    module, github, _tracks, _files, _state = hub
+    if run_mode == "candidate":
+        github.select_candidate()
+    with pytest.raises(module.PublishError, match="display_title"):
+        module.publish(TAG, SHA, github.next_id, macos_signing=selected)
+    assert_no_writes(github)
+
+
+@pytest.mark.parametrize("method", ["none", "developer-id"])
+def test_candidate_publish_requires_an_ad_hoc_record(hub, method) -> None:
+    module, github, _tracks, _files, _state = hub
+    github.select_candidate()
+    github.combined["signing"]["byPlatform"]["macos"]["method"] = method
+    github.refresh_source()
+    with pytest.raises(module.PublishError, match="ad-hoc"):
+        module.publish(TAG, SHA, github.next_id, macos_signing="candidate")
+    assert_no_writes(github)
+
+
+def test_candidate_requires_public_notice_before_dispatch_or_attachment(hub) -> None:
+    module, github, tracks, _files, _state = hub
+    github.select_candidate()
+    github.releases[TAG]["body"] = "Existing release notes without the DMG warning."
+    with pytest.raises(module.PublishError, match="not notarized"):
+        module.admit(tracks, TAG, dry_run=True, macos_signing="candidate")
+    with pytest.raises(module.PublishError, match="not notarized"):
+        module.publish(TAG, SHA, github.next_id, macos_signing="candidate")
+    assert_no_writes(github)
+
+
+@pytest.mark.parametrize("mode", ["formal", "candidate"])
+def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch, tmp_path, mode) -> None:
     from scripts.build.client_packaging_manifest import main as package
 
-    module, github, _tracks, _files, _state = hub
+    module, github, tracks, files, _state = hub
+    if mode == "candidate":
+        github.select_candidate()
     for key, value in {
         "SOURCE_SHA": SHA, "SHORT_SHA": SHA[:7], "MOBE_RELEASE_TRACK": "stable", "EXPECTED_VERSION": VERSION,
-        "SIGNING_MODE": "formal", "REQUESTED_PLATFORMS": DESKTOP_PLATFORMS, "RUN_WHEELS": "true",
+        "SIGNING_MODE": mode, "REQUESTED_PLATFORMS": DESKTOP_PLATFORMS, "RUN_WHEELS": "true",
         "RUN_MACOS": "true", "RUN_WINDOWS": "true", "RUN_LINUX": "true", "RUN_ANDROID": "false", "RUN_IOS": "false",
-        "RUN_WHEEL_MACOS": "false", "RUN_WHEEL_WINDOWS": "true", "RUN_WHEEL_LINUX": "true",
+        "RUN_WHEEL_MACOS": str(mode == "candidate").lower(), "RUN_WHEEL_WINDOWS": "true", "RUN_WHEEL_LINUX": "true",
     }.items():
         monkeypatch.setenv(key, value)
     artifacts = tmp_path / "artifacts"
@@ -530,7 +594,7 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         for item in record["artifacts"]:
             name = item["filename"]
             body = github.installers.get(name, github.dmg)
-            native_version = "0.5.6+1" if name == WINDOWS_EXE else "0.5.6"
+            native_version = "0.5.6+1" if name in {WINDOWS_EXE, CANDIDATE_EXE} else "0.5.6"
             item["filename"] = name.replace(VERSION, native_version).replace("-unsigned-setup.exe", "-setup.exe")
             (directory / item["filename"]).write_bytes(body)
         (directory / "manifest.json").write_bytes(json_bytes(record))
@@ -544,7 +608,13 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
     assert package(["combine", str(artifacts), str(bundle)]) == 0
     github.releases[SOURCE_TAG]["assets"] = [github.asset(path.name, path.read_bytes()) for path in bundle.iterdir()]
     github.refresh_artifact()
-    assert module.publish(TAG, SHA, github.next_id) == 0
+    if mode == "candidate":
+        assert module.admit(tracks, TAG, dry_run=True, macos_signing=mode) == 0
+        assert module.publish(TAG, SHA, github.next_id, macos_signing=mode) == 0
+        assert {CANDIDATE_DMG, CANDIDATE_EXE} <= dict(github.uploads).keys()
+        assert MACOS_NOTICE in files["summary"].read_text(encoding="utf-8")
+    else:
+        assert module.publish(TAG, SHA, github.next_id) == 0
     assert dict(github.uploads) == {path.name: path.read_bytes() for path in bundle.iterdir()}
 
 

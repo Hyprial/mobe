@@ -3,8 +3,9 @@
 
 Decision record (Gap 4, D11/D12; extended 2026-12-14): this is orchestration
 only. Admission binds the version and stable tags to one dev commit and checks
-all five stable wheels and their checksum manifest. One fixed desktop dispatch
-uses formal signing for macOS and unsigned builds for Windows and Linux.
+all five stable wheels and their checksum manifest. macOS defaults to Developer
+ID signing and notarization. An explicit candidate dispatch requires an ad-hoc
+DMG and a warning in the version Release notes. Windows and Linux stay unsigned.
 Publication requires the successful run's unexpired run-attempt artifact to
 match every prerelease asset byte-for-byte. Identical target bytes are skipped;
 different bytes stop all writes. A supplied run id resumes the same verification
@@ -46,6 +47,8 @@ WORKFLOW = "package-clients.yml"
 PUBLIC_URL = f"{PUBLIC_BASE}/wheel/stable/SHA256SUMS"
 VERSION_TAG = re.compile(r"v[0-9]+(?:\.[0-9]+)+")
 EXPECTED_TEAM_ID = "X477ZWLC8H"
+MACOS_SIGNING_MODES = ("formal", "candidate")
+MACOS_NOTARIZATION_NOTICE = "The macOS DMG is ad-hoc signed and not notarized."
 DESKTOP = {
     "macos": ("arm64", {"dmg": "aarch64-signed.dmg"}),
     "windows": ("x86_64", {"nsis-installer": "x64-unsigned-setup.exe"}),
@@ -145,9 +148,23 @@ def _require_release_flags(release: dict, tag: str, *, prerelease: bool) -> None
         raise PublishError(f"Release {tag} does not have the required draft/prerelease flags")
 
 
-def admit(tracks: Tracks, tag: str, *, dry_run: bool) -> int:
+def _require_macos_signing(mode: str) -> None:
+    if mode not in MACOS_SIGNING_MODES:
+        raise PublishError("macOS signing must be formal or candidate")
+
+
+def _require_target_release(release: dict, tag: str, macos_signing: str) -> None:
+    _require_release_flags(release, tag, prerelease=False)
+    if macos_signing == "candidate":
+        body = release.get("body")
+        if not isinstance(body, str) or f"- {MACOS_NOTARIZATION_NOTICE}" not in body.splitlines():
+            raise PublishError(f"Release {tag} must say: {MACOS_NOTARIZATION_NOTICE}")
+
+
+def admit(tracks: Tracks, tag: str, *, dry_run: bool, macos_signing: str = "formal") -> int:
     """Validate version, tag, dev, Release, wheel, and public visibility evidence."""
 
+    _require_macos_signing(macos_signing)
     if not VERSION_TAG.fullmatch(tag):
         raise PublishError("tag must be v followed by numeric dot-separated components")
     version = tag[1:]
@@ -161,8 +178,7 @@ def admit(tracks: Tracks, tag: str, *, dry_run: bool) -> int:
         raise PublishError(f"VERSION at {source_sha} does not equal {version}")
     require_dev_history(tracks, source_sha)
 
-    target = _release(tag)
-    _require_release_flags(target, tag, prerelease=False)
+    _require_target_release(_release(tag), tag, macos_signing)
     stable = _release("stable")
     stable_assets = _assets(stable, "stable Release")
     wheel_names = [name for name in stable_assets if name != "SHA256SUMS"]
@@ -197,19 +213,21 @@ def admit(tracks: Tracks, tag: str, *, dry_run: bool) -> int:
     return 0
 
 
-def dispatch(source_sha: str, *, dry_run: bool) -> int | None:
-    """Start the one fixed packaging shape; return its server-assigned run id."""
+def dispatch(source_sha: str, *, dry_run: bool, macos_signing: str = "formal") -> int | None:
+    """Start stable desktop packaging; return its server-assigned run id."""
 
+    _require_macos_signing(macos_signing)
     if not SHA.fullmatch(source_sha):
         raise PublishError("dispatch takes a full source commit")
+    shape = f"stable/{macos_signing}/{PACKAGING_PLATFORMS}"
     if dry_run:
-        print(f"dry run: would dispatch {WORKFLOW} stable/formal/{PACKAGING_PLATFORMS} for {source_sha}; no dispatch")
+        print(f"dry run: would dispatch {WORKFLOW} {shape} for {source_sha}; no dispatch")
         return None
     fields = [
         "-f", "ref=dev",
         "-F", "return_run_details=true",
         "-f", "inputs[track]=stable",
-        "-f", "inputs[signing]=formal",
+        "-f", f"inputs[signing]={macos_signing}",
         "-f", f"inputs[platforms]={PACKAGING_PLATFORMS}",
         "-f", f"inputs[sha]={source_sha}",
     ]
@@ -219,7 +237,7 @@ def dispatch(source_sha: str, *, dry_run: bool) -> int | None:
     run_id = payload.get("workflow_run_id")
     if type(run_id) is not int or run_id < 1:
         raise PublishError(f"packaging dispatch returned an invalid run id: {run_id!r}")
-    print(f"dispatched {WORKFLOW} stable/formal/{PACKAGING_PLATFORMS} for {source_sha} as run {run_id}")
+    print(f"dispatched {WORKFLOW} {shape} for {source_sha} as run {run_id}")
     report(f"Packaging run `{run_id}` dispatched for `{source_sha}`.\n", output=f"run_id={run_id}\n")
     return run_id
 
@@ -261,7 +279,7 @@ def wait_for(run_id: int) -> dict:
         sleep(POLL_SECONDS)
 
 
-def verified(run: dict, run_id: int, source_sha: str) -> dict:
+def verified(run: dict, run_id: int, source_sha: str, macos_signing: str) -> dict:
     """Require the exact successful stable desktop packaging run."""
 
     expected = {
@@ -270,7 +288,7 @@ def verified(run: dict, run_id: int, source_sha: str) -> dict:
         "head_branch": "dev",
         "status": "completed",
         "conclusion": "success",
-        "display_title": f"package-clients stable {source_sha} platforms={PACKAGING_PLATFORMS} signing=formal",
+        "display_title": f"package-clients stable {source_sha} platforms={PACKAGING_PLATFORMS} signing={macos_signing}",
     }
     wrong = sorted(key for key, value in expected.items() if run.get(key) != value)
     if wrong:
@@ -282,11 +300,14 @@ def verified(run: dict, run_id: int, source_sha: str) -> dict:
     return run
 
 
-def _signing_records(combined: dict) -> dict:
+def _signing_records(combined: dict, macos_signing: str) -> dict:
     signing = combined.get("signing")
-    if not isinstance(signing, dict) or signing.get("mode") != "formal" or signing.get("distributable") is not False:
-        raise PublishError("combined manifest is not a mixed-signing desktop bundle")
-    if signing.get("formalPlatforms") != ["macos"] or signing.get("candidatePlatforms") != UNSIGNED_PLATFORMS:
+    if not isinstance(signing, dict) or signing.get("mode") != macos_signing or signing.get("distributable") is not False:
+        raise PublishError(f"combined manifest does not match the selected {macos_signing} signing mode")
+    formal_platforms, candidate_platforms = (
+        (["macos"], UNSIGNED_PLATFORMS) if macos_signing == "formal" else ([], list(DESKTOP))
+    )
+    if signing.get("formalPlatforms") != formal_platforms or signing.get("candidatePlatforms") != candidate_platforms:
         raise PublishError("combined manifest has unexpected signing platforms")
     records = signing.get("byPlatform")
     if not isinstance(records, dict) or set(records) != set(DESKTOP):
@@ -297,6 +318,10 @@ def _signing_records(combined: dict) -> dict:
                 or unsigned.get("distributable") is not False):
             raise PublishError(f"{key} does not have the required unsigned signing record")
     record = records["macos"]
+    if macos_signing == "candidate":
+        if record != {"mode": "candidate", "method": "ad-hoc", "distributable": False} or record["distributable"] is not False:
+            raise PublishError("candidate macOS signing record is not ad-hoc")
+        return records
     if not isinstance(record, dict) or record.get("mode") != "formal" or record.get("distributable") != "yes":
         raise PublishError("combined manifest has no formal macOS signing record")
     if record.get("method") != "developer-id" or record.get("teamId") != EXPECTED_TEAM_ID:
@@ -359,7 +384,7 @@ def _require_file_records(records: object, expected: list[dict], label: str) -> 
         raise PublishError(f"{label} file records do not match the verified installers")
 
 
-def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> dict[str, bytes]:
+def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, macos_signing: str) -> dict[str, bytes]:
     source_tag = f"clients-stable-{source_sha[:7]}"
     source = _release(source_tag)
     _require_release_flags(source, source_tag, prerelease=True)
@@ -367,10 +392,12 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> d
         raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
     assets = _assets(source, source_tag)
     manifests = {key: f"manifest-{key}-{arch}.json" for key, (arch, _kinds) in DESKTOP.items()}
-    installers = {
-        f"mobe_{version}_{suffix}": (key, arch, kind)
-        for key, (arch, kinds) in DESKTOP.items() for kind, suffix in kinds.items()
-    }
+    candidate_suffixes = {"macos": "aarch64.dmg", "windows": "x64-setup.exe"}
+    installers = {}
+    for key, (arch, kinds) in DESKTOP.items():
+        for kind, formal_suffix in kinds.items():
+            suffix = candidate_suffixes.get(key, formal_suffix) if macos_signing == "candidate" else formal_suffix
+            installers[f"mobe_{version}_{suffix}"] = (key, arch, kind)
     expected = {"SHA256SUMS", "clients-manifest.json", *manifests.values(), *installers}
     if set(assets) != expected:
         raise PublishError(f"Release {source_tag} must contain exactly {sorted(expected)}")
@@ -387,13 +414,16 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> d
     if combined.get("builtPlatforms") != list(DESKTOP) or combined.get("requestedPlatforms") != list(DESKTOP):
         raise PublishError("combined manifest does not describe the three requested desktop platforms")
     wheels = combined.get("wheels")
+    expected_wheels = ["linux-amd64", "windows-amd64"]
+    if macos_signing == "candidate":
+        expected_wheels.insert(0, "darwin-arm64")
     if (not isinstance(wheels, list) or not all(isinstance(wheel, dict) for wheel in wheels)
-            or sorted(str(wheel.get("slug")) for wheel in wheels) != ["linux-amd64", "windows-amd64"]):
-        raise PublishError("combined manifest does not describe the Windows and Linux build wheels")
+            or sorted(str(wheel.get("slug")) for wheel in wheels) != expected_wheels):
+        raise PublishError(f"combined manifest does not describe the expected build wheels: {expected_wheels}")
     for wheel in wheels:
         _require_identity(wheel, identity, "build wheel record")
 
-    signing = _signing_records(combined)
+    signing = _signing_records(combined, macos_signing)
     platform_files: dict[str, list[dict]] = {key: [] for key in DESKTOP}
     combined_files = []
     for name, (key, arch, kind) in installers.items():
@@ -410,11 +440,11 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str) -> d
     return bodies
 
 
-def upload_missing(tag: str, bodies: dict[str, bytes]) -> int:
+def upload_missing(tag: str, bodies: dict[str, bytes], macos_signing: str) -> int:
     """Attach only absent assets, then verify every target asset from readback."""
 
     target = _release(tag)
-    _require_release_flags(target, tag, prerelease=False)
+    _require_target_release(target, tag, macos_signing)
     existing = _assets(target, f"Release {tag}")
     missing: dict[str, bytes] = {}
     for name, body in sorted(bodies.items()):
@@ -466,14 +496,15 @@ def _upload_one(folder: str, upload_url: str, name: str, body: bytes) -> None:
         raise PublishError(f"upload response did not preserve asset name {name}")
 
 
-def publish(tag: str, source_sha: str, run_id: int) -> int:
+def publish(tag: str, source_sha: str, run_id: int, *, macos_signing: str = "formal") -> int:
     """Verify one packaging run and attach its immutable assets to ``tag``."""
 
+    _require_macos_signing(macos_signing)
     if not VERSION_TAG.fullmatch(tag) or not SHA.fullmatch(source_sha) or type(run_id) is not int or run_id < 1:
         raise PublishError("publish requires a version tag, full source commit, and positive run id")
-    run = verified(wait_for(run_id), run_id, source_sha)
-    bodies = _verified_bundle(run, run_id, source_sha, tag[1:])
-    attached = upload_missing(tag, bodies)
+    run = verified(wait_for(run_id), run_id, source_sha, macos_signing)
+    bodies = _verified_bundle(run, run_id, source_sha, tag[1:], macos_signing)
+    attached = upload_missing(tag, bodies, macos_signing)
     summary = (
         f"Desktop release `{tag}` verified against packaging run={run_id}:\n\n"
         f"- Source: `{source_sha}`\n"
@@ -481,6 +512,8 @@ def publish(tag: str, source_sha: str, run_id: int) -> int:
         f"- Attached: {attached}; already identical: {len(bodies) - attached}\n"
         f"- Final target readback matched all {len(bodies)} names, sizes, digests, and bytes.\n"
     )
+    if macos_signing == "candidate":
+        summary += f"- {MACOS_NOTARIZATION_NOTICE}\n"
     print(summary)
     report(summary, output=f"attached={attached}\nrun_id={run_id}\n")
     return 0
@@ -499,14 +532,16 @@ def main(argv: list[str] | None = None) -> int:
     attach.add_argument("tag")
     attach.add_argument("source_sha")
     attach.add_argument("run_id", type=int)
+    for command in (admission, start, attach):
+        command.add_argument("--macos-signing", choices=MACOS_SIGNING_MODES, default="formal")
     args = parser.parse_args(argv)
     try:
         if args.command == "admit":
-            return admit(Tracks(), args.tag, dry_run=args.dry_run)
+            return admit(Tracks(), args.tag, dry_run=args.dry_run, macos_signing=args.macos_signing)
         if args.command == "dispatch":
-            dispatch(args.source_sha, dry_run=args.dry_run)
+            dispatch(args.source_sha, dry_run=args.dry_run, macos_signing=args.macos_signing)
             return 0
-        return publish(args.tag, args.source_sha, args.run_id)
+        return publish(args.tag, args.source_sha, args.run_id, macos_signing=args.macos_signing)
     except (PublishError, TrackError) as error:
         print(f"desktop-release: {error}", file=sys.stderr)
         return 1

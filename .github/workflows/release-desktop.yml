@@ -35,6 +35,12 @@ on:
         required: true
         type: boolean
         default: true
+      macos_signing:
+        description: macOS DMG signing (candidate is ad-hoc and not notarized)
+        required: true
+        type: choice
+        default: formal
+        options: [formal, candidate]
       clients_run_id:
         description: Existing package-clients run to verify and attach; skip a new dispatch
         required: false
@@ -75,9 +81,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           DRY_RUN: ${{ inputs.dry_run }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
         run: |
           set -euo pipefail
-          args=(admit "${TAG}")
+          args=(admit "${TAG}" --macos-signing "${MACOS_SIGNING}")
           if [ "${DRY_RUN}" = true ]; then
             args+=(--dry-run)
           fi
@@ -117,13 +124,14 @@ jobs:
           version: "0.11.7"
       - if: steps.gate.outputs.new_run == 'yes'
         id: dispatch
-        name: Dispatch stable desktop packaging (formal signing for macOS only)
+        name: Dispatch stable desktop packaging
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py dispatch "${SOURCE_SHA}"
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py dispatch "${SOURCE_SHA}" --macos-signing "${MACOS_SIGNING}"
 
   publish:
     needs: [admit, dispatch]
@@ -158,12 +166,13 @@ jobs:
         with:
           version: "0.11.7"
       - if: steps.gate.outputs.run_id != ''
-        name: Verify signed evidence and attach immutable release assets
+        name: Verify packaging evidence and attach immutable release assets
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
           SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
           RUN_ID: ${{ steps.gate.outputs.run_id }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}"
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}" --macos-signing "${MACOS_SIGNING}"
