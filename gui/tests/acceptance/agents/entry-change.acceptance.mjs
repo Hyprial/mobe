@@ -67,6 +67,18 @@ async function exercise(page, socketPath, name, withDuty) {
   await page.getByText('没有改动', { exact: true }).waitFor();
   assert.equal(await button('发布').count(), 0);
   assert.equal(updates.length, 2);
+  if (withDuty) {
+    await button('返回修改').click();
+    await tab('成员');
+    await selectEntry('alpha');
+    await page.getByText('bravo', { exact: true }).click();
+    await button('移除成员').click();
+    await button('检查并发布').click();
+    await page.getByText('－ 成员 bravo', { exact: true }).waitFor();
+    assert.equal(await page.getByText('bravo → alpha', { exact: true }).count(), 1);
+    await publish('alpha', 3);
+    assert.deepEqual((await getCell()).members, [{ ref: 'alpha', role: 'harness' }]);
+  }
   page.off('request', observe);
 }
 

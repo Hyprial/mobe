@@ -239,6 +239,14 @@ describe('diffGroups', () => {
     expect(diffGroups(base, draft)[0]!.lines).toContainEqual({ label: '入口成员', value: '— → lead' });
   });
 
+  it('keeps an explicit selection visible after removing the other member', () => {
+    const base = cell();
+    delete base.params['cell.entry'];
+    const draft = removeMember(setEntry(draftFromCell(base), 'helper'), 'lead');
+    expect(cellUpdateParams('a.x', base, draft).params!['cell.entry']).toBe('helper');
+    expect(diffGroups(base, draft)[0]!.lines).toContainEqual({ label: '入口成员', value: '— → helper' });
+  });
+
   it('lists changes in prototype wording, grouped by tab', () => {
     const base = cell();
     let draft = draftFromCell(base);
