@@ -45,7 +45,7 @@ export interface FirstUseSetupCardProps {
   readonly canOpenProviderKeys: boolean;
   readonly onInitializeDevice: () => void;
   readonly onRefreshStatus: () => void;
-  readonly onOpenProviderKeys: () => void;
+  readonly onOpenProviderKeys: (method: 'api-key' | 'subscription') => void;
   readonly onLaunchAssistant?: () => void;
   readonly externalLinks?: FirstUseExternalLinks;
 }
@@ -89,7 +89,7 @@ export function FirstUseSetupCard({
 
   const handleOpenProviderKeys = () => {
     if (canOpenProviderKeys) {
-      onOpenProviderKeys();
+      onOpenProviderKeys(authMode === 'key' ? 'api-key' : 'subscription');
       return;
     }
     notifyUnavailable('配置模型服务商 Key', {
@@ -287,7 +287,7 @@ export function FirstUseSetupCard({
 
             <div className="first-use__actions">
               <Button variant="primary" onClick={handleOpenProviderKeys}>
-                去配置模型服务商 Key
+                {authMode === 'key' ? '选择供应商并添加密钥' : '选择供应商登录'}
               </Button>
               <Button variant="secondary" onClick={handleLaunchAssistant}>
                 开始与 mobe 对话

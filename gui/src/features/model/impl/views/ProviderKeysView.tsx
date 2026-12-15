@@ -9,7 +9,7 @@
  * - Denied access (forbidden) immediately clears any prior directory snapshot; stale refresh failures retain
  *   the last directory snapshot with all writes disabled.
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
   Button,
@@ -33,6 +33,7 @@ import { filterProviders, maskCredentialLabel, type ProviderFilter } from './pro
 import './model-providers.css';
 
 export interface ProviderKeysViewProps {
+  readonly setup?: 'api-key' | 'subscription';
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
 }
@@ -54,7 +55,7 @@ function removeDisplayLabel(
   return maskCredentialLabel(credential.id, credential.kind, index >= 0 ? index : 0).label;
 }
 
-export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
+export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const searchId = useId();
   const disabledFoldId = useId();
@@ -62,6 +63,9 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const [stateFilter, setStateFilter] = useState<ProviderFilter>('all');
   const [disabledExpanded, setDisabledExpanded] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
+  const setupPending = useRef(Boolean(setup));
+  const addTrigger = useRef<HTMLButtonElement>(null);
+  const [preferred, setPreferred] = useState(setup);
   const [masked, setMasked] = useState(false);
   const [selection, setSelection] = useState<ReadonlySet<string> | null>(null);
   const [choiceQuery, setChoiceQuery] = useState('');
@@ -124,6 +128,13 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const dialog = model.dialog;
 
   useEffect(() => {
+    if (!setupPending.current || !setup || writeBlocked || catalog === null || model.refreshing) return;
+    setupPending.current = false;
+    if (catalog) setChoiceOpen(true);
+    else actions.onOpenAdd?.({ provider: '', method: setup });
+  }, [actions, catalog, model.refreshing, setup, writeBlocked]);
+
+  useEffect(() => {
     if (writeBlocked || catalog === null) {
       setChoiceOpen(false);
       setOpenedFromChoice(false);
@@ -137,6 +148,7 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   }, [dialog]);
 
   const handleOpenAdd = () => {
+    setPreferred(undefined);
     if (writeBlocked) return;
     if (catalog === null) {
       handleUnavailable('添加模型服务商', 'user.provider.catalog');
@@ -363,12 +375,13 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
         </Notice>
       ) : null}
       {renderBody()}
-      {directory && !selection && (
-        <Button variant="ghost" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
+      {directory && !selection && !choiceOpen && (
+        <Button ref={addTrigger} variant="ghost" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
           <Icon name="plus" size="sm" />添加供应商
         </Button>
       )}
       <ProviderAddChoiceDialog
+        preferred={preferred}
         open={choiceOpen && dialog === null && catalog !== null}
         query={choiceQuery}
         catalog={catalog}
@@ -378,10 +391,15 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
         onChangeQuery={setChoiceQuery}
         onChoose={handleChoose}
         onUnavailable={handleUnavailable}
-        onClose={() => setChoiceOpen(false)}
+        onClose={() => {
+          setChoiceOpen(false);
+          if (directory) requestAnimationFrame(() => addTrigger.current?.focus());
+        }}
       />
       {dialog?.kind === 'add' ? (
         <AddProviderDialog
+          directory={Boolean(directory)}
+          preset={directory?.presets.find((item) => item.provider === dialog.provider)}
           model={dialog}
           actions={actions}
           onBack={openedFromChoice ? handleBackFromAdd : undefined}
