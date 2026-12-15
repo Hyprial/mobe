@@ -22,6 +22,7 @@ const STARTERS = [
 function AssistantEntry() {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [recapDraft, setRecapDraft] = useState({ enabled: false, tags: '' });
   const input = useRef<HTMLTextAreaElement>(null);
   const unavailable = useNotifyUnavailable();
   const identity = <><Avatar subject={{ kind: 'agent', name: 'mobe', look: defaultMobeLook('mobe') }} size={56} decorative />
@@ -40,7 +41,7 @@ function AssistantEntry() {
           }} />)}
         </div>
       </div>
-      <Composer inputRef={input} model={{ draft, placeholder: '给 mobe 发消息', capability: 'ready',
+      <Composer inputRef={input} onRecapDraftChange={setRecapDraft} model={{ draft, recapDraft, placeholder: '给 mobe 发消息', capability: 'ready',
         sending: false, blocked: false, quote: null, mentions: [], mentionCandidates: null }}
         onDraftChange={setDraft} onSend={() => unavailable('和 mobe 对话')} />
     </Dialog>

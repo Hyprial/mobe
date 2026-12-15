@@ -151,6 +151,7 @@ import {
 import { historyBlockMetadata, type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, pollHistory, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
 import { sendSessionsFromMessages, type SendDirectoryTarget } from './send-session-selection';
+import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
 import { agentTargetDisplayName } from '../../agent-chat';
 
 export const CONNECTED_CHAT_RECOVERY_PENDING_NOTICE =
@@ -203,7 +204,7 @@ export interface ConnectedChatEntry extends HistoryProgress {
   readonly notice?: string;
 }
 
-export interface ConnectedChatSnapshot {
+export interface ConnectedChatSnapshot extends ComposerDrafts {
   readonly participant?: string;
   readonly status: 'loading' | 'ready' | 'error';
   readonly error?: string;
@@ -219,7 +220,6 @@ export interface ConnectedChatSnapshot {
   readonly recoveryPending: boolean;
   /** A start-up discovery read was refused: a target without a conversation is not known to have none. */
   readonly conversationsUnknown: boolean;
-  readonly drafts: Readonly<Record<string, string>>;
   readonly entries: Readonly<Record<string, ConnectedChatEntry>>;
 }
 
@@ -311,7 +311,7 @@ type Directory = Pick<ConnectedChatSnapshot, 'participant' | 'sessions' | 'group
 /** Owns chat read/send projection; components stay controlled and stateless. */
 export class ConnectedChatController {
   private snapshot: ConnectedChatSnapshot = {
-    status: 'loading', targets: [], sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [], activeTargetId: null, drafts: {}, entries: {}, recoveryPending: false,
+    status: 'loading', targets: [], sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [], activeTargetId: null, drafts: {}, recapDrafts: {}, entries: {}, recoveryPending: false,
     conversationsUnknown: false,
   };
   private listeners = new Set<() => void>();
@@ -653,6 +653,10 @@ export class ConnectedChatController {
     void this.loadHistory(targetId, conversationId);
   }
 
+  setRecapDraft = (targetId: string, value: RecapDraft): void => {
+    this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [targetId]: value } });
+  };
+
   setDraft = (targetId: string, value: string): void => {
     this.update({ drafts: { ...this.snapshot.drafts, [targetId]: value } });
   };
@@ -666,6 +670,7 @@ export class ConnectedChatController {
     if (!send || !this.port.identity || this.port.isCurrentSession?.() === false) return;
     if (!this.port.targets && this.snapshot.activeTargetId !== targetId) return;
     if (!this.canAddress(targetId, conversationId) || entry.operation?.status === 'in-flight' || text.trim().length === 0) return;
+    const submitted = this.snapshot;
     const kind = options?.kind;
     const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     const previousStatus = entry.operation?.status;
@@ -705,7 +710,7 @@ export class ConnectedChatController {
           ...(kind === 'recap' ? { blockKind: 'recap' as const } : {}), ...(tags ? { tags } : {}),
         }],
       });
-      this.update({ drafts: { ...this.snapshot.drafts, [targetId]: '' } });
+      this.update(clearAcceptedDraft(this.snapshot, submitted, targetId));
       if (waiting && this.snapshot.activeTargetId === targetId) void this.refresh();
       if (rereads && this.snapshot.activeTargetId === targetId) void this.loadHistory(targetId, adopted);
       return;
