@@ -122,3 +122,9 @@ A11.1 和 A12.2。选择首个入口时，草稿入口有值，旧入口为空�
 - GUI20 同提交独审意见 APPROVE，记录为 COMMENTED。CI 49560813325 中 static、4 个 pytest 分片与 gate 通过。gui-unit 256 文件 3339 过，playwright-cache 1 项需显式实机开关而跳过，侧栏浏览器另测 4 过。pr-hygiene 49560820853、Windows 冒烟、构建及移动检查通过。两个未签名移动包跳过，未计为实机验收。已转 Ready，待合入复验。
 - GUI23 · #950 `689b70af06051f7e481f5f386b6dd3c2cacdb0a3`。继续追查上节偶发的“加载失败”，旧连接在两次临时 503 之后也可能收到 401 SESSION_REQUIRED，继而误报会话失效。现在只对登录中明确未派发的服务暂不可达读操作做有界复查。旧连接收到目录或会话已变的回执后，移交现有宿主重连。界面先显示读取中，取消已确认后停止复查。未重放授权写入，明确过期或拒绝仍保留。新加的 1 条换连接、2 条取消和旧观察并发反例修前失败。
 - 在 gui 下运行 `./node_modules/.bin/vitest run --maxWorkers=2 tests/features/account tests/daemon-request-host/browser-session.test.ts tests/architecture/unavailable-copy.test.ts tests/dev-mode-capabilities.test.ts`，217 通过。构建后在仓库根运行 `MOBE_ACCEPTANCE_ACTOR_BACKEND=native MOBE_ACCEPTANCE_DRIVERS=daemon node --test --test-concurrency=1 gui/tests/acceptance/shell/login-transition.acceptance.mjs`，1 过、0 跳过。Chrome 与真实 daemon，身份发行和设备准备由隔离端口控制。正常、慢响应分别在原窗读到设备就绪。拒绝时提示“授权未获允许”，独立状态确认为未登录。每次只发起一次，未操作外部账号。等价 17 通过。详见 #950，尚待独审和远端回归。
+
+## GUI20 交接、GUI23 复审及 GUI24 的首次失败
+
+- GUI20。#938 的 `9d3061d5f` 已完成独立审核、同提交 CI 和交接留言。合入及合入后的验证另记。
+- GUI23。#950 首审发现两种顺序。登录前已发出的账号查询在登录后才返回，或授权过程中又开始一次被动读取。两者都可能清掉原窗口切换标志。`ec2d95b81` 在开始登录时作废旧观察，让登录中的被动读取保留换代标志，同时统一过期和拒绝提示。新增四项先失败，原文件另 60 项通过。原 11 文件复跑 221 项通过，另复跑原窗交接、慢批准、拒绝及浏览器等价 17 项。CI 策略 172 项通过。未连接外部身份服务。
+- GUI24。用 #949 `c4272b8a7` 的 onboarding 网关和隔离运行时，让首次登录在生成授权页前返回 `IDENTITY_SOURCE_UNAVAILABLE`。查状态仍有一条 `pending` 且没有授权入口。恢复身份端口后显式发起另一请求，返回 `OPERATION_IN_PROGRESS`。尚需区分确定失败、派发结果不明以及已提交的登录。
