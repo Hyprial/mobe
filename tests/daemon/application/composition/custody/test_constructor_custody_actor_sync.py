@@ -244,14 +244,11 @@ def test_autoupdate_constructor_rollback_and_stop_stages_are_truthful(
 ) -> None:
     scheduler = _Scheduler()
     failing_host = _Host(RuntimeError("lane failed"))
-    monkeypatch.setattr(
-        autoupdate_actor, "InProcessAutoUpdateScheduler",
-        lambda **_kwargs: SimpleNamespace(_mobe_home=tmp_path),
-    )
+    options = {"state_dir": tmp_path / "state", "mobe_home": tmp_path}
 
     with pytest.raises(RuntimeError, match="lane failed"):
         autoupdate_actor.AutoUpdateAuthority(
-            actor_host=failing_host, scheduler=scheduler
+            actor_host=failing_host, scheduler=scheduler, **options
         )
     assert len(failing_host.cells) == 1
     assert len(failing_host.cells[0].stops) == 1
@@ -259,7 +256,8 @@ def test_autoupdate_constructor_rollback_and_stop_stages_are_truthful(
 
     lane = _Lane()
     host = _Host(lane)
-    actor = autoupdate_actor.AutoUpdateAuthority(actor_host=host, scheduler=scheduler)
+    actor = autoupdate_actor.AutoUpdateAuthority(actor_host=host, scheduler=scheduler, **options)
+    assert actor.settings.home == tmp_path
     assert len(host.cells) == 1
     original_close = actor._effects.close
     monkeypatch.setattr(actor._effects, "close", lambda _timeout: False)
