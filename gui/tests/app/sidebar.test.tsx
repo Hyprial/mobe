@@ -112,6 +112,34 @@ describe('sidebar', () => {
     expect(document.querySelector('.app-account-menu__line')).toHaveTextContent('星野研究所');
   });
 
+  it('focuses the first action when the signed-in account arrives after keyboard open', async () => {
+    const user = userEvent.setup();
+    const account = { name: '我的账号', orgLine: null, onSettings: vi.fn() };
+    const { rerender } = render(<Stateful account={account} />);
+    const trigger = screen.getByRole('button', { name: '我的账号' });
+    trigger.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menu', { name: '账号' })).toBeVisible();
+    expect(screen.queryByRole('menuitem')).toBeNull();
+    rerender(<Stateful account={{ ...account, onLogout: vi.fn() }} />);
+    expect(screen.getByRole('menuitem', { name: '退出本机登录' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(trigger).toHaveFocus();
+  });
+
+  it('keeps focus on settings if the user moved there before account actions arrived', async () => {
+    const user = userEvent.setup();
+    const account = { name: '我的账号', orgLine: null, onSettings: vi.fn() };
+    const { rerender } = render(<Stateful account={account} />);
+    screen.getByRole('button', { name: '我的账号' }).focus();
+    await user.keyboard('{Enter}{Tab}');
+    const settings = screen.getByRole('button', { name: '用户设置' });
+    expect(settings).toHaveFocus();
+    rerender(<Stateful account={{ ...account, onLogout: vi.fn() }} />);
+    expect(screen.getByRole('menuitem', { name: '退出本机登录' })).toBeVisible();
+    expect(settings).toHaveFocus();
+  });
+
   it('opens the account menu with settings, organisation line and logout', async () => {
     const onSettings = vi.fn();
     const onLogout = vi.fn();
