@@ -123,8 +123,8 @@ export function validateBridgeInput(value) {
     fail('BRIDGE_INPUT_INVALID');
   }
   if (value.mode !== 'build' && value.mode !== 'live-source') fail('BRIDGE_INPUT_INVALID');
-  if (typeof value.orgName !== 'string' || value.orgName.length > 63
-      || !/^group-[a-z0-9-]+$/.test(value.orgName) || value.orgName.endsWith('-acl')) {
+  if (typeof value.orgName !== 'string' || value.orgName.trim().length === 0
+      || /\p{Cc}/u.test(value.orgName)) {
     fail('BRIDGE_INPUT_INVALID');
   }
   if (typeof value.orgId !== 'string'
@@ -202,7 +202,7 @@ function throwRegistryStop(method, body) {
 }
 
 export function joinedResultMatches(config, result) {
-  return isRecord(result) && result.org === config.orgName && result.spaceId === config.orgId;
+  return isRecord(result) && result.org === `group-${config.orgId}` && result.spaceId === config.orgId;
 }
 
 export function chromiumEnvironment(source = process.env) {
@@ -328,12 +328,12 @@ async function checkContextBoundary(page, observed, grant) {
 async function authorityCheck(context, input, facts) {
   const { config } = input;
   const { page, observed, grant } = await openHandoff(context, config.authorityLaunchUrl, config.mode);
-  const displayName = config.orgName.startsWith('group-') ? config.orgName.slice(6) : config.orgName;
+  const displayName = config.orgName;
   const pill = sidebarPill(page);
   await pill.waitFor();
   await pill.click();
   const switcher = page.getByRole('group', { name: '切换组织' });
-  const row = switcher.locator(`[data-org="${config.orgName}"]`);
+  const row = switcher.locator(`[data-org="group-${config.orgId}"]`);
   await row.waitFor();
   await row.getByRole('button', { name: `管理 ${displayName}`, exact: true }).click();
   await page.getByRole('heading', { name: `管理组织 · ${displayName}`, exact: true }).waitFor();
@@ -359,7 +359,7 @@ async function authorityCheck(context, input, facts) {
 }
 
 function joinedAddress(result, config) {
-  if (!isRecord(result) || result.org !== config.orgName || result.address !== config.orgAddress) return false;
+  if (!isRecord(result) || result.org !== `group-${config.orgId}` || result.address !== config.orgAddress) return false;
   const decoded = decodeAddress(result.address);
   return decoded !== null && decoded.orgId === config.orgId;
 }
@@ -379,7 +379,7 @@ async function joinCheck(context, input, facts) {
   await addressInput.fill(config.orgAddress);
   let mutationStarted = false;
   try {
-    const displayName = config.orgName.startsWith('group-') ? config.orgName.slice(6) : config.orgName;
+    const displayName = config.orgName;
     const deadline = Date.now() + PENDING_TIMEOUT_MS;
     for (let attempt = 0; attempt < MAX_REQUEST_ATTEMPTS; attempt += 1) {
       const before = observed.orgRequests.length;

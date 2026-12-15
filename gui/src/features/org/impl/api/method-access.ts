@@ -23,6 +23,7 @@ import type { OrgTab } from '../domain/types';
 const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>> = {
   refresh: ['org.list'],
   createOrg: ['org.create'],
+  renameOrg: ['org.rename'],
   previewDelete: ['org.delete'],
   deleteOrg: ['org.delete'],
   createInvite: ['org.invite'],

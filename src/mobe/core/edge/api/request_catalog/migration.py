@@ -176,6 +176,7 @@ MIGRATED_METHODS = frozenset(
         'org.network',
         'org.publish',
         'org.remove',
+        'org.rename',
         'org.repair',
         'org.resolve',
         'org.use',

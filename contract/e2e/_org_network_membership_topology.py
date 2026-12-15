@@ -13,6 +13,7 @@
 """Topology, baseline network sets, strict mobe-org:v2 codec, and org.remove helpers."""
 
 from __future__ import annotations
+from uuid import uuid4
 
 import base64
 import binascii
@@ -311,7 +312,7 @@ def capture_home_baseline(
             sid = row.get("spaceId")
             if isinstance(sid, str) and sid:
                 space_ids.add(sid)
-            name = row.get("org") or row.get("name")
+            name = row.get("org")
             if isinstance(name, str) and name:
                 org_names.add(name)
     tailnet_ids = _active_tailnet_ids(daemon.root / "home")
@@ -356,7 +357,7 @@ def assert_target_group_absent(
         sid = row.get("spaceId")
         if isinstance(sid, str) and sid:
             current_spaces.add(sid)
-        name = row.get("org") or row.get("name")
+        name = row.get("org")
         if isinstance(name, str) and name:
             current_names.add(name)
 
@@ -461,7 +462,7 @@ def read_org_list_row(
     space_id: str | None = None,
     request_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Look up one org row from org.list by spaceId or org name."""
+    """Match a specific space ID, or its stable directory key when no ID is supplied."""
 
     call = request_fn or daemon_request
     resp = call(daemon, "org.list", {})
@@ -473,7 +474,7 @@ def read_org_list_row(
             continue
         if space_id and row.get("spaceId") == space_id:
             return dict(row)
-        if org_name and (row.get("org") == org_name or row.get("name") == org_name):
+        if not space_id and org_name and row.get("org") == org_name:
             return dict(row)
     return None
 
@@ -600,7 +601,7 @@ def create_accepting_child_org(
     created = call(
         authority,
         "org.create",
-        {"org": child_org_name, "parent": parent_org_name},
+        {"name": child_org_name, "spaceId": str(uuid4()), "parent": parent_org_name},
         timeout=30.0,
     )
     child_space_id = created.get("spaceId")
@@ -620,7 +621,7 @@ def create_accepting_child_org(
             item="child.spaceId",
             code="CHILD_UUID_COLLISION",
         )
-    list_row = read_org_list_row(authority, org_name=child_org_name, space_id=child_space_id, request_fn=call)
+    list_row = read_org_list_row(authority, space_id=child_space_id, request_fn=call)
     inherited_tailnet = (
         list_row.get("tailnetId") if isinstance(list_row, Mapping) else created.get("tailnetId")
     )
@@ -631,8 +632,8 @@ def create_accepting_child_org(
             item="child.tailnetId",
             code="CHILD_TAILNET_MISMATCH",
         )
-    call(authority, "org.request_policy.set", {"org": child_org_name, "accept": True}, timeout=30.0)
-    addr_resp = call(authority, "org.address", {"org": child_org_name}, timeout=20.0)
+    call(authority, "org.request_policy.set", {"org": f"group-{child_space_id}", "accept": True}, timeout=30.0)
+    addr_resp = call(authority, "org.address", {"org": f"group-{child_space_id}"}, timeout=20.0)
     address = addr_resp.get("address")
     if isinstance(address, str) and address:
         protected.add(address)

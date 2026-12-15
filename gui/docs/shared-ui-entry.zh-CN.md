@@ -10,7 +10,7 @@
 | 平台接入 | `features/connections/PlatformIntegrationsSection.tsx`、`PlatformIntegrationDetail.tsx` | capability 注入正式 adapter 或 `dev/mock/platform-integrations.ts`；没有端口时整个模块不渲染，端口上没有的方法不渲染对应控件；平台身份明细只读展示记录（2026-11-19 起 IM 账号只是用户的可选信息，无 mobe 账号列，无“查询绑定”“配置绑定”面板） |
 | 通讯录 | `features/account/impl/contacts/ContactsView.tsx`（公共入口 `features/account/index.ts`） | `app/routes/org.tsx` 注入 Agent 目录、组织域、头像端口和本地用户端口。`identity.users.list` 读取本地用户及成员显示名。`identity.users.add` 登记本地用户，回执后重读目录。 |
 | Agent | `features/agents/impl/edit/AgentEditView.tsx`、`features/agents/impl/panel/AgentPanelView.tsx` | 通讯录打开共享对象面板或导航到创建页。面板与编辑页通过 `app/routes/agents.tsx` 注入端口。 |
-| 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
+| 组织 | `features/org/impl/overview/OrgOverviewView.tsx`、`features/org/impl/manage/OrgManageView.tsx`、`features/org/impl/dialogs/InviteDialog.tsx` | `OrgDomainProvider` 注入数据。`org` 保留稳定 group-UUID，`name` 只来自回执或 `org.list`，未到显示“名称同步中”。创建经 `org.create {name,spaceId,parent?}`，每个对话框意图持有 UUID；所有者经 `org.rename {spaceId,name}` 改名并按同一 ID 重读，未确认回执名称不显示成功。原始 org 路径不直出，空间 ID 只经显式复制入口提供。组织所有者经 `org.invite {org}` 生成一次性链接，收到链接的一方经 `org.join` 兑换。 |
 | 机器、拓扑 | 组织工作区内的对应页签 | 使用现有数据源及兼容展示能力；组织未加入时不泄露预置机器数据 |
 | 设备 | `pages/DevicePage.tsx` | 侧栏底部的设备入口（GUI 重构 F，2026-12-09 起由新外壳 `app/shell/` 承载，不再有主导航 tab）；组合当前设备、`LocalManagementSection`、升级、主机、在线诊断与日志；初始化经一次 `onboarding.initialize`（daemon 内准备设备），其余读取继续共用既有 capabilities |
 | 设置 | `pages/SettingsPage.tsx` | 仅组合账号及设备/组织导航；不内嵌 provider、设备卡、daemon 状态卡或组织表单 |

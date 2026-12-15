@@ -88,23 +88,23 @@ def test_request_policy_and_public_address_contract():
     assert network.result_schema["properties"]["acceptRequests"]["additionalProperties"] == {"type": "boolean"}
 
 _SPACE = {
-    "spaceId": "space-mobe-dev",
-    "name": "group-mobe-dev",
+    "spaceId": '12345678-1234-4234-8234-123456789abc',
+    "name": 'group-12345678-1234-4234-8234-123456789abc',
     "owner": "user:lin",
     "createdAt": "2026-11-02T09:30:00Z",
 }
 
 _ACL_SPACE = {
-    "spaceId": "space-mobe-dev-acl",
-    "name": "group-mobe-dev-acl",
+    "spaceId": '22345678-1234-4234-8234-123456789abc',
+    "name": 'group-12345678-1234-4234-8234-123456789abc-acl',
     "owner": "user:lin",
     "createdAt": "2026-11-02T09:30:00Z",
 }
 
 _ORG_CREATE_RESULT = {
-    "org": "group-mobe-dev",
-    "spaceId": "space-mobe-dev",
-    "aclSpaceId": "space-mobe-dev-acl",
+    "org": 'group-12345678-1234-4234-8234-123456789abc',
+    "name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc',
+    "aclSpaceId": '22345678-1234-4234-8234-123456789abc',
     "space": _SPACE,
     "aclSpace": _ACL_SPACE,
     "existed": False,
@@ -115,9 +115,9 @@ _ORG_CREATE_RESULT = {
 }
 
 _ORG_INVITE_RESULT = {
-    "org": "group-mobe-dev",
-    "spaceId": "space-mobe-dev",
-    "aclSpaceId": "space-mobe-dev-acl",
+    "org": 'group-12345678-1234-4234-8234-123456789abc',
+    "spaceId": '12345678-1234-4234-8234-123456789abc',
+    "aclSpaceId": '22345678-1234-4234-8234-123456789abc',
     "link": "mobe://join#v3.example-payload",
     "deepLink": "mobe://join#v3.example-payload",
     "command": "mobe org join 'mobe://join#v3.example-payload'",
@@ -126,8 +126,8 @@ _ORG_INVITE_RESULT = {
 }
 
 _ORG_JOIN_RESULT = {
-    "org": "group-mobe-dev",
-    "spaceId": "space-mobe-dev",
+    "org": 'group-12345678-1234-4234-8234-123456789abc',
+    "spaceId": '12345678-1234-4234-8234-123456789abc',
     "steps": [
         {
             "kind": "connect-inviter",
@@ -199,7 +199,7 @@ def test_the_three_lifecycle_methods_are_declared_and_bound_one_to_one() -> None
         "org.network",
         "org.publish",
         "org.remove",
-        "org.repair",
+        "org.rename","org.repair",
         "org.request",
         "org.request_policy.set",
         "org.resolve",
@@ -255,9 +255,9 @@ def test_the_lifecycle_profiles_are_write_shaped_unary_declarations() -> None:
 @pytest.mark.parametrize(
     ("spec", "accepted"),
     [
-        (ORG_CREATE_SPEC, {"org": "group-mobe-dev"}),
-        (ORG_CREATE_SPEC, {"org": "group-dept", "parent": "group-mobe-dev"}),
-        (ORG_INVITE_SPEC, {"org": "group-mobe-dev"}),
+        (ORG_CREATE_SPEC, {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'}),
+        (ORG_CREATE_SPEC, {"name": 'dept', "spaceId": '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b', "parent": 'group-12345678-1234-4234-8234-123456789abc'}),
+        (ORG_INVITE_SPEC, {"org": 'group-12345678-1234-4234-8234-123456789abc'}),
         (ORG_JOIN_SPEC, {"link": "mobe://join#v3.payload"}),
     ],
 )
@@ -271,9 +271,9 @@ def test_lifecycle_params_accept_the_real_wire_shapes(
     ("spec", "rejected"),
     [
         (ORG_CREATE_SPEC, {}),
-        (ORG_CREATE_SPEC, {"org": ""}),
-        (ORG_CREATE_SPEC, {"org": 1}),
-        (ORG_CREATE_SPEC, {"org": "group-x", "extra": True}),
+        (ORG_CREATE_SPEC, {"name": "", "spaceId": '12345678-1234-4234-8234-123456789abc'}),
+        (ORG_CREATE_SPEC, {"name": 1, "spaceId": '12345678-1234-4234-8234-123456789abc'}),
+        (ORG_CREATE_SPEC, {"name": "group-x", "spaceId": '12345678-1234-4234-8234-123456789abc', "extra": True}),
         (ORG_CREATE_SPEC, []),
         (ORG_INVITE_SPEC, {}),
         (ORG_INVITE_SPEC, {"org": "group-x", "user": "user:bob"}),
@@ -402,17 +402,17 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
 
     app = object()
     assert METHOD_REGISTRY.invoke(
-        app, "org.create", {"org": "group-mobe-dev"}
+        app, "org.create", {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'}
     ) == _ORG_CREATE_RESULT
     assert METHOD_REGISTRY.invoke(
-        app, "org.invite", {"org": "group-mobe-dev"}
+        app, "org.invite", {"org": 'group-12345678-1234-4234-8234-123456789abc'}
     ) == _ORG_INVITE_RESULT
     assert METHOD_REGISTRY.invoke(
         app, "org.join", {"link": "v3.payload"}
     ) == _ORG_JOIN_RESULT
     assert calls == [
-        ("create", app, {"org": "group-mobe-dev"}),
-        ("invite", app, {"org": "group-mobe-dev"}),
+        ("create", app, {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'}),
+        ("invite", app, {"org": 'group-12345678-1234-4234-8234-123456789abc'}),
         ("join", app, {"link": "v3.payload"}),
     ]
 
@@ -422,27 +422,27 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
     [
         (
             "org.create",
-            {"org": "group-mobe-dev"},
+            {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'},
             "ambiguous-space",
-            {"space": "group-mobe-dev", "count": 2},
+            {"space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2},
         ),
         (
             "org.create",
-            {"org": "group-mobe-dev"},
+            {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'},
             "unknown-space",
-            {"spaceId": "space-mobe-dev"},
+            {"spaceId": '12345678-1234-4234-8234-123456789abc'},
         ),
         (
             "org.invite",
-            {"org": "group-mobe-dev"},
+            {"org": 'group-12345678-1234-4234-8234-123456789abc'},
             "unknown-space",
-            {"org": "group-mobe-dev", "reason": "unknown-acl-space-id"},
+            {"org": 'group-12345678-1234-4234-8234-123456789abc', "reason": "unknown-acl-space-id"},
         ),
         (
             "org.join",
             {"link": "mobe://join#v3.payload"},
             "no-holder-online",
-            {"spaceId": "space-mobe-dev"},
+            {"spaceId": '12345678-1234-4234-8234-123456789abc'},
         ),
         (
             "org.join",
@@ -527,14 +527,14 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
     [
         (
             "org.create",
-            {"org": "group-mobe-dev"},
+            {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'},
             OrgFsError("invalid-argument", {"message": "org metadata is not valid JSON"}),
             "invalid-argument",
             {},
         ),
         (
             "org.create",
-            {"org": "group-mobe-dev"},
+            {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'},
             OrgNetworkError(
                 ipc_errors.MEMBERSHIP_SIDECAR_TIMEOUT,
                 "Tailnet membership command create timed out",
@@ -591,6 +591,7 @@ def test_declared_lifecycle_errors_keep_code_and_data_through_the_registry(
 )
 def test_real_ipc_producer_errors_reach_the_registry_with_code_and_data(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
     method: str,
     params: dict[str, Any],
     producer: BaseException,
@@ -605,9 +606,10 @@ def test_real_ipc_producer_errors_reach_the_registry_with_code_and_data(
     is why the declared lowercase ``invalid-argument`` data is ``{}``.
     """
     from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+    from types import SimpleNamespace
 
     class FailingService:
-        def create(self, _org: str) -> dict[str, Any]:
+        def prepare_create_claim(self, _org: str, **kwargs: Any) -> dict[str, Any]:
             raise producer
 
         def join(self, _link: str) -> dict[str, Any]:
@@ -617,7 +619,7 @@ def test_real_ipc_producer_errors_reach_the_registry_with_code_and_data(
         org_ipc, "_request_service", lambda _app: FailingService()
     )
     with pytest.raises(DaemonRequestError) as raised:
-        METHOD_REGISTRY.invoke(object(), method, params)
+        METHOD_REGISTRY.invoke(SimpleNamespace(mobe_home=tmp_path), method, params)
     assert raised.value.code == code
     assert raised.value.data == data
 
@@ -632,7 +634,7 @@ def test_an_undeclared_lowercase_code_cannot_claim_the_lifecycle_contract(
 
     monkeypatch.setattr(org_ipc, "ipc_org_create", failing)
     with pytest.raises(DaemonRequestError) as raised:
-        METHOD_REGISTRY.invoke(object(), "org.create", {"org": "group-x"})
+        METHOD_REGISTRY.invoke(object(), "org.create", {"name": "group-x", "spaceId": '12345678-1234-4234-8234-123456789abc'})
     assert raised.value.code == ipc_errors.DAEMON_ERROR
 
 
@@ -822,7 +824,7 @@ def test_the_openapi_projection_carries_the_lifecycle_examples_and_errors() -> N
 
     policy_cases = methods["org.request_policy.set"]["x-mobe-examples"]
     for accept in (True, False):
-        params = {"org": "group-mobe-dev", "accept": accept}
+        params = {"org": 'group-12345678-1234-4234-8234-123456789abc', "accept": accept}
         assert any(case["kind"] == "success" and case["params"] == params and case["result"] == params
                    for case in policy_cases)
 

@@ -112,6 +112,20 @@ describe('the organisation switcher', () => {
     expect(harnessRoute()).toEqual({ page: 'feed' });
   });
 
+  it('selects duplicate display names by their stable organisation IDs', async () => {
+    const { port } = listing([
+      { org: 'group-one', name: '相同名称', role: 'owner', current: true },
+      { org: 'group-two', name: '相同名称', role: 'member' },
+    ]);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+
+    fireEvent.click(within(rowOf(switcher, 'group-two')).getByRole('button', { name: '相同名称' }));
+
+    await waitFor(() => expect(harnessViewedOrg()).toBe('group-two'));
+    expect(await pill()).toHaveTextContent('相同名称');
+  });
+
   it('selecting the daemon current organisation writes null', async () => {
     const { port } = listing(TREE);
     await renderOrgShell(port);
@@ -165,7 +179,7 @@ describe('the shell organisation follows the list', () => {
     port.handler = (method, params) => {
       if (method === 'org.create') {
         state.rows = [...TREE, { org: 'group-new', role: 'owner' }];
-        return createResult(String(params.org));
+        return createResult('group-new', { spaceId: String(params.spaceId) });
       }
       if (method === 'org.list') return orgList(state.rows);
       if (method === 'targets') return { targets: [] };
