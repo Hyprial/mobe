@@ -147,7 +147,11 @@ def examples(action, params, result):
                             "provider": "example", "name": "Example API", "subscription": False,
                             "ready": True, "hasKey": True, "mode": "selected", "unlisted": False,
                             "revision": _REVISION, "selected": ["demo"], "canEditModels": True,
-                            "models": [{"id": "demo", "name": "Demo", "on": True, "context": 8192}],
+                            "models": [{
+                                "id": "demo", "name": "Demo", "on": True, "context": 8192,
+                                "images": False, "imageOverride": False,
+                                "efforts": ["low", "high"], "selectedEfforts": ["low", "high"],
+                            }],
                             "fallback": ["group/work"],
                         }],
                         "presets": [{

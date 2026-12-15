@@ -330,7 +330,11 @@ def test_member_choices_use_exact_visible_ids_and_exclude_configuration():
     row = {
         **management.row, "id": "one", "off": False, "name": "One", "ready": True,
         "icon": "kimi", "models": [
-            {"id": "demo", "name": "Demo", "on": True, "context": 8192},
+            {
+                "id": "demo", "name": "Demo", "on": True, "context": 8192,
+                "default": "private", "images": True, "imageSet": True,
+                "efforts": ["low", "high"], "kept": ["high"],
+            },
             {"id": "hidden", "on": False}, {"id": "absent", "on": True},
             {"id": "no-api", "on": True, "noAPI": True},
         ],

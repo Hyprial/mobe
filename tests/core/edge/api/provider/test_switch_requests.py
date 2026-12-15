@@ -54,6 +54,9 @@ def test_directory_update_has_closed_confirmed_write_shapes():
     assert not validator.is_valid({**create, "expectedRevision": "a" * 64})
     assert spec.params_schema["properties"]["secret"]["writeOnly"]
     assert validator.is_valid({**target, "action": "save", "settings": settings})
+    preference = {"id": "demo", "name": "Short", "images": True, "output": 256, "efforts": ["medium"]}
+    for change, valid in [(preference, True), ({**preference, "output": 0}, False), ({"id": "demo", "headers": {}}, False)]:
+        assert validator.is_valid({**target, "action": "save", "settings": {**settings, "preferences": [change]}}) is valid
     assert validator.is_valid({**target, "action": "remove", "confirm": True})
     for extra in [
         {"action": "remove"}, {"action": "remove", "confirm": False},
