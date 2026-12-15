@@ -7,7 +7,7 @@
 ## 取卡顺序
 
 - **首批取 GUI17、GUI18、GUI19。** 先保跨机问答和主动私信，再解决成员启动。前两条分别查回信和主动发信，若发现共用缺陷，先由一张卡修公共部分，另一张登记依赖，仅交自己的增量。
-- 最多三个实施 PR 在途，统筹卡 GUI16 不占实施位。空位按表从上到下选第一张前置已满足的卡。GUI20 依赖 GUI19，GUI22 依赖 GUI20、GUI21。被阻塞时记录最后成功步骤及恢复条件，可先推进下一张无依赖卡。
+- 同时开发、送审和修订的实施 PR 最多三个。完成独审、通过检查并交给主协调者的 PR 继续跟踪合入和复验，释放开发位。统筹卡 GUI16 不占实施位。空位按表从上到下选第一张前置已满足的卡。GUI20 依赖 GUI19，GUI22 依赖 GUI20、GUI21。被阻塞时记录最后成功步骤及恢复条件，可先推进下一张无依赖卡。
 - `gui-repair` 中卡片标题以 GUI 编号开头。领取前核对重复工作，领取后标 doing。表中列出计划分支。开 PR 时回填真实编号和链接，看板 artifact 指向该卡实际 PR。不要拿统筹 PR 代替实施 PR。
 - 每张卡计划一个可独立交付的 PR。GUI22 先交真实验收，发现独立缺陷再按证据拆卡。多层工作按[仓库分层流程](../../../.agents/skills/intg-workflow/SKILL.md)执行。从最新 dev 开表中的 `intg/` 分支，先合本地验证过的层，再以里程碑 PR 交 dev。单层短分支直接向 dev 开 PR。依赖别的卡时，基于已含前置改动的版本复跑。不要把实施分支建在文档分支上。
 - 取卡、开 PR、变更 head、阻塞、Ready、合并和复验都同步到本表与看板。Ready 后已完成独审、同提交 CI 和回填才释放实施位。合并并验收后方可归档。实施分支若不再需要，写明原因和替代证据。
@@ -19,16 +19,17 @@
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已归档 · #907 合入 `164ea4f29`，两种宽度实测、dev CI 与 Windows 冒烟通过 |
-| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 已复现 · 两种连接写入正确，入口未收件。分开核对入口投递与后续转交 |
+| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 复现记录 #961 通过独审和 CI，已交协调者。首跳拆至 GUI32，两条后续动作待验。 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 已归档 · #950 `f55f5b26a` 合并后原窗口与 221 项通过，后继 #951 相关文件相同，dev CI 与 Windows 通过 |
-| [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已合入 · #952 `ceac2ceb7`，合后 37 后端、226 GUI、2 浏览器通过，待后继 dev CI |
+| [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已合入 #952，本地复验通过。后继构建的父进程探针由 #962 修正，等 dev 检查。 |
 | [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | Ready · #954 `b383cb878` 审查和 CI 通过，已通知协调者 |
 | [GUI26](#gui26) | P1 · 刷新组织名册、设备数及准入提示 | [O08.1](../../notes/gui-repair-2026-12-15/README.md#op-o08-1)、[O11.11](../../notes/gui-repair-2026-12-15/README.md#op-o11-11)、[V13.8](../../notes/gui-repair-2026-12-15/README.md#op-v13-8)、[V13.3](../../notes/gui-repair-2026-12-15/README.md#op-v13-3) | 无 | `fix/gui-org-roster` | Ready · #957 `c5c2ec294` 独审与 CI 通过，已交协调者 |
 | [GUI27](#gui27) | P1 · 新建 Agent 后在新对话中找到它 | [C04.1](../../notes/gui-repair-2026-12-15/README.md#op-c04-1) | 无 | `fix/gui-chat-targets` | Ready · #959 `4cd8d995e` 独审与 CI 通过，已交协调者 |
-| [GUI28](#gui28) | P1 · 重开群面板读取最新成员 | [G11.1](../../notes/gui-repair-2026-12-15/README.md#op-g11-1) | 无 | `fix/gui-group-members` | Draft · #960 `a1947a2f0`，3→2→3 与 IPC 一致，已提独审 |
-| [GUI29](#gui29) | P1 · 切换会话保留小结模式和标签 | [C13.2](../../notes/gui-repair-2026-12-15/README.md#op-c13-2)、[C13.3](../../notes/gui-repair-2026-12-15/README.md#op-c13-3) | 无 | `fix/gui-recap-draft` | 待取卡 |
+| [GUI28](#gui28) | P1 · 重开群面板读取最新成员 | [G11.1](../../notes/gui-repair-2026-12-15/README.md#op-g11-1) | 无 | `fix/gui-group-members` | 重开重读，并发变更保护。#960 通过独审与 CI，已交协调者。 |
+| [GUI29](#gui29) | P1 · 切换会话保留小结模式和标签 | [C13.2](../../notes/gui-repair-2026-12-15/README.md#op-c13-2)、[C13.3](../../notes/gui-repair-2026-12-15/README.md#op-c13-3) | 无 | `fix/gui-recap-draft` | 已取卡，核对两个会话的草稿和实际发送。 |
 | [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | 待取卡 |
 | [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | 待取卡 |
+| [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | 首跳已修，555 项通过。原成员自主回信仍失败。 |
 
 ## 各批交付要求
 
@@ -103,6 +104,14 @@
 前置受阻的验收卡。跟踪真实指令、路由匹配和第二成员收件。禁止为通过测试发明自动转交规则。
 
 **验收**　分别验证完成后转交和求助，能核对两位实际执行者和同一任务。普通结束无误转。若断链，另记首个失败步骤。
+
+<a name="gui32"></a>
+
+### GUI32 · 双成员消息交给指定入口
+
+[GUI22](#gui22) 两个成员都能收件，第一条请求仍未执行。#961 记录了入站和选取进程之间的断点。只修首跳，归属原来的两项，不能据此判定转交、求助或回信已经通过。
+
+**验收**　启动与派发时所属单元和成员都必须一致。同名单元外 Agent 不收件。原成员未就绪、已替换、无法解析时不转交其他进程。跟进指令与普通消息核对同一边界，并从真实双进程核实执行者，再分别追踪结果和回信。
 
 ## 登录
 
