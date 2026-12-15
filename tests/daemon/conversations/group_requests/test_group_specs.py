@@ -50,7 +50,7 @@ def test_the_four_methods_and_their_errors() -> None:
             "DAEMON_UNAVAILABLE",
         },
         "conversations.post": {
-            "SUMMARY_REQUIRED", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER",
+            "SUMMARY_REQUIRED", "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "BLOCK_NOT_FOUND",
             "DAEMON_UNAVAILABLE",
         },
     }
