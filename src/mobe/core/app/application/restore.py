@@ -702,7 +702,7 @@ class _RestoreMixin:
         # loop (which starts only after restore completes) never reads a
         # half-written set; keyed exactly like the actor keys its records.
         self._readiness_expected = frozenset(
-            f"{spec.harness}:{spec.name}" for spec in declared
+            f"{spec.harness}:{spec.member or spec.name}" for spec in declared
         )
         if not declared:
             self._log(
