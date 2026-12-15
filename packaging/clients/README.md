@@ -75,9 +75,9 @@ hashes remain in `offline-seed/inputs.json`.
 ## Package by hand
 
 The only formal packaging/signing entry is `.github/workflows/package-clients.yml`:
-its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects the
-dedicated `desktop-macos-signed` job on `[macos-signing]`, guarded by protected
-`dev` and the owner-approved `release-signing` environment.
+its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects
+`desktop-macos-signed` on GitHub-hosted macOS arm64 (`macos-15`), guarded by
+protected `dev` and the owner-approved `release-signing` environment.
 `.github/workflows/release-desktop.yml` attaches the verified signed DMG,
 `manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS` to a formal
 version Release. It verifies the successful formal run and requires its unexpired
@@ -138,8 +138,8 @@ DMG can be refused by Gatekeeper; this is not a signed-release substitute.
 
 Developer ID (signed, notarized and stapled) manual recovery additionally needs
 one valid Developer ID Application identity and its notary profile in an
-operator-provided unlocked keychain. This is not the formal CI signing account
-or dedicated-keychain path. Use `--identity <sha1>` from
+operator-provided unlocked keychain. This is separate from the temporary
+keychain in formal CI. Use `--identity <sha1>` from
 `security find-identity -v -p codesigning`, or `--discover-identity` when
 exactly one such identity is installed:
 
@@ -185,7 +185,7 @@ verify_bundle smoke_sigterm smoke_kill9 collect
 ```
 
 `stage` consumes the same-run wheel artifact in the candidate workflow.
-For local builds and the locked build-only phase of the protected formal job,
+For local builds and the credential-free build-only phase of the protected formal job,
 it builds the stable wheel from the checkout. The stage verifies versions and
 source commit, expands wheels and signs each native file ad hoc. It records the
 seed inventory and stages the existing `packaging/legal/dmg/` tree byte for byte.
@@ -407,16 +407,17 @@ only matching hashes. Directly executing the binary still does not exercise
 Finder first-launch dialogs or app translocation.
 
 Formal CI is restricted to the `workflow_dispatch`-only `signing=formal`,
-`platforms=macos` path in `.github/workflows/package-clients.yml`, its dedicated
-signing job/runner, protected `dev`, the `release-signing` environment approval,
-Developer ID/notary profile and Team ID checks. The signing account and its
-dedicated keychain are separate from pull-request CI. Only stage 2 unlocks and
-adds that keychain to the user search list; an `if: always()` step locks it and
-restores the original list. Building, verification, smokes and app launches all
-run with it locked. Repository policy tests prevent accidental expansion of
-that surface; they are not a credential security boundary or a substitute for
-the external runner and approval controls. KP-100 retains the open
-keychain/runner and release limitations.
+`platforms=macos` path in `.github/workflows/package-clients.yml`, on protected
+`dev` with owner approval through `release-signing`. On hosted macOS arm64, the
+job builds the unsigned app first. A single step then imports the Developer ID
+Application identity and App Store Connect Team API key into a new keychain
+under `RUNNER_TEMP`, adds it to the search list, and stores `mobe-notary` there.
+Only stage 2 uses that keychain. An `if: always()` step restores the search
+list and deletes the keychain before verification, launch smokes, and upload.
+The Developer ID, notarization and Team ID checks are unchanged. Repository
+policy tests guard against accidental expansion, not deliberate misuse; the
+external environment approval, deployment branch restriction and `dev`
+protection are the controls described in KP-100.
 
 The formal manifest records the Developer ID method, expected Team ID, accepted
 app and DMG notary submissions, staple status and `distributable: yes`, with the
@@ -427,23 +428,17 @@ signing evidence remains in Actions artifacts rather than becoming Release
 assets. The formal release binding and resume behavior are documented under
 "Package by hand".
 
-The workflow and orchestration are implemented, but no real signing-runner run,
-owner approval, Apple notarization or formal attachment is thereby claimed as
-tested. `BUILD-INFO.txt` says internal verification only until an operator
-confirms the recorded source commit exists on the public remote; the build does
-not contact GitHub to prove it.
+Real signing, owner approval, Apple notarization, signed launch smokes and
+formal attachment on the hosted path are **UNKNOWN** until an approved run
+measures them. `BUILD-INFO.txt` says internal verification only until an
+operator confirms the recorded source commit exists on the public remote;
+the build does not contact GitHub to prove it.
 
-Signing identity bootstrap is an owner operation, not a workflow step. The owner
-provisions the Developer ID Application identity and notarytool profile into the
-dedicated keychain of the dedicated signing account, installs the host build
-prerequisites and keeps a graphical login session available for the two signed
-launch smokes. No packaging or release workflow invokes the import/setup
-scripts or reads that keychain's credentials. The repository helpers
-`./scripts/build/import-app-dev-id.sh` and
-`scripts/build/setup-macos-signing-identity.sh` document lower-level manual
-operations, not an alternative CI identity path. Private keys, keychain
-passwords and notary credentials never enter the repository. Real seeded app
-signing/notarization acceptance is still BLOCKED as stated above.
+See [Configure macOS signing secrets](../../docs/guides/macos-signing-secrets.md)
+for the owner setup. Keep all five values in `release-signing` environment
+secrets, not in repository secrets or files. The repository's
+`import-app-dev-id.sh` and `setup-macos-signing-identity.sh` helpers are for
+manual use only and are never run by the workflow.
 
 ## App data and selective cleanup
 

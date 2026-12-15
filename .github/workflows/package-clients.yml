@@ -6,17 +6,14 @@
 #     AppImage + deb (S2), Android arm64 (S1), and iOS arm64 (S1). No additional architectures.
 #   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
 #     "not formally signed / for testing only" notice.
-#   * S4a/S4b (macOS formal signing & narrowed keychain unlock window, 2026-12-09/10):
-#     - signing=formal switches macOS to desktop-macos-signed (Developer ID + notarization + stapling)
-#       running on the dedicated [macos-signing] runner (without self-hosted) under the approval-gated
-#       environment release-signing. Other platforms remain candidate builds until their credentials arrive.
-#     - All dependency installs and builds (npm, cargo, tauri-cli, wheel, runtime staging, bundle verify)
-#       run first with `--build-only` while the signing keychain stays locked.
-#     - Only after the unsigned bundle is staged does the job record the original search list, unlock
-#       /Users/mobe-release-ci/signing.keychain-db via stdin using MACOS_SIGNING_KEYCHAIN_PASSWORD
-#       (scoped strictly to the unlock step's env), run `--developer-id --from-staged` on the staged
-#       directory, and immediately lock + restore the original user keychain search list in an
-#       `if: always()` step before Team ID verification, manifest emission, and artifact upload.
+#   * S4a/S4b (macOS formal signing; owner option B, 2026-12-15):
+#     - signing=formal selects desktop-macos-signed on hosted macOS arm64, still under the
+#       approval-gated release-signing environment. Other platforms remain candidate builds.
+#     - After `--build-only`, one step imports the Developer ID and notary credentials into a
+#       job-local keychain. The G2 SHA-256 pin and narrow key ACL come from the measured owner
+#       identity setup. Sensitive security commands use separate stdin invocations to keep passwords off argv.
+#     - After `--developer-id --from-staged`, `if: always()` restores the user search list and
+#       deletes the temporary keychain before verification, smokes, and artifact upload.
 # - Triggers:
 #   * workflow_dispatch only (inputs: sha, track, platforms, signing), restricted to refs/heads/dev,
 #     matching wheel-release.yml's dev-only dispatch discipline and gate_scope_policy.py.
@@ -397,7 +394,7 @@ jobs:
   desktop-macos-signed:
     needs: admit
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev' && needs.admit.outputs.run_macos_signed == 'true' && needs.admit.outputs.signing == 'formal'
-    runs-on: [macos-signing]
+    runs-on: macos-15
     environment: release-signing
     timeout-minutes: 180
     env:
@@ -407,11 +404,7 @@ jobs:
       EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
       EXPECTED_TEAM_ID: X477ZWLC8H
       NOTARY_PROFILE: mobe-notary
-      SIGNING_KEYCHAIN: /Users/mobe-release-ci/signing.keychain-db
       UV_PYTHON: "3.12"
-      HTTPS_PROXY: http://127.0.0.1:7896
-      HTTP_PROXY: http://127.0.0.1:7896
-      NO_PROXY: 127.0.0.1,localhost,::1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -429,21 +422,6 @@ jobs:
         with:
           node-version: "24"
           package-manager-cache: false
-      - name: Provision rustup on the signing runner
-        run: |
-          set -euo pipefail
-          if [ ! -x "$HOME/.cargo/bin/rustup" ]; then
-            base=https://static.rust-lang.org/rustup/dist/aarch64-apple-darwin
-            init="$RUNNER_TEMP/rustup-init"
-            curl --proto '=https' --tlsv1.2 -fsSL "$base/rustup-init" -o "$init"
-            expected="$(curl --proto '=https' --tlsv1.2 -fsSL "$base/rustup-init.sha256" | awk '{print $1}')"
-            actual="$(shasum -a 256 "$init" | awk '{print $1}')"
-            test -n "$expected" && test "$expected" = "$actual"
-            chmod +x "$init"
-            "$init" -y --no-modify-path --profile minimal --default-toolchain none
-            rm -f "$init"
-          fi
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: Select pinned Rust and Python toolchains
         run: |
           set -euo pipefail
@@ -456,7 +434,7 @@ jobs:
           go version
           node --version
           npm --version
-      - name: Build unsigned macOS arm64 app bundle and runtime (keychain locked)
+      - name: Build unsigned macOS arm64 app bundle and runtime (before credential provisioning)
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
           CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: "true"
@@ -466,40 +444,96 @@ jobs:
             --build-only \
             --source-sha "$SOURCE_SHA" \
             --out "$RUNNER_TEMP/macos-staged"
-      - name: Record original user keychain search list
-        run: |
-          set -euo pipefail
-          test -f "$SIGNING_KEYCHAIN"
-          security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/' > "$RUNNER_TEMP/original-keychains.txt"
-          test -s "$RUNNER_TEMP/original-keychains.txt"
-      - name: Unlock signing keychain and add to user search list
+      - name: Provision temporary macOS signing credentials
+        id: prepare_signing_credentials
         env:
-          MACOS_SIGNING_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_SIGNING_KEYCHAIN_PASSWORD }}
+          MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_API_KEY_P8_BASE64 }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
         run: |
           set -euo pipefail
-          test -n "${MACOS_SIGNING_KEYCHAIN_PASSWORD}"
-          escaped_pw="${MACOS_SIGNING_KEYCHAIN_PASSWORD//\\/\\\\}"
-          escaped_pw="${escaped_pw//\"/\\\"}"
-          escaped_kc="${SIGNING_KEYCHAIN//\\/\\\\}"
-          escaped_kc="${escaped_kc//\"/\\\"}"
-          if ! printf 'unlock-keychain -p "%s" "%s"\n' "${escaped_pw}" "${escaped_kc}" | security -i >/dev/null 2>&1; then
-            echo "failed to unlock signing keychain" >&2
+          umask 077
+          for name in MACOS_DEVELOPER_ID_P12_BASE64 MACOS_DEVELOPER_ID_P12_PASSWORD \
+              APPLE_NOTARY_API_KEY_P8_BASE64 APPLE_NOTARY_API_KEY_ID APPLE_NOTARY_API_ISSUER_ID; do
+            if [[ -z "${!name}" ]]; then
+              printf 'Missing release-signing secret: %s\n' "$name" >&2
+              exit 1
+            fi
+            export -n "${name?}"
+          done
+          dir="$RUNNER_TEMP/mobe-signing"
+          keychain="$dir/signing.keychain-db"
+          p12="$dir/developer-id.p12"
+          p8="$dir/notary.p8"
+          g2="$dir/developer-id-g2.cer"
+          mkdir "$dir"
+          trap 'rm -f "$p12" "$p8" "$g2"' EXIT
+
+          original=$(security list-keychains -d user | sed -E 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/')
+          printf '%s\n' "$original" > "$dir/original-keychains.txt"
+          search=("$keychain")
+          while IFS= read -r kc; do
+            [[ -z "$kc" ]] || search+=("$kc")
+          done < "$dir/original-keychains.txt"
+
+          quote_security() {
+            local value=$1
+            [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || return 1
+            value=${value//\\/\\\\}
+            printf '"%s"' "${value//\"/\\\"}"
+          }
+          run_security() {
+            if ! printf '%s %s\n' "$1" "$2" | security -i >/dev/null 2>&1; then
+              printf 'Signing keychain: %s failed\n' "$1" >&2
+              return 1
+            fi
+          }
+          password=$(openssl rand -hex 32)
+          kc_arg=$(quote_security "$keychain")
+          p12_arg=$(quote_security "$p12")
+          if ! passphrase=$(quote_security "$MACOS_DEVELOPER_ID_P12_PASSWORD"); then
+            printf 'The Developer ID .p12 password must be one line\n' >&2
             exit 1
           fi
-          existing=()
-          while IFS= read -r kc; do
-            if [[ -n "$kc" && "$kc" != "$SIGNING_KEYCHAIN" ]]; then
-              existing+=("$kc")
+          run_security create-keychain "-p $password $kc_arg"
+          run_security unlock-keychain "-p $password $kc_arg"
+          security set-keychain-settings -u -t 10800 "$keychain"
+
+          printf '%s' "$MACOS_DEVELOPER_ID_P12_BASE64" | base64 -D > "$p12"
+          run_security import "$p12_arg -k $kc_arg -f pkcs12 -P $passphrase -T /usr/bin/codesign"
+          rm -f "$p12"
+          run_security set-key-partition-list "-S apple-tool:,apple: -s -t private -l \"Imported Private Key\" -k $password $kc_arg"
+          unset password passphrase MACOS_DEVELOPER_ID_P12_PASSWORD MACOS_DEVELOPER_ID_P12_BASE64
+          security list-keychains -d user -s "${search[@]}"
+
+          if ! security find-identity -v -p codesigning "$keychain" | grep 'Developer ID Application:' >/dev/null; then
+            g2_sha256=F16CD3C54C7F83CEA4BF1A3E6A0819C8AAA8E4A1528FD144715F350643D2DF3A
+            if ! security find-certificate -a -Z -c 'Developer ID Certification Authority' "$keychain" 2>/dev/null | grep -Fx "SHA-256 hash: $g2_sha256" >/dev/null; then
+              curl --proto '=https' --max-time 60 -fsS https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$g2"
+              actual=$(shasum -a 256 "$g2" | awk '{print toupper($1)}')
+              if [[ "$actual" != "$g2_sha256" ]]; then
+                printf 'Developer ID G2 intermediate does not match the pinned SHA-256\n' >&2
+                exit 1
+              fi
+              security import "$g2" -k "$keychain" -t cert
+              rm -f "$g2"
             fi
-          done < "$RUNNER_TEMP/original-keychains.txt"
-          if [[ "${#existing[@]}" -gt 0 ]]; then
-            security list-keychains -d user -s "$SIGNING_KEYCHAIN" "${existing[@]}"
-          else
-            security list-keychains -d user -s "$SIGNING_KEYCHAIN"
           fi
+
+          printf '%s' "$APPLE_NOTARY_API_KEY_P8_BASE64" | base64 -D > "$p8"
+          if ! xcrun notarytool store-credentials "$NOTARY_PROFILE" --key "$p8" \
+              --key-id "$APPLE_NOTARY_API_KEY_ID" --issuer "$APPLE_NOTARY_API_ISSUER_ID" \
+              --keychain "$keychain" </dev/null >/dev/null 2>&1; then
+            printf 'Could not validate and store the App Store Connect API key\n' >&2
+            exit 1
+          fi
+          rm -f "$p8"
       - name: Developer ID sign, notarize, and staple staged macOS app bundle
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          MOBE_NOTARY_KEYCHAIN: ${{ runner.temp }}/mobe-signing/signing.keychain-db
         run: |
           set -euo pipefail
           bash scripts/build/package-macos-shell.sh \
@@ -510,23 +544,29 @@ jobs:
             --notary-profile "$NOTARY_PROFILE" \
             --source-sha "$SOURCE_SHA" \
             --out "$RUNNER_TEMP/macos-signed-stage"
-      - name: Lock signing keychain and restore user search list
+      - name: Restore user search list and delete signing credentials
+        id: cleanup_signing_credentials
         if: always()
         run: |
           set -euo pipefail
-          security lock-keychain "$SIGNING_KEYCHAIN" || true
-          if [[ -s "$RUNNER_TEMP/original-keychains.txt" ]]; then
-            orig=()
+          dir="$RUNNER_TEMP/mobe-signing"
+          [[ -d "$dir" ]] || exit 0
+          keychain="$dir/signing.keychain-db"
+          rc=0
+          if [[ -f "$dir/original-keychains.txt" ]]; then
+            set --
             while IFS= read -r kc; do
-              if [[ -n "$kc" ]]; then
-                orig+=("$kc")
-              fi
-            done < "$RUNNER_TEMP/original-keychains.txt"
-            if [[ "${#orig[@]}" -gt 0 ]]; then
-              security list-keychains -d user -s "${orig[@]}"
-            fi
+              [[ -z "$kc" ]] || set -- "$@" "$kc"
+            done < "$dir/original-keychains.txt"
+            security list-keychains -d user -s "$@" || rc=1
           fi
-      - name: Verify signed macOS artifact, run launch smokes, and collect release bundle (keychain locked)
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain" || rc=1
+          fi
+          rm -f "$keychain" "$dir/developer-id.p12" "$dir/notary.p8" "$dir/developer-id-g2.cer" "$dir/original-keychains.txt" || rc=1
+          rmdir "$dir" || rc=1
+          exit "$rc"
+      - name: Verify signed macOS artifact, run launch smokes, and collect release bundle (after credential cleanup)
         env:
           MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
         run: |
@@ -548,9 +588,6 @@ jobs:
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py emit-macos --mode formal "$RUNNER_TEMP/macos-out"
       - name: Upload signed macOS package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        env:
-          HTTP_PROXY: ''
-          HTTPS_PROXY: ''
         with:
           name: client-macos-arm64
           path: ${{ runner.temp }}/macos-out/
@@ -561,9 +598,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         timeout-minutes: 5
-        env:
-          HTTP_PROXY: ''
-          HTTPS_PROXY: ''
         with:
           name: client-macos-arm64-failure-evidence
           path: |

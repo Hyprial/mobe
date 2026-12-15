@@ -64,6 +64,14 @@ def test_check_only_signs_a_scratch_probe_asks_for_the_history_and_nothing_else(
     assert not bench.out.exists() and not bench.unfinished.exists()
 
 
+def test_check_only_uses_the_explicit_notary_keychain(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    keychain = str(bench.tmp / "signing keychain-db")
+    monkeypatch.setenv("MOBE_NOTARY_KEYCHAIN", keychain)
+    assert _check(bench) == 0, bench.evidence_json()
+    history = bench.of("notarytool-history")[0]["argv"]
+    assert history[history.index("--keychain") + 1] == keychain
+
+
 def test_check_only_discovers_the_single_identity(bench: Bench) -> None:
     assert _check(bench, "--discover-identity", identity=None) == 0
 

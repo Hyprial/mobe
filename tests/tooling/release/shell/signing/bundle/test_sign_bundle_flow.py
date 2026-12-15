@@ -196,6 +196,18 @@ def test_the_app_is_notarized_and_stapled_before_the_dmg_is_built_signed_notariz
     assert spctl[1][:5] == ["--assess", "--type", "open", "--context", "context:primary-signature"] and spctl[1][-1].endswith(DMG)
 
 
+def test_notary_calls_read_the_explicit_keychain(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    keychain = str(bench.tmp / "signing keychain-db")
+    monkeypatch.setenv("MOBE_NOTARY_KEYCHAIN", keychain)
+    assert _run(bench) == 0, bench.evidence_json()
+    for command in ("history", "submit", "wait", "log"):
+        calls = bench.of(f"notarytool-{command}")
+        assert calls, command
+        for call in calls:
+            argv = call["argv"]
+            assert argv[argv.index("--keychain") + 1] == keychain, command
+
+
 def test_the_dmg_holds_the_stapled_app_and_an_applications_link(bench: Bench) -> None:
     assert _run(bench) == 0
     image = bench.image(DMG)
