@@ -5368,6 +5368,30 @@
     }
    },
    {
+    "description": "a feed continuation cannot add a group message after its source was withdrawn",
+    "error": {
+     "code": "BLOCK_NOT_FOUND",
+     "data": {
+      "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+     },
+     "message": "this group has no matching published recap"
+    },
+    "kind": "domain-error",
+    "name": "withdrawn-feed-source",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+     "idempotencyKey": "example-post-release-tag-01",
+     "mentions": [
+      "a.workeraaaaaaaaaaaaaaaaaaaa"
+     ],
+     "message": "please tag the release",
+     "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+     "summary": "please tag the release"
+    }
+   },
+   {
     "description": "only a group id is posted to; a direct send is message.send",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -40047,6 +40071,28 @@
      "description": "the caller is not a current member of this group"
     },
     {
+     "code": "BLOCK_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "blockId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "blockId",
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "this conversation has no block with this id"
+    },
+    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
@@ -40075,6 +40121,11 @@
      "conversationId": {
       "description": "The group conversation: its g. id, also the id message.send takes.",
       "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "feedBlockId": {
+      "description": "For feed replies, require a still-published recap in this group. replyTo must name that recap or a message in its reply thread.",
+      "minLength": 1,
       "type": "string"
      },
      "from": {

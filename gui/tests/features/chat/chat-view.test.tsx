@@ -316,6 +316,38 @@ describe('Recap in the connected chat', () => {
     expect(within(card).getByText('#待办')).toBeInTheDocument();
   });
 
+  it.each(['settled', 'pending'])('uses fresh group history after leaving a %s publication', async phase => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const setPublished = vi.fn(async (params: { conversationId: string; blockId: string; published: boolean }) => {
+      await pending;
+      return {
+        status: 'accepted' as const,
+        value: { ...params, publishedBy: { id: OWNER, kind: 'user' as const, displayName: 'Owner' }, publishedAtMs: NOW },
+      };
+    });
+    const recap = { setPublished } as unknown as Parameters<typeof useChatController>[0]['recap'];
+    const { capabilities } = world({ groupHistory: async () => ({ entries: [recapEntry()], nextCursor: null }) });
+    const open = () => render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={recap} />);
+    const first = open();
+    const initial = await screen.findByRole('article', { name: 'Recap' });
+    fireEvent.click(within(initial).getByRole('button', { name: '发布到动态' }));
+    if (phase === 'settled') {
+      await act(async () => { release(); });
+      await within(initial).findByRole('button', { name: '查看动态' });
+    }
+    first.unmount();
+    open();
+    const reopened = await screen.findByRole('article', { name: 'Recap' });
+    if (phase === 'pending') {
+      expect(within(reopened).getByRole('button', { name: '发布到动态' })).toBeDisabled();
+      await act(async () => { release(); });
+    }
+    expect(within(reopened).queryByRole('button', { name: '查看动态' })).toBeNull();
+    expect(within(reopened).getByRole('button', { name: '发布到动态' })).toBeEnabled();
+    expect(setPublished).toHaveBeenCalledTimes(1);
+  });
+
   it('toggles publish and unpublish on a live recap block and links to feed by (conversationId, blockId)', async () => {
     const navigate = vi.fn();
     const toast = vi.fn();
