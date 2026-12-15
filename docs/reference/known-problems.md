@@ -1100,6 +1100,7 @@
 ## KP-061 云工作机并发全量 pytest 的中断与基线归因限制
 
 - 决定：待核实
+- 状态更新（2026-12-15）：仅就 `test_assertion_failure_still_closes_owned_daemon_application`，三次 CI 超时停在不同阶段，本地人为延迟调度可复现。首要假设为嵌套 pytest 重复预热及收尾在负载下耗尽 30 秒，尚无应用关闭阻塞证据。0.5.6.1 发布后验证缩小探针预热范围，保留 FD 检查和超时，详见[测量与修复计划](../notes/kp-061-daemon-application-cleanup-2026-12-15.md)。
 - 核实依据：#59 已修复 Lark 关闭路径，无法解释原全量中断的其他失败。需在同等资源限制下保留各分片退出原因和未完成节点。
 
 - 状态更新（2026-11-27）：Lark shutdown 中 `completion()` 在 actor 已关闭后继续重试、占住 pending custody 的问题已由 PR `#59` 修复，提交 `441f5140f2`，标题为 `fix(lark): stop retrying completions after actor closure`。该修复覆盖本条登记的 `test_shutdown_reports_blocked_process_stop_until_custody_releases` failure item。
