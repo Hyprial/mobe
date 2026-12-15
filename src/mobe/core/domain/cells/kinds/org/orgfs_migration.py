@@ -308,7 +308,7 @@ class OrgContextOrgFsBridge:
         )
         owners: dict[str, set[str]] = {}
         for info in facade.spaces():
-            org = org_from_space_name(info.name)
+            org = org_from_space_name(info.name, space_id=info.space_id)
             if org is None:
                 continue
             try:
