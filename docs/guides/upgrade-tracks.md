@@ -201,7 +201,7 @@ registry 拒收**内容不同**的同名版本文件。同一版本、**字节�
 
 - `internal`：由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进；对应的 wheel 由 `internal-publish.yml` 每日一次自动发布，Release 名称随之设为 `internal @ <构建 SHA 前 8 位>`。手工发布与 mover 赛跑的处置见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)。
 - `stable`：首次正式 v* 发布时自动建立（见 [发布规则](release-rules.md)）。
-- `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。[每日自动晋升](release-rules.md#nightly-每日准入与恢复)由 `nightly-auto.yml` 为 dev 新候选收集证据。nightly-full、最近完成的 dev push gate、E2E-004、macOS isolated E2E 四项全 PASS 后由 `release-nightly-promote.yml` 推进标签并发布 wheel。缺证则停止。
+- `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。[每日自动晋升](release-rules.md#nightly-每日准入与恢复)由 `nightly-auto.yml` 为 dev 新候选收集证据。nightly-full、覆盖候选的最新 dev push gate 成败裁决、E2E-004、macOS isolated E2E 四项全 PASS 后由 `release-nightly-promote.yml` 推进标签并发布 wheel。缺证则停止。
   不需要等待首次双绿才能跟随已发布 stable。
 
 ## 历史记录：缺省翻转（三 tag 就位后的收尾小 PR，已被 2026-12-10 规则取代）
