@@ -11,12 +11,44 @@ from mobe.kernel import AdmissionResult
 from mobe.core.app.api import (
     HarnessDelivery,
     HarnessResult,
+    HarnessResultStatus,
 )
-
 
 if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
 
+
+@dataclass(frozen=True, slots=True)
+class TurnRoute:
+    message_id: str
+    label: str
+    message: str
+
+    def matches(self, delivery: HarnessDelivery) -> bool:
+        return (
+            self.message_id == delivery.delivery_id
+            and self.label in ("done", "ask")
+            and isinstance(self.message, str)
+            and bool(self.message.strip())
+            and len(delivery.message_ids) <= 1
+            and not delivery.workflow
+            and not delivery.hook_request
+            and not delivery.notice
+        )
+
+
+def completed_turn(
+    delivery: HarnessDelivery, output: str, choice: TurnRoute | None
+) -> HarnessResult:
+    route = choice if isinstance(choice, TurnRoute) and choice.matches(delivery) else None
+    return HarnessResult(
+        delivery.delivery_id,
+        delivery.recipient,
+        HarnessResultStatus.COMPLETED,
+        output=route.message if route else output,
+        route_label=route.label if route else None,
+        route_outcome="next" if route else "done",
+    )
 
 
 #: Observer seam for turn failures, with the worker's spec context attached

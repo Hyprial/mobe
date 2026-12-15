@@ -46,6 +46,7 @@ from mobe.core.runtime.harness.streaming.protocol import (
     _TURN_FAILURE_OBSERVER_QUEUE_MAX,
     _TURN_CONDITION_EVENTS,
     ProgressObservation,
+    completed_turn,
     TurnClient,
     TurnClientFactory,
     TurnStartedObserver,
@@ -317,6 +318,8 @@ class SequentialTurnProcess(
                     error=result.error,
                     failure_code=result.failure_code,
                     message_ids=result.message_ids,
+                    route_label=result.route_label if result.status == "completed" else None,
+                    route_outcome="next" if result.status == "completed" and result.route_label else "done",
                 )
                 for result in self._turn_runtime.drain_results(limit)
             )
@@ -734,6 +737,7 @@ class SequentialTurnProcess(
                                     output=result.output,
                                     error=result.error,
                                     failure_code=result.failure_code,
+                                    route_label=result.route_label,
                                 ),
                             )
                             if completion_admission is not PortAdmission.ACCEPTED:
@@ -925,6 +929,7 @@ class SequentialTurnProcess(
             self, client: TurnClient, delivery: HarnessDelivery
         ) -> HarnessResult:
             output = ""
+            route = None
             is_error = False
             provider_error: str | None = None
             explicit_failure_code: str | None = None
@@ -934,6 +939,7 @@ class SequentialTurnProcess(
                 value = getattr(message, "result", None)
                 if isinstance(value, str):
                     output = value
+                    route = getattr(message, "route", None)
                     is_error = bool(getattr(message, "is_error", False))
                     candidate = getattr(message, "provider_error", None)
                     provider_error = (
@@ -972,12 +978,7 @@ class SequentialTurnProcess(
                     error=f"{self.label} response ended without a terminal result",
                     failure_code="HARNESS_TRANSIENT_FAILURE",
                 )
-            return HarnessResult(
-                delivery.delivery_id,
-                delivery.recipient,
-                HarnessResultStatus.COMPLETED,
-                output=output,
-            )
+            return completed_turn(delivery, output, route)
 
 
 # Compatibility name retained for every existing Pi/Claude/Codex/DSH caller.
