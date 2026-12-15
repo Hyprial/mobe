@@ -2,7 +2,7 @@
 // source: contract/daemon-request/openapi.json (HTTP-exposed declarations)
 // digest: sha256:a182f0908f49ae4553181b7f8839468255965a46ba62a420bd59caf709994541
 // openapi: 3.1.0
-// methods: 153
+// methods: 154
 
 export interface AdapterAuthorizationBeginParams {
   capabilities: Array<"chat-read" | "group-history" | "message-resources" | "message-send" | "quote-fetch" | "reaction-write" | "receive-group-mention" | "receive-p2p">;
@@ -2103,6 +2103,14 @@ export interface UserProviderLogoutResult {
   keyId?: string;
   provider: string;
   state: "removed";
+}
+
+export interface UserProviderModelsParams {
+  harness: "claude" | "codex" | "jev" | "pi";
+}
+
+export interface UserProviderModelsResult {
+  models: Array<{ context?: number; icon?: string; id: string; kind: "group" | "model"; label?: string; name: string; output?: number; provider?: string }>;
 }
 
 export interface UserProviderSetEnabledParams {
@@ -29972,6 +29980,62 @@ export const methodMetadata = {
     },
     "mutates": true,
     "retry": "never",
+    "state": "unknown"
+  },
+  'user.provider.models': {
+    "errors": [
+      {
+        "code": "CALLER_NOT_AUTHORIZED",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "DAEMON_ERROR",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "INVALID_ARGUMENT",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "MODEL_AUTH_UNAVAILABLE",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "MODEL_CONFIGURATION_CONFLICT",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "MODEL_UPSTREAM_ERROR",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "SERVICE_UNAVAILABLE",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "SUBMIT_OUTCOME_UNKNOWN",
+        "dataSchema": null,
+        "description": ""
+      },
+      {
+        "code": "TARGET_NOT_FOUND",
+        "dataSchema": null,
+        "description": ""
+      }
+    ],
+    "identity": {
+      "mode": "none",
+      "param": null
+    },
+    "mutates": false,
+    "retry": "safe",
     "state": "unknown"
   },
   'user.provider.setEnabled': {

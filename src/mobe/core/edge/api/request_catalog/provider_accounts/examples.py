@@ -15,6 +15,14 @@ _WAITING = {
     "userCode": "AB-CD",
 }
 _EXAMPLES = {
+    "models": (
+        {"harness": "pi"},
+        {"models": [
+            {"kind": "group", "id": "group/work", "name": "Work"},
+            {"kind": "model", "id": "example/demo", "name": "Demo", "context": 8192,
+             "provider": "example", "label": "Example API", "icon": "deepseek-color"},
+        ]},
+    ),
     "list": (
         {},
         {
@@ -240,6 +248,13 @@ def examples(action, params, result):
                 reason="The catalog can be empty.",
             )
         )
+    elif action == "models":
+        cases.append(
+            MethodExample(
+                "empty", "empty", "No selectable models.", params, result={"models": []},
+                reason="The gateway may have no compatible models.",
+            )
+        )
     elif action == "catalog":
         cases.append(
             MethodExample(
@@ -255,7 +270,7 @@ def examples(action, params, result):
         "user.provider." + action,
         cases=tuple(cases),
         empty_not_applicable=None
-        if action in ("list", "catalog")
+        if action in ("list", "catalog", "models")
         else "A successful operation has a receipt.",
     )
 

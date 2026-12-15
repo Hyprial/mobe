@@ -215,7 +215,7 @@ describe('AgentEditView', () => {
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
   });
 
-  it('uses a text model ID field and shows the current binding while editing Jev', () => {
+  it('chooses a listed decision model and keeps the current binding visible while editing Jev', async () => {
     const onSetModel = vi.fn();
     const onSetModelMode = vi.fn();
     inShell(<AgentEditView model={model({
@@ -226,14 +226,71 @@ describe('AgentEditView', () => {
         active: { harness: 'pi', mode: 'interactive', model: 'group/previous' },
         saveBlocked: null,
       },
-    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode })} />);
+    })} actions={actions({ onSetHarnessKind: vi.fn(), onSetModel, onSetModelMode,
+      readModelChoices: vi.fn(async () => [{ kind: 'model' as const, id: 'typesafe/jev-latest', name: 'Jev', provider: 'typesafe', label: 'TypeSafe' }]),
+    })} />);
     const dialog = within(screen.getByRole('dialog', { name: 'harness 成员 lead' }));
-    fireEvent.change(dialog.getByRole('textbox', { name: '模型 ID' }), { target: { value: '  typesafe/jev-latest  ' } });
-    expect(onSetModel).toHaveBeenCalledWith('lead', '  typesafe/jev-latest  ');
+    expect(dialog.queryByRole('textbox', { name: '模型 ID' })).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    fireEvent.click(await dialog.findByRole('button', { name: /typesafe\/jev-latest/ }));
+    expect(onSetModel).toHaveBeenCalledWith('lead', 'typesafe/jev-latest');
     expect(dialog.getByText('当前绑定 · Pi · interactive · group/previous')).toBeInTheDocument();
     fireEvent.keyDown(dialog.getByRole('combobox', { name: '运行方式' }), { key: 'Enter' });
     expect(screen.getByRole('option', { name: 'headless' })).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'interactive' })).toBeNull();
+  });
+
+  it('filters by complete model ID and selects a group without editing a service or publishing', async () => {
+    const onSetModel = vi.fn();
+    const onPublish = vi.fn();
+    const onOpenDevice = vi.fn();
+    const readModelChoices = vi.fn(async () => [
+      { kind: 'group' as const, id: 'auto/demo', name: 'Demo' },
+      { kind: 'model' as const, id: 'one/demo', name: 'Demo', provider: 'one', label: 'One', context: 8192 },
+      { kind: 'model' as const, id: 'two/demo', name: 'Demo', provider: 'two', label: 'Two' },
+    ]);
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: '' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, readModelChoices, onOpenDevice, onPublish })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    expect(readModelChoices).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: '选择模型' }));
+    expect(await dialog.findByText('one/demo')).toBeVisible();
+    expect(dialog.getByText('上下文 8,192')).toBeVisible();
+    const search = dialog.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'auto/' } });
+    expect(dialog.queryByText('one/demo')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: /auto\/demo/ }));
+    expect(onSetModel).toHaveBeenCalledWith('lead', 'auto/demo');
+    expect(dialog.queryByRole('textbox')).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '去配置模型服务商' }));
+    expect(onOpenDevice).toHaveBeenCalledOnce();
+    expect(onPublish).not.toHaveBeenCalled();
+  });
+
+  it('keeps failed, empty and stale catalogs separate and never posts a typed query', async () => {
+    const onSetModel = vi.fn();
+    const readModelChoices = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ kind: 'group', id: 'group/new', name: 'New' }]);
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      modelEditor: { selection: { harness: 'pi', mode: 'headless', model: 'group/old' }, active: null, saveBlocked: null },
+    })} actions={actions({ onSetModel, readModelChoices })} />);
+    const dialog = within(screen.getByRole('dialog'));
+    fireEvent.click(dialog.getByRole('button', { name: /切换模型/ }));
+    expect(await dialog.findByText('模型目录读取失败。')).toBeVisible();
+    fireEvent.click(dialog.getByText('刷新模型'));
+    expect(await dialog.findByText('当前引擎没有可用模型。')).toBeVisible();
+    fireEvent.click(dialog.getByText('刷新模型'));
+    expect(await dialog.findByText(/当前选择已不在/)).toBeVisible();
+    const search = dialog.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'arbitrary' } });
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(dialog.getByText('没有匹配的模型')).toBeVisible();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(dialog.getByRole('button', { name: /切换模型/ })).toHaveFocus();
   });
 
   it('disables the publish button and explains an unavailable Cell', () => {

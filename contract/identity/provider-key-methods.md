@@ -2,6 +2,8 @@
 
 ## Model account requests
 
+`user.provider.models` accepts only `{harness}` for a local operator and returns `{models}` without accounts, key references or configuration. For Claude Code (`claude`), Codex and Pi the daemon intersects the current gateway's visible IDs with enabled, ready, exposed chat models and listed groups. It preserves the complete ID including any group prefix. Jev only receives instance-qualified entries from the decision catalog. Reading the list performs no upstream inference. The action of selecting a model edits the member draft. Publication still uses `agent.model.configure` and revalidates the selection. A successful empty list and an unavailable gateway are distinct outcomes.
+
 `user.provider.list` returns the gateway's provider IDs, account and key references, and their enabled state. Each row may also include `icon`, a Magpie built-in icon name matching `^[a-z0-9][a-z0-9-]{0,63}$`. The daemon omits missing, generic and malformed names, custom file references and source URLs. Clients resolve names against bundled assets only and fall back to the provider initial when an icon is unavailable. The name has no effect on identity or permissions.
 
 `user.provider.catalog` allows a local operator on a serving daemon to read the directory. It accepts `{}` and returns `{choices, capabilities}`. Both lists are required. Their rows are closed objects with all fields required. An optional boolean `includeDirectory` requests display metadata from the same management read. Omission or false keeps the original response.

@@ -308,6 +308,8 @@ import type {
   UserProviderLoginStatusResult,
   UserProviderLogoutParams,
   UserProviderLogoutResult,
+  UserProviderModelsParams,
+  UserProviderModelsResult,
   UserProviderSetEnabledParams,
   UserProviderSetEnabledResult,
   WorkflowListParams,
@@ -1044,6 +1046,10 @@ export function createGeneratedClient(transport: Pick<HttpTransport, 'invoke'>) 
         /** user.provider.logout; state: unknown; mutates: true; retry: never. */
         logout(params: UserProviderLogoutParams, options?: RequestOptions) {
           return transport.invoke<UserProviderLogoutResult>('user.provider.logout', params, { ...options, retry: 'never' });
+        },
+        /** user.provider.models; state: unknown; mutates: false; retry: safe. */
+        models(params: UserProviderModelsParams, options?: RequestOptions) {
+          return transport.invoke<UserProviderModelsResult>('user.provider.models', params, { ...options, retry: 'safe' });
         },
         /** user.provider.setEnabled; state: unknown; mutates: true; retry: never. */
         setEnabled(params: UserProviderSetEnabledParams, options?: RequestOptions) {

@@ -109,10 +109,16 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
   let ports = byAccess.get(input.methodAccess);
   if (!ports) {
     const edit = buildEditPorts(input.client, input.methodAccess);
+    const choices = input.client.user?.provider?.models;
     ports = {
       edit,
       panel: buildPanelPorts(input.client, input.methodAccess, edit),
-      model: createModelBindingPorts(input.client.agent?.model, input.methodAccess),
+      model: {
+        ...createModelBindingPorts(input.client.agent?.model, input.methodAccess),
+        ...(typeof choices === 'function' && accessRefusal(input.methodAccess, 'user.provider.models') === null ? {
+          readModelChoices: async (harness, signal) => (await choices({ harness }, { signal })).models,
+        } : {}),
+      },
       drafts: draftStoreFor(input.client),
     };
     byAccess.set(input.methodAccess, ports);

@@ -20405,6 +20405,120 @@
         }
       ]
     },
+    "user.provider.models": {
+      "path": "/daemon/request/user.provider.models",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          }
+        ],
+        "properties": {
+          "harness": {
+            "enum": [
+              "claude",
+              "codex",
+              "pi",
+              "jev"
+            ]
+          }
+        },
+        "required": [
+          "harness"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "harness": "pi"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "harness": "pi"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "harness": "pi"
+          }
+        },
+        {
+          "description": "No selectable models.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {
+            "harness": "pi"
+          },
+          "reason": "The gateway may have no compatible models.",
+          "result": {
+            "models": []
+          }
+        }
+      ]
+    },
     "user.provider.setEnabled": {
       "path": "/daemon/request/user.provider.setEnabled",
       "paramsSchema": {

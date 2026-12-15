@@ -223,6 +223,73 @@ def _directory_preset(ident, row):
     return preset
 
 
+def _member_choice(entry, ident, model, *, full_id=None):
+    choice = {
+        "kind": "model",
+        "id": full_id or f"{ident}/{model['id']}",
+        "provider": ident,
+        "label": _display(entry.get("name"), ident),
+        "name": _display(model.get("name"), model["id"]),
+        **_limits(model),
+    }
+    icon = entry.get("icon")
+    if isinstance(icon, str) and icon != "generic" and _ICON_NAME.fullmatch(icon):
+        choice["icon"] = icon
+    return choice
+
+
+def _selection_rows(state):
+    if not isinstance(state, dict) or state.get("fileError"):
+        raise ModelProviderError("gateway_response")
+    available = {}
+    seen = set()
+    for row in _rows(state, "providers"):
+        ident = row.get("id")
+        if not _valid_id(ident) or ident in seen:
+            raise ModelProviderError("gateway_response")
+        seen.add(ident)
+        if not _flag(row, "off") and _flag(row, "ready"):
+            available[ident] = row
+    return available
+
+
+def _decision_choices(state, available):
+    options = {}
+    for model in _rows(state, "deciders"):
+        ident = _text(model, "provider")
+        model_id = _text(model, "id")
+        if ident in available and model_id.startswith(ident + "/") and re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", model_id
+        ):
+            options[model_id] = _member_choice(available[ident], ident, model, full_id=model_id)
+    return list(options.values())
+
+
+def _chat_choices(state, available, visible):
+    candidates = {}
+    metadata = state.get("gateway")
+    if isinstance(metadata, dict) and "groups" in metadata:
+        groups = _directory_models(metadata["groups"], groups=True)
+        if groups is None:
+            raise ModelProviderError("gateway_response")
+        for group in groups:
+            candidates[group["id"]] = {"kind": "group", **group}
+    for ident, row in available.items():
+        if row.get("unlisted") or row.get("noModels") or row.get("switchOnly"):
+            continue
+        models = _directory_models(row.get("models"))
+        if models is None:
+            raise ModelProviderError("gateway_response")
+        for model in models:
+            if not model["on"] or model.get("noAPI"):
+                continue
+            choice = _member_choice(row, ident, model)
+            if choice["id"] in candidates:
+                raise ModelProviderError("gateway_response")
+            candidates[choice["id"]] = choice
+    return [candidates[ident] for ident in dict.fromkeys(visible) if ident in candidates]
+
+
 def _operation_path(operation_id):
     if not _FLOW_ID.fullmatch(operation_id):
         raise ModelProviderError("invalid_operation")
@@ -329,6 +396,16 @@ class MagpieAccounts:
     def _project(cls, state, provider):
         providers, agents, _ = cls._project_rows(state, provider)
         return providers, agents
+
+    def model_choices(self, harness):
+        if harness not in ("pi", "claude", "codex", "jev"):
+            raise ModelProviderError("invalid_target")
+        session = self._management.open_session()
+        state = session.request("providers")
+        available = _selection_rows(state)
+        if harness == "jev":
+            return {"models": _decision_choices(state, available)}
+        return {"models": _chat_choices(state, available, session.visible_models)}
 
     def catalog(self, *, include_directory=False):
         with self._policy.guard():

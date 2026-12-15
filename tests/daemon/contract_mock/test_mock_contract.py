@@ -16,6 +16,7 @@ from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 PROVIDER_KEY_METHODS = (
     "user.provider.setEnabled",
     "user.provider.catalog",
+    "user.provider.models",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 

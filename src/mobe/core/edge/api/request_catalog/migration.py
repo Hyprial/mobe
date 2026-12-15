@@ -231,6 +231,7 @@ MIGRATED_METHODS = frozenset(
         'user.profile.get',
         'user.profile.set',
         'user.provider.catalog',
+        'user.provider.models',
         'user.provider.list',
         'user.provider.login',
         'user.provider.logout',

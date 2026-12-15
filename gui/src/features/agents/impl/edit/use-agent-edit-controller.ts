@@ -915,10 +915,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         });
       },
       ...(canEditSelectedModel ? {
+        readModelChoices: input.modelPorts?.readModelChoices,
         onSetHarnessKind: (ref: string, harness: string) => {
           if (!isModelHarness(harness)) return;
           updateModel(ref, (selection) => {
-            const model = selection?.model ?? '';
+            const model = selection?.harness === harness ? selection.model : '';
             return harness === 'jev' ? { harness, model, mode: 'headless' } : { harness, model, mode: selection?.mode ?? 'headless' };
           });
         },

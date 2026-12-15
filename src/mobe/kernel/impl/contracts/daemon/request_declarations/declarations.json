@@ -12691,6 +12691,82 @@
     }
    }
   ],
+  "user.provider.models": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "harness": "pi"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "harness": "pi"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "harness": "pi"
+    }
+   },
+   {
+    "description": "No selectable models.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "harness": "pi"
+    },
+    "reason": "The gateway may have no compatible models.",
+    "result": {
+     "models": []
+    }
+   }
+  ],
   "user.provider.setEnabled": [
    {
     "description": "Local operator request.",
@@ -88543,6 +88619,151 @@
     "type": "object"
    },
    "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "user.provider.models",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "harness": {
+      "enum": [
+       "claude",
+       "codex",
+       "pi",
+       "jev"
+      ]
+     }
+    },
+    "required": [
+     "harness"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "models": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "context": {
+         "maximum": 9007199254740991,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "icon": {
+         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+         "type": "string"
+        },
+        "id": {
+         "maxLength": 641,
+         "minLength": 1,
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "model",
+          "group"
+         ]
+        },
+        "label": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "name": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "output": {
+         "maximum": 9007199254740991,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "provider": {
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "kind"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "models"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
   },
   {
    "audience": [

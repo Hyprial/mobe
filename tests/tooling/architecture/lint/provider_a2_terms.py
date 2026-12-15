@@ -52,6 +52,7 @@ _ACCOUNT_TERMS = {
     ),
     f"{_CATALOG}/migration.py": (
         "'user.provider.catalog',",
+        "'user.provider.models',",
         "'user.provider.setEnabled',",
         *(f"'user.provider.login.{action}'," for action in ("status", "callback", "cancel")),
     ),
@@ -61,6 +62,7 @@ _ACCOUNT_TERMS = {
     ),
     _ACCOUNT_REQUESTS: (
         '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),',
+        '"user.provider.models": (PICKER, MODEL_CHOICES),',
         '"user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),',
         '"managed_provider": (',
         '"user.provider.login": (',
