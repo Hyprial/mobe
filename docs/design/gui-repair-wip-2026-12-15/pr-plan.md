@@ -14,7 +14,7 @@
 
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
-| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 暂缓 · #902 已复现，需先核对原问的目标设备和回信权限，不能将选定设备推送视为已收到会话 |
+| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 已恢复调查 · 在 #965 复现原问已确认、回信滞留。核对原会话返回资格。 |
 | [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 暂缓实施 · 现有推送不提供双端历史。保留验证，核对可授权的用户收件路径 |
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
@@ -22,14 +22,14 @@
 | [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 首跳失败记录 #961 合入 `398c6a936`。完成转交与求助两项仍待复验。 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 已归档 · #950 `f55f5b26a` 合并后原窗口与 221 项通过，后继 #951 相关文件相同，dev CI 与 Windows 通过 |
 | [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已归档 · #952 合入 `ceac2ceb7`，本机 37、226、2 项复验，后继 #962 的 dev CI 通过。 |
-| [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | #954 合入 `223ebf443`，在 `398c6a936` 复验通过，待 dev CI。 |
-| [GUI26](#gui26) | P1 · 刷新组织名册、设备数及准入提示 | [O08.1](../../notes/gui-repair-2026-12-15/README.md#op-o08-1)、[O11.11](../../notes/gui-repair-2026-12-15/README.md#op-o11-11)、[V13.8](../../notes/gui-repair-2026-12-15/README.md#op-v13-8)、[V13.3](../../notes/gui-repair-2026-12-15/README.md#op-v13-3) | 无 | `fix/gui-org-roster` | #957 合入 `c11c1f6ec`，在 `398c6a936` 复验通过，待 dev CI。 |
-| [GUI27](#gui27) | P1 · 新建 Agent 后在新对话中找到它 | [C04.1](../../notes/gui-repair-2026-12-15/README.md#op-c04-1) | 无 | `fix/gui-chat-targets` | #959 合入 `611acdd6c`，同页新对话已复验，待 dev CI。 |
-| [GUI28](#gui28) | P1 · 重开群面板读取最新成员 | [G11.1](../../notes/gui-repair-2026-12-15/README.md#op-g11-1) | 无 | `fix/gui-group-members` | #960 合入 `0a583e785`，成员变化已复验，待 dev CI。 |
-| [GUI29](#gui29) | P1 · 切换会话保留小结模式和标签 | [C13.2](../../notes/gui-repair-2026-12-15/README.md#op-c13-2)、[C13.3](../../notes/gui-repair-2026-12-15/README.md#op-c13-3) | 无 | `fix/gui-recap-draft` | 已交协调者 · #965 `289184e98` 独审和 CI 通过，移动端相同提交重跑通过。 |
-| [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | #966 `6533ac827` 实测新引用摘录跟随编辑，保留历史旧引用，已送审。 |
-| [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | 已取卡 · 核对旧页续写与群内发布标志。 |
-| [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | #964 `613d87ec6` 首跳修复通过独审，等待 CI。原成员自主回信仍失败。 |
+| [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | 已归档 · #954 合入 `223ebf443`，在 `398c6a936` 复验和 dev CI 通过。 |
+| [GUI26](#gui26) | P1 · 刷新组织名册、设备数及准入提示 | [O08.1](../../notes/gui-repair-2026-12-15/README.md#op-o08-1)、[O11.11](../../notes/gui-repair-2026-12-15/README.md#op-o11-11)、[V13.8](../../notes/gui-repair-2026-12-15/README.md#op-v13-8)、[V13.3](../../notes/gui-repair-2026-12-15/README.md#op-v13-3) | 无 | `fix/gui-org-roster` | 已归档 · #957 合入 `c11c1f6ec`，在 `398c6a936` 复验和 dev CI 通过。 |
+| [GUI27](#gui27) | P1 · 新建 Agent 后在新对话中找到它 | [C04.1](../../notes/gui-repair-2026-12-15/README.md#op-c04-1) | 无 | `fix/gui-chat-targets` | 已归档 · #959 合入 `611acdd6c`，新对话复验和 dev CI 通过。 |
+| [GUI28](#gui28) | P1 · 重开群面板读取最新成员 | [G11.1](../../notes/gui-repair-2026-12-15/README.md#op-g11-1) | 无 | `fix/gui-group-members` | 已归档 · #960 合入 `0a583e785`，群成员复验和 dev CI 通过。 |
+| [GUI29](#gui29) | P1 · 切换会话保留小结模式和标签 | [C13.2](../../notes/gui-repair-2026-12-15/README.md#op-c13-2)、[C13.3](../../notes/gui-repair-2026-12-15/README.md#op-c13-3) | 无 | `fix/gui-recap-draft` | #965 合入 `3e438e643`，两档宽度重验通过，等待 dev CI。 |
+| [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | #966 `6533ac827` 独审和 CI 通过，已交协调者。 |
+| [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | #967 `41178494d` 两档宽度下架和普通群引用通过，独审通过。 |
+| [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | #964 `613d87ec6` 已交协调者。首跳通过，回信和转交仍需单验。 |
 
 ## 各批交付要求
 
