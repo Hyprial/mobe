@@ -59,6 +59,7 @@ export interface AgentPanelSource {
   readonly tab: AgentPanelTab;
   readonly library: LibraryState | null;
   readonly toggling: boolean | null;
+  readonly onlineEntry?: string | null;
   readonly rename: { readonly value: string; readonly busy: boolean } | null;
   readonly now: number;
 }
@@ -178,7 +179,7 @@ function libraryOf(library: LibraryState | null, now: number): AgentPanelViewMod
 /** The panel's view model; pure, so the same source always gives the same rows and labels. */
 export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelViewModel {
   const title = source.row?.displayName || source.row?.actor || source.agentId;
-  const running = runningOf(source.row);
+  const running = source.onlineEntry ? true : runningOf(source.row);
   const tabs: readonly AgentPanelTab[] = source.library ? ['library', 'settings'] : ['settings'];
   const tab = source.library?.status === 'refused' ? 'settings' : (tabs.includes(source.tab) ? source.tab : 'settings');
   return {
@@ -187,7 +188,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     title,
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
-    statusLine: statusLineOf(running),
+    statusLine: source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
     tab,
     tabs,
     enabled: { checked: source.toggling ?? running === true, busy: source.toggling !== null },
