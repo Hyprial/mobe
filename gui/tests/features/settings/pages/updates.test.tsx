@@ -26,6 +26,9 @@ function status(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStat
   return {
     active: false,
     autoUpgradeEnabled: true,
+    installKind: 'script',
+    track: 'nightly',
+    supportedTracks: ['stable', 'nightly', 'internal'],
     environmentPathDigest: 'digest',
     lastExitCode: 0,
     lastRun: null,

@@ -27,7 +27,9 @@ def test_scheduler_read_uses_existing_handler():
            'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
            'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None}
     class App(_IpcDispatchMixin):
-        _autoupdate = SimpleNamespace(status=lambda: dict(row))
+        _autoupdate = SimpleNamespace(settings=SimpleNamespace(read=lambda: {
+            "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
+        }), status=lambda: dict(row))
     app = App()
     result = autoupdate_status(app, {})
     assert result == app._ipc_autoupdate_status()
