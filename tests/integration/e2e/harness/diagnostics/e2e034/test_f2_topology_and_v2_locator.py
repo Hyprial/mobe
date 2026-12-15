@@ -389,7 +389,7 @@ def test_segment_s1_same_uid_root_and_inherited_child_owner_and_non_owner_and_co
 
             def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
                 if args[:2] == ("org", "create"):
-                    root_name_box[0] = args[2]
+                    root_name_box[0] = f"group-{ROOT_UUID}"
                     joined_root.add(self.name)
                     members_root[f"user:{owner_by_daemon[self.name]}"] = {
                         "space_id": ROOT_UUID,
@@ -452,7 +452,7 @@ def test_segment_s1_same_uid_root_and_inherited_child_owner_and_non_owner_and_co
                 return {"orgs": rows}
             if method == "org.create":
                 assert params.get("parent") == root_name_box[0]
-                child_name_box[0] = str(params["org"])
+                child_name_box[0] = f"group-{CHILD_UUID}"
                 joined_child.add(daemon.name)
                 members_child[f"user:{owner_by_daemon[daemon.name]}"] = {
                     "space_id": CHILD_UUID,
@@ -881,7 +881,7 @@ def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawa
 
         def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
-                root_name[0] = args[2]
+                root_name[0] = f"group-{ROOT_UUID}"
                 active_root.add(self.name)
                 _sync_stores()
                 return {"ok": True, "devicePublished": True, "spaceId": ROOT_UUID}
@@ -902,7 +902,7 @@ def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawa
         if method == "org.list":
             return {"orgs": [{"org": root_name[0], "spaceId": ROOT_UUID}] if daemon.name in active_root else []}
         if method == "org.create":
-            return {"org": params["org"], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": ROOT_UUID, "devicePublished": True}
+            return {"org": f"group-{CHILD_UUID}", "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": ROOT_UUID, "devicePublished": True}
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.delete":
@@ -971,3 +971,15 @@ def test_s5a_fail_first_controls_reject_missing_or_mismatched_issuance_withdrawa
     dumped = json.dumps(runner["redact_structure"](evidence, protected))
     for secret in (req_id, other_req_id, op_id, inv_id, reply_ct, ROOT_UUID, other_uuid, "secret-invite-token-9001"):
         assert secret not in dumped
+
+
+def test_identity_lookup_does_not_select_the_first_duplicate_name() -> None:
+    lookup = runpy.run_path(str(TOPOLOGY))["read_org_list_row"]
+    left = {"org": f"group-{ROOT_UUID}", "spaceId": ROOT_UUID, "name": "Shared"}
+    right = {"org": f"group-{CHILD_UUID}", "spaceId": CHILD_UUID, "name": "Shared"}
+
+    def request(*_args):
+        return {"orgs": [left, right]}
+
+    assert lookup(None, org_name="Shared", space_id=CHILD_UUID, request_fn=request) == right
+    assert lookup(None, org_name="Shared", request_fn=request) is None

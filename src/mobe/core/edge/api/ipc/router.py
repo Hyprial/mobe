@@ -61,6 +61,7 @@ _IPC_STATS_METHODS = frozenset(
         "agent.secret.list",
         "agent.secret.revoke",
         "agent.unblock",
+        "autoupdate.configure",
         "autoupdate.status",
         "autoupdate.trigger",
         "daemon.catalog",
@@ -98,6 +99,7 @@ _IPC_STATS_METHODS = frozenset(
         "org.network",
         "org.publish",
         "org.remove",
+        "org.rename",
         "org.repair",
         "orgfs.create",
         "orgfs.checkout",
@@ -598,6 +600,7 @@ class _IpcDispatchMixin:
             ).hexdigest(),
             "schedule": [{"hour": hour, "minute": minute} for hour, minute in SCHEDULE],
             **self._autoupdate.status(),
+            **self._autoupdate.settings.read(),
         }
 
     def _ipc_autoupdate_trigger(self) -> Any:

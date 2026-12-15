@@ -447,9 +447,9 @@ def main() -> int:
             sessions = worker_sessions(session_log, set(agents.values()))
             cast = Cast(daemon, agents, sessions)
             org = f"group-e2e018-{uuid4().hex[:8]}"
-            daemon.command(
+            org = daemon.command(
                 "org", "create", org, "--json", exits=(0, 1)
-            )
+            )["org"]
             for name in CAST:
                 daemon.command("org", "acl", "grant", org, name, "--json")
             machine = daemon.node_id

@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from time import sleep
 
 from internal_publish import GH_ERRORS, SHA, PublishError, gh, repo, report, wait_for
 from internal_track import require_dev_history
@@ -16,6 +17,7 @@ from release_tracks import TrackError, Tracks
 
 PROMOTER = "release-nightly-promote.yml"
 ERRORS = (PublishError, TrackError, *GH_ERRORS)
+GATE_READS = 46
 
 
 def record(line: str) -> None:
@@ -59,6 +61,21 @@ def wait_for_evidence(ids: dict[str, int], candidate: str) -> bool:
     return success
 
 
+def wait_for_gate(tracks: Tracks, candidate: str) -> bool:
+    """Wait up to 45 one-minute intervals for coverage, never retry a failure."""
+
+    for attempt in range(GATE_READS):
+        check = dev_gate(tracks, candidate)
+        if check["verdict"] not in ("MISSING", "NOT-COVERED"):
+            return passed(GATE, check)
+        if attempt == 0:
+            record(f"Waiting for `{GATE}` to cover `{candidate}`")
+        if attempt + 1 < GATE_READS:
+            sleep(60)
+    record(f"FAIL `{GATE}` timed out after {GATE_READS} checks ({check['detail']})")
+    return False
+
+
 def mode() -> str:
     if os.environ.get("GITHUB_REF") != "refs/heads/dev":
         raise PublishError("nightly requires dev")
@@ -90,7 +107,7 @@ def main() -> int:
         if not wait_for_evidence(ids, candidate):
             return 1
         item = GATE
-        if not passed(GATE, dev_gate(tracks, candidate)):
+        if not wait_for_gate(tracks, candidate):
             return 1
         item = PROMOTER
         run_id = dispatch(PROMOTER, candidate, dry_run=dry, evidence=json.dumps(ids))

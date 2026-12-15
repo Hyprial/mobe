@@ -45,6 +45,8 @@ def chain(hub, monkeypatch):
         return json.dumps({"workflow_run_id": (IDS | {PROMOTE: 105})[workflow]})
 
     monkeypatch.setattr(auto, "gh", dispatch)
+    monkeypatch.setattr(auto, "sleep", lambda seconds: None)
+    monkeypatch.setattr(auto, "GATE_READS", 3)
     monkeypatch.setenv("GITHUB_REF", "refs/heads/dev")
     monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
     monkeypatch.setenv("GITHUB_SHA", candidate)
@@ -191,3 +193,78 @@ def test_gate_with_missing_run_id_is_not_evidence(chain):
     del github.listings["gate.yml"][0]["id"]
     assert auto.main() != 0
     assert "gate.yml" in summary_of(files) and PROMOTE not in dict(github.dispatches)
+
+
+@pytest.mark.parametrize("result", ["success", "failure"])
+def test_newest_covering_result_survives_cancellations_and_unrelated_heads(chain, result):
+    auto, promoter, github, local, files, candidate = chain
+    gate = github.listings["gate.yml"][0]
+    github.listings["gate.yml"] = [
+        gate | {"id": 110, "conclusion": "cancelled"},
+        gate | {"id": 109, "status": "in_progress", "conclusion": None},
+        gate | {"id": 108, "conclusion": "skipped"},
+        gate | {"id": 107, "conclusion": "failure", "head_sha": local[2][0]},
+        gate | {"id": 106, "conclusion": result},
+        gate | {"id": 102, "conclusion": "success"},
+    ]
+    assert auto.main() == int(result == "failure")
+    assert (PROMOTE in dict(github.dispatches)) == (result == "success")
+    assert promoter.main(["admit", candidate, "--evidence", json.dumps(IDS)]) == int(result == "failure")
+    assert summary_of(files).count("`gate.yml` run=106") == 2
+
+
+@pytest.mark.parametrize("final", ["success", "failure", None])
+def test_waits_for_covering_verdict_with_a_deadline_and_stops_on_failure(chain, monkeypatch, final):
+    auto, _, github, local, files, _ = chain
+    gate = github.listings["gate.yml"][0]
+    github.listings["gate.yml"] = [
+        gate | {"id": 108, "conclusion": "cancelled"},
+        gate | {"id": 107, "head_sha": local[2][0]},
+    ]
+    sleeps = []
+
+    def tick(seconds):
+        sleeps.append(seconds)
+        assert len(sleeps) <= 2
+        if final:
+            github.listings["gate.yml"].insert(0, gate | {"id": 109, "conclusion": final})
+
+    monkeypatch.setattr(auto, "sleep", tick)
+    assert auto.main() == int(final != "success")
+    assert sleeps == ([60] if final else [60, 60])
+    assert (PROMOTE in dict(github.dispatches)) == (final == "success")
+    assert ("run=109" if final else "timed out") in summary_of(files)
+
+
+def test_covering_failure_does_not_wait_for_a_newer_pending_run(chain, monkeypatch):
+    auto, _, github, _, files, _ = chain
+    gate = github.listings["gate.yml"][0]
+    github.listings["gate.yml"] = [
+        gate | {"id": 111, "status": "in_progress", "conclusion": None},
+        gate | {"id": 110, "conclusion": "failure"},
+        gate,
+    ]
+    monkeypatch.setattr(auto, "sleep", lambda seconds: pytest.fail("waited on red"))
+    assert auto.main() == 1
+    assert "FAIL (RED) `gate.yml` run=110" in summary_of(files)
+    assert PROMOTE not in dict(github.dispatches)
+
+
+def test_cancelled_page_cannot_hide_a_covering_failure(chain, monkeypatch):
+    auto, promoter, github, _, files, _ = chain
+    gate = github.listings["gate.yml"][0]
+    gh = promoter.gh
+
+    def paged(*args):
+        if any(arg.endswith("/gate.yml/runs") for arg in args) and "page=2" not in args:
+            return json.dumps({"workflow_runs": [
+                gate | {"id": 300 - i, "conclusion": "cancelled"} for i in range(100)
+            ]})
+        return gh(*args)
+
+    github.listings["gate.yml"] = [gate | {"conclusion": "failure"}]
+    monkeypatch.setattr(promoter, "gh", paged)
+    monkeypatch.setattr(auto, "sleep", lambda seconds: pytest.fail("missed a covering failure"))
+    assert auto.main() == 1
+    assert "FAIL (RED) `gate.yml` run=102" in summary_of(files)
+    assert PROMOTE not in dict(github.dispatches)

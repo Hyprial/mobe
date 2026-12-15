@@ -229,7 +229,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         setOutcomeUnknown(false);
         refreshingRef.current = false;
         setRefreshing(false);
-        if (reveal) setExpanded((current) => new Set(current).add(reveal));
+        if (reveal) setExpanded(new Set([reveal]));
         return next;
       },
       (error: unknown) => {
@@ -626,7 +626,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       gateway,
       refreshing,
       outcomeUnknown,
-      providers: gateway === 'running' ? toProviderRows(entries, expanded) : [],
+      providers: gateway === 'running' ? toProviderRows(entries, expanded, currentCatalog?.directory) : [],
       ...(currentCatalog !== undefined ? { catalog: currentCatalog } : {}),
       switchBusy: isSwitchBusy,
       dialog: dialogModel,
@@ -641,10 +641,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const actions = useMemo<ProviderKeysActions>(() => ({
     onRefresh: () => { void refresh(); },
     onToggle: (provider) => setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(provider)) next.delete(provider);
-      else next.add(provider);
-      return next;
+      return current.has(provider) ? new Set() : new Set([provider]);
     }),
     ...(api.setEnabled ? { onSetEnabled: setEnabled } : {}),
     ...(api.importKey || api.beginLogin ? { onOpenAdd: openAdd } : {}),

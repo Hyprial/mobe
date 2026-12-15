@@ -139,3 +139,28 @@ describe('result checks carried over from the read adapters', () => {
     ]);
   });
 });
+
+it('sends update preferences only when the served catalog admits writes', async () => {
+  const { client, invoke } = clientFor({});
+  const readonly = createDeviceApis({
+    client,
+    methodAccess: (method) => method === 'autoupdate.configure'
+      ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true },
+  });
+  expect(readonly.configureUpdate).toBeUndefined();
+  const writable = createDeviceApis({ client, methodAccess: open });
+  await writable.configureUpdate!({ enabled: false });
+  expect(invoke).toHaveBeenCalledTimes(1);
+  expect(invoke.mock.calls[0]?.slice(0, 2)).toEqual(['autoupdate.configure', { enabled: false }]);
+});
+
+it('admits the configure port independently of the status port', () => {
+  const { client } = clientFor({});
+  const ports = createDeviceApis({
+    client,
+    methodAccess: (method) => method === 'autoupdate.configure'
+      ? { available: true } : { available: false, code: 'METHOD_NOT_FOUND' },
+  });
+  expect(ports.autoupdate).toBeUndefined();
+  expect(ports.configureUpdate).toBeTypeOf('function');
+});

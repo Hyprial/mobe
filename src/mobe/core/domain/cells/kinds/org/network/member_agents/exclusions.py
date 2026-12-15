@@ -898,14 +898,14 @@ def _owner_active_org_spaces(
     except (DaemonRequestError, OrgFsError, RuntimeError):
         return {}
     owner = _bare_owner(owner_value)
-    spaces_by_name = {space.name: space for space in facade.spaces()}
+    spaces_by_id = {space.space_id: space for space in facade.spaces()}
     confirmed: dict[str, str] = {}
     for org, row in active.items():
-        space = spaces_by_name.get(org)
-        if space is None:
+        space_id = row.get("spaceId")
+        if not isinstance(space_id, str) or not space_id:
             continue
-        space_id = str(row.get("spaceId") or space.space_id)
-        if not space_id:
+        space = spaces_by_id.get(space_id)
+        if space is None or space.name != org:
             continue
         try:
             members = {

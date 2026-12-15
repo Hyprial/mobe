@@ -66,8 +66,9 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   nightly stable floor. The daily `nightly-auto.yml` dispatches
   `release-nightly-promote.yml` on dev for the scheduled SHA
   only after four evidence items PASS (nightly-full on the
-  candidate, the latest completed green dev-push gate with the candidate an
-  ancestor of its head, E2E-004 and macOS isolated E2E on the same SHA).
+  candidate, the newest success or failure from a dev push covering that
+  candidate, E2E-004 and macOS isolated E2E on the same SHA). Cancelled
+  push gates have no verdict. A covering failure blocks publication.
   Manual dispatch defaults to a dry run.
   Neither path may roll a newer nightly back. See Allen's 2026-10-26 ruling in
   `docs/guides/upgrade-tracks.md`.

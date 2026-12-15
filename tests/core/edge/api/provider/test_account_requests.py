@@ -177,7 +177,9 @@ def test_provider_catalog_spec_migration_and_examples():
     assert spec.http_exposed is True
     assert spec.http_binding == HttpBinding(IdentityBinding("none"))
     assert spec.params_schema["additionalProperties"] is False
-    assert dict(spec.params_schema["properties"]) == {}
+    assert set(spec.params_schema["properties"]) == {"includeDirectory"}
+    assert not spec.params_schema["required"]
+    assert "directory" in spec.result_schema["properties"]
     assert spec.result_schema["additionalProperties"] is False
     assert set(spec.result_schema["required"]) == {"choices", "capabilities"}
 
@@ -189,6 +191,9 @@ def test_provider_catalog_spec_migration_and_examples():
     list_spec = METHOD_REGISTRY.get("user.provider.list").spec
     assert set(list_spec.params_schema["properties"]) == {"provider"}
     assert set(list_spec.result_schema["properties"]) == {"providers"}
+    provider = list_spec.result_schema["properties"]["providers"]["items"]
+    assert "icon" not in provider["required"]
+    assert provider["properties"]["icon"]["pattern"] == "^[a-z0-9][a-z0-9-]{0,63}$"
 
     validated = validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)
     by_method = {item.method: item for item in validated}
@@ -206,6 +211,21 @@ def test_provider_catalog_spec_migration_and_examples():
                 assert key["canSetEnabled"] is ordinary
             for account in entry["accounts"]:
                 assert account["canSetEnabled"] is False
+
+
+def test_provider_catalog_opts_into_the_directory_explicitly():
+    result = {**_sample_catalog(), "directory": {"providers": [], "presets": []}}
+    calls = []
+
+    def read(*, include_directory):
+        calls.append(include_directory)
+        return result
+
+    assert METHOD_REGISTRY.invoke(
+        SimpleNamespace(provider_accounts=SimpleNamespace(catalog=read)),
+        "user.provider.catalog", {"includeDirectory": True}, trusted_message_origin="ipc",
+    ) == result
+    assert calls == [True]
 
 
 def test_provider_catalog_calls_port_without_args_and_returns_closed_shape():

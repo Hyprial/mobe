@@ -50,8 +50,8 @@ _ORG_LIST_RESULT = {
     "notices": [],
     "orgs": [
         {
-            "org": "group-mobe-dev",
-            "spaceId": "space-mobe-dev",
+            "org": 'group-12345678-1234-4234-8234-123456789abc',
+            "name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc',
             "role": "owner",
             "devices": 3,
             "state": "active",
@@ -60,8 +60,8 @@ _ORG_LIST_RESULT = {
             "current": False,
         },
         {
-            "org": "group-acme-lab",
-            "spaceId": None,
+            "org": 'group-33345678-1234-4234-8234-123456789abc',
+            "name": None, "spaceId": None,
             "role": None,
             "devices": 0,
             "state": "legacy-active",
@@ -157,7 +157,7 @@ def test_the_two_org_read_methods_are_declared_and_bound_one_to_one() -> None:
         "org.network",
         "org.publish",
         "org.remove",
-        "org.repair",
+        "org.rename","org.repair",
         "org.request",
         "org.request_policy.set",
         "org.resolve",
@@ -351,13 +351,13 @@ def test_declared_lowercase_orgfs_codes_keep_their_code_and_data() -> None:
         error=DaemonRequestError(
             "ambiguous-space",
             "duplicate spaces",
-            {"space": "group-mobe-dev", "count": 2},
+            {"space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2},
         )
     )
     with pytest.raises(DaemonRequestError) as raised:
         METHOD_REGISTRY.invoke(app, "org.fetch", {})
     assert raised.value.code == "ambiguous-space"
-    assert raised.value.data == {"space": "group-mobe-dev", "count": 2}
+    assert raised.value.data == {"space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2}
 
 
 def test_an_unfrozen_lowercase_code_cannot_claim_the_contract() -> None:
@@ -457,3 +457,142 @@ def test_the_projection_carries_mesh_orgfs_and_error_examples() -> None:
         if case.get("error")
     )
     assert any(case["kind"] == "invalid-params" for case in fetch_examples)
+
+
+SPACE_ID = "12345678-1234-4234-8234-123456789abc"
+ORG = f"group-{SPACE_ID}"
+
+
+def _accepts(schema: Any, value: Any) -> bool:
+    return not list(Draft202012Validator(schema).iter_errors(value))
+
+
+def test_rename_is_local_operator_only_unary_and_never_retried() -> None:
+    entry = METHOD_REGISTRY.get("org.rename")
+    spec = entry.spec
+    assert spec.audience == ("local-operator",)
+    assert spec.mode == "unary"
+    assert spec.mutates is True
+    assert spec.retry == "never"
+    assert spec.confirmation == "none"
+    assert spec.http_exposed is True
+    assert spec.http_binding is not None
+    assert spec.http_binding.identity.mode == "none"
+    assert spec.idempotency is not None
+    assert spec.idempotency.mode == "never"
+    assert {error.code for error in spec.errors} == {
+        ipc_errors.INVALID_ARGUMENT,
+        "ORG_ACTION_NOT_AUTHORIZED",
+        "unknown-space",
+        "unavailable",
+        ipc_errors.ORG_ACTOR_TIMEOUT,
+    }
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {},
+        {"spaceId": SPACE_ID},
+        {"name": "Name"},
+        {"spaceId": SPACE_ID, "name": "Name", "org": ORG},
+        {"spaceId": SPACE_ID, "name": ""},
+        {"spaceId": SPACE_ID, "name": None},
+    ],
+)
+def test_rename_rejects_missing_empty_and_undeclared_params(
+    params: dict[str, Any],
+) -> None:
+    assert not _accepts(METHOD_REGISTRY.get("org.rename").spec.params_schema, params)
+
+
+def test_rename_result_is_the_committed_space_id_and_name() -> None:
+    spec = METHOD_REGISTRY.get("org.rename").spec
+    assert _accepts(
+        spec.params_schema, {"spaceId": SPACE_ID, "name": " 中文 / group-acl "}
+    )
+    assert _accepts(
+        spec.result_schema, {"spaceId": SPACE_ID, "name": "中文 / group-acl"}
+    )
+    assert not _accepts(spec.result_schema, {"spaceId": SPACE_ID, "name": None})
+
+
+def test_rename_handler_forwards_to_the_new_daemon_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.domain.cells.kinds.org.network.request import operations as org_interface
+
+    calls: list[tuple[Any, dict[str, Any]]] = []
+
+    def recorder(app: Any, params: dict[str, Any]) -> dict[str, str]:
+        calls.append((app, params))
+        return {"spaceId": SPACE_ID, "name": "New name"}
+
+    monkeypatch.setattr(org_interface, "ipc_org_rename", recorder)
+    app = object()
+    params = {"spaceId": SPACE_ID, "name": "New name"}
+    assert METHOD_REGISTRY.invoke(app, "org.rename", params) == {
+        "spaceId": SPACE_ID,
+        "name": "New name",
+    }
+    assert calls == [(app, params)]
+
+
+def test_list_name_is_required_nullable_and_create_name_is_required_text() -> None:
+    list_schema = METHOD_REGISTRY.get("org.list").spec.result_schema
+    row_schema = list_schema["properties"]["orgs"]["items"]
+    assert list(row_schema["properties"]["name"]["type"]) == ["string", "null"]
+    assert "name" in row_schema["required"]
+    create_schema = METHOD_REGISTRY.get("org.create").spec.result_schema
+    assert create_schema["properties"]["name"]["type"] == "string"
+    assert "name" in create_schema["required"]
+
+
+def test_openapi_projection_contains_rename_examples() -> None:
+    methods = {entry["name"]: entry for entry in daemon_openapi()["x-mobe-methods"]}
+    examples = methods["org.rename"]["x-mobe-examples"]
+    assert any(
+        case.get("result") == {"spaceId": SPACE_ID, "name": "新名称 / group-acl"}
+        for case in examples
+    )
+    assert any(
+        case.get("error", {}).get("code") == "ORG_ACTION_NOT_AUTHORIZED"
+        for case in examples
+    )
+
+
+def test_rename_normalizes_actor_denial_without_undeclared_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
+    from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+
+    class Actor:
+        def org_rename(self, space_id: str, name: str) -> dict[str, str]:
+            raise OrgNetworkError(
+                "ORG_ACTION_NOT_AUTHORIZED",
+                "member cannot rename",
+                {"org": ORG, "role": "member"},
+            )
+
+    class Context:
+        def __enter__(self) -> Actor:
+            return Actor()
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    class Actors:
+        def use_org(self, org: str) -> Context:
+            return Context()
+
+        def prune_if_unowned(self, org: str) -> None:
+            return None
+
+    monkeypatch.setattr(org_ipc, "_org_actors", lambda app: Actors())
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            object(), "org.rename", {"spaceId": SPACE_ID, "name": "Name"}
+        )
+    assert caught.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+    assert caught.value.data is None

@@ -7,6 +7,7 @@
  *   that step, and the step shows the version and date of the entry that recorded it.
  */
 import type { AutoupdateStatusResult } from '../../../../client/generated/types';
+import type { UpdateChange } from '../api/device-apis';
 import type { HistoryEntry, UpgradeStepsView } from '../api/read-validators';
 import { formatDate, formatTimestamp } from '../shared/format';
 
@@ -21,7 +22,10 @@ export type Loaded<T> =
   | { readonly kind: 'not-ready' }
   | { readonly kind: 'ready'; readonly value: T };
 
+export type WriteState = 'idle' | 'saving' | 'unknown' | 'failed';
+
 export interface UpdatesInput {
+  readonly write?: WriteState;
   readonly autoupdate: Loaded<AutoupdateStatusResult> | null;
   readonly steps: Loaded<UpgradeStepsView> | null;
   readonly history: Loaded<readonly HistoryEntry[]> | null;
@@ -32,9 +36,22 @@ export interface Problem {
   readonly text: string;
 }
 
+interface Preferences {
+  readonly track: NonNullable<AutoupdateStatusResult['track']>;
+  readonly tracks: AutoupdateStatusResult['supportedTracks'];
+  readonly enabled: boolean;
+}
+
 export type AutoupdateModel =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'ready'; readonly rows: readonly { readonly label: string; readonly value: string }[]; readonly warning: Problem | null }
+  | {
+      readonly kind: 'ready';
+      readonly rows: readonly { readonly label: string; readonly value: string }[];
+      readonly preferences: Preferences | null;
+      readonly write: WriteState;
+      readonly developer: boolean;
+      readonly warning: Problem | null;
+    }
   | { readonly kind: 'problem'; readonly problem: Problem };
 
 export interface StepRowModel {
@@ -71,6 +88,7 @@ export interface UpdatesViewModel {
 }
 
 export interface UpdatesActions {
+  readonly onConfigure?: (change: UpdateChange) => void;
   readonly onRefreshAutoupdate: () => void;
   readonly onRefreshSteps: () => void;
   readonly onRefreshHistory: () => void;
@@ -84,16 +102,24 @@ function scheduleText(value: AutoupdateStatusResult): string {
   return value.schedule.map((slot) => `${String(slot.hour).padStart(2, '0')}:${String(slot.minute).padStart(2, '0')}`).join('、') || '—';
 }
 
-function autoupdateModel(state: Loaded<AutoupdateStatusResult>): AutoupdateModel {
+function autoupdateModel(state: Loaded<AutoupdateStatusResult>, write?: WriteState): AutoupdateModel {
   if (state.kind === 'loading') return { kind: 'loading' };
   if (state.kind === 'not-ready') return { kind: 'problem', problem: { title: '升级状态还没准备好', text: '请稍后刷新。' } };
   if (state.kind === 'failed') return { kind: 'problem', problem: { title: '升级状态查询失败', text: '请检查本机服务后刷新。' } };
   if (state.kind === 'unknown') return { kind: 'problem', problem: { title: '查询结果未知', text: '请刷新核对。' } };
   const value = state.value;
   const scheduler = value.active ? '执行中' : value.pending ? '等待执行' : value.running ? '空闲' : '未运行';
+  const developer = value.installKind?.startsWith('developer-') === true;
+  const preferences = write && value.installKind === 'script' && value.track
+    && value.supportedTracks?.includes(value.track) && typeof value.autoUpgradeEnabled === 'boolean'
+    ? { track: value.track, tracks: value.supportedTracks, enabled: value.autoUpgradeEnabled }
+    : null;
   const rows = [
     { label: '升级调度', value: scheduler },
-    { label: '自动升级', value: value.autoUpgradeEnabled === null ? '未确认' : value.autoUpgradeEnabled ? '开启' : '关闭' },
+    ...(!preferences ? [
+      { label: '自动升级', value: value.autoUpgradeEnabled === null ? '未确认' : value.autoUpgradeEnabled ? '开启' : '关闭' },
+      ...(value.track ? [{ label: '更新轨道', value: value.track }] : []),
+    ] : []),
     { label: '每日计划', value: scheduleText(value) },
     { label: '下次计划', value: formatTimestamp(value.nextRunAt) },
     { label: '上次触发', value: formatTimestamp(value.lastTriggeredAt) },
@@ -101,7 +127,10 @@ function autoupdateModel(state: Loaded<AutoupdateStatusResult>): AutoupdateModel
     ...(value.lastSkipReason ? [{ label: '上次调度', value: '已跳过' }] : []),
     ...(value.lastRun ? [{ label: '上次执行', value: value.lastRun.ok === true ? '成功' : value.lastRun.ok === false ? '失败' : '未确认' }] : []),
   ];
-  return { kind: 'ready', rows, warning: value.lastError ? { title: '调度异常', text: '请刷新核对，尚不能确认升级完成。' } : null };
+  return {
+    kind: 'ready', rows, preferences, developer, write: write ?? 'idle',
+    warning: value.lastError ? { title: '调度异常', text: '请刷新核对，尚不能确认升级完成。' } : null,
+  };
 }
 
 function stepsModel(state: Loaded<UpgradeStepsView>, history: readonly HistoryEntry[]): StepsModel {
@@ -154,7 +183,7 @@ export function toUpdatesViewModel(input: UpdatesInput): UpdatesViewModel {
   const history = input.history?.kind === 'ready' ? input.history.value : [];
   const stepKeys = new Set(input.steps?.kind === 'ready' ? input.steps.value.steps.map((step) => step.key) : []);
   return {
-    autoupdate: input.autoupdate === null ? null : autoupdateModel(input.autoupdate),
+    autoupdate: input.autoupdate === null ? null : autoupdateModel(input.autoupdate, input.write),
     steps: input.steps === null ? null : stepsModel(input.steps, history),
     history: input.history === null ? null : historyModel(input.history, stepKeys),
   };

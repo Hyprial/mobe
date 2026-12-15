@@ -950,3 +950,16 @@ def test_read_carried_exclusions_rejects_broad_wrong_owner_and_hardlinked_metada
         _patch_post_open_fstat_override(mp, carried, mode=0o644)
         with pytest.raises(storage_error):
             mod.read_carried_exclusion_spaces(home)
+
+
+def test_owner_confirmation_requires_the_listed_space_id(tmp_path, monkeypatch) -> None:
+    from mobe.core.domain.cells.kinds.org.network.member_agents import exclusions
+
+    facade = _DirectoryFacade(owner=OWNER)
+    existing = _active_work_space(facade, "group-team")
+    app = _app_for_orgs(tmp_path, facade, ())
+    active = {"group-team": {"org": "group-team", "spaceId": "different-space"}}
+    monkeypatch.setattr(exclusions, "for_app", lambda *_a, **_kw: SimpleNamespace(active=active))
+    assert exclusions._owner_active_org_spaces(app) == {}
+    active["group-team"]["spaceId"] = existing.space_id
+    assert exclusions._owner_active_org_spaces(app) == {"group-team": existing.space_id}

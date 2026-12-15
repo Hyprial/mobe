@@ -18,12 +18,14 @@ from mobe.core.edge.api.ipc.server import _IpcServerMixin
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.identity import InviteLink, bootstrap_yaml, default_bootstrap, encode_invite
 from mobe.kernel import ActorCell, AdmissionResult
+from tests.support.org_keys import create_params, org_key
 
 
 _TIMEOUT_SECONDS = 0.001
-_ORG = "group-acme"
+_ORG = org_key("acme")
 _REQUESTS = (
-    ("org.create", {"org": _ORG}),
+    ("org.create", create_params(_ORG)),
+    ("org.rename", {"spaceId": _ORG.removeprefix("group-"), "name": "New name"}),
     ("org.repair", {"org": _ORG}),
     ("org.repair", {"apply": True}),
     ("org.invite", {"org": _ORG}),
@@ -100,6 +102,7 @@ def org_ipc(tmp_path, monkeypatch):
 
     service = SimpleNamespace(
         _home=tmp_path,
+        prepare_create_claim=settle,
         create=settle,
         repair=settle,
         invite=settle,
@@ -186,6 +189,10 @@ def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, para
 
     assert commands[0].done.wait(5)
     assert blocker.done.is_set() and blocker.error is None
+    if method == "org.rename":
+        assert isinstance(commands[0].error, OrgNetworkError)
+        assert commands[0].error.code == "unknown-space"
+        return
     assert commands[0].error is None
     if runs_off_turn:
         assert not calls

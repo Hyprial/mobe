@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typer
+from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.cli.commands.common.groups import group
 
 from mobe.cli.commands.common.services import get_services
@@ -53,12 +54,33 @@ def config_set(
     ``MOBE_FORWARDING`` in the daemon's environment still wins.  It takes
     effect on the next daemon start.
     """
+    from mobe.daemon import updates
+
     services = get_services()
+    before_init = key == UPDATE_TRACK_KEY and not services._mobe_home().exists()
+
+    def _configure_update(params: JsonObject, field: str, expected: str | bool) -> None:
+        try:
+            if before_init:
+                result = updates.UpdateSettings(services._mobe_home()).configure(params)
+            else:
+                result = services.runtime.request("autoupdate.configure", params)
+        except (DaemonRequestError, services.CliError) as error:
+            if error.code in (
+                ipc_errors.INVALID_ARGUMENT, ipc_errors.UNSUPPORTED_CAPABILITY, ipc_errors.SERVICE_UNAVAILABLE,
+            ):
+                raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
+            if isinstance(error, services.CliError):
+                raise
+            raise services.CliError(error.code, str(error)) from error
+        if not isinstance(result, dict) or result.get(field) != expected or result.get("installKind") != "script":
+            raise services.CliError(
+                ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Check update settings before trying again."
+            )
 
     def operation() -> JsonObject:
         from mobe.daemon import ForwardingConfigurationError
         services = get_services()
-        from mobe.daemon import updates
         from mobe.daemon import (
             FORWARDING_SETTINGS_KEY,
             write_forwarding_mode,
@@ -91,21 +113,12 @@ def config_set(
             }
         if key == UPDATE_TRACK_KEY:
             track = value.strip().lower()
-            if updates.current_install_kind() != updates.INSTALL_KIND_SCRIPT:
-                raise services.CliError(
-                    "INVALID_CONFIGURATION",
-                    "updateTrack applies only to a script install (install.sh / "
-                    "install.ps1); this is a developer install, upgrade it yourself",
-                )
-            try:
-                receipt = updates.write_receipt_track(track)
-            except (ValueError, OSError) as error:
-                raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
+            _configure_update({"track": track}, "track", track)
             return {
                 "ok": True,
                 "key": UPDATE_TRACK_KEY,
-                "value": receipt.track,
-                "path": str(receipt.path),
+                "value": track,
+                "path": str(updates.receipt_path()),
                 "appliesOn": "next upgrade; an older track is not installed without --allow-downgrade",
             }
         if key == forwarding_key:
@@ -157,10 +170,8 @@ def config_set(
                 f"got {value!r}",
             )
         enabled = normalized == "true"
-        try:
-            path = updates.write_auto_upgrade(enabled, services._mobe_home())
-        except ValueError as error:
-            raise services.CliError("INVALID_CONFIGURATION", str(error)) from error
+        _configure_update({"enabled": enabled}, "autoUpgradeEnabled", enabled)
+        path = services._mobe_home() / "settings.json"
         return {
             "ok": True,
             "key": updates.AUTOUPGRADE_SETTINGS_KEY,
@@ -171,6 +182,6 @@ def config_set(
     services.runtime.execute(
         operation,
         json_output=json_output,
-        allow_missing_home=key == UPDATE_TRACK_KEY,
-        ensure_daemon=key not in ("modelBinding.operationLimit", UPDATE_TRACK_KEY),
+        allow_missing_home=before_init,
+        ensure_daemon=key != "modelBinding.operationLimit" and not before_init,
     )

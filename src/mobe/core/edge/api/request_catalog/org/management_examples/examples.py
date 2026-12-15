@@ -36,8 +36,8 @@ from mobe.kernel import (
     ipc_errors,
 )
 
-_ORG = "group-mobe-dev"
-_SPACE = "space-mobe-dev"
+_ORG = 'group-mobe-dev'
+_SPACE = 'space-mobe-dev'
 _LEAVE_SPACE = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d"
 _ACTOR = "agent:acme:node-1:worker"
 
@@ -121,8 +121,8 @@ _NETWORK_RESULT = {
     },
 }
 
-_SUB_ORG = "group-mobe-design"
-_MULTI_ORGS = ["group-acme-lab", _SUB_ORG, _ORG]
+_SUB_ORG = 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
+_MULTI_ORGS = ['group-12345678-1234-4234-8234-123456789abc', 'group-33345678-1234-4234-8234-123456789abc', _SUB_ORG, ]
 
 
 def _device_row(device_id: str, owner: str, digit: str) -> dict[str, object]:
@@ -143,11 +143,11 @@ _PEER_ENDPOINTS = {"node-2": "tcp/127.0.0.1:41002", "node-3": "tcp/127.0.0.1:410
 _SUB_ORG_NETWORK_RESULT = {
     **_NETWORK_RESULT,
     "orgs": _MULTI_ORGS,
-    "acceptRequests": {name: name == _ORG for name in _MULTI_ORGS},
+    "acceptRequests": {name: name == 'group-12345678-1234-4234-8234-123456789abc' for name in _MULTI_ORGS},
     "directory": {
-        "group-acme-lab": [_device_row("node-1", "alice", "1"), _device_row("node-3", "carol", "5")],
+        'group-33345678-1234-4234-8234-123456789abc': [_device_row("node-1", "alice", "1"), _device_row("node-3", "carol", "5")],
         _SUB_ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
-        _ORG: [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
+        'group-12345678-1234-4234-8234-123456789abc': [_device_row("node-1", "alice", "1"), _device_row("node-2", "bob", "3")],
     },
     "directoryPending": {name: {"contentPending": []} for name in _MULTI_ORGS},
     "mappedPeers": [
@@ -169,8 +169,9 @@ _REPAIR_CANDIDATE = {
 }
 _REPAIRED_ORG = {
     "org": _ORG,
+    "name": None,
     "spaceId": _SPACE,
-    "aclSpaceId": "space-mobe-dev-acl",
+    "aclSpaceId": 'space-mobe-dev-acl',
     "space": {
         "spaceId": _SPACE,
         "name": _ORG,
@@ -178,8 +179,8 @@ _REPAIRED_ORG = {
         "createdAt": "2026-11-03T00:00:00+00:00",
     },
     "aclSpace": {
-        "spaceId": "space-mobe-dev-acl",
-        "name": "group-mobe-dev-acl",
+        "spaceId": 'space-mobe-dev-acl',
+        "name": 'group-mobe-dev-acl',
         "owner": "user:alice",
         "createdAt": "2026-11-03T00:00:00+00:00",
     },

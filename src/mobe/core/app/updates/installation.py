@@ -28,6 +28,8 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
+from mobe.kernel import atomic_json_write
+
 from .environment import clear_update_environment
 from .receipt import InstallReceipt, read_install_receipt
 
@@ -188,7 +190,7 @@ def explicit_auto_upgrade(mobe_home: Path) -> bool | None:
         record = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError, RecursionError):
         return False
     if not isinstance(record, dict):
         return False
@@ -222,8 +224,7 @@ def write_auto_upgrade(enabled: bool, mobe_home: Path) -> Path:
     if not isinstance(record, dict):
         raise ValueError(f"cannot parse {path}: top level is not an object")
     record[AUTOUPGRADE_SETTINGS_KEY] = bool(enabled)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    atomic_json_write(path, record)
     return path
 
 

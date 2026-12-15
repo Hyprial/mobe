@@ -36,10 +36,18 @@ SECRET = {
     "not": {"type": "string", "pattern": "[\\r\\n]"},
 }
 FLAG = {"type": "boolean"}
+ICON = {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
 KEY = obj({"keyId": TEXT, "enabled": FLAG})
 ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
 PROVIDER = obj(
-    {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
+    {
+        "provider": NAME,
+        "icon": ICON,
+        "enabled": FLAG,
+        "keys": items(KEY),
+        "accounts": items(ACCOUNT),
+    },
+    ["provider", "enabled", "keys", "accounts"],
 )
 CHOICE = obj(
     {
@@ -60,7 +68,52 @@ CAPABILITY = obj(
         "accounts": items(ACCOUNT_CAPABILITY),
     }
 )
-CATALOG = obj({"choices": items(CHOICE), "capabilities": items(CAPABILITY)})
+WINDOW = {"type": "integer", "minimum": 1, "maximum": 2**53 - 1}
+MODEL_FIELDS = {"id": TEXT, "name": TEXT, "context": WINDOW, "output": WINDOW}
+DIRECTORY_MODEL = obj(
+    {**MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME)},
+    ["id", "name", "on"],
+)
+DIRECTORY_PROVIDER = obj(
+    {
+        "provider": NAME,
+        "name": TEXT,
+        "host": TEXT,
+        "subscription": FLAG,
+        "ready": FLAG,
+        "keyOptional": FLAG,
+        "hasKey": FLAG,
+        "mode": {"enum": ["all", "selected", "usage", "best", "free"]},
+        "listOff": FLAG,
+        "unlisted": FLAG,
+        "protocols": items({"enum": ["chat", "responses", "anthropic", "gemini", "decide"]}),
+        "models": items(DIRECTORY_MODEL),
+        "fallback": items(TEXT),
+    },
+    ["provider", "name", "subscription"],
+)
+DIRECTORY_PRESET = obj(
+    {
+        "provider": NAME,
+        "name": TEXT,
+        "icon": ICON,
+        "category": {"enum": ["vendor", "relay", "local", "remote", "partner"]},
+        "added": FLAG,
+    },
+    ["provider", "name"],
+)
+DIRECTORY = obj(
+    {
+        "providers": items(DIRECTORY_PROVIDER),
+        "presets": items(DIRECTORY_PRESET),
+        "groups": items(obj(MODEL_FIELDS, ["id", "name"])),
+    },
+    ["providers", "presets"],
+)
+CATALOG = obj(
+    {"choices": items(CHOICE), "capabilities": items(CAPABILITY), "directory": DIRECTORY},
+    ["choices", "capabilities"],
+)
 OP = obj({"operationId": NAME})
 STATUS = obj(
     {
@@ -139,7 +192,7 @@ SET_ENABLED["oneOf"] = [
 ]
 METHODS = {
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
-    "user.provider.catalog": (obj({}), CATALOG),
+    "user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),
     "user.provider.login": (
         LOGIN,
         {
@@ -228,6 +281,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
         if action == "catalog":
+            if params.get("includeDirectory"):
+                return accounts.catalog(include_directory=True)
             return accounts.catalog()
         if action == "logout":
             return accounts.logout(**params)

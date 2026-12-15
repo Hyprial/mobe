@@ -21,7 +21,12 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from mobe.core.domain.cells.kinds.org.interface import DefaultOrgClaimOutcome
+from mobe.core.domain.cells.kinds.org.interface import (
+    DefaultOrgClaimOutcome,
+    org_create_intent,
+    org_key_for_space_id,
+    validate_name,
+)
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
     claim_and_create_default_org,
     committed_org_deletion,
@@ -30,8 +35,14 @@ from mobe.core.domain.cells.kinds.org.network.request.operations import (
     local_organizations,
     registry_directory_id,
 )
-from mobe.identity import OrgRegistryError, OrgRegistryRecord, OrgRegistryUnavailable, is_canonical_uuid4, org_space_name
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, is_user_id_segment, keyed_cell_id
+from mobe.identity import (
+    OrgRegistryError,
+    OrgRegistryRecord,
+    OrgRegistryUnavailable,
+    is_canonical_uuid4,
+    read_settings_username,
+)
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
 
 def claim_and_create_default_org_for_app(
@@ -61,7 +72,6 @@ def claim_and_create_default_org_for_app(
 __all__ = ["DefaultOrgClaimOutcome", "claim_and_create_default_org_for_app"]
 
 
-_DEFAULT_NAME_PREFIX = "group-personal-"
 _REQUEST_DEADLINE_SECONDS = 30
 _LOCATOR_WAIT_INTERVAL_SECONDS = 0.5
 
@@ -266,9 +276,18 @@ class OrgRegistryLifecycle:
             replica = local.get(default.org_id)
             if (
                 (replica is not None and replica.attached)
-                or default_create_intent(self.app, default_name, default.org_id)
+                or default_create_intent(
+                    self.app,
+                    org_key_for_space_id(default.org_id),
+                    default.org_id,
+                )
             ):
-                name = replica.name if replica is not None else default_name
+                pending = org_create_intent(
+                    self.app.mobe_home,
+                    org_key_for_space_id(default.org_id),
+                )
+                pending_name = None if pending is None else pending.get("initialName")
+                name = pending_name if isinstance(pending_name, str) else default_name
                 outcome = self.admission.claim_and_create_default_org(name, verified_default_org_id=default.org_id)
                 self._created_default(registry, outcome, default, fresh=outcome.winning_org is not None)
             elif default.org_id not in left:
@@ -292,23 +311,17 @@ class OrgRegistryLifecycle:
                     registry.upsert_self(org_id)
 
     def _default_creation_name(self, uid: str) -> str:
-        subject = f"u.{uid}"
-        if not is_user_id_segment(subject):
-            raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "the account UID is invalid")
-        stem = _DEFAULT_NAME_PREFIX + uid.replace("_", "-", 1)
-        suffix = 1
-        while True:
-            ending = "" if suffix == 1 else f"-{suffix}"
-            try:
-                name = org_space_name(stem + ending)
-            except ValueError:
-                digest = keyed_cell_id("org", canonical_user_uri(subject), "personal-default-name").removeprefix("c.")
-                stem = f"{_DEFAULT_NAME_PREFIX}ou-h-{digest}"
-                name = org_space_name(stem + ending)
-            record = committed_org_deletion(self.app.mobe_home, name)
-            if record is None or record.get("phase") != "complete":
-                return name
-            suffix += 1
+        username = read_settings_username(self.app.mobe_home)
+        internal = username is None or username in {
+            uid,
+            f"u.{uid}",
+            canonical_user_uri(uid),
+        } or username.startswith("ou_")
+        candidate = "我的个人组织" if internal else f"{username}的个人组织"
+        try:
+            return validate_name(candidate)
+        except ValueError:
+            return "我的个人组织"
 
     def _reconcile_teardown(self, record: OrgRegistryRecord, local: dict, registry: Any) -> bool:
         replica = local.get(record.org_id)

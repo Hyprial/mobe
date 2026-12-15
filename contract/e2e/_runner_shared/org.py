@@ -66,7 +66,7 @@ def ensure_local_org(
     name = f"group-{prefix}-{uuid4().hex[:8]}"
     created = daemon.command("org", "create", name, "--json", exits=(0, 1))
     space_id = _space_id(created)
-    daemon.command("org", "acl", "grant", name, actor, "--json")
+    daemon.command("org", "acl", "grant", created["org"], actor, "--json")
     return space_id
 
 

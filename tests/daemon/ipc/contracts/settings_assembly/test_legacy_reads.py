@@ -21,7 +21,9 @@ def app(tmp_path):
     result._restore_done = threading.Event()
     result._restore_done.set()
     result.state_dir = tmp_path
-    result._autoupdate = SimpleNamespace(status=lambda: {
+    result._autoupdate = SimpleNamespace(settings=SimpleNamespace(read=lambda: {
+            "installKind": "developer-local", "track": None, "supportedTracks": [], "autoUpgradeEnabled": False,
+        }), status=lambda: {
         'running': False, 'active': False, 'pending': False, 'nextRunAt': None,
         'lastTriggeredAt': None, 'lastTrigger': None, 'lastExitCode': None,
         'autoUpgradeEnabled': None, 'lastSkipReason': None, 'lastRun': None,

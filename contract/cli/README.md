@@ -354,7 +354,11 @@ check receipt shape independently of executable resolution. See
 `install.json`. The active distribution must identify a local wheel with the
 receipt's filename and installed version. A SHA-256 digest in the distribution's
 archive metadata must also match the receipt. `mobe config set updateTrack`
-changes the track for the installation.
+changes the track for the installation at the next upgrade. An older release
+requires explicit downgrade approval. This command also works before the
+home is created. With an initialized home, both it and
+`mobe config set autoUpgrade true|false` use `autoupdate.configure`.
+Developer installs reject both settings with `INVALID_CONFIGURATION`.
 
 For a developer installation the command exits successfully, including before
 `mobe init`. The JSON result includes `ok: true`, `upgraded: false`,

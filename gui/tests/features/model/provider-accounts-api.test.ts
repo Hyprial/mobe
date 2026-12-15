@@ -38,7 +38,7 @@ describe('provider accounts port against the Contract Mock', () => {
   it('lists the declared provider with its keys and accounts', async () => {
     const api = await mockApi();
     expect(await api.list()).toEqual([
-      { provider: 'example', enabled: true, accounts: [], keys: [{ keyId: 'sample-key-id', enabled: true }] },
+      { provider: 'example', icon: 'deepseek-color', enabled: true, accounts: [], keys: [{ keyId: 'sample-key-id', enabled: true }] },
     ]);
   });
 

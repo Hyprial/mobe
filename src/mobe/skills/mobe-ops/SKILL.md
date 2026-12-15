@@ -109,7 +109,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
   `declinedDowngrade` 并跳过；确需回退用 `--allow-downgrade`。`--no-restart` 只安装。
-  换轨用 `mobe config set updateTrack stable|nightly|internal`（写回执）。
+  换轨用 `mobe config set updateTrack stable|nightly|internal`，同一安装的所有 home 下次升级生效。
   重启成功只由新 daemon 的 ping 事实裁定：结果中的 `restart.before/after` 都带
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
@@ -118,7 +118,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
 - `mobe config set autoUpgrade true|false` — 自动升级开关（2026-12-10 owner 裁定：脚本安装未设置时
-  **缺省 = 开**，开发者安装恒为关）。daemon 调度器每日 03:17 / 15:17 安装新 wheel 但不立即重启，
+  **缺省 = 开**，开发者安装恒为关且拒绝修改开关或轨道）。两个设置每次只改一项，回执不明先查状态。daemon 调度器每日 03:17 / 15:17 安装新 wheel 但不立即重启，
   随后按 `top.snapshot` 判断：没有 agent 打开的 turn、没有排队消息时才自动 `daemon upgrade apply`
   重启，否则留到下一次调度。隐藏的 `daemon upgrade run` 只供 daemon 调度器使用，不能用它做本地升级。
   旧 launchd/systemd 单元由 `daemon upgrade` 或 `doctor --fix` 的升级步骤移除，daemon 启动只报告

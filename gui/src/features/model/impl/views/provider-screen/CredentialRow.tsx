@@ -14,6 +14,7 @@ import type { ProviderCredential } from '../../provider-accounts-api';
 import { maskCredentialLabel } from './provider-mask';
 
 export interface CredentialRowProps {
+  readonly masked?: boolean;
   readonly provider: string;
   readonly providerEnabled: boolean;
   readonly credential: CredentialRowModel;
@@ -38,6 +39,7 @@ function stateBadge(providerEnabled: boolean, credentialEnabled: boolean): { rea
 }
 
 export function CredentialRow({
+  masked,
   provider,
   providerEnabled,
   credential,
@@ -55,7 +57,7 @@ export function CredentialRow({
   const menuId = useId();
   const kindLabel = credential.kind === 'account' ? '订阅账号' : 'Key';
   const removeLabel = credential.kind === 'account' ? '退出账号' : '删除 Key';
-  const { label: displayLabel } = maskCredentialLabel(credential.id, credential.kind, index);
+  const displayLabel = masked ? `${kindLabel} ${index + 1}` : maskCredentialLabel(credential.id, credential.kind, index).label;
   const status = stateBadge(providerEnabled, credential.enabled);
   const menuLabel = `${kindLabel} ${displayLabel} 操作菜单`;
   const switchDisabled = writeBlocked || switchBusy;

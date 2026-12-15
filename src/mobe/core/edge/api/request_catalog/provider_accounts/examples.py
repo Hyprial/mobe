@@ -21,6 +21,7 @@ _EXAMPLES = {
             "providers": [
                 {
                     "provider": "example",
+                    "icon": "deepseek-color",
                     "enabled": True,
                     "keys": [{"keyId": "sample-key-id", "enabled": True}],
                     "accounts": [],
@@ -118,6 +119,29 @@ def examples(action, params, result):
             ),
         )
     )
+    if action == "catalog":
+        cases.append(
+            MethodExample(
+                "directory", "success", "Read the local model directory for display.",
+                {"includeDirectory": True},
+                result={
+                    **result,
+                    "directory": {
+                        "providers": [{
+                            "provider": "example", "name": "Example API", "subscription": False,
+                            "ready": True, "hasKey": True, "mode": "selected", "unlisted": False,
+                            "models": [{"id": "demo", "name": "Demo", "on": True, "context": 8192}],
+                            "fallback": ["group/work"],
+                        }],
+                        "presets": [{
+                            "provider": "example", "name": "Example API", "category": "vendor",
+                            "added": True, "icon": "deepseek-color",
+                        }],
+                        "groups": [{"id": "group/work", "name": "Work"}],
+                    },
+                },
+            )
+        )
     if action == "login":
         cases.append(
             MethodExample(

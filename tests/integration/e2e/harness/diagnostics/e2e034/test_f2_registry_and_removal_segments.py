@@ -353,7 +353,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
 
         def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
-                root_name[0] = args[2]
+                root_name[0] = f"group-{GROUP_UUID}"
                 active_root.add(self.name)
                 _sync_stores()
                 return {"ok": True, "devicePublished": True, "spaceId": GROUP_UUID}
@@ -385,7 +385,7 @@ def test_segment_s5_removal_before_and_during_redemption_with_child_root_isolati
                 rows.append({"org": child_name[0], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": GROUP_UUID, "role": "owner" if daemon.name == "s5-a1" else "member"})
             return {"orgs": rows}
         if method == "org.create":
-            child_name[0] = str(params["org"])
+            child_name[0] = f"group-{CHILD_UUID}"
             active_child.add(daemon.name)
             return {"org": child_name[0], "spaceId": CHILD_UUID, "parent": root_name[0], "tailnetId": GROUP_UUID, "devicePublished": True}
         if method == "org.request_policy.set":
@@ -582,11 +582,11 @@ def test_segment_s3_discovery_creator_redaction_agent_exclusion_and_post_removal
                 ]
             }
         if method == "org.create":
-            return {"org": params["org"], "spaceId": CHILD_UUID, "parent": params["parent"], "tailnetId": GROUP_UUID, "devicePublished": True}
+            return {"org": f"group-{CHILD_UUID}", "spaceId": CHILD_UUID, "parent": params["parent"], "tailnetId": GROUP_UUID, "devicePublished": True}
         if method == "org.request_policy.set":
             return {"ok": True}
         if method == "org.address":
-            return {"address": v2_child if "s3c-" in str(params["org"]) else v2_group}
+            return {"address": v2_child if params["org"] == f"group-{CHILD_UUID}" else v2_group}
         if method == "org.request":
             u2_in_group[0] = True
             return {"ok": True, "spaceId": GROUP_UUID}
@@ -703,7 +703,7 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
 
         def command(self, *args: str, exits: tuple[int, ...] = (0,)) -> dict[str, Any]:
             if args[:2] == ("org", "create"):
-                org_name_box[0] = args[2]
+                org_name_box[0] = f"group-{GROUP_UUID}"
                 joined.add(self.name)
                 _sync_stores()
                 return {"ok": True, "devicePublished": True, "spaceId": GROUP_UUID}

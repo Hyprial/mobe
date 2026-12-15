@@ -55,7 +55,7 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 
 1. 记录触发事件的完整 `github.sha`，核实它仍在 dev 历史中。若它等于 nightly 标签指向的提交，摘要写 `no new candidate`，到此结束。
 2. 在 dev 上为同一 SHA 派发 `nightly-full.yml`、[E2E-004](e2e-lark-runner.md) 和 [macOS 隔离 E2E](e2e-macos-runner.md)，并行等待。即使 dev 已前进，静态检查和四个分片也检出指定提交。E2E-004 在已有的 dev 专用 `lark-e2e` 环境内使用测试凭据，无需人工审批。编排作业只有 `contents: read` 和 `actions: write`，不接触测试凭据、发布密钥或 staging。
-3. 逐个核对本轮返回的 run ID、仓库、工作流、dev 分支、事件、被测 SHA 和成功结论。最近完成的 dev push gate 必须为绿且其提交包含候选。四项全 PASS 才派发 `release-nightly-promote.yml`，传入 SHA、本轮三项 ID 和 `dry_run=false`。准入作业再次核实这些运行和最新 gate。缺证、取消、超时、读取失败或红灯均停止晋升，摘要记录失败项，禁止用同一 SHA 的旧绿灯替代。
+3. 逐个核对本轮返回的 run ID、仓库、工作流、dev 分支、事件、被测 SHA 和成功结论。按新到旧检查 dev push gate，只取提交包含候选且结论为 `success` 或 `failure` 的第一条。跳过取消、进行中及无裁决的记录。若尚无覆盖候选的裁决，编排器每分钟复查，最多等待 45 个间隔。遇到覆盖候选的失败立即停止，不等待下一次成功。四项全 PASS 才派发 `release-nightly-promote.yml`，传入 SHA、本轮三项 ID 和 `dry_run=false`。准入作业按同一规则即时复核最新裁决和本轮三项运行。三项派发中任一取消、缺证、等待超时、读取失败或红灯均停止晋升，摘要记录失败项，禁止用同一 SHA 的旧绿灯替代。
 4. 只有晋升作业使用 release App 令牌写标签。保留 stable 保底、只快进和 lease 检查。按读回的 nightly SHA 派发 `wheel-release.yml`，先 stage，再绑定产物发布。检查晋升摘要、发布 run 和公网清单，标签本身只能证明 Git 指针状态。
 
 维护者用 `gh workflow run nightly-auto.yml --ref dev -f dry_run=true` 演练，默认值为 true。演练会运行三项真实检查和准入，跳过写标签和发包。显式传 `dry_run=false` 可执行完整链路。单独运行 `nightly-full.yml` 仍可按选定 ref 验证全量，不触发晋升。

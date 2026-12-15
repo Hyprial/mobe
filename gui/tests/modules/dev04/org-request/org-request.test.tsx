@@ -175,10 +175,11 @@ describe('org request mailbox: request join flow', () => {
     vi.useFakeTimers();
     try {
       let attempts = 0;
+      let listedJoined = false;
       let complete!: (result: typeof SAMPLE_JOIN_RESULT) => void;
       const joined = new Promise<typeof SAMPLE_JOIN_RESULT>((resolve) => { complete = resolve; });
       const port = fakePort((method) => {
-        if (method === 'org.list') return LIST_EMPTY;
+        if (method === 'org.list') return listedJoined ? LIST_OWNER_AND_MEMBER : LIST_EMPTY;
         if (method === 'org.request') {
           attempts += 1;
           if (action === 'recheck' && attempts === 1) {
@@ -189,6 +190,7 @@ describe('org request mailbox: request join flow', () => {
               diagnostics('dispatched', 'org.request'),
             );
           }
+          listedJoined = true;
           return joined;
         }
         return {};
@@ -327,7 +329,7 @@ describe('org request mailbox: request join flow', () => {
   it('waits for an explicit same-address recheck after an unknown request outcome', async () => {
     let attempts = 0;
     const port = fakePort((method) => {
-      if (method === 'org.list') return LIST_EMPTY;
+      if (method === 'org.list') return attempts >= 2 ? LIST_OWNER_AND_MEMBER : LIST_EMPTY;
       if (method === 'org.request') {
         attempts += 1;
         if (attempts === 1) {

@@ -26,6 +26,9 @@ from .network.create import (
     CreateClaimPlan,
     DefaultOrgClaimOutcome,
     create_default_org,
+    org_create_intent,
+    org_key_for_space_id,
+    validate_name,
 )
 from .network.join.proof import (
     CLIENT_AUDIENCE,
@@ -81,7 +84,6 @@ from .network.request import (
     start_org_request_mailbox_worker_for_app,
     stop_org_request_mailbox_worker_for_app,
 )
-
 from .network.tailnet.seat_fence import withdraw_seat_grants
 
 from .network.request.requester import (
@@ -97,6 +99,9 @@ __all__ = [
     "MailboxRequester",
     "call_budget_seconds",
     "create_default_org",
+    "org_create_intent",
+    "org_key_for_space_id",
+    "validate_name",
     "step_caps",
     "ADDRESS_V2_SCHEME",
     "AdmissionPrecheckPort",
