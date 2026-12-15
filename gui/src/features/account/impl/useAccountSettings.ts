@@ -215,9 +215,17 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
           if (detail) {
             if (kind === 'read' && id === generation.current) refusal = { subject: '刷新账号状态', detail };
           } else if (id === generation.current) {
-            setSnapshot(previous => kind === 'device' && value.account.status === 'authenticated'
-              && value.device.status !== 'ready' && ['failed', 'unavailable', 'unknown'].includes(previous.device.status)
-              ? { ...value, device: previous.device } : value);
+            setSnapshot(previous => {
+              if (kind === 'login' && previous.account.status === 'failed' && !value.pendingLogin
+                && (value.account.status === 'failed' || value.account.status === 'unauthenticated')) {
+                return { ...value, account: previous.account };
+              }
+              if (kind === 'device' && value.account.status === 'authenticated' && value.device.status !== 'ready'
+                && ['failed', 'unavailable', 'unknown'].includes(previous.device.status)) {
+                return { ...value, device: previous.device };
+              }
+              return value;
+            });
             if (kind === 'read') setLogoutState(previous => previous?.nextAction === 'inspect' ? previous : null);
           }
         } catch {

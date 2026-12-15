@@ -140,7 +140,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
         status: 'unknown',
         message:
           unresolved.state === 'pending'
-            ? '正在等待授权完成，请在授权页继续。'
+            ? '正在核对授权状态。'
             : '未收到登录结果，请刷新账号状态。',
       },
       device: device(status),
@@ -149,7 +149,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const ended = [...status.operations].reverse().find(operation => operation.kind === 'login');
   if (ended?.state === 'failed') {
     return {
-      account: failed('授权失败或账号冲突，请检查提示后重试。', false),
+      account: failed('本次授权未完成，请检查登录状态后重试。', false),
       device: device(status),
     };
   }
@@ -352,7 +352,10 @@ export function createConnectedAccountPort(
       } else if (operation.state === 'cancelled') {
         account = { status: 'unauthenticated' };
       } else {
-        return unknown(operation.state === 'pending' ? '正在等待授权完成，请在授权页继续。' : '未收到登录结果，请刷新账号状态。');
+        if (operation.state === 'pending') {
+          return unknown(operation.verification ? '正在等待授权完成，请在授权页继续。' : '尚未取得授权页，请刷新账号状态。');
+        }
+        return unknown('未收到登录结果，请刷新账号状态。');
       }
       unreconciledLoginId = null;
       reconciledLogin = { operationId, account };
@@ -518,6 +521,9 @@ export function createConnectedAccountPort(
               ? `授权操作 ${operationId} 的提交结果未知；不会自动重发。`
               : '授权提交结果未知；不会自动重发。',
           );
+        }
+        if (!relogin && !operationId && error.code === 'IDENTITY_SOURCE_UNAVAILABLE') {
+          return failed('未能获取授权页，请检查网络或登录服务后重试。');
         }
         return failed(error.message || '无法开始授权。', true);
       }
