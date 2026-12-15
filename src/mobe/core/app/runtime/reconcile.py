@@ -49,7 +49,7 @@ from mobe.core.runtime.harness.turn_delivery.protocol import (
     is_mechanism_hook_request,
     mechanism_of,
 )
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, member_actor_parts, parse_agent_uri
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchEnvelope
 
@@ -626,10 +626,14 @@ class _BridgeReconcileMixin:
 
         Mechanism hook requests and Python/TypeSafe worker protocol frames stay
         scalar and isolated by contract: their payload is machine protocol, not
-        text to concatenate with a model batch.
+        text to concatenate with a model batch. A named entry shares the
+        worker with its Agent but settles under its own recipient key.
         """
 
         if is_mechanism_hook_request(message):
+            return False
+        parsed = parse_agent_uri(message.recipient)
+        if parsed is not None and member_actor_parts(parsed[2]) is not None:
             return False
         harness = self._recipient_harness_kind(message.recipient)
         # Unknown kinds use scalar summaries, not full-body model batches.
