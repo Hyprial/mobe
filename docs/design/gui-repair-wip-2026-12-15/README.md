@@ -17,7 +17,7 @@
 
 共 **27 条故障现象 + 2 条受阻验收**。按可独立交付的结果拆为 14 张修复调查卡和 1 张跨步骤验收卡。GUI22 复验时拆出 [GUI32](pr-plan.md#gui32) 处理首跳、[GUI33](pr-plan.md#gui33) 处理 Pi 显式动作、[GUI34](pr-plan.md#gui34) 防止转交期间重复执行，仍归原来的两条操作。每条只计一次。同一卡里若查到独立原因，拆分变更和回归证据。#891 的后台对照 D24.3、入口没有的操作与未执行项不计入这 39 条。
 
-复验额外发现的 [GUI35](pr-plan.md#gui35) 恢复完成时状态读数、[GUI36](pr-plan.md#gui36) 各成员的会话恢复、[GUI37](pr-plan.md#gui37) 入口漏收消息，独立记录修复和验证，均不增加上述 29 条。进度以[分卡表](pr-plan.md)和[复验记录](../../notes/gui-repair-2026-12-15/first-batch.md)为准。
+复验额外发现的 [GUI35](pr-plan.md#gui35) 恢复完成时状态读数、[GUI36](pr-plan.md#gui36) 各成员的会话恢复、[GUI37](pr-plan.md#gui37) 入口漏收消息、[GUI38](pr-plan.md#gui38) 重启丢失成员地址、[GUI39](pr-plan.md#gui39) 删除后成员仍运行，独立记录修复和验证，均不增加上述 29 条。进度以[分卡表](pr-plan.md)和[复验记录](../../notes/gui-repair-2026-12-15/first-batch.md)为准。
 
 ## 暂不进入修复队列
 
