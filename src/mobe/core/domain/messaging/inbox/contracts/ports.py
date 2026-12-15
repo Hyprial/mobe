@@ -45,6 +45,7 @@ class ReceiveMessageCommand:
     correlation_id: str
     message: InboxMessage
     now_ms: int | None = None
+    require_original: bool = False
 
 
 @dataclass(frozen=True, slots=True)

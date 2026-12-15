@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from uuid import uuid4
 
 from mobe.core.edge.adapters.transport.transport import KeySpace, PresenceView, Registration, TransportSession
-from mobe.kernel import PortAdmission, parse_agent_uri
+from mobe.kernel import PortAdmission, is_user_id_segment, parse_agent_uri, parse_user_uri
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.service  import InboxService
@@ -162,7 +163,7 @@ class ZenohDeliveryTransport:
     def deliver(self, message: InboxMessage) -> bool:
         message = self._stamp_origin(message)
         self._session.put(
-            self._keys.inbox(message.recipient, message.message_id),
+            self._keys.inbox(message.delivery_target, message.message_id),
             encode_delivery_frame(message),
         )
         return self._await_receipt(
@@ -233,6 +234,7 @@ class ZenohInboxEndpoint:
         mailbox_node: str | None = None,
         notice_node: str | None = None,
         progress_node: str | None = None,
+        bound_uid: Callable[[], str | None] | None = None,
         declare_receipts: bool = True,
         consume_fetch_receipts: bool = False,
         keys: KeySpace | None = None,
@@ -240,6 +242,7 @@ class ZenohInboxEndpoint:
         self._session = session
         self._service = service
         self._actor = actor
+        self._bound_uid = bound_uid
         self._mailbox_node = mailbox_node
         self._keys = keys or KeySpace()
         self._registrations: list[Registration] = [
@@ -289,10 +292,18 @@ class ZenohInboxEndpoint:
     def _on_inbox(self, sample: object) -> None:
         payload = sample.payload
         message = decode_delivery_frame(payload)
-        if message.recipient != self._actor:
-            return
+        returning = message.recipient != self._actor
+        if returning:
+            uid = parse_user_uri(message.recipient)
+            if (
+                self._bound_uid is None or message.intent != "reply"
+                or not is_user_id_segment(uid or "") or self._bound_uid() != uid
+            ):
+                return
         if isinstance(self._service, DeliveryCustodyFacade):
-            self._admit(ReceiveMessageCommand(uuid4().hex, message))
+            self._admit(ReceiveMessageCommand(uuid4().hex, message, require_original=returning))
+        elif returning:
+            self._service.receive(message, require_original=True)
         else:
             self._service.receive(message)
 
