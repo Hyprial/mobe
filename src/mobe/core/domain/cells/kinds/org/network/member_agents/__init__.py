@@ -21,6 +21,7 @@ from mobe.identity import (
     directory_device_path,
     directory_owner_principal,
     identity_slug,
+    org_from_space_name,
     protected_directory_doc_id,
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, is_agent_id_segment, parse_agent_uri
@@ -164,7 +165,7 @@ class MemberAgentDirectory:
         }
 
     def _space(self, org: str) -> Any:
-        matches = [space for space in self._fs.spaces() if space.name == org]
+        matches = [space for space in self._fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == org]
         if len(matches) != 1:
             raise OrgFsError("unknown-space" if not matches else "ambiguous-space", {"org": org})
         return matches[0]

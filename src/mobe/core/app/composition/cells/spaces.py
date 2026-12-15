@@ -122,7 +122,7 @@ class CellSpaces:
         left = set(self._left_orgs())
         seen: dict[str, list[Any]] = {}
         for info in self._fs.spaces():
-            org = org_from_space_name(info.name)
+            org = org_from_space_name(info.name, space_id=info.space_id)
             if org is None or org in left:
                 continue
             seen.setdefault(org, []).append(info)

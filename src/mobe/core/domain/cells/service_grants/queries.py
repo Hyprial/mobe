@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 
 from mobe.core.domain.cells.kinds.org.network.directory import SERVICE_GRANTS_DIR, OrgFsDirectoryStore
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
-from mobe.identity import org_space_name
+from mobe.identity import org_from_space_name, org_space_name
 
 from .models import (
     ALL_MEMBERS,
@@ -287,7 +287,7 @@ def _listed_documents(fs: OrgFs, org: str, owner: str | None) -> list[tuple[str,
     """``(owner, grant id, listed size)`` of every grant document, from one listing."""
 
     name = org_space_name(org)
-    matches = [space for space in fs.spaces() if space.name == name]
+    matches = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
     if len(matches) > 1:
         raise OrgFsError("ambiguous-space", {"org": org, "space": name, "count": len(matches)})
     if not matches:

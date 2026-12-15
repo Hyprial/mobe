@@ -22,6 +22,7 @@ from mobe.identity import (
     ROLE_MEMBER,
     ROLE_OWNER,
     CasbinOrgPolicy,
+    org_from_space_name,
     org_space_name,
     role_grants_from_document,
 )
@@ -58,7 +59,7 @@ def roles_from_orgfs(fs: OrgFs, org: str) -> dict[str, str]:
     """The {user: role} map for ``org`` derived from OrgFS (empty if absent)."""
 
     space = next(
-        (candidate for candidate in fs.spaces() if candidate.name == org_space_name(org)),
+        (candidate for candidate in fs.spaces() if org_from_space_name(candidate.name, space_id=candidate.space_id) == org_space_name(org)),
         None,
     )
     if space is None:

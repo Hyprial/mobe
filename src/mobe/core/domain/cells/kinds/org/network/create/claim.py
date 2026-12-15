@@ -249,7 +249,7 @@ def _prepare_verified_default_org(
     for space in service._fs.spaces():
         if space.space_id != verified_default_org_id:
             continue
-        candidate_org = org_from_space_name(space.name)
+        candidate_org = org_from_space_name(space.name, space_id=space.space_id)
         if candidate_org is not None:
             matched_space = space
             matched_org = candidate_org

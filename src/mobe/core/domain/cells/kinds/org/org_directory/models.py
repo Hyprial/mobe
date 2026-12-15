@@ -121,6 +121,7 @@ ORG_META_DOC = "directory/org.json"
 #: lowercase alphanumeric with inner hyphens, 1–63 chars, alphanumeric head
 #: (the same fence rule the rest of the home applies to path segments).
 _ORG_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
+_ORG_UUID_KEY = re.compile(r"group-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
 _PROTECTED_DOC_ID_FAMILY = "doc-orgdir-"
 _PROTECTED_DOC_ID_PREFIX = "doc-orgdir-v3-"
 _PROTECTED_NODE_ID_FAMILY = "node-orgdir-"
@@ -673,13 +674,14 @@ def is_org_directory_space(name: object) -> bool:
         return False
 
 
-def org_from_space_name(name: str) -> str | None:
-    """Inverse of :func:`org_space_name`; ``None`` when not an org space.
-
-    Non-org spaces must be ignorable, not fatal, so a non-org name is a
-    ``None`` answer rather than an error.
-    """
-    return name if is_org_directory_space(name) else None
+def org_from_space_name(name: str, *, space_id: str | None = None) -> str | None:
+    """Check the reserved directory namespace and bind UUID keys to the actual space."""
+    if not is_org_directory_space(name):
+        return None
+    if space_id is not None and _ORG_UUID_KEY.fullmatch(name):
+        key = f"{ORG_SPACE_PREFIX}{space_id}"
+        return key if key == name else None
+    return name
 
 
 def _non_empty_string(value: object, label: str) -> str:

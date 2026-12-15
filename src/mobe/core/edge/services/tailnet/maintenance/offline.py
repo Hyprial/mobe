@@ -82,7 +82,7 @@ class OfflineMembership:
         return [
             space
             for space in self.fs.spaces()
-            if org_from_space_name(space.name) is not None
+            if org_from_space_name(space.name, space_id=space.space_id) is not None
         ]
 
     def _space(self, space_id: str):
@@ -142,7 +142,7 @@ class OfflineMembership:
         existing = tailnet_settings(self.home)["authorities"].get(space_id)
         result = {
             "spaceId": space_id,
-            "org": org_from_space_name(space.name),
+            "org": org_from_space_name(space.name, space_id=space.space_id),
             "owner": owner,
             "deviceId": device_id,
             "controlPort": control_port,
@@ -178,7 +178,7 @@ class OfflineMembership:
             report.append(
                 {
                     "spaceId": tailnet_id,
-                    "org": org_from_space_name(space.name),
+                    "org": org_from_space_name(space.name, space_id=space.space_id),
                     "state": org_state(self.fs, tailnet_id),
                     "skipReason": skip,
                     "pinned": pin is not None,

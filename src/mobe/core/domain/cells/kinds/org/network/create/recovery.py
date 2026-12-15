@@ -302,7 +302,7 @@ def repair_candidates(
 
     names: dict[str, list[Any]] = {}
     for space in fs.spaces():
-        candidate_org = org_from_space_name(space.name)
+        candidate_org = org_from_space_name(space.name, space_id=space.space_id)
         if candidate_org is not None:
             names.setdefault(candidate_org, []).append(space)
     candidates: list[dict[str, Any]] = []

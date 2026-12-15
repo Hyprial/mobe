@@ -139,7 +139,7 @@ def org_state(fs, space_id: str) -> str | None:
 
 def space_skip_reason(fs, space, home: Path, *, local_owner: str) -> str | None:
     """Return the skip reason for ``space`` before any directory row is read."""
-    org = org_from_space_name(space.name)
+    org = org_from_space_name(space.name, space_id=space.space_id)
     if org in read_left_orgs(home):
         return SKIP_LEFT
     metadata = _org_metadata(fs, space.space_id)
@@ -167,7 +167,7 @@ def log_skip(app, space, reason: str) -> None:
             "zenoh",
             "membership.migration.skipped",
             spaceId=space.space_id,
-            org=org_from_space_name(space.name),
+            org=org_from_space_name(space.name, space_id=space.space_id),
             reason=reason,
         )
 
