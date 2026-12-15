@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
@@ -228,25 +229,25 @@ class _AgentDestroyMixin:
         *,
         keep: tuple[str, str] | None,
     ) -> list[str]:
-        """Stop every headless connector speaking for ``actor`` except ``keep``.
-
-        ``keep`` is the ``(harness, runtime)`` about to take over, so a plain
-        restart of the same connector is left alone. ``None`` keeps nothing,
-        which is what destroy wants.
-        """
+        """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
         state = self.desired_state.load()
+        destroying = self.agents.require(actor) if keep is None else None
         stopped: list[str] = []
         for spec in state.harnesses_to_stop():
-            if self._canonical_harness_uri(spec.name, spec) != actor:
+            if destroying is not None:
+                if (spec.name, spec.pinned_owner or self.owner) != (destroying.actor, destroying.owner):
+                    continue
+            elif (
+                self._canonical_harness_uri(spec.name, spec) != actor
+                or keep == (spec.harness, RUNTIME_HEADLESS)
+            ):
                 continue
-            if keep == (spec.harness, RUNTIME_HEADLESS):
-                continue
+            target = self._lifecycle_spec(spec)
+            if destroying is not None and target.actor != actor:
+                target = replace(target, expected_entity_token=destroying.entity_token)
             self._run_lifecycle_operation(
-                LifecycleOperation.deactivate(
-                    f"agent-stop-runtime:{uuid4().hex}",
-                    self._lifecycle_spec(spec),
-                )
+                LifecycleOperation.deactivate(f"agent-stop-runtime:{uuid4().hex}", target)
             )
             stopped.append(f"{spec.harness}:{spec.name}")
         return stopped
