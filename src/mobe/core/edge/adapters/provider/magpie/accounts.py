@@ -154,7 +154,7 @@ def _directory_models(rows, *, groups=False):
         seen.add(ident)
         item = {"id": ident, "name": _display(row.get("name"), ident), **_limits(row)}
         if groups:
-            if not ident.startswith("group/") or not ident[6:]:
+            if not ident.startswith(("group/", "auto/")) or not ident.partition("/")[2]:
                 return None
         else:
             if type(row.get("on")) is not bool:

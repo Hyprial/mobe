@@ -8,6 +8,8 @@
 
 With `includeDirectory: true`, the additional `directory` contains ordered `providers`, admitted `presets` and, when available, routing `groups`. Join these to existing rows by exact provider ID. Display names, host labels, model IDs local to each provider, exposure flags, ordered fallback references and group IDs come from Magpie. The daemon omits unavailable lists or limits. An empty array means a known empty list. Positive `context` and `output` limits are measured in tokens. The optional `mode` reports all, selected, best in family, free only or usage only. `ready` reports gateway configuration readiness without testing upstream connectivity. Action authority remains exclusively in the capabilities and method admission. The daemon does not persist this directory or forward raw endpoints, key material, request headers, sign-in state payloads or proxy settings.
 
+Routing groups retain the exact gateway ID, including `group/` for configured groups and `auto/` for automatically discovered groups.
+
 - `choices` lists confirmed presets (`kind: "api-key"`) and sign-in targets (`kind: "subscription"`) as `{provider, label, kind}` using the exact `provider` identifier accepted by `user.provider.login`, without vendor endpoints, raw metadata or remote images.
 - `capabilities` lists each configured provider as `{provider, canImportKey, canAddAccount, canSetEnabled, keys: [{keyId, canRemove, canSetEnabled}], accounts: [{accountId, canRemove, canSetEnabled}]}`. Only verified Magpie 0.1.6098 gateways advertise provider and key switching. Unknown versions and individual subscription accounts report `canSetEnabled: false`. Rows managed by a service grant and rows with ambiguous ownership disable all actions.
 

@@ -261,7 +261,10 @@ def test_directory_is_opt_in_and_projects_only_the_current_management_read():
     )
     state = {
         "providers": [management.row],
-        "gateway": {"groups": [{"id": "group/work", "name": "Work", "context": 4096, "members": ["private"]}]},
+        "gateway": {"groups": [
+            {"id": "group/work", "name": "Work", "context": 4096, "members": ["private"]},
+            {"id": "auto/demo", "name": "Demo"},
+        ]},
         "presets": [
             {"id": "vendor", "name": "Vendor API", "kind": "vendor", "icon": "kimi", "added": True, "chat": "private"},
             {"id": "blocked", "name": "private", "kind": "vendor"},
@@ -281,7 +284,10 @@ def test_directory_is_opt_in_and_projects_only_the_current_management_read():
     assert "private" not in json.dumps(full)
     directory = full.pop("directory")
     assert full == original
-    assert directory["groups"] == [{"id": "group/work", "name": "Work", "context": 4096}]
+    assert directory["groups"] == [
+        {"id": "group/work", "name": "Work", "context": 4096},
+        {"id": "auto/demo", "name": "Demo"},
+    ]
     assert directory["presets"] == [
         {"provider": "vendor", "name": "Vendor API", "category": "vendor", "icon": "kimi", "added": True}
     ]
