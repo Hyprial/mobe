@@ -104,3 +104,59 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
         assert workers["harness"].session_ref != workers["harness-2"].session_ref
     finally:
         _close_application(app)
+
+
+@pytest.mark.parametrize("harness,headless,member,pinned", [
+    ("pi", True, "worker", None),
+    ("pi", True, "second", "guest"),
+    ("claude", False, "second", None),
+    ("codex", False, "second", "guest"),
+    ("pi", False, "second", None),
+    ("codex", True, "second", None),
+])
+def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness, headless, member, pinned):
+    from mobe.core.runtime import harness as runtime
+    from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
+    from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
+        _close_application,
+        _isolated_application,
+    )
+
+    factories = []
+    original = runtime.HarnessLauncher
+
+    def capture(*args, **kwargs):
+        factories.append(kwargs["worker_channel_factory"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "HarnessLauncher", capture)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    app = _isolated_application(
+        state_dir=tmp_path / "state", socket_path=tmp_path / "daemon.sock",
+        node_id="node-1", owner="owner", network_isolated=True, mobe_home=home,
+    )
+    try:
+        app._start_runtime()
+        agent = (
+            app.agents.create_transfer_hosted("worker", pinned_owner=pinned)
+            if pinned else app.agents.create("worker")
+        )
+        domains = app._agent_session_domains.agent
+        calls = []
+        original_prepare = domains.prepare_runtime_context
+
+        def observe(address, *args, **kwargs):
+            calls.append(address)
+            return original_prepare(address, *args, **kwargs)
+
+        monkeypatch.setattr(domains, "prepare_runtime_context", observe)
+        spec = HarnessLaunchSpec(harness, "worker", headless, member=member, pinned_owner=pinned)
+        channel = factories[0](spec)
+        assert calls == [agent.uri]
+        expected = agent.uri if member == "worker" else canonical_agent_uri(
+            pinned or app.owner, app.node_id, member_actor_uri(agent.actor, member)
+        )
+        assert channel.actor == expected
+    finally:
+        _close_application(app)
