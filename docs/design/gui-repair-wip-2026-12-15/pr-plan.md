@@ -15,10 +15,10 @@
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
 | [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 调查中 · #902 复现回信排队，投递尝试 0 |
-| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 调查中 · 聊天过滤用户，两端均缺少接收设备记录。隔离对照只验证了推送 |
-| [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | #905 Ready · `62e85d218` 两端已配置成员分别启动通过，父行只查自身绑定。独审和 CI 通过，已留言交接，待合入。 |
-| [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 待取卡 |
-| [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 待取卡 |
+| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 暂缓实施 · 现有推送不提供双端历史。保留验证，核对可授权的用户收件路径 |
+| [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
+| [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已取卡 · `519241ab1` 创建与通讯录均复现只带名称启动失败。单列模型回执 |
+| [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已取卡 · #907 Draft `07870239e`，首次选择、混改及重选实点通过，复核移除其他成员 |
 | [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 待取卡 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 待取卡 |
 | [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 待取卡 |
