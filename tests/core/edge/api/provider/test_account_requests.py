@@ -189,6 +189,9 @@ def test_provider_catalog_spec_migration_and_examples():
     list_spec = METHOD_REGISTRY.get("user.provider.list").spec
     assert set(list_spec.params_schema["properties"]) == {"provider"}
     assert set(list_spec.result_schema["properties"]) == {"providers"}
+    provider = list_spec.result_schema["properties"]["providers"]["items"]
+    assert "icon" not in provider["required"]
+    assert provider["properties"]["icon"]["pattern"] == "^[a-z0-9][a-z0-9-]{0,63}$"
 
     validated = validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)
     by_method = {item.method: item for item in validated}

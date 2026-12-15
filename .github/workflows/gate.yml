@@ -53,8 +53,8 @@
 #   the one job a branch rule requires, and a relaxed job or step here would be
 #   a green run that proved nothing. Reporting steps use `if: always()`.
 # - Pull requests use the conservative selector and four shards. Pushes to dev
-#   and main remain the full-suite backstop, and nightly-full.yml is an independent
-#   scheduled full-suite backstop. Each shard runs every file given to it, and
+#   and main remain the full-suite backstop, and nightly-auto.yml dispatches
+#   nightly-full.yml for new candidates. Each shard runs every file given to it, and
 #   collection errors do not hide the remaining tests. No job here is conditioned
 #   on changed paths, and the triggers carry no path filter.
 # - Code-only pytest scope (2026-12-03, ci/pytest-code-only-scope): the selector

@@ -112,6 +112,7 @@ from r2_upload import PUBLIC_BASE, NoRedirect, public_request
 TRACK = "internal"
 WORKFLOW = "wheel-release.yml"
 MAX_STAGES = 3
+GH_ERRORS = (subprocess.SubprocessError, OSError, ValueError)
 POLL_SECONDS = 30
 MAX_POLLS = 300
 MAX_UNSEEN_READINGS = 8
@@ -258,7 +259,10 @@ def dispatch(sha: str, *, dry_run: bool, staged: dict | None = None) -> int:
 
 
 def read_run(run_id: int) -> dict:
-    return json.loads(gh(f"repos/{repo()}/actions/runs/{run_id}"))
+    run = json.loads(gh(f"repos/{repo()}/actions/runs/{run_id}"))
+    if not isinstance(run, dict):
+        raise PublishError(f"run {run_id} has no readable run record")
+    return run
 
 
 def wait_for(run_id: int) -> dict:

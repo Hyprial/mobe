@@ -130,8 +130,11 @@ credentials that are not needed in the report.
    runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
    another path. The controlled run is
    `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
-   `lark-e2e` runner. Dispatch manually from `dev` with `-f sha=<dev SHA>`;
-   the `lark-e2e` environment only allows deployments from `dev` and does not
+   `lark-e2e` runner. Daily `nightly-auto.yml` dispatches it from `dev` for
+   each new nightly candidate. A manual `nightly-auto.yml` dry run also runs
+   the real scenario and macOS isolated E2E before admission. It skips tag
+   writes and wheel publication. For E2E-004 alone, dispatch the credentialed
+   workflow from `dev` with `-f sha=<dev SHA>`. The `lark-e2e` environment only allows deployments from `dev` and does not
    require reviewer approval. Its credentials are not exposed to PR or fork
    workflows. See `docs/guides/e2e-lark-runner.md`. Exit code 2 is BLOCKED and
    the job is red: report it as BLOCKED, never as PASS or skipped.

@@ -12,8 +12,10 @@
 #   wheel-release, so the dispatch target is not a variable.  The stable
 #   floor inside Tracks.nightly may move the tag past the candidate; that is
 #   why publish takes the read-back SHA, never the candidate.
-# - Evidence rules (D4/D5/D6/D13): nightly-full needs a completed successful
-#   schedule or dispatch run whose head_sha is the candidate; the dev gate is
+# - Owner 2026-12-15 replaces D7. Automatic admission binds all three
+#   dispatched run IDs to their tested SHA and fails on NOT-READY. Direct
+#   queries retain historical evidence. New full runs name their checkout
+#   in the title because dev can move before dispatch. The dev gate is
 #   judged by its latest completed dev-push run only (an in-progress run is
 #   no verdict, a red latest run is RED even when an older green one exists).
 #   A successful latest gate whose head does not contain the candidate is
@@ -23,7 +25,7 @@
 #   a completed successful dispatch on dev whose display_title names the
 #   exact candidate.  No time window.  A missing item is MISSING, a present
 #   but failing or mismatched one is RED, and an API or JSON read failure is
-#   ERROR naming that item; all three mean NOT-READY, exit 0, and the tag
+#   ERROR naming that item; all three mean NOT-READY, and the tag
 #   stays where it is.  One unreadable item does not suppress the other three.
 #   The promoter never dispatches nightly-full
 #   itself: missing evidence is reported, not manufactured.
@@ -48,6 +50,7 @@ import json
 import sys
 
 from internal_publish import (
+    GH_ERRORS,
     MAX_STAGES,
     SHA,
     PublishError,
@@ -55,6 +58,7 @@ from internal_publish import (
     manifest_digest,
     public_manifest,
     published_sha7,
+    read_run,
     report,
     repo,
     wait_for,
@@ -69,12 +73,18 @@ GATE = "gate.yml"
 NIGHTLY_FULL = "nightly-full.yml"
 E2E_LARK = "e2e-lark-credentialed.yml"
 E2E_MACOS = "e2e-macos-isolated.yml"
+EVIDENCE = {
+    NIGHTLY_FULL: "nightly-full",
+    E2E_LARK: "E2E Lark credentialed",
+    E2E_MACOS: "E2E macOS isolated",
+}
 
 
 def _runs(workflow: str) -> list[dict]:
+    filters = ["-f", "branch=dev", "-f", "event=push"] if workflow == GATE else []
     try:
         answer = json.loads(
-            gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "--method", "GET", "-f", "per_page=100")
+            gh(f"repos/{repo()}/actions/workflows/{workflow}/runs", "--method", "GET", "-f", "per_page=100", *filters)
         )
     except (PublishError, json.JSONDecodeError) as error:
         raise PublishError(f"could not read {workflow} evidence: {error}") from error
@@ -87,11 +97,37 @@ def _runs(workflow: str) -> list[dict]:
 
 
 def _same_repo(run: dict) -> bool:
-    return (run.get("head_repository") or {}).get("full_name") == repo()
+    source = run.get("head_repository")
+    return isinstance(source, dict) and source.get("full_name") == repo()
 
 
 def _verdict(verdict: str, run: dict | None = None, detail: str = "") -> dict:
     return {"verdict": verdict, "run_id": (run or {}).get("id"), "detail": detail}
+
+
+def dispatch_verdict(workflow: str, run_id: int, title: str, run: dict) -> dict:
+    """Match a newly dispatched dev run by its ID and actual test or promotion target."""
+
+    expected = {
+        "id": run_id, "path": f".github/workflows/{workflow}", "event": "workflow_dispatch",
+        "head_branch": "dev", "display_title": title, "status": "completed",
+    }
+    if not isinstance(run, dict) or not _same_repo(run) or not SHA.fullmatch(str(run.get("head_sha"))):
+        return _verdict("ERROR", {"id": run_id}, "invalid run origin or head")
+    if any(run.get(key) != value for key, value in expected.items()):
+        return _verdict("ERROR", {"id": run_id}, "run identity, tested SHA or status mismatch")
+    if run.get("conclusion") != "success":
+        return _verdict("RED", run, f"conclusion={run.get('conclusion')}")
+    return _verdict("PASS", run)
+
+
+def _tested_full(run: dict, candidate: str) -> bool:
+    if run.get("display_title") in (None, "", "nightly-full"):
+        return run.get("head_sha") == candidate
+    return (
+        run.get("display_title") == f"nightly-full {candidate}"
+        and (run.get("head_sha") == candidate or run.get("head_branch") == "dev")
+    )
 
 
 def _nightly_full(candidate: str) -> dict:
@@ -99,7 +135,7 @@ def _nightly_full(candidate: str) -> dict:
         run for run in _runs(NIGHTLY_FULL)
         if run.get("path") == f".github/workflows/{NIGHTLY_FULL}"
         and run.get("event") in ("schedule", "workflow_dispatch")
-        and run.get("head_sha") == candidate
+        and _tested_full(run, candidate)
         and run.get("status") == "completed"
         and _same_repo(run)
     ]
@@ -111,7 +147,7 @@ def _nightly_full(candidate: str) -> dict:
     return _verdict("MISSING", detail="no completed nightly-full run of the candidate")
 
 
-def _dev_gate(tracks: Tracks, candidate: str) -> dict:
+def dev_gate(tracks: Tracks, candidate: str) -> dict:
     runs = [
         run for run in _runs(GATE)
         if run.get("path") == f".github/workflows/{GATE}"
@@ -123,6 +159,8 @@ def _dev_gate(tracks: Tracks, candidate: str) -> dict:
     if not runs:
         return _verdict("MISSING", detail="no completed dev-push gate run")
     latest = runs[0]
+    if type(latest.get("id")) is not int or latest["id"] <= 0:
+        return _verdict("ERROR", detail="the latest completed dev-push gate has no run ID")
     if latest.get("conclusion") != "success":
         return _verdict("RED", latest, "the latest completed dev-push gate is not green")
     head = str(latest.get("head_sha") or "")
@@ -158,21 +196,41 @@ def _read_evidence(read) -> dict:
         return read()
     except PublishError as error:
         return _verdict("ERROR", detail=f"evidence read failed: {error}")
+    except (TrackError, *GH_ERRORS) as error:
+        return _verdict("ERROR", detail=f"evidence read failed: {type(error).__name__}")
 
 
-def admit(tracks: Tracks, candidate: str) -> int:
+def _bindings(evidence: str) -> dict[str, int]:
+    try:
+        ids = json.loads(evidence)
+    except ValueError as error:
+        raise PublishError("invalid nightly evidence JSON") from error
+    if not isinstance(ids, dict) or ids.keys() != EVIDENCE.keys() or any(
+        type(value) is not int or value <= 0 for value in ids.values()
+    ):
+        raise PublishError("expected a positive run ID for each nightly workflow")
+    return ids
+
+
+def admit(tracks: Tracks, candidate: str, evidence: str = "") -> int:
     """Verify dev history and the four evidence items; write ready=true/false."""
 
     if not SHA.fullmatch(candidate):
         raise TrackError("nightly candidate must be a full commit SHA")
     require_dev_history(tracks, candidate)
-    readers = [
-        (NIGHTLY_FULL, lambda: _nightly_full(candidate)),
-        (GATE, lambda: _dev_gate(tracks, candidate)),
-        (E2E_LARK, lambda: _e2e(E2E_LARK, "E2E Lark credentialed", candidate)),
-        (E2E_MACOS, lambda: _e2e(E2E_MACOS, "E2E macOS isolated", candidate)),
-    ]
-    checks = [(name, _read_evidence(read)) for name, read in readers]
+    ids = _bindings(evidence) if evidence else {}
+
+    def check(workflow: str) -> dict:
+        title = EVIDENCE[workflow]
+        if ids:
+            run_id = ids[workflow]
+            return dispatch_verdict(workflow, run_id, f"{title} {candidate}", read_run(run_id))
+        if workflow == NIGHTLY_FULL:
+            return _nightly_full(candidate)
+        return _e2e(workflow, title, candidate)
+
+    checks = [(name, _read_evidence(lambda: check(name))) for name in EVIDENCE]
+    checks.append((GATE, _read_evidence(lambda: dev_gate(tracks, candidate))))
     lines = [f"Nightly promotion evidence for `{candidate}`:", ""]
     for name, check in checks:
         run_id = f" run={check['run_id']}" if check["run_id"] else ""
@@ -184,7 +242,7 @@ def admit(tracks: Tracks, candidate: str) -> int:
     if not ready:
         print("NOT-READY: nightly stays where it is; no evidence is dispatched or manufactured")
     report("\n".join(lines) + "\n", output=f"ready={'true' if ready else 'false'}\n")
-    return 0
+    return int(bool(ids) and not ready)
 
 
 def promote(tracks: Tracks, candidate: str) -> int:
@@ -347,11 +405,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("admit", "promote", "publish"):
         sub = commands.add_parser(name)
         sub.add_argument("sha", help="Full 40-character commit SHA")
+        if name == "admit":
+            sub.add_argument("--evidence", default="", help="Bind all three dispatched evidence run IDs")
     args = parser.parse_args(argv)
     try:
         tracks = Tracks()
         if args.command == "admit":
-            return admit(tracks, args.sha)
+            return admit(tracks, args.sha, args.evidence)
         if args.command == "promote":
             return promote(tracks, args.sha)
         return publish(tracks, args.sha)

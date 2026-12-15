@@ -2,7 +2,9 @@
 
 ## Model account requests
 
-`user.provider.list` returns the gateway's provider IDs, account and key references, and their enabled state. `user.provider.catalog` allows a local operator on a serving daemon to read the directory. It accepts `{}` and returns `{choices, capabilities}`. Both lists are required. Rows are closed objects with all fields required.
+`user.provider.list` returns the gateway's provider IDs, account and key references, and their enabled state. Each row may also include `icon`, a Magpie built-in icon name matching `^[a-z0-9][a-z0-9-]{0,63}$`. The daemon omits missing, generic and malformed names, custom file references and source URLs. Clients resolve names against bundled assets only and fall back to the provider initial when an icon is unavailable. The name has no effect on identity or permissions.
+
+`user.provider.catalog` allows a local operator on a serving daemon to read the directory. It accepts `{}` and returns `{choices, capabilities}`. Both lists are required. Rows are closed objects with all fields required.
 
 - `choices` lists confirmed presets (`kind: "api-key"`) and sign-in targets (`kind: "subscription"`) as `{provider, label, kind}` using the exact `provider` identifier accepted by `user.provider.login`, without vendor endpoints, raw metadata or remote images.
 - `capabilities` lists each configured provider as `{provider, canImportKey, canAddAccount, canSetEnabled, keys: [{keyId, canRemove, canSetEnabled}], accounts: [{accountId, canRemove, canSetEnabled}]}`. Only verified Magpie 0.1.6098 gateways advertise provider and key switching. Unknown versions and individual subscription accounts report `canSetEnabled: false`. Rows managed by a service grant and rows with ambiguous ownership disable all actions.

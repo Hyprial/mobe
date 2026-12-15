@@ -19490,6 +19490,7 @@
               {
                 "accounts": [],
                 "enabled": true,
+                "icon": "deepseek-color",
                 "keys": [
                   {
                     "enabled": true,

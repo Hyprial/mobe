@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+_ICON_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
 _SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098"})
@@ -211,6 +212,9 @@ class MagpieAccounts:
                 "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId"),
                 "accounts": accounts,
             }
+            icon = row.get("icon")
+            if isinstance(icon, str) and icon != "generic" and _ICON_NAME.fullmatch(icon):
+                providers[name]["icon"] = icon
         return providers, agents, raw_rows
 
     @classmethod
