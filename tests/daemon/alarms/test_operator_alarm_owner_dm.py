@@ -9,6 +9,7 @@ with the full text.  These tests observe that request at the log seam
 from __future__ import annotations
 
 import inspect
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -98,7 +99,7 @@ def _owner_message_for_spec(tmp_path: Path, spec: HarnessLaunchSpec) -> str:
         load=lambda: SimpleNamespace(harnesses=(spec,))
     )
     try:
-        application._raise_harness_failed_alarm(f"{spec.harness}:{spec.name}")
+        application._raise_harness_failed_alarm(f"{spec.harness}:{spec.member or spec.name}")
         delivery.wait_for(1)
         [request] = delivery.requests
         return request.message
@@ -396,6 +397,35 @@ def test_operator_alarm_lane_overflow_is_counted_and_logged_without_blocking(act
         and thread not in before
     ]
     assert leaked == []
+
+
+def test_restart_command_selects_the_named_member(tmp_path: Path) -> None:
+    spec = HarnessLaunchSpec(
+        harness="pi", name="desk", member="copy editor", headless=True,
+        cwd=str(tmp_path / "original directory"), session_ref="original",
+    )
+    message = _owner_message_for_spec(tmp_path, spec)
+    command = message.split("确认原因后执行 ", 1)[1].removesuffix("。")
+    assert shlex.split(command) == [
+        "mobe", "agent", "start", "pi", "--name", "desk", "--member", "copy editor",
+        "--cwd", spec.cwd, "--headless", "--resume", "original",
+    ]
+    assert "desk 的成员 copy editor 已失败" in message
+
+
+@pytest.mark.parametrize("pac", [False, True])
+def test_named_member_keeps_restricted_restart_guidance(tmp_path: Path, pac: bool) -> None:
+    spec = HarnessLaunchSpec(
+        harness="pi", name="desk", member="editor", headless=True,
+        containerized=not pac, nickname="pac:graph:node:1:effect" if pac else None,
+    )
+    message = _owner_message_for_spec(tmp_path, spec)
+    assert "desk 的成员 editor 已失败" in message
+    assert "mobe agent start" not in message
+    if pac:
+        assert "mobe workflow inspect" in message
+    else:
+        assert message.endswith("按原隔离方式重启 desk 的成员 editor。")
 
 
 def test_a_known_harness_failure_names_its_restart_command(tmp_path: Path) -> None:
