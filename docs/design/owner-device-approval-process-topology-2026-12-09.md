@@ -31,6 +31,16 @@ daemon 有两类本机请求只接受运维者本人发起，不接受受管 age
 
 **分层**（#511 architecture review 后）：第 4 步由 router 通过端口 `_private_core_hosts_peer` 读取。这个端口由组合根 `DaemonApplication` 在类上绑定为 `terminals.private_core_hosts_peer`。router 不为此 import `core.app`；端口未绑定时第 4 步视为命中，直接拒绝。
 
+### 2.1 Windows 桌面引导期的 daemon 代理（2026-12-15，#900）
+
+首次登录可能需要代理。Windows 的桌面 Shell 启动后，它的父进程可能已经退出。若要求继续追溯到 pid ≤ 1，正常 GUI 也会被拒绝。仅在引导期的 `daemon.proxy.get`、`daemon.proxy.set`、`daemon.proxy.test` 三个请求上，按下列条件识别桌面进程链。
+
+1. 连接通过本机命名管道的访问控制。服务端从已连接的管道取得客户端 pid，单独存放，不填充通用 IPC 的 peer pid。请求参数不能声明进程身份或指定父链终点。
+2. 以正在运行的 daemon 的进程映像为基准。客户端和直接父进程必须都运行同一安装目录的 `runtime/python.exe`，再上一级必须是该目录的 `mobe-desktop.exe`。逐级验证存活和创建时间。只匹配文件名、同一用户或来自桌面均不足以放行。
+3. 仍执行第 2 节的来源、受管进程、私有 core 和 daemon 自身检查。仅第 5 步的祖先遍历可在到达本桌面 Shell 的实际进程时结束。进程号由系统的 Shell 窗口取得。到达前遇到断链、循环、进程号复用或不可读状态一律拒绝。私有 core 检查不采用这个终点，无法确认时仍拒绝。
+
+这条规则限定了受支持的桌面启动路径。它不能证明用户亲自点击，也不能防御同一用户替换整个安装包。GUI 会话、同源和 CSRF 校验继续生效。未登录配置只影响当前 home 的 daemon 出站设置，自动模式读取系统代理，保存时不写系统配置。设备审批、投递重试、已登录服务和其他平台沿用原判定。
+
 ## 3. 为什么不再用 identity binding
 
 dev 上设备审批（user-cell 线 `ad530e4ab`）原来的判定由两部分组成：
