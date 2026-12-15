@@ -6,13 +6,13 @@
 
 - **首批取 GUI17、GUI18、GUI19。** 先保跨机问答和主动私信，再解决成员启动。前两条分别查回信和主动发信，若发现共用缺陷，先由一张卡修公共部分，另一张登记依赖，仅交自己的增量。
 - 最多三个实施 PR 在途，统筹卡 GUI16 不占实施位。空位按表从上到下选第一张前置已满足的卡。GUI20 依赖 GUI19，GUI22 依赖 GUI20、GUI21。被阻塞时记录最后成功步骤及恢复条件，可先推进下一张无依赖卡。
-- `gui-wiring` 中卡片标题以 GUI 编号开头。领取前核对重复工作，领取后标 doing。表中是计划分支名，尚无实施 PR。开 PR 时回填真实编号和链接，看板 artifact 指向该卡实际 PR。不要拿统筹 PR 代替实施 PR。
+- `gui-repair` 中卡片标题以 GUI 编号开头。领取前核对重复工作，领取后标 doing。表中列出计划分支。开 PR 时回填真实编号和链接，看板 artifact 指向该卡实际 PR。不要拿统筹 PR 代替实施 PR。
 - 每张卡计划一个可独立交付的 PR。GUI22 先交真实验收，发现独立缺陷再按证据拆卡。多层工作按[仓库分层流程](../../../.agents/skills/intg-workflow/SKILL.md)执行。从最新 dev 开表中的 `intg/` 分支，先合本地验证过的层，再以里程碑 PR 交 dev。单层短分支直接向 dev 开 PR。依赖别的卡时，基于已含前置改动的版本复跑。不要把实施分支建在文档分支上。
 - 取卡、开 PR、变更 head、阻塞、Ready、合并和复验都同步到本表与看板。Ready 后已完成独审、同提交 CI 和回填才释放实施位。合并并验收后方可归档。实施分支若不再需要，写明原因和替代证据。
 
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
-| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 待取卡 |
+| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 调查中 · #902 起点 |
 | [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 待取卡 |
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 待取卡 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 待取卡 |
