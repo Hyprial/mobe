@@ -166,6 +166,30 @@ describe('connected account port', () => {
     expect(client.auth.operation.cancel).not.toHaveBeenCalled();
   });
 
+  it.each(['before', 'during'] as const)('ignores an older signed-out status read started %s login', async timing => {
+    const { client, actions, start, onReconnect } = waitingLogin();
+    let finish!: (result: unknown) => void;
+    client.onboarding.status.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(rotated('auth.operation.get'));
+    const before = timing === 'before' ? actions.getAccountState!() : null;
+    const login = start();
+    await vi.advanceTimersByTimeAsync(5);
+    const reading = before ?? actions.getAccountState!();
+    finish(signedOut);
+    await reading;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(login).resolves.toMatchObject({ status: 'unknown' });
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['denied', '授权未获允许'], ['expired', '授权已过期']])('explains a %s receipt without a second status request', async (state, label) => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce({ operation: { kind: 'login', operationId: 'op-1', state } });
+    await expect(start()).resolves.toMatchObject({ status: 'failed', message: expect.stringContaining(label) });
+    expect(client.onboarding.status).not.toHaveBeenCalled();
+  });
+
   it('does not attribute a later lost session to a previously completed login', async () => {
     const { client, start, actions, onReconnect } = waitingLogin();
     client.auth.operation.get.mockResolvedValueOnce(loginReceipt('authenticated'));

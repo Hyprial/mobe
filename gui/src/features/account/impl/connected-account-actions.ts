@@ -260,6 +260,11 @@ export function createConnectedAccountPort(
   async function readStatus(): Promise<AccountSnapshot> {
     if (viewRetired) return reconnectingStatus();
     const observation = ++statusRead;
+    const whileLoggingIn = inFlight.current !== null;
+    const superseded = (): AccountSnapshot => ({
+      account: unknown('登录状态已变化，请刷新账号状态。'),
+      device: { status: 'unknown', message: '设备状态尚未确认。' },
+    });
     reconciledLogin = null;
     const refusal = refused(access, 'onboarding.status');
     if (refusal) {
@@ -272,7 +277,8 @@ export function createConnectedAccountPort(
     try {
       const receipt = await observeTransition(() => client.onboarding.status({}), () => !viewRetired && observation === statusRead);
       if (viewRetired) return reconnectingStatus();
-      if (observation !== statusRead) return projectAccountStatus(receipt);
+      if (observation !== statusRead) return superseded();
+      if (whileLoggingIn) return projectAccountStatus(receipt);
       reconciledLogin = null;
       unreconciledLoginId =
         receipt.operations.find(
@@ -285,7 +291,8 @@ export function createConnectedAccountPort(
       lastStatus = snapshot;
       return snapshot;
     } catch (error) {
-      if (observation === statusRead) reconciledLogin = null;
+      if (observation !== statusRead) return superseded();
+      reconciledLogin = null;
       if (retiredAfterLogin(error)) return reconnectingStatus();
       return {
         account: unavailable(error instanceof TransportError && error.kind === 'network'
@@ -444,6 +451,9 @@ export function createConnectedAccountPort(
             opError?.code !== 'IDENTITY_CONFLICT',
           );
         }
+        if (operation.state === 'expired' || operation.state === 'denied') {
+          return failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
+        }
         return failed(`授权未完成（${operation.state}）。`, true);
       } else if (operation.state !== 'pending') {
         if (operation.completion?.stage === 'stopped' && operation.completion.failure) {
@@ -540,6 +550,7 @@ export function createConnectedAccountPort(
       );
     }
     const key = newOperationKey();
+    statusRead += 1;
     reconciledLogin = null;
     const promise = (async () => {
       try {
