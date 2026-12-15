@@ -30,10 +30,10 @@
 | [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | #966 合入 `cbd91245d`。编辑后摘录、旧引用及 dev CI 通过，已归档。 |
 | [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | #967 合入 `e5c40d185`。后端 410 项、浏览器 10 项及 dev CI 通过，已归档。 |
 | [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | #964 合入 `db30e2e77`。真实入口成员已选中，后继 CI 通过，首跳已归档。显式回复仍被拒绝，后续动作在 GUI22 单列。 |
-| [GUI33](#gui33) | P0 · 让受管 Pi 明确提交转交和求助动作 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/pi-cell-routing` | Draft #972 `bbaf7ba3f` 独审通过。723 过、3 跳过、1 XPASS，待 #971。CI 分片 3 恢复时读数不一致，单独复现并交给 GUI35。 |
-| [GUI34](#gui34) | P0 · 第二位成员执行时不再把原问交给入口 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/cell-hop-admission` | Draft #971 `26052c347` 独审通过。修重复执行、丢失步骤、重复计错和旧回执释放新占用。独立进程重放通过。745 过、3 跳过。 |
-| [GUI35](#gui35) | P1 · 恢复完成时能读到最后一个进程的状态 | #972 的 CI 额外发现 | 无 | `fix/restore-publish-before-receipt` | Draft #976 `255e087fe`。2 红转绿，228 项通过，复审通过。 |
-| [GUI36](#gui36) | P1 · 重启后各成员恢复自己的会话 | GUI35 的双进程复验发现 | 无 | `fix/member-session-recovery` | 双 Pi 重启前均在线，重启后 1 成功、1 失败。已复现会话编号错位。 |
+| [GUI33](#gui33) | P0 · 让受管 Pi 明确提交转交和求助动作 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/pi-cell-routing` | Draft #972 `bbaf7ba3f` 独审及 CI 重跑通过。723 过、3 跳过、1 XPASS，待 #971 后联合复验。 |
+| [GUI34](#gui34) | P0 · 第二位成员执行时不再把原问交给入口 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/cell-hop-admission` | Draft #971 `87be899ef` 独审通过。独立进程重放通过。793 过、3 跳过。CI 跨进程锁超时符合 KP-406。 |
+| [GUI35](#gui35) | P1 · 恢复完成时能读到最后一个进程的状态 | #972 的 CI 额外发现 | 无 | `fix/restore-publish-before-receipt` | Ready #976 `255e087fe`。2 红转绿，228 项通过，独审和 CI 通过，已送协调者。 |
+| [GUI36](#gui36) | P1 · 重启后各成员恢复自己的会话 | GUI35 的双进程复验发现 | 无 | `fix/member-session-recovery` | Draft #977 `e147bddbe`。6 红转绿，773 过、2 项仅限 Windows。首聊前与收到回复后各重启一次，两位均按原号恢复。 |
 
 ## 各批交付要求
 
