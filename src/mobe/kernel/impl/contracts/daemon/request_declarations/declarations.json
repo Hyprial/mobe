@@ -9012,15 +9012,15 @@
     "kind": "success",
     "name": "configured-network",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "acceptRequests": {
-      "group-mobe-dev": true
+      "group-12345678-1234-4234-8234-123456789abc": true
      },
      "dataProblems": [],
      "directory": {
-      "group-mobe-dev": [
+      "group-12345678-1234-4234-8234-123456789abc": [
        {
         "addressPresent": true,
         "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -9035,7 +9035,7 @@
       ]
      },
      "directoryPending": {
-      "group-mobe-dev": {
+      "group-12345678-1234-4234-8234-123456789abc": {
        "contentPending": []
       }
      },
@@ -9047,7 +9047,7 @@
       }
      ],
      "orgs": [
-      "group-mobe-dev"
+      "group-12345678-1234-4234-8234-123456789abc"
      ],
      "paneStatus": {
       "directory": {
@@ -10241,7 +10241,7 @@
     "kind": "success",
     "name": "mobe-dev-members",
     "params": {
-     "spaceId": "space-mobe-dev"
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "members": [
@@ -10249,7 +10249,7 @@
        "added_at": "2026-11-03T09:04:00Z",
        "added_by": "user:alice",
        "mode": "rw",
-       "space_id": "space-mobe-dev",
+       "space_id": "12345678-1234-4234-8234-123456789abc",
        "user": "user:alice"
       }
      ]
@@ -10918,9 +10918,9 @@
       },
       {
        "created_at": "2026-11-03T09:04:00Z",
-       "name": "group-mobe-dev",
+       "name": "group-12345678-1234-4234-8234-123456789abc",
        "owner": "user:alice",
-       "space_id": "space-mobe-dev"
+       "space_id": "12345678-1234-4234-8234-123456789abc"
       }
      ]
     }

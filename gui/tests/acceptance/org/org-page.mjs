@@ -35,7 +35,7 @@ export async function withOrgApp({ prefix, mode = 'dev', daemonOptions, prepare,
       await prepareRoot(root);
       if (scenario === undefined) {
         await prepare?.(root);
-        daemon = await startRealDaemon(root, daemonOptions);
+        daemon = await startRealDaemon(root, { registryDouble: !daemonOptions?.membershipDouble, ...daemonOptions });
         await seed?.(daemon);
         gui = await startActualGui({ root, driver: 'daemon', mode });
       } else {

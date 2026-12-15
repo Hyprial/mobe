@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openContacts } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -49,7 +50,7 @@ for (const driver of ['contract-mock', 'daemon']) {
     }
     const options = driver === 'contract-mock'
       ? { mode: 'dev', scenario: 'success' }
-      : { mode: 'normal', seed: (daemon) => ipcCall(daemon.socketPath, 'org.create', { org: 'group-contacts-check' }) };
+      : { mode: 'normal', seed: (daemon) => ipcCall(daemon.socketPath, 'org.create', { name: 'contacts-check', spaceId: randomUUID() }) };
     await withOrgApp({ prefix: 'mobe-gui-contacts-check-', ...options }, async ({ daemon, gui, app }) => {
       const owner = daemon ? 'local-contact@example.invalid' : 'example@test.invalid';
       const wasListed = await addLocalUser(app, owner);
