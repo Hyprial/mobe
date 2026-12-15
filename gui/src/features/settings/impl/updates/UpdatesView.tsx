@@ -45,7 +45,7 @@ function UpdatePreferences({ model, onConfigure }: {
   readonly model: Extract<AutoupdateModel, { kind: 'ready' }>;
   readonly onConfigure: UpdatesActions['onConfigure'];
 }) {
-  if (model.developer) return <p className="device-updates__hint">开发者安装不支持自动升级或切换轨道，请手动更新。</p>;
+  if (model.developer) return <p className="device-updates__hint">当前为开发者安装。请按原安装方式手动更新。</p>;
   const { preferences, write } = model;
   if (!preferences || !onConfigure) return null;
   const disabled = write === 'saving' || write === 'unknown';
