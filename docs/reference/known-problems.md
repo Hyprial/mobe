@@ -943,7 +943,7 @@
 
 ## KP-049 GUI 自动升级只有状态查询，暂无配置入口
 
-- 决定：已修复（2026-12-15）。[daemon 与契约 #935](https://github.com/Hyprial/mobe/pull/935) 和 [GUI 设置 #939](https://github.com/Hyprial/mobe/pull/939) 落实新的产品决定，取代 2026-11-12 的暂缓安排。
+- 决定：已修复（2026-12-15）。[daemon 与契约 #935](/../../pull/935) 和 [GUI 设置 #939](/../../pull/939) 落实新的产品决定，取代 2026-11-12 的暂缓安排。
 - 使用方式：在「设备 → 这台设备的设置 → 服务更新与迁移记录」中，脚本安装可选择更新轨道、开关自动升级。轨道由同一安装的所有配置目录共享，下次升级生效，不自动降级。开关只作用于当前配置目录。开发者安装按原安装方式手动更新（见 KP-251）。
 - 验证：隔离的 `mobe gui` 与 `mobe gui dev` 连接真实测试 daemon，以临时 wheel 元数据及安装回执验证单项写入、刷新持久化、CLI 换轨与开关读回。开发者 checkout 只读。未执行实际升级或降级。回执不明时先刷新，页面不会自动重发。
 - 依据：`autoupdate.status`、`autoupdate.configure`、`gui/src/features/settings/impl/updates/UpdatesView.tsx` 和 [升级轨道指南](../guides/upgrade-tracks.md#自动升级)。
