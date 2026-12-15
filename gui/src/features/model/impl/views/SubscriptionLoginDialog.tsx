@@ -100,6 +100,12 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
             ) : null}
           </div>
         ) : null}
+        {showLink && (
+          <details className="model-login__callback">
+            <summary>在另一台电脑上登录…</summary>
+            <p>把上方的登录链接复制到另一台电脑的浏览器。完成授权后，回到这里核对登录状态。</p>
+          </details>
+        )}
         <PhaseText model={model} />
         {model.phase === 'stalled' ? (
           <Button variant="secondary" size="sm" onClick={actions.onRecheckLogin}>重新检查</Button>
