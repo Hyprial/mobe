@@ -628,6 +628,15 @@ in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
 updates the published view. Unpublishing removes it from the feed and
 leaves the block in the conversation.
 
+For a feed continuation in a group, pass the source recap ID as
+`feedBlockId` to `conversations.post`. Pass the recap or a message in
+its reply thread as `replyTo`. The daemon checks publication against the
+local group document when writing, including on a version conflict.
+A missing, withdrawn or unrelated source returns `BLOCK_NOT_FOUND` without
+a new message. Replaying a successful key returns the original result.
+Ordinary group replies omit `feedBlockId` and remain available after
+withdrawal. This check observes the local replica at commit time.
+
 ## First login driven by the daemon
 
 `auth.login.begin` takes an optional `until`: `authenticated` (the default, and

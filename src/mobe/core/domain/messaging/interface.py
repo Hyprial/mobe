@@ -32,6 +32,7 @@ from .conversations import (
     thread_filtered,
     update_blocks,
 )
+from .conversations.groups.log import FeedReplyUnavailable
 from .feed import PersonalState, ViewerState
 from .inbox.contracts.summary import summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
@@ -46,6 +47,7 @@ __all__ = [
     "TurnRouteReader",
     "BlockOverlays",
     "BlockPublish",
+    "FeedReplyUnavailable",
     "BlockStore",
     "ConversationReactions",
     "PersonalState",

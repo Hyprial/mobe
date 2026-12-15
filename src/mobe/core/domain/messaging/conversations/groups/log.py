@@ -6,9 +6,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from mobe.core.domain.messaging.conversations.groups.model import GroupEntry, ordered
+from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, GroupEntry, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks,
+    ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
 from mobe.core.domain.messaging.conversations.record.kinds import (
@@ -47,6 +47,45 @@ class GroupRead:
     entries: tuple[GroupEntry, ...]
     pending: bool
     overlays: BlockOverlays = EMPTY_OVERLAYS
+
+
+class FeedReplyUnavailable(Exception):
+    """The local group no longer admits this continuation of a published recap."""
+
+
+def _group_entries(group_id: str, values: dict[str, str]) -> list[GroupEntry]:
+    entries = []
+    for key, value in values.items():
+        entry = GroupEntry.from_line(value)
+        if entry and entry.entry_id == key and entry.conversation_id == group_id:
+            entries.append(entry)
+    return entries
+
+
+def _check_continuation(
+    entry: GroupEntry, root: str, other: GroupRead, values: dict[str, str],
+) -> None:
+    entries = ordered((*other.entries, *_group_entries(entry.conversation_id, values)))
+    if fold_group(entries).member(entry.sender) is None:
+        raise FeedReplyUnavailable
+    overlays = merge_overlays((other.overlays, parse_block_overlays(values)))
+    publication = overlays.publishes.get(root)
+    if publication is None or not publication.published:
+        raise FeedReplyUnavailable
+    by_id = {row.entry_id: row for row in entries if row.message_class == CLASS_INTERACTION}
+    parent = entry.reply_to
+    seen = set()
+    while parent is not None and parent.message_id not in seen:
+        row = by_id.get(parent.message_id)
+        if row is None:
+            break
+        if row.entry_id == root and row.kind == "recap":
+            return
+        if row.kind != "message":
+            break
+        seen.add(row.entry_id)
+        parent = row.reply_to
+    raise FeedReplyUnavailable
 
 
 class GroupLog:
@@ -91,7 +130,9 @@ class GroupLog:
             raise _unavailable(error) from error
         return tuple(sorted(found))
 
-    def append(self, group_id: str, entries: Sequence[GroupEntry]) -> dict[str, GroupEntry]:
+    def append(
+        self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
+    ) -> dict[str, GroupEntry]:
         """Append *entries*; every one of them as stored, by entry id."""
 
         _require_group(group_id)
@@ -100,18 +141,22 @@ class GroupLog:
         if any(GroupEntry.from_line(entry.to_line()) != entry for entry in entries):
             raise ValueError("an entry would not read back from its own line")
         try:
-            return self._append(group_id, entries)
-        except RecordUnavailable:
+            return self._append(group_id, entries, feed_block_id)
+        except (RecordUnavailable, FeedReplyUnavailable):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
 
-    def _append(self, group_id: str, entries: Sequence[GroupEntry]) -> dict[str, GroupEntry]:
+    def _append(
+        self, group_id: str, entries: Sequence[GroupEntry], feed_block_id: str | None,
+    ) -> dict[str, GroupEntry]:
         fs = self._placement.fs()
         space = self._placement.write_space()
         if not space:
             raise RecordUnavailable("no-owner-home-space")
         spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
+        if feed_block_id is not None:
+            spaces = tuple(other for other in spaces if other != space)
         existing = self._read_files(fs, spaces, group_id)
         if existing.pending:
             raise RecordUnavailable(ORGFS_CONTENT_PENDING)
@@ -121,7 +166,16 @@ class GroupLog:
             if entry.entry_id not in present:
                 fresh.setdefault(entry.entry_id, entry.to_line().rstrip())
         if fresh:
-            stored = append_blocks(fs, space, group_id, fresh)
+            if feed_block_id is None:
+                stored = append_blocks(fs, space, group_id, fresh)
+            else:
+                def continue_feed(values: dict[str, str]) -> None:
+                    for entry in entries:
+                        if entry.entry_id in fresh and entry.entry_id not in values:
+                            _check_continuation(entry, feed_block_id, existing, values)
+                            values[entry.entry_id] = fresh[entry.entry_id]
+
+                stored = update_blocks(fs, space, group_id, continue_feed)
             for key in fresh:
                 item = GroupEntry.from_line(stored[key])
                 if item is None or item.conversation_id != group_id or item.entry_id != key:
@@ -142,10 +196,7 @@ class GroupLog:
                 pending = True
                 continue
             overlay_sets.append(parse_block_overlays(values))
-            for key, value in values.items():
-                entry = GroupEntry.from_line(value)
-                if entry and entry.entry_id == key and entry.conversation_id == group_id:
-                    found.append(entry)
+            found.extend(_group_entries(group_id, values))
         overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
         return GroupRead(ordered(found), pending, overlays)
 
@@ -159,4 +210,4 @@ class GroupLog:
             raise
 
 
-__all__ = ["GROUPS_ROOT", "GroupLog", "GroupPlacement"]
+__all__ = ["FeedReplyUnavailable", "GROUPS_ROOT", "GroupLog", "GroupPlacement"]

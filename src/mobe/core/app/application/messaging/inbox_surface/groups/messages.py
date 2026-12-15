@@ -73,7 +73,7 @@ from mobe.core.domain.messaging.conversations.groups import (
     GroupState,
     ReplyTo,
 )
-from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES, BlockOverlays
+from mobe.core.domain.messaging.interface import ENTRY_MAX_BYTES, BlockOverlays, FeedReplyUnavailable
 from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
@@ -116,12 +116,20 @@ def _replied(entries: tuple[GroupEntry, ...], message_id: str) -> GroupEntry | N
     )
 
 
-def append_message(app: Any, log: GroupLog, entry: GroupEntry) -> GroupEntry:
+def append_message(
+    app: Any, log: GroupLog, entry: GroupEntry, *, feed_block_id: str | None = None,
+) -> GroupEntry:
     """Append one message entry and deliver it; the entry as the document now holds it."""
 
     if len(entry.to_line().encode("utf-8")) > ENTRY_MAX_BYTES:
         raise _invalid("the message is too large for the group document")
-    stored = _write(log, entry.conversation_id, [entry])
+    try:
+        stored = _write(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
+    except FeedReplyUnavailable:
+        raise DaemonRequestError(
+            ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
+            {"conversationId": entry.conversation_id, "blockId": feed_block_id},
+        ) from None
     written = next((item for item in stored if item.entry_id == entry.entry_id), entry)
     deliver_written(app, written, stored)
     return written
@@ -204,6 +212,9 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
             raise _invalid("idempotencyKey already names another sender's message")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
     require_group_sender(group_id, author, state.member)
+    feed_block_id = params.get("feedBlockId")
+    if feed_block_id is not None and (not params.get("replyTo") or block.get("kind", "message") != "message"):
+        raise _invalid("feedBlockId requires a message reply to the published recap or its thread")
     mentions = _mentions(params.get("mentions"), state)
     reply_to = None
     if params.get("replyTo") is not None:
@@ -214,7 +225,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
-    append_message(app, log, entry)
+    append_message(app, log, entry, feed_block_id=feed_block_id)
     return _send_answer(sender, operation_id, group_id, entry_id, duplicate=False)
 
 
