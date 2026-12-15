@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from mobe.core.app.api import HarnessDelivery
+from mobe.core.app.runtime.cell_results import held_cell_origins
 from mobe.core.domain.cells.actor.actor import CellActorCore, mint_epoch
 from mobe.core.domain.cells.actor.contracts import CellActorState
 from mobe.core.domain.cells.actor.routing import (
@@ -247,10 +248,11 @@ def test_only_active_hops_withhold_the_original_from_dispatch(disposition):
         assert exclusions == [frozenset({"unrelated"})]
         assert releases == [("root",)]
         assert not bridge._active_cell_hops
-        assert not bridge._held_cell_origins
+        assert not held_cell_origins(bridge)
 
 
-def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) -> None:
+@pytest.fixture
+def active_hop(tmp_path):
     import time
 
     from mobe.core.app.api import HarnessResult, HarnessResultStatus
@@ -292,7 +294,7 @@ def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) 
         bridge = DaemonEventBridge(
             state_dir=tmp_path,
             node_id="node-route",
-            desired_state=DesiredStateStore(tmp_path),
+            desired_state=DesiredStateStore(tmp_path / "desired-state.json"),
             transport=object(),  # type: ignore[arg-type]
             inbox=inbox,
             harnesses=harnesses,  # type: ignore[arg-type]
@@ -339,96 +341,186 @@ def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(tmp_path) 
         assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-hop"]
         assert bridge._dispatch_harness_deliveries() == 0
         assert harnesses.dispatched == [hop_env]
-
-        harnesses.results.append(
-            HarnessResult(
-                hop_env.delivery_id,
-                "coder",
-                HarnessResultStatus.COMPLETED,
-                output="all good",
-                route_outcome="done",
-            )
-        )
-        assert bridge._complete_harness_results() >= 1
-        assert [m.message_id for m in inbox.pending_messages(router_uri)] == []
-
-        seed("m-refused")
-        harnesses.results.append(
-            HarnessResult(
-                "m-refused",
-                router_uri,
-                HarnessResultStatus.COMPLETED,
-                route_outcome="refused",
-            )
-        )
-        bridge._complete_harness_results()
-        settlement = inbox.harness_failure_settlement("m-refused")
-        assert settlement is not None
-        assert settlement.terminal is True
-        assert settlement.terminal_reason == CELL_WORK_REFUSED
-        assert len(harnesses.dispatched) == 1
-
-        seed("m-empty")
-        state_by_cell["c.route"] = _snapshot(
-            state=CellActorState.EMPTY, entry=None, connections=(), fail_open=None
-        )
-        harnesses.results.append(
-            HarnessResult(
-                "m-empty",
-                router_uri,
-                HarnessResultStatus.COMPLETED,
-                route_outcome="next",
-                route_label="code",
-            )
-        )
-        bridge._complete_harness_results()
-        assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-empty"]
-        assert inbox.harness_failure_settlement("m-empty") is None
-
-        seed("m-retired")
-        state_by_cell["c.route"] = _snapshot(state=CellActorState.RETIRED)
-        harnesses.results.append(
-            HarnessResult(
-                "m-retired",
-                router_uri,
-                HarnessResultStatus.COMPLETED,
-                route_outcome="next",
-                route_label="code",
-            )
-        )
-        bridge._complete_harness_results()
-        retired_settlement = inbox.harness_failure_settlement("m-retired")
-        assert retired_settlement is not None
-        assert retired_settlement.terminal is True
-        assert retired_settlement.terminal_reason == CELL_RETIRED
-
-        state_by_cell["c.route"] = _snapshot()
-        seed("m-claimed")
-        assert bridge._settle_claimed_result_member(
-            HarnessResult(
-                "m-claimed",
-                router_uri,
-                HarnessResultStatus.COMPLETED,
-                output="to fallback",
-                route_outcome="next",
-                route_label="unknown-via-claimed",
-            )
-        )
-        claimed_env = harnesses.dispatched[-1]
-        assert claimed_env.hop_index == 1
-        assert claimed_env.stamp.member == "fallback"
-        assert bridge._settle_claimed_result_member(
-            HarnessResult(
-                claimed_env.delivery_id,
-                "fallback",
-                HarnessResultStatus.COMPLETED,
-                output="done",
-                route_outcome="done",
-            )
-        )
-        assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-empty"]
+        yield bridge, hop_env, seed, state_by_cell
     finally:
         inbox.close()
+
+@pytest.mark.parametrize("claimed", [True, False])
+@pytest.mark.parametrize("forward", [True, False])
+def test_no_reentry_during_hop_settlement_or_advance(active_hop, monkeypatch, claimed, forward):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+
+    bridge, first, _, _ = active_hop
+    reached, release = Event(), Event()
+    owner = bridge._cell_delivery if forward else bridge
+    method = "next_hop_route" if forward else "_fetch_completed_turn_origin"
+    original = getattr(owner, method)
+
+    def pause(*args, **kwargs):
+        reached.set()
+        assert release.wait(5)
+        return original(*args, **kwargs)
+
+    def finish(envelope, handoff):
+        result = HarnessResult(
+            envelope.delivery_id, envelope.recipient, HarnessResultStatus.COMPLETED,
+            output="review" if handoff else "done",
+            route_outcome="next" if handoff else "done",
+            route_label="review" if handoff else None,
+        )
+        if claimed:
+            assert bridge._settle_claimed_result_member(result)
+        else:
+            bridge.harnesses.results.append(result)
+            assert bridge._complete_harness_results() == int(not handoff)
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=1) as executor:
+        patch.setattr(owner, method, pause)
+        future = executor.submit(finish, first, forward)
+        try:
+            assert reached.wait(3)
+            assert bridge._dispatch_harness_deliveries() == 0
+            assert bridge.harnesses.dispatched == [first]
+        finally:
+            release.set()
+            future.result(timeout=5)
+    if forward:
+        _, second = bridge.harnesses.dispatched
+        assert second.hop_index == 2
+        assert second.stamp.member == "reviewer"
+        assert bridge._dispatch_harness_deliveries() == 0
+        finish(second, False)
+    assert not bridge._active_cell_hops
+    assert not held_cell_origins(bridge)
+    assert not bridge.inbox.pending_messages("agent:alice:node-route:router")
+@pytest.mark.parametrize("claimed", [True, False])
+def test_hop_settlement_retry_keeps_the_original_until_ack(active_hop, monkeypatch, claimed):
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+    from mobe.core.domain.messaging.inbox import InboxAuthorityTimeout
+
+    bridge, first, _, _ = active_hop
+    result = HarnessResult(
+        first.delivery_id, first.recipient, HarnessResultStatus.COMPLETED, output="done",
+    )
+
+    def timeout(_message):
+        raise InboxAuthorityTimeout("defer ack")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bridge, "_fetch_completed_turn_origin", timeout)
+        if claimed:
+            assert not bridge._settle_claimed_result_member(result)
+        else:
+            bridge.harnesses.results.append(result)
+            assert bridge._complete_harness_results() == 0
+    assert bridge._dispatch_harness_deliveries() == 0
+    if claimed:
+        assert bridge._settle_claimed_result_member(result)
+    else:
+        assert bridge._complete_harness_results() == 1
+    assert not bridge._active_cell_hops
+    assert not bridge._pending_settle_results
+    assert not bridge.inbox.pending_messages("agent:alice:node-route:router")
+
+
+def test_runtime_bridge_routes_hops_handles_empty_retired_and_refused(active_hop) -> None:
+    from mobe.core.app.api import HarnessResult, HarnessResultStatus
+
+    bridge, hop_env, seed, state_by_cell = active_hop
+    harnesses, inbox = bridge.harnesses, bridge.inbox
+    router_uri = "agent:alice:node-route:router"
+
+    harnesses.results.append(
+        HarnessResult(
+            hop_env.delivery_id,
+            "coder",
+            HarnessResultStatus.COMPLETED,
+            output="all good",
+            route_outcome="done",
+        )
+    )
+    assert bridge._complete_harness_results() >= 1
+    assert [m.message_id for m in inbox.pending_messages(router_uri)] == []
+
+    seed("m-refused")
+    harnesses.results.append(
+        HarnessResult(
+            "m-refused",
+            router_uri,
+            HarnessResultStatus.COMPLETED,
+            route_outcome="refused",
+        )
+    )
+    bridge._complete_harness_results()
+    settlement = inbox.harness_failure_settlement("m-refused")
+    assert settlement is not None
+    assert settlement.terminal is True
+    assert settlement.terminal_reason == CELL_WORK_REFUSED
+    assert len(harnesses.dispatched) == 1
+
+    seed("m-empty")
+    state_by_cell["c.route"] = _snapshot(
+        state=CellActorState.EMPTY, entry=None, connections=(), fail_open=None
+    )
+    harnesses.results.append(
+        HarnessResult(
+            "m-empty",
+            router_uri,
+            HarnessResultStatus.COMPLETED,
+            route_outcome="next",
+            route_label="code",
+        )
+    )
+    bridge._complete_harness_results()
+    assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-empty"]
+    assert inbox.harness_failure_settlement("m-empty") is None
+
+    seed("m-retired")
+    state_by_cell["c.route"] = _snapshot(state=CellActorState.RETIRED)
+    harnesses.results.append(
+        HarnessResult(
+            "m-retired",
+            router_uri,
+            HarnessResultStatus.COMPLETED,
+            route_outcome="next",
+            route_label="code",
+        )
+    )
+    bridge._complete_harness_results()
+    retired_settlement = inbox.harness_failure_settlement("m-retired")
+    assert retired_settlement is not None
+    assert retired_settlement.terminal is True
+    assert retired_settlement.terminal_reason == CELL_RETIRED
+
+    state_by_cell["c.route"] = _snapshot()
+    seed("m-claimed")
+    assert bridge._settle_claimed_result_member(
+        HarnessResult(
+            "m-claimed",
+            router_uri,
+            HarnessResultStatus.COMPLETED,
+            output="to fallback",
+            route_outcome="next",
+            route_label="unknown-via-claimed",
+        )
+    )
+    claimed_env = harnesses.dispatched[-1]
+    assert claimed_env.hop_index == 1
+    assert claimed_env.stamp.member == "fallback"
+    assert bridge._settle_claimed_result_member(
+        HarnessResult(
+            claimed_env.delivery_id,
+            "fallback",
+            HarnessResultStatus.COMPLETED,
+            output="done",
+            route_outcome="done",
+        )
+    )
+    assert [m.message_id for m in inbox.pending_messages(router_uri)] == ["m-empty"]
+
 
 def test_runtime_bridge_next_without_cell_delivery_port_fails_closed_pending(
     tmp_path,
@@ -493,7 +585,7 @@ def test_runtime_bridge_next_without_cell_delivery_port_fails_closed_pending(
             bridge = DaemonEventBridge(
                 state_dir=tmp_path,
                 node_id="node-fc",
-                desired_state=DesiredStateStore(tmp_path),
+                desired_state=DesiredStateStore(tmp_path / "desired-state.json"),
                 transport=object(),  # type: ignore[arg-type]
                 inbox=inbox,
                 harnesses=harnesses,  # type: ignore[arg-type]

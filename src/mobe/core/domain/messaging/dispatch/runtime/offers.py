@@ -200,7 +200,7 @@ class DispatchOfferCoordinator:
             raise ValueError("actor_host is required")
         self._guard = threading.Lock()
         self._replies: dict[str, _Reply] = {}
-        self._tracked: set[str] = set()
+        self._reserved: set[str] = set()
         self._active: dict[str, DispatchOffer] = {}
         self._active_since: dict[str, float] = {}
         self._completed: dict[str, DispatchOfferOutcome] = {}
@@ -262,6 +262,8 @@ class DispatchOfferCoordinator:
         while True:
             outcome = self._completed.pop(operation_id, None)
             if outcome is not None:
+                with self._guard:
+                    self._reserved.discard(operation_id)
                 return outcome.accepted
             if time.monotonic() >= deadline:
                 elapsed_ms = max(timeout_ms, int(timeout * 1000))
@@ -290,14 +292,14 @@ class DispatchOfferCoordinator:
         )
         reply = _Reply()
         with self._guard:
-            if self._closing or len(self._replies) + len(self._tracked) >= self._capacity:
+            if self._closing or len(self._reserved) >= self._capacity:
                 self._overloaded += 1
                 return None
             if self._cell.tell(command) is not AdmissionResult.ACCEPTED:
                 self._overloaded += 1
                 return None
+            self._reserved.add(command.operation_id)
             if wait_seconds is None:
-                self._tracked.add(command.operation_id)
                 return command, reply
             self._replies[command.operation_id] = reply
         if not reply.ready.wait(wait_seconds):
@@ -348,7 +350,8 @@ class DispatchOfferCoordinator:
 
     def _finish_admission(self, command: DispatchOffer, accepted: bool) -> None:
         with self._guard:
-            if command.operation_id in self._tracked:
+            reply = self._replies.pop(command.operation_id, None)
+            if reply is None:
                 if not accepted:
                     self._completed[command.operation_id] = DispatchOfferOutcome(
                         command.operation_id, command.generation, command.worker,
@@ -356,10 +359,10 @@ class DispatchOfferCoordinator:
                         command.original, False, command.retry, command.notice,
                     )
                 return
-            reply = self._replies.pop(command.operation_id, None)
-            if reply is not None:
-                reply.value = accepted
-                reply.ready.set()
+            if not accepted:
+                self._reserved.discard(command.operation_id)
+            reply.value = accepted
+            reply.ready.set()
 
     def _receive(self, command: object) -> None:
         if isinstance(command, DispatchOffer):
@@ -427,7 +430,7 @@ class DispatchOfferCoordinator:
             outcomes = tuple(self._completed.values())
             self._completed.clear()
             with self._guard:
-                self._tracked.difference_update(outcome.operation_id for outcome in outcomes)
+                self._reserved.difference_update(outcome.operation_id for outcome in outcomes)
                 reply = self._replies.pop(command.operation_id, None)
                 if reply is not None:
                     reply.value = outcomes

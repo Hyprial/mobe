@@ -112,6 +112,29 @@ def test_tracked_hop_slot_is_bounded_until_outcome_is_collected(actor_host):
         owner.close(3)
 
 
+def test_ordinary_and_tracked_dispatch_use_the_same_bounded_slot(actor_host):
+    owner = DispatchOfferCoordinator(lambda *_: True, capacity=1, actor_host=actor_host)
+    ordinary, first = _offer("ordinary")
+    hop, second = _offer("continuation")
+    try:
+        assert owner.offer("ordinary", ordinary, original=first, retry=False, notice=False)
+        assert owner.drain(2)
+        assert not owner.offer_tracked("continuation", hop, original=second)
+        accepted, = owner.completed()
+        assert accepted.original == first
+        assert owner.offer_sync(
+            "ordinary", ordinary, original=first, retry=False, notice=False, timeout_ms=1000,
+        )
+        assert owner.offer_tracked("continuation", hop, original=second)
+        assert owner.drain(2)
+        assert not owner.offer("ordinary", ordinary, original=first, retry=False, notice=False)
+        assert owner.projection().completed == 1
+        accepted, = owner.completed()
+        assert accepted.original == second
+    finally:
+        owner.close(3)
+
+
 def test_one_worker_block_does_not_hold_another_and_close_is_fenced(actor_host) -> None:
     entered = threading.Event()
     release = threading.Event()

@@ -6,8 +6,7 @@ from .settlement import (
 )
 from .cell_results import (
     normalize_root_result,
-    pop_cell_hop,
-    release_held_cell_origin,
+    settling_cell_hop,
     settle_cell_result,
 )
 from typing import TYPE_CHECKING, Any
@@ -208,95 +207,91 @@ class _BridgeResultsMixin:
                 self._forget_origin_claim_if_present(result.delivery_id)
                 self._settle_delivery_hooks(result)
             return acknowledged
-        hop_state = pop_cell_hop(self, result.delivery_id)
-        hop_index = hop_state.hop_index if hop_state is not None else 0
-        hop_stamp = (
-            hop_state.stamp
-            if hop_state is not None
-            else (terminal_attempt.stamp if terminal_attempt is not None else None)
-        )
-        if result.status is HarnessResultStatus.INTERRUPTED:
-            target_id = (
-                hop_state.original.message_id
+        received = result
+        with settling_cell_hop(self, received.delivery_id) as hop_state:
+            hop_index = hop_state.hop_index if hop_state is not None else 0
+            hop_stamp = (
+                hop_state.stamp
                 if hop_state is not None
-                else result.delivery_id
+                else (terminal_attempt.stamp if terminal_attempt is not None else None)
             )
-            self._release_origin_claims_if_present((target_id,))
-            return True
-        original = (
-            hop_state.original
-            if hop_state is not None
-            else next(
-                (
-                    message
-                    for message in self.inbox.pending_messages(result.recipient)
-                    if message.message_id == result.delivery_id
-                ),
-                None,
+            if result.status is HarnessResultStatus.INTERRUPTED:
+                target_id = (
+                    hop_state.original.message_id
+                    if hop_state is not None
+                    else result.delivery_id
+                )
+                self._release_origin_claims_if_present((target_id,))
+                return True
+            original = (
+                hop_state.original
+                if hop_state is not None
+                else next(
+                    (
+                        message
+                        for message in self.inbox.pending_messages(result.recipient)
+                        if message.message_id == result.delivery_id
+                    ),
+                    None,
+                )
             )
-        )
-        if original is None:
-            self._forget_origin_claim_if_present(result.delivery_id)
-            self._settle_delivery_hooks(result)
+            if original is None:
+                self._forget_origin_claim_if_present(result.delivery_id)
+                self._settle_delivery_hooks(result)
+                if result.status is HarnessResultStatus.FAILED:
+                    fallback = self._failure_original(result.delivery_id)
+                    if fallback is None:
+                        fallback = self._failure_route(result.delivery_id)
+                    if fallback is not None:
+                        self._loud_harness_failure(
+                            result, fallback, attempt=terminal_attempt
+                        )
+                    else:
+                        self._log_missing_failure_route(result)
+                return True
             if result.status is HarnessResultStatus.FAILED:
-                fallback = self._failure_original(result.delivery_id)
-                if fallback is None:
-                    fallback = self._failure_route(result.delivery_id)
-                if fallback is not None:
-                    self._loud_harness_failure(
-                        result, fallback, attempt=terminal_attempt
-                    )
+                settled = self._settle_failed_result(
+                    result, original, attempt=terminal_attempt
+                )
+                if not settled and terminal_attempt is not None:
+                    self._inflight[result.delivery_id] = terminal_attempt
+                return settled
+            if hop_state is not None:
+                result = normalize_root_result(original, result)
+            cell_outcome = settle_cell_result(
+                self, original, result, hop_index=hop_index, stamp=hop_stamp
+            )
+            if cell_outcome is not None:
+                return True
+            mechanism = self._settle_mechanism_answer(original, result)
+            if mechanism is not None:
+                return mechanism
+            try:
+                self._fetch_completed_turn_origin(original)
+                pending = next(
+                    (
+                        message
+                        for message in self.inbox.pending_messages(original.recipient)
+                        if message.message_id == original.message_id
+                    ),
+                    None,
+                )
+                hint = settle_hint_for(
+                    pending=pending,
+                    actor=original.recipient,
+                    message_id=original.message_id,
+                )
+                if hint == "ack":
+                    self.inbox.ack(original.recipient, original.message_id)
+                    self._forget_origin_claim_if_present(original.message_id)
                 else:
-                    self._log_missing_failure_route(result)
+                    self._release_origin_claims_if_present((original.message_id,))
+            except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
+                self._defer_ordinary_settlement(original, received, error)
+                return False
+            self._pending_settle_results.pop(result.delivery_id, None)
+            self._settle_delivery_hooks(result)
             return True
-        if result.status is HarnessResultStatus.FAILED:
-            settled = self._settle_failed_result(
-                result, original, attempt=terminal_attempt
-            )
-            if not settled and terminal_attempt is not None:
-                # The Harness authority still owns the frozen result claim.
-                # Restore its process-custody identity so the next bounded
-                # settlement attempt uses the same incarnation fence.
-                self._inflight[result.delivery_id] = terminal_attempt
-            return settled
-        if hop_state is not None:
-            result = normalize_root_result(original, result)
-        cell_outcome = settle_cell_result(
-            self, original, result, hop_index=hop_index, stamp=hop_stamp
-        )
-        if cell_outcome is not None:
-            return True
-        mechanism = self._settle_mechanism_answer(original, result)
-        if mechanism is not None:
-            return mechanism
-        try:
-            self._fetch_completed_turn_origin(original)
-            pending = next(
-                (
-                    message
-                    for message in self.inbox.pending_messages(original.recipient)
-                    if message.message_id == original.message_id
-                ),
-                None,
-            )
-            hint = settle_hint_for(
-                pending=pending,
-                actor=original.recipient,
-                message_id=original.message_id,
-            )
-            if hint == "ack":
-                # A refused or unavailable ack means the row is already
-                # settled; it is never a reason to turn a keep into an ack.
-                self.inbox.ack(original.recipient, original.message_id)
-                self._forget_origin_claim_if_present(original.message_id)
-            else:
-                self._release_origin_claims_if_present((original.message_id,))
-        except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
-            self._defer_ordinary_settlement(original, result, error)
-            return False
-        self._pending_settle_results.pop(result.delivery_id, None)
-        self._settle_delivery_hooks(result)
-        return True
 
     def _complete_harness_results(self) -> int:
         settled = 0
@@ -377,102 +372,95 @@ class _BridgeResultsMixin:
                 self._settle_delivery_hooks(result)
                 settled += 1
                 continue
-            hop_state = pop_cell_hop(self, result.delivery_id)
-            hop_index = hop_state.hop_index if hop_state is not None else 0
-            hop_stamp = (
-                hop_state.stamp
-                if hop_state is not None
-                else (terminal_attempt.stamp if terminal_attempt is not None else None)
-            )
-            if result.status is HarnessResultStatus.INTERRUPTED:
-                target_id = (
-                    hop_state.original.message_id
+            received = result
+            with settling_cell_hop(self, received.delivery_id) as hop_state:
+                hop_index = hop_state.hop_index if hop_state is not None else 0
+                hop_stamp = (
+                    hop_state.stamp
                     if hop_state is not None
-                    else result.delivery_id
+                    else (terminal_attempt.stamp if terminal_attempt is not None else None)
                 )
-                release_held_cell_origin(self, hop_state.original) if hop_state is not None else None
-                self._release_origin_claims_if_present((target_id,))
-                continue
-            original = (
-                hop_state.original
-                if hop_state is not None
-                else next(
-                    (
-                        message
-                        for message in self.inbox.pending_messages(result.recipient)
-                        if message.message_id == result.delivery_id
-                    ),
-                    None,
+                if result.status is HarnessResultStatus.INTERRUPTED:
+                    target_id = (
+                        hop_state.original.message_id
+                        if hop_state is not None
+                        else result.delivery_id
+                    )
+                    self._release_origin_claims_if_present((target_id,))
+                    continue
+                original = (
+                    hop_state.original
+                    if hop_state is not None
+                    else next(
+                        (
+                            message
+                            for message in self.inbox.pending_messages(result.recipient)
+                            if message.message_id == result.delivery_id
+                        ),
+                        None,
+                    )
                 )
-            )
-            if original is None:
-                self._forget_origin_claim_if_present(result.delivery_id)
-                self._settle_delivery_hooks(result)
-                # The row can be fetched/consumed (or already carry a terminal
-                # settlement) before this failure lands.  That used to be a
-                # silent drop; the authoritative sender is still durable in
-                # the settlement tombstone, so look it up and report instead.
+                if original is None:
+                    self._forget_origin_claim_if_present(result.delivery_id)
+                    self._settle_delivery_hooks(result)
+                    if result.status is HarnessResultStatus.FAILED:
+                        fallback = self._failure_original(result.delivery_id)
+                        if fallback is None:
+                            fallback = self._failure_route(result.delivery_id)
+                        if fallback is not None:
+                            self._loud_harness_failure(
+                                result, fallback, attempt=terminal_attempt
+                            )
+                            continue
+                        self._log_missing_failure_route(result)
+                    continue
                 if result.status is HarnessResultStatus.FAILED:
-                    fallback = self._failure_original(result.delivery_id)
-                    if fallback is None:
-                        fallback = self._failure_route(result.delivery_id)
-                    if fallback is not None:
-                        self._loud_harness_failure(
-                            result, fallback, attempt=terminal_attempt
-                        )
-                        continue
-                    self._log_missing_failure_route(result)
-                continue
-            if result.status is HarnessResultStatus.FAILED:
-                if self._settle_failed_result(
-                    result, original, attempt=terminal_attempt
-                ):
-                    settled += 1
-                continue
-            if hop_state is not None:
-                result = normalize_root_result(original, result)
-            cell_outcome = settle_cell_result(
-                self, original, result, hop_index=hop_index, stamp=hop_stamp
-            )
-            if cell_outcome is not None:
-                if cell_outcome == "settled":
-                    settled += 1
-                continue
-            self._finish_attempt(result.delivery_id)
-            mechanism = self._settle_mechanism_answer(original, result)
-            if mechanism is not None:
-                if mechanism:
-                    settled += 1
-                continue
-            try:
-                self._fetch_completed_turn_origin(original)
-                pending = next(
-                    (
-                        message
-                        for message in self.inbox.pending_messages(original.recipient)
-                        if message.message_id == original.message_id
-                    ),
-                    None,
+                    if self._settle_failed_result(
+                        result, original, attempt=terminal_attempt
+                    ):
+                        settled += 1
+                    continue
+                if hop_state is not None:
+                    result = normalize_root_result(original, result)
+                cell_outcome = settle_cell_result(
+                    self, original, result, hop_index=hop_index, stamp=hop_stamp
                 )
-                hint = settle_hint_for(
-                    pending=pending,
-                    actor=original.recipient,
-                    message_id=original.message_id,
-                )
-                if hint == "ack":
-                    self.inbox.ack(original.recipient, original.message_id)
-                    self._forget_origin_claim_if_present(original.message_id)
-                else:
-                    self._release_origin_claims_if_present((original.message_id,))
-            except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
-                # Settled per result: raising here used to abort the whole
-                # tick after drain_results() had already released every
-                # result in the batch, so the rest of the batch was lost.
-                self._defer_ordinary_settlement(original, result, error)
-                continue
-            self._pending_settle_results.pop(result.delivery_id, None)
-            self._settle_delivery_hooks(result)
-            settled += 1
+                if cell_outcome is not None:
+                    if cell_outcome == "settled":
+                        settled += 1
+                    continue
+                self._finish_attempt(result.delivery_id)
+                mechanism = self._settle_mechanism_answer(original, result)
+                if mechanism is not None:
+                    if mechanism:
+                        settled += 1
+                    continue
+                try:
+                    self._fetch_completed_turn_origin(original)
+                    pending = next(
+                        (
+                            message
+                            for message in self.inbox.pending_messages(original.recipient)
+                            if message.message_id == original.message_id
+                        ),
+                        None,
+                    )
+                    hint = settle_hint_for(
+                        pending=pending,
+                        actor=original.recipient,
+                        message_id=original.message_id,
+                    )
+                    if hint == "ack":
+                        self.inbox.ack(original.recipient, original.message_id)
+                        self._forget_origin_claim_if_present(original.message_id)
+                    else:
+                        self._release_origin_claims_if_present((original.message_id,))
+                except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
+                    self._defer_ordinary_settlement(original, received, error)
+                    continue
+                self._pending_settle_results.pop(result.delivery_id, None)
+                self._settle_delivery_hooks(result)
+                settled += 1
         return settled
 
     def _settle_mechanism_answer(

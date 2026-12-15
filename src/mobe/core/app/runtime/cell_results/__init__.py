@@ -13,6 +13,8 @@ Decision notes (I5-4):
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -59,36 +61,34 @@ def _active_hops(bridge: Any) -> dict[str, CellHopState]:
     return hops
 
 
-def _held_origins(bridge: Any) -> set[str]:
-    origins = getattr(bridge, "_held_cell_origins", None)
-    if origins is None:
-        origins = set()
-        bridge._held_cell_origins = origins
-    return origins
-
-
 def held_cell_origins(bridge: Any) -> frozenset[str]:
-    """Exclude the durable originals while their next members own execution."""
+    """Snapshot durable roots with an executing or settling step."""
 
     with _hop_lock(bridge):
-        return frozenset(_held_origins(bridge))
+        return frozenset(hop.original.message_id for hop in _active_hops(bridge).values())
 
 
 def pop_cell_hop(bridge: Any, delivery_id: str) -> CellHopState | None:
-    """Remove and return the active cell hop state for ``delivery_id``."""
+    """Release a step that never reached its worker."""
 
     with _hop_lock(bridge):
-        state = _active_hops(bridge).pop(delivery_id, None)
-        if state is not None:
-            _held_origins(bridge).discard(state.original.message_id)
-        return state
+        return _active_hops(bridge).pop(delivery_id, None)
 
 
-def release_held_cell_origin(bridge: Any, original: InboxMessage) -> None:
-    """Clear held cell tracking when a routed delivery ends or interrupts."""
+@contextmanager
+def settling_cell_hop(bridge: Any, delivery_id: str) -> Iterator[CellHopState | None]:
+    """Keep the step visible until its root settles or a successor takes over."""
 
     with _hop_lock(bridge):
-        _held_origins(bridge).discard(original.message_id)
+        step = _active_hops(bridge).get(delivery_id)
+    try:
+        yield step
+    finally:
+        if step is not None and delivery_id not in bridge._pending_settle_results:
+            with _hop_lock(bridge):
+                hops = _active_hops(bridge)
+                if hops.get(delivery_id) is step:
+                    del hops[delivery_id]
 
 
 def _settle_permanent_cell_code(
@@ -211,7 +211,6 @@ def settle_cell_result(
         hop_id = route.envelope.delivery_id
         with _hop_lock(bridge):
             _active_hops(bridge)[hop_id] = hop_state
-            _held_origins(bridge).add(original.message_id)
         submitted = False
         try:
             submitted = _dispatch_hop_envelope(bridge, route.envelope, original)
@@ -239,6 +238,6 @@ __all__ = [
     "held_cell_origins",
     "normalize_root_result",
     "pop_cell_hop",
-    "release_held_cell_origin",
+    "settling_cell_hop",
     "settle_cell_result",
 ]
