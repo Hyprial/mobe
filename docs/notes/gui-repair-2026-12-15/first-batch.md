@@ -380,3 +380,19 @@ GUI36 · #977 `e147bddbe`，基线 `909b8f475`。单机隔离测试环境、真�
 ### GUI41 · 在另一端复核失败成员是否仍在线
 
 在 `99f2e07c2` 加 #981、#983 与 #984 首版的组合树 `719db47d2` 上，用同一台机器的两份空测试环境、不同测试身份、两个独立 daemon 和两个真实 Pi 复现。两端仅通过本机回环互连。启动前后分别请求 `targets`，限定本轮 Agent 和两位成员。重启前，另一端列出两位在线。第一次重启确认一位失败后，实际只有一位运行，本机只列这一位，但另一端仍把两位都标为在线且可投递。失败成员的地址仍由启动时登记的租约持有。第二次重启后才消失。未向失败地址发送消息，不能据此推定丢信。
+
+## 12 月 16 日 · GUI41 失败成员路由和 GUI18 决策边界
+
+- GUI41 已开 #985 `b73091da7`，基线为 #981 合入后的 `68f269a04`。根因在启动顺序。先按上一轮期望运行的成员登记路由，再尝试打开原会话。恢复失败时本机会过滤掉失败进程，其他节点仍从目录看到启动时公布的地址。#984 修正失败状态写入，不能撤回这一次登记。
+- 用 `uv run pytest -q tests/daemon/routing/presence/test_persona_network_presence.py -k restore_withdraws` 复现 3 个失败，覆盖失败终态、失败写入遭拒、多个持有者共享路由。先确认 10 个用例全过，再补到 13 个全过。恢复结束后核对运行时、Agent 名和进程键，仅释放本轮新取得且已明确失败的成员租约，回收时复核资源令牌。健康成员、本体、其他持有者和同名替换不受影响。读取状态异常或释放失败均记录告警，不计作已撤回。
+- `uv run pytest -q tests/daemon/routing tests/daemon/attach/custody tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py tests/daemon/application/restore tests/daemon/application/supervision/test_daemon_restart_ownership.py tests/daemon/lifecycle/process/manager tests/daemon/application/composition/composition/test_final_composition_lifecycle.py tests/shell/diagnostics/test_ps_status_snapshot.py tests/identity/agents/registry/entity/test_carrier_switch.py tests/daemon/scaling/test_identity_session_cost_contracts.py tests/daemon/restore tests/daemon/harnesses/interactive/recovery tests/daemon/desired_state/state/start -ra` 648 通过。已有 1 条用例限定机制交换，模型不适用。第一次交互恢复测试因临时目录过长无法创建本机套接字，缩短临时目录后该组 72 通过，再跑上述整组，结果不叠加。结构、边界、严格新增注释、Ruff 及 172 项 CI 计划测试通过。
+- 单独用 #985 启动本机两个隔离节点。对端在恢复前读到本体和两位成员。保持一个原会话文件可用，暂存另一个文件后重启。恢复回执 1 成功、1 失败，对端第一次重启后即只列本体和正常成员。此时尚未组合 #984，公开进程列表中标作 failed 的数量为 0，不能以该字段断言两位均已恢复。
+- 再在 #983、#984 和修复组合树 `c0d33f235` 上复验。真实 Chrome 操作创建及启动第一位，第二位用公开 `agent.start`。两份独立 Pi 会话均就绪后注入上述故障。第一次恢复 2 位中 1 位成功，第二次仅尝试正常的 1 位并成功。对端两次仅看到正常的 1 位，本体始终存在。归还测试文件并显式启动，接受且运行，对端重新看到两位在线。两节点同机回环，跨物理机故障注入 UNKNOWN。
+- `run-daemon-restart-survival.py` 稳定 2、重放 0，`run-pac-cross-node.py` 6 项通过并清理。另两条脚本失败。`run-two-machine-roundtrip.py --local` 创建测试组织后不能直接邀请组织空间成员，见 KP-444。`run-pac-workflow.py` 首节点超期，见 KP-182。这两条均未计作通过。
+- GUI18 的页面卡住已由 #970 修复。UC11 在 `contract/daemon-request/README.md` 明确跨账号只推送，当前无双方可读的站内会话。依照暂缓产品决策项的要求，看板保留 C01.1 两项未勾选，等待 KP-463 的产品决定。未重发之前超时的消息。具名成员代表本体回信的权限仍按 KP-464 单独跟踪。
+
+## 12 月 16 日 · GUI38 合入后的重启验证
+
+用 #981 合并提交 `68f269a04` 重建 GUI，dev 构建 49673158829 通过。沿用双成员用例。重启前两次发送均返回 200，各收到一次对应答复。停掉两项测试服务后用同一测试 home 重启，实际恢复 2，失败 0。两次打开“新对话”，本体、第一位、第二位均各列 1 条，两个具名成员在线。重开原会话仍有 4 条旧消息。在原会话发第三问，收到第三条直接回复。独立 IPC 按原编号和标记检查 6 条，无重复。浏览器记录 83 次请求，未观察到页面异常。定向 `uv run pytest -q tests/daemon/routing tests/daemon/attach/custody tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py tests/daemon/application/restore tests/daemon/application/supervision/test_daemon_restart_ownership.py tests/daemon/lifecycle/process/manager tests/daemon/application/composition/composition/test_final_composition_lifecycle.py tests/shell/diagnostics/test_ps_status_snapshot.py tests/identity/agents/registry/entity/test_carrier_switch.py tests/daemon/scaling/test_identity_session_cost_contracts.py -rs` 511 通过，1 条机制交换场景不适用于模型，未计通过。
+
+同步在之前安装的 `324de3fa6` 双机环境只读检查。两个 staging 主体仍为同一隔离测试组织的所有者和成员。两端按原有 5 组测试编号核对本地收件与发件副本，发送者与接收者互换、回复标记、原消息引用、会话号全部一致，待发 0。两端各自作为提问方从公开历史读到 3 组和 2 组。不重发。此项仅证明原双机记录仍可读，未替代新版本双机安装验收。
