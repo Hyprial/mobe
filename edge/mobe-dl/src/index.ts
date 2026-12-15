@@ -8,7 +8,6 @@
 //   /wheel/<tag>/<file>.whl
 //   /desktop/<tag>/SHA256SUMS   ← 桌面资产与其 SUMS 同目录
 //   /desktop/<tag>/<file>
-//   /latest.json                ← 由 Worker 读 meta/latest.json 返回；⛔ 安装器不得引用
 //   /install.sh · /install.sh.sha256 · /install.ps1 · /install.ps1.sha256
 //                               ← 安装脚本，**逐条精确**放行（桶根 key，2026-10-26 公开地址已写进用户指南）
 //   /release/stable.json · /release/changelog.json ← 稳定版清单，使用安装脚本的短缓存策略
@@ -22,7 +21,6 @@ export interface Env {
 }
 
 const IMMUTABLE_PREFIXES = ["wheel/", "desktop/"] as const;
-const LATEST_OBJECT = "meta/latest.json";
 
 const MUTABLE_FILES: readonly string[] = [
   "/install.sh",
@@ -38,7 +36,6 @@ const MUTABLE_FILES: readonly string[] = [
 //    文件名已钉版本与构建 sha（mobe-0.5.4+g14e3281-…whl）⇒ 那些才可以长缓存。
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
 const MUTABLE_CACHE = "public, max-age=60, must-revalidate";
-const LATEST_CACHE = "public, max-age=60, s-maxage=60";
 
 const TYPES: Record<string, string> = {
   whl: "application/zip",
@@ -64,7 +61,6 @@ function contentType(key: string): string {
 
 /** 解析 object key；不合法返回 null。⛔ 不做任何目录/列表语义。 */
 export function resolveKey(pathname: string): string | null {
-  if (pathname === "/latest.json") return LATEST_OBJECT;
   if (MUTABLE_FILES.includes(pathname)) return pathname.slice(1);
   // ⛔ 只允许单个前导斜杠：`//wheel/…` 与 `/wheel/…` 不能同时可达（一个对象两个 URL = 缓存与审计都会分叉）
   if (!pathname.startsWith("/")) return null;
@@ -193,10 +189,7 @@ export default {
     const headers = new Headers();
     headers.set("content-type", contentType(key));
     const mutable = MUTABLE_FILES.includes(url.pathname) || key.endsWith("/SHA256SUMS");
-    headers.set(
-      "cache-control",
-      key === LATEST_OBJECT ? LATEST_CACHE : mutable ? MUTABLE_CACHE : IMMUTABLE_CACHE,
-    );
+    headers.set("cache-control", mutable ? MUTABLE_CACHE : IMMUTABLE_CACHE);
     headers.set("etag", obj.httpEtag);
     headers.set("accept-ranges", "bytes");
     // 只暴露"知道 tag 就能构造"的信息；不给目录、不给指纹

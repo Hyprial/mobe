@@ -13,7 +13,6 @@
 /wheel/<tag>/<file>.whl
 /desktop/<tag>/SHA256SUMS    ← 桌面资产与其 SUMS 同目录
 /desktop/<tag>/<file>
-/latest.json                 ← 由 meta/latest.json 生成；⛔ 安装器不得引用
 /install.sh · /install.sh.sha256  ← 安装脚本（桶根 key），**逐条精确**放行
 /install.ps1 · /install.ps1.sha256
 /release/stable.json         ← 当前稳定版及桌面安装包清单
@@ -52,11 +51,11 @@ $dlBase = ([uri]$SumsUrl).AbsoluteUri -replace '/[^/]*$', ''
 |---|---|
 | 方法 | 只允许 `GET` / `HEAD`，其余 `405` + `Allow` |
 | 未知路径 | **`404` 纯文本**，不触达 R2（不泄露某个对象是否存在），且不带服务器指纹。⚠️ **404 只表示「白名单未命中」**；白名单命中但 R2 返回 null 一律 `503` + `retry-after`（2026-10-28T10:28–10:30Z 两件 manylinux 的瞬态 404 就是这个形状：该路径不经边缘缓存，只能是 `get()` 当时返回了 null；而 404 会让安装器**静默回落源码安装**，用户侧只表现为“迁完还是慢”） |
-| 缓存 | 不可变路径 `max-age=31536000, immutable`；`latest.json` `max-age=60, s-maxage=60` |
+| 缓存 | 不可变路径 `public, max-age=31536000, immutable`；安装脚本、`SHA256SUMS` 和稳定版清单 `public, max-age=60, must-revalidate` |
 | 目录/列表 | ⇢ 不存在。路径必须"知道 tag 就能构造" |
 | 前导斜杠 | 只接受单个 `/`；`//wheel/…` 与 `/wheel/…` 不会同时可达（一对象两 URL 会让缓存与审计分叉） |
 | `..` / `.` / 空段 | 一律 `404` |
-| 段数 | `/wheel/<tag>/<file>` 和 `/desktop/<tag>/<file>` 恰好三段。安装脚本、`/latest.json` 和两份稳定版清单按上方字面量白名单匹配。 |
+| 段数 | `/wheel/<tag>/<file>` 和 `/desktop/<tag>/<file>` 恰好三段。安装脚本和两份稳定版清单按上方字面量白名单匹配。 |
 | Range | 四种情形分开答（222MB 的 dmg 要按 `content-range` 归位）：**①** 范围**由 `head()` 取到的对象大小本地判定**：不可满足 ⇒ `416` + `content-range: bytes */<size>`，且**不向 R2 取对象**；**②** 范围可满足且 R2 给了片段 ⇒ `206` + `content-range` + 片段 `content-length`；**③** R2 忽略了 range（返回对象但不带 `.range`）⇒ `200` + 整份、⛔ 不带 `content-range`（「206 配整份」会让续传**静默错位**）；**④** 其余存储故障（含 `head()` 自身抛、含白名单命中但对象为 null）⇒ `503` + `retry-after: 1`、⛔ 416（416 只表示「范围不存在」）、⛔ 回显内部错误（旧版曾把不可满足 range 的 R2 异常直接漏出去 ⇒ CF 1101 / HTTP 500，2026-10-27 线上实测）。畸形/多段 `Range`（`bytes=abc`、`bytes=0-1,4-5`、`items=…`）按 RFC 9110 **忽略**、回 `200` 整份 |
 | `r2.dev` | **禁用**。公开读只经 `dl.hyprial.com` |
 | `/sums/…` | **不存在**（不是 302、不是镜像）：安装器按**配置里那个 URL 字符串**推目录，第二份 SUMS URL 会推成 `/sums/<tag>/<whl>` ⇒ 404 ⇒ 静默回落源码 |
@@ -85,7 +84,7 @@ node --test test/*.test.ts
 
 ## 部署后探针（缺一条就不算完成）
 
-1. `curl -sSI https://dl.hyprial.com/latest.json` ⇒ 200 + `cache-control: max-age=60`；
+1. `curl -sSI https://dl.hyprial.com/release/stable.json` ⇒ 200 + `cache-control: public, max-age=60, must-revalidate`；
 2. 任取一个 wheel：`HEAD` ⇒ 200，`content-length` 与源文件**同字节**；`sha256` 与 SUMS 条目一致；
 3. `curl -r 0-1023 -o /dev/null -w '%{http_code}'` ⇒ 206；
 4. `/`、`/wheel/`、`/sums/<tag>/x.whl`、`/api/.env` ⇒ **404 纯文本**，正文与头部无 `nginx` / `wrangler` / `workerd`；
