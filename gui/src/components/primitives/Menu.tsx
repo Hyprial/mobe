@@ -7,7 +7,7 @@
  * - `confirmDisabled` lets the caller keep the dialog open with the confirm button off when the action cannot
  *   run now, so a click never does nothing silently (GUI rework P4, critic-509 m2, 2026-12-09).
  */
-import { Fragment, useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { Dialog } from './Dialog';
 import { Icon, type IconName } from './Icon';
 import { cx } from './types';
@@ -33,9 +33,18 @@ export interface MenuProps {
 
 export function Menu({ label, items, header, lead, autoFocus = false, className }: MenuProps) {
   const listRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (autoFocus) listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  const focusOrigin = useRef<Element | null>(null);
+  const hasItems = items.length > 0;
+  useLayoutEffect(() => {
+    focusOrigin.current = autoFocus ? document.activeElement : null;
   }, [autoFocus]);
+  useLayoutEffect(() => {
+    if (!autoFocus || !hasItems) return;
+    if (focusOrigin.current && document.activeElement === focusOrigin.current) {
+      listRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+    }
+    focusOrigin.current = null;
+  }, [autoFocus, hasItems]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     const nodes = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);

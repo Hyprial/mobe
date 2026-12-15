@@ -120,12 +120,13 @@ export async function inspectPopover(page, name, label, { unavailable = false, s
       await layer.getByRole('button', { name: '用户设置' }).waitFor();
       assert.equal(await items.count(), 0);
     } else {
-      await items.first().waitFor();
-      await layer.locator('[role="menuitem"]:focus-visible').waitFor();
-      assert.ok(await items.first().evaluate(el => {
+      const first = items.first();
+      await first.and(layer.locator(':focus-visible')).describe(label + ' first menu item with keyboard focus').waitFor();
+      assert.ok(await first.evaluate(el => {
         const style = getComputedStyle(el);
-        return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
-      }), label + ' needs a focus ring');
+        return el === document.activeElement && el.matches(':focus-visible')
+          && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+      }), label + ' needs a focus ring on its first item');
     }
   }
   if (name === 'org') await layer.getByRole('heading', { name: '你所在的组织' }).waitFor();
