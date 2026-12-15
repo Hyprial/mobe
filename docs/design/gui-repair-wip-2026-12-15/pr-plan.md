@@ -14,12 +14,12 @@
 
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
-| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | #969 `58eb2f637`。五组双机问答及升级复核通过。迁移表测试已修，独审通过，待 CI。 |
-| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | #970 `52f921544` 结束名册成员无限读取，双机重试都只有一次只读查询。跨账号推送双向超时，站内私信尚无双方历史，C01.1 不签收。 |
+| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 已交协调者 · #969 `58eb2f637`。五组双机问答及升级复核通过。迁移表测试已修，独审与 CI 通过。 |
+| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 已交协调者 · #970 `52f921544` 修复名册成员无限读取，双机重试都只有一次只读查询。跨账号推送双向超时，站内私信尚无双方历史，C01.1 不签收。 |
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已归档 · #907 合入 `164ea4f29`，两种宽度实测、dev CI 与 Windows 冒烟通过 |
-| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | #961 定位首跳，#964 修复入口分派。实际转交与求助分别复验，首跳成功不算后续通过。 |
+| [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | #961 定位首跳，#964 修复入口分派。指定入口确能执行，显式回信被拒绝。两条连接在真实 Pi 均无第二位执行者，GUI33 处理。 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 已归档 · #950 `f55f5b26a` 合并后原窗口与 221 项通过，后继 #951 相关文件相同，dev CI 与 Windows 通过 |
 | [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已归档 · #952 合入 `ceac2ceb7`，本机 37、226、2 项复验，后继 #962 的 dev CI 通过。 |
 | [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | 已归档 · #954 合入 `223ebf443`，在 `398c6a936` 复验和 dev CI 通过。 |
@@ -30,6 +30,7 @@
 | [GUI30](#gui30) | P1 · 新引用显示小结编辑后的正文 | [D13.1](../../notes/gui-repair-2026-12-15/README.md#op-d13-1) | 无 | `fix/group-recap-quote` | #966 合入 `cbd91245d`。编辑后摘录、旧引用及 dev CI 通过，已归档。 |
 | [GUI31](#gui31) | P1 · 下架后停止动态续写并更新群标志 | [D19.4](../../notes/gui-repair-2026-12-15/README.md#op-d19-4)、[D20.1](../../notes/gui-repair-2026-12-15/README.md#op-d20-1) | 无 | `intg/gui-feed-withdrawal` | #967 合入 `e5c40d185`。后端 410 项、浏览器 10 项及 dev CI 通过，已归档。 |
 | [GUI32](#gui32) | P0 · 按所属单元和成员把消息交给入口 | [GUI22 首跳](#gui22)，不重复计数 | GUI20、GUI21 | `fix/cell-member-delivery` | #964 合入 `db30e2e77`。真实入口成员已选中，后继 CI 通过，首跳已归档。显式回复仍被拒绝，后续动作在 GUI22 单列。 |
+| [GUI33](#gui33) | P0 · 让受管 Pi 明确提交转交和求助动作 | [GUI22 后续](#gui22)，不重复计数 | GUI32 | `fix/pi-cell-routing` | 已领取。两名真实 Pi 的显式动作对照通过，原页面两条后续都没有执行。 |
 
 ## 各批交付要求
 
@@ -112,6 +113,14 @@
 [GUI22](#gui22) 两个成员都能收件，第一条请求仍未执行。#961 记录了入站和选取进程之间的断点。只修首跳，归属原来的两项，不能据此判定转交、求助或回信已经通过。
 
 **验收**　启动与派发时所属单元和成员都必须一致。同名单元外 Agent 不收件。原成员未就绪、已替换、无法解析时不转交其他进程。跟进指令与普通消息核对同一边界，并从真实双进程核实执行者，再分别追踪结果和回信。
+
+<a name="gui33"></a>
+
+### GUI33 · 让受管 Pi 明确提交转交和求助动作
+
+[GUI22](#gui22) 复验发现，普通结束没有动作，明确指定下一步的后端对照能按两条连接交给第二名。沿用既有的完成和求助标签，只有本轮明确选择的请求允许进入现有下一步处理。不根据正文猜测，不更改成员的阅读、回复或授权范围。
+
+**验收**　同一个隔离环境分别执行普通结束、转交和求助。核对入口、当前原问、连接、第二名和返回标记。错误编号、过期结果、工具错误、普通正文和其他批次不能触发动作。成员直接回信是否可用另列。
 
 ## 登录
 
