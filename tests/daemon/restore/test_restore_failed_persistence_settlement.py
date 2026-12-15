@@ -95,6 +95,32 @@ def test_named_reconcile_failure_budget_marks_the_member_not_its_parent(tmp_path
         assert actor.close_runtime(3.0)
 
 
+@pytest.mark.parametrize("member", [None, "editor"])
+def test_failure_cannot_consume_a_stopped_session(tmp_path: Path, member: str | None):
+    path = tmp_path / "stopped.json"
+    store = DesiredStateStore(path)
+    original = HarnessLaunchSpec(
+        "pi", "desk", True, member=member, cwd=str(tmp_path),
+        session_ref="retained", args=("--offline", "--approve"),
+    )
+    store.upsert_harness(original)
+    assert store.mark_harness_stopped("pi", "desk", member)
+    stopped, = store.load().harnesses
+    assert stopped.status == "stopped"
+
+    assert not store.mark_harness_failed("pi", "desk", member)
+    assert DesiredStateStore(path).load().harnesses == (stopped,)
+
+    live = DesiredStateStore(tmp_path / "live" / "running.json")
+    live.upsert_harness(original)
+    assert live.load().harnesses[0].status == "running"
+    assert live.mark_harness_failed("pi", "desk", member)
+    assert live.mark_harness_failed("pi", "desk", member)
+    failed, = live.load().harnesses
+    assert failed.status == "failed"
+    assert failed.session_ref == "retained"
+
+
 def test_late_named_failure_cannot_mark_a_different_agent_with_the_member_name(tmp_path: Path):
     store = DesiredStateStore(tmp_path / "replacement.json")
     replacement = HarnessLaunchSpec("pi", "editor", True)
