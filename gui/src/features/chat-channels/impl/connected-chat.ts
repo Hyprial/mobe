@@ -135,12 +135,10 @@
   leaves, without asking a method the catalog refuses.
  */
 
-import { useEffect, useMemo } from 'react';
 import { ClientError, methodRefusal } from '../../../client';
 import type { UnavailableDetail } from '../../../components/notifications';
 import type { ConversationMessage, SessionTarget } from '../../../state/gui-view-model';
 import type { OperationStatus } from '../../../state/operation-lifecycle';
-import type { GuiCapabilities } from '../../../app/capabilities';
 import {
   CHAT_SEND_PENDING_NOTICE,
   CHAT_SEND_UNKNOWN_NOTICE,
@@ -149,7 +147,7 @@ import {
   type ChatSendApi,
 } from './daemon-api';
 import { historyBlockMetadata, type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
-import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, pollHistory, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
+import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
 import { sendSessionsFromMessages, type SendDirectoryTarget } from './send-session-selection';
 import { agentTargetDisplayName } from '../../agent-chat';
 
@@ -206,6 +204,7 @@ export interface ConnectedChatEntry extends HistoryProgress {
 export interface ConnectedChatSnapshot {
   readonly participant?: string;
   readonly status: 'loading' | 'ready' | 'error';
+  readonly targetRefresh?: { status: 'loading' } | { status: 'error'; error: string };
   readonly error?: string;
   /** Page-level notice outside the selected object (directory/recovery). */
   readonly notice?: string;
@@ -267,6 +266,10 @@ function heldByAbandonedKey(entry: ConnectedChatEntry): boolean {
     && entry.operation.error === CHAT_SEND_PENDING_NOTICE;
 }
 
+function eligibleAgents(rows: readonly ConnectedChatTargetRow[]) {
+  return rows.filter(row => row.targetKind === 'agent' && row.deliverable && isCanonicalAgentUri(row.targetUri));
+}
+
 function targetOf(row: ConnectedChatTargetRow): SessionTarget {
   return {
     id: row.targetUri,
@@ -317,6 +320,7 @@ export class ConnectedChatController {
   private listeners = new Set<() => void>();
   private started?: Promise<void>;
   private startEpoch = 0;
+  private targetEpoch = 0;
   private historyEpoch = 0;
   private recoveryEpoch = 0;
   /** Target whose dispatch left the tab holding the operation key, if this tab sent it. */
@@ -365,10 +369,33 @@ export class ConnectedChatController {
     });
   }
 
+  async refreshTargets(): Promise<void> {
+    if (!this.port.targets || !this.started || this.snapshot.status === 'error') return;
+    const epoch = ++this.targetEpoch;
+    this.update({ targetRefresh: { status: 'loading' } });
+    try {
+      if (this.snapshot.status === 'loading') await this.started;
+      if (epoch !== this.targetEpoch) return;
+      if (this.snapshot.status !== 'ready') {
+        this.update({ targetRefresh: undefined });
+        return;
+      }
+      const rows = await this.port.targets('agent');
+      if (epoch !== this.targetEpoch) return;
+      this.eligible = eligibleAgents(rows);
+      this.update({ targets: this.eligible.map(targetOf), targetRefresh: undefined });
+    } catch (error) {
+      if (epoch === this.targetEpoch) {
+        this.update({ targetRefresh: { status: 'error', error: `聊天对象读取失败：${failureText(error)}` } });
+      }
+    }
+  }
+
   private async initialize(): Promise<void> {
+    this.targetEpoch += 1;
     const epoch = ++this.startEpoch;
     this.historyEpoch += 1;
-    this.update({ status: 'loading', error: undefined, conversationsUnknown: false });
+    this.update({ status: 'loading', error: undefined, targetRefresh: undefined, conversationsUnknown: false });
     this.conversations.clear();
     this.documents.clear();
     this.directoryRefused = false;
@@ -386,8 +413,7 @@ export class ConnectedChatController {
       return;
     }
     if (epoch !== this.startEpoch) return;
-    const eligible = rows.filter(row => row.targetKind === 'agent' && row.deliverable
-      && isCanonicalAgentUri(row.targetUri));
+    const eligible = eligibleAgents(rows);
     this.eligible = eligible;
     this.update({ targets: eligible.map(targetOf), error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
 
@@ -964,29 +990,4 @@ export class ConnectedChatController {
       this.historyReadFailed(targetId, error, `历史消息读取失败：${failureText(error)}`, true);
     }
   }
-}
-
-/** Builds one controller per injected capability generation. */
-export function useConnectedChat(
-  capabilities: GuiCapabilities,
-  ports: { readonly chatTargets: NonNullable<GuiCapabilities['chatTargets']>; readonly messageRead: NonNullable<GuiCapabilities['messageRead']> },
-  reportUnavailable?: ConnectedChatPort['reportUnavailable'],
-): ConnectedChatController {
-  const { chatTargets, messageRead } = ports;
-  const controller = useMemo(() => new ConnectedChatController({
-    targets: chatTargets,
-    query: view => messageRead.query(view),
-    conversations: (cursor, kinds) => messageRead.conversations(cursor, kinds),
-    includeGroups: capabilities.groupChatRead !== undefined,
-    history: (documentId, cursor, mode) => messageRead.history(documentId, cursor, mode),
-    send: capabilities.chatSend,
-    identity: capabilities.chatSession?.actor,
-    reportUnavailable,
-  }), [chatTargets, messageRead, capabilities.groupChatRead, capabilities.chatSend,
-    capabilities.chatSession?.actor, reportUnavailable]);
-  useEffect(() => {
-    void controller.start();
-    return pollHistory(() => { void controller.refresh(); });
-  }, [controller]);
-  return controller;
 }

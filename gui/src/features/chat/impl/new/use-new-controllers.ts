@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.2, §1.12, §2.2, §2.3, layer E):
  * - Both entry controllers read deliverable targets from the connection's shared `ConnectedChatController` so they
- *   reuse the already-loaded target directory; when `chatTargets` is provided without `messageRead`, a focused
+ *   recheck the direct picker on entry without resetting chat history; when `chatTargets` is provided without `messageRead`, a focused
  *   direct target fetch keeps the pages working honestly without fabricating data.
  * - `useChatNewController` navigates straight to `{ page: 'chat', targetUri }` on pick; `ChatView` owns the empty
  *   state and suggestion chips.
@@ -88,12 +88,15 @@ function mapDirectTargetRow(row: {
   };
 }
 
-function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable: Reporter): TargetsFeed {
+function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable: Reporter, refreshOnOpen = false): TargetsFeed {
   const shared = useSharedConnectedChat(capabilities, reportUnavailable);
   const sharedSnapshot = useSyncExternalStore(
     shared?.subscribe ?? noSubscription,
     shared?.getSnapshot ?? noSnapshot,
   );
+  useLayoutEffect(() => {
+    if (refreshOnOpen) void shared?.refreshTargets();
+  }, [shared, refreshOnOpen]);
   const chatTargets = shared ? undefined : capabilities.chatTargets;
   const [directState, setDirectState] = useState<ChatNewSource>({ status: 'loading', targets: [] });
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -122,6 +125,10 @@ function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable:
   }, [chatTargets, reloadNonce]);
 
   if (shared && sharedSnapshot) {
+    const refresh = sharedSnapshot.targetRefresh;
+    if (refreshOnOpen && refresh) {
+      return { source: { ...refresh, targets: [] }, retry: () => { void shared.refreshTargets(); } };
+    }
     return {
       source: {
         status: sharedSnapshot.status,
@@ -165,7 +172,7 @@ export function useChatNewController({
   reporterRef.current = notifyUnavailable;
   const reportUnavailable = useCallback<Reporter>((subject, detail) => reporterRef.current(subject, detail), []);
 
-  const feed = useDeliverableTargets(capabilities, reportUnavailable);
+  const feed = useDeliverableTargets(capabilities, reportUnavailable, Boolean(capabilities.chatSend));
   const targets = feed.source?.targets ?? [];
   const avatarKeys = useMemo(
     () => targets.filter((target) => target.kind !== 'group').map(targetAvatarKey),
