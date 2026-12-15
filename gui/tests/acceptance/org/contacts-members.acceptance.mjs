@@ -13,7 +13,7 @@ test('Contacts shows the organization owner in the Contract Mock success scenari
     const { page } = app;
     await openContacts(page);
     const members = page.locator('[data-contacts-group="members"]');
-    await members.getByRole('heading', { name: '成员 · mobe-dev', exact: true }).waitFor();
+    await members.getByRole('heading', { name: '成员 · mobe dev', exact: true }).waitFor();
     const owner = members.getByRole('list').getByText('alice', { exact: true });
     const error = members.getByText('成员读取失败', { exact: true });
     await waitFor(async () => await owner.isVisible() || await error.isVisible(), 'organization member result');

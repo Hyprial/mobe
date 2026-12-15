@@ -16,6 +16,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openOrganisation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -49,7 +50,8 @@ test('O-U1: a dropped org.create keeps the dialog with an unknown result and no 
     assert.equal(posted(daemon, 'org.create').length, 1, 'the daemon saw org.create once');
     assert.deepEqual(daemon.proxy.dropped.map((entry) => entry.method), ['org.create']);
     const listed = await ipcCall(daemon.upstreamPath, 'org.list', {});
-    assert.equal(listed.orgs.some((org) => org.org === `group-${unique}`), true, 'the dropped create took effect');
+    const { spaceId } = app.sent('org.create')[0].params;
+    assert.equal(listed.orgs.some((org) => org.spaceId === spaceId && org.name === unique), true, 'the dropped create took effect');
     assert.deepEqual(app.errors, []);
     process.stdout.write('PASS org-unknown O-U1 daemon: dropped org.create is unknown, not retried, applied on the daemon\n');
   });
@@ -87,7 +89,7 @@ test('O-U3: a dropped sub-organisation org.create is unknown and not retried', {
   if (!daemonEnabled('org-unknown O-U3 daemon')) return;
   const unique = `ou3-${process.pid}-${Date.now()}`;
   const sub = `${unique}-team`;
-  const seed = (daemon) => ipcCall(daemon.upstreamPath, 'org.create', { org: `group-${unique}` });
+  const seed = (daemon) => ipcCall(daemon.upstreamPath, 'org.create', { name: unique, spaceId: randomUUID() });
   await withOrgApp({ prefix: 'mobe-gui-org-unknown-sub-', daemonOptions: dropCreate, seed }, async ({ daemon, app }) => {
     const { page } = app;
     const main = mainArea(page);
@@ -106,7 +108,8 @@ test('O-U3: a dropped sub-organisation org.create is unknown and not retried', {
     assert.equal(app.sent('org.create').length, 1, 'the page sent org.create once');
     assert.equal(posted(daemon, 'org.create').length, 1, 'the daemon saw the sub-organisation create once');
     const listed = await ipcCall(daemon.upstreamPath, 'org.list', {});
-    assert.equal(listed.orgs.some((org) => org.org === `group-${sub}`), true, 'the dropped create took effect');
+    const { spaceId } = app.sent('org.create')[0].params;
+    assert.equal(listed.orgs.some((org) => org.spaceId === spaceId && org.name === sub), true, 'the dropped create took effect');
     assert.deepEqual(app.errors, []);
     process.stdout.write(`EVIDENCE org-unknown O-U3 ${JSON.stringify({ alert })}\n`);
     process.stdout.write('PASS org-unknown O-U3 daemon: dropped sub-organisation create is unknown and not retried\n');

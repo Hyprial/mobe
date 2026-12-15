@@ -19,6 +19,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openOrganisation } from '../support/browser.mjs';
 import { stopChild } from '../support/cli.mjs';
@@ -39,14 +40,15 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     return;
   }
   const unique = `surf-${process.pid}-${Date.now()}`;
-  const org = `group-${unique}`;
+  const rootSpaceId = randomUUID();
+  const org = `group-${rootSpaceId}`;
   const sub = `${unique}-team`;
   const account = `${unique}@example.invalid`;
   const prepare = async (root) => {
-    const daemon = await startRealDaemon(root);
+    const daemon = await startRealDaemon(root, { registryDouble: true });
     let spaceId;
     try {
-      const created = await ipcCall(daemon.socketPath, 'org.create', { org });
+      const created = await ipcCall(daemon.socketPath, 'org.create', { name: unique, spaceId: rootSpaceId });
       assert.equal(created.tailnetInitialized, false, 'the isolated daemon starts without a tailnet');
       ({ spaceId } = created);
       await ipcCall(daemon.socketPath, 'orgfs.write', { spaceId, path: 'notes.txt', text: 'notes' });
@@ -54,7 +56,8 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
         ipcCall(daemon.socketPath, 'orgfs.invite', { spaceId, user: `user:${account}`, mode: 'rw' }),
         /"code":"ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG"/,
       );
-      await ipcCall(daemon.socketPath, 'org.create', { org: `group-${sub}`, parent: org });
+      await ipcCall(daemon.socketPath, 'org.create', { name: sub, spaceId: randomUUID(), parent: created.org });
+      await ipcCall(daemon.socketPath, 'org.use', { org: created.org });
     } finally {
       await stopChild(daemon.child);
     }
@@ -64,7 +67,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     });
   };
   await withOrgApp({
-    prefix: 'mobe-gui-org-surfaces-', mode: 'normal', prepare, daemonOptions: { prepareHome: false },
+    prefix: 'mobe-gui-org-surfaces-', mode: 'normal', prepare, daemonOptions: { prepareHome: false, registryDouble: false },
   }, async ({ daemon, gui, app }) => {
     const orgsBefore = (await ipcCall(daemon.socketPath, 'org.list', {})).orgs.map((row) => row.org).sort();
     const { page } = app;
@@ -72,7 +75,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
 
     await openOrganisation(page, 'overview');
     await main.getByRole('heading', { level: 1, name: unique, exact: true }).waitFor();
-    await main.getByText(`OrgFS 空间 · /group-${unique}`).waitFor();
+    assert.equal(await main.getByText(org, { exact: false }).count(), 0);
     assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件', '邀请']);
 
     const members = await tabPanel(page, 'members');
@@ -88,7 +91,7 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     await machines.getByText('还没有机器记录。').waitFor();
 
     const files = await tabPanel(page, 'files');
-    await files.getByText(`/${org}`, { exact: false }).first().waitFor();
+    await files.getByText(`/${unique}`, { exact: false }).first().waitFor();
     const filesText = await files.innerText();
     assert.match(filesText, /\d+ 份文档/);
     assert.equal(await files.getByRole('button', { name: '新建', exact: true }).count(), 0, 'the files tab is read-only');

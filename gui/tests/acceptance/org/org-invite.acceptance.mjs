@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openOrganisation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
@@ -56,7 +57,7 @@ for (const { driver, name, options } of cases) {
       recordNotRun(`org-invite ${driver} ${name}`, 'filtered by MOBE_ACCEPTANCE_DRIVERS');
       return;
     }
-    const seed = (daemon) => ipcCall(daemon.socketPath, 'org.create', { org: 'group-invite-check' });
+    const seed = (daemon) => ipcCall(daemon.socketPath, 'org.create', { name: 'invite-check', spaceId: randomUUID() });
     await withOrgApp({ prefix: 'mobe-gui-invite-check-', seed, ...options }, async ({ gui, app }) => {
       const form = await beginInvite(app);
       if (name === 'network unavailable') {
