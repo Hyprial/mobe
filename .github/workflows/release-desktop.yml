@@ -20,6 +20,9 @@
 #   active wait budget equals the publish job timeout; queued and waiting time
 #   does not consume the script's active poll count, and a timed-out run can
 #   always be resumed by clients_run_id.
+# - After attachment readback, mirror the immutable desktop bytes and then the
+#   stable homepage manifests. mirror_only resumes from the version Release
+#   without dispatching package-clients or writing GitHub assets.
 name: release-desktop
 run-name: release-desktop ${{ inputs.tag }} dry_run=${{ inputs.dry_run }}
 
@@ -46,6 +49,11 @@ on:
         required: false
         type: string
         default: ""
+      mirror_only:
+        description: Resume from the attached version Release; do not dispatch packaging or attach assets
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,8 +90,14 @@ jobs:
           TAG: ${{ inputs.tag }}
           DRY_RUN: ${{ inputs.dry_run }}
           MACOS_SIGNING: ${{ inputs.macos_signing }}
+          MIRROR_ONLY: ${{ inputs.mirror_only }}
+          CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
         run: |
           set -euo pipefail
+          if [ "${MIRROR_ONLY}" = true ] && [ -n "${CLIENTS_RUN_ID}" ]; then
+            printf '%s\n' 'mirror_only and clients_run_id are mutually exclusive' >&2
+            exit 1
+          fi
           args=(admit "${TAG}" --macos-signing "${MACOS_SIGNING}")
           if [ "${DRY_RUN}" = true ]; then
             args+=(--dry-run)
@@ -102,11 +116,16 @@ jobs:
       run_id: ${{ steps.dispatch.outputs.run_id }}
     steps:
       - id: gate
-        name: Skip dispatch when a clients run was supplied
+        name: Skip dispatch when resuming existing release evidence
         env:
           CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
+          MIRROR_ONLY: ${{ inputs.mirror_only }}
         run: |
           set -euo pipefail
+          if [ "${MIRROR_ONLY}" = true ]; then
+            echo 'new_run=no' >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           if [ -n "${CLIENTS_RUN_ID}" ]; then
             echo "clients run already supplied as ${CLIENTS_RUN_ID}; no packaging dispatch"
             echo "new_run=no" >> "${GITHUB_OUTPUT}"
@@ -147,21 +166,26 @@ jobs:
         env:
           CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
           DISPATCH_RUN_ID: ${{ needs.dispatch.outputs.run_id }}
+          MIRROR_ONLY: ${{ inputs.mirror_only }}
         run: |
           set -euo pipefail
-          run_id="${CLIENTS_RUN_ID:-${DISPATCH_RUN_ID:-}}"
-          if [ -z "${run_id}" ]; then
-            echo "no clients run id; nothing to attach"
-            echo "run_id=" >> "${GITHUB_OUTPUT}"
+          if [ "${MIRROR_ONLY}" = true ]; then
+            printf 'run_id=\nmirror=yes\n' >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          echo "run_id=${run_id}" >> "${GITHUB_OUTPUT}"
-      - if: steps.gate.outputs.run_id != ''
+          run_id="${CLIENTS_RUN_ID:-${DISPATCH_RUN_ID:-}}"
+          if [ -z "${run_id}" ]; then
+            echo "no clients run id; nothing to attach or mirror"
+            printf 'run_id=\nmirror=no\n' >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          printf 'run_id=%s\nmirror=yes\n' "${run_id}" >> "${GITHUB_OUTPUT}"
+      - if: steps.gate.outputs.mirror == 'yes'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - if: steps.gate.outputs.run_id != ''
+      - if: steps.gate.outputs.mirror == 'yes'
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
@@ -176,3 +200,17 @@ jobs:
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python scripts/ci/desktop_release.py publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}" --macos-signing "${MACOS_SIGNING}"
+      - if: steps.gate.outputs.mirror == 'yes'
+        name: Mirror verified stable desktop assets and manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/desktop_mirror.py "${TAG}" "${SOURCE_SHA}" --macos-signing "${MACOS_SIGNING}"
