@@ -170,6 +170,28 @@ describe('settings account real chain (port + hook)', () => {
     expect(result.current.snapshot.account).toMatchObject({ status: 'authenticated', owner: OWNER });
   });
 
+  it.each([false, true])('blocks another begin until status resolves an unavailable issuer, relogin=%s', async (relogin) => {
+    const { client, actions } = chainActions(fakeClient());
+    const status = relogin ? statusReceipt({ authenticated: true, owner: OWNER }) : signedOut;
+    client.onboarding.status.mockResolvedValueOnce(status).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(statusReceipt({
+        operations: [{ kind: 'login', operationId: 'pending-after-error', state: 'unknown', receiptId: null }],
+      }));
+    const begin = relogin ? client.auth.relogin : client.auth.login.begin;
+    begin.mockRejectedValue(new DomainError(
+      'IDENTITY_SOURCE_UNAVAILABLE', 'uncertain', {}, dispatchDiagnostics(relogin ? 'auth.relogin' : 'auth.login.begin'),
+    ));
+    const run = () => actions.authenticateAccount!({ account: '', token: '' }, 'login');
+    await actions.getAccountState!();
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect((await actions.getAccountState!()).account.status).toBe('unavailable');
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect((await actions.getAccountState!()).pendingLogin?.operationId).toBe('pending-after-error');
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin.mock.calls.length + client.auth.relogin.mock.calls.length).toBe(1);
+  });
+
   it('keeps an uncertain begin on its receipt even if the issuer was unavailable', async () => {
     const { client, actions } = chainActions(fakeClient());
     client.onboarding.status.mockResolvedValueOnce(signedOut).mockResolvedValue(statusReceipt({

@@ -128,8 +128,8 @@ def classify_begin_failure(
         return "unknown", None
     if not isinstance(error, IdentityError):
         return None
-    if error.code not in _BEFORE_VERIFICATION and details.get("outcome") != "not_executed":
-        return None
+    if error.code not in _BEFORE_VERIFICATION:
+        return "unknown", None
     admission.locks.require_active()
     try:
         observed = read_identity_snapshot(admission.home)
