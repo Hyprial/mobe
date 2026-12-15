@@ -628,6 +628,7 @@ class _DesiredBehavior:
 
     def _emit_event(self, event: object) -> None:
         if isinstance(event, HarnessRestoreCompleted):
+            self._publish()
             if self._persistence is not None and self._durable_restore_settlements:
                 result = event.result
                 self._persist_desired(
