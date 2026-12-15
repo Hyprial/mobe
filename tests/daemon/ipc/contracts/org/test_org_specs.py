@@ -520,7 +520,7 @@ def test_rename_result_is_the_committed_space_id_and_name() -> None:
 def test_rename_handler_forwards_to_the_new_daemon_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from mobe.core.domain.cells.kinds.org import interface as org_interface
+    from mobe.core.domain.cells.kinds.org.network.request import operations as org_interface
 
     calls: list[tuple[Any, dict[str, Any]]] = []
 

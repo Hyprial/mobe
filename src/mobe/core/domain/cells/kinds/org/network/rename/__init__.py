@@ -2,25 +2,13 @@
 
 from __future__ import annotations
 
-import unicodedata
 import uuid
 from typing import Any
 
 from mobe.identity import directory_owner_principal
 from mobe.kernel import DaemonRequestError, ipc_errors
 
-
-def validate_name(value: object) -> str:
-    """Return a trimmed, nonempty display name without Unicode control characters."""
-
-    if not isinstance(value, str):
-        raise ValueError("name must be a string")
-    name = value.strip()
-    if not name:
-        raise ValueError("name must not be empty")
-    if any(unicodedata.category(character) == "Cc" for character in name):
-        raise ValueError("name must not contain control characters")
-    return name
+from ..create.metadata import validate_name
 
 
 def _target(org: str, space_id: str) -> None:

@@ -26,7 +26,7 @@ def _required_string(value: Any, label: str) -> str:
 
 
 def _display_name(value: Any) -> str:
-    from mobe.core.domain.cells.kinds.org.network.rename import validate_name
+    from .metadata import validate_name
 
     return validate_name(_required_string(value, "name"))
 

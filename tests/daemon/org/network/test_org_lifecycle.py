@@ -424,7 +424,7 @@ def test_list_reports_role_device_count_and_state(
     runtime: OrgFsRuntime, home: Path
 ) -> None:
     service = _service(runtime, home)
-    service.create("group-acme")
+    service.create("group-acme", initial_name="Team")
     runtime.facade.invite(_space_id(runtime, "group-acme"), f"user:{BOB}", "rw")
     with _as_bob(runtime):
         OrgFsDirectoryStore(runtime.facade).put_device(
@@ -436,6 +436,7 @@ def test_list_reports_role_device_count_and_state(
         {
             "org": "group-acme",
             "spaceId": _space_id(runtime, "group-acme"),
+            "name": "Team",
             "role": "owner",
             "devices": 2,
             "state": "active",

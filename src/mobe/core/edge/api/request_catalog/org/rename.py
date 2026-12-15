@@ -79,7 +79,7 @@ def org_rename(
     *,
     trusted_message_origin: str | None = None,
 ) -> dict[str, str]:
-    from mobe.core.domain.cells.kinds.org.interface import ipc_org_rename
+    from mobe.core.domain.cells.kinds.org.network.request.operations import ipc_org_rename
 
     return ipc_org_rename(app, dict(params))
 

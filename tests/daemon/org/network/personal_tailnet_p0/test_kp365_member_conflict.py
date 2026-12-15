@@ -68,7 +68,7 @@ def test_same_uid_second_device_org_join_returns_member_conflict_without_mutatio
 
     owner = "alice-p0-kp365"
     user_id = "ou_55555555555545558555555555555555"
-    org = "group-p0-kp365"
+    name = "KP365"
     with real_sidecar_pair(
         sidecar_binaries,
         owner_a=owner,
@@ -80,9 +80,11 @@ def test_same_uid_second_device_org_join_returns_member_conflict_without_mutatio
         auth = modules["auth"]
         tailcat = modules["tailcat"]
 
-        created = node_a.daemon.command("org", "create", org, "--json")
-        assert created.get("ok") is True and created.get("org") == org
+        created = node_a.daemon.command("org", "create", name, "--json")
+        assert created.get("ok") is True and created.get("name") == name
         space_id = str(created["spaceId"])
+        org = created["org"]
+        assert org == f"group-{space_id}"
         acl_space_id = str(created["aclSpaceId"])
 
         invited = tailcat["_invite_command"](node_a.daemon, "invite", org)

@@ -11,8 +11,7 @@ from .claim import (
     prepare_create_claim,
     run_org_create,
 )
-from .metadata import org_key_for_space_id, read_org_name
-from ..rename import validate_name
+from .metadata import org_key_for_space_id, read_org_name, validate_name
 from ..state import org_create_intent
 from .recovery import (
     OrgCreateResumeDenied,

@@ -84,8 +84,6 @@ from .network.request import (
     start_org_request_mailbox_worker_for_app,
     stop_org_request_mailbox_worker_for_app,
 )
-
-from .network.rename import ipc_org_rename
 from .network.tailnet.seat_fence import withdraw_seat_grants
 
 from .network.request.requester import (
@@ -149,7 +147,6 @@ __all__ = [
     "notify_org_request_policy_changed_for_app",
     "org_accept_requests",
     "org_address",
-    "ipc_org_rename",
     "process_org_mailbox_once",
     "read_accept_requests",
     "set_request_policy",
