@@ -119,7 +119,7 @@ export interface ChatController {
 
 const NO_CHAT: ConnectedChatSnapshot = {
   status: 'ready', targets: [], sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [],
-  activeTargetId: null, recoveryPending: false, conversationsUnknown: false, drafts: {}, entries: {},
+  activeTargetId: null, recoveryPending: false, conversationsUnknown: false, drafts: {}, recapDrafts: {}, entries: {},
 };
 
 const noSubscription = () => () => {};
@@ -404,6 +404,7 @@ function useChatProjection({
       membership,
       composer: groupSendable ? 'ready' : 'readonly',
       draft: groupSendState.drafts[groupSelected] ?? '',
+      recapDraft: groupSendState.recapDrafts[groupSelected],
       operation: groupOperation
         ? { status: groupOperation.status, error: groupOperation.status === 'unknown'
           ? GROUP_POST_UNKNOWN_NOTICE : groupOperation.error }
@@ -428,6 +429,7 @@ function useChatProjection({
       history,
       composer: sendable ? 'ready' : 'readonly',
       draft: state.drafts[directSelected] ?? '',
+      recapDraft: state.recapDrafts[directSelected],
       operation: state.recoveryPending ? undefined : directEntry?.operation,
     };
   }
@@ -474,6 +476,10 @@ function useChatProjection({
     } : undefined,
     ...recaps.actions,
     onLatestVisible,
+    onRecapDraftChange: (draft) => {
+      if (groupSelected) groupSend?.setRecapDraft(groupSelected, draft);
+      else if (directSelected) controller?.setRecapDraft(directSelected, draft);
+    },
     onDraftChange: (draft) => {
       if (groupSelected) {
         groupSend?.setDraft(groupSelected, draft);

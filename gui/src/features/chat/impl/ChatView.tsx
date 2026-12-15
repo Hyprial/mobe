@@ -142,6 +142,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
       )}
       {model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+          onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
     </section>
