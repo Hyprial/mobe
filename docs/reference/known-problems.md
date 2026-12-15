@@ -337,7 +337,7 @@
 | KP-423 | Windows 上原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，未显式设置 `MOBE_HOME` 时与 CLI 共享真实用户目录 `<真实 profile>\.mobe`，使隔离测试可能写入生产 home | 暂不修 / 待定（显式 `MOBE_HOME` 隔离仍是硬性规避；共享默认 home 不改变该风险，Windows 共享首次安装不在 macOS 本片验收范围）；核实 2026-12-14 |
 | KP-424 | 默认启动下 `/docs` 返回 200 与应用外壳，AGENTS.md 写的是一律 404 | 不改产品，待对齐说明；核实 2026-12-14 |
 | KP-425 | GUI mock 来源门禁的首次落地扫描器摘要未随 `.forgejo`→`.github` 改名更新 | 已修复（v0.5.5.6，#572） |
-| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算）；核实 2026-12-14 |
+| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 已修复（测试，unreleased (dev)） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（v0.5.5.6，#582） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（v0.5.5.6，#582） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 待核实 |
@@ -4666,14 +4666,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
 
-- 决定：观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算）；核实 2026-12-14
-- 核实依据：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py:406-420` 中，第 413 行在进入 `_identity_lock_held_elsewhere`（第 83–102 行以 `spawn` 拉起子进程并等待持锁文件）前即记录 `started = time.monotonic()`，第 418 行仍以 `0.2 <= time.monotonic() - started < 5.0` 断言，子进程启动与导入耗时计入 5.0 秒预算，高负载下仍可超限。
+- 决定：已修复（测试，unreleased (dev)）
+- 复发。#971 的 gate `49653007048`，pytest (2) 作业 `152930647625` 的断言区间为 5.360 秒，JUnit `16932144224` 记录用例耗时 5.368 秒。同一提交的第二次运行通过（作业 `152944716738`，JUnit `16936625486`，4.878 秒）。CI 未记录各阶段耗时。
+- 隔离复现。在 `973ec3680e` 的 Linux 对照中，启动到确认持锁耗时 3.136 秒，恢复 0.202 秒，释放与回收 0.225 秒。仅在 `spawn` 子进程启动时注入 5.1 秒延迟，三段分别为 8.248、0.202、0.233 秒，原断言失败。计时范围确实包含启动和清理，历史 CI 的分段耗时仍为 UNKNOWN。
+- 修复。等子进程确认持锁后开始计时，在 `ServingRecovery.run()` 返回后、通知子进程释放锁前停止计时。保留 `0.2 <= elapsed < 5.0`、恢复结果为 `initialized`、初始化记录为 `completed` 和未写密钥的断言，沿用原有子进程就绪与退出时限。
 
 - 现象：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py::test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded_wait` 断言 `0.2 <= time.monotonic() - started < 5.0` 失败，已出现三次：dev push gate run `48444922701` 第 1 次尝试的 pytest (2)（job `148807704213`，`af65fbff1c`，该次合入 #542 只改 `gui/` 与 `tests/support/gui_home`，不涉及 `src/mobe`）区间 5.163 秒；PR gate run `48313594318` 的 pytest (1)（job `148336941131`，PR 头 `a5b7d4799a`）区间 6.394 秒，JUnit 用例时长 6.408 秒（artifact `16292066088`）；该 run 第 2 次尝试同一用例 2.728 秒通过（artifact `16293902731`）；第 1 次尝试同一分片另有 `test_assertion_failure_still_closes_owned_daemon_application` 子进程 30 秒超时；nightly-full run `48578475898` 第 1 次尝试的 nightly-pytest (3)（job `149265346979`，0.5.5.7 发布候选 `95c5c1fd6f`，相对上一候选只改 `org_mailbox.py`，不涉及 `device_encryption`）区间 5.113 秒，该 run 第 2 次尝试通过（job `149283737793`）。
 - 影响：时间预算类偶发失败让 gate 变红并阻塞 internal 前进；run `48444922701` 第 2 次尝试通过，`internal` 随之前进到 `af65fbff1c`。
-- 规避：同一 SHA 重跑失败作业。
+- 原规避：同一 SHA 重跑失败作业。
 - 原决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。已出现三次，列入 0.5.6 待办：0.5.6 发布后由测试维护者评估（2026-12-10）。
-- 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；三次失败日志中的区间数值见上。
+- 原依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；三次失败日志中的区间数值见上。
 - 负责人：测试维护者。
 
 ## KP-401 `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发投影未清除（0.2 s 期限到时回合 2 尚未更新投影）
