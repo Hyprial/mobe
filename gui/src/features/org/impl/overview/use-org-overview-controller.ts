@@ -17,7 +17,7 @@ import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedA
 import { useOrgDomain } from '../domain/context';
 import { resolveViewedOrgId } from '../domain/selectors';
 import { useJoinOrCreate, type OrgEntryShell } from '../entry/use-org-entry-controller';
-import type { OrgTab } from '../../../../state/routes';
+import type { OrgManageTab, OrgTab } from '../../../../state/routes';
 import { orgOverviewModel, type OrgOverviewModel } from './org-overview-view-model';
 
 export interface OrgOverviewRoute {
@@ -60,19 +60,33 @@ export interface ViewedOrgDetail {
   readonly retry: () => void;
 }
 
-/** Resolves the viewed organisation and reads its detail once; shared by the overview and manage pages. */
-export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, routeOrgId: string | undefined): ViewedOrgDetail {
+export function useViewedOrgDetail(
+  shell: Pick<OrgEntryShell, 'currentOrgId'>,
+  routeOrgId: string | undefined,
+  tab?: OrgTab | OrgManageTab,
+): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
   const listed = viewedId !== null && snapshot.orgs?.some((org) => org.id === viewedId) === true;
   const loaded = viewedId !== null && snapshot.details[viewedId] !== undefined;
   const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
   const request = useRef<{ readonly scope: typeof scope } | null>(null);
+  const visit = useRef<{ scope: typeof scope; tab: typeof tab } | null>(null);
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
 
   useEffect(() => () => {
     request.current = null;
   }, [scope]);
+
+  useEffect(() => {
+    if (visit.current?.scope === scope && visit.current.tab === tab) return;
+    if (listed && loaded && snapshot.status === 'loading') return;
+    visit.current = { scope, tab };
+    if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
+    if (tab === 'overview' || tab === 'members' || tab === 'machines' || tab === 'roster') {
+      void gateway.refresh(viewedId);
+    }
+  }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
 
   const load = (orgId: string) => {
     const attempt = { scope };
@@ -110,7 +124,7 @@ export function useOrgOverview(
 ): OrgOverviewController {
   const domain = useOrgDomain();
   const { snapshot } = domain;
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const model = orgOverviewModel({

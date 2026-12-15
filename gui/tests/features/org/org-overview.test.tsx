@@ -185,6 +185,67 @@ afterEach(() => {
 });
 
 describe('organisation overview page', () => {
+  it.each(['group-acme', 'group-design'])('reads new members when entering the roster of %s', async (orgId) => {
+    const names = ['me'];
+    const port = backend({
+      'orgfs.members': (_, params) => ({
+        members: names.map((name) => ({
+          space_id: params.spaceId, user: `user:${name}`, mode: 'rw', added_by: 'user:me', added_at: '2026-12-09T09:30:00Z',
+        })),
+      }),
+    });
+    await openOrg(port, { page: 'org', orgId });
+    await waitFor(() => expect(within(stat('成员')).getByText('1')).toBeTruthy());
+    const count = () => port.calls.filter((call) => call.method === 'orgfs.members' && call.params.spaceId === `space-${orgId}`).length;
+    const before = count();
+    names.push('newcomer');
+    fireEvent.click(within(shellPage()).getByRole('tab', { name: '成员' }));
+    await within(shellPage()).findByText('newcomer');
+    expect(count()).toBe(before + 1);
+    names.pop();
+    fireEvent.click(within(shellPage()).getByRole('tab', { name: '概览' }));
+    await waitFor(() => expect(count()).toBe(before + 2));
+    await waitFor(() => expect(within(stat('成员')).getByText('1')).toBeTruthy());
+    expect(within(shellPage()).queryByText('newcomer')).toBeNull();
+  });
+
+  it('reads the current device directory when the owner opens machines after a second device joins', async () => {
+    let joined = false;
+    const port = backend({
+      'org.network': (_, params) => {
+        const org = String(params.org);
+        const value = network(org);
+        value.directory[org] = value.directory[org]!.slice(0, 1);
+        if (joined) value.directory[org]!.push({ ...value.directory[org]![0]!, deviceId: 'dev-extra' });
+        return value;
+      },
+      'org.list': () => ({ ...ORGS, orgs: ORGS.orgs.map((row) => ({ ...row, devices: joined && row.current ? 2 : 1 })) }),
+    });
+    await openOrg(port);
+    await waitFor(() => expect(within(stat('机器在线')).getByText('1')).toBeTruthy());
+    const before = port.calls.filter((call) => call.method === 'org.list').length;
+    joined = true;
+    fireEvent.click(within(shellPage()).getByRole('tab', { name: '机器' }));
+    await within(shellPage()).findByText(/dev-extra/);
+    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(before + 1);
+    expect(port.calls.filter((call) => call.method === 'org.network').at(-1)?.params.org).toBe('group-acme');
+  });
+
+  it('rechecks the viewed organisation on explicit reselection without changing the daemon default', async () => {
+    const port = backend();
+    await openOrg(port);
+    await within(shellPage()).findByText('bob');
+    const before = port.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
+    const switcher = screen.getByRole('group', { name: '切换组织' });
+    fireEvent.click(within(switcher).getByRole('button', { name: 'acme' }));
+    await waitFor(() => expect(port.calls.slice(before)).toContainEqual({
+      method: 'orgfs.members', params: { spaceId: 'space-group-acme' },
+    }));
+    expect(port.calls.some((call) => call.method === 'org.use')).toBe(false);
+    expect(port.calls.slice(before).filter((call) => call.method === 'org.list')).toHaveLength(1);
+  });
+
   it('keeps the cached page visible and retries the list after a failed re-read', async () => {
     let fail = false;
     const port = backend({ 'org.list': () => {
@@ -194,6 +255,7 @@ describe('organisation overview page', () => {
     await openOrg(port);
     const page = shellPage();
     await within(page).findByRole('tablist');
+    const readsOnEntry = port.calls.filter((call) => call.method === 'org.list').length;
     fail = true;
     await act(async () => { await refreshOrgList(); });
     expect(within(page).getByText('组织读取失败')).toBeInTheDocument();
@@ -201,7 +263,7 @@ describe('organisation overview page', () => {
     fail = false;
     fireEvent.click(within(page).getByRole('button', { name: '重新读取' }));
     await waitFor(() => expect(within(page).queryByText('组织读取失败')).toBeNull());
-    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(3);
+    expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(readsOnEntry + 2);
   });
 
   it('shows the viewed organisation with stat cards, members and agents, and one back control', async () => {

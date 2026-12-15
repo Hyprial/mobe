@@ -83,7 +83,7 @@ export function useOrgManage(
   avatarPorts: AvatarPorts | undefined,
 ): OrgManageController {
   const domain = useOrgDomain();
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
   const [sheet, setSheet] = useState<OrgManageSheet | null>(null);
   const [dialog, setDialog] = useState<OrgManageDialog | null>(null);
   const [rename, setRename] = useState<OrgRenameState>(CLOSED_RENAME);
