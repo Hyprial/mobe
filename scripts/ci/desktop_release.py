@@ -384,13 +384,7 @@ def _require_file_records(records: object, expected: list[dict], label: str) -> 
         raise PublishError(f"{label} file records do not match the verified installers")
 
 
-def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, macos_signing: str) -> dict[str, bytes]:
-    source_tag = f"clients-stable-{source_sha[:7]}"
-    source = _release(source_tag)
-    _require_release_flags(source, source_tag, prerelease=True)
-    if source.get("target_commitish") != source_sha:
-        raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
-    assets = _assets(source, source_tag)
+def _desktop_layout(version: str, macos_signing: str) -> tuple[dict[str, str], dict[str, tuple[str, str, str]]]:
     manifests = {key: f"manifest-{key}-{arch}.json" for key, (arch, _kinds) in DESKTOP.items()}
     candidate_suffixes = {"macos": "aarch64.dmg", "windows": "x64-setup.exe"}
     installers = {}
@@ -398,12 +392,23 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, maco
         for kind, formal_suffix in kinds.items():
             suffix = candidate_suffixes.get(key, formal_suffix) if macos_signing == "candidate" else formal_suffix
             installers[f"mobe_{version}_{suffix}"] = (key, arch, kind)
-    expected = {"SHA256SUMS", "clients-manifest.json", *manifests.values(), *installers}
-    if set(assets) != expected:
-        raise PublishError(f"Release {source_tag} must contain exactly {sorted(expected)}")
+    return manifests, installers
 
-    bodies = {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
-    entries = _checksums(bodies["SHA256SUMS"], expected - {"SHA256SUMS"}, "source SHA256SUMS")
+
+def _read_desktop_assets(release: dict, tag: str, version: str, macos_signing: str, *, exact: bool) -> dict[str, bytes]:
+    assets = _assets(release, tag)
+    manifests, installers = _desktop_layout(version, macos_signing)
+    expected = {"SHA256SUMS", "clients-manifest.json", *manifests.values(), *installers}
+    if exact and set(assets) != expected:
+        raise PublishError(f"Release {tag} must contain exactly {sorted(expected)}")
+    if not expected <= assets.keys():
+        raise PublishError(f"Release {tag} is missing desktop assets: {sorted(expected - assets.keys())}")
+    return {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
+
+
+def _validate_desktop_assets(bodies: dict[str, bytes], source_sha: str, version: str, macos_signing: str) -> dict:
+    manifests, installers = _desktop_layout(version, macos_signing)
+    entries = _checksums(bodies["SHA256SUMS"], set(bodies) - {"SHA256SUMS"}, "source SHA256SUMS")
     for name, recorded in entries.items():
         if hashlib.sha256(bodies[name]).hexdigest() != recorded:
             raise PublishError(f"source SHA256SUMS digest differs for {name}")
@@ -436,6 +441,17 @@ def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, maco
         _require_identity(platform, {**identity, "platform": key, "arch": DESKTOP[key][0], "signing": signing[key]}, name)
         _require_file_records(platform.get("artifacts"), platform_files[key], name)
 
+    return combined
+
+
+def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, macos_signing: str) -> dict[str, bytes]:
+    source_tag = f"clients-stable-{source_sha[:7]}"
+    source = _release(source_tag)
+    _require_release_flags(source, source_tag, prerelease=True)
+    if source.get("target_commitish") != source_sha:
+        raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
+    bodies = _read_desktop_assets(source, source_tag, version, macos_signing, exact=True)
+    _validate_desktop_assets(bodies, source_sha, version, macos_signing)
     _require_run_bundle(run, run_id, source_sha, bodies)
     return bodies
 

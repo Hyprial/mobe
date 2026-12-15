@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "mobe stable release manifest",
+  "description": "Published last after anonymous readback of the desktop assets and changelog. Tag must equal v plus version. Each installer URL must be exactly https://dl.hyprial.com/desktop/v<version>/<name>.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "track", "version", "tag", "commit", "released_at", "install", "desktop", "release_notes", "changelog"],
+  "properties": {
+    "schema": {"const": "mobe-release@1"},
+    "track": {"const": "stable"},
+    "version": {"type": "string", "pattern": "^[0-9]+(\\.[0-9]+)+$"},
+    "tag": {"type": "string", "pattern": "^v[0-9]+(\\.[0-9]+)+$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+    "released_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "install": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sh", "ps1"],
+      "properties": {
+        "sh": {"const": "https://dl.hyprial.com/install.sh"},
+        "ps1": {"const": "https://dl.hyprial.com/install.ps1"}
+      }
+    },
+    "desktop": {
+      "description": "Installers only; the versioned directory also contains the four original JSON build manifests and SHA256SUMS.",
+      "type": "array",
+      "minItems": 4,
+      "items": false,
+      "prefixItems": [
+        {"$ref": "#/$defs/installer", "properties": {"os": {"const": "macos"}, "arch": {"const": "arm64"}, "kind": {"const": "dmg"}}},
+        {"$ref": "#/$defs/installer", "properties": {"os": {"const": "windows"}, "arch": {"const": "x64"}, "kind": {"const": "exe"}, "signed": {"const": false}}},
+        {"$ref": "#/$defs/installer", "properties": {"os": {"const": "linux"}, "arch": {"const": "x64"}, "kind": {"const": "appimage"}, "signed": {"const": false}}},
+        {"$ref": "#/$defs/installer", "properties": {"os": {"const": "linux"}, "arch": {"const": "x64"}, "kind": {"const": "deb"}, "signed": {"const": false}}}
+      ]
+    },
+    "release_notes": {"type": "string", "pattern": "^https://github\\.com/Hyprial/mobe/releases/tag/v[0-9]+(\\.[0-9]+)+$"},
+    "changelog": {"type": "string", "minLength": 1, "description": "The original Markdown section, including the heading, from CHANGELOG.md at this release's source commit."}
+  },
+  "$defs": {
+    "installer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "arch", "kind", "signed", "name", "bytes", "sha256", "url"],
+      "properties": {
+        "os": {"enum": ["macos", "windows", "linux"]},
+        "arch": {"enum": ["arm64", "x64"]},
+        "kind": {"enum": ["dmg", "exe", "appimage", "deb"]},
+        "signed": {"type": "boolean", "description": "True only for the notarized formal macOS build."},
+        "name": {"type": "string", "pattern": "^mobe_[A-Za-z0-9_.-]+$"},
+        "bytes": {"type": "integer", "minimum": 1},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "url": {"type": "string", "pattern": "^https://dl\\.hyprial\\.com/desktop/v[0-9]+(\\.[0-9]+)+/mobe_[A-Za-z0-9_.-]+$"}
+      }
+    }
+  }
+}

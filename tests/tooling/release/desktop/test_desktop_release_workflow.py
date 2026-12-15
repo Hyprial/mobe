@@ -63,10 +63,15 @@ def test_dispatch_only_inputs_run_name_permissions_and_concurrency() -> None:
             "type": "string",
             "default": "",
         },
+        "mirror_only": {
+            "description": "Resume from the attached version Release; do not dispatch packaging or attach assets",
+            "required": False,
+            "type": "boolean",
+            "default": False,
+        },
     }
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {"group": "release-desktop", "cancel-in-progress": False, "queue": "max"}
-    assert "secrets" not in workflow_path().read_text(encoding="utf-8")
 
 
 def test_exact_job_guards_needs_and_permissions() -> None:
@@ -148,26 +153,29 @@ def test_publish_empty_run_gate_exits_successfully_before_checkout(tmp_path: Pat
     publish = jobs()["publish"]
     assert publish["steps"][0] == gate
     assert "uses" not in gate
-    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "", "DISPATCH_RUN_ID": ""})
+    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "", "DISPATCH_RUN_ID": "", "MIRROR_ONLY": "false"})
     assert result.returncode == 0, result.stderr
     assert "nothing to attach" in result.stdout
-    assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "run_id=\n"
+    assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "run_id=\nmirror=no\n"
     for step in publish["steps"][1:]:
-        assert step.get("if") == "steps.gate.outputs.run_id != ''"
+        condition = "steps.gate.outputs.run_id != ''" if "desktop_release.py" in step.get("run", "") else (
+            "steps.gate.outputs.mirror == 'yes'"
+        )
+        assert step.get("if") == condition
 
 
 def test_publish_gate_prefers_an_existing_clients_run_id(tmp_path: Path) -> None:
     gate = step_named("publish", "Select the existing or newly dispatched clients run")
-    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "765", "DISPATCH_RUN_ID": "999"})
+    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "765", "DISPATCH_RUN_ID": "999", "MIRROR_ONLY": "false"})
     assert result.returncode == 0, result.stderr
-    assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "run_id=765\n"
+    assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "run_id=765\nmirror=yes\n"
 
 
 def test_dispatch_resume_gate_does_not_invoke_the_script(tmp_path: Path) -> None:
-    gate = step_named("dispatch", "Skip dispatch when a clients run was supplied")
+    gate = step_named("dispatch", "Skip dispatch when resuming existing release evidence")
     dispatch = jobs()["dispatch"]
     assert dispatch["steps"][0] == gate
-    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "765"})
+    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "765", "MIRROR_ONLY": "false"})
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "new_run=no\n"
     assert "already supplied" in result.stdout
@@ -181,6 +189,33 @@ def test_explicit_macos_signing_is_forwarded_to_all_release_checks() -> None:
         assert step["env"]["MACOS_SIGNING"] == "${{ inputs.macos_signing }}"
         assert f"{command} " in step["run"] or f"args=({command} " in step["run"]
         assert '--macos-signing "${MACOS_SIGNING}"' in step["run"]
+
+
+def test_mirror_is_last_after_attach_and_only_it_receives_r2_secrets() -> None:
+    steps = jobs()["publish"]["steps"]
+    attach = step_named("publish", "Verify packaging evidence and attach immutable release assets")
+    mirror = step_named("publish", "Mirror verified stable desktop assets and manifests")
+    assert steps.index(attach) < steps.index(mirror) == len(steps) - 1
+    assert "always()" not in mirror["if"]
+    assert "desktop_mirror.py" in mirror["run"]
+    assert {key for key in mirror["env"] if key.startswith("R2_")} == {
+        "R2_ENDPOINT", "R2_BUCKET", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY",
+    }
+    assert all("secrets." not in str(step) for job in jobs().values() for step in job["steps"] if step != mirror)
+
+
+def test_mirror_only_skips_packaging_and_attachment(tmp_path: Path) -> None:
+    dispatch = step_named("dispatch", "Skip dispatch when resuming existing release evidence")
+    result = _execute(dispatch["run"], tmp_path, {"CLIENTS_RUN_ID": "", "MIRROR_ONLY": "true"})
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output.txt").read_text(encoding="utf-8") == "new_run=no\n"
+    gate = step_named("publish", "Select the existing or newly dispatched clients run")
+    result = _execute(gate["run"], tmp_path, {"CLIENTS_RUN_ID": "", "DISPATCH_RUN_ID": "", "MIRROR_ONLY": "true"})
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "output.txt").read_text(encoding="utf-8").endswith("run_id=\nmirror=yes\n")
+    assert step_named("publish", "Verify packaging evidence and attach immutable release assets")["if"] == (
+        "steps.gate.outputs.run_id != ''"
+    )
 
 
 def test_wait_deadline_matches_the_publish_job_budget() -> None:
