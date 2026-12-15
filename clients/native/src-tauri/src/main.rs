@@ -20,10 +20,11 @@
 //!   navigation stops it here. Any failure, and a child exit after startup,
 //!   navigates to the status page with `#error=…`. The grant only reaches
 //!   `navigate`.
-//! - Guards: main frame = the record's origin or the status page; new windows
-//!   with an `http(s)` URL of another origin open in the system browser, all
-//!   other new windows are denied. No IPC command, no capability, no plugin
-//!   configuration; `withGlobalTauri` is false.
+//! - Guards: main frame = the record's origin or the status page. WKWebView
+//!   can reject a target before it requests a new window, so on macOS a
+//!   primary link click requests an external open separately from navigation.
+//!   External HTTP(S) targets open in the system browser; new windows are
+//!   denied. No IPC command or capability; `withGlobalTauri` is false.
 //! - Quit or last window closed: exit is prevented once, the planned stop
 //!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
 //!   macOS bootstrap child and the GUI child on a separate thread, then the app
@@ -90,6 +91,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(not(mobile))]
 fn status_page() -> Url {
     Url::parse(STATUS_PAGE).expect("static status page URL")
+}
+
+#[cfg(target_os = "macos")]
+fn clicked_external_target(request: &Url, origin: Option<&Url>) -> Option<Url> {
+    let origin = origin?;
+    if request.scheme() != "mobe-external"
+        || request.host_str() != Some("open")
+        || !request.username().is_empty()
+        || request.password().is_some()
+        || request.port().is_some()
+        || request.path() != "/"
+        || request.fragment().is_some()
+    {
+        return None;
+    }
+    let mut pairs = request.query_pairs();
+    let (key, value) = pairs.next()?;
+    if key != "url" || pairs.next().is_some() {
+        return None;
+    }
+    let target = Url::parse(&value).ok()?;
+    if !target.username().is_empty() || target.password().is_some() {
+        return None;
+    }
+    external_target(&target, Some(origin))
 }
 
 #[cfg(not(mobile))]
@@ -323,11 +349,19 @@ fn main() {
             let status = status_page();
             let navigation_shell = Arc::clone(&setup_shell);
             let window_shell = Arc::clone(&setup_shell);
-            WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
+            let window =
+                WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()));
+            #[cfg(target_os = "macos")]
+            let window = window.initialization_script(include_str!("external-links.js"));
+            window
                 .title("mobe")
                 .inner_size(1180.0, 820.0)
                 .on_navigation(move |candidate| {
                     let origin = lock(&navigation_shell.origin).clone();
+                    #[cfg(target_os = "macos")]
+                    if let Some(target) = clicked_external_target(candidate, origin.as_ref()) {
+                        let _ = open::that_detached(target.as_str());
+                    }
                     allowed_main_frame(candidate, origin.as_ref(), &status)
                 })
                 .on_new_window(move |candidate, _| {
@@ -366,4 +400,50 @@ fn main() {
 #[cfg(mobile)]
 fn main() {
     mobe_native_shell::run();
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn request(target: &str) -> Url {
+        let mut request = Url::parse("mobe-external://open/").unwrap();
+        request.query_pairs_mut().append_pair("url", target);
+        request
+    }
+
+    #[test]
+    fn link_click_opens_externally_without_allowing_webview_navigation() {
+        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
+        let target = "https://verify.example/device?code=a%2Bb&next=%2F#confirm";
+        let click = request(target);
+        assert_eq!(
+            clicked_external_target(&click, Some(&origin))
+                .unwrap()
+                .as_str(),
+            target
+        );
+        assert!(!allowed_main_frame(&click, Some(&origin), &status_page()));
+        assert!(clicked_external_target(&click, None).is_none());
+        assert!(clicked_external_target(&Url::parse(target).unwrap(), Some(&origin)).is_none());
+    }
+
+    #[test]
+    fn link_click_refuses_same_origin_non_http_and_ambiguous_requests() {
+        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
+        for target in [
+            "http://127.0.0.1:41234/device",
+            "https://user@verify.example/device",
+            "file:///tmp/test",
+            "javascript:alert(1)",
+            "about:blank",
+        ] {
+            assert!(clicked_external_target(&request(target), Some(&origin)).is_none());
+        }
+        let mut duplicate = request("https://verify.example/device");
+        duplicate
+            .query_pairs_mut()
+            .append_pair("url", "https://other.example/");
+        assert!(clicked_external_target(&duplicate, Some(&origin)).is_none());
+    }
 }
