@@ -8895,6 +8895,17 @@
             "summary": "please tag the release"
           },
           {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
+          },
+          {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
             "idempotencyKey": "example-post-release-tag-01",
             "mentions": [
@@ -8909,6 +8920,11 @@
           "conversationId": {
             "description": "The group conversation: its g. id, also the id message.send takes.",
             "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "feedBlockId": {
+            "description": "For feed replies, require a still-published recap in this group. replyTo must name that recap or a message in its reply thread.",
+            "minLength": 1,
             "type": "string"
           },
           "idempotencyKey": {
@@ -9008,6 +9024,30 @@
             "messageId": "177b169b-10bc-5b64-b466-385489614053",
             "ok": true,
             "operationId": "example-post-release-tag-01"
+          }
+        },
+        {
+          "description": "a feed continuation cannot add a group message after its source was withdrawn",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this group has no matching published recap"
+          },
+          "kind": "domain-error",
+          "name": "withdrawn-feed-source",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
           }
         },
         {

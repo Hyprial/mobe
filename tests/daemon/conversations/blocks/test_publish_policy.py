@@ -158,6 +158,81 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert _publish(booted, "beta", group, beta_recap["messageId"], False)["published"] is False
 
 
+def _continue(booted, group, source, parent, key):
+    return _invoke(booted.app, "conversations.post", {
+        **booted.caller(OWNER), "conversationId": group, "message": key, "summary": key,
+        "replyTo": parent, "feedBlockId": source, "idempotencyKey": key.ljust(24, "0"),
+    })
+
+
+def test_removed_feed_block_rejects_new_replies_but_keeps_replays_and_chat(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    source = send(booted, group, "source", key="source", kind="recap")["messageId"]
+    _publish(booted, OWNER, group, source, True)
+    first = _continue(booted, group, source, source, "first")
+    nested = _continue(booted, group, source, first["messageId"], "nested")
+    _publish(booted, OWNER, group, source, False)
+    before = messages(booted, group)
+    for parent in (source, nested["messageId"]):
+        with pytest.raises(DaemonRequestError) as caught:
+            _continue(booted, group, source, parent, "stale")
+        assert caught.value.code == ipc_errors.BLOCK_NOT_FOUND
+    repeated = _continue(booted, group, source, source, "first")
+    assert repeated["messageId"] == first["messageId"]
+    assert repeated["deliveries"][0]["duplicate"] is True
+    assert messages(booted, group) == before
+    direct_reply = send(booted, group, "ordinary group reply", key="chat", replyTo=source)
+    assert messages(booted, group)[-1]["messageId"] == direct_reply["messageId"]
+
+
+def test_feed_reply_must_descend_from_the_selected_published_recap(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    root = send(booted, group, "first", key="root", kind="recap")["messageId"]
+    other = send(booted, group, "other", key="other", kind="recap")["messageId"]
+    _publish(booted, OWNER, group, root, True)
+    _publish(booted, OWNER, group, other, True)
+    child = _continue(booted, group, other, other, "child")
+    for fields in ({}, {"replyTo": root, "kind": "recap"}):
+        with pytest.raises(DaemonRequestError) as caught:
+            _invoke(booted.app, "conversations.post", {
+                **booted.caller(OWNER), "conversationId": group, "message": "invalid", "summary": "invalid",
+                "feedBlockId": root, "idempotencyKey": "invalid-feed-continuation", **fields,
+            })
+        assert caught.value.code == ipc_errors.INVALID_ARGUMENT
+    before = messages(booted, group)
+    for parent in (other, child["messageId"]):
+        with pytest.raises(DaemonRequestError) as caught:
+            _continue(booted, group, root, parent, "unrelated")
+        assert caught.value.code == ipc_errors.BLOCK_NOT_FOUND
+    assert messages(booted, group) == before
+
+
+def test_feed_reply_rechecks_publication_after_a_concurrent_document_write(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    root = send(booted, group, "root", key="root", kind="recap")["messageId"]
+    _publish(booted, OWNER, group, root, True)
+    original_write = booted.fs.write_text
+    changes = []
+
+    def write(space, path, content, **kwargs):
+        if not changes and "race-post" in content:
+            changes.append(path)
+            _publish(booted, OWNER, group, root, False)
+        return original_write(space, path, content, **kwargs)
+
+    monkeypatch.setattr(booted.fs, "write_text", write)
+    with pytest.raises(DaemonRequestError) as caught:
+        _continue(booted, group, root, root, "race-post")
+    assert len(changes) == 1
+    assert caught.value.code == ipc_errors.BLOCK_NOT_FOUND
+    [only] = messages(booted, group)
+    assert only["messageId"] == root
+    assert only["published"] is False
+
+
 def test_direct_publish_whitelist_and_feed_publish(
     golden_daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
