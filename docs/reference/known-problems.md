@@ -237,7 +237,7 @@
 | KP-253 | 开发者安装的升级由开发者自己的包管理器负责，`mobe daemon upgrade` 只返回提示 | 已过时（开发者安装退出自动升级，#595） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（v0.5.5.6，#330） |
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（v0.5.5.6，#383、#408） |
-| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（internal 两步已实施；nightly 自动晋升已实现，待首次真实 dry run）；核实 2026-12-14 |
+| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（internal 已实施，nightly 定时编排待实测，缺口 5 保留）；核实 2026-12-15 |
 | KP-258 | 签名身份 `check` 偶发误报 identity not found：`grep -q` 提前退出，pipefail 下写端 SIGPIPE | 已修复（v0.5.5.6，#488） |
 | KP-259 | restore 结算测试偶发红：1 秒启动超时在 CI 负载下被超过，测试桩缺 `mark_harness_failed` | 已修复（v0.5.5.6，#521） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 已修复（v0.5.5.6，#345） |
@@ -3504,8 +3504,8 @@
 
 ## KP-256 track 推进缺自动化：internal 与 nightly 只能手工推进
 
-- 决定：部分修复（internal 两步已实施；nightly 自动晋升已实现，待首次真实 dry run）；核实 2026-12-14
-- 核实依据：缺口 1–4、6 均已合入实现（#383 `6bbc25ae46a8`、#408 `722e6df11c6d`、#421 `bf80fa7b0a72`、#632 `2536117dc711`、#640 `c81a11180896`），但缺口 5 未闭环：`scripts/ci/attach_wheel_assets.py:411-431` 的 `release_name_for`/`_name_release` 仅在 `tag == "internal"` 时改标题，不更新 Release 正文说明，也不改 `nightly` 标题。且 `.github/workflows/release-nightly-promote.yml` 首次真实 dry-run 与定时发布实测尚缺记录。
+- 决定：部分修复（internal 已实施，nightly 定时编排待实测，缺口 5 保留）；核实 2026-12-15
+- 核实依据：缺口 1–4、6 均已合入实现（#383 `6bbc25ae46a8`、#408 `722e6df11c6d`、#421 `bf80fa7b0a72`、#632 `2536117dc711`、#640 `c81a11180896`），但缺口 5 未闭环：`scripts/ci/attach_wheel_assets.py:411-431` 的 `release_name_for`/`_name_release` 仅在 `tag == "internal"` 时改标题，不更新 Release 正文说明，也不改 `nightly` 标题。2026-12-15 复核，独立晋升 run `49471277271` 的 admit 通过、后两项跳过，run `49471447544` 的三个作业均通过。新增 `nightly-auto.yml` 取代 D7 的人工派发要求，用当次三项运行 ID 绑定准入，定时链路实测仍为 UNKNOWN。
 
 - 现象：`.github/git-flow.json` 定义 `tracks.internal = validated-dev-push`、`tracks.nightly = same-sha-isolated-and-credentialed-e2e`，但 GitHub 上没有任何作业实现这两条。12 个工作流中只有 `release-tag.yml` 写 track tag（版本 tag、stable、nightly 保底），从不写 internal；`gate.yml` 只读。迁移前的 CI 在 dev push 的 unit job 里有 internal mover（`scripts/ci/ci-conditions.sh` 的 `mover` 阶段、`scripts/verify/tagaccept.sh` 可证），0.5.5.4 准备期被冻结（[release-0.5.5.4-preparation.md](../guides/release-0.5.5.4-preparation.md)「冻结 internal 的 tag writer」），迁移时未搬。结果 internal 自 2026-11-08 停在 main 旧提交，直到 2026-12-07 由管理员手工移动。
 - 缺口清单：

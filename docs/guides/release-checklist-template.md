@@ -63,11 +63,12 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   Do not move them by hand. `internal` follows dev without a separate version
   bump. The formal v* path in `release-tag.yml::tags` is the sole stable
   writer, after CHANGELOG/VERSION and publication gates. It also applies the
-  nightly stable floor; release-nightly-promote.yml promotes a maintainer-dispatched dev
-  candidate only after four evidence items PASS (nightly-full on the
+  nightly stable floor. The daily `nightly-auto.yml` dispatches
+  `release-nightly-promote.yml` on dev for the scheduled SHA
+  only after four evidence items PASS (nightly-full on the
   candidate, the latest completed green dev-push gate with the candidate an
-  ancestor of its head, E2E-004 and macOS isolated E2E on the same SHA) and
-  applies the same floor even without a green candidate.
+  ancestor of its head, E2E-004 and macOS isolated E2E on the same SHA).
+  Manual dispatch defaults to a dry run.
   Neither path may roll a newer nightly back. See Allen's 2026-10-26 ruling in
   `docs/guides/upgrade-tracks.md`.
 - [ ] Confirm the diff contains no unrelated release-time cleanup or

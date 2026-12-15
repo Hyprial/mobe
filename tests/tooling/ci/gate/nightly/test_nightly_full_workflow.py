@@ -26,7 +26,7 @@ def test_nightly_workflow_is_clean():
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda document: policy.triggers(document).pop("schedule"),
+        lambda document: policy.triggers(document).update(schedule=[{"cron": "17 19 * * *"}]),
         lambda document: policy.triggers(document).update(workflow_dispatch={"paths": ["docs/**"]}),
         lambda document: document["concurrency"].update({"cancel-in-progress": True}),
         lambda document: document["jobs"].update({"gate": {"runs-on": "ubuntu-latest"}}),
@@ -46,6 +46,12 @@ def test_nightly_mutations_are_reported(mutate):
     tree = documents()
     nightly = tree["nightly-full.yml"]
     mutate(nightly)
+    assert policy.nightly_workflow_offenders(tree)
+
+
+def test_removing_the_timer_is_reported():
+    tree = documents()
+    policy.triggers(tree["nightly-auto.yml"]).pop("schedule")
     assert policy.nightly_workflow_offenders(tree)
 
 

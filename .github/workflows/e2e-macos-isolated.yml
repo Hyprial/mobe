@@ -1,4 +1,4 @@
-# E2E-007 and E2E-011 without credentials, started by hand on the dedicated
+# E2E-007 and E2E-011 without credentials, dispatched on the dedicated
 # non-signing macOS runner. Operator runbook: docs/guides/e2e-macos-runner.md.
 #
 # Decisions (2026-12-11, Gap 2):
