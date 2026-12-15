@@ -352,6 +352,12 @@ def test_restore_withdraws_only_the_failed_members_own_route(
         app._harnesses = supervisor
         app._restore_harnesses()
         assert supervisor.attempts == 1
+        if case in ("status-unavailable", "drop-refused"):
+            assert "harness.recovery.completed" in events
+            assert "harness.recovery.failed" not in events
+        if case == "write-refused":
+            assert "harness.recovery.failed" in events
+            assert "harness.recovery.completed" not in events
         if case == "drop-refused":
             assert "harness.recovery.route_drop_failed" in events
         if case == "status-unavailable":
