@@ -87,7 +87,7 @@ class Management:
         return {}
 
 
-def test_list_projects_only_account_references_and_enabled_state():
+def test_list_without_an_icon_keeps_the_original_shape():
     accounts = MagpieAccounts(Management(), policy=FakePolicy())
     assert accounts.list_accounts() == {
         "providers": [
@@ -101,6 +101,41 @@ def test_list_projects_only_account_references_and_enabled_state():
             }
         ]
     }
+
+
+def test_list_preserves_the_gateway_icon_name_without_other_metadata():
+    management = Management()
+    management.row.update(icon="deepseek-color", iconFrom="private", preset="private")
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    result = accounts.list_accounts("vendor")
+    assert result["providers"][0]["icon"] == "deepseek-color"
+    assert "private" not in json.dumps(result)
+    assert management.calls == [("providers", None)]
+
+
+@pytest.mark.parametrize(
+    "icon",
+    [
+        None,
+        42,
+        {},
+        "",
+        "generic",
+        "../icon",
+        "file:abcdef0123456789.png",
+        "https://",
+        "data:image/svg+xml,bad",
+        "kimi\n",
+        "a" * 65,
+    ],
+)
+def test_list_discards_non_builtin_icon_values_without_losing_the_row(icon):
+    management = Management()
+    management.row["icon"] = icon
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    (row,) = accounts.list_accounts()["providers"]
+    assert row["provider"] == "vendor"
+    assert "icon" not in row
 
 
 @pytest.mark.parametrize(

@@ -97755,6 +97755,7 @@
                         {
                           "accounts": [],
                           "enabled": true,
+                          "icon": "deepseek-color",
                           "keys": [
                             {
                               "enabled": true,
@@ -97797,6 +97798,10 @@
                           },
                           "enabled": {
                             "type": "boolean"
+                          },
+                          "icon": {
+                            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                            "type": "string"
                           },
                           "keys": {
                             "items": {
@@ -98019,6 +98024,7 @@
                 {
                   "accounts": [],
                   "enabled": true,
+                  "icon": "deepseek-color",
                   "keys": [
                     {
                       "enabled": true,
@@ -190737,6 +190743,10 @@
                 "enabled": {
                   "type": "boolean"
                 },
+                "icon": {
+                  "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                  "type": "string"
+                },
                 "keys": {
                   "items": {
                     "additionalProperties": false,
@@ -190791,6 +190801,7 @@
               {
                 "accounts": [],
                 "enabled": true,
+                "icon": "deepseek-color",
                 "keys": [
                   {
                     "enabled": true,

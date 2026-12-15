@@ -65,12 +65,29 @@ describe('provider list', () => {
     renderWithNotifications(<Page api={api} />);
     expect(await screen.findByText(/所有 Agent 共用下面的账号和 Key/)).toBeInTheDocument();
     const row = await screen.findByRole('button', { name: /example/ });
+    const logo = within(row).getByAltText('');
+    expect(logo.getAttribute('src')).toContain('deepseek-color');
+    expect(row).not.toHaveAccessibleName(/deepseek/i);
+    fireEvent.error(logo);
+    expect(within(row).getByText('E')).toBeInTheDocument();
+    expect(row.querySelector('img')).toBeNull();
     expect(row).toHaveAttribute('aria-expanded', 'false');
     expect(row).toHaveTextContent('0 个订阅账号 · 1 把 Key');
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText('sample-key-id')).toBeInTheDocument();
   });
+
+  it.each([undefined, 'unknown-vendor', '../kimi', 'file:abcdef0123456789.png', 'data:image/svg+xml,bad'])(
+    'keeps the initial without requesting an image for %s',
+    async (icon) => {
+      const entry = { ...openai, icon };
+      renderWithNotifications(<Page api={fakeApi([entry])} />);
+      const row = await screen.findByRole('button', { name: /openai/ });
+      expect(within(row).getByText('O')).toBeInTheDocument();
+      expect(row.querySelector('img')).toBeNull();
+    },
+  );
 
   it('says the list is empty only when the read succeeded with no provider', async () => {
     renderWithNotifications(<Page api={fakeApi([])} />);

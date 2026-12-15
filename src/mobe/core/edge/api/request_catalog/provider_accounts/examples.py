@@ -21,6 +21,7 @@ _EXAMPLES = {
             "providers": [
                 {
                     "provider": "example",
+                    "icon": "deepseek-color",
                     "enabled": True,
                     "keys": [{"keyId": "sample-key-id", "enabled": True}],
                     "accounts": [],

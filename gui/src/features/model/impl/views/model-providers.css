@@ -226,12 +226,22 @@
   padding-inline-end: var(--ui-space-4);
 }
 
+.model-provider__logo,
 .model-provider__initial {
-  display: inline-grid;
-  place-items: center;
   width: var(--ui-control-height-sm);
   height: var(--ui-control-height-sm);
   border-radius: var(--ui-radius-md);
+}
+
+.model-provider__logo {
+  object-fit: contain;
+  padding: var(--ui-space-2);
+  background: light-dark(var(--ui-surface), var(--ui-ink-1));
+}
+
+.model-provider__initial {
+  display: inline-grid;
+  place-items: center;
   background: var(--ui-accent-wash);
   color: var(--ui-accent);
   font-weight: var(--ui-weight-semibold);

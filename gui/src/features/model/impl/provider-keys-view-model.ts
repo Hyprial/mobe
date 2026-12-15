@@ -28,6 +28,7 @@ export interface CredentialRowModel {
 
 export interface ProviderRowModel {
   readonly provider: string;
+  readonly icon?: string;
   readonly initial: string;
   readonly enabled: boolean;
   readonly accountCount: number;
@@ -152,6 +153,7 @@ export function toProviderRows(entries: readonly ProviderEntry[], expanded: Read
     .sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
     .map((entry) => ({
       provider: entry.provider,
+      icon: entry.icon,
       initial: entry.provider.charAt(0).toUpperCase(),
       enabled: entry.enabled,
       accountCount: entry.accounts.length,

@@ -32,6 +32,7 @@ export interface ProviderCredential {
 
 export interface ProviderEntry {
   readonly provider: string;
+  readonly icon?: string;
   readonly enabled: boolean;
   readonly accounts: readonly { readonly accountId: string; readonly enabled: boolean }[];
   readonly keys: readonly { readonly keyId: string; readonly enabled: boolean }[];
@@ -241,6 +242,7 @@ function toEntry(value: unknown): ProviderEntry | null {
   if (accounts.includes(null) || keys.includes(null)) return null;
   return {
     provider: value.provider,
+    ...(typeof value.icon === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.icon) ? { icon: value.icon } : {}),
     enabled: value.enabled,
     accounts: accounts as ProviderEntry['accounts'][number][],
     keys: keys as ProviderEntry['keys'][number][],
