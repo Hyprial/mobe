@@ -67,7 +67,7 @@ export function useUpdatesController(
   const history = useBlock(apis.history, false);
   const [write, setWrite] = useState<WriteState>('idle');
   const active = useRef<UpdateChange | null>(null);
-  const { configureUpdate } = apis;
+  const configureUpdate = apis.autoupdate ? apis.configureUpdate : undefined;
   useEffect(() => {
     setWrite('idle');
     return () => { active.current = null; };

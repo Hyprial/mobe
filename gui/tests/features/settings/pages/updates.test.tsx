@@ -3,7 +3,7 @@
  * controller and view together. A history entry tied to a recorded step links to that step's row, and the row
  * says which version recorded it; an entry whose step is not listed has no link.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../../src/client';
@@ -228,4 +228,12 @@ it('does not refresh an old connection when its write finishes after a rebind', 
   await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled());
   expect(screen.queryByText('保存结果未知')).toBeNull();
   expect(autoupdate).toHaveBeenCalledTimes(1);
+});
+
+it('withholds the configure action when updates cannot be read back', () => {
+  const configureUpdate = vi.fn();
+  const { result } = renderHook(() => useUpdatesController({ configureUpdate }));
+  expect(result.current.model.autoupdate).toBeNull();
+  expect(result.current.actions.onConfigure).toBeUndefined();
+  expect(configureUpdate).not.toHaveBeenCalled();
 });

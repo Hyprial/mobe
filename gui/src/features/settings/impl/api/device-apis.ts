@@ -104,7 +104,7 @@ export function createDeviceApis({ client, methodAccess }: DeviceApisInput): Dev
     ...(admits('autoupdate.status') ? {
       autoupdate: (signal?: AbortSignal) => client.autoupdate.status({}, { signal }),
     } : {}),
-    ...(admits('autoupdate.status') && admits('autoupdate.configure') ? {
+    ...(admits('autoupdate.configure') ? {
       configureUpdate: (change: UpdateChange) => client.autoupdate.configure(change),
     } : {}),
     ...(admits('upgrade.steps.status') ? {
