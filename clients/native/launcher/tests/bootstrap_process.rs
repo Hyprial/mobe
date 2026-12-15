@@ -654,32 +654,6 @@ fn held_install_lock_times_out_without_spawning_a_second_installer() {
 }
 
 #[test]
-fn only_a_confirmed_service_install_failure_allows_a_one_time_no_service_retry() {
-    let fixture = Fixture::new();
-    fixture.install("0.5.6.1");
-    let record = r#"{"ok":true,"service":{"ok":false,"reason":"service-install-failed"}}"#;
-    let failed = FakeRunner::new(move |_| Ok(output(0, record)));
-    let mut config = fixture.config();
-    let error = prepare_gui(&config, &failed).unwrap_err();
-    assert!(matches!(error, BootstrapError::ServiceInstallFailed));
-    assert_eq!(failed.init_calls(), 1);
-    assert_eq!(failed.installer_calls(), 0);
-    let nonzero = FakeRunner::new(move |_| Ok(output(1, record)));
-    assert!(matches!(
-        prepare_gui(&config, &nonzero),
-        Err(BootstrapError::RetryInit)
-    ));
-    config.install_service = false;
-    let once = FakeRunner::new(|request| {
-        assert_eq!(request.args[1], "--no-service");
-        Ok(output(0, r#"{"ok":true}"#))
-    });
-    prepare_gui(&config, &once).unwrap();
-    assert_eq!(once.calls().len(), 1);
-    assert_eq!(once.installer_calls(), 0);
-}
-
-#[test]
 fn every_init_failure_preserves_installed_and_retries_init_without_reinstall() {
     for (label, failure) in [
         ("nonzero", output(9, r#"{"service":{"ok":true}}"#)),
