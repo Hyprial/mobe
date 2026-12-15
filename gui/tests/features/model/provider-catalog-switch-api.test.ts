@@ -52,10 +52,14 @@ const diagnostics = { dispatch: 'dispatched' } as never;
 
 describe('catalog and setEnabled against the Contract Mock', () => {
   it('reads declared choices and capabilities from user.provider.catalog', async () => {
-    const api = await mockApi();
+    const api = await mockApi({ 'user.provider.catalog': 'accepted' });
     expect(await api.catalog!()).toEqual(DECLARED_CATALOG);
     const emptyApi = await mockApi({ 'user.provider.catalog': 'empty' });
     expect(await emptyApi.catalog!()).toEqual({ choices: [], capabilities: [] });
+    const detailed = await mockApi({ 'user.provider.catalog': 'directory' });
+    const catalog = await detailed.catalog!();
+    expect(catalog.directory?.providers[0].models?.[0]).toMatchObject({ id: 'demo', context: 8192 });
+    expect(catalog.directory?.groups?.[0].id).toBe('group/work');
   });
 
   it('toggles a provider or one key with verified echo against Contract Mock', async () => {
@@ -120,12 +124,14 @@ describe('catalog and setEnabled method gating and validation', () => {
     const api = createProviderAccountsApi({ client })!;
     const ac = new AbortController();
     await api.catalog!(ac.signal);
-    expect(provider.catalog).toHaveBeenCalledWith({}, { signal: ac.signal });
+    expect(provider.catalog).toHaveBeenCalledWith({ includeDirectory: true }, { signal: ac.signal });
 
     const invalidPayloads: unknown[] = [
       null,
       { choices: [] },
       { ...DECLARED_CATALOG, extra: true },
+      { ...DECLARED_CATALOG, directory: { providers: [], presets: [], raw: 'x' } },
+      { ...DECLARED_CATALOG, directory: { providers: [{ provider: 'x', name: 'X', subscription: false, models: [{}] }], presets: [] } },
       { ...DECLARED_CATALOG, choices: [{ ...DECLARED_CATALOG.choices[0], kind: 'oauth' }] },
       { ...DECLARED_CATALOG, choices: [{ ...DECLARED_CATALOG.choices[0], provider: 'bad name' }] },
       { ...DECLARED_CATALOG, choices: [{ ...DECLARED_CATALOG.choices[0], endpoint: 'https://x.invalid' }] },

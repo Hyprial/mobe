@@ -96,7 +96,7 @@ afterEach(() => {
 
 describe('catalog reads, fail-closed null state, legacy fallback and generation fencing', () => {
   it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
-    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({
       client: bootstrap.connection.client,
       methodAccess: bootstrap.connection.methodAccess,

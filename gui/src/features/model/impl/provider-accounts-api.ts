@@ -173,8 +173,35 @@ function toCapability(value: unknown): UserProviderCatalogResult['capabilities']
   };
 }
 
+type Directory = NonNullable<UserProviderCatalogResult['directory']>;
+
+function validDirectory(value: unknown): value is Directory {
+  if (!isRecord(value) || Object.keys(value).some((k) => !['providers', 'presets', 'groups'].includes(k))) return false;
+  const strings = (items: unknown) => Array.isArray(items) && items.every(boundedString);
+  const named = (row: unknown): row is Record<string, unknown> =>
+    isRecord(row) && boundedString(row.name) && boundedString(row.provider) && PROVIDER_NAME.test(row.provider);
+  const model = (row: unknown): row is Record<string, unknown> =>
+    isRecord(row) && boundedString(row.name) && boundedString(row.id)
+    && [row.context, row.output].every((n) => n === undefined || (typeof n === 'number' && Number.isSafeInteger(n) && n > 0));
+  if (value.groups !== undefined && (!Array.isArray(value.groups) || !value.groups.every(model))) return false;
+  if (!Array.isArray(value.presets) || !value.presets.every((row) =>
+    named(row) && optionalString(row.icon) && optionalString(row.category)
+    && (row.added === undefined || typeof row.added === 'boolean'))) return false;
+  return Array.isArray(value.providers) && value.providers.every((row) =>
+    named(row) && typeof row.subscription === 'boolean' && optionalString(row.host)
+    && (row.mode === undefined || ['all', 'selected', 'usage', 'best', 'free'].some((mode) => row.mode === mode))
+    && [row.ready, row.keyOptional, row.hasKey, row.listOff, row.unlisted].every((b) => b === undefined || typeof b === 'boolean')
+    && (row.fallback === undefined || strings(row.fallback)) && (row.protocols === undefined || strings(row.protocols))
+    && (row.models === undefined || (Array.isArray(row.models) && row.models.every((entry) =>
+      model(entry) && typeof entry.on === 'boolean' && (entry.efforts === undefined || strings(entry.efforts))
+      && [entry.images, entry.noAPI].every((b) => b === undefined || typeof b === 'boolean')))));
+}
+
 function toCatalog(value: unknown): UserProviderCatalogResult | null {
-  if (!isRecord(value) || !hasExactKeys(value, ['choices', 'capabilities'])) return null;
+  if (!isRecord(value)) return null;
+  const directory = value.directory;
+  if (directory !== undefined && !validDirectory(directory)) return null;
+  if (!hasExactKeys(value, directory ? ['choices', 'capabilities', 'directory'] : ['choices', 'capabilities'])) return null;
   if (!Array.isArray(value.choices) || !Array.isArray(value.capabilities)) return null;
   const choices = value.choices.map(toChoice);
   const capabilities = value.capabilities.map(toCapability);
@@ -182,6 +209,7 @@ function toCatalog(value: unknown): UserProviderCatalogResult | null {
   return {
     choices: choices as UserProviderCatalogResult['choices'],
     capabilities: capabilities as UserProviderCatalogResult['capabilities'],
+    ...(directory ? { directory } : {}),
   };
 }
 
@@ -298,7 +326,7 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   if (can('user.provider.catalog', provider.catalog)) {
     const readCatalog = provider.catalog;
     api.catalog = (signal) => call('catalog', 'user.provider.catalog', async () => {
-      const parsed = toCatalog(await readCatalog({}, signal ? { signal } : undefined));
+      const parsed = toCatalog(await readCatalog({ includeDirectory: true }, signal ? { signal } : undefined));
       if (!parsed) throw invalid('catalog', 'user.provider.catalog', false);
       return parsed;
     });

@@ -74,7 +74,7 @@ export function filterProviders(
 ): FilteredProviders {
   const needle = query.trim().toLowerCase();
   const matched = rows.filter((row) => {
-    if (needle.length > 0 && !row.provider.toLowerCase().includes(needle)) return false;
+    if (needle && ![row.provider, row.detail?.name, row.detail?.host].some((text) => text?.toLowerCase().includes(needle))) return false;
     if (filter === 'enabled' && !row.enabled) return false;
     if (filter === 'disabled' && row.enabled) return false;
     return true;

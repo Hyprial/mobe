@@ -59,8 +59,54 @@ function typeKey(dialog: HTMLElement, provider: string, secret: string) {
 }
 
 describe('provider list', () => {
+  it('masks account references and keeps multi-selection independent of enable switches', async () => {
+    const entries = [openai, { ...openai, provider: 'second' }];
+    const api = fakeApi(entries, {
+      catalog: async () => ({
+        choices: [], capabilities: [],
+        directory: {
+          providers: entries.map(({ provider }) => ({ provider, name: provider, host: 'local', subscription: true })),
+          presets: [],
+        },
+      }),
+    });
+    renderWithNotifications(<Page api={api} />);
+    fireEvent.click(await screen.findByRole('button', { name: '选择' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '选择 openai' }));
+    expect(screen.getByText('已选择 1 个供应商')).toBeVisible();
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    fireEvent.click(screen.getByRole('button', { name: '账号打码' }));
+    expect(screen.queryByText(/local/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /openai/ }));
+    expect(screen.getByRole('dialog')).toHaveTextContent('模型列表未知');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('acct-1');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('key-1');
+    expect(api.list).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the configured provider by its title with model limits and ordered fallback', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'directory' } });
+    const api = createProviderAccountsApi({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess })!;
+    renderWithNotifications(<Page api={api} />);
+    const row = await screen.findByRole('button', { name: /Example API/ });
+    expect(row).toHaveTextContent('1 个模型');
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索已配置的服务商' }), { target: { value: 'API' } });
+    expect(row).toBeInTheDocument();
+    fireEvent.click(row);
+    const detail = await screen.findByRole('dialog', { name: 'Example API' });
+    expect(within(detail).getByText('example')).toBeVisible();
+    expect(within(detail).getByText('demo')).toBeVisible();
+    expect(detail).toHaveTextContent('8,192');
+    expect(detail).toHaveTextContent('group/work');
+    expect(within(detail).getByRole('switch', { name: /切换 example 启用状态/ })).toBeChecked();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByRole('button', { name: '添加供应商' })).toBeEnabled();
+  });
+
   it('shows what the Contract Mock lists and expands a provider to its credentials', async () => {
-    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess })!;
     renderWithNotifications(<Page api={api} />);
     expect(await screen.findByText(/所有 Agent 共用下面的账号和 Key/)).toBeInTheDocument();
