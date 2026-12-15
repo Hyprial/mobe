@@ -154,6 +154,8 @@ def hub(repo, monkeypatch, tmp_path):
             fields = dict(arg.split("=", 1) for arg in argv if arg.startswith(("ref=", "inputs[")))
             assert "-F" in argv and argv[argv.index("-F") + 1] == "return_run_details=true"
             return json.dumps({"workflow_run_id": github.dispatch(fields)})
+        if endpoint.endswith("/jobs"):
+            return json.dumps({"total_count": 1, "jobs": [{"conclusion": "failure"}]})
         if endpoint.endswith("/artifacts"):
             run_id = int(endpoint.split("/runs/")[1].split("/")[0])
             run = github.runs[run_id]

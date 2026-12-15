@@ -14,6 +14,9 @@
 #   wheel-release twice (stage, then publish with the staged binding) and
 #   needs actions: write; its if is exactly the policy guard string, so the
 #   "no target, no publication" rule lives in its first step instead.
+# - Only publish reads check annotations. A stage may rerun its failed
+#   jobs up to three times when GitHub never assigned a hosted runner.
+#   Keep the original run and bind the final successful attempt.
 # - The publish gate is the read-back nightly output, never promoted:
 #   Tracks.nightly may advance the tag to the stable floor instead of the
 #   candidate, and a previous run that moved the tag but failed to publish
@@ -126,6 +129,7 @@ jobs:
     permissions:
       contents: read
       actions: write
+      checks: read
     steps:
       - id: gate
         name: Stop when the promote job produced no nightly target
