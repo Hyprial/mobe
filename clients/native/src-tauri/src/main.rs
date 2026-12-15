@@ -479,8 +479,8 @@ fn main() {
     mobe_native_shell::run();
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
+#[cfg(all(test, not(mobile)))]
+mod startup_tests {
     use super::*;
 
     #[test]
@@ -515,6 +515,22 @@ mod tests {
             assert_eq!(gui_error_code(&error), expected);
         }
     }
+
+    #[test]
+    fn a_closing_window_must_not_launch_a_new_session() {
+        let shell = Shell::default();
+        *lock(&shell.retry) = Some("GUI_START_FAILED");
+        shell.stopping.store(true, Ordering::SeqCst);
+        assert_eq!(
+            take_retry(&shell, &status_page().join("?retry").unwrap()),
+            None
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
 
     fn request(target: &str) -> Url {
         let mut request = Url::parse("mobe-external://open/").unwrap();
