@@ -36,6 +36,8 @@ SECRET = {
     "not": {"type": "string", "pattern": "[\\r\\n]"},
 }
 FLAG = {"type": "boolean"}
+REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+MODEL_MODE = {"enum": ["all", "selected", "usage", "best", "free"]}
 ICON = {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
 KEY = obj({"keyId": TEXT, "enabled": FLAG})
 ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
@@ -96,7 +98,10 @@ DIRECTORY_PROVIDER = obj(
         "ready": FLAG,
         "keyOptional": FLAG,
         "hasKey": FLAG,
-        "mode": {"enum": ["all", "selected", "usage", "best", "free"]},
+        "mode": MODEL_MODE,
+        "revision": REVISION,
+        "canEditModels": FLAG,
+        "selected": items(TEXT),
         "listOff": FLAG,
         "unlisted": FLAG,
         "protocols": items({"enum": ["chat", "responses", "anthropic", "gemini", "decide"]}),
@@ -203,8 +208,42 @@ SET_ENABLED["oneOf"] = [
         "required": ["keyId"],
     },
 ]
+UPDATE_RESULT = obj({"provider": NAME, "action": {"enum": ["save", "remove", "create"]}})
+UPDATE = obj(
+    {
+        **UPDATE_RESULT["properties"],
+        "expectedRevision": REVISION,
+        "custom": obj({
+            "label": TEXT, "baseUrl": TEXT, "models": items(TEXT),
+            "protocol": {"enum": ["chat", "responses", "anthropic", "gemini", "decide"]},
+        }),
+        "secret": SECRET,
+        "settings": obj(
+            {
+                "mode": MODEL_MODE, "models": items(TEXT), "unlisted": FLAG, "fallback": items(TEXT),
+                "windows": items(obj({"id": TEXT, "tokens": {**WINDOW, "maximum": 2**31 - 1}})),
+            },
+            ["mode", "models", "unlisted", "fallback"],
+        ),
+        "confirm": {"const": True},
+    },
+    ["provider", "action"],
+)
+UPDATE["oneOf"] = [
+    {
+        "type": "object", "properties": {"action": {"const": action}},
+        "required": required,
+        "not": {"type": "object", "anyOf": [{"type": "object", "required": [field]} for field in forbidden]},
+    }
+    for action, required, forbidden in (
+        ("remove", ["expectedRevision", "confirm"], ["settings", "custom", "secret"]),
+        ("save", ["expectedRevision", "settings"], ["confirm", "custom", "secret"]),
+        ("create", ["custom"], ["settings", "confirm", "expectedRevision"]),
+    )
+]
 METHODS = {
     "user.provider.models": (PICKER, MODEL_CHOICES),
+    "user.provider.update": (UPDATE, UPDATE_RESULT),
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
     "user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),
     "user.provider.login": (
@@ -256,7 +295,7 @@ _ERRORS = {
         "The model service refused the request.",
     ),
 }
-_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled"})
+_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled", "update"})
 _LEDGER_UNAVAILABLE = MethodError(
     ipc_errors.PROVIDER_STORE_UNAVAILABLE,
     data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
@@ -268,6 +307,12 @@ _SWITCH_ERRORS = {
         "This model gateway version does not support changing enabled state.",
     ),
 }
+_UPDATE_ERRORS = {
+    "edit_unavailable": (ipc_errors.UNSUPPORTED_CAPABILITY, "This entry cannot be edited safely."),
+    "stale_directory": (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "The directory changed. Read it again."),
+    "invalid_target": (ipc_errors.INVALID_ARGUMENT, "The supplied model selection is invalid."),
+}
+_ACTION_ERRORS = {"setEnabled": _SWITCH_ERRORS, "update": _UPDATE_ERRORS}
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
@@ -294,6 +339,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
     try:
         if action == "models":
             return accounts.model_choices(params["harness"])
+        if action == "update":
+            return accounts.update_entry(**params)
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
         if action == "catalog":
@@ -320,7 +367,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
             message = _LEDGER_UNAVAILABLE.description
             data = {"reason": "grant-ledger-unreadable"}
         else:
-            mapping = {**_ERRORS, **_SWITCH_ERRORS} if action == "setEnabled" else _ERRORS
+            mapping = {**_ERRORS, **_ACTION_ERRORS.get(action, {})}
             code, message = mapping.get(error.reason, _UNAVAILABLE)
     except Exception:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
@@ -330,7 +377,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
     read = action in ("list", "catalog", "models", "login.status")
-    mapped = (*_ERRORS.values(), *_SWITCH_ERRORS.values()) if action == "setEnabled" else _ERRORS.values()
+    mapped = (*_ERRORS.values(), *_ACTION_ERRORS.get(action, {}).values())
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }

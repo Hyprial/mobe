@@ -916,6 +916,7 @@ def test_http_exposure_is_explicit() -> None:
         "daemon.proxy.set",
         "daemon.proxy.test",
         "user.provider.setEnabled",
+        "user.provider.update",
         "user.provider.catalog",
         "user.provider.models",
         "user.provider.list",

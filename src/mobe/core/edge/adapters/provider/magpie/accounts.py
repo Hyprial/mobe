@@ -9,6 +9,9 @@ reads ``cancelled`` instead of subscribing to it: the network-reachability gate
 resolves calls by name and takes any ``subscribe`` call for a transport one.
 """
 
+import hashlib
+import ipaddress
+import json
 import re
 import time
 from typing import TYPE_CHECKING
@@ -290,6 +293,167 @@ def _chat_choices(state, available, visible):
     return [candidates[ident] for ident in dict.fromkeys(visible) if ident in candidates]
 
 
+def _editable_selection(raw):
+    if any(raw.get(k) for k in (
+        "headers", "clientKey", "vertex", "zhipuTeam", "accessKeyID", "workspace",
+        "balanceURL", "modelsURL", "libraryMCP", "libraryShared", "connectAgents",
+    )):
+        return False
+    if not (raw.get("account") or any(raw.get(api) for api in _PROTOCOLS)):
+        return False
+    chosen = raw.get("chosen")
+    return (
+        isinstance(chosen, list)
+        and all(_model_ref(item) for item in chosen)
+        and type(raw.get("unlisted")) is bool
+        and isinstance(raw.get("fallback"), list)
+    )
+
+
+def _edit_target(entry, raw):
+    detail = _directory_provider(entry["provider"], raw)
+    editable = _editable_selection(raw) and "models" in detail and "fallback" in detail
+    if editable:
+        detail["selected"] = raw["chosen"]
+    detail["canEditModels"] = editable
+    data = json.dumps([entry, detail, raw.get("contexts")], ensure_ascii=True, sort_keys=True).encode()
+    detail["revision"] = hashlib.sha256(data).hexdigest()
+    return detail
+
+
+def _save_settings(raw, settings, rows, state):
+    if not _editable_selection(raw):
+        raise ModelProviderError("edit_unavailable")
+    if not isinstance(settings, dict) or set(settings) - {"windows"} != {"mode", "models", "unlisted", "fallback"}:
+        raise ModelProviderError("invalid_target")
+    mode = settings["mode"]
+    models, fallback = settings["models"], settings["fallback"]
+    if (
+        mode not in ("selected", "all", "usage", "best", "free")
+        or type(settings["unlisted"]) is not bool
+        or not all(
+            isinstance(items, list) and all(_model_ref(item) for item in items) and len(items) == len(set(items))
+            for items in (models, fallback)
+        )
+        or (mode == "selected") != bool(models)
+    ):
+        raise ModelProviderError("invalid_target")
+    allowed = set(raw["fallback"])
+    for name, other in rows.items():
+        if other.get("ready") is True and other.get("off") is False:
+            allowed.update(
+                f"{name}/{item['id']}" for item in _directory_models(other.get("models")) or []
+                if item["on"] and not item.get("noAPI")
+            )
+    meta = state.get("gateway")
+    if isinstance(meta, dict):
+        allowed.update(g["id"] for g in _directory_models(meta.get("groups"), groups=True) or [])
+    if set(fallback) - allowed:
+        raise ModelProviderError("stale_directory")
+    body = {
+        "id": raw["id"], "models": models, "fallback": fallback,
+        "noModels": mode == "usage", "bestInFamily": mode == "best",
+        "freeOnly": mode == "free", "unlisted": settings["unlisted"],
+    }
+    if "windows" in settings:
+        overrides = raw.get("contexts", {})
+        if not isinstance(overrides, dict) or not all(type(v) is int for v in overrides.values()):
+            raise ModelProviderError("edit_unavailable")
+        known = {item["id"] for item in _directory_models(raw.get("models")) or []}
+        updated = {}
+        for change in _rows(settings, "windows"):
+            ident, tokens = change.get("id"), change.get("tokens")
+            if (
+                not _model_ref(ident) or ident not in known or ident == "*" or ident in updated
+                or type(tokens) is not int or not 0 < tokens <= 2**31 - 1
+            ):
+                raise ModelProviderError("invalid_target")
+            updated[ident] = tokens
+        body["contexts"] = {**overrides, **updated}
+    if raw.get("account") is None:
+        for key in (
+            "name", "preset", "chat", "responses", "anthropic", "gemini", "decide",
+            "catalog", "baseAPI", "searches", "pinUpstream", "unredacted", "countFree", "billing",
+        ):
+            if key in raw and isinstance(raw[key], (str, bool)):
+                body[key] = raw[key]
+    return body
+
+
+def _settings_match(raw, settings):
+    actual = _directory_provider(raw["id"], raw)
+    overrides = raw.get("contexts", {})
+    return (
+        actual.get("mode") == settings["mode"]
+        and actual.get("unlisted") is settings["unlisted"]
+        and actual.get("fallback") == settings["fallback"]
+        and isinstance(raw.get("chosen"), list)
+        and all(_model_ref(item) for item in raw["chosen"])
+        and set(raw["chosen"]) == set(settings["models"])
+        and all(
+            isinstance(overrides, dict) and overrides.get(change["id"]) == change["tokens"]
+            for change in settings.get("windows", [])
+        )
+    )
+
+
+def _custom_request(ident, custom, secret):
+    if (
+        not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", ident)
+        or not isinstance(custom, dict)
+        or set(custom) != {"label", "protocol", "baseUrl", "models"}
+        or not _valid_text(custom["label"])
+        or _is_reserved(custom["label"])
+        or not isinstance(custom["protocol"], str)
+        or custom["protocol"] not in _PROTOCOLS
+        or not isinstance(custom["models"], list)
+        or not all(_model_ref(name) for name in custom["models"])
+        or len(set(custom["models"])) != len(custom["models"])
+    ):
+        raise ModelProviderError("invalid_target")
+    raw = custom["baseUrl"]
+    if not _valid_text(raw) or any(c.isspace() or c in "\\?#" for c in raw):
+        raise ModelProviderError("invalid_target")
+    try:
+        parts = urlsplit(raw)
+        if (
+            not parts.hostname or parts.username is not None or parts.port == 0
+            or parts.scheme not in ("http", "https") or "%" in parts.netloc
+            or (parts.scheme == "http" and not ipaddress.ip_address(parts.hostname).is_loopback)
+        ):
+            raise ValueError
+    except ValueError:
+        raise ModelProviderError("invalid_target") from None
+    protocol = custom["protocol"]
+    body = {
+        "new": True, "id": ident, "name": custom["label"], "baseAPI": protocol,
+        protocol: raw, "models": custom["models"],
+    }
+    if secret is not None:
+        if (
+            not isinstance(secret, str) or not secret or not secret.isprintable()
+            or secret.strip("\"'`") != secret or len(secret.encode("utf-8")) > 16384
+            or any(c.isspace() or c in ",;，；" for c in secret)
+        ):
+            raise ModelProviderError("invalid_key")
+        body["key"] = secret
+    return body
+
+
+def _custom_matches(row, custom, requires_key):
+    chosen = row.get("chosen")
+    address = row.get(custom["protocol"])
+    return (
+        row.get("name") == custom["label"]
+        and isinstance(address, str)
+        and address.rstrip("/") == custom["baseUrl"].rstrip("/")
+        and isinstance(chosen, list)
+        and all(_model_ref(item) for item in chosen)
+        and set(chosen) == set(custom["models"])
+        and (not requires_key or bool(row.get("keyList")))
+    )
+
+
 def _operation_path(operation_id):
     if not _FLOW_ID.fullmatch(operation_id):
         raise ModelProviderError("invalid_operation")
@@ -484,7 +648,12 @@ class MagpieAccounts:
             result = {"choices": choices, "capabilities": capabilities}
             if include_directory:
                 directory = {
-                    "providers": [_directory_provider(name, row) for name, row in raw_rows.items()],
+                    "providers": [
+                        _edit_target(providers[name], row)
+                        if switch_supported and name not in ambiguous and not self._policy.protected(name)
+                        else _directory_provider(name, row)
+                        for name, row in raw_rows.items()
+                    ],
                     "presets": display_presets,
                 }
                 gateway_data = state.get("gateway")
@@ -494,6 +663,72 @@ class MagpieAccounts:
                         directory["groups"] = groups
                 result["directory"] = directory
             return result
+
+    def update_entry(
+        self, provider, *, action, expectedRevision=None, settings=None, confirm=False,
+        custom=None, secret=None,
+    ):
+        if not _valid_id(provider) or action not in ("save", "remove", "create"):
+            raise ModelProviderError("invalid_target")
+        remove = action == "remove"
+        create = action == "create"
+        if (
+            (remove and (confirm is not True or settings is not None)) or (not remove and confirm)
+            or (create and (expectedRevision is not None or settings is not None))
+            or (not create and (custom is not None or secret is not None))
+        ):
+            raise ModelProviderError("invalid_target")
+        new_entry = _custom_request(provider, custom, secret) if create else None
+        with self._policy.guard():
+            self._policy.require_readable()
+            self._require_ordinary(provider)
+            session = self._management.open_session()
+            if not _supports_switches(session.version):
+                raise ModelProviderError("edit_unavailable")
+            state = session.request("providers")
+            entries, _, rows = self._project_rows(state)
+            raw = rows.get(provider)
+            if create:
+                if raw is not None:
+                    raise ModelProviderError("already_configured")
+                path, body = "provider/save", new_entry
+            else:
+                if raw is None:
+                    raise ModelProviderError("target_not_found")
+                if _is_reserved(raw.get("name")):
+                    raise ModelProviderError("managed_provider")
+                target = _edit_target(entries[provider], raw)
+                if target["revision"] != expectedRevision:
+                    raise ModelProviderError("stale_directory")
+                if remove:
+                    path, body = "provider/delete", {"id": provider}
+                else:
+                    if not target["canEditModels"]:
+                        raise ModelProviderError("edit_unavailable")
+                    path, body = "provider/save", _save_settings(raw, settings, rows, state)
+            try:
+                reply = session.request(path, body)
+            except ModelProviderError as error:
+                if error.reason in {"gateway_response", "gateway_offline"}:
+                    raise ModelProviderError("outcome_unknown") from None
+                raise
+            try:
+                for observed in (reply, session.request("providers")):
+                    _, _, fresh = self._project_rows(observed)
+                    if remove:
+                        if set(fresh) != set(rows) - {provider}:
+                            raise ModelProviderError("outcome_unknown")
+                    elif create:
+                        if (
+                            set(fresh) != set(rows) | {provider}
+                            or not _custom_matches(fresh[provider], custom, secret is not None)
+                        ):
+                            raise ModelProviderError("outcome_unknown")
+                    elif provider not in fresh or not _settings_match(fresh[provider], settings):
+                        raise ModelProviderError("outcome_unknown")
+            except ModelProviderError:
+                raise ModelProviderError("outcome_unknown") from None
+            return {"provider": provider, "action": action}
 
     def set_enabled(self, provider, *, scope, enabled, keyId=None):
         if not _valid_id(provider) or type(enabled) is not bool:

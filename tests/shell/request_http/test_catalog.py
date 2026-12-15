@@ -109,6 +109,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "daemon.proxy.set",
         "daemon.proxy.test",
         "user.provider.setEnabled",
+        "user.provider.update",
         "user.provider.catalog",
         "user.provider.models",
         "user.provider.list",
