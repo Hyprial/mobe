@@ -2,6 +2,8 @@
 
 [统筹与根因调查规则](README.md) · [原操作及复测](../../notes/gui-repair-2026-12-15/README.md)
 
+[首批复现与验证](../../notes/gui-repair-2026-12-15/first-batch.md) · [合并交接](#交给主协调者合入-dev)
+
 ## 取卡顺序
 
 - **首批取 GUI17、GUI18、GUI19。** 先保跨机问答和主动私信，再解决成员启动。前两条分别查回信和主动发信，若发现共用缺陷，先由一张卡修公共部分，另一张登记依赖，仅交自己的增量。
@@ -12,9 +14,9 @@
 
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
-| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 调查中 · #902 起点 |
-| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 待取卡 |
-| [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 待取卡 |
+| [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | 调查中 · #902 复现回信排队，投递尝试 0 |
+| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | 无 | `intg/gui-user-direct` | 调查中 · 聊天过滤用户，两端只列出本机用户 |
+| [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | #905 Draft · `3a1ceed3f` 两端分别显式启动通过，父行离线待核 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 待取卡 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 待取卡 |
 | [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 待取卡 |
@@ -32,7 +34,23 @@
 
 按 [AGENTS.md](../../../AGENTS.md#提交与-pr) 做适用的测试和静态检查。分层时逐层记录调用方测试集合、收集总数、结构、边界、Ruff、注释和契约检查，合层后重跑。涉及 GUI 时附共享组件路径、真实浏览器与必要的预览对照，涉及产品源码时按仓库要求补全量测试。每个实施 PR 都必须满足[根因和复测要求](README.md#修复规则)。
 
-实施 PR 推送后立即发起独审，按完整提交核对。分层在本地门通过后进入集成分支，节点 PR 以实际 dev 基线跑公开 CI。评审意见与正式批准分别记录。检查失败不得标 Ready。评审、CI、原入口验证都通过后，在 PR 留下范围、证据与未覆盖项，转 Ready 并回填看板。统筹 PR 只记录计划和状态。
+实施 PR 推送后立即发起独审，按完整提交核对。分层在本地门通过后进入集成分支，节点 PR 以实际 dev 基线跑公开 CI。评审意见与正式批准分别记录。统筹 PR 只记录计划和状态，保持 Draft。
+
+## 交给主协调者合入 dev
+
+2026-12-15 起，按以下顺序交接实施 PR。每轮检查以 PR 的最新完整提交为准。
+
+1. **核对实测和独审。** 行为变更保留同一个用例修前失败、修后通过的记录。按卡验收原入口，列出独审结论和适用版本，未测项标 UNKNOWN，受阻项标 BLOCKED。未查明的本次回归继续修复。
+2. **检查正文和提交。** 第一行写 `Submitted-by: agent:<身份>`。说明动机、改动、验证命令和结果。涉及已发布字段语义时同步契约或用 `Contract-Impact:` 说明放行理由。遵守 AGENTS.md 的架构、注释和公开资料要求，排除私有主机信息、个人邮箱和凭据。
+3. **核对 dev 与 CI。** 确认已基于最新 dev 或无合并冲突，`static`、`pr-hygiene` 均成功。若 pytest 有失败，逐个列出分片、用例、原因、对应 job 的链接以及基线复跑或匹配的 KP 证据。没有依据不能称偶发。其他必需检查和独立保护规则照常生效。
+4. **转 Ready 后再留言。** 确认已退出 Draft。将核验提交和结果回填本表与看板，在实施 PR 发布一条评论。第一行必须是下面这行，第二行起可补一两句说明无关失败或依赖。
+
+```text
+@allenwoods ready to merge
+```
+
+5. **按提交跟踪。** 留言后若又推送了提交，旧留言失效。重验变更、独审及 CI，按新提交重新留言，留存评论链接。仅改正文时复核重跑的检查。
+6. **确认合入和复验。** 主协调者 t1rd 从通知中巡检，等上次 dev 推送的 CI 结束并核对条件后执行合并。作者不自行合并。未合入时跟进 owner 转达的原因，不能把留言或 GitHub 上没有回复当成合入。合入后核对 merge SHA、dev CI 和原入口。若本次造成 dev 回归，优先修复并跟踪协调者的补丁或撤回结果。
 
 ## 跨用户通信
 
