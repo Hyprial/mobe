@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _ICON_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+_HOST = re.compile(r"(?:[a-zA-Z0-9.-]+|\[[0-9a-fA-F:]+\])(?::[0-9]{1,5})?")
+_PROTOCOLS = frozenset({"chat", "responses", "anthropic", "gemini", "decide"})
+_CATEGORIES = frozenset({"vendor", "relay", "local", "remote", "partner"})
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
 _SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098"})
@@ -113,6 +116,111 @@ def _members(rows, source_id, output_id):
     if len({row[output_id] for row in members}) != len(members):
         raise ModelProviderError("gateway_response")
     return members
+
+
+def _display(value, default):
+    if not _valid_text(value) or "://" in value or value.startswith(("sk-", "Bearer ")):
+        return default
+    return value
+
+
+def _model_ref(value):
+    return (
+        _valid_text(value)
+        and not any(c.isspace() or c in "?#@\\" for c in value)
+        and "://" not in value
+    )
+
+
+def _limits(source):
+    return {
+        key: value
+        for key in ("context", "output")
+        if type(value := source.get(key)) is int and 0 < value <= 2**53 - 1
+    }
+
+
+def _directory_models(rows, *, groups=False):
+    if not isinstance(rows, list):
+        return None
+    models = []
+    seen = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        ident = row.get("id")
+        if not _model_ref(ident) or ident in seen:
+            return None
+        seen.add(ident)
+        item = {"id": ident, "name": _display(row.get("name"), ident), **_limits(row)}
+        if groups:
+            if not ident.startswith("group/") or not ident[6:]:
+                return None
+        else:
+            if type(row.get("on")) is not bool:
+                return None
+            item["on"] = row["on"]
+            for flag in ("images", "noAPI"):
+                if type(row.get(flag)) is bool:
+                    item[flag] = row[flag]
+            levels = row.get("efforts")
+            if isinstance(levels, list) and all(_valid_id(level) for level in levels):
+                item["efforts"] = levels
+        models.append(item)
+    return models
+
+
+def _directory_provider(ident, row):
+    display = {
+        "provider": ident,
+        "name": _display(row.get("name"), ident),
+        "subscription": row.get("account") is not None,
+    }
+    host = row.get("host")
+    if _valid_text(host) and _HOST.fullmatch(host):
+        display["host"] = host
+    for field in ("ready", "unlisted", "listOff"):
+        if type(row.get(field)) is bool:
+            display[field] = row[field]
+    key = row.get("key")
+    if isinstance(key, dict):
+        for field, output in (("optional", "keyOptional"), ("set", "hasKey")):
+            if type(key.get(field)) is bool:
+                display[output] = key[field]
+    speaks = row.get("speaks")
+    if isinstance(speaks, list):
+        display["protocols"] = [s for s in speaks if isinstance(s, str) and s in _PROTOCOLS]
+    if row.get("noModels") is True:
+        display["mode"] = "usage"
+    elif row.get("bestInFamily") is True:
+        display["mode"] = "best"
+    elif row.get("freeOnly") is True:
+        display["mode"] = "free"
+    elif isinstance(row.get("chosen"), list):
+        display["mode"] = "selected" if row["chosen"] else "all"
+    models = _directory_models(row.get("models"))
+    if models is not None:
+        display["models"] = models
+    fallback = row.get("fallback")
+    if isinstance(fallback, list) and all(
+        _model_ref(ref) and _valid_id(ref.partition("/")[0]) and ref.partition("/")[2]
+        for ref in fallback
+    ):
+        display["fallback"] = fallback
+    return display
+
+
+def _directory_preset(ident, row):
+    preset = {"provider": ident, "name": _display(row.get("short"), _display(row.get("name"), ident))}
+    category = row.get("kind")
+    if isinstance(category, str) and category in _CATEGORIES:
+        preset["category"] = category
+    icon = row.get("icon")
+    if isinstance(icon, str) and icon != "generic" and _ICON_NAME.fullmatch(icon):
+        preset["icon"] = icon
+    if type(row.get("added")) is bool:
+        preset["added"] = row["added"]
+    return preset
 
 
 def _operation_path(operation_id):
@@ -222,7 +330,7 @@ class MagpieAccounts:
         providers, agents, _ = cls._project_rows(state, provider)
         return providers, agents
 
-    def catalog(self):
+    def catalog(self, *, include_directory=False):
         with self._policy.guard():
             self._policy.require_readable()
             session = self._management.open_session()
@@ -236,6 +344,7 @@ class MagpieAccounts:
                 if _is_reserved(row.get("name"))
             }
             choices = []
+            display_presets = []
             seen = set()
             for row in presets:
                 ident = _text(row, "id")
@@ -250,6 +359,8 @@ class MagpieAccounts:
                     continue
                 seen.add(key)
                 choices.append({"provider": ident, "label": ident, "kind": "api-key"})
+                if include_directory:
+                    display_presets.append(_directory_preset(ident, row))
             capabilities = []
             for name, entry in providers.items():
                 managed = name in ambiguous or self._policy.protected(name)
@@ -293,7 +404,19 @@ class MagpieAccounts:
                         ],
                     }
                 )
-            return {"choices": choices, "capabilities": capabilities}
+            result = {"choices": choices, "capabilities": capabilities}
+            if include_directory:
+                directory = {
+                    "providers": [_directory_provider(name, row) for name, row in raw_rows.items()],
+                    "presets": display_presets,
+                }
+                gateway = state.get("gateway")
+                if isinstance(gateway, dict):
+                    groups = _directory_models(gateway.get("groups"), groups=True)
+                    if groups is not None:
+                        directory["groups"] = groups
+                result["directory"] = directory
+            return result
 
     def set_enabled(self, provider, *, scope, enabled, keyId=None):
         if not _valid_id(provider) or type(enabled) is not bool:

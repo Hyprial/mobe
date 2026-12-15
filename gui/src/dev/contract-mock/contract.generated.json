@@ -19459,10 +19459,17 @@
           {},
           {},
           {},
+          {
+            "includeDirectory": true
+          },
           {},
           {}
         ],
-        "properties": {},
+        "properties": {
+          "includeDirectory": {
+            "type": "boolean"
+          }
+        },
         "required": [],
         "type": "object"
       },
@@ -19552,6 +19559,97 @@
           "kind": "domain-error",
           "name": "denied",
           "params": {}
+        },
+        {
+          "description": "Read the local model directory for display.",
+          "kind": "success",
+          "name": "directory",
+          "params": {
+            "includeDirectory": true
+          },
+          "result": {
+            "capabilities": [
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": true,
+                "canSetEnabled": true,
+                "keys": [
+                  {
+                    "canRemove": true,
+                    "canSetEnabled": true,
+                    "keyId": "sample-key-id"
+                  }
+                ],
+                "provider": "example"
+              },
+              {
+                "accounts": [],
+                "canAddAccount": false,
+                "canImportKey": false,
+                "canSetEnabled": false,
+                "keys": [
+                  {
+                    "canRemove": false,
+                    "canSetEnabled": false,
+                    "keyId": "managed-key-id"
+                  }
+                ],
+                "provider": "example-managed"
+              }
+            ],
+            "choices": [
+              {
+                "kind": "api-key",
+                "label": "Example API",
+                "provider": "example"
+              },
+              {
+                "kind": "subscription",
+                "label": "Example Subscription",
+                "provider": "example-sub"
+              }
+            ],
+            "directory": {
+              "groups": [
+                {
+                  "id": "group/work",
+                  "name": "Work"
+                }
+              ],
+              "presets": [
+                {
+                  "added": true,
+                  "category": "vendor",
+                  "icon": "deepseek-color",
+                  "name": "Example API",
+                  "provider": "example"
+                }
+              ],
+              "providers": [
+                {
+                  "fallback": [
+                    "group/work"
+                  ],
+                  "hasKey": true,
+                  "mode": "selected",
+                  "models": [
+                    {
+                      "context": 8192,
+                      "id": "demo",
+                      "name": "Demo",
+                      "on": true
+                    }
+                  ],
+                  "name": "Example API",
+                  "provider": "example",
+                  "ready": true,
+                  "subscription": false,
+                  "unlisted": false
+                }
+              ]
+            }
+          }
         },
         {
           "description": "Local grant ownership cannot be determined.",
