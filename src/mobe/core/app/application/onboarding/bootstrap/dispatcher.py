@@ -88,7 +88,8 @@ from ..service import BootstrapOnboardingGateway
 _PROXY_GET = "daemon.proxy.get"
 _PROXY_SET = "daemon.proxy.set"
 PROXY_TEST_METHOD = "daemon.proxy.test"
-LOCAL_OPERATOR_IPC_METHODS = frozenset({_PROXY_GET, _PROXY_SET, PROXY_TEST_METHOD})
+DESKTOP_PROXY_METHODS = frozenset({_PROXY_GET, _PROXY_SET, PROXY_TEST_METHOD})
+LOCAL_OPERATOR_IPC_METHODS = DESKTOP_PROXY_METHODS
 BOOTSTRAP_CALLABLE_METHODS = frozenset(
     {
         _PROXY_GET,
@@ -361,16 +362,20 @@ class BootstrapDispatcher:
         }
 
     @contextmanager
-    def _ipc_peer_scope(self, peer_pid: int | None) -> Iterator[None]:
+    def _ipc_peer_scope(self, peer_pid: int | None, method: str) -> Iterator[None]:
+        """Scope the desktop exception separately from general operator IPC."""
         peer = getattr(self._app, "_ipc_peer", None)
         if peer is None:
             yield
             return
         previous = getattr(peer, "pid", None)
+        previous_proxy = getattr(peer, "desktop_proxy", False)
         peer.pid = peer_pid
+        peer.desktop_proxy = peer_pid is not None and method in DESKTOP_PROXY_METHODS
         try:
             yield
         finally:
+            peer.desktop_proxy = previous_proxy
             if previous is None:
                 try:
                     del peer.pid
@@ -413,13 +418,13 @@ class BootstrapDispatcher:
         origin = "ipc" if local_operator_ipc else None
         scoped_pid = peer_pid if local_operator_ipc else None
         if method == PROXY_TEST_METHOD:
-            with self._ipc_peer_scope(scoped_pid):
+            with self._ipc_peer_scope(scoped_pid, method):
                 return METHOD_REGISTRY.invoke(
                     self._app, method, params or {}, trusted_message_origin=origin
                 )
         with self._lock:
             with admitted_onboarding_context(self._context):
-                with self._ipc_peer_scope(scoped_pid):
+                with self._ipc_peer_scope(scoped_pid, method):
                     return METHOD_REGISTRY.invoke(
                         self._app, method, params or {}, trusted_message_origin=origin
                     )

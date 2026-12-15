@@ -129,7 +129,13 @@ from mobe.kernel import (
 )
 
 from .. import _OnboardingAssemblyMixin
-from .dispatcher import LOCAL_OPERATOR_IPC_METHODS, PROXY_TEST_METHOD, WIRE_POLICY, BootstrapDispatcher
+from .dispatcher import (
+    DESKTOP_PROXY_METHODS,
+    LOCAL_OPERATOR_IPC_METHODS,
+    PROXY_TEST_METHOD,
+    WIRE_POLICY,
+    BootstrapDispatcher,
+)
 from .peer import own_uid, proxy_peer_pid
 
 STOP = "stop"
@@ -200,6 +206,8 @@ class _WireApplication(_OnboardingAssemblyMixin):
     ) -> bool:
         from mobe.core.app.application import DaemonApplication
 
+        if not getattr(self._ipc_peer, "desktop_proxy", False):
+            return DaemonApplication._is_local_operator(self, params, origin)
         return DaemonApplication._is_local_operator(
             self, params, origin, desktop_shell_pid=manysys.desktop_shell_pid()
         )
@@ -619,7 +627,7 @@ class BootstrapWireHost:
                             method,
                             params,
                             trusted_message_origin="ipc",
-                            peer_pid=proxy_peer_pid(peer),
+                            peer_pid=proxy_peer_pid(peer) if method in DESKTOP_PROXY_METHODS else peer.pid,
                         )
                     else:
                         result = self._dispatcher.call(method, params)
