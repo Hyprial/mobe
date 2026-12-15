@@ -70,6 +70,19 @@ CAPABILITY = obj(
 )
 WINDOW = {"type": "integer", "minimum": 1, "maximum": 2**53 - 1}
 MODEL_FIELDS = {"id": TEXT, "name": TEXT, "context": WINDOW, "output": WINDOW}
+PICKER = obj({"harness": {"enum": ["claude", "codex", "pi", "jev"]}})
+MODEL_CHOICE = obj(
+    {
+        **MODEL_FIELDS,
+        "id": {"type": "string", "minLength": 1, "maxLength": 641},
+        "kind": {"enum": ["model", "group"]},
+        "provider": NAME,
+        "label": TEXT,
+        "icon": ICON,
+    },
+    ["id", "name", "kind"],
+)
+MODEL_CHOICES = obj({"models": items(MODEL_CHOICE)})
 DIRECTORY_MODEL = obj(
     {**MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME)},
     ["id", "name", "on"],
@@ -191,6 +204,7 @@ SET_ENABLED["oneOf"] = [
     },
 ]
 METHODS = {
+    "user.provider.models": (PICKER, MODEL_CHOICES),
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
     "user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),
     "user.provider.login": (
@@ -278,6 +292,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
     accounts = app.provider_accounts
     data = None
     try:
+        if action == "models":
+            return accounts.model_choices(params["harness"])
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
         if action == "catalog":
@@ -313,7 +329,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "catalog", "login.status")
+    read = action in ("list", "catalog", "models", "login.status")
     mapped = (*_ERRORS.values(), *_SWITCH_ERRORS.values()) if action == "setEnabled" else _ERRORS.values()
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR

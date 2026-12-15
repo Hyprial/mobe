@@ -52,6 +52,27 @@ def _sample_catalog():
     }
 
 
+def test_model_choices_are_a_separate_read_with_no_credential_authority():
+    method = "user.provider.models"
+    spec = METHOD_REGISTRY.get(method).spec
+    assert spec.http_exposed and not spec.mutates and spec.retry == "safe"
+    assert spec.audience == ("local-operator",)
+    calls = []
+    response = {"models": [{"kind": "group", "id": "group/work", "name": "Work"}]}
+
+    def read(harness):
+        calls.append(harness)
+        return response
+
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(model_choices=read))
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="agent")
+    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert not calls
+    assert METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="ipc") == response
+    assert calls == ["pi"]
+
+
 def test_enumeration_uses_composed_accounts_without_owner_store():
     accounts = SimpleNamespace(list_accounts=lambda provider=None: {"providers": []})
     assert METHOD_REGISTRY.invoke(

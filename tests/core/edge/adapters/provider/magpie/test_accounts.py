@@ -321,6 +321,47 @@ def test_directory_never_fabricates_empty_models_or_discloses_urls(bad):
     assert "groups" not in directory
 
 
+def test_member_choices_use_exact_visible_ids_and_exclude_configuration():
+    management = Management()
+    management.visible_models = (
+        "auto/demo", "group/team", "one/demo", "two/demo", "two/hidden",
+        "disabled/demo", "unlisted/demo", "offline/demo", "missing/demo", "two/no-api",
+    )
+    row = {
+        **management.row, "id": "one", "off": False, "name": "One", "ready": True,
+        "icon": "kimi", "models": [
+            {"id": "demo", "name": "Demo", "on": True, "context": 8192},
+            {"id": "hidden", "on": False}, {"id": "absent", "on": True},
+            {"id": "no-api", "on": True, "noAPI": True},
+        ],
+        "host": "private", "fallback": ["private"],
+    }
+    management.request = lambda path: {
+        "providers": [
+            row, {**row, "id": "two", "name": "Two"},
+            {**row, "id": "disabled", "off": True}, {**row, "id": "unlisted", "unlisted": True},
+            {**row, "id": "offline", "ready": False},
+        ],
+        "gateway": {"groups": [{"id": "group/team"}, {"id": "auto/demo"}, {"id": "group/gone"}]},
+        "deciders": [{"id": "two/judge", "provider": "two", "name": "Judge", "proxy": "private"}],
+    }
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    for harness in ("pi", "claude", "codex"):
+        reply = accounts.model_choices(harness)
+        assert [x["id"] for x in reply["models"]] == ["auto/demo", "group/team", "one/demo", "two/demo"]
+        assert reply["models"][0]["kind"] == "group"
+        assert reply["models"][2] == {
+            "id": "one/demo", "name": "Demo", "kind": "model", "provider": "one",
+            "label": "One", "icon": "kimi", "context": 8192,
+        }
+        assert "private" not in json.dumps(reply)
+        assert "alice" not in json.dumps(reply)
+    management.visible_models = ()
+    assert [x["id"] for x in accounts.model_choices("jev")["models"]] == ["two/judge"]
+    with pytest.raises(ModelProviderError):
+        accounts.model_choices("agy")
+
+
 def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities():
     state = {
         "presets": [

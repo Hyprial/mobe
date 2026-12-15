@@ -954,6 +954,22 @@ describe('agents route module ports and availability', () => {
     expect(create?.({ ...base, ports: undefined, canCall: () => true })).toBe(false);
   });
 
+  it('shares member status with launch while admitting the picker independently', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success' });
+    const allowed = createAgentPorts(connection);
+    expect(allowed.model.readMember).toBeDefined();
+    expect(allowed.panel.readMember).toBe(allowed.model.readMember);
+    const choices = await allowed.model.readModelChoices?.('pi', new AbortController().signal);
+    expect(choices?.map((entry) => entry.id)).toContain('example/demo');
+    const methodAccess = (method: string) => method === 'user.provider.models'
+      ? { available: false, code: 'METHOD_NOT_FOUND' }
+      : { available: true };
+    const refused = createAgentPorts({ client: connection.client, methodAccess });
+    expect(refused.model.readModelChoices).toBeUndefined();
+    expect(refused.panel.readMember).toBeDefined();
+    expect(refused.panel.readMember).toBe(refused.model.readMember);
+  });
+
   it('leaves out a port the catalog refuses', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success' });
     const refusing = (method: string) => (method === 'agent.cell.update' || method === 'adapter.list'

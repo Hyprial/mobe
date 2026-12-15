@@ -96,6 +96,7 @@ class ManagementSession:
     gateway: Gateway
     secret: str = field(repr=False)
     version: str | None = None
+    visible_models: tuple[str, ...] = field(default=(), repr=False)
 
     def request(self, path: str, body: dict | None = None) -> dict:
         verified, _ = _verified_gateway(
@@ -121,14 +122,13 @@ class MagpieManagement:
         self._session()
 
     def open_session(self) -> ManagementSession:
-        gateway, secret, version = self._session()
-        return ManagementSession(gateway, secret, version)
+        return self._session()
 
     def request(self, path: str, body: dict | None = None) -> dict:
         return self.open_session().request(path, body)
 
-    def _session(self) -> tuple[Gateway, str, str | None]:
-        gateway, _ = self._provider.ready()
+    def _session(self) -> ManagementSession:
+        gateway, visible_models = self._provider.ready()
         directory = self._provider.directory
         with locked(directory, "admin.lock"):
             pinned, _ = _verified_gateway(gateway)
@@ -137,7 +137,7 @@ class MagpieManagement:
             if record["phase"] == "active":
                 try:
                     verified, version = _verify_admin(pinned, record["secret"])
-                    return verified, record["secret"], version
+                    return ManagementSession(verified, record["secret"], version, visible_models)
                 except ModelProviderError as error:
                     if (
                         error.reason != "authorization_rejected"
@@ -163,4 +163,4 @@ class MagpieManagement:
             verified, version = _verify_admin(pinned, record["secret"])
             record["phase"] = "active"
             write_private_file_atomic(path, json.dumps(record).encode())
-            return verified, record["secret"], version
+            return ManagementSession(verified, record["secret"], version, visible_models)
