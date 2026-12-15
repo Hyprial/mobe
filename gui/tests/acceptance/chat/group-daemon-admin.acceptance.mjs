@@ -336,13 +336,32 @@ test('real-daemon UI group creation, member addition and real AGENT_NOT_FOUND re
 
       await groupRow(page, existingGroupId).click();
       await historyLoaded(page);
-      await chatPage(page).getByRole('button', { name: '打开对象面板', exact: true }).click();
       const members = page.getByRole('list', { name: '群聊成员', exact: true });
-      await members.getByText(names.a, { exact: true }).waitFor();
-      assert.equal(net.posts.filter(entry => entry.method === 'conversations.get'
-        && entry.params?.conversationId === existingGroupId).length, 1);
-      assert.equal(await members.getByRole('listitem').count(), 3);
-      assert.equal(await members.getByRole('button', { name: /移除/ }).count(), 0);
+      const groupParams = { from: `user:${OWNER}`, conversationId: existingGroupId };
+      const checkPanel = async (hasB) => {
+        const expected = [groupParams.from, rows.a.agentId, ...(hasB ? [rows.b.agentId] : [])];
+        const detail = await ipcCall(daemon.socketPath, 'conversations.get', groupParams);
+        assert.deepEqual(detail.members.map(member => member.memberId).sort(), expected.sort());
+        const start = net.posts.length;
+        await chatPage(page).getByRole('button', { name: '打开对象面板', exact: true }).click();
+        await members.getByText(names.a, { exact: true }).waitFor();
+        assert.equal(net.posts.slice(start).filter(entry => entry.method === 'conversations.get'
+          && entry.params?.conversationId === existingGroupId).length, 1);
+        assert.equal(await members.getByRole('listitem').count(), expected.length);
+        assert.equal(await members.getByText(names.b, { exact: true }).count(), Number(hasB));
+        assert.equal(await members.getByRole('button', { name: /移除/ }).count(), 0);
+      };
+      await checkPanel(true);
+      for (const action of ['remove', 'add']) {
+        await page.getByRole('button', { name: '关闭面板', exact: true }).click();
+        await members.waitFor({ state: 'hidden' });
+        await ipcCall(daemon.socketPath, `conversations.members.${action}`, {
+          ...groupParams,
+          ...(action === 'add' ? { member: rows.b.agentId } : { memberId: rows.b.agentId }),
+          idempotencyKey: nextKey(`panel-${action}`),
+        });
+        await checkPanel(action === 'add');
+      }
 
       await page.getByRole('button', { name: /添加成员/ }).click();
       const candidateList = page.getByRole('list', { name: '待添加成员', exact: true });
