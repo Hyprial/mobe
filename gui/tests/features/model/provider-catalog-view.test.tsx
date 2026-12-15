@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { act, fireEvent, screen, within } from '@testing-library/react';
-import { useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type {
   UserProviderCatalogResult,
@@ -140,6 +140,20 @@ function renderView(initialModel: ProviderKeysViewModel, initialActions: Provide
 }
 
 describe('catalog add flow', () => {
+  it('keeps the first selection made as soon as the directory appears', () => {
+    const catalog = { ...ACCEPTED_CATALOG, directory: { providers: [], presets: [] } };
+    const model = makeModel({ catalog, providers: toProviderRows([...ACCEPTED_LIST, MANAGED_ROW], new Set()) });
+    function FirstClick() {
+      useLayoutEffect(() => {
+        screen.getByRole('button', { name: '选择' }).click();
+      }, []);
+      return <ProviderKeysView model={model} actions={makeActions()} />;
+    }
+    renderWithNotifications(<FirstClick />);
+    expect(screen.getByRole('checkbox', { name: '选择 example' })).not.toBeChecked();
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
   it('keeps selection across equivalent renders and clears it when the directory changes', () => {
     const actions = makeActions();
     const catalog = { ...ACCEPTED_CATALOG, directory: { providers: [], presets: [] } };

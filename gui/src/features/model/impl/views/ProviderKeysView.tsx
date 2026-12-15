@@ -9,7 +9,7 @@
  * - Denied access (forbidden) immediately clears any prior directory snapshot; stale refresh failures retain
  *   the last directory snapshot with all writes disabled.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
   Button,
@@ -89,7 +89,7 @@ export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProp
     }
   }, [model.gateway, model.providers]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSelection(null);
   }, [directory, model.gateway]);
 
