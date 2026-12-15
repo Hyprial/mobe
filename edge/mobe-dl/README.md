@@ -16,6 +16,8 @@
 /latest.json                 ← 由 meta/latest.json 生成；⛔ 安装器不得引用
 /install.sh · /install.sh.sha256  ← 安装脚本（桶根 key），**逐条精确**放行
 /install.ps1 · /install.ps1.sha256
+/release/stable.json         ← 当前稳定版及桌面安装包清单
+/release/changelog.json      ← 稳定版发布历史
 ```
 
 ### 根安装脚本（2026-10-26）
@@ -23,6 +25,11 @@
 （`/install%2Esh` 也是 404 —— 一个对象只能有一个 URL）。其余根路径仍 404。
 缓存与 `SHA256SUMS` 同档（`max-age=60, must-revalidate`）：`install-scripts` 重跑会就地覆盖同名 key，
 ⛔ 不得跟着 wheel 走 `immutable`。
+
+### 稳定版清单
+
+Worker 只按字面量放行 `/release/stable.json` 和 `/release/changelog.json`，分别读取同名 R2 key。
+两份清单随稳定版发布更新，与根安装脚本共用 `public, max-age=60, must-revalidate`。
 
 ### ⚠️ 为什么 SUMS 必须与资产同目录（2026-10-23 实测）
 `install.sh:198-202` 与 `install.ps1:241` 都按**SHA256SUMS 所在目录**推导资产 URL：
@@ -49,21 +56,21 @@ $dlBase = ([uri]$SumsUrl).AbsoluteUri -replace '/[^/]*$', ''
 | 目录/列表 | ⇢ 不存在。路径必须"知道 tag 就能构造" |
 | 前导斜杠 | 只接受单个 `/`；`//wheel/…` 与 `/wheel/…` 不会同时可达（一对象两 URL 会让缓存与审计分叉） |
 | `..` / `.` / 空段 | 一律 `404` |
-| 段数 | **恰好三段** `/wheel/<tag>/<file>`：更深一个段就是 404（否则「白名单」这个词不成立，键空间无界） |
+| 段数 | `/wheel/<tag>/<file>` 和 `/desktop/<tag>/<file>` 恰好三段。安装脚本、`/latest.json` 和两份稳定版清单按上方字面量白名单匹配。 |
 | Range | 四种情形分开答（222MB 的 dmg 要按 `content-range` 归位）：**①** 范围**由 `head()` 取到的对象大小本地判定**：不可满足 ⇒ `416` + `content-range: bytes */<size>`，且**不向 R2 取对象**；**②** 范围可满足且 R2 给了片段 ⇒ `206` + `content-range` + 片段 `content-length`；**③** R2 忽略了 range（返回对象但不带 `.range`）⇒ `200` + 整份、⛔ 不带 `content-range`（「206 配整份」会让续传**静默错位**）；**④** 其余存储故障（含 `head()` 自身抛、含白名单命中但对象为 null）⇒ `503` + `retry-after: 1`、⛔ 416（416 只表示「范围不存在」）、⛔ 回显内部错误（旧版曾把不可满足 range 的 R2 异常直接漏出去 ⇒ CF 1101 / HTTP 500，2026-10-27 线上实测）。畸形/多段 `Range`（`bytes=abc`、`bytes=0-1,4-5`、`items=…`）按 RFC 9110 **忽略**、回 `200` 整份 |
 | `r2.dev` | **禁用**。公开读只经 `dl.hyprial.com` |
 | `/sums/…` | **不存在**（不是 302、不是镜像）：安装器按**配置里那个 URL 字符串**推目录，第二份 SUMS URL 会推成 `/sums/<tag>/<whl>` ⇒ 404 ⇒ 静默回落源码 |
 | 根安装脚本 | 只放行 `/install.sh` `/install.sh.sha256` `/install.ps1` `/install.ps1.sha256` 四个字面量；其余根路径 404，且不触达 R2 |
 | `+` 文件名 | 路径必须 percent-decode：`%2B` 与裸 `+` 解析到**同一个**对象键；而**除 `%2B` 以外的百分号编码一律 404**（`%2E` 会把 `a%2Ewhl` 与 `a.whl` 映到同一对象 = 白送第二个 URL；顺带盖住 `%2F`/`%5C`/`%20`） |
-| 发布 | **不可逆**：已发布路径永不覆盖，新内容 = 新路径 |
+| 发布 | 已发布的版本化产物永不覆盖。稳定版清单和其他可变入口使用固定路径。 |
 
 ## 本地校验（零依赖，不需要 `npm install`）
 
 ```bash
-node --test test/*.test.ts        # 25 条
+node --test test/*.test.ts
 ```
 
-依赖 Node 的 TS 类型剥离：**在 Node v26.4.0 上实测通过（25/25），更低版本未测**。
+依赖 Node 的 TS 类型剥离。
 
 ## 部署
 

@@ -1,7 +1,7 @@
 // mobe-dl — 发布产物分发面（P1）
 // 约束来源：group-internal/decisions/D-infra-ops-0002.md §3
-//   ① 公开读只经 dl.hyprial.com（r2.dev 关闭）②无目录列表 ③只允许不可变路径
-//   ④ 唯一可变路径 latest.json，TTL ≤ 60s ⑤发布不可逆 ⇒ 永不覆盖已发布路径
+//   ① 公开读只经 dl.hyprial.com（r2.dev 关闭）②无目录列表 ③版本化产物只允许不可变路径
+//   ④ 可变入口使用字面量白名单，TTL ≤ 60s ⑤已发布的版本化产物永不覆盖
 //
 // 路径白名单（其余一律 404）：
 //   /wheel/<tag>/SHA256SUMS     ← 安装器入口：SUMS 必须与 wheel 同目录
@@ -11,6 +11,7 @@
 //   /latest.json                ← 由 Worker 读 meta/latest.json 返回；⛔ 安装器不得引用
 //   /install.sh · /install.sh.sha256 · /install.ps1 · /install.ps1.sha256
 //                               ← 安装脚本，**逐条精确**放行（桶根 key，2026-10-26 公开地址已写进用户指南）
+//   /release/stable.json · /release/changelog.json ← 稳定版清单，使用安装脚本的短缓存策略
 //
 // ⚠️ 为什么 SUMS 必须与资产同目录（2026-10-23 实测 install.sh:198-202 / install.ps1:241）：
 //   两者都按「SUMS 的目录」推导资产 URL（`_BASE_URL` / `$dlBase`）。SUMS 与资产分开目录
@@ -23,24 +24,20 @@ export interface Env {
 const IMMUTABLE_PREFIXES = ["wheel/", "desktop/"] as const;
 const LATEST_OBJECT = "meta/latest.json";
 
-// ⚠️ 根路径只放行这**四个字面量**：⛔ 不放行整个根、⛔ 不用通配/后缀匹配。
-//    根是唯一"猜名字就能试"的空间（`/<任何名字>`），开一个通配就等于开放枚举面。
-//    按**字面量**比较（decode 之前）⇒ 编码过的变体（`/install%2Esh`）也 404：一个对象只能有一个 URL。
-const ROOT_FILES = [
+const MUTABLE_FILES: readonly string[] = [
   "/install.sh",
   "/install.sh.sha256",
   "/install.ps1",
   "/install.ps1.sha256",
-] as const;
+  "/release/stable.json",
+  "/release/changelog.json",
+];
 
 // ⚠️ <tag> 是**移动别名**（internal / stable 会被重发）⇒ tag 目录下的 SHA256SUMS 不能 immutable，
 //    否则边缘会把上一版的 SUMS 继续发出去，用户"装到上一版"而看不出来。
 //    文件名已钉版本与构建 sha（mobe-0.5.4+g14e3281-…whl）⇒ 那些才可以长缓存。
 const IMMUTABLE_CACHE = "public, max-age=31536000, immutable";
-const SUMS_CACHE = "public, max-age=60, must-revalidate";
-// ⚠️ 根安装脚本**可变**（install-scripts 重跑会就地覆盖同名 key）⇒ 与 SUMS 同档短 TTL。
-//    ⛔ 不得跟着 wheel 走 immutable：边缘会把旧脚本一直发出去，用户"装的还是上一版"且看不出来。
-const ROOT_FILE_CACHE = "public, max-age=60, must-revalidate";
+const MUTABLE_CACHE = "public, max-age=60, must-revalidate";
 const LATEST_CACHE = "public, max-age=60, s-maxage=60";
 
 const TYPES: Record<string, string> = {
@@ -67,10 +64,8 @@ function contentType(key: string): string {
 
 /** 解析 object key；不合法返回 null。⛔ 不做任何目录/列表语义。 */
 export function resolveKey(pathname: string): string | null {
-  // 单一可变路径
   if (pathname === "/latest.json") return LATEST_OBJECT;
-  // 根安装脚本：只认这四个字面量（⛔ 通配、后缀、其余根路径一律 null）
-  if ((ROOT_FILES as readonly string[]).includes(pathname)) return pathname.slice(1);
+  if (MUTABLE_FILES.includes(pathname)) return pathname.slice(1);
   // ⛔ 只允许单个前导斜杠：`//wheel/…` 与 `/wheel/…` 不能同时可达（一个对象两个 URL = 缓存与审计都会分叉）
   if (!pathname.startsWith("/")) return null;
   const raw = pathname.slice(1);
@@ -197,17 +192,10 @@ export default {
 
     const headers = new Headers();
     headers.set("content-type", contentType(key));
-    const isSums = key.endsWith("/SHA256SUMS");
-    const isRootFile = (ROOT_FILES as readonly string[]).includes(`/${key}`);
+    const mutable = MUTABLE_FILES.includes(url.pathname) || key.endsWith("/SHA256SUMS");
     headers.set(
       "cache-control",
-      key === LATEST_OBJECT
-        ? LATEST_CACHE
-        : isRootFile
-          ? ROOT_FILE_CACHE
-          : isSums
-            ? SUMS_CACHE
-            : IMMUTABLE_CACHE,
+      key === LATEST_OBJECT ? LATEST_CACHE : mutable ? MUTABLE_CACHE : IMMUTABLE_CACHE,
     );
     headers.set("etag", obj.httpEtag);
     headers.set("accept-ranges", "bytes");
