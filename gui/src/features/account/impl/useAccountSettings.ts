@@ -117,7 +117,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
 function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null): RawSession {
   const [snapshot, setSnapshot] = useState(unknown);
   const source = useRef(actions);
-  const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>(null);
+  const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>('read');
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [logoutState, setLogoutState] = useState<AccountLogoutResult | null>(null);
   const [progress, setProgress] = useState<AccountProgress | null>(null);

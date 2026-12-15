@@ -94,7 +94,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const client = connection.client;
   const methodAccess: MethodAccess = connection.methodAccess;
   const chat = createChatChannelsDaemonApi(client, methodAccess);
-  const accountPort = createConnectedAccountPort(client, methodAccess);
+  const accountPort = createConnectedAccountPort(client, methodAccess, () => connection.beginTransition?.('reconnect'));
   const served = (method: string) => accessRefusal(methodAccess, method) === null;
   const targetsReadable = accessRefusal(methodAccess, 'targets', { kind: 'agent' }) === null;
   const messagesReadable = ['message.query', 'conversations.list']
