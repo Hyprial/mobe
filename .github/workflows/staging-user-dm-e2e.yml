@@ -1,0 +1,77 @@
+name: Staging User DM E2E
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-org-network-e2e
+  cancel-in-progress: false
+
+jobs:
+  staging-user-dm:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Install locked GUI dependencies
+        timeout-minutes: 5
+        run: npm --prefix gui ci --no-audit --no-fund
+      - name: Build shared GUI assets
+        timeout-minutes: 5
+        run: npm --prefix gui run build
+      - name: Install Playwright Chromium
+        timeout-minutes: 10
+        run: node gui/node_modules/playwright-core/cli.js install --with-deps chromium
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+      - name: Install the locked environment and native engine
+        env:
+          RUST_VERSION: "1.93.1"
+        run: |
+          set -euo pipefail
+          uv sync --locked --python 3.12
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Build Tailcat sidecar and labrelay from dispatched SHA
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/sidecar-bin"
+          (
+            cd sidecar/mobe-tailcat
+            go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat" ./cmd/mobe-tailcat
+            go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+          )
+      - name: Run two-account GUI direct messaging acceptance
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+          MOBE_TAILCAT_BINARY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat
+          MOBE_TAILCAT_LABRELAY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat-labrelay
+          MOBE_E2E_ARTIFACTS: ${{ runner.temp }}/staging-user-dm-evidence
+          MOBE_BIN: ${{ github.workspace }}/.venv/bin/mobe
+        run: uv run --locked --no-sync --python 3.12 python contract/e2e/run-staging-user-dm.py
+      - name: Upload filtered direct messaging evidence
+        if: always()
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: staging-user-dm-e2e-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/staging-user-dm-evidence/result.json
+          retention-days: 7
+          if-no-files-found: error
