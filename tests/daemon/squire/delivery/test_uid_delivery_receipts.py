@@ -25,6 +25,33 @@ UID = "u.ou_" + "1" * 32
 REQUEST = UserDeliveryRequest("first", "reused-key", UID, "agent:peer:one:sender", "text", "conversation", "attempt")
 
 
+@pytest.mark.parametrize("sender", ["user:u.ou_" + "2" * 32, "user:alice", "user:" + UID, UID])
+def test_legacy_relay_never_publishes_user_frames(sender):
+    session = Mock()
+    session.get.return_value = [SimpleNamespace(payload=encode_user_result(UserDeliveryResult("first", True)))]
+    result = ZenohUserDeliveryTransport(session, keys=KeySpace()).deliver(replace(REQUEST, sender=sender))
+    assert not result.accepted and result.definitely_not_sent and result.code == ipc_errors.TARGET_UNRESOLVED
+    session.put.assert_not_called()
+    session.get.assert_not_called()
+
+
+@pytest.mark.parametrize("sender", ["user:u.ou_" + "2" * 32, "user:alice", "user:" + UID, UID])
+def test_legacy_relay_rejects_user_frames_and_receipt_queries(sender):
+    session, authority, keys = Mock(), Mock(), KeySpace()
+    authority.admit.return_value = AdmissionResult.ACCEPTED
+    authority.receipt.return_value = UserDeliveryResult("first", True)
+    endpoint = ZenohUserDeliveryEndpoint(session, authority, keys=keys)
+    try:
+        receive = session.subscribe.call_args.args[1]
+        receipt = session.declare_queryable.call_args.args[1]
+        receive(SimpleNamespace(payload=encode_user_delivery(replace(REQUEST, sender=sender))))
+        assert receipt(keys.user_receipt(sender, REQUEST.attempt_id)) is None
+        authority.admit.assert_not_called()
+        authority.receipt.assert_not_called()
+    finally:
+        endpoint.close()
+
+
 class SelectedOwner:
     def __init__(self, path):
         self.path = path

@@ -1,10 +1,8 @@
 /**
  * Decision record (connected chat controller, layout increment 2026-11-05)
-- These tests pin the method projection that the ordinary chat layout consumes:
-  `targets` is the only directory authority, `message.query` only discovers an
-  already-existing conversation, `message.history` is requested only for that
-  conversation, and the frozen `message.send` adapter keeps the #2441 dispatch and
-  recovery invariants.
+- The ordinary chat layout reads the directory from `targets`. It uses
+  `conversations.history` for a document named by `conversations.list` and
+  keeps the #2441 dispatch and recovery invariants for `message.send`.
 - They are jsdom/API evidence. They do not replace a browser journey against the
   Contract Mock or an isolated daemon.
 - Slice G1 (2026-11-18): history is the conversation document. A conversation

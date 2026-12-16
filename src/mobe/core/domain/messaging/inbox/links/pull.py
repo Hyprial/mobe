@@ -31,7 +31,8 @@ that has not happened yet.  Instead every message ends in exactly one of three
     superseded: once the sender joins the org space, a retry is accepted and
     the record upgrades to ``fetched``.
 
-Both are queryable **after the fact** over ``msg/status/<sender>``: a sender is
+User-to-user records stay local. Other records are queryable over
+``msg/status/<sender>`` after the fact. A sender is
 routinely offline at the moment its message reaches a terminal state, so a
 one-shot notification would be exactly the unreliable leg this design removes.
 
@@ -54,7 +55,7 @@ from functools import wraps
 from typing import Any, TypeVar
 
 from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
-from mobe.kernel import parse_agent_uri
+from mobe.kernel import is_user_id_segment, parse_agent_uri, parse_user_uri
 
 STATUS_FRAME_SCHEMA = "mobe-delivery-status/v1"
 
@@ -629,6 +630,19 @@ class StatusQueryReport:
         return not self.undecodable and not self.errors
 
 
+def _mesh_records(
+    records: Iterable[DeliveryStatus], sender: str, message_id: str | None,
+) -> tuple[DeliveryStatus, ...]:
+    """Keep both sides of the unsigned status exchange scoped to the selector and public routes."""
+    user_sender = parse_user_uri(sender) is not None or is_user_id_segment(sender)
+    return tuple(
+        record for record in records
+        if record.sender == sender
+        and (message_id is None or record.message_id == message_id)
+        and not (user_sender and (parse_user_uri(record.recipient) is not None or is_user_id_segment(record.recipient)))
+    )
+
+
 class DeliveryStatusEndpoint:
     """Serves this node's terminal records on ``msg/status/**``.
 
@@ -666,7 +680,7 @@ class DeliveryStatusEndpoint:
         except ValueError:
             self._observe(StatusQueryServed(selector, None, None, 0, answered=False))
             return None
-        records = self._store.for_sender(sender, message_id=message_id)
+        records = _mesh_records(self._store.for_sender(sender, message_id=message_id), sender, message_id)
         answered = bool(records) or self._holder is not None
         self._observe(
             StatusQueryServed(selector, sender, message_id, len(records), answered)
@@ -733,7 +747,7 @@ def query_delivery_status(
     for sample in samples:
         holder = _status_frame_holder(sample.payload)
         try:
-            decoded_records = decode_status_frame(sample.payload)
+            decoded_records = _mesh_records(decode_status_frame(sample.payload), sender, message_id)
         except (ValueError, KeyError, json.JSONDecodeError) as error:
             # Was `continue`.  A holder's verdict vanished here without a
             # count, a log or a key -- so a set missing that holder looked

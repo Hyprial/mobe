@@ -440,3 +440,36 @@ def test_org_layer_still_changes_org_directory_members(application) -> None:
     )
     assert removed["phase"] == "complete"
     assert bob not in _member_users(application, space_id)
+
+
+@pytest.mark.parametrize("case", ["verified", "absent", "other-org", "stale", "revoked", "collision", "invalid"])
+def test_org_member_uid_only_for_one_verified_current_seat(application, monkeypatch, case):
+    space = _org_directory_space_id(application, org_key("seat"))
+    params = {"spaceId": space, **OPERATOR}
+    before = application._handle_orgfs("orgfs.members", params)["members"]
+    row, = before
+    assert "uidRef" not in row
+    uid = "u.ou_" + "b" * 32
+    revision = "a" * 64
+    device = {
+        "uid": "bad" if case == "invalid" else uid, "deviceId": "d." + "a" * 32,
+        "addedAt": "previous" if case == "stale" else row["added_at"],
+        "state": "revoked" if case == "revoked" else "active",
+        "owner": "display-only", "revision": revision,
+    }
+    members = [] if case == "absent" else [device]
+    if case == "collision":
+        members.append({**device, "uid": "u.ou_" + "c" * 32, "deviceId": "d." + "c" * 32})
+
+    def roster(network, requested):
+        assert (network, requested) == (space, space)
+        return {
+            "spaceId": "other" if case == "other-org" else space,
+            "tailnetId": network, "tailnetRevision": 12, "revision": revision,
+            "members": members,
+        }
+
+    monkeypatch.setattr(application, "_dm_roster", roster, raising=False)
+    result = application._handle_orgfs("orgfs.members", params)["members"]
+    assert result == ([{**row, "uidRef": uid}] if case == "verified" else before)
+    assert application._orgfs_json(application._require_orgfs_runtime().facade.members(space)) == before

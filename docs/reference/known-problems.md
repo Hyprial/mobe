@@ -163,7 +163,7 @@
 | KP-157 | 加入 OrgFS 空间时，供给方信任加入者自报的作者 | 待加入与身份负责人决定；核实 2026-12-14 |
 | KP-158 | GUI 回收站列表只显示默认上限内的条目 | 已过时（旧回收站入口已删除，#532） |
 | KP-159 | 一个对端被分区时，重启的节点连不上其他对端（不属于 OrgFS 改动） | 待核实 |
-| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 待核实 |
+| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 已修复侧车积压时的重启失败（dev 未发布，#903 GUI44） |
 | KP-161 | `org invite` 返回 `USER_DELIVERY_TIMEOUT` 但成员已经加入（不属于 OrgFS 改动） | 已过时（邀请改为签发链接，#527） |
 | KP-162 | 本机 IPC 请求超过 8 MiB 时直接断开，不回错误（不属于 OrgFS 改动） | 待查；核实 2026-12-14 |
 | KP-163 | 离开组织的请求在等待 owner 确认时没有日志（不属于 OrgFS 改动） | 已过时（离开确认流程已替换，#631） |
@@ -294,7 +294,7 @@
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
 | KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
 | KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
-| KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | #970 已修一直加载，站内收发待产品决策 |
+| KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 站内收发按当前组织核验的 UID，真实双账号复验待完成 |
 | KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，待真实双成员复验 |
 | KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
@@ -352,7 +352,7 @@
 | KP-415 | 升级与重启不重写已安装的 systemd 用户 unit，新版本的 unit 模板修复（如 #600 日志路径）对已装 unit 不生效 | 暂不修（0.5.6 只登记；规避：`mobe doctor --fix`）；核实 2026-12-14 |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（v0.5.5.7，#595） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
-| KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14 |
+| KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -2445,8 +2445,11 @@
 
 ## KP-160 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启
 
-- 决定：待核实
-- 核实依据：当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
+- 决定。已修复侧车积压时的重启失败（dev 未发布，#903 GUI44）。修复 PR 和合入记录见 #903 的 GUI44。保留原重启次数和退避策略。
+- 根因。转发请求超时后，已接收的工作仍占用队列。16 个位置占满时，连续三次状态查询失败会触发重启，但旧进程的关闭请求也被满队列拒绝。旧进程仍持有 `membership.json.lock`，后续两次启动都拿不到锁并报 `MEMBERSHIP_STORE_INVALID`。这个错误也有其他成因，排查时先核实锁的持有者，不要删除成员文件或锁文件。
+- 修复。为关闭操作单留一个位置。关停开始后拒绝新工作，重复关闭等待同一个结果。正常情况按顺序处理，关停超时才终止本次托管的子进程，由原执行者收尾。主动终止不会重复计入崩溃次数。
+- 复验。2026-12-16，`uv run pytest -q tests/daemon/forwarding/controller/test_forwarding_shutdown.py` 修前 4 例失败，修后 4 例通过。在独立目录冻结真实 v8 侧车 180 秒、积压 16 个请求并触发三次状态探测。修前旧进程仍在，重启两次失败。修后第一次重启成功，可读状态，交接时成员文件摘要一致。未验证原三节点拓扑、发布包升级或真正损坏的成员文件。私信回执问题另计。
+- 原核实依据。当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
 
 - 现象：把一个节点的转发侧车（sidecar）冻结约 3 分钟后，daemon 先报转发应答超时、`forwarding.failed status-unreachable`，随后两次重启侧车都以 `start_failed MEMBERSHIP_STORE_INVALID` 失败，接着报 “sidecar relaunch budget exhausted; forwarding stays down until the daemon restarts”。之后该节点的转发状态为 failed，直到 daemon 重启。冻结不超过 20 秒时没有这个现象。
 - 影响：侧车长时间卡住一次之后，节点长期失联。
@@ -4643,7 +4646,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-428 E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径
 
-- 决定：待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14
+- 当前状态（2026-12-16）。E2E-005 使用真实 `install.sh` 和回环 `MOBE_DL_BASE`，在 Linux 上完成双 wheel 安装、摘要与回执校验、升级、重复执行、拒绝和卸载。[本地实测记录](../notes/kp-428-local-wheel-2026-12-16/README.md) 含临时包标签及复现条件。
+- E2E-010 仅在旧版本启动和旧 CLI 执行切换时保留 Git。候选版和进程内升级改用回环 wheel 轨道。真实部署重启和消息连续性仍待实测。KP-237 的监督拒绝仍标 BLOCKED。
+
+### 原始问题与发布规避
+
+- 原决定：runner 改用本地清单与 `MOBE_DL_BASE`（2026-12-14 核实）。
 - 核实依据：`contract/e2e/run-uv-install-flow.py:110,280-282`、`contract/e2e/run-inprocess-autoupdate.py:123` 与 `contract/e2e/_upgrade_continuity/installation.py:356`、`scenario.py:696` 仍驱动已删除的 git tag、`--source`/`--ref` 升级路径，尚未迁移至本地清单与 `MOBE_DL_BASE`。
 
 - 现象：本 PR 删除了按 git tag 解析版本的升级路径与 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds`、`dependencyLock`。`contract/e2e/` 下 E2E-005（安装、升级、卸载与版本解析）与 E2E-010（升级连续性，`run-upgrade-continuity.py` 与 `_upgrade_continuity/`）的 runner，以及 `run-uv-install-flow.py`、`run-inprocess-autoupdate.py`，仍以 git 源与 tag 驱动升级。
@@ -5171,12 +5179,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-463 同组织两人从名册进聊天，站内不能互发私信
 
-- 决定。#970 已修一直加载，站内收发待产品决策。修正已合入 dev `a2c1c4746`，未验证发布包。
+- 决定（2026-12-16）。#970 修复一直加载。两个人应能在同组织站内私聊。双方各记自己的 conversation，依据组织入组时已核验的 UID、席位及设备投递。外部推送不能代替站内收件。
 - 现象。两个账号在同一个组织，能在名册找到对方。点发消息，原页面停在“正在读取消息”。#970 合入后，目标目录没有该用户时提示“当前无法给这位成员发私信。”，重试只重查目录，页面没有输入框。
 - 复现与证据。#891 的 C01.1、#903 的 GUI18 和 #970。两台隔离设备各用一个测试账号，两边都未指定外部推送接收设备。分别从名册打开对方。在每端确认测试收件人后，用 `mobe message send --from "$OWN" --to "$OTHER" --summary "$MARK" --json "$MARK"` 单向各发一次不同标记。3.26 秒和 3.55 秒后各得 `USER_DELIVERY_TIMEOUT`。仅核对两个标记，两端的收件记录、发件副本和待发记录均为零。页面提示与只读重试另在 #970 的真实浏览器和本机名册夹具复验，合并提交为 `a2c1c4746`。
-- 影响范围与原因。名册列人，聊天目标当前按 Agent 查询。[UC11](../../contract/daemon-request/README.md) 和[用户收件设计](../design/user-cell/architecture-and-implementation.md)规定跨账号发给人的消息走外部推送。推送依赖选定的接收设备，即使成功也不提供双方站内聊天记录。这里的超时只对应上述设备条件。同账号本机收件、发给 Agent、#969 的原路回信是不同路径。
+- 原版本的影响范围与原因。名册列人，聊天目标只按 Agent 查询。[UC11](../../contract/daemon-request/README.md) 和[用户收件设计](../design/user-cell/architecture-and-implementation.md)规定跨账号发给人的消息走外部推送。推送依赖选定的接收设备，即使成功也不提供双方站内聊天记录。这里的超时只对应上述设备条件。同账号本机收件、发给 Agent、#969 的原路回信是不同路径。
 - 规避。双方可用已经约定的通信方式联系。收到超时时不要自动重发。
-- 复验条件。是否新增跨账号站内私信、历史归属与可读范围待产品决定。验收时须从两端分别发送，按实际作者和消息编号核对原文，重开后双方都能读回。
+- 复验条件。两端不配置外部推送，在同组织名册分别对另一人发信。按实际作者、消息编号核对正文，重开后双方都能读回。撤销设备、替换回执或冒用第三方身份均须失败。隔离回归见 `tests/daemon/transport/inbox/test_direct_peer.py`。真实双账号浏览器和发布包待验。
 - 负责人。GUI 维护线跟踪 C01.1，跨账号投递按 UC11 的决策推进。
 
 ## KP-464 指定成员作入口后收到用户原问，直接回复被拒

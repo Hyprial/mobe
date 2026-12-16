@@ -1,0 +1,266 @@
+"""Run both sides of the encrypted endpoint against a controlled sidecar port."""
+
+from dataclasses import replace
+from types import SimpleNamespace
+import time
+
+import pytest
+from tests.support.golden.app import golden_daemon as golden_daemon
+
+from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB, question
+
+
+class Bus:
+    def __init__(self):
+        self.handlers = {}
+        self.frames = []
+        self.swap = False
+
+    def declare_query_handler(self, key, handler):
+        self.handlers[key] = handler
+        return SimpleNamespace(close=lambda: self.handlers.pop(key))
+
+    def query(self, key, frame, **options):
+        self.frames.append(frame)
+        answers = list(self.handlers[key](key, frame))
+        if not answers:
+            return []
+        if not self.swap:
+            self.last = answers[0][1]
+        return [SimpleNamespace(payload=self.last)]
+
+
+class Box:
+    def __init__(self):
+        self.boxes = {}
+
+    def dm_seal(self, params, **kwargs):
+        token = f"box{len(self.boxes)}"
+        self.boxes[token] = params
+        return {"ciphertext": token}
+
+    def dm_open(self, params, **kwargs):
+        stored = self.boxes[params["ciphertext"]]
+        for key in ("revision", "tailnetRevision", "purpose", "spaceId", "tailnetId"):
+            if stored[key] != params[key]:
+                raise ValueError("wrong context")
+        for key in ("MasterPublic", "ServerPublic"):
+            if stored["self" + key] != params["peer" + key] or stored["peer" + key] != params["self" + key]:
+                raise ValueError("wrong peer")
+        return {key: stored[key] for key in ("binding", "payload")}
+
+
+@pytest.fixture
+def pair(tmp_path, monkeypatch):
+    from mobe.core.app.application.messaging.direct_users import peer
+
+    session = Bus()
+    box = Box()
+    first, second = [
+        {"uid": address[5:], "state": "active", "revision": "a"*64, "deviceId": node,
+         "masterPublic": "master-" + node, "serverPublic": "server-" + node}
+        for node, address in (("device-a", ALICE), ("device-b", BOB))
+    ]
+    view = {"tailnetId": "net", "spaceId": "space", "tailnetRevision": 1,
+            "revision": "a"*64, "members": [first, second]}
+    apps = []
+    for local, remote in ((first, second), (second, first)):
+        node = local["deviceId"]
+        app = SimpleNamespace(
+            node_id=node, _tailnet_service=box, _bound_inbox_uid=lambda local=local: local["uid"],
+            _inbox=InboxService(tmp_path / node, MemoryDeliveryTransport()),
+            routes=(peer.Route("org", view, local, remote),),
+        )
+        app.dm = peer.DirectMessages(app, session, KeySpace())
+        app.dm.start()
+        apps.append(app)
+    monkeypatch.setattr(peer, "routes_for", lambda app: app.routes)
+    try:
+        yield *apps, session
+    finally:
+        for app in apps:
+            app.dm.close()
+            app._inbox.close()
+
+
+def test_sealed_two_way_and_replayed_id(pair):
+    first, second, bus = pair
+    question_a = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
+    assert first.dm.deliver(question_a)
+    assert first.dm.deliver(question_a)
+    assert not first.dm.deliver(replace(question_a, payload=b'{"message":"changed"}'))
+    assert not first.dm.deliver(replace(question_a, sender=BOB))
+    assert len(second._inbox.pending_messages(BOB)) == 1
+    back = replace(question_a, message_id="return", sender=BOB, recipient=ALICE, reply_device=second.routes[0].pin)
+    assert second.dm.deliver(back)
+    assert [m.message_id for m in first._inbox.pending_messages(ALICE)] == ["return"]
+    assert all(b"question" not in frame and ALICE.encode() not in frame for frame in bus.frames)
+
+
+def test_swapped_receipt_revocation_and_third_party(pair):
+    first, second, bus = pair
+    msg = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
+    assert first.dm.deliver(msg)
+    bus.swap = True
+    assert not first.dm.deliver(replace(msg, message_id="other"))
+    second.routes = ()
+    assert not first.dm.deliver(msg)
+    assert not first.dm.deliver(replace(msg, recipient="user:u.ou_" + "e"*32))
+    assert not first.dm.deliver(replace(msg, reply_device="stranger"))
+    first.routes = ()
+    assert not first.dm.deliver(msg)
+
+@pytest.fixture
+def people(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.direct_users import peer
+    from mobe.core.app.composition.conversations import compose_conversation_recorder
+    from tests.daemon.acceptance.acceptance_support import attach_cell_orgfs
+    from tests.support.golden import app as golden
+
+    session = Bus()
+    box = Box()
+    devices = [
+        {"uid": address[5:], "state": "active", "revision": "a"*64, "deviceId": node,
+         "owner": "same-display", "masterPublic": "master-" + node, "serverPublic": "server-" + node}
+        for node, address in (("device-a", ALICE), ("device-b", BOB))
+    ]
+    view = {"tailnetId": "net", "spaceId": "space", "tailnetRevision": 1,
+            "revision": "a"*64, "members": devices}
+    apps = []
+    for local, remote in (devices, devices[::-1]):
+        monkeypatch.setattr(golden, "OWNER_UID", local["uid"][2:])
+        daemon = golden_daemon(bound_owner=True, node=local["deviceId"])
+        app = daemon.app
+        assert app._bound_inbox_uid() == local["uid"]
+        attach_cell_orgfs(app, monkeypatch)
+        assert compose_conversation_recorder(app, start=False, clock_ms=daemon.clock.ms)
+        monkeypatch.setattr(app, "_tailnet_service", box, raising=False)
+        app._test_routes = (peer.Route("org", view, local, remote),)
+        app._direct_messages = peer.DirectMessages(app, session, KeySpace())
+        app._direct_messages.start()
+        app._local_delivery._direct_user = app._direct_messages.deliver
+        apps.append(app)
+    monkeypatch.setattr(peer, "routes_for", lambda app: app._test_routes)
+    yield apps
+    for app in apps:
+        app._direct_messages.close()
+        app._direct_messages = None
+
+
+def test_verified_accounts_share_both_directions_and_history(people):
+    from tests.daemon.conversations.user_target.user_target_support import conversation_entries, operator_send
+
+    first, second = people
+    assert first.mobe_home != second.mobe_home
+    sent = []
+    for app, sender, target, text in (
+        (first, ALICE, BOB, "first question"), (second, BOB, ALICE, "second reply"),
+    ):
+        rows = app.handle("targets", {"kind": "user"})["targets"]
+        peer_row, = [row for row in rows if row["targetUri"] == target]
+        assert peer_row["status"] == "unknown" and peer_row["orgs"] == ["org"]
+        receipt = operator_send(app, target, text, text=text, sender=sender)
+        assert receipt["ok"] and receipt["deliveries"][0]["queued"]
+        pending, = app._inbox.outbox_items()
+        app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+        assert operator_send(app, target, text, text=text, sender=sender)["messageId"] == receipt["messageId"]
+        sent.append((receipt["messageId"], sender, target, text))
+        assert not app._user_delivery.requests
+    for app, uid in zip(people, (ALICE, BOB), strict=True):
+        for _ in range(2):
+            rows = conversation_entries(app, uid, receipt["conversationId"])
+            assert sorted((row["messageId"], row["from"], row["to"], row["message"]) for row in rows) == sorted(sent)
+            result = app._conversation_recorder.run_once()
+            assert not result.failed and not result.unavailable
+        assert not app._inbox.pending_messages(uid)
+        assert not app._inbox.outbox_items()
+
+
+def test_missing_current_binding_never_calls_push(people):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    first._test_routes = ()
+    with pytest.raises(DaemonRequestError) as exc:
+        operator_send(first, BOB, "absent", sender=ALICE)
+    assert exc.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not first._user_delivery.requests and not first._inbox.outbox_items()
+    assert not second._inbox.pending_messages(BOB)
+
+
+def test_account_changed_after_authentication_does_not_select_a_push_route(people, monkeypatch):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    authenticate = first._authenticated_message_caller
+
+    def change_binding(*args, **kwargs):
+        caller = authenticate(*args, **kwargs)
+        monkeypatch.setattr(first, "_bound_inbox_uid", lambda: "u.ou_" + "c" * 32)
+        return caller
+
+    monkeypatch.setattr(first, "_authenticated_message_caller", change_binding)
+    with pytest.raises(DaemonRequestError) as exc:
+        operator_send(first, BOB, "changed", sender=ALICE)
+    assert exc.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert not first._user_delivery.requests and not first._inbox.outbox_items()
+    assert not second._inbox.pending_messages(BOB)
+
+
+def test_replay_key_cannot_change_body_or_conversation(people):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    app, _ = people
+    params = {"from": ALICE, "to": [BOB], "message": "body", "summary": "s", "idempotencyKey": "once"}
+    sent = app.handle("message.send", params)
+    for changed in ({"message": "other"}, {"conversationId": "another"}):
+        with pytest.raises(DaemonRequestError) as exc:
+            app.handle("message.send", {**params, **changed})
+        assert exc.value.code == ipc_errors.INVALID_ARGUMENT
+    pending, = app._inbox.outbox_items()
+    assert pending.message.message_id == sent["messageId"]
+
+
+def test_outbox_does_not_reseal_after_an_org_or_seat_change(people):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    operator_send(first, BOB, "pin", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    for changes in ({"spaceId": "other"}, {"revision": "b" * 64}):
+        routes = first._test_routes, second._test_routes
+        for app in people:
+            route, = app._test_routes
+            app._test_routes = (replace(route, view={**route.view, **changes}),)
+        assert not first._direct_messages.deliver(pending.message)
+        first._test_routes, second._test_routes = routes
+    assert not second._inbox.pending_messages(BOB)
+
+
+def test_user_reply_requires_current_original_route(people):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "reply", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    params = {"from": BOB, "messageId": sent["messageId"], "message": "answer", "summary": "answer"}
+    routes = second._test_routes
+    second._test_routes = ()
+    with pytest.raises(DaemonRequestError) as exc:
+        second.handle("message.reply", params)
+    assert exc.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert len(second._inbox.pending_messages(BOB)) == 1
+    second._test_routes = routes
+    answer = second.handle("message.reply", params)
+    assert answer["replied"] and answer["acknowledged"]
+    if answer["queued"]:
+        pending, = second._inbox.outbox_items()
+        second._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    row, = first._inbox.pending_messages(ALICE)
+    assert (row.sender, row.message_id) == (BOB, answer["replyMessageId"])

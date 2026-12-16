@@ -4,6 +4,10 @@ The explicit live entry mapping avoids a second cache or copied runtime state.
 These helpers do not start any scenario during import.
 """
 from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
 from typing import Any
 def run(_entry: dict[str, Any], /, *command, env, cwd):
     rendered = [str(item) for item in command]
@@ -367,3 +371,317 @@ def push_upgrade(_entry: dict[str, Any], /, seed, candidate_revision, new, env):
     _entry['run']("git", "tag", f"v{new}", env=env, cwd=seed)
     _entry['run']("git", "push", "origin", f"v{new}", env=env, cwd=seed)
     return commit
+
+
+def _merge_no_proxy(existing: str | None, hosts: tuple[str, ...]) -> str:
+    seen: list[str] = []
+    for raw in (existing or "").split(","):
+        item = raw.strip()
+        if item and item not in seen:
+            seen.append(item)
+    for host in hosts:
+        if host and host not in seen:
+            seen.append(host)
+    return ",".join(seen)
+
+
+def wheel_channel_environment(
+    env: dict[str, str],
+    *,
+    base_url: str,
+    track: str,
+    loopback_host: str,
+    python_bin_dir: Path,
+) -> dict[str, str]:
+    """Return an isolated copy of ``env`` pointed at the local wheel channel."""
+
+    channel_env = dict(env)
+    channel_env["MOBE_DL_BASE"] = base_url
+    channel_env["MOBE_TRACK"] = track
+    bypass = (loopback_host,)
+    channel_env["NO_PROXY"] = _merge_no_proxy(channel_env.get("NO_PROXY"), bypass)
+    channel_env["no_proxy"] = _merge_no_proxy(channel_env.get("no_proxy"), bypass)
+    path_entries = [entry for entry in channel_env.get("PATH", "").split(os.pathsep) if entry]
+    python_bin = str(python_bin_dir)
+    if python_bin and python_bin not in path_entries:
+        path_entries.append(python_bin)
+    channel_env["PATH"] = os.pathsep.join(path_entries)
+    return channel_env
+
+
+def verify_install_receipt(
+    path: Path,
+    *,
+    track: str,
+    version: str,
+    wheel_name: str,
+    wheel_sha256: str,
+    tool_dir: Path,
+) -> dict[str, Any]:
+    """Require an exact schema-1 wheel receipt matching the published artifact."""
+
+    try:
+        receipt = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise AssertionError(f"install.sh did not write a readable receipt at {path}: {error}") from error
+    if not isinstance(receipt, dict) or receipt.get("schema") != 1:
+        raise AssertionError(f"install receipt has unexpected schema: {receipt}")
+    install = receipt.get("install")
+    if not isinstance(install, dict):
+        raise AssertionError(f"install receipt omitted install object: {receipt}")
+    expected_digest = wheel_sha256.lower()
+    checks = {
+        "method": "wheel",
+        "track": track,
+        "selected_version": version,
+        "installed_version": version,
+        "wheel_version": version,
+        "wheel_asset_name": wheel_name,
+        "wheel_sha256_match": "true",
+        "digest_verification": "pass",
+        "degraded": "false",
+    }
+    for key, expected in checks.items():
+        if install.get(key) != expected:
+            raise AssertionError(f"install receipt {key} expected {expected!r}, got {install.get(key)!r}: {receipt}")
+    for digest_key in ("wheel_sha256", "wheel_sha256_index"):
+        actual = str(install.get(digest_key) or "").lower()
+        if actual != expected_digest:
+            raise AssertionError(
+                f"install receipt {digest_key} expected {expected_digest}, got {actual!r}: {receipt}"
+            )
+    recorded_tool_dir = install.get("tool_dir")
+    if (
+        not isinstance(recorded_tool_dir, str)
+        or not recorded_tool_dir
+        or not Path(recorded_tool_dir).is_absolute()
+        or Path(recorded_tool_dir).resolve() != tool_dir.resolve()
+    ):
+        raise AssertionError(
+            f"install receipt tool_dir expected {tool_dir}, got {recorded_tool_dir!r}: {receipt}"
+        )
+    return receipt
+
+
+def verify_channel_status(
+    status: dict[str, Any],
+    *,
+    track: str,
+    source: str,
+    current_version: str,
+    available_version: str | None,
+    available_wheel: str | None = None,
+    available_decision: str | None = None,
+    require_error_track: str | None = None,
+) -> None:
+    """Validate ``mobe daemon upgrade status --json`` against the wheel track."""
+
+    if (
+        status.get("ok") is not True
+        or status.get("installKind") != "script"
+        or status.get("track") != track
+        or status.get("source") != source
+        or status.get("currentVersion") != current_version
+        or status.get("availableVersion") != available_version
+    ):
+        raise AssertionError(f"daemon upgrade status did not match wheel track {track}: {status}")
+    if available_wheel is not None and status.get("availableWheel") != available_wheel:
+        raise AssertionError(f"daemon upgrade status reported wrong wheel: {status}")
+    if available_decision is not None and status.get("availableDecision") != available_decision:
+        raise AssertionError(f"daemon upgrade status reported wrong decision: {status}")
+    if require_error_track is not None:
+        error_text = str(status.get("availableError") or "")
+        if require_error_track not in error_text or "404" not in error_text:
+            raise AssertionError(f"daemon upgrade status did not report missing track {require_error_track}: {status}")
+    elif status.get("availableError"):
+        raise AssertionError(f"daemon upgrade status reported unexpected channel error: {status}")
+
+
+def verify_track_noop(
+    result: dict[str, Any],
+    *,
+    track: str,
+    source: str,
+    version: str,
+    wheel_name: str,
+    wheel_sha256: str,
+) -> None:
+    """Validate a daemon-quiet script-track upgrade no-op with exact digest."""
+
+    restart = result.get("restart")
+    if (
+        result.get("ok") is not True
+        or result.get("skipped") is True
+        or result.get("upgraded") is not False
+        or result.get("installKind") != "script"
+        or result.get("track") != track
+        or result.get("source") != source
+        or result.get("installedVersion") != version
+        or result.get("resolvedVersion") != version
+        or result.get("resolvedWheel") != wheel_name
+        or str(result.get("resolvedSha256") or "").lower() != wheel_sha256.lower()
+        or result.get("restartRequired") is not False
+        or not isinstance(restart, dict)
+        or restart.get("attempted") is not False
+        or restart.get("restarted") is not False
+    ):
+        raise AssertionError(f"{track} wheel track did not resolve as a daemon-quiet no-op: {result}")
+
+
+def verify_track_switch(result: dict[str, Any], *, track: str, receipt_path: Path) -> None:
+    """Validate ``mobe config set updateTrack <track> --json``."""
+
+    recorded_path = result.get("path")
+    if (
+        result.get("ok") is not True
+        or result.get("key") != "updateTrack"
+        or result.get("value") != track
+        or not isinstance(recorded_path, str)
+        or not recorded_path
+        or Path(recorded_path).resolve() != receipt_path.resolve()
+    ):
+        raise AssertionError(f"config set updateTrack {track} did not confirm receipt update: {result}")
+
+
+def verify_missing_track_failure(
+    result: dict[str, Any],
+    *,
+    track: str,
+    forbidden_version: str,
+) -> None:
+    """Require an unpublished track to fail loud with no fallback."""
+
+    error_text = str(result.get("error") or "")
+    data = result.get("data")
+    if (
+        result.get("ok") is not False
+        or result.get("code") != "UPGRADE_CHECK_FAILED"
+        or track not in error_text
+        or "404" not in error_text
+        or forbidden_version in error_text
+        or not isinstance(data, dict)
+        or data.get("track") != track
+        or "resolvedVersion" in result
+        or "resolvedWheel" in result
+        or result.get("upgraded") is True
+    ):
+        raise AssertionError(f"missing {track} wheel track fell back or failed wrong: {result}")
+
+
+def _require_unchanged_epoch(_entry: dict[str, Any], env: dict[str, str], expected_epoch: str, stage: str) -> None:
+    observed = str(_entry['ps'](env)["daemon"].get("epoch") or "")
+    if observed != expected_epoch:
+        raise AssertionError(f"{stage} restarted or disturbed the daemon: {expected_epoch} -> {observed}")
+
+
+def verify_post_cutover_wheel_track(
+    _entry: dict[str, Any],
+    /,
+    *,
+    uv: str,
+    seed: Path,
+    root: Path,
+    tool_dir: Path,
+    executable: Path,
+    env: dict[str, str],
+    new_version: str,
+    new_epoch: str,
+) -> dict[str, str]:
+    """Exercise post-cutover install.sh wheel track, receipt/digest, status/no-op, and anti-fallback."""
+
+    wheel_path, wheel_sha256 = _entry['build_wheel'](uv, seed, root / "wheels" / "candidate", env)
+    if not wheel_path.name.startswith(f"mobe-{new_version}-") or not wheel_path.name.endswith(".whl"):
+        raise AssertionError(f"candidate wheel name does not match {new_version}: {wheel_path.name}")
+    receipt_path = Path(env["XDG_CONFIG_HOME"]) / "mobe" / "install.json"
+    python_bin_dir = Path(_entry['sys'].executable).resolve().parent
+
+    with _entry['LoopbackWheelChannel']() as channel:
+        published_digest = channel.publish("stable", wheel_path)
+        if published_digest != wheel_sha256:
+            raise AssertionError(
+                f"published wheel digest mismatch: built={wheel_sha256} published={published_digest}"
+            )
+        channel_env = wheel_channel_environment(
+            env,
+            base_url=channel.base_url,
+            track="stable",
+            loopback_host=_entry['loopback_host'](),
+            python_bin_dir=python_bin_dir,
+        )
+        stable_source = f"{channel.base_url}/wheel/stable"
+        nightly_source = f"{channel.base_url}/wheel/nightly"
+
+        _entry['run']("sh", _entry['INSTALL_SCRIPT'], env=channel_env)
+        verify_install_receipt(
+            receipt_path,
+            track="stable",
+            version=new_version,
+            wheel_name=wheel_path.name,
+            wheel_sha256=wheel_sha256,
+            tool_dir=tool_dir,
+        )
+        _require_unchanged_epoch(_entry, env, new_epoch, "install.sh wheel-track install")
+
+        stable_status = _entry['mobe'](executable, ["daemon", "upgrade", "status", "--json"], channel_env)
+        verify_channel_status(
+            stable_status,
+            track="stable",
+            source=stable_source,
+            current_version=new_version,
+            available_version=new_version,
+            available_wheel=wheel_path.name,
+            available_decision="current",
+        )
+        track_noop = _entry['mobe'](executable, ["daemon", "upgrade", "--json"], channel_env)
+        verify_track_noop(
+            track_noop,
+            track="stable",
+            source=stable_source,
+            version=new_version,
+            wheel_name=wheel_path.name,
+            wheel_sha256=wheel_sha256,
+        )
+        _require_unchanged_epoch(_entry, env, new_epoch, "stable wheel-track no-op")
+
+        switched = _entry['mobe'](
+            executable, ["config", "set", "updateTrack", "nightly", "--json"], channel_env
+        )
+        verify_track_switch(switched, track="nightly", receipt_path=receipt_path)
+        verify_install_receipt(
+            receipt_path,
+            track="nightly",
+            version=new_version,
+            wheel_name=wheel_path.name,
+            wheel_sha256=wheel_sha256,
+            tool_dir=tool_dir,
+        )
+        nightly_status = _entry['mobe'](executable, ["daemon", "upgrade", "status", "--json"], channel_env)
+        verify_channel_status(
+            nightly_status,
+            track="nightly",
+            source=nightly_source,
+            current_version=new_version,
+            available_version=None,
+            require_error_track="nightly",
+        )
+        antifallback = _entry['mobe'](
+            executable, ["daemon", "upgrade", "--json"], channel_env, exits=(1,)
+        )
+        verify_missing_track_failure(antifallback, track="nightly", forbidden_version=new_version)
+        _require_unchanged_epoch(_entry, env, new_epoch, "missing nightly wheel-track probe")
+
+        restored = _entry['mobe'](
+            executable, ["config", "set", "updateTrack", "stable", "--json"], channel_env
+        )
+        verify_track_switch(restored, track="stable", receipt_path=receipt_path)
+        verify_install_receipt(
+            receipt_path,
+            track="stable",
+            version=new_version,
+            wheel_name=wheel_path.name,
+            wheel_sha256=wheel_sha256,
+            tool_dir=tool_dir,
+        )
+        _require_unchanged_epoch(_entry, env, new_epoch, "stable wheel-track restore")
+
+    return {"wheel": wheel_path.name, "sha256": wheel_sha256, "track": "stable"}
