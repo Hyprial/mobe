@@ -37,6 +37,7 @@ from mobe.kernel import (
     fsync_directory,
     harden_private_path,
     inspect_private_file,
+    mkdir_private_directory,
     read_private_file,
     secure_private_directory,
 )
@@ -788,10 +789,10 @@ class FirstRunAttemptStore:
         for directory in reversed(missing):
             self._private_component(directory.parent)
             try:
-                directory.mkdir(mode=0o700)
+                mkdir_private_directory(directory)
             except FileExistsError:
                 pass
-            except OSError as error:
+            except (PrivateAccessUnsupported, OSError) as error:
                 raise FirstRunStoreError(FIRST_RUN_STORE_UNAVAILABLE, "attempt root is not private") from error
             self._private_component(directory)
 

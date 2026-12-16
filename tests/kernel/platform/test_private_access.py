@@ -91,7 +91,8 @@ class _Descriptor:
 
 
 def _modules(
-    descriptor: _Descriptor | None, *, token_error: bool = False
+    descriptor: _Descriptor | None, *, token_error: bool = False, elevated: bool = False,
+    admin_group_flags: int = 4,
 ) -> private_access._WindowsSecurity | None:
     if descriptor is None:
         return None
@@ -109,8 +110,14 @@ def _modules(
         DACL_SECURITY_INFORMATION=4,
         PROTECTED_DACL_SECURITY_INFORMATION=0x80000000,
         TokenUser=1,
+        TokenGroups=2,
+        TokenElevation=20,
+        SE_GROUP_ENABLED=4,
+        SE_GROUP_USE_FOR_DENY_ONLY=16,
         OpenProcessToken=_open_token,
-        GetTokenInformation=lambda *_args: (_CURRENT,),
+        GetTokenInformation=lambda _token, field: {
+            1: (_CURRENT,), 2: [(_ADMINISTRATORS, admin_group_flags)], 20: int(elevated),
+        }[field],
         ConvertSidToStringSid=lambda sid: sid,
         GetNamedSecurityInfo=descriptor.get,
         SetNamedSecurityInfo=descriptor.set,
@@ -125,20 +132,23 @@ def _install_windows(
     descriptor: _Descriptor | None,
     *,
     token_error: bool = False,
+    elevated: bool = False,
+    admin_group_flags: int = 4,
 ) -> None:
-    monkeypatch.setattr(private_access.os, "name", "nt")
+    monkeypatch.setattr(private_access, "os", types.SimpleNamespace(name="nt"))
     monkeypatch.setattr(private_access, "posix_metadata_enforced", lambda: False)
     monkeypatch.setattr(
         private_access,
         "_windows_security",
-        lambda: _modules(descriptor, token_error=token_error),
+        lambda: _modules(descriptor, token_error=token_error, elevated=elevated,
+                         admin_group_flags=admin_group_flags),
     )
 
 
-def _metadata(*, reparse: bool = False) -> types.SimpleNamespace:
+def _metadata(*, reparse: bool = False, directory: bool = False) -> types.SimpleNamespace:
     return types.SimpleNamespace(
         st_file_attributes=0x400 if reparse else 0,
-        st_mode=stat.S_IFREG | 0o666,
+        st_mode=(stat.S_IFDIR | 0o777) if directory else (stat.S_IFREG | 0o666),
         st_uid=0,
     )
 
@@ -400,16 +410,81 @@ def test_owner_rights_cannot_admit_a_foreign_owner(
     )
 
 
-def test_owner_rights_does_not_count_as_current_user_read_for_an_admin_owner(
+def test_elevation_does_not_make_an_admin_only_lock_file_private(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    path = tmp_path / "state"
-    _install_windows(monkeypatch, _cpython_mkdir_0700(path, owner=_ADMINISTRATORS))
+    path = tmp_path / "state.lock"
+    path.touch()
+    _install_windows(monkeypatch, _cpython_mkdir_0700(path, owner=_ADMINISTRATORS), elevated=True)
 
-    assert (
-        private_access.private_metadata_violation(path, _metadata(), mode=None)
-        == "unsafe-acl"
-    )
+    with pytest.raises(private_access.PrivateAccessUnsupported, match="unsafe-acl"):
+        private_access.inspect_private_file(path)
+
+
+@pytest.mark.parametrize(
+    ("owner", "elevated", "admin_group_flags", "expected"),
+    [
+        (_CURRENT, False, 16, None),
+        (_ADMINISTRATORS, True, 4, None),
+        (_ADMINISTRATORS, False, 4, "wrong-owner"),
+        (_ADMINISTRATORS, True, 16, "wrong-owner"),
+        (_SYSTEM, True, 4, "wrong-owner"),
+        (_OTHER_USER, True, 4, "wrong-owner"),
+    ],
+)
+def test_cpython_private_mkdir_directory_uses_the_process_token(
+    tmp_path, monkeypatch, owner, elevated, admin_group_flags, expected
+) -> None:
+    path = tmp_path / "state"
+    _install_windows(monkeypatch, _cpython_mkdir_0700(path, owner=owner),
+                     elevated=elevated, admin_group_flags=admin_group_flags)
+
+    assert private_access.private_metadata_violation(
+        path, _metadata(directory=True), mode=0o700
+    ) == expected
+
+
+@pytest.mark.parametrize("elevated", [False, True])
+def test_directory_owner_rights_resolves_to_owner_not_any_admin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, elevated: bool,
+) -> None:
+    path = tmp_path / "state"
+    owner = _ADMINISTRATORS if elevated else _CURRENT
+    _install_windows(monkeypatch, _Descriptor(path, owner=owner, trustees=(_OWNER_RIGHTS,)),
+                     elevated=elevated)
+
+    assert private_access.private_metadata_violation(path, _metadata(directory=True), mode=None) is None
+
+
+@pytest.mark.parametrize("elevated", [False, True])
+@pytest.mark.parametrize("case", ["broad", "foreign", "null", "unsupported", "reparse", "unreadable"])
+def test_windows_directory_privacy_fails_closed(tmp_path, monkeypatch, elevated, case) -> None:
+    path = tmp_path / "state"
+    owner = _ADMINISTRATORS if elevated else _CURRENT
+    descriptor = _cpython_mkdir_0700(path, owner=owner)
+    assert descriptor.dacl is not None
+    if case == "broad":
+        descriptor.dacl.AddAccessAllowedAceEx(2, 0x13, 0x1, _AUTHENTICATED_USERS)
+    elif case == "foreign":
+        descriptor.dacl.AddAccessAllowedAce(2, 0x2, _OTHER_USER)
+    elif case == "null":
+        descriptor.dacl = None
+    elif case == "unsupported":
+        descriptor.dacl.aces.append(((5, 0), 0x1, _CURRENT))
+    elif case == "unreadable":
+        def unreadable(*_args):
+            raise PermissionError("unreadable DACL")
+
+        descriptor.get = unreadable
+    _install_windows(monkeypatch, descriptor, elevated=elevated)
+    metadata = _metadata(directory=True, reparse=case == "reparse")
+
+    if case == "unreadable":
+        with pytest.raises(OSError, match="cannot inspect"):
+            private_access.private_metadata_violation(path, metadata, mode=None)
+    else:
+        violation = "unsafe-reparse" if case == "reparse" else "unsafe-acl"
+        assert private_access.private_metadata_violation(path, metadata, mode=None) == violation
 
 
 def test_inherit_only_owner_rights_ace_is_not_current_user_read(
