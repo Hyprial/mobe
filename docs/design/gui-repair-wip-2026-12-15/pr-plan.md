@@ -15,13 +15,13 @@
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
 | [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | #969 合入 `d5057d910`。双机五组问答及合后 762 项通过，旧包互通 2 项跳过。dev CI 49632705687 首次分片 4 命中 KP-199，重跑该分片通过，已归档。 |
-| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | GUI43 | `feat/gui-user-direct` | #970 修复持续加载，合入 `a2c1c4746`。在 #1008 合入的 `c59869c9e` 上，所有者能打开私聊，另一端的名册缺少 `uidRef`，点击仍无法输入。C01.1 失败，见 [KP-463 双机实测](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev)。 |
+| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | GUI43 | `feat/gui-user-direct` | #970 修复持续加载，合入 `a2c1c4746`。在 `419091481` 上选回原组织，双方均能打开聊天。另一个组织仍缺少 `uidRef`，回程确认未结清。C01.1 失败，见 [KP-463 双机实测](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev2)。 |
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已归档 · #907 合入 `164ea4f29`，两种宽度实测、dev CI 与 Windows 冒烟通过 |
 | [GUI22](#gui22) | P0 · 用两个真实成员验证转交和求助 | [A08.2](../../notes/gui-repair-2026-12-15/README.md#op-a08-2)、[A09.2](../../notes/gui-repair-2026-12-15/README.md#op-a09-2) | GUI20、GUI21 | `test/gui-cell-handoff` | 已归档。#961 定位首跳，#964、#971、#972 已合入。后继 dev `99f2e07c2` 两类入口 6/6 实测通过。消息线另在 #990 修复 KP-464。[两种入口的实测](../../notes/gui-repair-2026-12-15/first-batch.md#reply990)均收到一条明确答复。 |
 | [GUI23](#gui23) | P1 · 授权后原窗口正确恢复登录状态 | [U05.1](../../notes/gui-repair-2026-12-15/README.md#op-u05-1) | 无 | `fix/gui-login-transition` | 已归档 · #950 `f55f5b26a` 合并后原窗口与 221 项通过，后继 #951 相关文件相同，dev CI 与 Windows 通过 |
-| [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | 已归档 · #952 合入 `ceac2ceb7`，本机 37、226、2 项复验，后继 #962 的 dev CI 通过。 |
+| [GUI24](#gui24) | P1 · 授权页未生成时允许安全重试 | [E08.2](../../notes/gui-repair-2026-12-15/README.md#op-e08-2) | 无 | `intg/gui-auth-retry` | #952 合入 `ceac2ceb7`，首次失败重试通过。另复现旧任务只刷新仍卡住，完整升级后两轮拿到新链接。#992 提供取消授权入口。[适用范围及升级记录](../../notes/gui-repair-2026-12-15/first-batch.md#auth-legacy)。 |
 | [GUI25](#gui25) | P1 · 核实组织创建、自动加入及申请开关 | [V06.1](../../notes/gui-repair-2026-12-15/README.md#op-v06-1)、[V07.2](../../notes/gui-repair-2026-12-15/README.md#op-v07-2)、[V08.3](../../notes/gui-repair-2026-12-15/README.md#op-v08-3)、[V13.11](../../notes/gui-repair-2026-12-15/README.md#op-v13-11)、[V13.12](../../notes/gui-repair-2026-12-15/README.md#op-v13-12) | 无 | `fix/gui-org-state` | 已归档 · #954 合入 `223ebf443`，在 `398c6a936` 复验和 dev CI 通过。 |
 | [GUI26](#gui26) | P1 · 刷新组织名册、设备数及准入提示 | [O08.1](../../notes/gui-repair-2026-12-15/README.md#op-o08-1)、[O11.11](../../notes/gui-repair-2026-12-15/README.md#op-o11-11)、[V13.8](../../notes/gui-repair-2026-12-15/README.md#op-v13-8)、[V13.3](../../notes/gui-repair-2026-12-15/README.md#op-v13-3) | 无 | `fix/gui-org-roster` | 已归档 · #957 合入 `c11c1f6ec`，在 `398c6a936` 复验和 dev CI 通过。 |
 | [GUI27](#gui27) | P1 · 新建 Agent 后在新对话中找到它 | [C04.1](../../notes/gui-repair-2026-12-15/README.md#op-c04-1) | 无 | `fix/gui-chat-targets` | 已归档 · #959 合入 `611acdd6c`，新对话复验和 dev CI 通过。 |
@@ -40,7 +40,7 @@
 | [GUI40](#gui40) | P0 · 恢复失败要记到实际成员 | GUI38 的失败对照发现 | 无 | `fix/member-failure-persistence` | #984 已合入 `ee91d6000`。分支 CI 49679563656 和独审通过，分片 1 发现的停止记录误删已修。合入后 227 过，跨机重启与实际成员告警复验通过。同名替换另列 GUI42。 合后 CI 49687586549 分片 2 重跑通过。 |
 | [GUI41](#gui41) | P0 · 恢复失败成员仍对外显示在线 | GUI40 的两节点复验发现 | GUI38 | `fix/retire-failed-member-route` | #985 已合入 `355821083`，独审与分支 CI 通过。分片 4 漏登记告警已补。合入后定向 658 过、1 项不适用。Mac 上实际恢复 1 成功、1 失败，Linux 连读两次均只列本体和健康成员。合后 CI 49682827093 分片 1 重跑通过。 |
 | [GUI42](#gui42) | P0 · 旧告警不得指向新成员 | GUI40 的告警复验发现 | GUI40 | `fix/late-failure-alarm` | #986 合入 `619990d6f`。同名替换等 12 红转绿，独审、分支与 dev CI 49696625612 通过。合后 538 过，两次双节点试验均命中正确指引。 |
-| [GUI43](#gui43) | P0 · 两位用户站内私信与共享历史 | GUI18 的 C01.1 | 无 | `feat/user-direct-conversation` | #989 在 `c0319673b` 留存对照，已留言关闭。#999、#1003、#1006、#1016、#1014、#1013、#1008 均已合入。双方各读回 6 条历史，回程仍为 `pending`。与 GUI18 共用 [C01.1 失败记录](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev)，不重复计数。 |
+| [GUI43](#gui43) | P0 · 两位用户站内私信与共享历史 | GUI18 的 C01.1 | 无 | `feat/user-direct-conversation` | #989 在 `c0319673b` 留存对照，已留言关闭。#999、#1003、#1006、#1016、#1014、#1013、#1008 均已合入。双方各读回 6 条历史，回程仍为 `pending`。与 GUI18 共用 [C01.1 失败记录](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev2)，不重复计数。 |
 | [GUI44](#gui44) | P0 · 转发进程卡住后能自动恢复 | GUI18 复验发现的 KP-160，另计 | 无 | `fix/forwarding-busy-restart` | #1022 `462a0cdfc` 合入 `13ef071bb`。满队列关停、超时和重复关闭 4 项先失败后通过，分支 835 项通过。合入后 67 项通过，真实 v8 侧车停顿 180 秒后第一次重启即恢复。见 [KP-160 复验](../../notes/gui-repair-2026-12-15/first-batch.md#post-1022)。 |
 
 ## 各批交付要求
@@ -240,6 +240,8 @@
 复现代理不可用，核对开始失败后的操作状态和页面提示。区分未发起、结果未知和已提交，关联 #611。
 
 **验收**　确认未提交才可由用户重试一次，取得有效授权页。仍在进行或已提交时恢复同一操作，读状态不重新发码。
+
+**旧版本限制**　#903 的两条评测反馈针对 0.5.6.1 已在等待的旧任务。刷新页面不会重新申请。保留原目录，关闭旧页面和旧后台，将两者一起升级后再打开登录页。两轮均可手动发起新申请。不能仅凭没有地址就自动取消旧操作。见[旧任务复验](../../notes/gui-repair-2026-12-15/first-batch.md#auth-legacy)。
 
 ## 组织与设备
 
