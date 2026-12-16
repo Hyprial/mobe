@@ -175,6 +175,15 @@ GROUP_POST_EXAMPLES = MethodExampleSet(
             },
         ),
         MethodExample(
+            name="withdrawn-feed-source", kind="domain-error",
+            description="a feed continuation cannot add a group message after its source was withdrawn",
+            params=_post_params(feedBlockId=_ASKED),
+            error=MethodExampleError(
+                ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
+                {"conversationId": GROUP_ID, "blockId": _ASKED},
+            ),
+        ),
+        MethodExample(
             name="direct-conversation-id", kind="invalid-params",
             description="only a group id is posted to; a direct send is message.send",
             params=_post_params(conversationId="conversation-1"),

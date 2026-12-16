@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 
+from mobe.core.runtime.ports.interface import TurnRoute
 from mobe.core.runtime.harness.streaming.protocol  import (
     ProgressObservation,
 )
@@ -19,6 +20,42 @@ class _PiTurnOutcome:
     #: text for the generic error path; this field keeps its provenance
     #: distinguishable so logs can name it (card 260).
     provider_error: str | None = None
+    route: TurnRoute | None = None
+
+
+@dataclass(slots=True)
+class _PiRouteChoice:
+    seen: bool = False
+    route: TurnRoute | None = None
+
+    def observe(self, event: Mapping[str, object]) -> None:
+        if event.get("type") == "auto_retry_start" or (
+            event.get("type") in ("agent_end", "compaction_end") and event.get("willRetry") is True
+        ):
+            self.seen = False
+            self.route = None
+            return
+        if event.get("type") != "tool_execution_end" or event.get("toolName") != "harness_route":
+            return
+        repeated, self.seen = self.seen, True
+        self.route = None
+        if repeated or event.get("isError") is not False:
+            return
+        result = event.get("result")
+        if not isinstance(result, dict) or result.get("isError"):
+            return
+        details = result.get("details")
+        route = details.get("route") if isinstance(details, dict) else None
+        if not isinstance(route, dict):
+            return
+        message_id, label, message = route.get("messageId"), route.get("label"), route.get("message")
+        if (
+            isinstance(message_id, str) and message_id.strip()
+            and label in ("done", "ask")
+            and isinstance(message, str) and message.strip()
+        ):
+            self.route = TurnRoute(message_id, label, message)
+
 
 def _bounded(text: object, *, fallback: str) -> str:
     value = str(text).strip() if text is not None else ""

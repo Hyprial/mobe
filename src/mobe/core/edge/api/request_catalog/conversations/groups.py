@@ -77,6 +77,7 @@ from typing import Any
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
+from .blocks import BLOCK_NOT_FOUND_ERROR
 from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, TAGS
 
 JsonObject = dict[str, Any]
@@ -215,6 +216,11 @@ _POST_PARAMS = _params(
         **_STRING, "description": "A current member's id as conversations.get names it.",
     }},
     replyTo={**_STRING, "description": "The messageId of the group message this one answers."},
+    feedBlockId={
+        **_STRING,
+        "description": "For feed replies, require a still-published recap in this group. "
+                       "replyTo must name that recap or a message in its reply thread.",
+    },
     kind={"enum": ["message", "recap"], "description": "Block kind written to the conversation; omitted means message."},
     tags={**TAGS, "description": "Normalized tags attached when posting a recap block."},
 )
@@ -292,7 +298,7 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
     owner="daemon.conversations",
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
-    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, _UNAVAILABLE),
+    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE),
     mode="unary",
     mutates=True,
     retry="never",

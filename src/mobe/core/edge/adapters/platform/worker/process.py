@@ -8,6 +8,7 @@ import socket
 import subprocess
 import threading
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -111,7 +112,7 @@ class AdapterWorkerProcess:
         process: subprocess.Popen[str],
         spec: WorkerLaunchSpec,
         *,
-        ready_fd: int,
+        ready_fd: socket.socket,
         control_socket: socket.socket,
         token: bytes,
         startup_timeout: float,
@@ -222,8 +223,11 @@ class AdapterWorkerProcess:
                 self._state = ONLINE
         except BaseException as error:
             with self._guard:
-                self._state = ERROR
-                self._error = f"{type(error).__name__}: {error}"
+                if self._state == STARTING:
+                    self._state = ERROR
+                    self._error = f"{type(error).__name__}: {error}"
+            with suppress(OSError):
+                self._control_socket.close()
             self._terminate()
         finally:
             try:
@@ -242,7 +246,7 @@ class AdapterWorkerProcess:
         with self._guard:
             if self._expected_close:
                 self._state = CLOSED
-            elif returncode < 0:
+            elif returncode < 0 and self._state != ERROR:
                 self._state = CRASHED
                 self._error = f"native worker terminated by signal {-returncode}"
             elif self._state != ERROR:

@@ -2,6 +2,7 @@ from __future__ import annotations
 import json
 from uuid import NAMESPACE_URL, uuid5
 from mobe.kernel import ipc_errors, parse_user_uri
+from mobe.core.domain.messaging.inbox.correlation import matches_original_send
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     InboxMessage,
@@ -29,10 +30,14 @@ from mobe.core.domain.messaging.inbox.envelope.payload import adopt_payload_enve
 class InboxServiceReceiveMixin:
     @_synchronized
     def receive(
-        self, message: InboxMessage, *, now_ms: int | None = None
+        self, message: InboxMessage, *, now_ms: int | None = None, require_original: bool = False,
     ) -> ReceiveResult:
         now = self._now_ms() if now_ms is None else now_ms
         message = adopt_payload_envelope(message)
+        if require_original and not matches_original_send(self._db, message):
+            return ReceiveResult(
+                message.message_id, accepted=False, acknowledged=False, code="DELIVERY_REJECTED",
+            )
         if _bare_sender(message.sender):
             # Ingress admission gate (Allen B): after the daemon send
             # boundary canonicalizes every sender, a bare (node-shaped)

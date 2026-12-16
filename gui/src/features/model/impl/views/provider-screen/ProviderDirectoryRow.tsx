@@ -8,9 +8,10 @@
  */
 import { useState } from 'react';
 import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../../../client/generated/types';
-import { Button, Dialog, Icon, Switch } from '../../../../../components/primitives';
+import { Button, Icon, Switch } from '../../../../../components/primitives';
 import type { ProviderKeysActions } from '../../use-provider-keys-controller';
 import type { ProviderKeysViewModel, ProviderRowModel } from '../../provider-keys-view-model';
+import { ProviderEditor } from './settings/ProviderEditor';
 import { CredentialRow } from './CredentialRow';
 import { canSwitchTarget, catalogAllows } from './provider-capabilities';
 
@@ -27,49 +28,6 @@ export function ProviderIcon({ icon, initial }: Pick<ProviderRowModel, 'icon' | 
   const src = icon && icons[`/src/assets/magpie/${icon}.svg`];
   if (!src || failed) return <span className="model-provider__initial" aria-hidden="true">{initial}</span>;
   return <img className="model-provider__logo" src={src} alt="" draggable={false} onError={() => setFailed(true)} />;
-}
-
-const modelModes = {
-  all: '供应商列表', selected: '仅所选', best: '每系最新', free: '仅免费', usage: '仅看用量',
-};
-
-function ModelDirectory({ detail }: { readonly detail: NonNullable<ProviderRowModel['detail']> }) {
-  return (
-    <>
-      <section className="provider-models" aria-label="模型">
-        <h3>模型</h3>
-        <div className="provider-models__modes">
-          {Object.entries(modelModes).map(([mode, label]) => mode !== 'free' || detail.mode === 'free'
-            ? <span key={mode} aria-current={detail.mode === mode}>{label}</span>
-            : null)}
-        </div>
-        {detail.models === undefined ? <p>模型列表未知</p> : detail.models.length === 0 ? <p>暂无模型</p> : (
-          <ul className="provider-models__list">
-            {detail.models.map((item) => (
-              <li key={item.id}>
-                <span>{item.on && <Icon name="check" size="sm" />}<strong>{item.id}</strong></span>
-                {item.name !== item.id && <span>{item.name}</span>}
-                <span>{item.noAPI ? '此供应商没有匹配的协议端点' : item.on ? '已选' : '未选'}</span>
-                <span>上下文窗口 {item.context?.toLocaleString('en-US') ?? '未知'}</span>
-                {item.output && <span>最大输出 {item.output.toLocaleString('en-US')}</span>}
-                {item.images && <span>支持图片输入</span>}
-                {item.efforts?.length ? <span>推理档位 {item.efforts.join(' · ')}</span> : null}
-              </li>
-            ))}
-          </ul>
-        )}
-        {detail.unlisted && <p>只通过路由分组使用</p>}
-        {detail.listOff !== undefined && <p>拉取模型列表 · {detail.listOff ? '关闭' : '开启'}</p>}
-      </section>
-      <details className="provider-models">
-        <summary>高级</summary>
-        <h3>回退顺序</h3>
-        {detail.fallback === undefined ? <p>回退顺序未知</p> : detail.fallback.length === 0 ? <p>未配置回退模型</p> : (
-          <ol>{detail.fallback.map((ref, index) => <li key={index}>{ref}</li>)}</ol>
-        )}
-      </details>
-    </>
-  );
 }
 
 export interface ProviderDirectoryRowProps {
@@ -232,7 +190,6 @@ export function ProviderDirectoryRow({
           </Button>
         </div>
       </section>}
-      {detail && <ModelDirectory detail={detail} />}
     </div>
   );
 
@@ -281,12 +238,16 @@ export function ProviderDirectoryRow({
       </div>
       {row.expanded ? (
         detail ? (
-          <Dialog
+          <ProviderEditor
+            key={detail.revision ?? row.provider}
             open={model.dialog === null}
-            title={detail.name}
-            className="provider-editor"
+            detail={detail}
+            directory={catalog?.directory}
+            enabled={new Set(model.providers.filter((item) => item.enabled).map((item) => item.provider))}
+            busy={switchBusy || model.refreshing}
+            onUpdate={writeBlocked || !catalog?.capabilities.some((item) => item.provider === row.provider && item.canSetEnabled)
+              ? undefined : actions.onUpdate}
             onClose={() => actions.onToggle(row.provider)}
-            actions={[{ label: '关闭', onClick: () => actions.onToggle(row.provider) }]}
           >
             <div className="provider-editor__head">
               <ProviderIcon key={row.icon} icon={row.icon} initial={row.initial} />
@@ -299,7 +260,7 @@ export function ProviderDirectoryRow({
               {detail.protocols?.length ? <><dt>协议</dt><dd>{detail.protocols.map((id) => PROTOCOLS[id]).join(' · ')}</dd></> : null}
             </dl>
             {panel}
-          </Dialog>
+          </ProviderEditor>
         ) : panel
       ) : null}
     </li>

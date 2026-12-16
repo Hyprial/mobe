@@ -71,7 +71,7 @@ export interface FailureCopy {
   readonly text: string;
 }
 
-const WRITE_ACTIONS: ReadonlySet<ProviderAction> = new Set(['import-key', 'begin-login', 'callback', 'remove', 'set-enabled']);
+const WRITE_ACTIONS: ReadonlySet<ProviderAction> = new Set(['import-key', 'begin-login', 'callback', 'remove', 'set-enabled', 'update']);
 
 const BY_CODE: Readonly<Record<string, string>> = {
   SERVICE_UNAVAILABLE: PAGE_COPY.serviceError,
@@ -90,6 +90,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'unknown', text: PAGE_COPY.unknown };
   }
   if (code === 'MODEL_CONFIGURATION_CONFLICT') {
+    if (action === 'update') return { kind: 'refresh', text: '供应商状态已变化，请核对最新配置。' };
     if (action === 'remove') {
       return { kind: 'inline', text: '这是正在使用的最后一把 Key。请先启用另一把，再删除它。' };
     }
@@ -102,6 +103,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'inline', text: '这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。' };
   }
   if (code === 'TARGET_NOT_FOUND') {
+    if (action === 'update') return { kind: 'refresh', text: '找不到这个供应商，请刷新列表。' };
     if (action === 'remove') {
       return { kind: 'refresh', text: '这个账号或 Key 已经不存在，列表已刷新。' };
     }
@@ -111,6 +113,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'inline', text: '本机网关不认识这个 provider 名。' };
   }
   if (code === 'INVALID_ARGUMENT' && action === 'callback') return { kind: 'inline', text: PAGE_COPY.badCallbackUrl };
+  if (code === 'INVALID_ARGUMENT' && action === 'update') return { kind: 'inline', text: '请核对所选模型和回退顺序。' };
   if (code === 'INVALID_ARGUMENT' && action === 'set-enabled') return { kind: 'inline', text: '切换目标参数无效，请刷新列表后重试。' };
   const text = BY_CODE[code];
   return { kind: 'inline', text: text ?? `请求没有完成（${code}）。请稍后重试。` };
@@ -127,6 +130,7 @@ export function refusalSubject(action: ProviderAction): string {
     case 'remove': return '删除账号或 Key';
     case 'catalog': return '读取预设服务商目录';
     case 'set-enabled': return '切换启用状态';
+    case 'update': return '更改供应商配置';
     case 'list': return '读取 provider 列表';
   }
 }

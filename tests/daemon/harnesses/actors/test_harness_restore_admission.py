@@ -183,6 +183,34 @@ def test_a_genuinely_broken_harness_is_still_failed(runtime) -> None:
     )
 
 
+@pytest.mark.parametrize("broken", [False, True])
+def test_restore_receipt_observes_the_final_start_state(runtime, broken: bool) -> None:
+    from mobe.core.runtime.harness.runtime.ports import HarnessRestoreCompleted
+
+    launcher = _SlowLauncher(0.01, broken=frozenset({"c00"}) if broken else frozenset())
+    managed = runtime(launcher)
+    observed = threading.Event()
+    snapshots = []
+
+    def capture(event: object) -> None:
+        if isinstance(event, HarnessRestoreCompleted):
+            snapshots.append(managed.status())
+            observed.set()
+
+    managed._actor.subscribe_events(capture)
+    summary = managed.restore(_specs(1))
+    assert observed.wait(2.0)
+    assert (summary.attempted, summary.restored, summary.failed) == (
+        (1, 0, 1) if broken else (1, 1, 0)
+    )
+    (rows,) = snapshots
+    (row,) = rows
+    assert row["running"] is (not broken)
+    assert not row.get("starting")
+    if broken:
+        assert row.get("error")
+
+
 def test_restore_waits_for_settlement_not_a_wallclock_budget() -> None:
     """Restore's wait tracks the fleet's settlement; there is no budget to trip.
 

@@ -33,7 +33,7 @@ import {
   type ConnectionTrigger,
 } from './cell-draft';
 import type { AgentDirectoryRow } from '../api';
-import type { AgentModelConfiguration, AgentModelMode } from '../api/model-binding';
+import type { AgentModelConfiguration, AgentModelHarness, AgentModelMode, HarnessModelPorts } from '../api/model-binding';
 import { connectionSummary, diffGroups, type DiffExtra, type DiffGroup } from './cell-diff';
 import type { ModelEdits } from './model/publication';
 
@@ -49,7 +49,7 @@ export const EDIT_TABS: readonly { readonly id: AgentEditTab; readonly label: st
   { id: 'run', label: '运行' },
 ];
 
-export const HARNESS_KINDS: readonly { readonly id: string; readonly label: string }[] = [
+export const HARNESS_KINDS: readonly { readonly id: AgentModelHarness; readonly label: string }[] = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'pi', label: 'Pi' },
@@ -207,6 +207,7 @@ export interface AgentEditActions {
   readonly onOpenMember?: (ref: string) => void;
   readonly onSetHarnessKind?: (ref: string, kind: string) => void;
   readonly onSetModel?: (ref: string, model: string) => void;
+  readonly readModelChoices?: HarnessModelPorts['readModelChoices'];
   readonly onSetModelMode?: (ref: string, mode: AgentModelMode) => void;
   readonly onSetAdapter?: (ref: string, adapterId: string) => void;
   readonly onSetRoute?: (ref: string, route: string | null) => void;

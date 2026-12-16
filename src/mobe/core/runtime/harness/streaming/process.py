@@ -46,6 +46,9 @@ from mobe.core.runtime.harness.streaming.protocol import (
     _TURN_FAILURE_OBSERVER_QUEUE_MAX,
     _TURN_CONDITION_EVENTS,
     ProgressObservation,
+    project_completion,
+    routed_turn,
+    completed_choice,
     TurnClient,
     TurnClientFactory,
     TurnStartedObserver,
@@ -57,6 +60,18 @@ from mobe.core.runtime.harness.streaming.failure import (
 from mobe.core.runtime.harness.streaming.turn_io import (
     _SequentialTurnIoMixin,
 )
+
+
+def terminal_result(projected: TurnResultProjection) -> HarnessResult:
+    return completed_choice(projected) or HarnessResult(
+        projected.delivery_id,
+        projected.recipient,
+        HarnessResultStatus(projected.status),
+        output=projected.output,
+        error=projected.error,
+        failure_code=projected.failure_code,
+        message_ids=projected.message_ids,
+    )
 
 
 class SequentialTurnProcess(
@@ -309,15 +324,7 @@ class SequentialTurnProcess(
 
         def drain_results(self, limit: int | None = None) -> tuple[HarnessResult, ...]:
             results = tuple(
-                HarnessResult(
-                    result.delivery_id,
-                    result.recipient,
-                    HarnessResultStatus(result.status),
-                    output=result.output,
-                    error=result.error,
-                    failure_code=result.failure_code,
-                    message_ids=result.message_ids,
-                )
+                terminal_result(result)
                 for result in self._turn_runtime.drain_results(limit)
             )
             observer = self._on_turn_completed
@@ -727,14 +734,7 @@ class SequentialTurnProcess(
                             completion_admission = self._turn_runtime.complete_io(
                                 generation=current_fence[0],
                                 version=current_fence[1],
-                                result=TurnResultProjection(
-                                    delivery_id=result.delivery_id,
-                                    recipient=result.recipient,
-                                    status=result.status.value,
-                                    output=result.output,
-                                    error=result.error,
-                                    failure_code=result.failure_code,
-                                ),
+                                result=project_completion(result),
                             )
                             if completion_admission is not PortAdmission.ACCEPTED:
                                 self.last_error = (
@@ -925,6 +925,7 @@ class SequentialTurnProcess(
             self, client: TurnClient, delivery: HarnessDelivery
         ) -> HarnessResult:
             output = ""
+            route = None
             is_error = False
             provider_error: str | None = None
             explicit_failure_code: str | None = None
@@ -934,6 +935,7 @@ class SequentialTurnProcess(
                 value = getattr(message, "result", None)
                 if isinstance(value, str):
                     output = value
+                    route = getattr(message, "route", None)
                     is_error = bool(getattr(message, "is_error", False))
                     candidate = getattr(message, "provider_error", None)
                     provider_error = (
@@ -972,12 +974,10 @@ class SequentialTurnProcess(
                     error=f"{self.label} response ended without a terminal result",
                     failure_code="HARNESS_TRANSIENT_FAILURE",
                 )
-            return HarnessResult(
-                delivery.delivery_id,
-                delivery.recipient,
-                HarnessResultStatus.COMPLETED,
-                output=output,
+            result = HarnessResult(
+                delivery.delivery_id, delivery.recipient, HarnessResultStatus.COMPLETED, output=output
             )
+            return routed_turn(delivery, result, route)
 
 
 # Compatibility name retained for every existing Pi/Claude/Codex/DSH caller.

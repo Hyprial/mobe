@@ -278,7 +278,9 @@ class LoudInbox:
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement:
+        assert delivery_id is None
         attempts = len(
             [s for s in self.settlements.values() if s.message_id == message_id]
         ) + 1

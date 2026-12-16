@@ -13,7 +13,7 @@ import {
   type AgentModelStatus,
   type HarnessModelPorts,
 } from '../../api/model-binding';
-import type { CellDocument } from '../cell-draft';
+import { sameValue, type CellDocument } from '../cell-draft';
 
 export type ModelEdits = Readonly<Partial<Record<string, AgentModelConfiguration>>>;
 
@@ -49,6 +49,7 @@ export async function configurePendingModel(
   readCell: ReadCell,
   active: () => boolean,
   clearRefused: (request: AgentModelConfigureRequest) => void,
+  readMember?: HarnessModelPorts['readMember'],
 ): Promise<ModelPublication> {
   const { name, member } = request;
   const uncertain = { cell, edits, pending: request, problem: { member, text: MODEL_READBACK_REQUIRED } };
@@ -67,7 +68,17 @@ export async function configurePendingModel(
   if (!active() || !modelReceiptConfirmed(receipt, request)) return uncertain;
   try {
     const got = await readCell(name);
-    if (!active() || got.cell.revision !== receipt.cell.revision) return uncertain;
+    if (!active() || got.cell.cellId !== cell.cellId) return uncertain;
+    if (got.cell.revision !== receipt.cell.revision) {
+      if (!readMember || receipt.cell.revision === null || got.cell.revision < receipt.cell.revision
+          || got.cell.params['cell.entry'] !== cell.params['cell.entry']
+          || !sameValue(got.cell.members, cell.members)) return uncertain;
+      const status = await readMember({ name, member, operationId: request.operationId });
+      if (!active() || status.agentId !== receipt.agentId || status.cell.revision !== got.cell.revision
+          || status.binding?.bindingRef !== receipt.binding?.bindingRef
+          || status.binding?.bindingRevision !== receipt.binding?.bindingRevision
+          || !modelReceiptConfirmed(status, request)) return uncertain;
+    }
     const remaining = { ...edits };
     delete remaining[member];
     return { cell: got.cell, edits: remaining };
@@ -113,7 +124,7 @@ export async function publishModelEdits(
     }
     if (request === null) return { cell, edits: remaining, problem: { member, text: MODEL_ID_REQUIRED } };
     track(cell, remaining, request);
-    const result = await configurePendingModel(request, cell, remaining, configureMember, readCell, active, clearRefused);
+    const result = await configurePendingModel(request, cell, remaining, configureMember, readCell, active, clearRefused, readMember);
     if (result.problem) return result;
     cell = result.cell;
     remaining = result.edits;

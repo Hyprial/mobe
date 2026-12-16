@@ -629,6 +629,31 @@ class _RestoreMixin:
             if reason is not None:
                 self._wake_dormant_agent(agent.actor, reason=reason)
 
+    def _retire_failed_member_routes(self) -> None:
+        """Retire only leases acquired at this boot for definitively failed launches."""
+        seeded = getattr(self, "_seeded_member_routes", None)
+        if not seeded:
+            return
+        self._seeded_member_routes = {}
+        try:
+            rows = self._harnesses.status()
+        except Exception as error:
+            self._log("warn", "daemon", "harness.recovery.status_unavailable",
+                      errorType=type(error).__name__)
+            return
+        for row in rows:
+            if row.get("state") != "failed" or row.get("running") is not False or row.get("starting"):
+                continue
+            claim = seeded.get((row.get("runtime"), row.get("name"), row.get("id")))
+            if claim is None:
+                continue
+            actor, token = claim
+            try:
+                self._routes.drop(actor, owner_lease=f"managed:{actor}", expected_resource_token=token)
+            except Exception as error:
+                self._log("warn", "daemon", "harness.recovery.route_drop_failed",
+                          errorType=type(error).__name__)
+
     def _restore_harnesses(self) -> None:
         """Bring back every non-Lark harness this node declared.
 
@@ -702,7 +727,7 @@ class _RestoreMixin:
         # loop (which starts only after restore completes) never reads a
         # half-written set; keyed exactly like the actor keys its records.
         self._readiness_expected = frozenset(
-            f"{spec.harness}:{spec.name}" for spec in declared
+            f"{spec.harness}:{spec.member or spec.name}" for spec in declared
         )
         if not declared:
             self._log(
@@ -747,6 +772,8 @@ class _RestoreMixin:
                 "harness.recovery.failed", declared=len(declared)
             )
             return
+        finally:
+            self._retire_failed_member_routes()
         self._log(
             "info",
             "daemon",

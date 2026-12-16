@@ -124,6 +124,25 @@ async function openMember(page: HTMLElement, name: string) {
 }
 
 describe('organisation manage page', () => {
+  it('refreshes the managed roster after an invitation without sending a membership command', async () => {
+    const names = ['me'];
+    const port = backend({
+      'orgfs.members': (_, params) => ({
+        members: names.map((name) => ({
+          space_id: params.spaceId, user: `user:${name}`, mode: 'rw', added_by: 'user:me', added_at: '2026-12-09T09:30:00Z',
+        })),
+      }),
+    });
+    const page = await openManage(port);
+    const before = writes(port, 'orgfs.members').length;
+    names.push('newcomer');
+    const sheet = await openMember(page, 'newcomer');
+    expect(sheet).toBeInTheDocument();
+    expect(writes(port, 'orgfs.members')).toHaveLength(before + 1);
+    expect(writes(port, 'org.invite')).toEqual([]);
+    expect(writes(port, 'org.remove')).toEqual([]);
+  });
+
   it('keeps the cached page visible and retries the list after a failed re-read', async () => {
     let fail = false;
     const port = backend({ 'org.list': () => {

@@ -19,6 +19,7 @@
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import { createAgentsApi, type AgentsApi } from '../api';
+import { callAgentMethod } from '../api/client';
 import { createRuntimeActionHandler } from '../api/contract-gateway';
 import { createAgentAdapterBindingsFromClient } from '../api/agent-adapter-bindings';
 import { createModelBindingPorts, type HarnessModelPorts } from '../api/model-binding';
@@ -52,7 +53,8 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
   if (create && can('agent.create')) {
     ports.create = async ({ name, cwd }) => {
       const outcome = await create({ name, cwd });
-      return { agentId: outcome.entity.agentId || outcome.actor, actor: outcome.actor };
+      const { agentId, uri, cwd: directory } = outcome.entity;
+      return { agentId: agentId || outcome.actor, actor: outcome.actor, uri, cwd: directory };
     };
   }
   if (rename && can('agent.rename')) {
@@ -60,7 +62,7 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
       await rename(name, displayName);
     };
   }
-  if (start && can('agent.start')) ports.start = (name) => start(name);
+  if (start && can('agent.start')) ports.start = (name, options) => start(name, options);
   if (list && can('agent.list')) ports.list = () => list();
   if (typeof client.adapter?.list === 'function' && can('adapter.list')) {
     const bindings = createAgentAdapterBindingsFromClient(client, access);
@@ -78,10 +80,14 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
   return ports;
 }
 
-function buildPanelPorts(client: GeneratedClient, access: MethodAccess, edit: AgentEditPorts): AgentPanelPorts {
+function buildPanelPorts(client: GeneratedClient, access: MethodAccess, edit: AgentEditPorts, model: HarnessModelPorts): AgentPanelPorts {
   const api: AgentsApi = createAgentsApi(client, access);
   const can = (method: string) => accessRefusal(access, method) === null;
   const ports: { -readonly [K in keyof AgentPanelPorts]: AgentPanelPorts[K] } = {};
+  if (model.readMember) ports.readMember = model.readMember;
+  if (can('targets') && typeof client.targets === 'function') {
+    ports.targets = async () => (await callAgentMethod('targets', client.targets, { kind: 'agent' as const }, access)).targets;
+  }
   if (edit.list) ports.list = edit.list;
   if (edit.cellGet) ports.cellGet = edit.cellGet;
   if (edit.rename) ports.rename = edit.rename;
@@ -109,10 +115,17 @@ export function createAgentPorts(input: AgentPortInput): AgentPorts {
   let ports = byAccess.get(input.methodAccess);
   if (!ports) {
     const edit = buildEditPorts(input.client, input.methodAccess);
+    const choices = input.client.user?.provider?.models;
+    const model: HarnessModelPorts = {
+      ...createModelBindingPorts(input.client.agent?.model, input.methodAccess),
+      ...(typeof choices === 'function' && accessRefusal(input.methodAccess, 'user.provider.models') === null ? {
+        readModelChoices: async (harness, signal) => (await choices({ harness }, { signal })).models,
+      } : {}),
+    };
     ports = {
       edit,
-      panel: buildPanelPorts(input.client, input.methodAccess, edit),
-      model: createModelBindingPorts(input.client.agent?.model, input.methodAccess),
+      panel: buildPanelPorts(input.client, input.methodAccess, edit, model),
+      model,
       drafts: draftStoreFor(input.client),
     };
     byAccess.set(input.methodAccess, ports);

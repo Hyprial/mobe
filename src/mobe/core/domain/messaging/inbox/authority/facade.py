@@ -358,6 +358,7 @@ class DeliveryCustodyFacade:
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement:
         event = self._call(
             SettleHarnessFailureCommand(
@@ -369,6 +370,7 @@ class DeliveryCustodyFacade:
                 max_attempts,
                 backoff_ms,
                 now_ms,
+                delivery_id,
             ),
             HarnessFailureSettled,
         )

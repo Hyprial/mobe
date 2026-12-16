@@ -8895,6 +8895,17 @@
             "summary": "please tag the release"
           },
           {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
+          },
+          {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
             "idempotencyKey": "example-post-release-tag-01",
             "mentions": [
@@ -8909,6 +8920,11 @@
           "conversationId": {
             "description": "The group conversation: its g. id, also the id message.send takes.",
             "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "feedBlockId": {
+            "description": "For feed replies, require a still-published recap in this group. replyTo must name that recap or a message in its reply thread.",
+            "minLength": 1,
             "type": "string"
           },
           "idempotencyKey": {
@@ -9008,6 +9024,30 @@
             "messageId": "177b169b-10bc-5b64-b466-385489614053",
             "ok": true,
             "operationId": "example-post-release-tag-01"
+          }
+        },
+        {
+          "description": "a feed continuation cannot add a group message after its source was withdrawn",
+          "error": {
+            "code": "BLOCK_NOT_FOUND",
+            "data": {
+              "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+            },
+            "message": "this group has no matching published recap"
+          },
+          "kind": "domain-error",
+          "name": "withdrawn-feed-source",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
           }
         },
         {
@@ -19628,6 +19668,7 @@
               ],
               "providers": [
                 {
+                  "canEditModels": true,
                   "fallback": [
                     "group/work"
                   ],
@@ -19636,14 +19677,28 @@
                   "models": [
                     {
                       "context": 8192,
+                      "efforts": [
+                        "low",
+                        "high"
+                      ],
                       "id": "demo",
+                      "imageOverride": false,
+                      "images": false,
                       "name": "Demo",
-                      "on": true
+                      "on": true,
+                      "selectedEfforts": [
+                        "low",
+                        "high"
+                      ]
                     }
                   ],
                   "name": "Example API",
                   "provider": "example",
                   "ready": true,
+                  "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+                  "selected": [
+                    "demo"
+                  ],
                   "subscription": false,
                   "unlisted": false
                 }
@@ -20405,6 +20460,120 @@
         }
       ]
     },
+    "user.provider.models": {
+      "path": "/daemon/request/user.provider.models",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          },
+          {
+            "harness": "pi"
+          }
+        ],
+        "properties": {
+          "harness": {
+            "enum": [
+              "claude",
+              "codex",
+              "pi",
+              "jev"
+            ]
+          }
+        },
+        "required": [
+          "harness"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "harness": "pi"
+          },
+          "result": {
+            "models": [
+              {
+                "id": "group/work",
+                "kind": "group",
+                "name": "Work"
+              },
+              {
+                "context": 8192,
+                "icon": "deepseek-color",
+                "id": "example/demo",
+                "kind": "model",
+                "label": "Example API",
+                "name": "Demo",
+                "provider": "example"
+              }
+            ]
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "harness": "pi"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "harness": "pi"
+          }
+        },
+        {
+          "description": "No selectable models.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {
+            "harness": "pi"
+          },
+          "reason": "The gateway may have no compatible models.",
+          "result": {
+            "models": []
+          }
+        }
+      ]
+    },
     "user.provider.setEnabled": {
       "path": "/daemon/request/user.provider.setEnabled",
       "paramsSchema": {
@@ -20691,6 +20860,483 @@
             "keyId": "sample-key-id",
             "provider": "example",
             "scope": "key"
+          }
+        }
+      ]
+    },
+    "user.provider.update": {
+      "path": "/daemon/request/user.provider.update",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          },
+          {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          },
+          {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          },
+          {
+            "action": "remove",
+            "confirm": true,
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example"
+          },
+          {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          }
+        ],
+        "oneOf": [
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "settings"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "custom"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "secret"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "action": {
+                "const": "remove"
+              }
+            },
+            "required": [
+              "expectedRevision",
+              "confirm"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "confirm"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "custom"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "secret"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "action": {
+                "const": "save"
+              }
+            },
+            "required": [
+              "expectedRevision",
+              "settings"
+            ],
+            "type": "object"
+          },
+          {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "settings"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "confirm"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "required": [
+                    "expectedRevision"
+                  ],
+                  "type": "object"
+                }
+              ],
+              "type": "object"
+            },
+            "properties": {
+              "action": {
+                "const": "create"
+              }
+            },
+            "required": [
+              "custom"
+            ],
+            "type": "object"
+          }
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "save",
+              "remove",
+              "create"
+            ]
+          },
+          "confirm": {
+            "const": true
+          },
+          "custom": {
+            "additionalProperties": false,
+            "properties": {
+              "baseUrl": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "label": {
+                "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "models": {
+                "items": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "protocol": {
+                "enum": [
+                  "chat",
+                  "responses",
+                  "anthropic",
+                  "gemini",
+                  "decide"
+                ]
+              }
+            },
+            "required": [
+              "label",
+              "baseUrl",
+              "models",
+              "protocol"
+            ],
+            "type": "object"
+          },
+          "expectedRevision": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "provider": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 16384,
+            "minLength": 1,
+            "not": {
+              "pattern": "[\\r\\n]",
+              "type": "string"
+            },
+            "type": "string",
+            "writeOnly": true
+          },
+          "settings": {
+            "additionalProperties": false,
+            "properties": {
+              "fallback": {
+                "items": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "enum": [
+                  "all",
+                  "selected",
+                  "usage",
+                  "best",
+                  "free"
+                ]
+              },
+              "models": {
+                "items": {
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "preferences": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "efforts": {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "id": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "images": {
+                      "type": "boolean"
+                    },
+                    "name": {
+                      "maxLength": 512,
+                      "type": "string"
+                    },
+                    "output": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "resetImages": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "unlisted": {
+                "type": "boolean"
+              },
+              "windows": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "maxLength": 512,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "tokens": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "tokens"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "mode",
+              "models",
+              "unlisted",
+              "fallback"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "provider",
+          "action"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "action",
+        "provider"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          },
+          "result": {
+            "action": "save",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
+          }
+        },
+        {
+          "description": "Remove one confirmed entry.",
+          "kind": "success",
+          "name": "remove",
+          "params": {
+            "action": "remove",
+            "confirm": true,
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example"
+          },
+          "result": {
+            "action": "remove",
+            "provider": "example"
+          }
+        },
+        {
+          "description": "Local grant ownership cannot be determined.",
+          "error": {
+            "code": "PROVIDER_STORE_UNAVAILABLE",
+            "data": {
+              "reason": "grant-ledger-unreadable"
+            },
+            "message": "The local grant ledger could not be read."
+          },
+          "kind": "domain-error",
+          "name": "ledger-unavailable",
+          "params": {
+            "action": "save",
+            "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+            "provider": "example",
+            "settings": {
+              "fallback": [],
+              "mode": "selected",
+              "models": [
+                "demo"
+              ],
+              "unlisted": false
+            }
           }
         }
       ]

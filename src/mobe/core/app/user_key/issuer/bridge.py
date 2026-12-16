@@ -144,7 +144,7 @@ def login_user_key_step(
                 issuer=profile.issuer,
                 issue_binding=issue_binding,
                 keys=keys,
-                now=clock(),
+                now=clock,
             )
         except Exception as error:
             _fallback(error)

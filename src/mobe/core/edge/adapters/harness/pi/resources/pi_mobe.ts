@@ -94,6 +94,36 @@ export default function (pi: ExtensionAPI, observer?: BridgeObserver, request = 
     }
   }
 
+  if (!observer && identityFromEnv() !== null) {
+    pi.registerTool({
+      name: "harness_route",
+      label: "Choose a cell connection",
+      description:
+        "For one current Harness Network request, explicitly hand work to the next " +
+        "member on a configured connection. Use done for 完成后交给 or ask for " +
+        "需要帮助时问. Use once, then finish the turn. This stages the decision until " +
+        "the turn succeeds. Do not reply or acknowledge that request yourself. " +
+        "For ordinary completion without a handoff, do not call this tool.",
+      parameters: Type.Object({
+        messageId: Type.String({ description: "Exact messageId of the current request" }),
+        label: Type.Union([Type.Literal("done"), Type.Literal("ask")]),
+        message: Type.String({ description: "Work or question for the next member" }),
+      }),
+      async execute(_toolCallId, { messageId, label, message }) {
+        if (identityFromEnv() === null) return errorResult(UNMANAGED);
+        if (typeof messageId !== "string" || !messageId.trim() ||
+            typeof message !== "string" || !message.trim() ||
+            (label !== "done" && label !== "ask")) {
+          return errorResult("Expected a messageId, a done or ask label and a non-empty message");
+        }
+        return {
+          content: [{ type: "text" as const, text: "Choice staged. Finish the turn to request routing." }],
+          details: { route: { messageId, label, message } },
+        };
+      },
+    });
+  }
+
   pi.registerTool({
     name: "harness_send",
     label: "Harness Send",

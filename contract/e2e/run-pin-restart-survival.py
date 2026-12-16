@@ -100,13 +100,16 @@ def _bind(daemon: IsolatedDaemon, root: Path, name: str, adapter: str) -> dict:
     params["cell.members"] = member_data
     if "cell.entry" not in params and members:
         params["cell.entry"] = members[0]["ref"]
+    member = {"ref": adapter, "role": "adapter"}
+    if member not in members:
+        members.append(member)
     return _cell_apply(
         daemon,
         root,
         name,
         cell,
         {
-            "members": [*members, {"ref": adapter, "role": "adapter"}],
+            "members": members,
             "params": params,
         },
     )
@@ -200,8 +203,11 @@ def main() -> int:
             if bound.get(adapter) != canonical or bound.get(second_adapter) is not None:
                 raise AssertionError(f"binding not visible in adapter list: {bound}")
             reapplied = _bind(daemon, root, AGENT, adapter)
-            if reapplied.get("revision") != 3:
-                raise AssertionError(f"re-apply did not advance the revision: {reapplied}")
+            if (
+                reapplied["cellId"] != applied["cellId"]
+                or reapplied["revision"] != applied["revision"]
+            ):
+                raise AssertionError(f"re-apply changed the cell or revision: {reapplied}")
             if _bound_agents(daemon).get(adapter) != canonical:
                 raise AssertionError("re-apply changed the binding")
 
@@ -241,6 +247,8 @@ def main() -> int:
             fresh_uri = fresh["uri"]
             if fresh_uri == canonical or not fresh_uri.startswith(f"agent:{owner}:{NODE}:a."):
                 raise AssertionError(f"fresh agent did not have a new id: {fresh}")
+            if _bound_agents(daemon).get(adapter) is not None:
+                raise AssertionError("recreated agent inherited the destroyed agent's binding")
             _bind(daemon, root, fresh_name, adapter)
             if _bound_agents(daemon).get(adapter) != fresh_uri:
                 raise AssertionError("recreated agent did not bind")

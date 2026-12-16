@@ -45,6 +45,7 @@ class ReceiveMessageCommand:
     correlation_id: str
     message: InboxMessage
     now_ms: int | None = None
+    require_original: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +116,7 @@ class SettleHarnessFailureCommand:
     max_attempts: int
     backoff_ms: tuple[int, ...]
     now_ms: int | None = None
+    delivery_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

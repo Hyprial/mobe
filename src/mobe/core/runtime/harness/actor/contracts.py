@@ -295,6 +295,7 @@ class _Record:
     restart_after: float | None = None
     last_error: str | None = None
     liveness_binding: object | None = None
+    delivery_member: tuple[str, str] | None = None
     observation_entity_token: str | None = None
     observation_binding_revision: int | None = None
     completed_start: HarnessProcessStarted | None = None

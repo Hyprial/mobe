@@ -51,7 +51,8 @@ from mobe.core.domain.messaging.dispatch.runtime.holds  import HoldRefreshCoordi
 from mobe.core.domain.messaging.dispatch.runtime.progress  import ProgressPublishCoordinator, ProgressPublishProjection
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
 from mobe.core.app.processes.result_settlement  import ResultSettlementCoordinator, SettlementProjection
-from mobe.core.runtime.harness.runtime.ports  import HarnessResultsClaimed
+from mobe.core.runtime.harness import HarnessFailureNotice
+from mobe.core.runtime.harness.runtime.ports import HarnessResultsClaimed
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchStamp
     from mobe.core.domain.messaging.inbox.contracts.api import DeliveryTransport, InboxPort
@@ -94,7 +95,7 @@ class ReconcileSummary:
     inbox_pruned_items: tuple[InboxPruneItem, ...] = ()
     # Harness keys that entered failed this tick (start-failure budget spent);
     # the daemon logs and alarms on them at the serve-loop level.
-    harness_failed: tuple[str, ...] = ()
+    harness_failed: tuple[HarnessFailureNotice | str, ...] = ()
     # Phase-③ disposition reports settled since the last drain.  These are
     # "a disposition happened" events, not state entries like harness_failed:
     # every desired connector leaves exactly one per restore round, and the
@@ -237,7 +238,6 @@ class DaemonEventBridge(
         self._pending_settle_results: dict[str, HarnessResult] = {}
         self._cell_hop_lock = threading.Lock()
         self._active_cell_hops: dict[str, object] = {}
-        self._held_cell_origins: set[str] = set()
         #: Members an accepted managed batch already claimed, keyed only by
         #: actor.  The wrapper's transient turn id is never a settlement key.
         self._batch_claims: dict[str, tuple[str, ...]] = {}
@@ -545,7 +545,9 @@ class DaemonEventBridge(
             with self._cadence_results_lock:
                 availability_notices = self._completed_availability_notices
                 self._completed_availability_notices = 0
-        drain_failed = getattr(self.harnesses, "drain_failed_events", None)
+        drain_failed = getattr(self.harnesses, "drain_failure_notices", None)
+        if not callable(drain_failed):
+            drain_failed = getattr(self.harnesses, "drain_failed_events", None)
         failed = drain_failed() if callable(drain_failed) else ()
         drain_readiness = getattr(self.harnesses, "drain_readiness_reports", None)
         readiness_reports = (

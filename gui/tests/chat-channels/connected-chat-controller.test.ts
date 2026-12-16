@@ -53,6 +53,53 @@ function listing(...rows: ReadonlyArray<readonly [conversationId: string, peer: 
   });
 }
 
+test('a picker opened after the first targets read does not miss a new Agent while the sidebar is loading', async () => {
+  let finish!: () => void;
+  const delay = new Promise<void>(resolve => { finish = resolve; });
+  const targets = vi.fn(async () => [row(OTHER)]).mockResolvedValueOnce([row(TARGET)]);
+  const controller = new ConnectedChatController({
+    targets, query: async () => { await delay; return []; }, history: async () => ({ entries: [], nextCursor: null }),
+  });
+  const first = controller.start();
+  await Promise.resolve();
+  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([TARGET]);
+  const picker = controller.refreshTargets();
+  finish();
+  await Promise.all([first, picker]);
+  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([OTHER]);
+});
+
+test('a later picker visit wins even when the first refresh returns last', async () => {
+  let settle!: (rows: ReturnType<typeof row>[]) => void;
+  const slow = new Promise<ReturnType<typeof row>[]>(resolve => { settle = resolve; });
+  const targets = vi.fn(async () => [row(TARGET)]).mockResolvedValueOnce([row(TARGET)])
+    .mockReturnValueOnce(slow).mockResolvedValueOnce([row(OTHER)]);
+  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  await controller.start();
+  controller.setDraft(TARGET, '尚未发送');
+  const first = controller.refreshTargets();
+  await controller.refreshTargets();
+  settle([row(TARGET)]);
+  await first;
+  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([OTHER]);
+  expect(controller.getSnapshot().drafts[TARGET]).toBe('尚未发送');
+  expect(controller.getSnapshot().targetRefresh).toBeUndefined();
+});
+
+test('a previous picker refresh cannot replace a retried directory with an error', async () => {
+  let fail!: (reason: Error) => void;
+  const slow = new Promise<ReturnType<typeof row>[]>((_, reject) => { fail = reject; });
+  const targets = vi.fn(async () => [row(OTHER)]).mockResolvedValueOnce([row(TARGET)]).mockReturnValueOnce(slow);
+  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  await controller.start();
+  const pending = controller.refreshTargets();
+  await controller.retry();
+  fail(new Error('old visit failed'));
+  await pending;
+  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([OTHER]);
+  expect(controller.getSnapshot().targetRefresh).toBeUndefined();
+});
+
 function memoryStorage(initial: Record<string, string> = {}) {
   const values = new Map<string, string>(Object.entries(initial));
   const storage: ChatSendStorage = {

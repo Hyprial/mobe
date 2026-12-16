@@ -97,10 +97,14 @@ export interface OrgSwitcherController {
 }
 
 export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean): OrgSwitcherController {
-  const { snapshot } = useOrgDomain();
+  const { gateway, snapshot } = useOrgDomain();
+  const rows = orgSwitcherRows(snapshot, shell.currentOrgId);
   return {
-    rows: orgSwitcherRows(snapshot, shell.currentOrgId),
+    rows,
     onSelect: (orgId) => {
+      if (snapshot.status === 'ready' && rows.some((row) => row.current && row.id === orgId)) {
+        void gateway.refresh(orgId);
+      }
       shell.setCurrentOrgId(selectionFor(orgId, snapshot));
       shell.closePopover();
     },

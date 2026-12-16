@@ -261,23 +261,23 @@ class AbiEngine:
             return AdmissionResult.CLOSED
         admission = _ADMISSION.get(code, AdmissionResult.CLOSED)
         if admission is AdmissionResult.ACCEPTED:
-            trace_admission(lambda: self._still_queued(record))
+            trace_admission(lambda: self._delivery_pending(record))
         return admission
 
-    def _still_queued(self, record: _Record) -> bool:
-        """Whether this actor still has an undelivered command in the engine.
+    def _delivery_pending(self, record: _Record) -> bool:
+        """Keep an admitted completion covered through its handler's turn.
 
-        ABI v1 reports queue depth per actor, not per command, so a queued
-        sibling keeps the probe true; the lane retries once the queue drains.
+        ABI v1 reports per-actor counts, so sibling commands can defer
+        redelivery of an unacknowledged completion until the actor is idle.
         """
 
         try:
-            _, _, queued, _, _ = self._native.snapshot(
+            _, _, queued, in_flight, _ = self._native.snapshot(
                 record.handle.actor_id, record.handle.name
             )
         except Exception:
             return False
-        return bool(queued)
+        return bool(queued or in_flight)
 
     def ask(self, handle: ActorHandle, command: object, timeout: float) -> object:
         record = self._serial(handle)

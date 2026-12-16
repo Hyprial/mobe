@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import base64
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from mobe.core.app.user_key.issuer import bridge
 from mobe.core.app.user_key.issuer.login import (
     ensure_login_binding,
     ensure_login_user_key_and_binding,
@@ -75,6 +77,35 @@ def test_login_binding_verifies_stores_and_marks_the_key_bound(tmp_path, issuer,
     assert result.state == "verified"
     assert result.public_key == record.public_key
     assert result.anchor_ref["revocationSeq"] == 1
+
+
+@pytest.mark.parametrize(("start", "receipt", "expected"), [
+    (999.99, 1000, "bound"),
+    (1000, 1000 + 86400, "unbound"),
+])
+def test_login_checks_signed_documents_at_receipt(
+    tmp_path, issuer, home_and_device, monkeypatch, start, receipt, expected,
+):
+    home, device = home_and_device
+    state_dir = tmp_path / "state"
+    store, record = _record(home, state_dir, device)
+    now = start
+
+    def issue_binding(**kwargs):
+        nonlocal now
+        now = receipt
+        return {"binding": _binding_token(issuer, record), "revocations": _revocations(issuer)}
+
+    monkeypatch.setattr(bridge, "user_key_binding", lambda *a, **kw: (issue_binding, lambda: issuer.keys))
+    step = bridge.login_user_key_step(
+        identity_factory=lambda: SimpleNamespace(close=lambda: None),
+        profile_resolver=lambda home: SimpleNamespace(issuer=ISSUER, client_id="mobe"),
+        transport=object(),
+        clock=lambda: now,
+    )
+
+    assert step(home, state_dir, OWNER, device)["state"] == expected
+    assert store.load_for_signing().state == expected
 
 
 def test_login_binding_failure_stays_unbound_and_does_not_mark(tmp_path, issuer, home_and_device):

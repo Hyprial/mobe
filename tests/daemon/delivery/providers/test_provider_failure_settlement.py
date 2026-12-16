@@ -288,6 +288,109 @@ def test_a_vendor_context_limit_rejection_is_named_for_what_it_is() -> None:
     )
 
 
+def test_duplicate_step_failure_survives_authority_reopen_and_a_new_execution(tmp_path: Path) -> None:
+    db = tmp_path / "inbox.sqlite3"
+    message = _message("lost-step-receipt")
+
+    def settle(authority, step, now):
+        return authority.settle_harness_failure(
+            ACTOR, message.message_id, "HARNESS_TRANSIENT_FAILURE",
+            permanent=False, max_attempts=3, backoff_ms=(100, 250),
+            delivery_id=step, now_ms=now,
+        )
+
+    inbox = _inbox(db)
+    try:
+        assert inbox.receive(message, now_ms=1).acknowledged
+        first = settle(inbox, "step-a", 2)
+        assert first.attempts == 1
+    finally:
+        inbox.close()
+    inbox = _inbox(db)
+    try:
+        assert settle(inbox, "step-a", 231) == first
+        assert len(inbox.harness_failure_attempts(message.message_id)) == 1
+        other = settle(inbox, "step-b", 277)
+        assert other.attempts == 2 and not other.terminal
+        assert settle(inbox, "step-b", 389) == other
+        assert settle(inbox, "step-a", 421) == other
+        assert inbox.harness_failure_settlement(message.message_id) == other
+        assert len(inbox.harness_failure_attempts(message.message_id)) == 2
+        final = settle(inbox, "step-c", 612)
+        assert final.attempts == 3 and final.terminal
+        assert settle(inbox, "step-c", 693) == final
+        assert len(inbox.harness_failure_attempts(message.message_id)) == 3
+    finally:
+        inbox.close()
+
+
+def test_legacy_failure_attempts_are_preserved_and_unkeyed_calls_still_count(tmp_path: Path) -> None:
+    db = tmp_path / "legacy.sqlite3"
+    message = _message("legacy-step")
+    with sqlite3.connect(db) as legacy:
+        legacy.execute(
+            """CREATE TABLE harness_failure_attempts (
+                   message_id TEXT NOT NULL, cycle INTEGER NOT NULL, attempt INTEGER NOT NULL,
+                   failure_code TEXT NOT NULL, permanent INTEGER NOT NULL, failed_at_ms INTEGER NOT NULL,
+                   PRIMARY KEY(message_id, cycle, attempt))"""
+        )
+        legacy.execute(
+            "INSERT INTO harness_failure_attempts VALUES (?, 1, 1, 'CONTEXT_EXHAUSTED', 1, 2)",
+            ("prior",),
+        )
+    legacy.close()
+    inbox = _inbox(db)
+    try:
+        assert len(inbox.harness_failure_attempts("prior")) == 1
+        assert inbox.receive(message, now_ms=3).acknowledged
+        for expected in (1, 2):
+            failure = inbox.settle_harness_failure(
+                ACTOR, message.message_id, "HARNESS_TRANSIENT_FAILURE",
+                permanent=False, max_attempts=4, backoff_ms=(100,), now_ms=expected * 200,
+            )
+            assert failure.attempts == expected
+        for now in (601, 705):
+            failure = inbox.settle_harness_failure(
+                ACTOR, message.message_id, "HARNESS_TRANSIENT_FAILURE",
+                permanent=False, max_attempts=4, backoff_ms=(100,), now_ms=now,
+                delivery_id="new-step",
+            )
+            assert failure.attempts == 3 and not failure.terminal
+        assert len(inbox.harness_failure_attempts(message.message_id)) == 3
+    finally:
+        inbox.close()
+
+
+def test_old_step_cannot_charge_a_reused_message_after_its_dedup_window(tmp_path: Path) -> None:
+    import pytest
+
+    inbox = _inbox(tmp_path / "reused.sqlite3")
+    message = _message("reused-message")
+
+    def settle(step, now):
+        return inbox.settle_harness_failure(
+            ACTOR, message.message_id, "HARNESS_TRANSIENT_FAILURE",
+            permanent=False, max_attempts=3, backoff_ms=(100,), delivery_id=step, now_ms=now,
+        )
+
+    try:
+        assert inbox.receive(message, now_ms=1).acknowledged
+        assert settle("old", 2).cycle == 1
+        assert inbox.ack(ACTOR, message.message_id).acknowledged
+        assert inbox.receive(_message(message.message_id), now_ms=90_000_000).acknowledged
+        with pytest.raises(KeyError):
+            settle("old", 90_000_001)
+        assert inbox.harness_failure_settlement(message.message_id) is None
+        fresh = settle("fresh", 90_000_002)
+        assert fresh.cycle == 2 and fresh.attempts == 1
+        with pytest.raises(KeyError):
+            settle("old", 90_000_003)
+        assert inbox.harness_failure_settlement(message.message_id) == fresh
+        assert len(inbox.harness_failure_attempts(message.message_id)) == 2
+    finally:
+        inbox.close()
+
+
 def test_context_exhaustion_is_terminal_on_the_first_delivery_attempt(
     tmp_path: Path,
 ) -> None:

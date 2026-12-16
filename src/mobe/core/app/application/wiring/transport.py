@@ -794,6 +794,7 @@ class _WiringTransportMixin:
             # subscriber.  The actor endpoints below (and interactive-route
             # endpoints) deliberately do not pass progress_node.
             progress_node=self.node_id,
+            bound_uid=self._bound_inbox_uid,
             consume_fetch_receipts=True,
         )
         # One status queryable serves the whole node: terminal records are
@@ -854,7 +855,7 @@ class _WiringTransportMixin:
             # owner of harness routes.  Keeping the legacy runtime registrar
             # here would recreate a second route/liveliness authority.
             harness_actor_registrar=None,
-            harness_actor_uri=self._canonical_harness_uri,
+            harness_actor_uri=self._harness_inbox_address,
             harness_read_keys=self._harness_consumer_read_keys,
             recipient_read_keys=self._consumer_read_keys,
             official_actor_uri=self._canonical_interactive_actor,

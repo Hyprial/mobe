@@ -176,7 +176,9 @@ class DeliveryCustodyLifecycleMixin:
                     code="SENDER_NOT_CANONICAL",
                 )
             else:
-                result = self._service.receive(command.message, now_ms=command.now_ms)
+                result = self._service.receive(
+                    command.message, now_ms=command.now_ms, require_original=command.require_original,
+                )
                 if result.accepted:
                     self._origin_claims.forget_origin(command.message.message_id)
                 self._stage_pending_link_notices()
@@ -282,6 +284,7 @@ class DeliveryCustodyLifecycleMixin:
                     max_attempts=command.max_attempts,
                     backoff_ms=command.backoff_ms,
                     now_ms=command.now_ms,
+                    delivery_id=command.delivery_id,
                 )
             except KeyError:
                 self._publish_missing(command.correlation_id, command.message_id)

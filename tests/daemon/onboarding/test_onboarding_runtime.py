@@ -25,6 +25,7 @@ from mobe.identity import (
     IdentityBegin,
     IdentityPublicState,
     IdentitySnapshot,
+    IdentityWorkerError,
     IdentityTransactionBusy,
     IdentityTransactionLock,
     read_identity_snapshot,
@@ -298,6 +299,98 @@ def test_committed_worker_without_matching_settings_never_authenticates(tmp_path
             runtime.poll_authentication(surface=_surface())
         assert runtime.phase == "authenticating"
         assert BootstrapRecord.read(home / "state").phase == "authenticating"
+    finally:
+        runtime.close()
+
+
+@pytest.mark.parametrize(
+    "code, details",
+    [
+        ("ISSUER_UNREACHABLE", {"dispatched": True}),
+        ("ISSUER_UNREACHABLE", {"outcome": "unknown"}),
+        ("ISSUER_UNREACHABLE", {"credentialCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"settingsCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"identityCommitted": True}),
+        ("ISSUER_UNREACHABLE", {"owner": OWNER}),
+        ("ISSUER_UNREACHABLE", {"outcome": "committed"}),
+        ("ISSUER_UNREACHABLE", {"outcome": "not_executed", "dispatched": True}),
+        ("UNRECOGNIZED_BEGIN", {"outcome": "not_executed"}),
+    ],
+)
+def test_uncertain_begin_is_never_projected_as_an_unstarted_login(tmp_path, code, details):
+    home = tmp_path / "home"
+    home.mkdir()
+    failure = IdentityWorkerError(code, "private path", details)
+    fake = FakeIdentity(begin_errors=[failure])
+    runtime = _admit(home, fake)
+    try:
+        with pytest.raises(IdentityWorkerError):
+            _begin(runtime)
+        (record,) = runtime.visible(CallContext(
+            surface=_surface(), phase="bootstrap", caller="local-bootstrap"
+        ))
+        assert record.state == "unknown"
+        assert not record.cancelable
+        assert record.error is None
+        with pytest.raises(BootstrapError) as replay:
+            _begin(runtime)
+        assert replay.value.code == BOOTSTRAP_OPERATION_CONFLICT
+        assert fake.begins == []
+    finally:
+        runtime.close()
+
+
+def test_begin_error_after_public_identity_changed_cannot_offer_a_retry(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+
+    class ChangedIdentity(FakeIdentity):
+        def begin(self, **kwargs):
+            _write_identity(home)
+            raise IdentityWorkerError("ISSUER_UNREACHABLE", "private path")
+
+    runtime = _admit(home, ChangedIdentity())
+    try:
+        with pytest.raises(IdentityWorkerError):
+            _begin(runtime)
+        (record,) = runtime.visible(CallContext(
+            surface=_surface(), phase="bootstrap", caller="local-bootstrap"
+        ))
+        assert record.state == "unknown"
+        with pytest.raises(BootstrapError):
+            runtime.begin_authentication(
+                surface=_surface(),
+                intent="login",
+                operation_key="login-key-0000002",
+                operation_id="op-auth-0002",
+                profile=PROFILE,
+            )
+    finally:
+        runtime.close()
+
+
+def test_begin_succeeded_but_phase_publish_failed_does_not_resend(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    fake = FakeIdentity()
+    runtime = _admit(home, fake)
+
+    def unavailable(phase):
+        assert phase == "authenticating"
+        raise OSError("phase write failed")
+
+    monkeypatch.setattr(runtime, "_set_phase", unavailable)
+    try:
+        with pytest.raises(OSError):
+            _begin(runtime)
+        (record,) = runtime.visible(
+            CallContext(surface=_surface(), phase="bootstrap", caller="local-bootstrap")
+        )
+        assert record.state == "unknown"
+        assert fake.closed
+        with pytest.raises(BootstrapError):
+            _begin(runtime)
+        assert len(fake.begins) == 1
     finally:
         runtime.close()
 

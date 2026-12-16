@@ -41,7 +41,7 @@ def test_prepare_retire_rejects_stale_target(tmp_path, case):
 
 
 def test_retire_unknown_replays_frozen_target_without_cleanup(tmp_path):
-    with LoopbackAuthority([], max_sessions=3) as server:
+    with LoopbackAuthority([], max_sessions=3, followup_accept_timeout=None) as server:
         c = connect_context(tmp_path, server)
 
         def lost(request):
@@ -66,13 +66,23 @@ def test_retire_unknown_replays_frozen_target_without_cleanup(tmp_path):
         old = w.read()
         h = w.prepare_retire(str(uuid4()))
         before = inventory(tmp_path)
-        with pytest.raises(TransportClientError):
+        with pytest.raises(TransportClientError) as first:
             w.retire_remote(h)
+        observed = (
+            first.value.code,
+            first.value.outcome,
+            server.observation.connections,
+            request_count(server),
+        )
+        assert observed == ("TRANSPORT_RESPONSE_UNKNOWN", "UNKNOWN", 2, 2), observed
+        assert c.current.state == "retired"
         with pytest.raises(TailnetCredentialError):
             w.prepare_retire(str(uuid4()))
         assert w.operation_status(h)["remoteOutcome"] == "UNKNOWN"
         result = w.retire_remote(h)
         assert result["remoteEnforcementState"] == "pending"
+        counts = server.observation.connections, request_count(server)
+        assert counts == (3, 3)
         assert request_hash(server, 1) == request_hash(server, 2)
         body = json.loads(server.observation.requests[2].split(b"\r\n\r\n", 1)[1])
         assert body["bindingId"] == old.binding_id

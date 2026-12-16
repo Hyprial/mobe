@@ -58,6 +58,8 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
 3. 逐个核对本轮返回的 run ID、仓库、工作流、dev 分支、事件、被测 SHA 和成功结论。按新到旧检查 dev push gate，只取提交包含候选且结论为 `success` 或 `failure` 的第一条。跳过取消、进行中及无裁决的记录。若尚无覆盖候选的裁决，编排器每分钟复查，最多等待 45 个间隔。遇到覆盖候选的失败立即停止，不等待下一次成功。四项全 PASS 才派发 `release-nightly-promote.yml`，传入 SHA、本轮三项 ID 和 `dry_run=false`。准入作业按同一规则即时复核最新裁决和本轮三项运行。三项派发中任一取消、缺证、等待超时、读取失败或红灯均停止晋升，摘要记录失败项，禁止用同一 SHA 的旧绿灯替代。
 4. 只有晋升作业使用 release App 令牌写标签。保留 stable 保底、只快进和 lease 检查。按读回的 nightly SHA 派发 `wheel-release.yml`，先 stage，再绑定产物发布。检查晋升摘要、发布 run 和公网清单，标签本身只能证明 Git 指针状态。
 
+若 wheel stage 失败，晋升器只在所有异常作业都因 GitHub 未分配托管 runner 而取消时自动恢复。它核对该次尝试的完整作业列表、未启动状态和 GitHub 失败注解，只在原 run 上重跑失败作业，最多追加三次。任何测试失败、人工取消、证据不明或尝试编号异常都会停止发布。成功后按最终尝试的 run ID、attempt、artifact ID 和 `SHA256SUMS` 摘要绑定全部五个 wheel，不再推进标签。仅晋升器的 publish 作业增加 `checks: read` 用于读取注解。
+
 维护者用 `gh workflow run nightly-auto.yml --ref dev -f dry_run=true` 演练，默认值为 true。演练会运行三项真实检查和准入，跳过写标签和发包。显式传 `dry_run=false` 可执行完整链路。单独运行 `nightly-full.yml` 仍可按选定 ref 验证全量，不触发晋升。
 
 若标签已移动但发包失败，保留失败 run ID，先排查在途发布和目标清单。确认可恢复后用 `gh workflow run release-nightly-promote.yml --ref dev -f sha="$SHA" -f dry_run=true` 查询原候选。直接派发未指定证据 ID 时查历史证据，必须核读四项结论，`NOT-READY` 也可能以零退出。核实后将该命令的 `dry_run` 改为 false 补发。禁止回滚标签。历史见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)。

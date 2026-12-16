@@ -12,7 +12,7 @@
  *   notifications for ordinary member agent application vs manager approval (without granting permissions),
  *   and unavailable notifications when group title/avatar edit ports are absent.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
@@ -75,7 +75,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const org = useOrgDomain();
   const { controller, snapshot } = useSharedGroupAdmin(capabilities.groupAdmin, report);
   const [requestedView, setView] = useState<GroupPanelModel['view']>(input.startAdding ? 'add' : 'members');
-  const canAdd = Boolean(controller) && snapshot.groups[id]?.detail?.canManageMembers === true && canCall('conversations.members.add');
+  const entry = snapshot.groups[id];
+  const detail = entry?.status === 'ready' ? entry.detail : undefined;
+  const canAdd = Boolean(controller) && detail?.canManageMembers === true && canCall('conversations.members.add');
   const view = requestedView === 'add' && !canAdd ? 'members' : requestedView;
   const [draft, setDraft] = useState<string | null>(null);
   const [addQuery, setAddQuery] = useState('');
@@ -87,12 +89,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     if (view === 'add') addView.current = Symbol();
     return () => { addView.current = null; };
   }, [controller, id, view]);
-  useEffect(() => {
-    if (controller) void controller.ensureMembersLoaded(id, { requireManagementPermission: true });
+  useLayoutEffect(() => {
+    if (controller) void controller.loadMembers(id);
   }, [controller, id]);
 
-  const entry = snapshot.groups[id];
-  const detail = entry?.detail;
   const title = useGroupTitle(ports?.setTitle, id);
   const shownTitle = title.state.title ?? detail?.title ?? id;
   const members = useMemo(() => detail?.members ?? [], [detail]);
@@ -258,8 +258,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   };
 
   const status: GroupPanelModel['status'] = !controller ? 'error'
-    : !entry || (entry.status === 'loading' && !detail) ? 'loading'
-      : entry.status === 'error' && !detail ? 'error' : 'ready';
+    : entry?.status ?? 'loading';
 
   const model: GroupPanelModel = {
     id,

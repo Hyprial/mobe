@@ -3,8 +3,8 @@ export {
   ConnectedChatController,
   type ConnectedChatPort,
   type ConnectedChatSnapshot,
-  useConnectedChat,
 } from './impl/connected-chat';
+export { useConnectedChat } from './impl/use-connected-chat';
 export {
   type ConversationHead,
   type ConversationKind,
@@ -17,6 +17,7 @@ export {
   createMessageReadApi,
   createMessageReadApiFromClient,
 } from './impl/message-read-api';
+export type { RecapDraft } from './impl/composer-draft';
 export {
   EMPTY_GROUP_CHAT_SNAPSHOT,
   GroupChatController,

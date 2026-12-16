@@ -248,17 +248,13 @@ class _DesiredBehavior:
         if batch is None or key not in batch.pending:
             return
         record = self._records.get(key)
-        expected_member = (
-            record.spec.member or record.spec.name if record is not None else None
-        )
-        expected_harness = record.spec.harness if record is not None else key.split(":", 1)[0]
-        expected_name = record.spec.name if record is not None else key.split(":", 1)[1]
         committed = (
             completion.result is True
+            and record is not None
             and any(
-                spec.harness == expected_harness
-                and spec.name == expected_name
-                and (spec.member or spec.name) == expected_member
+                spec.harness == record.spec.harness
+                and spec.name == record.spec.name
+                and (spec.member or spec.name) == (record.spec.member or record.spec.name)
                 and spec.status == "failed"
                 for spec in completion.snapshot.harnesses
             )
@@ -278,7 +274,7 @@ class _DesiredBehavior:
             and self._is_failed(record)
         ):
             if not record.suppress_failure_alarm:
-                self._failed_events.append(key)
+                self._queue_failure_notice(key, record)
             self._report_readiness(key, "failed")
         self._settle_restore_key(batch_id, key, success=False)
         return
@@ -628,6 +624,7 @@ class _DesiredBehavior:
 
     def _emit_event(self, event: object) -> None:
         if isinstance(event, HarnessRestoreCompleted):
+            self._publish()
             if self._persistence is not None and self._durable_restore_settlements:
                 result = event.result
                 self._persist_desired(
@@ -688,7 +685,10 @@ class _DesiredBehavior:
                     else _launch_spec(request.payload.spec)
                 )
                 if (
-                    (confirmed_spec.harness == "claude" or (confirmed_spec.harness in {"pi", "codex"} and not confirmed_spec.headless))
+                    (
+                        confirmed_spec.harness in {"claude", "pi"}
+                        or (confirmed_spec.harness == "codex" and not confirmed_spec.headless)
+                    )
                     and record is not None and record.process is not None
                 ):
                     native_ref = getattr(record.process, "session_ref", None)

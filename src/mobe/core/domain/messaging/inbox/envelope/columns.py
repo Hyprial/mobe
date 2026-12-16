@@ -111,6 +111,7 @@ def stored_message(row: sqlite3.Row) -> InboxMessage:
         created_at_ms=int(row["created_at_ms"]),
         expires_at_ms=None if expires_at_ms is None else int(expires_at_ms),
         origin_node=None if origin_node is None else str(origin_node),
+        reply_device=_column(row, "reply_device"),
         summary=None if summary is None else str(summary),
         **envelope_fields(row),
     )

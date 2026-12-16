@@ -351,6 +351,62 @@ def test_completion_waits_in_a_restarting_owner_mailbox_without_duplicates():
         assert engine.drain(None, 1.0).complete
 
 
+def test_admission_probe_covers_a_dequeued_completion_until_the_handler_returns():
+    from mobe.core.engine import ActorSpec
+    from mobe.core.engine.contracts import close_admission_trace, open_admission_trace
+    from mobe.core.engine.effects import EffectCompleted
+    from mobe.core.engine.port import create_engine
+
+    entered, release = threading.Event(), threading.Event()
+
+    def handle(command):
+        entered.set()
+        assert release.wait(2)
+
+    engine = create_engine()
+    owner = engine.spawn(ActorSpec(name="handling-owner", handler_factory=lambda: handle))
+    try:
+        open_admission_trace()
+        try:
+            admission = engine.tell(owner, EffectCompleted("op", 1))
+        finally:
+            pending = close_admission_trace()
+        assert admission is AdmissionResult.ACCEPTED
+        assert entered.wait(1)
+        snapshot = engine.snapshot(owner)
+        assert (snapshot.queued, snapshot.in_flight) == (0, 1)
+        assert pending is not None and pending()
+    finally:
+        release.set()
+        assert engine.drain(None, 1).complete
+
+
+def test_acknowledgement_during_admission_probe_prevents_redelivery():
+    from mobe.core.engine.contracts import trace_admission
+
+    offers = []
+    settled = threading.Event()
+
+    def complete(event):
+        offers.append(event.operation_id)
+
+        def probe():
+            assert lane.acknowledge(event.operation_id, event.generation)
+            settled.set()
+            return False
+
+        trace_admission(probe)
+        return AdmissionResult.ACCEPTED
+
+    lane = EffectLane(name="ack-during-probe", execute=lambda value: value, complete=complete)
+    try:
+        assert lane.submit(EffectRequest("op", 1, 42)) is AdmissionResult.ACCEPTED
+        assert settled.wait(1)
+    finally:
+        assert lane.close(1)
+    assert offers == ["op"]
+
+
 def test_owner_gone_dead_letters_once_and_settles_the_token():
     from mobe.core.engine.effects import OwnerGone
 

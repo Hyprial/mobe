@@ -78,7 +78,13 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     assert.equal(await main.getByText(org, { exact: false }).count(), 0);
     assert.deepEqual(await orgTabNames(page), ['概览', '成员', '子组织', '机器', '文件', '邀请']);
 
+    const priorMembers = app.answered('orgfs.members').length;
     const members = await tabPanel(page, 'members');
+    await waitFor(async () => app.answered('orgfs.members').length > priorMembers, 'fresh member list', 10_000);
+    assert.equal(app.sent('orgfs.members').at(-1).params.spaceId, rootSpaceId);
+    const roster = await ipcCall(daemon.socketPath, 'orgfs.members', { spaceId: rootSpaceId });
+    assert.equal(roster.members.length, 2);
+    assert.deepEqual(app.answered('orgfs.members').at(-1).body.result.members, roster.members);
     await members.getByText(account).waitFor();
     await waitFor(async () => /所有者 · 我/.test(await members.innerText()), 'owner row', 10_000);
     assert.match(await members.innerText(), new RegExp(OWNER));
@@ -87,7 +93,14 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     await subOrgs.getByText(sub).waitFor();
     assert.match(await subOrgs.innerText(), /负责人/);
 
+    const priorLists = app.answered('org.list').length;
+    const priorDirectories = app.answered('org.network').length;
     const machines = await tabPanel(page, 'machines');
+    await waitFor(async () => app.answered('org.list').length > priorLists &&
+      app.answered('org.network').length > priorDirectories, 'fresh machine directory', 10_000);
+    assert.equal(app.sent('org.network').at(-1).params.org, org);
+    assert.equal(app.answered('org.network').at(-1).status, 200);
+    assert.equal(app.sent('org.use').length, 0);
     await machines.getByText('还没有机器记录。').waitFor();
 
     const files = await tabPanel(page, 'files');
@@ -128,6 +141,29 @@ test('org-surfaces: the seeded organisation reads back on every tab, removal and
     assert.equal(await page.getByText(/已加入组织/).count(), 0, 'no joined state');
     const orgsAfter = (await ipcCall(daemon.socketPath, 'org.list', {})).orgs.map((row) => row.org).sort();
     assert.deepEqual(orgsAfter, orgsBefore, 'nothing joined');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await openOrganisation(page, 'overview');
+    const people = await tabPanel(page, 'members');
+    const open = people.getByRole('button', { name: `给 ${account} 发消息`, exact: true });
+    const writes = [];
+    page.on('request', request => {
+      const method = new URL(request.url()).pathname.split('/').at(-1);
+      if (method === 'message.send' || method === 'conversations.post') writes.push(method);
+    });
+    await open.click();
+    const unavailable = main.getByText('当前无法给这位成员发私信。', { exact: true });
+    await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await main.locator('textarea:visible').count(), 0);
+    const [retry] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/targets')),
+      main.getByRole('button', { name: '重试', exact: true }).click(),
+    ]);
+    assert.equal(retry.status(), 200);
+    assert.equal(retry.request().postDataJSON().kind, 'agent');
+    await unavailable.waitFor({ timeout: 10_000 });
+    assert.equal(await main.locator('textarea:visible').count(), 0);
+    assert.deepEqual(writes, []);
     await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets, 'not-a-credential']);
     assert.deepEqual(app.errors, []);
 

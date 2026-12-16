@@ -154,7 +154,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
         status: 'unknown',
         message:
           unresolved.state === 'pending'
-            ? '正在等待授权完成，请在授权页继续。'
+            ? '正在核对授权状态。'
             : '未收到登录结果，请刷新账号状态。',
       },
       device: device(status),
@@ -163,7 +163,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const ended = [...status.operations].reverse().find(operation => operation.kind === 'login');
   if (ended?.state === 'failed') {
     return {
-      account: failed('授权失败或账号冲突，请检查提示后重试。', false),
+      account: failed('本次授权未完成，请检查登录状态后重试。', false),
       device: device(status),
     };
   }
@@ -237,6 +237,8 @@ export function createConnectedAccountPort(
   // The last receipt projection, used only to choose login vs same-owner
   // relogin. It is never a credential and never survives a reload.
   let lastStatus: AccountSnapshot | null = null;
+  let lastSeenLogin: string | undefined;
+  let awaitingBeginStatus = false;
   // The one login receipt this port has not reconciled yet.  It is public data
   // (an operation id) and it is what stops a retry from opening a second login.
   let unreconciledLoginId: string | null = null;
@@ -301,7 +303,15 @@ export function createConnectedAccountPort(
             && (operation.state === 'pending' || operation.state === 'unknown'),
         )?.operationId ?? null;
       loginStatusDue = false;
-      const snapshot = projectAccountStatus(receipt);
+      const latest = [...receipt.operations].reverse().find((operation) => operation.kind === 'login');
+      const projected = projectAccountStatus(receipt);
+      const failedBeforeVerification = awaitingBeginStatus && latest?.state === 'failed'
+        && latest.operationId !== lastSeenLogin && projected.account.status === 'failed' && !unreconciledLoginId;
+      const snapshot = failedBeforeVerification
+        ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。') }
+        : projected;
+      lastSeenLogin = latest?.operationId;
+      awaitingBeginStatus = false;
       lastStatus = snapshot;
       return snapshot;
     } catch (error) {
@@ -366,7 +376,10 @@ export function createConnectedAccountPort(
       } else if (operation.state === 'cancelled') {
         account = { status: 'unauthenticated' };
       } else if (operation.state === 'pending') {
-        const pendingAuthorization = operation.verification ? deviceProgress(operation.verification) : null;
+        if (!operation.verification) {
+          return { status: 'unknown', pendingAuthorization: null, message: '尚未取得授权页，请刷新账号状态。' };
+        }
+        const pendingAuthorization = deviceProgress(operation.verification);
         return {
           status: 'unknown', pendingAuthorization,
           message: pendingAuthorization
@@ -524,6 +537,10 @@ export function createConnectedAccountPort(
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error instanceof ClientError) {
+        if (!operationId && error.code === 'IDENTITY_SOURCE_UNAVAILABLE') {
+          awaitingBeginStatus = true;
+          return unknown('尚未确认登录结果，请刷新账号状态。');
+        }
         if (error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN') {
           return unknown(
             operationId
@@ -554,6 +571,7 @@ export function createConnectedAccountPort(
     if (inFlight.current) return inFlight.current.promise;
     // An unresolved receipt must be read, not replaced: a new key here would
     // start a second login behind the user's back.
+    if (awaitingBeginStatus) return Promise.resolve(unknown('尚未确认登录结果，请刷新账号状态。'));
     if (unreconciledLoginId !== null) {
       return Promise.resolve(
         unknown(

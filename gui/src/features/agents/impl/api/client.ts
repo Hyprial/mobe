@@ -23,7 +23,7 @@ export const AGENTS_CLIENT_METHODS = [
   'agent.secret.list', 'agent.provider.default',
   'agent.secret.grant', 'agent.secret.revoke',
   'agent.provider.login', 'agent.home-census',
-  'routine.list', 'routine.status', 'workflow.list',
+  'routine.list', 'routine.status', 'workflow.list', 'targets',
 ] as const;
 
 export async function callAgentMethod<P, R>(
