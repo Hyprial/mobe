@@ -1,7 +1,7 @@
 # Decision record (manysys/process/ports, W1-MANYSYS & W2B-1 2026-11-21):
 # - Migrated from kernel/impl/platform/ports.py into manysys/process.
 # - Extended in W2B-1 with executable_filename, open_descriptor_count,
-#   posix_runtime_bus_dir, and GUEST_WORKER_STATE so caller modules do not carry
+#   and posix_runtime_bus_dir so caller modules do not carry
 #   platform branches or POSIX path literals outside manysys.
 """Public capability ports for platform-owned process, path and I/O behavior."""
 
@@ -20,8 +20,6 @@ from mobe.kernel.impl.manysys.fs.account import current_uid
 
 if TYPE_CHECKING:
     from mobe.kernel.impl.manysys.process.owned_process import OwnedProcessGroup
-
-GUEST_WORKER_STATE = "/run/mobe-worker"
 
 
 def create_owned_process_group(*, label: str) -> OwnedProcessGroup:

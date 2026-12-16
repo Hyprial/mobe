@@ -50,7 +50,6 @@ from mobe.kernel.impl.manysys.ipc import (
     peer_process_id,
 )
 from mobe.kernel.impl.manysys.process import (
-    GUEST_WORKER_STATE,
     ManagedHarnessProcess,
     OwnedProcessGroup,
     PROCESS_FORCE_KILL_SECONDS,
@@ -106,7 +105,6 @@ local_ipc_peer_pid = peer_process_id
 
 __all__ = [
     "FileLockBusy",
-    "GUEST_WORKER_STATE",
     "LocalIpcBackend",
     "LocalIpcListener",
     "LocalIpcPeer",

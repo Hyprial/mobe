@@ -783,7 +783,7 @@ def pi_sdk_launch_from_spec(
         pi_package_root=find_pi_package_root(command, environment), model_provider=model_provider, model=model,
         model_environment=model_environment, model_binding=model_binding, additional_extension_paths=additional_extension_paths,
         additional_skill_paths=additional_skill_paths, append_system_prompt=append_system_prompt,
-        session_name=session_name, containerized=spec.containerized,
+        session_name=session_name,
     )
 
 
@@ -805,7 +805,6 @@ def pi_sdk_launch_from_runtime_context(
     append_system_prompt: tuple[str, ...] = (),
     session_name: str | None = None,
     initial_message: str | None = None,
-    containerized: bool = False,
     model_binding: PiModelBinding | None = None,
 ) -> PiSdkLaunch:
     """Use the admitted native state or the member's isolated gateway state."""
@@ -833,7 +832,6 @@ def pi_sdk_launch_from_runtime_context(
         append_system_prompt=append_system_prompt,
         session_name=session_name,
         initial_message=initial_message,
-        containerized=containerized,
         model_binding=model_binding,
         agent_home=context.roots.agent_home, logical_model_binding=gateway_roots is not None,
     )
@@ -886,7 +884,6 @@ def pi_sdk_launch_from_public_projection(
         append_system_prompt=append_system_prompt,
         session_name=session_name,
         initial_message=initial_message,
-        containerized=False,
     )
 
 
@@ -910,13 +907,10 @@ def _pi_sdk_launch(
     append_system_prompt: tuple[str, ...],
     session_name: str | None,
     initial_message: str | None,
-    containerized: bool,
     model_binding: PiModelBinding | None = None,
     agent_home: Path | None = None,
     logical_model_binding: bool = False,
 ) -> PiSdkLaunch:
-    if containerized:
-        raise ValueError("Pi controlled SDK bridge is not supported in containers")
     if not session_id:
         raise ValueError("Pi session id must be non-empty")
     if (model_provider is None) != (model is None):

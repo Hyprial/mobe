@@ -55,7 +55,7 @@ from .services import (
 
 SHADOW_SCHEMA_VERSION = 1
 _MEMBER_PRIMARY_KEY = {"harness", "name", "member"}
-_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds containerized pinned_owner container_image model_vendor model status model_binding_json".split()
+_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds pinned_owner model_vendor model status model_binding_json".split()
 _HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER) - {"model_binding_json"}
 
 _HARNESS_SCHEMA = """
@@ -63,8 +63,8 @@ CREATE TABLE IF NOT EXISTS harnesses (
     harness TEXT NOT NULL, name TEXT NOT NULL, member TEXT NOT NULL DEFAULT '',
     headless INTEGER NOT NULL, args_json TEXT NOT NULL, ownership TEXT NOT NULL,
     nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
-    turn_timeout_seconds REAL, idle_timeout_seconds REAL, containerized INTEGER NOT NULL,
-    pinned_owner TEXT, container_image TEXT, model_vendor TEXT, model TEXT,
+    turn_timeout_seconds REAL, idle_timeout_seconds REAL,
+    pinned_owner TEXT, model_vendor TEXT, model TEXT,
     status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')), model_binding_json TEXT, PRIMARY KEY (harness, name, member)
 );
 """
@@ -418,7 +418,7 @@ class DesiredStateSqliteShadow:
           -- or a completed receipt, or rescued by the journal) backfills
           to 'running'.
 
-        Upgrading only the status constraint preserves all existing rows;
+        Rebuilding for a status constraint or an extra required column preserves all rows;
         it does not repeat ghost resolution. A missing database stays absent.
 
         Why the agents registry is NOT consulted as success evidence
@@ -457,19 +457,24 @@ class DesiredStateSqliteShadow:
             columns = {row[1] for row in info}
             primary_key = {row[1] for row in info if row[5]}
             legacy_layout = not _HARNESS_COLUMNS.issubset(columns) or primary_key != _MEMBER_PRIMARY_KEY
-            return table, columns, legacy_layout
+            required_extra = any(
+                row[1] not in _HARNESS_COLUMN_ORDER and row[3] and row[4] is None
+                for row in info
+            )
+            rebuild = table is not None and (legacy_layout or required_extra or "'stopped'" not in table[0])
+            return columns, legacy_layout, rebuild
 
         with self._state_db.read() as db:
-            table, _, legacy_layout = layout(db)
-        if table is None or (not legacy_layout and "'stopped'" in table[0]):
+            _, _, rebuild = layout(db)
+        if not rebuild:
             return
         with self._state_db.transaction(schema=_SCHEMA) as db:
-            table, columns, legacy_layout = layout(db)
-            if not legacy_layout and "'stopped'" in table[0]:
+            columns, legacy_layout, rebuild = layout(db)
+            if not rebuild:
                 return
             db.execute("ALTER TABLE harnesses RENAME TO harnesses_legacy_member_migration")
             db.execute(_HARNESS_SCHEMA)
-            defaults = {"member": "name", "headless": "0", "args_json": "'[]'", "ownership": "'managed'", "command_json": "'[]'", "containerized": "0", "status": "'running'"}
+            defaults = {"member": "name", "headless": "0", "args_json": "'[]'", "ownership": "'managed'", "command_json": "'[]'", "status": "'running'"}
             expressions = {column: "COALESCE(NULLIF(member, ''), name)" if legacy_layout and column == "member" else column for column in _HARNESS_COLUMN_ORDER}
             select = ", ".join(expression if column in columns else defaults.get(column, "NULL") for column, expression in expressions.items())
             target = ", ".join(_HARNESS_COLUMN_ORDER)
@@ -577,15 +582,9 @@ class DesiredStateSqliteShadow:
                 if row["idle_timeout_seconds"] is not None
                 else {}
             ),
-            **({"containerized": True} if row["containerized"] else {}),
             **(
                 {"pinnedOwner": row["pinned_owner"]}
                 if row["pinned_owner"] is not None
-                else {}
-            ),
-            **(
-                {"containerImage": row["container_image"]}
-                if row["container_image"] is not None
                 else {}
             ),
             **(
@@ -674,9 +673,9 @@ class DesiredStateSqliteShadow:
             "INSERT INTO harnesses("
             "harness, name, member, headless, args_json, ownership, nickname, cwd, "
             "endpoint, session_ref, command_json, turn_timeout_seconds, "
-            "idle_timeout_seconds, containerized, pinned_owner, "
-            "container_image, model_vendor, model, status, model_binding_json) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "idle_timeout_seconds, pinned_owner, "
+            "model_vendor, model, status, model_binding_json) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 (
                     spec["provider"],
@@ -692,9 +691,7 @@ class DesiredStateSqliteShadow:
                     _json_text(spec.get("command", [])),
                     spec.get("turnTimeoutSeconds"),
                     spec.get("idleTimeoutSeconds"),
-                    int(bool(spec.get("containerized", False))),
                     spec.get("pinnedOwner"),
-                    spec.get("containerImage"),
                     spec.get("modelProvider"),
                     spec.get("model"),
                     spec.get("status", "running"),

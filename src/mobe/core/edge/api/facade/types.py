@@ -206,7 +206,6 @@ if TYPE_CHECKING:
     from mobe.core.domain.messaging.dispatch.matrix import ensure_dispatch_policy as ensure_dispatch_policy
     from mobe.core.app.bootstrap.adapter_registration import ensure_lark_gateway_addable as ensure_lark_gateway_addable
     from mobe.core.domain.pac.graphs.subscription import events_since as events_since
-    import mobe.core.engine.transfer.execution.container as execution_container
     from mobe.kernel import IPC_MESSAGE_READ_BODY as IPC_MESSAGE_READ_BODY
     from mobe.kernel import IPC_MESSAGE_SETTLE_HINT as IPC_MESSAGE_SETTLE_HINT
     from mobe.core.engine.transfer.archive.bundle import export_bundle as export_bundle
@@ -292,7 +291,6 @@ if TYPE_CHECKING:
     from mobe.core.app.application.ports import HookConsumersDeps as HookConsumersDeps
     from mobe.core.edge.adapters.platform.lark.credentials.identities import sync_identities as sync_identities
     from mobe.core.edge.adapters.transport.network.peer_reachability import tcp_probe as tcp_probe
-    import mobe.core.engine.transfer.execution.container as transfer_container
     from mobe.core.app.correlation.availability_loud import unavailable_notice as unavailable_notice
     import mobe.core.app.updates as updates
     from mobe.core.edge.adapters.transport.network.proxy_route import url_opener as url_opener
@@ -344,7 +342,7 @@ __all__ = [
     'contracts_lifecycle', 'create_graph', 'create_lark_authorization_service', 'credentials_reauth', 'daemon_catalog', 'daemon_forwarding_environment', 'daemon_openapi', 'declare',
     'default_database_path', 'developer_console_permission_url', 'diagnose', 'diagnose_scopes', 'dispatch_reminders', 'document_summary',
     'downgrade_adapter_state', 'downgrade_adapter_state_result', 'ensure_device_key', 'ensure_dispatch_policy',
-    'ensure_lark_gateway_addable', 'events_since', 'execution_container', 'export_bundle', 'fetch_media', 'find_lark_cli', 'find_pi_package_root', 'follow_lifetime',
+    'ensure_lark_gateway_addable', 'events_since', 'export_bundle', 'fetch_media', 'find_lark_cli', 'find_pi_package_root', 'follow_lifetime',
     'harness_desired_generation', 'interactive_channel_config_args', 'is_human_facing_requester', 'lark_lifecycle', 'lark_reauth', 'latest_start_failure', 'launch',
     'legacy_processes', 'list_gateway_routes', 'live_daemon_pid', 'load_workflow_text', 'locate_tailcat_sidecar', 'managed_inbound_target_from_listener', 'name', 'network_isolated_from_environment',
     'no_progress_budget_seconds', 'no_progress_notice', 'node_context', 'node_owner_or_none', 'observed_chats',
@@ -354,7 +352,7 @@ __all__ = [
     'resolve_codex_executable', 'resolve_lark_app_credential', 'resolve_legacy_pi_resume_session', 'resolve_node_owner', 'resolve_profile', 'restart_failure_detail',
     'restore_followup_budget_seconds', 'run_mcp_entry', 'run_self_check', 'run_upgrade_steps', 'scope_apply_url',
     'serialize_document', 'serve', 'serve_channel_stdio', 'serve_worker_stdio', 'signal_channel_recovery', 'silence_broken_pipe',
-    'snapshot', 'start_failure_line', 'summary_from_text', 'support', 'sync_identities', 'tcp_probe', 'transfer_container',
+    'snapshot', 'start_failure_line', 'summary_from_text', 'support', 'sync_identities', 'tcp_probe',
     'unavailable_notice', 'updates', 'upgrade_step_status', 'url_opener', 'valid_scope_name', 'validate_bundle', 'validate_claude_auth_environment', 'validate_document',
     'validate_legacy_claude_auth', 'validate_profile', 'verify_tailcat_sidecar', 'views_missions', 'views_overview', 'views_work_items', 'wait_for_state_ownership', 'with_human_web_urls',
     'workflow_reminders', 'write_failure_marker', 'write_forwarding_mode', 'write_model_binding_operation_limit', 'write_last_run', 'write_org_fetch_source', 'write_profile',

@@ -389,8 +389,6 @@ class _AgentDestroyMixin:
         else:
             workspace_payload = {
                 **workspace.to_json(),
-                # An existing workspace whose directory is gone was deleted as
-                # part of the completed transfer-out this destroy is finishing.
                 "deleted": workspace.exists and not Path(workspace.path).exists(),
             }
         self._log(
@@ -417,14 +415,7 @@ class _AgentDestroyMixin:
         }
 
     def _read_workspace_summary_for_destroy(self, name: str) -> Any | None:
-        """Inventory the workspace, tolerating a home a transfer-out removed.
-
-        AT11 (``transfer-bundle-complete``) deletes the source home by identity
-        fence and leaves the registry row for this operation to clear.  Reading
-        the summary *before* deleting the row is what broke that handover: the
-        home was already gone, the fence raised, and the row -- plus its routes,
-        bindings and undelivered messages -- could never be removed, so the
-        source kept advertising a delivery target nobody could answer.
+        """Inventory the workspace when the home still exists.
 
         Only the two "there is no home to inventory" shapes are tolerated, and
         only for this read: no home was ever provisioned, or the home root is

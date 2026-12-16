@@ -87,44 +87,6 @@ def test_codex_deepseek_uses_responses_env_key_without_secret_in_argv() -> None:
     assert KEY not in client.command
 
 
-@pytest.mark.parametrize("harness", ["codex", "claude"])
-def test_containerized_deepseek_secret_never_enters_docker_argv(
-    harness: str, tmp_path: Path
-) -> None:
-    from mobe.core.runtime.harness.worker_channel import build_worker_channel
-
-    selected = HarnessLaunchSpec(
-        harness=harness,
-        name="worker",
-        headless=True,
-        cwd=str(tmp_path),
-        containerized=True,
-        model_provider="deepseek",
-        model=DEEPSEEK_MODEL,
-    )
-    channel = build_worker_channel(
-        actor="agent:owner:node:worker",
-        session_ref="session-1",
-        mobe_home=tmp_path / "home",
-        state_dir=tmp_path / "state",
-    )
-    if harness == "codex":
-        client = CodexAppServerClient(
-            selected,
-            env={"DEEPSEEK_API_KEY": KEY},
-            worker_channel=channel,
-        )
-    else:
-        client = IsolatedAgentSdkClient(
-            selected,
-            env={"DEEPSEEK_API_KEY": KEY},
-            worker_channel=channel,
-        )
-    assert KEY not in client.command
-    assert "-e" in client.command
-    assert "DEEPSEEK_API_KEY" in client.command
-
-
 def test_deepseek_key_falls_back_to_pi_auth_without_persisting_it(
     tmp_path: Path,
 ) -> None:

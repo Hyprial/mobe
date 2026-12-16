@@ -493,8 +493,8 @@ def _old_database(path: Path) -> None:
         for name in ("ghost", "plain", "recent", "resilient", "veteran"):
             db.execute(
                 "INSERT INTO harnesses(harness, name, headless, args_json, "
-                "ownership, command_json, containerized) "
-                "VALUES('codex', ?, 1, '[]', 'managed', '[]', 0)",
+                "ownership, command_json) "
+                "VALUES('codex', ?, 1, '[]', 'managed', '[]')",
                 (name,),
             )
         # ghost: crashed mid-start -- an incomplete receipt and nothing else.
@@ -685,8 +685,8 @@ def test_migration_still_rescues_a_veteran_whose_only_evidence_is_bootstrap(
         )
         db.execute(
             "INSERT INTO harnesses(harness, name, headless, args_json, "
-            "ownership, command_json, containerized) "
-            "VALUES('codex', 'weeks', 1, '[]', 'managed', '[]', 0)"
+            "ownership, command_json) "
+            "VALUES('codex', 'weeks', 1, '[]', 'managed', '[]')"
         )
         db.execute(
             "INSERT INTO lifecycle_receipts(domain, attempt_token, operation_id, "

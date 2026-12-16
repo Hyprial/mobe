@@ -22,20 +22,8 @@ from tests.integration.transfer.lifecycle.daemon_support import (  # noqa: F401 
 )
 
 
-# ---------------------------------------------------------------------------
-# AT11 leave-half: the source row a completed transfer-out leaves behind
-# ---------------------------------------------------------------------------
-
-
-def test_destroy_finishes_a_transfer_out_whose_home_is_already_gone(make_app) -> None:  # noqa: F811
-    """A completed transfer-out deletes the home; destroy must clear the row.
-
-    ``transfer-bundle-complete`` removes the source home by identity fence and
-    deliberately leaves the registration to the identity side.  Reading the
-    workspace summary first made that handover impossible: the home was gone,
-    the fence raised, and the row -- with its routes and undelivered messages --
-    stayed behind, still advertised as a delivery target.
-    """
+def test_destroy_clears_the_row_when_the_home_is_already_gone(make_app) -> None:  # noqa: F811
+    """An absent home must not strand the agent registration or its routes."""
 
     app = make_app(SOURCE)
     _seed_worker(app)

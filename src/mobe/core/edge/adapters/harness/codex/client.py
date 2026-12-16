@@ -19,7 +19,6 @@ from mobe.identity import (
     AgentRuntimeContext,
 )
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.engine.transfer.execution.container import wrap_worker_launch
 from mobe.kernel import Logger
 
 from mobe.core.runtime.harness.protocol.common  import (
@@ -195,28 +194,8 @@ class CodexAppServerClient(
             identity_environment = (
                 worker_channel.identity_environment() if worker_channel is not None else {}
             )
-            if spec.containerized:
-                if worker_channel is None:
-                    raise ValueError(
-                        "containerized codex workers require a worker channel"
-                    )
-                self.command = wrap_worker_launch(
-                    spec,
-                    inner_argv=self.command,
-                    env_delta={**(env or {}), **provider_environment, **identity_environment},
-                    state_dir=worker_channel.state_dir,
-                )
-                # Bare Docker ``-e KEY`` flags copy from this child environment;
-                # values never enter argv or Docker error text.
-                combined = {**(env or {}), **provider_environment, **identity_environment}
-                self._env = combined or None
-            else:
-                combined = {
-                    **(env or {}),
-                    **provider_environment,
-                    **identity_environment,
-                }
-                self._env = combined or None
+            combined = {**(env or {}), **provider_environment, **identity_environment}
+            self._env = combined or None
             self._request_timeout_seconds = request_timeout_seconds
             self._thread_start_timeout_seconds = thread_start_timeout_seconds
             # spec.turn_timeout_seconds is deliberately NOT read: the wall-clock

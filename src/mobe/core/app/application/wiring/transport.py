@@ -9,7 +9,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from mobe.core.engine.transfer.execution.container import CONTAINER_PYTHON as _CONTAINER_PYTHON
 from mobe.core.app.application.wiring.quota_hooks import wire_quota_hooks
 from mobe.core.app.application.wiring import reply_reminder_hooks
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
@@ -673,7 +672,6 @@ class _WiringTransportMixin:
                 spec.harness,
                 spec.cwd,
                 None,
-                containerized=spec.containerized,
                 legacy_reporter=self._report_legacy_agent_home,
             )
             self._report_agent_runtime_notices(runtime_context)
@@ -685,12 +683,6 @@ class _WiringTransportMixin:
                 owner=self.owner,
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
-                # A containerized worker spawns its MCP channel INSIDE the
-                # container: the interpreter must be the image's python,
-                # not this daemon's host path.
-                python_executable=(
-                    _CONTAINER_PYTHON if spec.containerized else None
-                ),
                 runtime_context=runtime_context,
                 authority=None if launch is None else WorkerAuthorityPolicy(dict(launch.launch_options), launch.version, launch.digest),
             )

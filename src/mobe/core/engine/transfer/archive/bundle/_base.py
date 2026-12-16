@@ -1,6 +1,6 @@
 """AT06: agent-home bundle definition, export and pre-receive validation.
 
-This module is the transport unit used by cross-machine agent transfer.  A
+This module is the transport unit used by teleport.  A
 bundle is a directory containing:
 
     bundle/
@@ -14,10 +14,6 @@ mode.  Anything else is refused.  The manifest also carries
 identity fields after export is refused too -- schema version 2, because
 schema 1 manifests have no seal.
 
-Scope note (AT06): this slice defines, exports and validates the bundle.  It
-does not move a bundle across machines, does not touch desired-state and does
-not lift the P2 transfer refusal.
-
 Split note (structural limits): this half carries the manifest model and the
 pre-receive validation; ``export_bundle`` and the source-unchanged witness
 live in ``._export``, and ``bundle/__init__.py`` re-exports both halves under
@@ -27,8 +23,7 @@ Custody note: the agent home's root-level secret store (``secrets.sqlite``,
 its SQLite sidecars, ``.secret-hmac-key`` and ``secret-metrics.jsonl``) holds
 plaintext credentials, and the landing topology refuses a root-level entry,
 so carrying one would both ship credentials to another host and break every
-transfer of a home prepared by managed ``agent start --headless`` or the first secret write
-materialised (docs/design/agent-move-refactor-proposal-20261028.md).  Those
+teleport of a home prepared by managed ``agent start --headless``. Those
 names are matched at the home root only -- ``workspace/`` is the agent's own
 working tree, where they are ordinary user files.  The exclusion belongs to
 the export and its stop-write witness, not to the shared walker: a cleanup

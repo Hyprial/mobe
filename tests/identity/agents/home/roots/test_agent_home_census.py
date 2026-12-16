@@ -103,7 +103,6 @@ def _runtime_projection(
         harness,
         cwd,
         None,
-        containerized=False,
         legacy_reporter=app._report_legacy_agent_home,
     )
     if context is None:

@@ -14,12 +14,12 @@ from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 @pytest.mark.parametrize("field,value", [
     ("actor", "other"), ("expected_entity_token", "new"), ("harness", "codex"),
-    ("cwd", "/other"), ("containerized", True),
+    ("cwd", "/other"),
     ("tool_profile", replace(TEST_TOOL_PROFILE, profile_id="other-profile")),
 ])
 def test_runtime_fingerprint_covers_each_execution_input(field, value):
     command = _PrepareRuntimeCommand(
-        "op", "worker", "pi", "/work", TEST_TOOL_PROFILE, False, "original",
+        "op", "worker", "pi", "/work", TEST_TOOL_PROFILE, "original",
     )
     assert command_fingerprint(command) != command_fingerprint(replace(command, **{field: value}))
 

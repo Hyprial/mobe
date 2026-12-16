@@ -4,8 +4,7 @@
 stub launcher, the real ``DesiredStateStore`` and ``AgentRegistry``; only the
 transport-adjacent layers (inbox) are stubbed.  ``WORKSPACE`` is aimed at a real
 directory by the ``make_app`` fixture because the launch contract rejects an
-explicit cwd that does not exist (``HARNESS_CWD_MISSING``).  The module is a support module,
-not a test module: the transfer methods it once served were removed.
+explicit cwd that does not exist (``HARNESS_CWD_MISSING``).
 """
 
 from __future__ import annotations

@@ -75,7 +75,6 @@ from mobe.kernel.impl.contracts.channels.lark import (
 from mobe.kernel.impl.contracts.channels.worker_channel import (
     WORKER_CHANNEL_METHODS,
     bound_request,
-    GUEST_WORKER_STATE,
     MAX_FRAME_BYTES,
     WorkerBinding,
     WorkerChannelError,
@@ -572,7 +571,6 @@ __all__ = [
     "HooksConfig",
     "InterceptDecision",
     "InterceptRequest",
-    "GUEST_WORKER_STATE",
     "GuiRuntimeHost",
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",

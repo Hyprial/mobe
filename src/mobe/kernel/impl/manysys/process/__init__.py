@@ -29,7 +29,6 @@ from mobe.kernel.impl.manysys.process.owned_process import (
     terminate_fenced_process,
 )
 from mobe.kernel.impl.manysys.process.ports import (
-    GUEST_WORKER_STATE,
     create_owned_process_group,
     executable_filename,
     cleanup_private_hc_runtime_dirs,
@@ -57,7 +56,6 @@ from mobe.kernel.impl.manysys.process.spawn import (
 )
 
 __all__ = [
-    "GUEST_WORKER_STATE",
     "ManagedHarnessProcess",
     "OwnedProcessGroup",
     "PROCESS_FORCE_KILL_SECONDS",

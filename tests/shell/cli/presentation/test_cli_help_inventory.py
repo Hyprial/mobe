@@ -210,8 +210,6 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
         "init",
     } <= set(listed[0])
     assert "restart" not in set(listed[0]) | set(listed[1])
-    assert "transfer" not in set(listed[0]) | set(listed[1])
-    assert "transfer-runtime" not in set(listed[0]) | set(listed[1])
     assert "start" not in set(listed[0]) | set(listed[1])
     assert "down" not in set(listed[0]) | set(listed[1])
     assert "top" not in set(listed[0]) | set(listed[1])

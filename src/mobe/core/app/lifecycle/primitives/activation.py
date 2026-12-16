@@ -1,11 +1,4 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3: the runtime-context activation, its error types and
-#   its port moved here from ``transfer/p2/orchestration/target.py`` so a
-#   teleport target can bind a landed home without importing the P2 journal,
-#   admission store, SSH runner or orchestrator.  ``target.py`` re-exports the
-#   same objects, so the P2 driver and its tests are unchanged.
-# - ``TargetLandingError`` moved with ``ActivationError`` because the latter
-#   subclasses it; ``target.py`` still raises it for its own fences.
 # - ``activate`` publishes the landed config through a fenced, single-column
 #   write (``bind_agent_config`` with the expected digest): a read/merge/save of
 #   the whole row would silently roll back whatever another writer changed
@@ -83,7 +76,6 @@ class RuntimeContextActivation:
         tool_profile: AgentToolProfile | None,
         base_environment: Mapping[str, str],
         cwd: str | None = None,
-        containerized: bool = False,
         notice_reporter: Callable[[AgentRuntimeContext], None] | None = None,
     ) -> None:
         selected = tuple(harnesses)
@@ -96,7 +88,6 @@ class RuntimeContextActivation:
         self.tool_profile = tool_profile
         self.base_environment = dict(base_environment)
         self.cwd = cwd
-        self.containerized = containerized
         self._notice_reporter = notice_reporter
         self._published: tuple[str, AgentConfig | None] | None = None
 
@@ -128,7 +119,6 @@ class RuntimeContextActivation:
                 harness=harness,
                 cwd=cwd,
                 tool_profile=self.tool_profile,
-                containerized=self.containerized,
             )
             if context is None:
                 raise ActivationError(

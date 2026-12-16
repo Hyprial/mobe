@@ -596,7 +596,7 @@ def test_restart_command_selects_the_named_member(tmp_path: Path) -> None:
 def test_named_member_keeps_restricted_restart_guidance(tmp_path: Path, pac: bool) -> None:
     spec = HarnessLaunchSpec(
         harness="pi", name="desk", member="editor", headless=True,
-        containerized=not pac, nickname="pac:graph:node:1:effect" if pac else None,
+        pinned_owner=None if pac else "owner-node", nickname="pac:graph:node:1:effect" if pac else None,
     )
     message = _owner_message_for_spec(tmp_path, spec)
     assert "desk 的成员 editor 已失败" in message
@@ -633,15 +633,6 @@ def test_a_known_harness_failure_names_its_restart_command(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "spec",
     [
-        pytest.param(
-            HarnessLaunchSpec(
-                harness="codex",
-                name="worker",
-                headless=True,
-                containerized=True,
-            ),
-            id="containerized",
-        ),
         pytest.param(
             HarnessLaunchSpec(
                 harness="codex",

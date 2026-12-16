@@ -1,11 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
-# - These are the host operations the teleport source adapter runs on the
-#   daemon application: admission of a name against the desired state, the
-#   stop (the former transfer quiesce without any custody chain), the
-#   non-strict restart, and the launch identity stamped into the bundle.
-#   They moved here, behaviour unchanged, when the legacy transfer surface
-#   was removed; the helpers keep their refusal texts because the adapter
-#   forwards them inside ``TELEPORT_RUNTIME_UNSUPPORTED``.
+# - The source adapter checks desired state, stops the agent, and records
+#   launch identity in the bundle. Admission failures surface through
+#   ``TELEPORT_RUNTIME_UNSUPPORTED``.
 # - A name is resolved against the managed harness table.  The
 #   interactive_sessions table it was also checked against is deleted
 #   (S9 layer F, 2026-12-09), so a CLI-hosted interactive session can no

@@ -344,7 +344,6 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             harness="codex",
             name="dock",
             headless=True,
-            containerized=True,
             pinned_owner="source",
         )
     )
@@ -589,7 +588,6 @@ def test_canonical_harness_uri_uses_the_passed_spec_without_loading(
         harness="codex",
         name="dock",
         headless=True,
-        containerized=True,
         pinned_owner="source",
     )
     app.desired_state.upsert_harness(spec)
@@ -613,7 +611,6 @@ def test_worker_status_snapshot_maps_pinned_owner_uri_and_session_ref(
         harness="codex",
         name="dock",
         headless=True,
-        containerized=True,
         pinned_owner="source",
     )
     app.desired_state.upsert_harness(spec)

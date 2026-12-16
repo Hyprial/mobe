@@ -389,7 +389,6 @@ class AgentRuntimePreparation:
     cwd: str | None
     tool_profile: AgentToolProfile
     model_provider: str | None = None
-    containerized: bool = False
     credential_preflight: bool = False
 
 
@@ -400,7 +399,6 @@ def build_agent_runtime_preparation(
     harness: str,
     cwd: str | None,
     tool_profile: AgentToolProfile | None,
-    containerized: bool = False,
     credential_preflight: bool = False,
     validate_home: bool = True,
     legacy_reporter: Callable[[str, str], None] | None = None,
@@ -434,7 +432,6 @@ def build_agent_runtime_preparation(
         cwd=cwd,
         tool_profile=tool_profile,
         model_provider=agent.provider,
-        containerized=containerized,
         credential_preflight=credential_preflight,
     )
 
@@ -446,7 +443,6 @@ def resolve_agent_runtime_context(
     harness: str,
     cwd: str | None,
     tool_profile: AgentToolProfile | None = None,
-    containerized: bool = False,
     credential_preflight: bool = False,
     legacy_reporter: Callable[[str, str], None] | None = None,
 ) -> AgentRuntimeContext | None:
@@ -465,7 +461,6 @@ def resolve_agent_runtime_context(
         harness=harness,
         cwd=cwd,
         tool_profile=tool_profile,
-        containerized=containerized,
         credential_preflight=credential_preflight,
         legacy_reporter=legacy_reporter,
     )
@@ -570,10 +565,6 @@ def materialize_agent_runtime_context(
 ) -> AgentRuntimeContext:
     """Materialize one already-fenced preparation on the home FS owner."""
 
-    if preparation.containerized:
-        raise AgentRuntimeError(
-            "agent-home P2 is not supported for containerized launches"
-        )
     config = require_agent_config(preparation.config, actor=preparation.actor_name)
     receipt = preparation.home_receipt
     agent_home = Path(receipt.path)

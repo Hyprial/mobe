@@ -286,8 +286,6 @@ def _restart_command(spec: HarnessLaunchSpec) -> str | None:
     )
     if (
         spec.harness not in _RESTARTABLE_HARNESSES
-        or spec.containerized
-        or spec.container_image is not None
         or spec.pinned_owner is not None
         or route_in_command
     ):

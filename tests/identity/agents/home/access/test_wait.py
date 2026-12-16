@@ -37,7 +37,7 @@ def test_wait_and_identical_pending_replay_never_resubmit_io(home_owner, monkeyp
     monkeypatch.setattr(actor._cell, "tell", record)
     command = _PrepareRuntimeCommand(
         "runtime:0", "worker", "pi", agent.cwd, TEST_TOOL_PROFILE,
-        False, agent.entity_token,
+        agent.entity_token,
     )
     try:
         with pytest.raises(AgentHomeAccessPending):
@@ -78,6 +78,6 @@ def test_wait_legacy_returns_public_none_instead_of_internal_marker(home_owner):
     _registry, actor, agent = home_owner(configured=False)
     actor._call_home_access(_PrepareRuntimeCommand(
         "legacy:0", "worker", "pi", agent.cwd, TEST_TOOL_PROFILE,
-        False, agent.entity_token,
+        agent.entity_token,
     ))
     assert actor.wait_home_access("legacy:0", timeout=0) is None

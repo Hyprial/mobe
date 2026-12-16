@@ -1,10 +1,6 @@
 """AT07: the dry run and the landing must answer the same question.
 
-Two-machine reading 2026-10-12 (codex-sw): ``transfer-bundle-land --dry-run``
-answered ``ok`` for a bundle that the real landing refuses -- the operator's
-pre-flight said yes to a landing that could only fail.  ``materialise_payload``
-refuses a payload outside ``HOME_TOPOLOGY`` while it writes; the dry run never
-ran that check.  These arms hold the two answers together.
+Both paths must reject a payload outside ``HOME_TOPOLOGY``.
 
 Kept in its own module because the sibling landing suite sits at the file's
 structural line limit.

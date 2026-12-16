@@ -679,7 +679,6 @@ class _GenerationDispatchMixin:
                     harness=command.harness,
                     cwd=command.cwd,
                     tool_profile=command.tool_profile,
-                    containerized=command.containerized,
                     credential_preflight=command.credential_preflight,
                     expected_entity_token=command.expected_entity_token,
                     validate_home=False,

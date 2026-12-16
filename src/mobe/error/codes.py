@@ -214,16 +214,6 @@
 # anything starts: pi given an unknown --session-id silently begins a fresh
 # session under that very id, so an after-the-fact id comparison cannot tell.
 #
-# >>> TRANSFER_PREREQUISITE
-# Minted by the daemon's transfer.receive container path (missing docker,
-# missing image) and passed through its IPC error channel; the CLI-side
-# orchestrator raises the same code for its own preflight so the operator
-# sees one stable surface.
-#
-# >>> TRANSFER_CONTAINER
-# Minted by the container pipeline (docker run/volume/load failures),
-# passed through transfer.receive's IPC error channel.
-#
 # >>> PROVIDER_UNSUPPORTED
 # Provider credential seeding (`agent provider login`).  These cross the IPC
 # boundary as ``error.code`` and are what the operator branches on when a
@@ -506,12 +496,9 @@ AGENT_CONFIG_REBIND_NOT_QUIESCENT = "AGENT_CONFIG_REBIND_NOT_QUIESCENT"
 AGENT_CONFIG_REBIND_CLEANUP_FAILED = "AGENT_CONFIG_REBIND_CLEANUP_FAILED"
 LIFECYCLE_INCARNATION_UNSUPPORTED = "LIFECYCLE_INCARNATION_UNSUPPORTED"
 HARNESS_RUNTIME_OBSERVATION_UNAUTHORIZED = "HARNESS_RUNTIME_OBSERVATION_UNAUTHORIZED"
-TRANSFER_UNSUPPORTED_HARNESS = "TRANSFER_UNSUPPORTED_HARNESS"
 TRANSFER_CUSTODY_UNAVAILABLE = "TRANSFER_CUSTODY_UNAVAILABLE"
 STRICT_RESUME_FAILED = "STRICT_RESUME_FAILED"
 RESUME_SESSION_NOT_FOUND = "RESUME_SESSION_NOT_FOUND"
-TRANSFER_PREREQUISITE = "TRANSFER_PREREQUISITE"
-TRANSFER_CONTAINER = "TRANSFER_CONTAINER"
 PROVIDER_UNSUPPORTED = "PROVIDER_UNSUPPORTED"
 PROVIDER_SOURCE_MISSING = "PROVIDER_SOURCE_MISSING"
 PROVIDER_SOURCE_AMBIGUOUS = "PROVIDER_SOURCE_AMBIGUOUS"

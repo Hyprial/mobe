@@ -235,8 +235,7 @@ def refuse_foreign_owner_launch(agent: Any, owner: str) -> None:
         return
     raise DaemonRequestError(
         ipc_errors.INVALID_ARGUMENT,
-        f"agent {agent.actor!r} belongs to foreign owner {agent.owner!r}; "
-        "use transfer receive before starting it on this daemon",
+        f"agent {agent.actor!r} belongs to foreign owner {agent.owner!r} and cannot run on this daemon",
     )
 
 

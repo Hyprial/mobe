@@ -8,7 +8,7 @@ left:
 * the operator's HOME and Keychain never ride a bundle;
 * the manifest is sealed, so editing ``owner``/``actor``/``entries`` after
   export is refused instead of silently accepted;
-* ``transfer-bundle-validate`` refuses a bundle whose claimed identity is not
+* ``assert_bundle_identity`` refuses a bundle whose claimed identity is not
   the one the operator asserted.
 """
 
