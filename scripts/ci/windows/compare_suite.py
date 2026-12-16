@@ -76,6 +76,8 @@ class Failure:
 class Evidence:
     outcomes: dict[str, Counter[str]] = field(default_factory=lambda: defaultdict(Counter))
     reds: dict[str, Counter[Failure]] = field(default_factory=lambda: defaultdict(Counter))
+    collection_skips: Counter[str] = field(default_factory=Counter)
+    completed_modules: set[str] = field(default_factory=set)
     issues: list[dict[str, Any]] = field(default_factory=list)
     hard_states: list[dict[str, Any]] = field(default_factory=list)
     suite_failed: bool = False
@@ -85,7 +87,7 @@ class Evidence:
             "issues": self.issues,
             "hard_states": self.hard_states,
             "failed_manifest": self.suite_failed,
-            "observed": sum(outcomes.total() for outcomes in self.outcomes.values()),
+            "observed": sum(outcomes.total() for outcomes in self.outcomes.values()) + self.collection_skips.total(),
         }
 
 
@@ -130,15 +132,58 @@ def _load_waves(root: Path, evidence: Evidence) -> list[list[list[str]]]:
     return waves
 
 
-def _read_attempt(
-    evidence: Evidence, leg: Path, planned: list[str], shard: int, wave: int, attempt: int,
+def _classify_attempt(
+    evidence: Evidence, run: dict[str, Any], coord: dict[str, int],
+    junit_path: Path, ledger_dir: Path, attempted: list[str],
 ) -> set[str]:
+    status = run["status"]
+    details = run.get("details")
+    forced = status if isinstance(details, list) and f"forced:{status}" in details else None
+    returncode = run.get("returncode")
+    valid_returncode = type(returncode) is int
+    if not valid_returncode:
+        evidence.issues.append({"kind": "invalid-returncode", **coord})
+    try:
+        outcome = wave_state.classify_run(
+            returncode=returncode if valid_returncode else 0,
+            junit_paths=[junit_path], ledger_dir=ledger_dir, planned_files=attempted,
+            forced_status=forced, strict_skips=False,
+        )
+    except (OSError, TypeError, ValueError):
+        evidence.issues.append({"kind": "unclassifiable-attempt", **coord})
+        return set()
+    if outcome.status != status:
+        if outcome.status in wave_state.HARD_STATES:
+            evidence.hard_states.append({**coord, "status": outcome.status})
+        if valid_returncode:
+            evidence.issues.append({"kind": "attempt-status-mismatch", **coord})
+    return set(outcome.reported_files - outcome.partial_files)
+
+
+def _read_attempt(
+    evidence: Evidence, leg: Path, planned: list[str], attempted: list[str], shard: int, run: dict[str, Any],
+) -> set[str]:
+    wave, attempt = run["wave"], run["run"]
     coord = {"shard": shard, "wave": wave, "attempt": attempt}
     junit_path = leg / "suite-results" / f"shard-{shard}-wave-{wave}-run-{attempt}.xml"
+    ledger_dir = leg / "suite-ledger" / f"wave-{wave}-run-{attempt}"
+    args_path = junit_path.with_suffix(".args")
+    if args_path.exists():
+        try:
+            recorded = args_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, ValueError):
+            recorded = []
+        selected = set(recorded)
+        if not recorded or len(selected) != len(recorded) or selected - set(planned):
+            evidence.issues.append({"kind": "invalid-attempt-selection", **coord})
+        else:
+            if selected != set(attempted):
+                evidence.issues.append({"kind": "attempt-selection-mismatch", **coord})
+            attempted = recorded
+    covered = _classify_attempt(evidence, run, coord, junit_path, ledger_dir, attempted)
     if not junit_path.is_file():
         evidence.issues.append({"kind": "missing-junit", **coord})
         return set()
-    ledger_dir = leg / "suite-ledger" / f"wave-{wave}-run-{attempt}"
     try:
         events = wave_state._ledger_events(ledger_dir)
     except OSError:
@@ -154,6 +199,7 @@ def _read_attempt(
             if state is not None:
                 ends[(wave_state._normalise_nodeid(nodeid), state)].append(event)
     planned_set = set(planned)
+    completed_nodes: set[str] = set()
     uncovered = 0
 
     def observe(nodeid: str, outcome: str) -> dict[str, Any]:
@@ -163,6 +209,7 @@ def _read_attempt(
             return {}
         queue = ends.get((nodeid, outcome))
         if queue:
+            completed_nodes.add(nodeid)
             evidence.outcomes[nodeid][outcome] += 1
             return queue.popleft()
         uncovered += 1
@@ -199,8 +246,11 @@ def _read_attempt(
         return set()
     if junit.parse_errors or junit.nameless_testcases:
         evidence.issues.append({"kind": "invalid-junit", **coord})
-    for file in junit.collection_skipped_files:
-        evidence.outcomes[file]["skipped"] += 1
+    evidence.collection_skips.update(junit.collection_skipped_files)
+    evidence.completed_modules.update(
+        file for file, nodes in junit.nodeids_by_file.items()
+        if file in covered and completed_nodes.issuperset(nodes)
+    )
     attributed = {nodeid for nodeids in junit.nodeids_by_file.values() for nodeid in nodeids}
     if junit.nodeids - attributed - junit.collection_skipped_files:
         evidence.issues.append({"kind": "unattributed-junit", **coord})
@@ -208,7 +258,7 @@ def _read_attempt(
         evidence.issues.append({"kind": "incomplete-collection", "attributed_cases": len(attributed), **coord})
     if any(event.get("errors") for event in collection):
         evidence.issues.append({"kind": "collection-errors", **coord})
-    return set(junit.files) - partial
+    return covered
 
 
 def _read_shard(root: Path, evidence: Evidence, shard: int, waves: list[list[str]]) -> None:
@@ -249,6 +299,7 @@ def _read_shard(root: Path, evidence: Evidence, shard: int, waves: list[list[str
     expected_junits: set[str] = set()
     attempts: dict[int, set[int]] = defaultdict(set)
     hard_start = len(evidence.hard_states)
+    last_coord = (0, 0)
     for run in runs:
         if not isinstance(run, dict):
             evidence.issues.append({"kind": "invalid-attempt", "shard": shard})
@@ -269,7 +320,12 @@ def _read_shard(root: Path, evidence: Evidence, shard: int, waves: list[list[str
             evidence.suite_failed = True
         elif run_status != "passed":
             evidence.issues.append({"kind": "invalid-attempt-status", "shard": shard, "wave": wave, "attempt": attempt})
-        covered.update(_read_attempt(evidence, leg, waves[wave - 1], shard, wave, attempt))
+        wave_files = waves[wave - 1]
+        attempted = [file for file in wave_files if file not in covered]
+        if (wave, attempt) < last_coord or not attempted:
+            evidence.issues.append({"kind": "unexpected-attempt", "shard": shard, "wave": wave, "attempt": attempt})
+        last_coord = (wave, attempt)
+        covered.update(_read_attempt(evidence, leg, wave_files, attempted, shard, run))
     if isinstance(status, str) and status in wave_state.HARD_STATES and not any(
         state["status"] == status for state in evidence.hard_states[hard_start:]
     ):
@@ -292,6 +348,7 @@ def _read_run(root: Path) -> Evidence:
     for index, waves in enumerate(_load_waves(root, evidence)):
         _read_shard(root, evidence, index, waves)
     duplicates = sum(outcomes.total() - 1 for outcomes in evidence.outcomes.values())
+    duplicates += evidence.collection_skips.total() - len(evidence.collection_skips)
     if duplicates:
         evidence.issues.append({"kind": "duplicate-observations", "count": duplicates})
     return evidence
@@ -302,6 +359,12 @@ def compare(baseline: Evidence, candidate: Evidence) -> dict[str, Any]:
     coverage_counts = {"newly_skipped": 0, "lost": 0}
     red_deltas: list[dict[str, Any]] = []
     coverage_deltas: list[dict[str, Any]] = []
+
+    def record_coverage(node_key: str, newly_skipped: int, lost: int) -> None:
+        if newly_skipped or lost:
+            coverage_counts["newly_skipped"] += newly_skipped
+            coverage_counts["lost"] += lost
+            coverage_deltas.append({"node_key": node_key, "newly_skipped": newly_skipped, "lost": lost})
 
     for nodeid in sorted(baseline.outcomes.keys() | candidate.outcomes.keys() | baseline.reds.keys() | candidate.reds.keys()):
         before, after = baseline.reds.get(nodeid, Counter()), candidate.reds.get(nodeid, Counter())
@@ -333,10 +396,12 @@ def compare(baseline: Evidence, candidate: Evidence) -> dict[str, Any]:
 
         newly_skipped = max(0, after_out["skipped"] - before_out["skipped"])
         lost = max(0, before_out.total() - after_out.total())
-        if newly_skipped or lost:
-            coverage_counts["newly_skipped"] += newly_skipped
-            coverage_counts["lost"] += lost
-            coverage_deltas.append({"node_key": node_key, "newly_skipped": newly_skipped, "lost": lost})
+        record_coverage(node_key, newly_skipped, lost)
+
+    for file in sorted(baseline.collection_skips.keys() | candidate.collection_skips.keys()):
+        before_skips, after_skips = baseline.collection_skips[file], candidate.collection_skips[file]
+        lost = max(0, before_skips - after_skips) if file not in candidate.completed_modules else 0
+        record_coverage(_key(file), max(0, after_skips - before_skips), lost)
 
     return {
         "platform": "windows-x64",
