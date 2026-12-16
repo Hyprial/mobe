@@ -29,6 +29,8 @@ from mobe.kernel import (
     PrivateAccessUnsupported,
     harden_private_path,
     private_metadata_violation,
+    read_private_file,
+    write_private_file_atomic,
 )
 
 _SCHEMA = """
@@ -580,17 +582,7 @@ class AgentSecretStore:
 
     def _read_hmac_key(self) -> bytes:
         try:
-            metadata = self.key_path.lstat()
-            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-                raise FingerprintUnavailable()
-            violation = private_metadata_violation(
-                self.key_path, metadata, mode=0o600
-            )
-            if violation is not None:
-                raise FingerprintUnavailable()
-            key = self.key_path.read_bytes()
-        except FingerprintUnavailable:
-            raise
+            key, _ = read_private_file(self.key_path, max_bytes=_HMAC_KEY_BYTES)
         except (OSError, PrivateAccessUnsupported):
             raise FingerprintUnavailable() from None
         if len(key) != _HMAC_KEY_BYTES:
@@ -665,43 +657,13 @@ class AgentSecretStore:
 
     def _create_hmac_key(self) -> bytes:
         key = secrets.token_bytes(_HMAC_KEY_BYTES)
-        descriptor: int | None = None
-        created = False
         try:
-            descriptor = os.open(
-                self.key_path,
-                os.O_WRONLY
-                | os.O_CREAT
-                | os.O_EXCL
-                | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
-            created = True
-            written = 0
-            while written < len(key):
-                written += os.write(descriptor, key[written:])
-            os.fsync(descriptor)
+            write_private_file_atomic(self.key_path, key, exclusive=True, create_parent=False)
         except FileExistsError:
             return self._read_hmac_key()
-        except OSError:
-            if created:
-                try:
-                    self.key_path.unlink()
-                except OSError:
-                    pass
+        except (OSError, PrivateAccessUnsupported):
             raise FingerprintUnavailable() from None
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-        try:
-            harden_private_path(self.key_path, mode=0o600)
-            return self._read_hmac_key()
-        except (OSError, PrivateAccessUnsupported, FingerprintUnavailable):
-            try:
-                self.key_path.unlink()
-            except OSError:
-                pass
-            raise FingerprintUnavailable() from None
+        return self._read_hmac_key()
 
     @contextmanager
     def _connect(self, *, initialize: bool = True) -> Iterator[sqlite3.Connection]:
