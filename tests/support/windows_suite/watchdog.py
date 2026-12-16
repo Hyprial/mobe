@@ -21,9 +21,8 @@ Ledger contract (read by ``scripts/ci/windows/run_waves.py``)
 -------------------------------------------------------------
 One file per process in the ledger directory: ``gwN.jsonl`` for an xdist
 worker, ``controller.jsonl`` for the controlling process (with ``-n 0`` that
-process also runs the tests).  A file is created by its first event, so an xdist
-controller, which runs no tests, normally writes none.  Every event is one JSON
-line written with ``flush`` and ``fsync`` and carries ``event``, ``worker``,
+process also runs the tests). A file is created by its first event. Every event
+is one JSON line written with ``flush`` and ``fsync`` and carries ``event``, ``worker``,
 ``pid``, ``wall`` (``time.time()``) and ``mono`` (``time.monotonic()``):
 
 - ``start`` (setup begins) and ``phase`` (call or teardown begins): ``nodeid``,
@@ -39,6 +38,14 @@ line written with ``flush`` and ``fsync`` and carries ``event``, ``worker``,
 - ``crash`` (a watchdog fired): ``reason`` (``test-timeout`` or
   ``leak-timeout``), ``exit_code`` and, for a test timeout, ``nodeid``,
   ``phase``, ``seconds``.
+
+Durable ``shutdown`` records live under ``shutdown/`` in the same artifact.
+The wave runner watches only top-level JSONL files for progress. ``stage``
+records the worker's L2 arm, unconfigure entry and config cleanup callback,
+or the controller's node-down notification and sessionfinish entry/return.
+The arm records ``seconds`` and ``last_completed_nodeid`` (without parameter
+IDs). Node-down records ``node`` and whether xdist supplied an ``error``.
+As with other events, ``wall`` and ``mono`` timestamp each marker.
 
 Exits
 -----
@@ -68,11 +75,13 @@ and only the faulthandler fallback (a hang file that starts with ``Timeout
 whose first line carries the ``leak-timeout`` header is classified as
 ``worker-crash``.
 
-Decision (2026-11-26): the ``leak`` event is the primary L2 signal
-and exit code 97 is only the fallback.  xdist tears its workers down with
-``execnet`` ``Group.terminate(10)``, which kills a worker still alive after ten
-seconds, so the 120-second L2 timer normally loses that race.  It fires only
-when the controller cannot terminate the worker.
+Decision (2026-12-16): the L2 interval starts when the worker's sessionfinish
+wrapper unwinds, after xdist sends ``workerfinished`` on its normal path.
+pytest still runs unconfigure and config cleanup. The execnet gateway can then
+wait for termination while the controller processes other workers. xdist calls
+``Group.terminate(10)`` in controller sessionfinish, so its join budget starts
+later and on a different process. A ``leak`` event shows live non-daemon
+threads at one checkpoint. A shutdown timeout also occurs with no such threads.
 
 Decision (2026-11-26): only one faulthandler timer exists per
 process.  L1 and L2 use it in workers, L3 in the controller, never both in one
@@ -258,6 +267,7 @@ class RunRecorder:
         ledger: Ledger,
         *,
         hang: DumpFile | None = None,
+        shutdown: Ledger | None = None,
         test_seconds: int | None = None,
         leak_seconds: int = DEFAULT_LEAK_SECONDS,
         grace_seconds: int = DEFAULT_GRACE_SECONDS,
@@ -265,12 +275,14 @@ class RunRecorder:
         self.ledger = ledger
         self.current_nodeid: str | None = None
         self._hang = hang
+        self._shutdown = shutdown
         self._test_seconds = test_seconds if hang is not None else None
         self._leak_seconds = leak_seconds
         self._grace_seconds = grace_seconds
         self._alarm = Alarm("mobe-test-watchdog") if hang is not None else None
         self._reports: dict[str, list[pytest.TestReport]] = {}
         self._excinfo: dict[str, dict[str, str]] = {}
+        self._last_completed_nodeid: str | None = None
 
     def pytest_runtest_logstart(self, nodeid: str) -> None:
         self.current_nodeid = nodeid
@@ -326,6 +338,7 @@ class RunRecorder:
             duration=sum(entry.duration for entry in reports),
             excinfo=self._excinfo.pop(report.nodeid, None),
         )
+        self._last_completed_nodeid = report.nodeid.partition("[")[0]
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_sessionfinish(self) -> Generator[None, object, object]:
@@ -334,6 +347,11 @@ class RunRecorder:
         finally:
             if self._alarm is not None:
                 self._watch_shutdown()
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_unconfigure(self) -> None:
+        if self._shutdown is not None:
+            self._shutdown.write("shutdown", stage="worker-unconfigure")
 
     def _enter(self, item: pytest.Item, phase: str) -> None:
         if self._test_seconds is not None:
@@ -358,6 +376,13 @@ class RunRecorder:
         if threads:
             self.ledger.write("leak", threads=threads)
         self._arm(self._leak_seconds, "leak-timeout", LEAK_TIMEOUT_EXIT, {})
+        if self._shutdown is not None:
+            self._shutdown.write(
+                "shutdown",
+                stage="worker-sessionfinish",
+                last_completed_nodeid=self._last_completed_nodeid,
+                seconds=self._leak_seconds,
+            )
 
     def _arm(self, seconds: int, reason: str, exit_code: int, fields: dict[str, Any]) -> None:
         assert self._alarm is not None and self._hang is not None
@@ -382,11 +407,12 @@ class RunRecorder:
 
 
 class ControllerStacks:
-    """L3: periodic stack dumps of the controlling process; never exits it."""
+    """Periodic controller stacks and xdist shutdown checkpoints."""
 
-    def __init__(self, dump: DumpFile, seconds: int) -> None:
+    def __init__(self, dump: DumpFile, seconds: int, *, shutdown: Ledger | None = None) -> None:
         self._dump = dump
         self._seconds = seconds
+        self._shutdown = shutdown
         self._active = True
         self._arm()
 
@@ -399,6 +425,22 @@ class ControllerStacks:
     def pytest_exception_interact(self) -> None:
         if self._active:
             self._arm()
+
+    @pytest.hookimpl(optionalhook=True, tryfirst=True)
+    def pytest_testnodedown(self, node: Any, error: object | None) -> None:
+        if self._shutdown is not None:
+            self._shutdown.write(
+                "shutdown", stage="controller-nodedown", node=node.gateway.id, error=error is not None
+            )
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_sessionfinish(self) -> Generator[None, object, object]:
+        if self._shutdown is None:
+            return (yield)
+        self._shutdown.write("shutdown", stage="controller-sessionfinish-start")
+        result = yield
+        self._shutdown.write("shutdown", stage="controller-sessionfinish-end")
+        return result
 
     def pytest_unconfigure(self) -> None:
         self._active = False
@@ -443,23 +485,33 @@ def configure(config: pytest.Config) -> None:
     worker = "controller" if workerinput is None else str(workerinput["workerid"])
     xdist_controller = workerinput is None and config.getoption("dist", default="no") != "no"
     ledger = Ledger(ledger_dir / f"{worker}.jsonl", worker)
+    shutdown = None
+    if workerinput is not None or xdist_controller:
+        shutdown_dir = ledger_dir / "shutdown"
+        shutdown_dir.mkdir(exist_ok=True)
+        shutdown = Ledger(shutdown_dir / f"{worker}.jsonl", worker)
     dumps: list[DumpFile] = []
     recorder: RunRecorder | None = None
     if workerinput is not None:
+        assert shutdown is not None
         hang = DumpFile(ledger_dir / f"hang-{worker}.txt")
         dumps.append(hang)
         recorder = RunRecorder(
             ledger,
             hang=hang,
+            shutdown=shutdown,
             test_seconds=_env_seconds(WATCHDOG_ENV),
             leak_seconds=_env_seconds(LEAK_ENV) or DEFAULT_LEAK_SECONDS,
             grace_seconds=_env_seconds(GRACE_ENV) or DEFAULT_GRACE_SECONDS,
         )
+        config.add_cleanup(lambda: shutdown.write("shutdown", stage="worker-cleanup"))
     else:
         stacks = DumpFile(ledger_dir / f"stacks-{worker}.txt")
         dumps.append(stacks)
         seconds = _env_seconds(STACK_ENV) or DEFAULT_STACK_SECONDS
-        config.pluginmanager.register(ControllerStacks(stacks, seconds), STACKS_PLUGIN)
+        config.pluginmanager.register(
+            ControllerStacks(stacks, seconds, shutdown=shutdown), STACKS_PLUGIN
+        )
         if not xdist_controller:
             recorder = RunRecorder(ledger)
     atexit.register(_release, dumps)
