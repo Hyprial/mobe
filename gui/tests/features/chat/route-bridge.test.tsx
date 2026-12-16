@@ -226,6 +226,22 @@ describe('the recent list', () => {
     expect(calls.conversations).toBe(1);
   });
 
+  it('keeps the target picker accessible with history only while chat-new is available', async () => {
+    const { capabilities } = world();
+    const onOpen = vi.fn();
+    const onNew = vi.fn();
+    const props = { capabilities, selectedId: DOCUMENT, onOpen };
+    const view = render(<ConnectedRecents {...props} onNew={onNew} />);
+    const list = within(await screen.findByRole('navigation', { name: '最近对话' }));
+    fireEvent.click(list.getByRole('button', { name: '选择对话对象' }));
+    expect(onNew).toHaveBeenCalledTimes(1);
+    expect(onOpen).not.toHaveBeenCalled();
+    view.rerender(<ConnectedRecents {...props} />);
+    expect(list.queryByRole('button', { name: '选择对话对象' })).toBeNull();
+    fireEvent.click(list.getByRole('button', { name: /worker/ }));
+    expect(onOpen).toHaveBeenCalledWith(DOCUMENT);
+  });
+
   it('shows the empty state, and 选择对话对象 only when the caller offers it', async () => {
     const { capabilities } = world();
     const empty: GuiCapabilities = { ...capabilities, messageRead: { ...capabilities.messageRead!,
