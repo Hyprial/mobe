@@ -54,6 +54,7 @@ from mobe.kernel.impl.manysys.interface import (
     lock_exclusive as lock_exclusive,
     loopback_inbound_supported as loopback_inbound_supported,
     managed_launcher_names as managed_launcher_names,
+    mkdir_private_directory as mkdir_private_directory,
     native_profile_environment as native_profile_environment,
     open_descriptor_count as open_descriptor_count,
     open_private_file as open_private_file,
