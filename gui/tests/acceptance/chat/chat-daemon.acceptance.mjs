@@ -174,8 +174,7 @@ test('real-daemon new chat discovers a just-created Agent in the same page witho
         const uri = target.targetUri;
         if (width === 390) await page.getByRole('button', { name: '返回', exact: true }).click();
         const start = net.receipts.length;
-        await openFromPlus(page, '新对话', 'chat-new');
-        await page.locator('[data-page="chat-new"]').getByRole('button', { name: new RegExp(name) }).click();
+        await openTargetChat(page, name);
         await chatPage(page).getByRole('heading', { name, exact: true }).waitFor();
         assert.ok(net.receipts.slice(start).some(row => row.method === 'targets' && row.status === 200 &&
           row.body?.result?.targets?.some(target => target.targetUri === uri && target.deliverable === true)));
@@ -305,6 +304,24 @@ test('real-daemon 1:1 chat happy path, reply, sender label, polling rate, and me
       const agentPolls = windowPosts.filter((entry) => entry.method === 'agent.list').length;
       assert.ok(historyPolls >= 1 && historyPolls <= 8, `expected bounded conversations.history polls, got ${historyPolls}`);
       assert.equal(agentPolls, 0, 'open chat does not poll the Agent directory');
+
+      await page.getByRole('button', { name: `与 ${unique} 新建对话`, exact: true }).click();
+      await page.getByRole('tab', { name: /新对话/, selected: true }).waitFor();
+      assert.equal(await ownRow.count(), 0);
+      const separate = 'separate-' + Date.now();
+      await sendMessage(page, separate);
+      await waitFor(() => net.receipts.some(row =>
+        row.method === 'message.send' && row.body?.ok && row.body.result.conversationId !== adoptedId
+      ), 'new tab message.send accepted', 20_000);
+      const third = net.posts.filter(row => row.method === 'message.send').at(-1);
+      assert.ok(third.params.conversationId && third.params.conversationId !== adoptedId);
+      const nextDocument = await documentIdOf(daemon.socketPath, agent, third.params.conversationId);
+      assert.ok(nextDocument && nextDocument !== documentId);
+      const strip = chatPage(page).getByRole('tablist');
+      await strip.locator(`[data-tab-id="${nextDocument}"]`).waitFor();
+      await strip.locator(`[data-tab-id="${documentId}"]`).click();
+      await ownRow.waitFor();
+      assert.equal(await chatPage(page).getByText(separate).count(), 0);
 
       assert.deepEqual(net.pageErrors, []);
       await browser.close();

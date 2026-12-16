@@ -21,6 +21,7 @@
  *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
  */
 import type { ReactNode } from 'react';
+import { Button, Icon } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
 import {
@@ -48,6 +49,9 @@ import {
   type ProviderAccountsApi,
 } from '../../features/model';
 import {
+  ServicesView,
+  useServicesController,
+  type DeviceApisInput,
   DevicePageView,
   DevicesPopoverView,
   DiagnosticsView,
@@ -71,6 +75,7 @@ import { useTheme } from '../theme';
 import { defineRouteModule, type RouteContext } from './types';
 
 interface DevicePorts {
+  readonly services: DeviceApisInput;
   readonly device: DeviceApis;
   readonly daemonProxy: DaemonProxyApi | undefined;
   readonly providers: ProviderAccountsApi | undefined;
@@ -160,17 +165,28 @@ function DeviceOverview({ ctx, ports, route }: { readonly ctx: Ctx; readonly por
   );
 }
 
+function ServicePage({ ctx, ports, route }: { ctx: Ctx; ports: DevicePorts; route: DeviceRoute }) {
+  const controller = useServicesController(ports.services, ctx.shell.currentOrgId);
+  return <ServicesView {...controller} currentOrgId={ctx.shell.currentOrgId} providers={ports.providers}
+    onBack={route.returnToProviders && ports.providers ? () => ctx.shell.navigate(deviceRoute(null, 'provider-keys')) : undefined} />;
+}
+
 function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: DeviceRoute }) {
   const ports = ctx.ports;
   const section = route.section;
-  const wanted = ports && section && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
+  const wanted = ports && section && section !== 'services' && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
   const match = useCurrentDeviceMatch(ports?.device, wanted ? route.deviceId ?? null : null);
   if (!ports) return null;
+  if (section === 'services' && !route.deviceId) {
+    return <ServicePage ctx={ctx} ports={ports} route={route} />;
+  }
   if (wanted && match === 'reading') return null;
   const open = match === 'current' ? wanted : null;
   if (!open) return <DeviceOverview key={route.deviceId ?? 'current'} ctx={ctx} ports={ports} route={route} />;
   return (
-    <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页">
+    <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页"
+      actions={open === 'provider-keys' ? <Button size="sm" leadingIcon={<Icon name="share" size="sm" />}
+        onClick={() => ctx.shell.navigate({ page: 'device', section: 'services', returnToProviders: true })}>管理服务共享</Button> : undefined}>
       {sectionBody(open, ports, route.providerSetup)}
     </ShellPage>
   );
@@ -255,6 +271,7 @@ function useAccountIdentity(ctx: Ctx) {
 export const deviceModule = defineRouteModule<DevicePorts>({
   id: 'device',
   createPorts: (input) => ({
+    services: input,
     device: createDeviceApis(input),
     daemonProxy: createDaemonProxyApi(input),
     providers: createProviderAccountsApi(input),

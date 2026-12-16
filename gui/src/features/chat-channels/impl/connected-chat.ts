@@ -1,29 +1,9 @@
 /**
  * Decision record (ordinary connected chat controller, 2026-11-05)
-- Abandoning the tab-local key is a tab-level action, so it must clear every
-  target's state that the key produced, not only the selected target's (#2475
-  cross-target review). A tab keeps one key, so `unknown` on any target and the
-  `pending-operation` refusal on any other target both belong to that key; the
-  owner can click the page-level row while another target is selected. Leaving
-  them behind permanently disabled that target's composer after the key was
-  gone, and there was no longer any control able to clear it.
-- A recovery result belongs to the target that dispatched the key, never to the
-  target that happens to be selected when a late answer arrives. `pendingOwner`
-  records that target while the tab holds the key; `recover()` projects onto it
-  (or onto the conversation the daemon names) and otherwise only at page level, so
-  switching targets while a lookup is in flight cannot attribute A's result to B.
-- The same ChatView renders every composition. Without a target directory,
-  a listed direct conversation can send to its canonical agent peer using the
-  listed send id. Only the target directory enables starting a conversation.
-- Method wiring, in the order the page needs it:
-  `targets` (authoritative chat-object directory; membership, kind and
-  deliverable flag; the label is the row's displayName, otherwise the full
-  targetUri), `conversations.list` (paged participant-scoped directory; a
-  head names the document id and the send id), `message.query` inbox+outbox
-  (additional discovery of send ids), `conversations.history` (the
-  conversation document, only for a document this directory listed),
-  `message.send` and `message.send.key_lookup` through the frozen ChatSendApi
-  adapter.
+- A single tab-local recovery key belongs to the sending target across selections.
+  Abandoning it releases every affected target. Unknown sends are never replayed.
+- Only an eligible target can start an explicit conversation. Per-connection drafts
+  use the send id until the daemon supplies a document id.
 - The chat reads the conversation document (slice G1, 2026-11-18). An entry
   keeps two ids: `conversationId`, the id `message.send` takes and the value
   of the session selector, and `documentId`, the `c.` id `conversations.history`
@@ -149,7 +129,7 @@ import {
 import { type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
 import { sendSessionsFromMessages } from './send-session-selection';
-import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
+import { DirectDrafts, clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
 import { mergeMessages, readDirectTargets, targetOf, type Reader, type ConnectedChatTargetRow, type ReadChatTargets } from './direct-targets';
 
 export const CONNECTED_CHAT_RECOVERY_PENDING_NOTICE =
@@ -276,6 +256,7 @@ export class ConnectedChatController {
   private pendingOwner: string | null = null;
   /** The page notice currently shown was produced by key recovery, so settling clears it. */
   private recoveryOwnsNotice = false;
+  readonly tabDrafts = new DirectDrafts();
   private conversations = new Map<string, string>();
   /** (peer, send id) → document id, filled only from `conversations.list` heads. */
   private documents = new Map<string, string>();
@@ -453,7 +434,10 @@ export class ConnectedChatController {
       if (cursor) cursors.add(cursor);
     } while (cursor);
     const newest = newestByKey(entries, head => documentKey(head.peer, head.conversationId), head => head.lastMessageAtMs);
-    for (const [key, head] of newest) this.documents.set(key, head.documentId);
+    for (const [key, head] of newest) {
+      this.documents.set(key, head.documentId);
+      this.tabDrafts.listed(head.peer, head.conversationId);
+    }
     const groupMap = newestByKey(groupEntries, group => group.conversationId, group => group.lastMessageAtMs);
     return {
       participant,
@@ -619,7 +603,7 @@ export class ConnectedChatController {
     }
   }
 
-  select(targetId: string, mode?: 'new'): void {
+  select(targetId: string, mode?: 'new', draftId?: string): void {
     if (!this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
     const conversationId = mode === 'new' ? null : this.conversations.get(targetId) ?? null;
@@ -628,12 +612,24 @@ export class ConnectedChatController {
       return;
     }
     this.historyEpoch += 1;
+    if (draftId && this.attaching.has(documentKey(targetId, draftId))) {
+      void this.loadHistory(targetId, draftId);
+      return;
+    }
+    this.switchDraft(targetId, draftId ?? null);
     this.entry(targetId, {
       ...EMPTY_HISTORY_PROGRESS,
-      conversationId: null, documentId: null,
-      historyStatus: this.unstartedStatus(),
+      conversationId: draftId ?? null, documentId: null,
+      historyStatus: draftId ? 'new' : this.unstartedStatus(),
       historyError: undefined, messages: [], loadingMore: false,
     });
+  }
+
+  private switchDraft(peer: string, id: string | null): void {
+    const old = this.snapshot.entries[peer];
+    if (!old || old.conversationId === id || !isCanonicalAgentUri(peer)) return;
+    this.update(this.tabDrafts.switchTo(this.snapshot, peer, old.conversationId, id));
+    this.entry(peer, { notice: undefined, operation: undefined });
   }
 
   selectConversation(targetId: string, conversationId: string): void {
@@ -760,6 +756,7 @@ export class ConnectedChatController {
     const history = this.port.history;
     const epoch = ++this.historyEpoch;
     const prior = this.snapshot.entries[targetId];
+    this.switchDraft(targetId, conversationId);
     if (!history) {
       this.entry(targetId, { ...EMPTY_HISTORY_PROGRESS, conversationId, documentId: null, historyStatus: 'unconfirmed', messages: [], loadingMore: false });
       return;

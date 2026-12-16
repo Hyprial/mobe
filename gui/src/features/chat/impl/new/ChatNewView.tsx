@@ -19,7 +19,7 @@ export interface ChatNewViewProps {
 export function ChatNewView({ model, actions }: ChatNewViewProps) {
   return (
     <div className="chat-entry-page" data-page="chat-new" data-chat-new-status={model.status}>
-      <ShellPage title="新对话" onBack={actions.onBack}>
+      <ShellPage title="选择对话对象" onBack={actions.onBack}>
         <div className="chat-entry-page__content">
           {model.status === 'unavailable' ? (
             <EmptyState title="当前连接不能发起新对话" />
@@ -36,7 +36,6 @@ export function ChatNewView({ model, actions }: ChatNewViewProps) {
             <EmptyState title="没有可对话的对象" />
           ) : (
             <div className="chat-new__section">
-              <p className="chat-new__heading">选择对话对象</p>
               <ul className="chat-new__list">
                 {model.targets.map((target) => (
                   <li key={target.id} data-target-id={target.id}>

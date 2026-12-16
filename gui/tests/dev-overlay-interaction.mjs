@@ -99,8 +99,8 @@ function directoryAgent(page) {
 
 async function openContacts(page) {
   await goHome(page);
-  await page.getByRole('button', { name: '新建', exact: true }).click({ timeout: 2_000 });
-  await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click({ timeout: 2_000 });
+  await page.getByRole('button', { name: '我的账号', exact: true }).click({ timeout: 2_000 });
+  await page.getByRole('menu', { name: '账号' }).getByRole('menuitem', { name: /^通讯录/ }).click({ timeout: 2_000 });
   await directoryAgent(page).waitFor({ timeout: 5_000 });
 }
 

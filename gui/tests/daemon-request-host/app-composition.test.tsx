@@ -18,7 +18,6 @@ import { createBackendConnection } from '../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { createDeviceApis } from '../../src/features/settings';
 import { createEmptyState } from '../../src/state/appReducer';
-import { openFromPlus } from '../support/shell-navigation';
 import { HttpError } from '../../src/client';
 
 const DESCRIPTOR = {
@@ -321,7 +320,8 @@ describe('ordinary App composition', () => {
         backend={{ status: 'connected', connection }}
       />,
     );
-    await openFromPlus(user, 'invite');
+    await user.click(await screen.findByRole('button', { name: '加入 / 创建组织' }));
+    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
     await waitFor(() => expect(calls.some((call) => call.method === 'org.list')).toBe(true));
     expect(screen.queryByText(/演示组织|模拟数据/)).not.toBeInTheDocument();
   });

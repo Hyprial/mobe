@@ -12,6 +12,8 @@ export {
   type DaemonProxySettings,
   type DaemonProxySource,
 } from './impl/api/daemon-proxy-api';
+export { useServicesController, type ServiceModel, type ServiceActions, type ShareSelection } from './impl/services/controller';
+export { ServicesView } from './impl/services/ServicesView';
 export { DaemonProxyDialog, type DaemonProxyDialogProps } from './impl/daemon-proxy/DaemonProxyDialog';
 export { createDeviceApis, type DeviceApis, type DeviceApisInput } from './impl/api/device-apis';
 export type {

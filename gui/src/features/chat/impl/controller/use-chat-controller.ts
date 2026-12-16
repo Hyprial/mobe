@@ -64,6 +64,7 @@ import { useSharedGroupAdmin } from './shared-group-admin';
 import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { useRecapController } from './use-recap-controller';
+import { useGroupTabs } from './group-tabs';
 import { useReadMarker } from './use-read-marker';
 import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
 
@@ -137,8 +138,8 @@ function userKey(id: string): AvatarKey {
 function directSeed(snapshot: ConnectedChatSnapshot, targetId: string): SubjectSeed {
   const target = snapshot.targets.find(row => row.id === targetId);
   const title = target?.displayName ?? targetId;
-  const document = snapshot.entries[targetId]?.documentId
-    ?? snapshot.sessions.find(head => head.peer === targetId)?.documentId ?? targetId;
+  const entry = snapshot.entries[targetId];
+  const document = entry?.documentId ?? entry?.conversationId ?? targetId;
   const agentId = target?.agentId ?? null;
   if (target?.kind === 'agent' || (!target && targetId.startsWith('agent:'))) {
     return {
@@ -212,22 +213,37 @@ function useChatProjection({
   const target = route.conversationId ? undefined : route.targetUri;
   const member = target?.startsWith('user:') ? target : undefined;
   const memberDirectory = useMemberDirectory(controller, member, route.orgId);
-  const { resolution, retry: retryFind } = useTargetConversation(member ? undefined : findConversation, target, reportUnavailable);
-  const foundId = resolution.kind === 'found' ? resolution.id : undefined;
-  const startNew = resolution.kind === 'new';
+  const agent = target && isCanonicalAgentUri(target) ? target : undefined;
+  const draftId = agent && route.draftId && controller?.tabDrafts.ids(agent).includes(route.draftId) ? route.draftId : undefined;
+  const listedDraft = agent && route.draftId
+    ? state.sessions.find(row => row.peer === agent && row.conversationId === route.draftId) : undefined;
+  const expiredDraft = Boolean(route.draftId && !draftId && !listedDraft && state.status === 'ready');
+  const { resolution, retry: retryFind } = useTargetConversation(member || route.draftId ? undefined : findConversation, target, reportUnavailable);
+  const foundId = listedDraft?.documentId ?? (resolution.kind === 'found' ? resolution.id : undefined);
+  const startNew = Boolean(draftId) || resolution.kind === 'new';
   const recipient = startNew ? state.targets.find(row => row.id === target || row.agentId === target)?.id : undefined;
-  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId,
+  const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId,
     targetUri: foundId ? undefined : recipient ?? route.targetUri }),
-    [route.conversationId, foundId, route.targetUri, recipient]);
+    [route.conversationId, foundId, route.targetUri, recipient, draftId]);
+  const attempted = useRef<string | null>(null);
+  useEffect(() => {
+    if (!target || !isCanonicalAgentUri(target) || draftId) {
+      attempted.current = null;
+      return;
+    }
+    if (!controller || state.status !== 'ready' || attempted.current === target || state.targetRefresh) return;
+    attempted.current = target;
+    if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
+  }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
   const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
   const targetIds = useMemo(() => state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
     .map(row => row.id), [state.targets, member, route.orgId]);
   const selection: ChatSelection = useMemo(() => (
-    memberDirectory.pending || resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
+    memberDirectory.pending || expiredDraft || resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
       ? { kind: 'unresolved' }
       : selectionForRoute(ref, { targetIds, sessions: state.sessions, groupIds })
-  ), [memberDirectory.pending, resolution.kind, startNew, recipient, ref, targetIds, state.sessions, groupIds]);
+  ), [memberDirectory.pending, expiredDraft, resolution.kind, startNew, recipient, ref, targetIds, state.sessions, groupIds]);
   const activeGroupId = groupState.activeGroupId;
   const activeTargetId = state.activeTargetId;
   const activeEntry = activeTargetId ? state.entries[activeTargetId] : undefined;
@@ -249,6 +265,8 @@ function useChatProjection({
     if (leavingRoute.current === key) return;
     leavingRoute.current = null;
     if (selection.kind === 'unresolved') return;
+    const peer = selection.kind === 'session' ? selection.peer : selection.kind === 'target' ? selection.targetId : null;
+    if (peer && state.entries[peer]?.operation?.status === 'in-flight') return;
     appliedRoute.current = key;
     if (selection.kind === 'none') {
       controller.deselect();
@@ -265,9 +283,12 @@ function useChatProjection({
       }
     } else {
       groupController?.deselect();
-      if (startNew || activeTargetId !== selection.targetId) controller.select(selection.targetId, startNew ? 'new' : undefined);
+      if (draftId && activeTargetId === selection.targetId && activeEntry?.conversationId === draftId) return;
+      if (startNew || activeTargetId !== selection.targetId || controller.tabDrafts.ids(selection.targetId).includes(activeEntry?.conversationId ?? '')) {
+        controller.select(selection.targetId, startNew ? 'new' : undefined, draftId);
+      }
     }
-  }, [controller, groupController, state.status, ref, selection, activeGroupId, activeTargetId, activeEntry?.conversationId, startNew]);
+  }, [controller, groupController, state.status, ref, selection, activeGroupId, activeTargetId, activeEntry?.conversationId, startNew, draftId, state.entries]);
 
   const redirected = useRef<string | null>(null);
   useEffect(() => {
@@ -296,8 +317,10 @@ function useChatProjection({
   const directSelected = !groupSelected && activeTargetId && !activeGroupId
     && ((selection.kind === 'session' && selection.peer === activeTargetId && selection.legacyId === activeEntry?.conversationId)
       || (selection.kind === 'target' && selection.targetId === activeTargetId
+        && (!draftId || activeEntry?.conversationId === draftId)
         && (!startNew || appliedRoute.current === chatRouteKey(ref))))
     ? activeTargetId : null;
+  const groupTabs = useGroupTabs(capabilities, groupSelected, navigate, refreshDirectory);
   const groupHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
   const seed: SubjectSeed | null = groupSelected
     ? {
@@ -333,7 +356,7 @@ function useChatProjection({
   }, [groupSelected, hasRecapBlock, groupAdmin]);
 
   const directEntry = directSelected ? state.entries[directSelected] : undefined;
-  const confirmed = typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
+  const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
   const sendable = capabilities.chatSend !== undefined && trusted && (capabilities.chatTargets !== undefined
     || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
@@ -451,6 +474,7 @@ function useChatProjection({
     now: Date.now(),
     opening,
     openError: !opening ? null
+      : expiredDraft ? '这份对话草稿已失效，请从对象重新打开。'
       : directoryFailed ? state.error ?? '对话目录暂时读不到。'
       : resolution.kind === 'error' ? '对话查找失败。'
       : state.status === 'ready' && selection.kind === 'unresolved' && foundId ? '这个对话尚未出现在目录中。'
@@ -473,7 +497,45 @@ function useChatProjection({
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
   const client = capabilities.client;
+  const blocked = groupSelected ? groupTabs.busy : state.recoveryPending || directEntry?.operation?.status === 'in-flight';
+  const sessions = state.sessions.filter(row => row.peer === directSelected).reverse();
+  const drafts = directSelected ? controller?.tabDrafts.ids(directSelected) ?? [] : [];
+  const items = subject && directSelected && subject.avatar.kind === 'agent' ? [
+    ...sessions.map((head, i) => ({ id: head.documentId, label: `${subject.title} · 对话 ${i + 1}` })),
+    ...drafts.map((id, i) => ({ id, label: `${subject.title} · 新对话${drafts.length > 1 ? ' ' + (i + 1) : ''}` })),
+  ] : [];
+  const activeId = subject?.avatar.kind === 'agent'
+    ? sessions.find(row => row.conversationId === directEntry?.conversationId)?.documentId ?? draftId : undefined;
+  if (draftId && subject && directSelected && !sessions.length) {
+    items.unshift({ id: directSelected, label: `${subject.title} · 默认对话` });
+  }
+  if (groupSelected && subject && groupTabs.onSelect) {
+    for (const row of groupTabs.items ?? []) {
+      items.push({ id: row.conversationId, label: `${subject.title} · ${row.title}` });
+    }
+  }
+  if (subject && !activeId && !items.some(item => item.id === subject.id)) {
+    const label = groupSelected ? '群聊' : subject.avatar.kind === 'person' ? '私聊' : '新对话';
+    items.push({ id: subject.id, label: `${subject.title} · ${label}` });
+  }
   const actions: ChatActions = {
+    tabs: subject ? {
+      items, selected: activeId ?? subject.id, blocked,
+      create: groupSelected && groupSendable ? groupTabs.onCreate : undefined,
+      error: groupSelected ? groupTabs.error : undefined,
+      retry: groupSelected ? groupTabs.onRefresh : undefined,
+      select: (id) => {
+        if (groupSelected && !blocked && groupSelected !== id) groupTabs.onSelect?.(id);
+        if (blocked || id === activeId || !directSelected) return;
+        if (sessions.some(row => row.documentId === id)) navigate({ page: 'chat', conversationId: id });
+        else if (drafts.includes(id)) navigate({ page: 'chat', targetUri: directSelected, draftId: id });
+        else if (id === directSelected) navigate({ page: 'chat', targetUri: directSelected });
+      },
+      add: directSelected && controller && sendable && subject.avatar.kind === 'agent'
+        && state.targets.some(row => row.id === directSelected)
+        ? () => navigate({ page: 'chat', targetUri: directSelected, draftId: controller.tabDrafts.create(directSelected) })
+        : undefined,
+    } : undefined,
     assistantOwner: identity,
     onCreateAssistant: client && trusted ? task => {
       if (!createShown) {
@@ -512,7 +574,7 @@ function useChatProjection({
         else if (directSelected) void controller?.loadMore(directSelected);
       }
       : undefined,
-    onRetryRead: controller
+    onRetryRead: controller && !expiredDraft
       ? () => {
         if (groupSelected) void groupController?.refresh(true);
         else if (state.status === 'error') void controller.retry();

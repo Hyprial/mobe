@@ -309,11 +309,8 @@ function ShellBody({
     navigate(next);
   };
   const plusItems: MenuItem[] = [
-    ...(can('chat-new') ? [{ id: 'chat-new', label: '新对话', icon: 'chat-circle' as const, onSelect: go({ page: 'chat-new' }) }] : []),
-    ...(can('group-new') ? [{ id: 'group-new', label: '新建群聊', icon: 'users' as const, onSelect: go({ page: 'group-new' }) }] : []),
     ...(can('agent-create') ? [{ id: 'agent-create', label: '创建 Agent', icon: 'robot' as const, onSelect: go({ page: 'agent-create' }) }] : []),
-    ...(can('contacts') ? [{ id: 'contacts', label: '通讯录', detail: 'Agent · 成员', icon: 'user' as const, separatorBefore: true, onSelect: go({ page: 'contacts' }) }] : []),
-    ...(can('org') ? [{ id: 'invite', label: '邀请成员', icon: 'link' as const, separatorBefore: true, onSelect: go({ page: 'org', tab: 'invites' }) }] : []),
+    ...(can('group-new') ? [{ id: 'group-new', label: '新建群聊', icon: 'users' as const, onSelect: go({ page: 'group-new' }) }] : []),
   ];
 
   const panelSubject = shellState.panel;
@@ -403,10 +400,15 @@ function ShellBody({
                 look: identity?.look ?? null,
                 orgLine: accountOrgLine,
                 onSettings: go({ page: 'settings' }),
+                onContacts: can('contacts') ? go({ page: 'contacts' }) : undefined,
                 onLogout: authenticated && hasPopover('logout-confirm') ? () => openPopover('logout-confirm') : undefined,
               }}
               feed={{ shown: can('feed'), current: route.page === 'feed', unread: feedUnread, onOpen: go({ page: 'feed' }) }}
-              device={{ shown: can('device'), label: deviceLabel, current: route.page === 'device', onOpen: go({ page: 'device' }) }}
+              services={can('device') && authenticated ? {
+                current: route.page === 'device' && route.section === 'services',
+                onOpen: go({ page: 'device', section: 'services' }),
+              } : undefined}
+              device={{ shown: can('device'), label: deviceLabel, current: route.page === 'device' && route.section !== 'services', onOpen: go({ page: 'device' }) }}
             />
             <main className="app-main" id="main-content" tabIndex={-1}>
               {back ? (

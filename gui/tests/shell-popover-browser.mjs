@@ -98,7 +98,7 @@ test('contacts and chat stay usable in the narrowest desktop column with a panel
     }
     await page.goto(view.launchUrl());
     await page.locator('.recents .ui-list-row').first().waitFor();
-    await button('新建').click();
+    await button('我的账号').click();
     await page.getByRole('menuitem', { name: '通讯录' }).click();
     await main.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
     await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().waitFor();

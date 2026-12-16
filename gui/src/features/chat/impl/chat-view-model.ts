@@ -80,7 +80,19 @@ export interface ComposerSendOptions {
   readonly tags?: readonly string[];
 }
 
+export interface ChatTabs {
+  readonly items: readonly { id: string; label: string }[];
+  readonly selected: string;
+  readonly select: (id: string) => void;
+  readonly add?: () => void;
+  readonly create?: (title: string) => Promise<boolean>;
+  readonly error?: string;
+  readonly retry?: () => void;
+  readonly blocked?: boolean;
+}
+
 export interface ChatActions extends RecapActions {
+  readonly tabs?: ChatTabs;
   readonly assistantOwner?: string;
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;

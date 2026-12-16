@@ -92,11 +92,12 @@ export function useOrgPill(shell: OrgEntryShell): OrgPillController {
 export interface OrgSwitcherController {
   readonly rows: readonly OrgSwitcherRow[];
   readonly onSelect: (orgId: string) => void;
+  readonly onRoster?: (orgId: string) => void;
   readonly onManage?: (orgId: string) => void;
   readonly onJoinOrCreate?: () => void;
 }
 
-export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean): OrgSwitcherController {
+export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: boolean): OrgSwitcherController {
   const { gateway, snapshot } = useOrgDomain();
   const rows = orgSwitcherRows(snapshot, shell.currentOrgId);
   return {
@@ -108,6 +109,10 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean): OrgSwitch
       shell.setCurrentOrgId(selectionFor(orgId, snapshot));
       shell.closePopover();
     },
+    onRoster: roster ? (orgId) => {
+      shell.closePopover();
+      shell.navigate({ page: 'org', orgId, tab: 'members' });
+    } : undefined,
     onManage: manage ? (orgId) => {
       shell.closePopover();
       shell.navigate({ page: 'org-manage', orgId });
