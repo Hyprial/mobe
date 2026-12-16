@@ -9,7 +9,7 @@ import json
 import time
 from typing import Any
 
-from mobe.core.domain.messaging.inbox import (
+from mobe.core.domain.messaging.interface import (
     DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
