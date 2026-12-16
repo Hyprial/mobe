@@ -52,6 +52,7 @@ from ..support import (
     _socket_mode_server,
     _write_self_signed_cert,
     build_proxy_v2_header,
+    unix_listener_available,
 )
 from ..support import (
     cert_paths as cert_paths,
@@ -60,6 +61,7 @@ from ..support import (
     fake_daemon as fake_daemon,
 )
 from ..support import (
+    serve_proxy as serve_proxy,
     serve_web as serve_web,
 )
 from ..support import (
@@ -310,8 +312,8 @@ def test_head_is_allowed_and_bodiless(serve_web, fake_daemon, cert_paths):
     assert body == b""
 
 
-def test_proxy_v2_member_reads_a_doc(serve_web, fake_daemon, cert_paths, sock_dir):
-    server, _daemon = _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir)
+def test_proxy_v2_member_reads_a_doc(serve_proxy, fake_daemon, cert_paths, sock_dir):
+    server, _daemon = _proxy_mode_server(serve_proxy, fake_daemon, cert_paths, sock_dir)
     status, _headers, body = _https_request(
         server,
         f"/{OWNER}/{SPACE}/doc-1",
@@ -322,8 +324,8 @@ def test_proxy_v2_member_reads_a_doc(serve_web, fake_daemon, cert_paths, sock_di
     assert body == b"hello world"
 
 
-def test_proxy_v2_non_member_is_403(serve_web, fake_daemon, cert_paths, sock_dir):
-    server, daemon = _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir)
+def test_proxy_v2_non_member_is_403(serve_proxy, fake_daemon, cert_paths, sock_dir):
+    server, daemon = _proxy_mode_server(serve_proxy, fake_daemon, cert_paths, sock_dir)
     status, _headers, _body = _https_request(
         server,
         f"/{OWNER}/{SPACE}/doc-1",
@@ -354,9 +356,9 @@ def test_proxy_v2_non_member_is_403(serve_web, fake_daemon, cert_paths, sock_dir
     ],
 )
 def test_proxy_v2_identity_tlv_reject_paths_are_403_and_never_read(
-    serve_web, fake_daemon, cert_paths, sock_dir, tlvs
+    serve_proxy, fake_daemon, cert_paths, sock_dir, tlvs
 ):
-    server, daemon = _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir)
+    server, daemon = _proxy_mode_server(serve_proxy, fake_daemon, cert_paths, sock_dir)
     status, _headers, _body = _https_request(
         server, f"/{OWNER}/{SPACE}/doc-1", proxy_source=MEMBER_ADDR, proxy_tlvs=tlvs
     )
@@ -365,11 +367,11 @@ def test_proxy_v2_identity_tlv_reject_paths_are_403_and_never_read(
 
 
 def test_proxy_v2_without_a_nodekey_resolver_fails_closed(
-    serve_web, fake_daemon, cert_paths, sock_dir
+    serve_proxy, fake_daemon, cert_paths, sock_dir
 ):
     daemon = fake_daemon()
     listen = f"unix:{sock_dir / 'nores' / 'web.sock'}"
-    server = serve_web(
+    server = serve_proxy(
         _config(
             cert_paths, daemon, listen=listen, client_address=CLIENT_ADDRESS_PROXY_V2
         ),
@@ -387,7 +389,7 @@ def test_proxy_v2_without_a_nodekey_resolver_fails_closed(
 
 
 def test_proxy_v2_resolver_error_fails_closed(
-    serve_web, fake_daemon, cert_paths, sock_dir
+    serve_proxy, fake_daemon, cert_paths, sock_dir
 ):
     daemon = fake_daemon()
 
@@ -395,7 +397,7 @@ def test_proxy_v2_resolver_error_fails_closed(
         raise RuntimeError("directory lookup exploded")
 
     listen = f"unix:{sock_dir / 'boom' / 'web.sock'}"
-    server = serve_web(
+    server = serve_proxy(
         _config(
             cert_paths, daemon, listen=listen, client_address=CLIENT_ADDRESS_PROXY_V2
         ),
@@ -413,9 +415,9 @@ def test_proxy_v2_resolver_error_fails_closed(
 
 
 def test_proxy_v2_connection_without_a_header_is_rejected(
-    serve_web, fake_daemon, cert_paths, sock_dir
+    serve_proxy, fake_daemon, cert_paths, sock_dir
 ):
-    server, _daemon = _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir)
+    server, _daemon = _proxy_mode_server(serve_proxy, fake_daemon, cert_paths, sock_dir)
     raw = _raw_connect(server)
     try:
         # No PROXY header: the TLS handshake itself must fail.
@@ -451,6 +453,12 @@ def test_unix_listener_serves_and_creates_its_parent_0700(
         listen=f"unix:{socket_path}",
         client_address=CLIENT_ADDRESS_PROXY_V2,
     )
+    if not unix_listener_available():
+        with pytest.raises(OSError, match="serving on a local unix socket is not supported"):
+            build_server(config, resolver=None, nodekey_resolver=DIRECTORY.get)
+        assert not socket_path.parent.exists()
+        assert daemon.calls == []
+        return
     server = serve_web(config, None, nodekey_resolver=DIRECTORY.get)
     assert stat.S_IMODE((sock_dir / "svc").stat().st_mode) == 0o700
     status, _headers, body = _https_request(
@@ -466,6 +474,20 @@ def test_unix_listener_serves_and_creates_its_parent_0700(
 def test_unix_listener_refuses_unsafe_parents(serve_web, fake_daemon, cert_paths, sock_dir):
     daemon = fake_daemon()
     resolver = FakePeerIdentityResolver({MEMBER_ADDR: MEMBER_IDENTITY})
+
+    if not unix_listener_available():
+        parent = sock_dir / "existing"
+        parent.mkdir()
+        endpoint = parent / "web.sock"
+        endpoint.write_bytes(b"preserve")
+        config = _config(
+            cert_paths, daemon, listen=f"unix:{endpoint}", client_address=CLIENT_ADDRESS_PROXY_V2
+        )
+        with pytest.raises(OSError, match="serving on a local unix socket is not supported"):
+            build_server(config, resolver=resolver)
+        assert endpoint.read_bytes() == b"preserve"
+        assert daemon.calls == []
+        return
 
     symlinked = sock_dir / "link"
     symlinked.symlink_to(sock_dir)
@@ -667,7 +689,7 @@ def test_directory_nodekey_resolver_fails_closed_when_the_daemon_cannot_answer(
 
 
 def test_proxy_v2_end_to_end_with_the_ipc_backed_directory_resolver(
-    serve_web, fake_daemon, cert_paths, sock_dir
+    serve_proxy, fake_daemon, cert_paths, sock_dir
 ):
     handlers = _orgfs_handlers()
     handlers["org.network"] = _roster_lookup({
@@ -679,7 +701,7 @@ def test_proxy_v2_end_to_end_with_the_ipc_backed_directory_resolver(
     })
     daemon = fake_daemon(handlers)
     listen = f"unix:{sock_dir / 'ipc' / 'web.sock'}"
-    server = serve_web(
+    server = serve_proxy(
         _config(
             cert_paths, daemon, listen=listen, client_address=CLIENT_ADDRESS_PROXY_V2
         ),
@@ -850,8 +872,8 @@ def test_sidecar_wire_header_unknown_and_malformed_keys_are_not_identities():
         identity_owner._nodekey_from_tlv(tlvs[PROXY_V2_IDENTITY_TLV_TYPE])
 
 
-def test_sidecar_tcp6_header_end_to_end_member_reads(serve_web, fake_daemon, cert_paths, sock_dir):
-    server, _daemon = _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir)
+def test_sidecar_tcp6_header_end_to_end_member_reads(serve_proxy, fake_daemon, cert_paths, sock_dir):
+    server, _daemon = _proxy_mode_server(serve_proxy, fake_daemon, cert_paths, sock_dir)
     header = _go_sidecar_header(
         "[fd7a:115c:a1e0::b]:51234",
         "[fd7a:115c:a1e0::a]:443",
