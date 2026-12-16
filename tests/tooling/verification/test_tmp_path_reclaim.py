@@ -13,7 +13,8 @@ def run_nested(tmp_path: Path, source: str, name: str) -> tuple[Path, subprocess
     base = tmp_path / "basetemp"
     test_file.write_text(source, encoding="utf-8")
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "-p", "tests.conftest", "-q", f"--basetemp={base}", str(test_file)],
+        [sys.executable, "-m", "pytest", "-p", "tests.conftest", "-q",
+         f"--rootdir={tmp_path}", f"--confcutdir={tmp_path}", f"--basetemp={base}", str(test_file)],
         cwd=ROOT,
         text=True,
         capture_output=True,
