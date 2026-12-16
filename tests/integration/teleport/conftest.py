@@ -57,6 +57,7 @@ from typing import Any
 
 import pytest
 
+from mobe.kernel import connect_local_ipc
 from mobe.core.engine.teleport.errors import TELEPORT_CHUNK_BYTES
 from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name
 
@@ -175,10 +176,7 @@ def request(daemon: IsolatedDaemon, method: str, params: dict[str, Any], *,
         {"version": 1, "id": uuid.uuid4().hex, "method": method, "params": params},
         separators=(",", ":"),
     ).encode()
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(timeout)
-    try:
-        client.connect(str(daemon.root / "state" / "daemon.sock"))
+    with connect_local_ipc(daemon.root / "state" / "daemon.sock", timeout=timeout) as client:
         client.sendall(frame + b"\n")
         data = bytearray()
         while b"\n" not in data:
@@ -186,8 +184,6 @@ def request(daemon: IsolatedDaemon, method: str, params: dict[str, Any], *,
             if not chunk:
                 raise OSError("daemon closed IPC before responding")
             data.extend(chunk)
-    finally:
-        client.close()
     return json.loads(data.partition(b"\n")[0])
 
 
