@@ -171,29 +171,38 @@ def test_failure_preserves_running_tool_and_receipt(
     assert updates.current_install_kind() == "script"
 
 
-@pytest.mark.posix_only(
-    reason="POSIX shim stops in the middle of replacing a uv environment"
-)
 @pytest.mark.parametrize("mode", ["timeout", "kill"])
 def test_interrupted_install_cannot_remove_live_tool(
     mode: str, tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _offer(monkeypatch, _wheel(tmp_path, "0.5.6.2"))
-    shim = tmp_path / "uv"
-    shim.write_text(
-        '#!/bin/sh\nset -eu\nmkdir -p "$UV_TOOL_DIR" "$UV_TOOL_BIN_DIR"\n'
-        'if test -d "$UV_TOOL_DIR/mobe"; then mv "$UV_TOOL_DIR/mobe" "$UV_TOOL_DIR/old"; fi\n'
-        'if test -L "$UV_TOOL_BIN_DIR/mobe"; then mv "$UV_TOOL_BIN_DIR/mobe" "$UV_TOOL_BIN_DIR/old"; fi\n'
-        'touch "$HOME/started"\n'
-        + ("exec sleep 60\n" if mode == "timeout" else "kill -KILL $$\n"),
-        encoding="utf-8",
-    )
-    shim.chmod(0o700)
-    monkeypatch.setattr(updates, "locate_uv", lambda: str(shim))
-    monkeypatch.setattr(updates, "UV_INSTALL_TIMEOUT", 1)
+    run = subprocess.run
+    child = """
+import os, signal, sys, time
+from pathlib import Path
+tool = Path(os.environ["UV_TOOL_DIR"]) / "mobe"
+link = Path(os.environ["UV_TOOL_BIN_DIR"]) / sys.argv[1]
+if link.exists():
+    link.rename(link.with_name("previous"))
+if tool.exists():
+    tool.rename(tool.with_name("previous"))
+(Path(os.environ["HOME"]) / "started").touch()
+if sys.argv[2] == "timeout":
+    time.sleep(60)
+else:
+    os.kill(os.getpid(), signal.SIGTERM)
+"""
+
+    def interrupt(argv, **kwargs):
+        if argv[1:3] == ["tool", "install"]:
+            argv = [sys.executable, "-c", child, _public(tools).name, mode]
+        return run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", interrupt)
+    monkeypatch.setattr(updates, "UV_INSTALL_TIMEOUT", 2)
     old = updates.receipt_path().read_bytes()
     with pytest.raises(
-        get_services().CliError, match="timed out" if mode == "timeout" else "exit -9"
+        get_services().CliError, match="timed out" if mode == "timeout" else "exit -?15"
     ):
         get_services()._perform_upgrade(force=False, restart=False)
     assert (tools.parent / "started").exists()
