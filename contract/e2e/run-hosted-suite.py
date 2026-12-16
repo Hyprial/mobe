@@ -4,6 +4,7 @@
 BOOTSTRAP_MODULES mirrors the isolated daemon imports in run-hosted-registry.py.
 """
 import argparse
+import asyncio
 import hashlib
 import importlib.util
 from datetime import datetime
@@ -217,6 +218,13 @@ def run_bounded(command, env, cwd, timeout):
     REAP_TIMEOUT deadline. compileall -j 0 forks a worker pool, so the whole group is
     killed and verified empty; unknown or non-empty means reap-failed.
     """
+    if os.name == "nt":
+        child_env = dict(env, SYSTEMROOT=os.environ["SYSTEMROOT"])
+        return asyncio.run(_run_bounded_windows(command, child_env, cwd, timeout))
+    return _run_bounded_posix(command, env, cwd, timeout)
+
+
+def _run_bounded_posix(command, env, cwd, timeout):
     started = clock()
     deadline = started + timeout
     try:
@@ -255,6 +263,55 @@ def run_bounded(command, env, cwd, timeout):
             status = "reap-failed"
     return {"status": status, "returncode": process.returncode, "stdout": stdout or "",
             "stderr": (stderr or "")[-2000:], "survivors": members, "seconds": round(clock() - started, 3)}
+
+
+async def _run_bounded_windows(command, env, cwd, timeout):
+    from mobe.kernel import create_owned_process_group
+
+    started = clock()
+    deadline = started + timeout
+    owner = create_owned_process_group(label="hosted warm-up")
+    process, output = None, None
+    status, error = "spawn-error", None
+    stdout, stderr = b"", b""
+    try:
+        if shutil.which(command[0], path=env.get("PATH", "")) is None:
+            raise FileNotFoundError(command[0])
+        process = await owner.spawn(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        output = asyncio.create_task(process.communicate())
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise TimeoutError
+        stdout, stderr = await asyncio.wait_for(asyncio.shield(output), remaining)
+        status = "timeout" if clock() > deadline else ("ok" if process.returncode == 0 else "nonzero")
+    except TimeoutError:
+        status = "timeout"
+    except OSError as failure:
+        error = f"{type(failure).__name__}: {failure}"
+    finally:
+        reap_deadline = clock() + REAP_TIMEOUT
+        if process is not None:
+            owner.signal(process.pid, signal.SIGTERM)
+        if output is not None:
+            try:
+                stdout, stderr = await asyncio.wait_for(asyncio.shield(output), max(0, reap_deadline - clock()))
+            except (OSError, TimeoutError):
+                output.cancel()
+                await asyncio.gather(output, return_exceptions=True)
+                status = "reap-failed"
+        stopped = owner.stopped()
+        while not stopped and (remaining := reap_deadline - clock()) > 0:
+            await asyncio.sleep(min(0.05, remaining))
+            stopped = owner.stopped()
+        if not stopped:
+            status = "reap-failed"
+    report = {"status": status, "returncode": None if process is None else process.returncode,
+              "stdout": stdout.decode("utf-8", "replace"), "stderr": stderr.decode("utf-8", "replace")[-2000:],
+              "survivors": [] if stopped else None, "seconds": round(clock() - started, 3)}
+    if error is not None:
+        report["error"] = error
+    return report
 
 
 def daemon_env(tree, scratch):
@@ -557,7 +614,7 @@ def collect_readiness(evidence, trees, scenarios, echo, planned=None):
             report["scenarios"][scenario] = "ok"
             for relative in listed:
                 ledger = evidence / scenario / relative
-                reference = str(ledger.relative_to(evidence)) if ledger.is_relative_to(evidence) else str(ledger)
+                reference = ledger.relative_to(evidence).as_posix() if ledger.is_relative_to(evidence) else ledger.as_posix()
                 if reference in referenced:
                     report["duplicate"].append(f"ledger referenced twice: {reference}")
                     continue
@@ -573,12 +630,12 @@ def collect_readiness(evidence, trees, scenarios, echo, planned=None):
                     report["emptyLedgers"].append(reference)
                     report["scenarios"][scenario] = "incomplete"
                 base = ledger.parent.relative_to(evidence)
-                keys = [str(base / label) for label in labels]
+                keys = [(base / label).as_posix() for label in labels]
                 report["duplicate"].extend(sorted({key for key in keys if keys.count(key) > 1}))
                 expected.extend(keys)
         observed = {}
         for path in records:
-            key = str(path.relative_to(evidence)).removesuffix("-attempt.json")
+            key = path.relative_to(evidence).as_posix().removesuffix("-attempt.json")
             try:
                 record = json.loads(path.read_text())
             except (OSError, ValueError) as error:

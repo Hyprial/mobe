@@ -280,12 +280,21 @@ def _run_bootstrap():
     mobe.cli.main()
 
 
+if __name__ == '__main__' and (nice := getattr(os, 'nice', None)) is not None:
+    try:
+        nice(10)
+    except OSError:
+        pass
+
+stack_signal = getattr(signal, 'SIGUSR2', None) if hasattr(faulthandler, 'register') else None
 with open(os.environ['AT01_FAULTHANDLER_EVIDENCE'], 'w') as stack_dump:
-    faulthandler.register(signal.SIGUSR2, file=stack_dump, all_threads=True)
+    if stack_signal is not None:
+        faulthandler.register(stack_signal, file=stack_dump, all_threads=True)
     try:
         _run_bootstrap()
     finally:
-        faulthandler.unregister(signal.SIGUSR2)
+        if stack_signal is not None:
+            faulthandler.unregister(stack_signal)
 """
 
 
@@ -324,7 +333,7 @@ def ledger_paths(root):
     for scenario_root in SCENARIO_ROOTS:
         resolved = Path(scenario_root).resolve()
         if resolved == root or resolved.is_relative_to(root):
-            found.append(str((resolved / "attempts.json").relative_to(root)))
+            found.append((resolved / "attempts.json").relative_to(root).as_posix())
     return sorted(set(found))
 
 
@@ -599,6 +608,11 @@ class Scenario:
             assert path.resolve().is_relative_to(root)
             path.mkdir(mode=0o700)
             self.env[key] = str(path)
+        if os.name == "nt":
+            system_root = os.environ["SYSTEMROOT"]
+            self.env.update(SYSTEMROOT=system_root, PATH=str(Path(system_root) / "System32"),
+                            USERPROFILE=self.env["HOME"], APPDATA=self.env["XDG_CONFIG_HOME"],
+                            LOCALAPPDATA=self.env["XDG_CONFIG_HOME"], TEMP=self.env["TMPDIR"], TMP=self.env["TMPDIR"])
         self.env.update({
             "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1",
             "MOBE_OWNER": "host-owner", "MOBE_NODE_ID": "host-node",
@@ -662,7 +676,6 @@ class Scenario:
                     self.process = subprocess.Popen(
                         [self.python, "-c", BOOTSTRAP, "daemon", "run", "--json"],
                         cwd=ROOT, env=env, stdout=out, stderr=err,
-                        preexec_fn=lambda: os.nice(10),
                     )
                 except OSError as error:
                     observe("spawn-error", error=f"{type(error).__name__}: {error}")
@@ -745,23 +758,26 @@ class Scenario:
         except Exception:
             daemon_lines = "unknown"
 
-        signal_status = "not-sent"
-        try:
-            os.kill(process.pid, signal.SIGUSR2)
-            signal_status = "sent"
-            dump_deadline = time.monotonic() + 2
-            while time.monotonic() < dump_deadline:
-                if dump_path.exists() and dump_path.stat().st_size:
-                    signal_status = "dump-written"
-                    break
-                time.sleep(0.05)
-        except Exception as error:
-            signal_status = f"failed-{type(error).__name__}"
+        signal_status = "unsupported"
+        if (stack_signal := getattr(signal, "SIGUSR2", None)) is not None:
+            try:
+                os.kill(process.pid, stack_signal)
+                signal_status = "sent"
+                dump_deadline = time.monotonic() + 2
+                while time.monotonic() < dump_deadline:
+                    if dump_path.exists() and dump_path.stat().st_size:
+                        signal_status = "dump-written"
+                        break
+                    time.sleep(0.05)
+            except Exception as error:
+                signal_status = f"failed-{type(error).__name__}"
 
         sample_path = self.root / (label + "-sample.txt")
         sample_error = ""
         if sys.platform.startswith("linux"):
             sample_status = "skipped-linux"
+        elif sys.platform != "darwin":
+            sample_status = "unsupported"
         else:
             try:
                 sampled = subprocess.run(
