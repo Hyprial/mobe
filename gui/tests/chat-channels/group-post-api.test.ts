@@ -138,8 +138,8 @@ describe('createGroupPostApiFromClient', () => {
   });
 
   it.each([
-    ['CONVERSATION_NOT_MEMBER', '你已不在这个群里，本次未发送。'],
-    ['CONVERSATION_NOT_FOUND', '这个群已不存在，本次未发送。'],
+    ['CONVERSATION_NOT_MEMBER', '暂时无法访问群聊，本次未发送。'],
+    ['CONVERSATION_NOT_FOUND', '暂时无法访问群聊，本次未发送。'],
     ['BLOCK_NOT_FOUND', '动态已下架或不可见，未发送。'],
     ['SUMMARY_REQUIRED', '缺少消息摘要，本次未发送。'],
     ['INVALID_ARGUMENT', '发送参数无效，本次未发送。'],

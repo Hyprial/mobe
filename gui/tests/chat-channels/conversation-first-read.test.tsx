@@ -612,7 +612,7 @@ describe('ChatView presents the first read of a group conversation', () => {
     const caps = groupPage(async () => { throw httpFailure('CONVERSATION_NOT_MEMBER', 403); });
     const { container } = render(<Harness capabilities={caps} route={{ conversationId: GROUP_ID }} />);
     expect(await screen.findByText('消息读取失败')).toBeInTheDocument();
-    expect(screen.getByText('你不在这个群聊里，只能查看。')).toBeInTheDocument();
+    expect(screen.getByText('请检查网络连接和群成员资格后重试。')).toBeInTheDocument();
     expect(container.querySelector('[data-page="chat"]')).toHaveAttribute('data-chat-status', 'error');
     for (const text of [SYNCING, EMPTY_VIEW, QUEUE_ONLY]) expect(screen.queryByText(text)).not.toBeInTheDocument();
   });
