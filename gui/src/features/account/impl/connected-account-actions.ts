@@ -38,6 +38,7 @@ import type {
   AccountSnapshot,
   DeviceActionResult,
 } from './account-types';
+import { safeAuthorizationUrl } from './authorization-url';
 
 type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 
@@ -79,6 +80,19 @@ function failed(message: string, retryable = true): AccountActionResult {
 }
 function unknown(message: string): AccountActionResult {
   return { status: 'unknown', message };
+}
+
+function deviceProgress(verification: {
+  verificationUri: string; userCode: string; expiresAt: string; intervalSeconds: number;
+}): AccountProgress | null {
+  const verificationUri = safeAuthorizationUrl(verification.verificationUri);
+  const expiresAt = Date.parse(verification.expiresAt);
+  const expiresIn = Math.ceil((expiresAt - Date.now()) / 1000);
+  if (!verificationUri || !Number.isFinite(expiresIn) || expiresIn <= 0) return null;
+  return {
+    event: 'device', verificationUri, userCode: verification.userCode,
+    expiresIn, expiresAt, interval: verification.intervalSeconds,
+  };
 }
 
 function refused(access: MethodAccess | undefined, method: string): MethodRefusal | null {
@@ -361,10 +375,18 @@ export function createConnectedAccountPort(
         account = failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
       } else if (operation.state === 'cancelled') {
         account = { status: 'unauthenticated' };
-      } else {
-        if (operation.state === 'pending') {
-          return unknown(operation.verification ? '正在等待授权完成，请在授权页继续。' : '尚未取得授权页，请刷新账号状态。');
+      } else if (operation.state === 'pending') {
+        if (!operation.verification) {
+          return { status: 'unknown', pendingAuthorization: null, message: '尚未取得授权页，请刷新账号状态。' };
         }
+        const pendingAuthorization = deviceProgress(operation.verification);
+        return {
+          status: 'unknown', pendingAuthorization,
+          message: pendingAuthorization
+            ? '正在等待授权完成，请在授权页继续。'
+            : '请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。',
+        };
+      } else {
         return unknown('未收到登录结果，请刷新账号状态。');
       }
       unreconciledLoginId = null;
@@ -434,13 +456,8 @@ export function createConnectedAccountPort(
           // local interval can never make the worker poll the issuer earlier.
           interval = published * 1_000;
         }
-        notify({
-          event: 'device',
-          verificationUri: operation.verification.verificationUri,
-          userCode: operation.verification.userCode,
-          expiresIn: Math.max(0, expiresAt - Date.now()),
-          interval: operation.verification.intervalSeconds,
-        });
+        const progress = deviceProgress(operation.verification);
+        if (progress && operation.state === 'pending') notify(progress);
       }
       if (operation.state === 'authenticated') {
         const stage = operation.completion?.stage;
@@ -511,13 +528,8 @@ export function createConnectedAccountPort(
       lastOperationId = operationId;
       loginStatusDue = true;
       if (begin.verification) {
-        notify({
-          event: 'device',
-          verificationUri: begin.verification.verificationUri,
-          userCode: begin.verification.userCode,
-          expiresIn: Math.max(0, Date.parse(begin.verification.expiresAt) - Date.now()),
-          interval: begin.verification.intervalSeconds,
-        });
+        const progress = deviceProgress(begin.verification);
+        if (progress && begin.state === 'pending') notify(progress);
       }
       // Even a terminal begin projection must be confirmed by its receipt.
       const expiresAt = begin.verification ? Date.parse(begin.verification.expiresAt) : NaN;
@@ -593,9 +605,10 @@ export function createConnectedAccountPort(
     }
   }
 
-  async function cancelAccount(): Promise<AuthCancelResult> {
+  async function cancelAccount(restoredId?: string): Promise<AuthCancelResult> {
     if (viewRetired) return { ok: false, cancelled: false };
-    const operationId = lastOperationId;
+    if (restoredId !== undefined && restoredId !== unreconciledLoginId) return { ok: false, cancelled: false };
+    const operationId = restoredId ?? lastOperationId;
     const refusal = cancelRefusal();
     if (refusal) return { ok: false, cancelled: false, refusal };
     if (!operationId) return { ok: true, cancelled: false };

@@ -433,6 +433,28 @@ it.each([
   expect(client.auth.relogin).not.toHaveBeenCalled();
 });
 
+it('follows the restored verification interval until the receipt is confirmed', async () => {
+  vi.useFakeTimers();
+  try {
+    const client = fakeClient();
+    client.onboarding.status.mockResolvedValue(pendingLoginStatus);
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('pending'))
+      .mockResolvedValueOnce(loginReceipt('authenticated', 'op-1', OWNER));
+    const { actions } = createConnectedAccountPort(asClient(client), allowAll);
+    const { result } = renderHook(() => useAccountSettings(actions));
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(result.current.snapshot.account).toEqual({ status: 'authenticated', owner: OWNER });
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it.each(['refresh', 'remount'])('keeps the authenticated receipt when %s overlaps reconciliation', async overlap => {
   const client = fakeClient();
   client.onboarding.status.mockResolvedValue(pendingLoginStatus);
