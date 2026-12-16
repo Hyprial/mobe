@@ -526,9 +526,19 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
             with inbox_route(self, target, bound_target=local_target):
                 if direct_pin is not None:
-                    from ..direct_users.peer import queue_direct
+                    from ..direct_users.peer import verify_size
 
-                    result = queue_direct(self, message)
+                    verify_size(message, self.node_id)
+                    try:
+                        result = self._inbox.submit(
+                            message, defer_direct=True, correlation_id=f"inbox:direct-submit:{message.message_id}",
+                        )
+                    except InboxAuthorityUnavailable as error:
+                        if not str(error).startswith("SUBMISSION_RECEIPT_CONFLICT"):
+                            raise
+                        raise DaemonRequestError(
+                            ipc_errors.INVALID_ARGUMENT, "direct operation conflicts with prior send",
+                        ) from error
                 else:
                     result = self._inbox.submit(message)
             if result.accepted and not queued_user:
