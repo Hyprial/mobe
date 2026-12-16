@@ -4997,6 +4997,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。未改动的 dev `943591e959`（47 个文件，741 通过）和 `2043b0a0e7`（增加协议准备测试，48 个文件，753 通过）均出现相同堆栈。`scheduler.py` 的 `_fire` 调用 `forwarding/supervisor.py` 的 `_scheduled_relaunch`，后者在 `_state_owner.call` 收到 `closed`。两版的监督器代码相同。警告归属的当前测试会变化。
 - 原规避与决定。保留线程警告，排查时核对定时器和监督器关闭堆栈，避免只按当时运行的测试定位。由转发监督器维护者另行验证关闭与已触发回调的顺序，协议准备阶段暂不改动重启或关闭逻辑。
 
+- 2026-12-16 夹具对照。在未修改的 dev `7591f82a6c` 和 `a8f4eed69e` 上，网络暴露及授权调用方测试各 316 passed、3 warnings。均在 `test_enforcement_faults.py` 的 `the-sidecar-answers-an-error` 用例期间记录上述定时器警告，另两条为依赖弃用警告。本次影响限于测试警告，生产影响仍待核实。
+- 夹具与决定。`tests/daemon/service_grants/enforcement/wiring/_app.py:196` 先关转发监督器再停维护调度器，生产 `src/mobe/core/app/application/shutdown.py:514,786` 顺序相反。在 `a8f4eed69e` 上仅把夹具改为先等待调度器退出，再关监督器，同一组 17 个文件仍为 316 passed、3 warnings，定时器堆栈相同。未证明警告由该夹具引起，暂无已验证的规避办法。保留原顺序和警告，由转发监督器维护者继续核对回调来源及关闭时序。
+
 ## KP-447 GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用
 
 - 决定：待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序；核实 2026-12-14
