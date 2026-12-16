@@ -382,10 +382,11 @@ class DeliveryCustodyFacade:
     ) -> HarnessFailureSettlement | None:
         return self._reads.harness_failure_settlement(message_id)
 
-    def harness_failure_attempts(
-        self, message_id: str
-    ) -> tuple[HarnessFailureAttempt, ...]:
+    def harness_failure_attempts(self, message_id: str) -> tuple[HarnessFailureAttempt, ...]:
         return self._reads.harness_failure_attempts(message_id)
+
+    def earlier_in_conversation(self, message_id: str, active: tuple[str, ...]) -> bool:
+        return self._reads.earlier_in_conversation(message_id, active)
 
     def harness_failure_original(self, message_id: str) -> InboxMessage | None:
         return self._reads.harness_failure_original(message_id)

@@ -366,6 +366,22 @@ class InboxReadProjection:
             for row in rows
         )
 
+    def earlier_in_conversation(self, message_id: str, active: tuple[str, ...]) -> bool:
+        """Use local arrival order and retain the anchor even after its acknowledgement."""
+        if not active:
+            return False
+        placeholders = ",".join("?" for _ in active)
+        return self._exists(
+            f"""SELECT 1 FROM inbox AS original JOIN inbox AS anchor
+                  ON original.recipient = anchor.recipient AND original.sender = anchor.sender
+                 AND original.conversation_id = anchor.conversation_id
+                 AND original.thread_id IS anchor.thread_id
+                 AND original.arrival_ordinal < anchor.arrival_ordinal
+                WHERE original.message_id = ? AND original.conversation_id != ''
+                  AND anchor.message_id IN ({placeholders}) LIMIT 1""",
+            (message_id, *active),
+        )
+
     def harness_failure_original(self, message_id: str) -> InboxMessage | None:
         messages = self._messages(
             "SELECT * FROM inbox WHERE message_id = ? LIMIT 1",

@@ -346,7 +346,8 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
         assert reply("second", followup)["acknowledged"]
         assert followup not in {item.message_id for item in app._inbox.pending_messages(ALPHA)}
 
-    for other in ("different", "foreign", "peer"):
+    later = operator_send(app, ALPHA, "later", sender=BOUND_TARGET)["messageId"]
+    for other in ("different", "foreign", "peer", later):
         refuse(entry, other)
     assert app._consumer_read_keys(members[entry]) == (members[entry],)
     assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {question_id, "different", "peer"}
@@ -410,7 +411,8 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
     )
     assert app._inbox.receive(original).accepted
     assert app._inbox.receive(replace(original, message_id="other", conversation_id="another")).accepted
-    monkeypatch.setattr(app._harnesses, "active_delivery_ids", lambda *args: ("remote",), raising=False)
+    active = ("remote",)
+    monkeypatch.setattr(app._harnesses, "active_delivery_ids", lambda *args: active, raising=False)
     monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({"remote", "other"}), raising=False)
 
     def reply(message_id):
@@ -425,6 +427,8 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
     daemon.transport.set_online(REMOTE_DEVICE, False)
     result = reply("remote")
     assert result["acknowledged"] and result["queued"]
+    active = ()
+    assert reply("remote") == result
     pending, = app._inbox.outbox_items()
     assert pending.message.sender == agent.uri
     assert pending.message.recipient == REMOTE_USER

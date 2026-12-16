@@ -109,21 +109,6 @@ class _MessageReplyMixin:
             raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
         return agent.uri, agent.cell_id, member[1]
 
-    def _check_entry_conversation(self, original: InboxMessage, active: tuple[str, ...]) -> None:
-        """An active turn also admits earlier questions in its exact conversation."""
-        if original.message_id in active:
-            return
-        for message_id in active:
-            item = self._inbox.harness_failure_original(message_id)
-            if (
-                item is not None and original.conversation_id
-                and item.recipient == original.recipient and item.sender == original.sender
-                and item.conversation_id == original.conversation_id
-                and item.thread_id == original.thread_id
-            ):
-                return
-        raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
-
     def _ipc_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
@@ -161,7 +146,6 @@ class _MessageReplyMixin:
         original_key = actor
         original = None
         original_is_pending = True
-        confirmed_retry = False
         consumer_keys = self._message_consumer_keys(params, actor=actor)
         if scope is not None and scope[0] != actor:
             consumer_keys = (scope[0], actor)
@@ -215,12 +199,15 @@ class _MessageReplyMixin:
             original = retained
             original_key = retained.recipient
             original_is_pending = False
-            confirmed_retry = not group_retry and existing is not None and existing.accepted and not existing.queued
         if scope is not None:
             address, cell, member = scope
             active = self._harnesses.active_delivery_ids(cell, member, params["sessionRef"])
-            if active or not confirmed_retry:
-                self._check_entry_conversation(original, active)
+            if (
+                (original_is_pending or active)
+                and message_id not in active
+                and not self._inbox.earlier_in_conversation(message_id, active)
+            ):
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
             self._fence_live_principal_session(actor, params)
             if self._entry_reply_scope(actor) != scope:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
