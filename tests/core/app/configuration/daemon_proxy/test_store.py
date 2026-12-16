@@ -22,10 +22,10 @@ from mobe.core.app.configuration.daemon_proxy.store import (
 from mobe.kernel import (
     ProcessFileLock,
     inspect_private_file,
-    posix_metadata_enforced,
     secure_private_directory,
     write_private_file_atomic,
 )
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def _normalize(mode: object, endpoint: object, no_proxy: object) -> tuple[str, str | None, list[str]]:
@@ -58,25 +58,6 @@ def _normalize(mode: object, endpoint: object, no_proxy: object) -> tuple[str, s
 
 def _home(tmp_path: Path, name: str = "home") -> Path:
     return secure_private_directory(tmp_path / name, create=True, mode=0o700)
-
-
-def _make_nonprivate(path: Path) -> None:
-    if posix_metadata_enforced():
-        path.chmod(0o755 if path.is_dir() else 0o644)
-        return
-    import win32con
-    import win32security
-
-    info = win32security.DACL_SECURITY_INFORMATION
-    descriptor = win32security.GetNamedSecurityInfo(str(path), win32security.SE_FILE_OBJECT, info)
-    dacl = descriptor.GetSecurityDescriptorDacl()
-    dacl.AddAccessAllowedAce(
-        win32security.ACL_REVISION, win32con.GENERIC_READ,
-        win32security.CreateWellKnownSid(win32security.WinWorldSid, None),
-    )
-    win32security.SetNamedSecurityInfo(
-        str(path), win32security.SE_FILE_OBJECT, info, None, None, dacl, None,
-    )
 
 
 def _write_raw(home: Path, payload: bytes) -> Path:
@@ -203,7 +184,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     (broken_file / "daemon-proxy.json").symlink_to(tmp_path / "missing-target")
     os.link(target, hard_file / "daemon-proxy.json")
     loose_file = _home(tmp_path, "h4")
-    _make_nonprivate(_write_raw(loose_file, valid))
+    make_nonprivate(_write_raw(loose_file, valid))
 
     sym_home = tmp_path / "sym-home"
     sym_home.symlink_to(_home(tmp_path, "real-home"))
@@ -212,7 +193,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     sym_parent = tmp_path / "sym-parent"
     sym_parent.symlink_to(parent_dir)
     loose_home = _home(tmp_path, "loose-home")
-    _make_nonprivate(loose_home)
+    make_nonprivate(loose_home)
 
     for bad_home in (sym_file, broken_file, hard_file, loose_file, sym_home, sym_parent / "nested-home", loose_home, tmp_path / "missing"):
         with pytest.raises(StoreUnavailable):
@@ -221,7 +202,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     lock_sym, lock_perm = _home(tmp_path, "h5"), _home(tmp_path, "h6")
     (lock_sym / ".daemon-proxy.lock").symlink_to(target)
     (lock_perm / ".daemon-proxy.lock").write_bytes(b"")
-    _make_nonprivate(lock_perm / ".daemon-proxy.lock")
+    make_nonprivate(lock_perm / ".daemon-proxy.lock")
     for bad_lock_home in (lock_sym, lock_perm):
         with pytest.raises(StoreUnavailable):
             ProxyStore(bad_lock_home, normalize=_normalize).set(expected_revision=0, mode="off", no_proxy=[])

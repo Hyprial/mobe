@@ -145,7 +145,7 @@
 | KP-139 | device transport 存储与 tailnet `Slot` 在 Windows 上用 POSIX 模式位判定私有性，而 Windows 上模式位不代表访问控制 | 已修复（v0.5.5.5，#93） |
 | KP-140 | 管理员账户下 tailnet `Slot` 的 `operation.lock` 建好后没有加固，随后的私有性检查必然失败（`TAILNET_STORAGE_UNSAFE`） | 已修复（v0.5.5.5，#106） |
 | KP-141 | Pi workspace 信任根只看 `st_mode & 0o077`：不查属主，Windows 上模式位不代表访问控制，这项判定没有意义，Windows 上 workspace 信任根恒被拒绝（推断） | 已修复（v0.5.5.5，#105） |
-| KP-142 | Windows 上读 agent 配置项报 `changed while being read`（实测 15 条），原因推断为 CRLF 与缺 `O_BINARY`，未实测 | 待核实 |
+| KP-142 | Windows 上含 CRLF 的 agent 配置读取长度错误 | 已修复，托管 Windows 定向回归通过，真机未测 |
 | KP-143 | OrgFS 的节点名与作者是自报的，签名今天不强制 | 接受（owner 2026-11-25）；核实 2026-12-14 |
 | KP-144 | OrgFS 只读成员与被降级成员的写入只在写入节点本地与第一跳节点门被拒 | 接受（owner 2026-11-25）；核实 2026-12-14 |
 | KP-145 | OrgFS 的 blob 拉取请求带自报的请求方，只能拦住未改动的软件 | 接受；核实 2026-12-14 |
@@ -2216,15 +2216,12 @@
 - 依据：2026-11-26 Windows 测试分诊时读代码核对上述行号；KP-134 的 2026-11-25 更新。
 - 负责人：Windows 可移植性线。
 
-## KP-142 Windows 上读 agent 配置项报 `changed while being read`（待探测）
+## KP-142 Windows 上含 CRLF 的 agent 配置读取长度错误
 
-- 决定：待核实
-- 核实依据：`src/mobe/core/runtime/agent/home/config.py:788,810-814` 仍按字节数比对。需在 Windows 用已知 CRLF 字节及同一读取路径核对长度，才能确认文本模式是否是原错误的原因。
-
-- 现象：`src/mobe/core/runtime/agent/home/config.py:787-815` 的 `_read_regular_file` 报 `config item … changed while being read`。GitHub 托管 Windows runner 全量试跑 https://github.com/Hyprial/mobe/actions/runs/45627738457（管理员账户）分片 1、4 实测 15 条，全在 `tests/identity/agents/configuration/test_agent_config_loading.py`，全部停在 `:814` 的 `len(body) != after.st_size` 或 `st_mtime_ns` 比较（前一道 `:794-798` 的 inode 比较通过）；标准账户下另见 8 条（`test_pi_provider_credentials`、`test_pi_sdk_required`）。
-- 原因（推断，未实测）：测试用 `Path.write_text(body, encoding="utf-8")` 写源文件，Windows 文本模式把 `\n` 写成 `\r\n`；产品以 `os.open(..., O_RDONLY)` 读原始字节，标志里没有 `O_BINARY` 时 CRT 文本模式把 `\r\n` 折成 `\n`，`len(body)` 就小于 `after.st_size`。
-- 影响：只有 Windows。若推断成立，含 CRLF 的配置项在 Windows 上一律读不出来。
-- 规避：无（推断成立时，配置文件只用 `\n` 换行可以避开，未实测）。
+- 决定（2026-12-16）为已修复，托管 Windows 定向回归通过，Windows 真机未测。
+- 现象与影响见 `src/mobe/core/runtime/agent/home/config.py:788,810–814`。只读描述符以文本方式打开时，含 CRLF 的文件会在读取时折叠换行，字节数校验把静态文件判作 `changed while being read`。原有身份、大小和时间戳漂移检查继续生效。
+- [修复前的托管 Windows 运行](https://github.com/Hyprial/mobe/actions/runs/49702659510) 在 `34e219545e` 的 `test_freeze_manifest_preserves_config_bytes` 中 LF 通过、CRLF 在第 814 行失败。[修复后的托管运行](https://github.com/Hyprial/mobe/actions/runs/49704977074) 在 `952467508a` 以同一对输入校验原始长度和 SHA-256，均通过。该次选择还剩四个权限断言失败，单列处理。此结论仅覆盖字节读取。
+- 修复为 `beaf6b2aa5`，在可用时加二进制打开标志。旧版本可暂用 LF 文件。此前的 15 条报告是否全部同源仍为 UNKNOWN。
 - 原决定：待探测：先探测再修；探测确认后再修，不用 xfail。首个提交在 `test_agent_config_loading.py` 加一条用例：写入含 `\r\n` 的源文件后断言读回字节与 `lstat().st_size` 相等（Linux 上本来相等），在 GitHub 托管 Windows runner 上实测先失败。假设成立则把标志改为 `flags |= getattr(os, "O_BINARY", 0)`（与同一行的 `O_NOFOLLOW` 同形，非平台分支；POSIX 上 `getattr` 返回 0，行为不变），修完把本条状态改为“已修复（GitHub 托管 Windows runner 验证；真机未测）”；假设不成立则把实测到的比较项写进本条，关闭本条并退回分诊。
 - 依据：上述 runner 运行分片 1、4 的结果文件；标准账户下的分诊实测（https://github.com/Hyprial/mobe/actions/runs/45651791091、https://github.com/Hyprial/mobe/actions/runs/45658042708）；读代码核对上述行号。
 - 负责人：Windows 可移植性线。
