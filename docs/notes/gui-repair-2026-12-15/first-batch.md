@@ -411,3 +411,21 @@ GUI36 · #977 `e147bddbe`，基线 `909b8f475`。单机隔离测试环境、真�
 
 - #985 `b73091da7` 的构建 49676937995 分片 4 作业 153015711904 报启动事件漏登记。本机 `uv run pytest -q tests/daemon/startup/test_startup_event_reconciliation.py` 复现 1 失败、9 通过。读取进程状态失败和释放未确认是恢复后的清理告警，均不改变原恢复结果。提交 `083c55eca` 在启动事件检查中逐项说明原因，并断言这两种告警不把已完成写成失败，原恢复写入失败仍进入失败摘要。只改测试，不改变启动检测和原来的失败上报。加上成员路由用例共 33 通过，独审通过。
 - 使用 `efaa66af2`、#984 `696a5f66b`、#985 `083c55eca` 的本地组合树 `6c212591c`。执行 `uv run pytest -q tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py tests/daemon/restore/test_restore_failed_persistence_settlement.py tests/daemon/startup/test_startup_event_reconciliation.py tests/daemon/routing/presence/test_persona_network_presence.py tests/daemon/ipc/contracts/agent/inventory/test_stop_create_inventory.py tests/daemon/alarms/test_operator_alarm_owner_dm.py tests/daemon/application/startup/test_daemon_readiness_reports.py -rs` 227 项通过。复用同机双节点 Chrome 和两个 Pi 的故障场景，初始对端看到 2 位在线，第一次重启仅 1 位，第二次重启仅尝试正常的 1 位。放回被移走的那份会话文件，再用 `agent.start` 启动失败的成员，操作获准且运行，对端重新看到 2 位。本体始终在目录。该结果单列为合入前组合验证。
+
+## 12 月 16 日 · GUI39 归档及 GUI40、GUI41 跨机复验
+
+- #983 已合入 `efaa66af2`，dev 构建 49678063062 通过。已按上面的四次销毁观察将 GUI39 归档。
+- #984 `696a5f66b` 和 #985 `083c55eca` 的独立复审都通过。以下对照补上了原先只有同机两个节点的远端名单证据。
+
+### 恢复一次失败后，在另一台机器看到谁
+
+macOS 用隔离源码、真实 Chrome、daemon 和两个 Pi 进程，Linux 用独立 daemon 观察 `targets`。两端使用临时测试身份，各自拥有独立目录。通过加密隧道只转发两端回环端口，观察端使用 `324de3fa6` 的内部测试包。两轮执行相同脚本，在同一 dev `efaa66af2` 和 #984 `696a5f66b` 上对比，两个源码树只相差 #985 的五个文件。
+
+- GUI 新建双成员 Agent，页面启用入口，另一成员用公开 `agent.start` 启动。等远端读到本体及两名成员在线且可投递，停止测试 daemon，移走一份测试会话文件。第一次恢复回执为尝试 2、成功 1、失败 1，本机只列一名健康成员。再重启只尝试该健康成员，恢复 1。
+- 不含 #985 的树 `64c627df2` 第一次恢复后，Linux 连读两次均把两名成员列为在线可投递，第二次重启才降至一名。核对实际在线名单的断言失败。
+- 加入 #985 的树 `6c212591c` 第一次恢复后，Linux 连读两次均只列健康成员，第二次重启不变。归还同一份测试会话，显式启动成功后恢复两名。本体各次均可见。只核对目录公布与进程恢复，未向故障成员发信。
+- 另有一次观察脚本按名称过滤漏掉本体，断言失败。改用本体的完整地址匹配后，上述两个版本都重跑了。三次观察进程均已退出。
+
+对照脚本 SHA-256 前 15 位均为 `a417d79838d1cea`，两个树的稳定补丁编号前 10 位与 #985 相同，均为 `5349b93b6e`。复验时用 `npm --prefix gui run build` 构建，正常启动后核对两个不同成员的会话文件。按上文步骤触发故障。第一次恢复结束后以 `targets` 的 `kind=agent` 读取两次，间隔至少 1 秒，按本体的完整目标地址和各自成员地址核对 `status=online` 与 `deliverable=true`。用恢复回执及实际进程状态对照两次名单。自动化的触发和观察通过临时脚本完成，未提交私有测试脚本、地址、账号和会话文件。
+
+这次测试不使用两名真人的账号，不代表真实用户的跨机私信、长时间断网、飞书或升级安装验收。
