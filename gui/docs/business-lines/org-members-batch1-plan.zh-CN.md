@@ -192,7 +192,6 @@ GUI：
   不新增业务 REST；不读写 daemon 数据库；不把 fixture/mock 说成真实后端。
 - 不迁移 `gui/src/features/org/dev/` 到 `gui/tests/fixtures/org-members/`（fixtures 迁移另批，
   本批只新增 MethodSpec examples）。
-- Agent move 真实方法由 `codex-sw` 维护，本线不平行实现。
 
 ## 9. fixtures 状态与使用方
 

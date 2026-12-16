@@ -1,5 +1,7 @@
 # 组织与会话模型：presence/link → cell → agent → thread → conversation → department（设计稿 r1）
 
+> **状态**　[thread 作为独立会话层与公开查询入口](../reference/decisions.md#d-thread)。将 thread 设为独立会话层的方案已被取代。
+
 - 日期：2026-11-03
 - 状态：WIP，待评审；概念与分层（§0–§8）+ 目标模块结构（§9）+ 重构计划（§10）
 - 作者：emergent-org-structure-refactor（R&D lead）

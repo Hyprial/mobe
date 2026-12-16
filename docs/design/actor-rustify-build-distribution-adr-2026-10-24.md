@@ -60,7 +60,6 @@ wheel标签由统一target描述生成，包含Rust扩展ABI、平台以及现�
 
 1. **产品wheel**：uv安装后无需本机Rust编译器；扩展、Go、GUI产物与版本匹配。
 2. **editable / uv sync**：当前hook直接return的行为不能沿用。显式构建/安装与当前源码匹配的扩展，检测过期构建与ABI不匹配；不能靠手工设置PYTHONPATH加载实验.so。
-3. **worker精简wheel/镜像**：当前`MOBE_BUILD_WORKER_WHEEL=1`只允许省略GUI/随镜像提供的Go产物，不能跳过native core。Docker构建阶段需包含crates与Rust工具链，运行镜像安装对应架构的同包产物。
 
 `MOBE_TAILCAT_ALLOW_MISSING`不是native缺失开关；缺扩展、错误架构、产品版本/API schema不匹配必须明确失败，不能改用Pykka或纯Pythonactor。import契约类型本身不应偷偷创建runtime；宿主由应用bootstrap显式启动。
 
@@ -70,7 +69,7 @@ S1需要修改/扩展的既有接线包括：
 
 - `src/mobe/gui_build_hook.py`及packaging helper：统一target、native staging、editable和worker分支。
 - `.forgejo/workflows/wheel-release.yml`：从一台Ubuntu的Go五目标循环，改为有实际运行验证的native目标矩阵，最后汇总同版本产物与SHA256。
-- `.forgejo/workflows/github-publish.yml`、`gui.yml`的wheel/installability步骤及worker Dockerfile：固定Rust工具链，传递同一源revision。
+- `.forgejo/workflows/github-publish.yml`、`gui.yml`的wheel/installability步骤：固定Rust工具链，传递同一源revision。
 - `scripts/ci/github_publish.py`的唯一SNAPSHOT_WHITELIST：加入crates构建所需文件；不另造第二份公开镜像清单。
 - `check_structural_limits.py`和AGENTS：新增crates产品根及target排除，Rust产品代码同样执行目录/行数规则。
 - wheel验证器：同时核对Go与native模块的架构、ABI/tag、版本/API schema、可导入和可调用性，不只检查ZIP里有个.so。

@@ -5,35 +5,25 @@
 #   an edited run there would either overwrite an earlier red gate on the same
 #   commit with a green one or cancel the full run in progress. Here an edited
 #   run touches nothing but pr-hygiene, in its own concurrency group.
-# - pr-hygiene is a required check of dev and main, next to gate. Each
-#   pr-hygiene check depends only on its own run, so it does not matter which
-#   of several pr-hygiene checks on one commit the branch rule reads.
+# - Only edits to the title or body need a runner (2026-12-16). A skipped
+#   job can satisfy a required check, so unrelated edits get a separate
+#   display name. Every validation keeps the check name pr-hygiene.
 # - The body and created_at are read from the API when the job runs, never
 #   from the event payload. A re-run of an old run would otherwise judge the
 #   body as it was when that run started, and a newer green check could pass a
 #   body that has since been made non-compliant. An API failure fails the job.
 #   The token is the run's read-only token; no secret is referenced.
-# - Triggers match gate.yml's branches and carry no path or branch-ignore
-#   filter: a workflow skipped by a trigger filter leaves its required check
-#   pending for ever. The job has no condition, no matrix and no display name,
-#   so the check is always named pr-hygiene and is never reported as skipped.
-#   It is the only job here and has no needs (a skipped dependency would skip
-#   it, and a skipped job reports Success) and no environment (an approval
-#   rule would leave it pending).
-# - The concurrency group is exactly pr-hygiene-<pull request number>: one
-#   group per pull request, never shared with gate.yml or another pull request.
-# - The event is reached only as github.event.pull_request.number. The step
-#   never reads GITHUB_EVENT_PATH or any other part of the event.
+# - The job owns the concurrency group so an ignored edit cannot cancel a
+#   validation. Only the job condition and display name read edit metadata.
+#   Steps use the event solely for the pull request number.
 # - Rollout: PR #78 is merged into dev; the owner adds the required check
 #   pr-hygiene to the dev and main rulesets (until this file is on dev, the
 #   pr-hygiene job of the old gate.yml supplies that check); then this
 #   workflow is merged. Rollback: revert this change first, then remove
 #   pr-hygiene from the rulesets. At any moment this file is on dev, the
 #   rulesets require pr-hygiene.
-# - Changing a pull request's base branch is an edited event, so it reruns
-#   only this check, not gate. A pull request whose base is changed onto dev
-#   or main after it was opened needs one push, or a close and reopen, before
-#   gate reports. Decide the base before opening: a node pull request
+# - Changing only the base branch skips validation. After retargeting to dev
+#   or main, push or close and reopen to run both checks. A node pull request
 #   intg/<line> -> dev has base dev from the start.
 # - Actions are pinned to the same commit SHAs as gate.yml.
 # - Owner ruling 2026-12-08: the architecture review checks a PR against the
@@ -54,10 +44,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pr-hygiene-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 env:
   UV_VERSION: "0.11.7"
   PYTHON_VERSION: "3.12"
@@ -65,6 +51,13 @@ env:
 
 jobs:
   pr-hygiene:
+    if: github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null
+    name: >-
+      ${{ (github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null)
+      && 'pr-hygiene' || 'ignored PR edit' }}
+    concurrency:
+      group: pr-hygiene-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

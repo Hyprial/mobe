@@ -78,28 +78,6 @@ class FakeInbox:
         return AckResult(message_id, acknowledged=True)
 
 
-class FakeHarnessStatus:
-    def __init__(self, *, running: bool) -> None:
-        self.running = running
-
-    def status(self) -> tuple[dict[str, object], ...]:
-        return (
-            {
-                "runtime": "user-proxy",
-                "name": "bob-proxy",
-                "running": self.running,
-            },
-        )
-
-
-
-
-
-
-
-
-
-
 class FakeUserDelivery:
     def __init__(self, result: UserDeliveryResult) -> None:
         self.result = result
@@ -181,7 +159,6 @@ class _PendingFakeInbox(FakeInbox):
 
 # Shared builders/data and fixture registrations used by the focused modules.
 __all__ = [
-    'FakeHarnessStatus',
     'FakeInbox',
     'FakeUserDelivery',
     '_PendingFakeInbox',

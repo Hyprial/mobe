@@ -1,5 +1,7 @@
 # 集成放行调整：优先统一接线可用
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 2026-11-04 用户接受 linyilun 的建议，并授权 codex-daemon-request 自行审核调整。
 本文件覆盖 00/01/02 中“每一小包必须全量全绿、所有最终门同时完成才可分阶段交付”的
 执行要求；唯一调用链、身份边界与最终首次旅程目标不变。不修改 CI workflow、不绕分支保护。

@@ -1,5 +1,7 @@
 # 边车未强制「PROXY v2 只能走 unix」的安全缺口（原始问题记录）
 
+> **状态**　[撤销仅记录 PROXY v2 缺口的旧安排，批准实施](../reference/decisions.md#d-proxy-v2)。暂缓修复的决定已失效。
+
 日期：2026-10-18。状态：WIP，只记录问题，不修复（Allen 裁决原话：「安全缺口开WIP PR但先不用修复」）。
 
 ## Resolution update — 2026-10-30

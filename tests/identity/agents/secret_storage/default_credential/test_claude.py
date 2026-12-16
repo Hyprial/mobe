@@ -1,4 +1,5 @@
 """Default references create explicit grants, never consumer value copies."""
+
 from pathlib import Path
 import hmac
 import secrets
@@ -6,6 +7,7 @@ import secrets
 import pytest
 
 from mobe.identity import AgentRegistry, AgentSecretStore, SecretResolver, SecretResolutionError
+from tests.support.identity.incarnations import create_foreign_agent
 
 FIELD = "CLAUDE_CODE_OAUTH_TOKEN"
 
@@ -40,8 +42,16 @@ def test_default_creates_shared_grant_without_copy(custody):
     assert not (home / "secrets").exists()
     registry.create("pi-worker", preferred_harness="pi")
     assert registry.secret_inventory("pi-worker") == ()
-    transferred = registry.create_transfer_hosted("transferred", pinned_owner="owner", preferred_harness="claude")
-    assert registry.secret_inventory(transferred.actor) == ()
+
+
+def test_default_cannot_be_designated_by_another_owner(custody):
+    registry, _, resolver, _ = custody
+    foreign = create_foreign_agent(registry, resolver.mobe_home)
+    reference = registry.set_default_claude_credential("custodian", "claude")
+    with pytest.raises(ValueError, match="default credential must belong to a local owned agent"):
+        registry.set_default_claude_credential(foreign.actor, "claude")
+    assert registry.default_claude_credential() == reference
+    assert registry.secret_inventory(foreign.actor) == ()
 
 
 def test_default_does_not_modify_existing_agents_or_regrant(custody):

@@ -2,13 +2,6 @@
 
 The user target inventory reads local inbox availability. Agent directory
 requests also consult worker state and the organization directory.
-
-Decision (T1b, 2026-11-21): ``top`` keeps reading the link service's window
-fields (``capacityW``, ``outboundInFlight``) through ``link_top_fields``, a
-read of service state that never asks the gate; the fields stay published
-until T1c.  ``inboundAwaitingInjection`` is no longer computed: it counted
-governed rows the gate had not yet admitted, and with dispatch no longer
-asking the gate no row is held, so the field reports 0.
 """
 
 from __future__ import annotations

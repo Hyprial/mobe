@@ -132,7 +132,13 @@ class TailnetJoinPort(Protocol):
 
 
 class TailnetAdmissionPort(Protocol):
-    """Authorized read-only fetch of a committed space admission description."""
+    """Fixed-authority reads and local operations bound to admitted devices."""
+
+    def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
+
+    def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
+
+    def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
 
     def fetch_admission_description(
         self,

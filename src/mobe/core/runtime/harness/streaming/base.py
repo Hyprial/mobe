@@ -19,6 +19,14 @@ class BaseTurnProcess:
     marker while owning a correlated multi-in-flight adapter.
     """
 
+    def active_delivery_ids(self) -> tuple[str, ...]:
+        """Read the turn being executed, excluding queued work and completed results."""
+        runtime = getattr(self, "_turn_runtime", None)
+        item = runtime.read_in_flight() if runtime is not None else None
+        if item is None or item.notice:
+            return ()
+        return item.message_ids or (item.delivery_id,)
+
     def read_run_facts(self) -> RunFacts:
         """Read the concrete turn owner; marker membership alone grants no coverage."""
         runtime = getattr(self, "_turn_runtime", None)

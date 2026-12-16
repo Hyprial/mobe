@@ -1,5 +1,7 @@
 # Rust 通用 handler 与组合接口草案 v0.1
 
+> **状态**　[Rust handler v0.1 接口草案](../reference/decisions.md#d-actor-spec)。接口初稿已被后续设计取代。
+
 **历史草案：当前接口见 [v0.2](actor-rustify-interface-v02-2026-10-24.md)，框架已选 [Ractor](actor-rustify-runtime-decision-2026-10-24.md)。** 下文保留家族/备选组合讨论，不作为六类已覆盖全部现状的声明。
 
 状态：WIP、可评审草案，尚未实现或冻结 API。用户已确定先走 Rust 路线，借鉴 BEAM 设计理念；业务领域规则保留 Python，目标产品移除 Pykka，不同时维护两套 actor model。本文回答 Actix/Tower 能力重叠、Ractor+Factory 对比，以及可以从现有代码归纳出的抽象。

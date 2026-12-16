@@ -11,7 +11,7 @@
  *   find the original and highlight it; a highlighted row carries `chat-message--highlight`.
  */
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
-import { Button, Icon } from '../../../../components/primitives';
+import { Button, Icon, TruncatedText } from '../../../../components/primitives';
 import type { MessageItemModel, TextSegment } from './message-view-model';
 import { TaskHint, type TaskHintProps } from '../assistant/TaskHint';
 import { RecapCard } from './RecapCard';
@@ -62,8 +62,8 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
           <Button variant="ghost" size="sm" className="chat-message__quote" data-quote-id={item.quote.messageId}
             aria-label={`查看原消息：${item.quote.authorName}`} disabled={!onLocate}
             onClick={() => { if (item.quote) onLocate?.(item.quote.messageId); }}>
-            <span className="chat-message__quote-author">{item.quote.authorName}</span>
-            <span className="chat-message__quote-text">{item.quote.excerpt}</span>
+            <TruncatedText className="chat-message__quote-author">{item.quote.authorName}</TruncatedText>
+            <TruncatedText className="chat-message__quote-text">{item.quote.excerpt}</TruncatedText>
           </Button>
         )}
         {item.recap ? (

@@ -1,5 +1,7 @@
 # WP2-B3：composition 接缝（compose_link_service 如何拿到 orgfs、presence、bus 与 PAC）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-15
 - 段：设计（集成者委派，claude-opus-5-5）
 - 适用：WP2-B3 实施（分支 `wp2b/send-links`，B2 之后）。本文件是 wp2.md §9.6 承诺的接缝说明，与 wp2.md §1–§9 冲突处以本文件为准。

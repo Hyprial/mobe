@@ -35,3 +35,28 @@
   gap: var(--ui-space-2);
   align-items: center;
 }
+
+.contacts {
+  container-type: inline-size;
+}
+
+@container (width < 320px) {
+  .contacts .ui-shell-page__header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .contacts .ui-shell-page__actions {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+  }
+
+  .contacts .ui-shell-page__actions > button {
+    width: 100%;
+    padding-inline: var(--ui-space-1);
+  }
+
+  .contacts__row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

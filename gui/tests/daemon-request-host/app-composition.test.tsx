@@ -45,9 +45,6 @@ function resultFor(method: string, params: Record<string, unknown>): unknown {
     case 'agent.provider.default': return { provider: null };
     case 'agent.provider.login': return { actor: params.actor, provider: params.provider };
     case 'agent.secret.list': return { grants: [] };
-    case 'agent.secret.provider-write': return {
-      ok: true, entryId: params.entryId, fieldNames: [params.fieldName],
-    };
     case 'adapter.list': return { ok: true, adapters: [] };
     case 'adapter.start': return {
       ok: true,
@@ -91,7 +88,6 @@ function callableComposition() {
       { name: 'agent.provider.login', callable: true, state: 'available', mutates: true },
       { name: 'agent.provider.default', callable: true, state: 'available', mutates: true },
       { name: 'agent.secret.list', callable: true, state: 'available', mutates: false },
-      { name: 'agent.secret.provider-write', callable: true, state: 'available', mutates: true },
       { name: 'adapter.list', callable: true, state: 'available', mutates: false },
       { name: 'adapter.start', callable: true, state: 'available', mutates: true },
       { name: 'adapter.stop', callable: true, state: 'available', mutates: true },

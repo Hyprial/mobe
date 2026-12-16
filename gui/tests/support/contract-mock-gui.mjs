@@ -27,8 +27,8 @@ import { startPythonHost } from './python-host.ts';
 const DIST = resolve(import.meta.dirname, '../../dist');
 const upstreams = new WeakMap();
 
-export async function startContractMock({ scenario = 'success', methodScenarios = {}, cases = {} } = {}) {
-  const server = await startContractMockServer({ scenario, methodScenarios, cases, port: 0 });
+export async function startContractMock({ scenario = 'success', methodScenarios = {}, cases = {}, table } = {}) {
+  const server = await startContractMockServer({ scenario, methodScenarios, cases, table, port: 0 });
   const mock = { scenario, methodScenarios, cases, close: () => server.close() };
   upstreams.set(mock, { endpoint: server.endpoint, token: server.token });
   return mock;

@@ -1,5 +1,7 @@
 # Coordinator：分支、并行调度、审核与合入
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 负责人：**linyilun**。统筹执行角色：**emergent**。
 开发者：各线自行承担；统一代码审核入口：**codex-daemon-request**（yaoshengyue）。
 先读 [总架构](00-architecture.md)。公共线由 yaoshengyue / codex-daemon-request 承接，其作者代码另须非作者独立审核。

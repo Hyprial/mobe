@@ -32,12 +32,12 @@ def test_a_home_less_application_is_legacy(harness):
     assert harness.service.calls == []
 
 
-def test_a_foreign_hosted_agent_never_reaches_the_owner_authority(harness):
+def test_a_foreign_owner_agent_never_reaches_the_owner_authority(harness):
     _write(harness, json.dumps({"providerKeys": {"authority": "owner-keys"}}))
-    guest = harness.foreign_hosted()
+    foreign = harness.foreign_agent()
     harness.service.answer = RuntimeError("must not be called")
-    assert _launch(harness, guest.actor) is None
-    assert _held(harness, guest.actor) is None
+    assert _launch(harness, foreign.actor) is None
+    assert _held(harness, foreign.actor) is None
     assert harness.service.calls == [] and harness.resolved == []
 
 

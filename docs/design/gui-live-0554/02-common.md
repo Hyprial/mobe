@@ -1,5 +1,7 @@
 # 公共线：开发要求与 prompt
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 负责人：**yaoshengyue**。执行承接：**codex-daemon-request**。
 对应工作包：P0a（契约/身份/冷启动）、P0b（统一客户端/宿主）、共享生成与组合装配。
 先读 [总架构](00-architecture.md)；合并调度归 [coordinator / emergent](01-coordinator.md)。

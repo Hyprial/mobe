@@ -1,5 +1,7 @@
 # WP6：CLI 与 MCP 工具面（规格）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 设计依据：[design-send-links-2026-10-14.md](../design-send-links-2026-10-14.md) §7、§8.2、§8.3、§9、§14
 - 缝：`src/mobe/core/app/links/ports.py`（WP0）
 - 分支：`wp6/send-links`，基于集成分支 `refactor/org-structure-constrain`

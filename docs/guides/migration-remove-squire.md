@@ -3,7 +3,7 @@
 适用：从含 `SQUIRE_USER_PROXY_NOT_CONFIGURED` 启动提醒的版本升级到本版本。
 本版本不带任何迁移命令或自动改写；下面需要做的事都由 agent 或用户手工完成。
 
-> 后续变化（I7b）：下文提到的 `mobe user proxy setup|status`、`mobe agent start user-proxy` 与 desired state 里的 `user-proxy` harness 已在同一发布内删除。第 2 节第 2、6、7、8 步只适用于停在 S2c 与 I7b 之间的版本；升级到包含 I7b 的版本时，改按 [user-proxy 已删除](migration-im-push-by-agent-binding.md#14-user-proxy-已删除i7b) 处理（先在旧版本上销毁 user-proxy，再在新版本上配置 user agent cell）。
+> **适用版本**　下文 S2c 中的 user-proxy 命令只适用于 I7b 之前的旧版本。旧安装请按[第 14 节](migration-im-push-by-agent-binding.md#14-user-proxy-已删除i7b)清理。UC11 起，本机收件使用目录中的绑定 UID，见[收件契约](../../contract/daemon-request/README.md#bound-uid-recipients-uc11)。
 
 ## 1. 删除的已发布面
 
@@ -144,12 +144,8 @@
   不再做 `squireChannel` → `threadBindings` 的迁移改写。`deliveryAgent`、`preferredReceiver` 等
   其余档案字段不变（随 S3c 处理）。`mobe agent tiers probe --json` 回执中的 `profile` 对象随之
   不再包含这两个键。
-- 会话标识：`user:<owner>` 与 agent 之间的会话不再按档案中的 owner 线程绑定改成该 owner 的
-  adapter 线程标识。以前被这样改写的会话，新消息落在纯 `user:<owner>` 会话下（会话 id 改变），
-  已记录的历史留在旧 id 下，不搬移。
-- agents 库 `hostedBy` 取值 `squire-container`：Agent 实体与新建库的 CHECK 均不再接受。旧库中仍有
-  该值的行会让注册表读取以 `invalid hosting authority: 'squire-container'` 失败（daemon 无法正常使用
-  该库）。`host-invite` 与 `transfer-receive` 不变。
+- 会话不再使用 owner 档案的旧绑定。原有记录保留在旧会话下。
+- 旧代持授权（包括 `squire-container` 和 `host-invite`）已退役。带有此类标记的行不参与本机 Agent 列表，也不能作为本机身份重新使用。
 - org-context 成员字段 `squire`：不再是 schema 字段，不再校验、不再有含义；文档中已有的值原样保留。
 - 内部：owner 转发兜底（`owner_requester_addresses`、`_owner_alert_notifier`、
   `_notify_owner_of_diverted`）、跨 owner 投递对 receivers 记录的读取（只剩档案的
@@ -161,23 +157,14 @@
 1. 执行者：agent。停止 daemon，整体备份 `MOBE_HOME`（例如
    `tar -czf mobe-home-before-s3a.tgz -C "$(dirname "$MOBE_HOME")" "$(basename "$MOBE_HOME")"`）。
    以下任一步出错时，停止 daemon 并用这份备份整体恢复。
-2. 执行者：agent。在启动新版本之前盘点 agents 库：
-   `sqlite3 "$MOBE_HOME/state/agents.sqlite3" "SELECT actor, uri FROM agents WHERE hosted_by = 'squire-container';"`。
-   没有输出就跳过本步；报 `no such column: hosted_by` 的旧库不可能有这类行，同样跳过。有输出时，和用户确认每一行是否保留：
-   - 保留：执行 `sqlite3 "$MOBE_HOME/state/agents.sqlite3" "UPDATE agents SET hosted_by = NULL WHERE hosted_by = 'squire-container';"`，
-     这些行成为普通（非代持）agent 记录；该修复由测试固定，其他行不受影响。
-   - 不保留：先执行上面的修复让库可读，启动后再用 `mobe agent destroy <actor>` 删除。
-   修复必须在新版本首次启动前做：`hosted_by` 约束里还没有 `host-invite` 的旧库（或
-   `entity_token` 可为空的更旧的库）会在打开时重建表，重建以 `CHECK constraint failed` 拒绝这类行并
-   回滚，库文件不变；做完上面的修复再启动即可。核对：再次执行盘点查询应无输出，`mobe agent list --json` 正常返回。
+2. 在离线备份上检查旧代持标记。`agents` 表含有 `hosted_by` 列时，用
+   `SELECT actor, hosted_by FROM agents WHERE hosted_by IS NOT NULL` 盘点。
+   保留原始记录，不要清空标记或把他人身份改成本机身份。旧记录仍占用原名。
 3. 执行者：agent。盘点 `users.json` 中不再生效的键：
    `jq '.users[] | {ownerKey, squireChannel, threadBindings}' "$MOBE_HOME/state/users.json"`。
-   这些值不再决定任何路由。需要让发给 owner 的消息到达某个 IM 会话时，按 I7a 的方式给本机
-   user agent cell 加 adapter 成员（`mobe agent cell show mobe-user`，修改后
-   `mobe agent cell apply`）；不要靠编辑 `users.json` 恢复旧路由。两个键可留着（下一次档案写入
-   会去掉它们），也可在确认无用后手工删除；不同 owner 之间不要猜测映射。
+   上述值已失效。不要编辑旧档案来配置路由。平台副本见[推送指南](migration-im-push-by-agent-binding.md)。
 4. 执行者：agent。依赖旧 owner 线程会话 id 的脚本或看板：用 `mobe message conversation list --json`
-   找到对应的 `user:<owner>` 会话的新 id 并改用它；旧 id 下的历史保留，不会合并。
+   找到绑定 UID 对应的会话 id 并改用它。旧 id 下的历史保留。
 5. 执行者：agent。调用过 `org.receivers.get` / `org.receivers.set` 的脚本：删掉这些调用；没有替代
    方法。个人 org 空间已在 OC4 移除（见 [migration-org-no-personal.md](migration-org-no-personal.md)）；
    仍留在旧副本中的 `receivers.json` 不再被读取，留着无害，按 OC4 说明处理旧空间即可，代码不会删除它。
@@ -222,13 +209,7 @@
 - PAC 短名解析不再把 `users.json` 的 owner 当作用户候选（候选来源 `user-profiles` 删除）；完整
   principal URI、agents 注册表与图内候选不变，短名不再按档案猜人。PAC schema-8 历史迁移同样不再以
   档案 owner 作为改写来源（已迁移的库不受影响）。
-- 跨 owner `user:` 投递的受理机：不再按档案 `preferredReceiver.machine` 决定。现在只有满足两条的机器
-  受理：请求的 owner 与本机 owner 完全相同（不再按显示名回退），且本机 user agent cell 至少有一个
-  adapter 推送目标。其余机器不应答，发送方等待回执超时得到 `USER_DELIVERY_TIMEOUT`（与此前没有档案
-  的 home 相同）。受理机不另行选择：有 adapter 成员的机器都会受理。同一 owner 多台机器时，这与 I7a
-  的本机推送用的是同一个 adapter 成员，只能二选一，见第 2 节第 4 步。本机 owner 相同但 user agent cell
-  读不出来时，该机同样不应答，并在 daemon 日志记一行 `user-delivery.not-accepted`
-  （`reason: "cell-unavailable"`）。
+- 旧档案的 `preferredReceiver.machine` 不再决定投递。
 - `org-membership-v1` 盘点不再读取档案，也不再产生 `profile-agent-unresolved` 问题项。
 
 ## 2. 手工步骤
@@ -245,23 +226,7 @@
 3. 执行者：agent。旧档案里的 provider-auth 不可派标记（`reason` 为 `provider-auth-invalid` /
    `provider-auth-account`）不再生效。若怀疑某 provider 凭据仍有问题，按运维指南做一次真实核对
    （本机 `pi` 中 `/login <provider>`，或对相关组合运行一次上面的 probe）；新标记会写入新缓存。
-4. 执行者：用户决定，agent 执行。同一 owner 有多台机器时，先在每台机器上看 user agent cell
-   （`mobe agent cell show mobe-user --json`）哪些有 `role: "adapter"` 成员。这个成员同时承担两件事：
-   受理别的 owner 发来的 `user:` 消息（本片），以及把本机上未绑定发送方（operator，以及自己 cell 没有
-   adapter 成员的 agent）发给 owner 的消息推送到 IM（I7a，见
-   [migration-im-push-by-agent-binding.md](migration-im-push-by-agent-binding.md)）。两者不能分开配置，
-   只能在下面二者中选一个代价：
-   - 多台都保留 adapter 成员：每台机器的本机推送都正常，但别的 owner 发来的每条 `user:` 消息会被每台
-     机器各受理一次，IM 里收到重复推送（各机有各自的受理记录，不会去重）。识别方法：同一 `messageId`
-     在两台受理机的 daemon 日志里各有一行 `user-delivery.proxy` 且 `accepted` 为 `true`（发送方只记
-     一行 `user-delivery.settled`，取先到的回执，看不出重复）。
-   - 只在一台保留：跨 owner 消息只推送一次；但其余机器上未绑定发送方发给 owner 的消息不再有 IM 副本
-     （入队的发送回执 `pushed: false`、`pushCode: "TARGET_UNRESOLVED"`，只推送不入队的发送以
-     `TARGET_UNRESOLVED` 失败；daemon 日志 `send.user_push` 带 `pushSkipped: "no-user-agent-target"`）。
-     入队的消息仍在 durable inbox 里；只推送不入队的发送没有任何副本。自己 cell 里有 adapter 成员的 agent 不受影响。
-   选定后，在要去掉成员的机器上从 cell 删掉 adapter 成员并 `mobe agent cell apply`。
-   核对：保留的机器 cell 中有 `role: "adapter"` 成员，去掉的机器没有。两种代价都不想要时，需要新增
-   "每个 owner 指定受理机"的运行时数据，本版本没有。
+4. 执行者：agent。按[本机收件与平台副本指南](migration-im-push-by-agent-binding.md)核对绑定 UID 和实际回执。不要再给旧用户 Agent 配置转发。
 5. 执行者：agent。读取 `profile` / `deliveryAgentLive` 字段或 `squire-runtime-capability` 标识的脚本：
    改读 `capabilities` 与 `user-runtime-capability`。导入 `UserProfileStore` 等已删除 Python 名称的
    代码：改用 `RuntimeCapabilityStore`（只承载运行能力），其余档案语义没有替代。

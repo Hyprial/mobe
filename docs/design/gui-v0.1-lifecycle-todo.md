@@ -1,5 +1,7 @@
 # GUI v0.1 lifecycle TODO
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 分支 `intg/gui-agent-journey`；PR [#2727](https://code.hyprial.com/HyprialOS/hyprial/pulls/2727)。更新：2026-11-14。
 
 本文件只维护顺序、状态和验收条件。具体方法名、参数/回执、已有实现位置、接线缺口，统一见
@@ -18,7 +20,7 @@ Key 正式装配、自定义 provider 测试、其他 harness 启动矩阵、平
 
 ### 当前 dev 合并与启动核对
 
-- 当前合并目标改为 `dev@f04d40b3abb014636b3e4daea01bf8fb6c73a876`。#2723删除旧agent move/transfer/P2链路，与本线两处pin端口调整产生修改/删除冲突；保留dev的删除，不恢复退役文件。运行时三方目录核对：合并前153/124、dev138/102、合并后153/124；本线所有声明哈希及OpenAPI不变，dev声明零丢失。定向回归、固定新SHA审核和手测仍需分别记录，旧b685的PASS不覆盖本次合并。
+- 当前合并目标改为 `dev@f04d40b3abb014636b3e4daea01bf8fb6c73a876`。运行时三方目录核对：合并前153/124、dev138/102、合并后153/124；本线所有声明哈希及OpenAPI不变，dev声明零丢失。定向回归、固定新SHA审核和手测仍需分别记录，旧b685的PASS不覆盖本次合并。
 - 此次合并的定向回归497 PASS（含P2退役、pin/删除恢复、Agent启动、登录初始化真实HTTP生命周期），CI计划/收集134 PASS；结构、模块边界、方法登记、请求契约、daemon架构、术语、生成客户端、TypeScript检查通过。Ruff扫描仓库跟踪文件零问题，83项均为本地未跟踪历史探针，保留其原文、不提交。证据 `/private/tmp/gmf-y294ryjw`；未重跑全量或外部厂商验收，独立审核与用户手测待完成。
 - 将 `dev@cecde87f6e51fd023b9e89a273f268e3b91f69aa` 合入已公开的集成分支，保留既有审核 SHA。两处文本冲突已解决：方法数量按实际目录改为153；保留上游OrgFS问题KP-048，本线初始化恢复条目改为KP-059。
 - 对比共同基线、原集成头和dev：上游仅新增 `teleport.run`，没有删除或修改本线依赖的MethodSpec。合并后153个声明/124个HTTP方法与运行时导出一致；旧Web auth/setup/live退役文件没有恢复。服务装配、关闭顺序及真实启动仍须回归。
@@ -63,7 +65,7 @@ T12d 固定提交 `e808f9a940c220a070c19d8015be479eb1e76469` 已派独立审核�
 初始 16 个计划请求逐项列在对账第三节（另补既有设计遗漏的 management.adapter.remove.preview），其中原生 Auth 清单、平台身份 list/sync 已实现并独立审核通过；adapter.register 已独立 PASS，authorization.status 已独立 PASS，begin/operation/cancel 已独立 PASS，onboard 三个已独立 PASS、routes 四个已独立 PASS，余 user.provider.test 尚未新增；已有删除、身份查询、凭据写入、模型设置等列在第二节，不能混成“新方法”。
 明确不补：auth.status、另一个 Key CRUD、agent.model.set、chat.create、route.send、默认 harness setter。
 
-权限范围：本人 Key 供本人 Agent 选用，不新增组织审批或 ACL 配置 UI。组织可见不自动获得写权限，组织与 move 本轮不扩展；后续按后端归属与统一权限判定。cli-developer 已按4cfc1b29a确认新通路的 U2/owner-store/写入准入仍未实现，没有现存正式个人替代通道；KP-030 是实现缺口，不是用户需要额外申请权限。组织 Agent 的 provider.status 也被拒绝，不能作为只读目录。
+权限范围：本人 Key 供本人 Agent 选用，不新增组织审批或 ACL 配置 UI。组织可见不自动获得写权限，本轮不扩展组织权限；后续按后端归属与统一权限判定。cli-developer 已按4cfc1b29a确认新通路的 U2/owner-store/写入准入仍未实现，没有现存正式个人替代通道；KP-030 是实现缺口，不是用户需要额外申请权限。组织 Agent 的 provider.status 也被拒绝，不能作为只读目录。
 
 ## 登录与初始化恢复
 

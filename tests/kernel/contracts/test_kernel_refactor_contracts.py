@@ -162,6 +162,41 @@ def test_kernel_pac_dispatch_exports_and_pickle_path_are_retired() -> None:
     assert error.value.name == old_module
 
 
+def test_kernel_retired_managed_harness_setup_exports_are_absent(tmp_path: Path) -> None:
+    retired = {
+        "MANAGED_HARNESS_ACTIVATION_RECEIPT",
+        "MANAGED_HARNESS_INSTALL_RECEIPT",
+        "MANAGED_HARNESS_PACKAGE",
+        "MANAGED_HARNESS_VERSION",
+        "activated_managed_harness_command",
+        "find_managed_harness_binary",
+        "managed_harness_activation_path",
+        "managed_harness_binary",
+        "managed_harness_root",
+        "managed_harness_version_root",
+    }
+    kept = {
+        "hc_bin_root",
+        "hc_core_root",
+        "hc_core_socket_path",
+        "hc_session_name",
+        "hc_state_root",
+        "hc_version_root",
+    }
+    for module in (
+        "mobe.kernel",
+        "mobe.kernel.interface",
+        "mobe.kernel.impl.primitives.managed_harness",
+    ):
+        face = importlib.import_module(module)
+        assert retired.isdisjoint(face.__all__), module
+        assert not any(hasattr(face, name) for name in retired), module
+        assert kept <= set(face.__all__), module
+        assert all(hasattr(face, name) for name in kept), module
+    kernel = importlib.import_module("mobe.kernel")
+    assert kernel.hc_core_socket_path(tmp_path) == tmp_path.resolve() / "state" / "hc" / "core" / "hc.sock"
+
+
 def test_kernel_compatibility_exports_resolve_on_first_access() -> None:
     code = """
 import sys

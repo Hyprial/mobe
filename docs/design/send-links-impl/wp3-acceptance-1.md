@@ -1,5 +1,7 @@
 # WP3-A 第一次验收（opus，2026-10-14）：REJECTED，返工清单
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp3/send-links @ 3e2b20926，base 2120854e3。Stage A 的 7 条验收标准中 1、3、4、5、6 PASS，2 UNKNOWN（替代抽样 10 个目录 HEAD 与 base 失败集相同，无回归），先红 PASS。被拒原因两条。
 
 ## 不符项（必须全部修）

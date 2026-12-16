@@ -30,12 +30,8 @@ export function DevicesPopoverView({ model, actions, onReadOthers }: DevicesPopo
                 <ListRow
                   className={`device-row device-row--${row.presence}`}
                   leading={<span className="device-dot" data-presence={row.presence} aria-hidden="true" />}
-                  title={(
-                    <>
-                      {row.title}
-                      {row.current ? <span className="device-row__current">当前</span> : null}
-                    </>
-                  )}
+                  title={row.title}
+                  titleSuffix={row.current ? <span className="device-row__current">当前</span> : null}
                   subtitle={row.subtitle || undefined}
                   trailing={<IconButton icon="gear" label={row.settingsLabel} onClick={() => actions.onOpenDevice(row.current ? null : row.deviceId)} />}
                 />

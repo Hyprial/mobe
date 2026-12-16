@@ -1,5 +1,7 @@
 # user-setting 线：开发要求与 prompt
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 负责人：**huangjiajia**。工作包：**U1/U2**。
 统一审核：codex-daemon-request；合入统筹：emergent（coordinator / linyilun）。
 先读 [总架构](00-architecture.md)，本线开发遵循 [并行与合入流程](01-coordinator.md)。

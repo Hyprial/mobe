@@ -1,5 +1,7 @@
 # dev-03 正式聊天与飞书接线计划
 
+> **状态**　[GUI 业务数据只经 daemon request](../reference/decisions.md#d-request)。前端自定后端契约的旧安排已取消。
+
 交付状态：实现与本轮验证执行完成，三个草稿 PR 均面向 intg/gui-init、未合并。完整门禁仍有保留失败；勾选表示执行完成，不表示所有检查通过。最终证据见 ../notes/dev03-gui-live-2026-10-29/completion-report.md。
 
 执行顺序：使用 executing-plans，逐项验证、逐项通过 Squire 通知；不自行合并。

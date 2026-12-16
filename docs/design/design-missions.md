@@ -1,5 +1,7 @@
 # Missions：由 squire 维护的任务线，jev 负责关联 PAC
 
+> **状态**　[任务专用写入、图审计与自动关联](../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **Superseded for operation (#2214, 2026-11-08).** Current work documents are
 > ordinary OrgFS text under `work/`; only `org work ls/show` remain as read
 > shortcuts. Dedicated writers, automatic collect/finish association, the work

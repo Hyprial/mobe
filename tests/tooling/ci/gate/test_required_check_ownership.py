@@ -7,7 +7,7 @@ check over a body that has since been broken. The step script is executed here
 with stand-ins for ``gh`` and ``uv`` to show that it reads the live object,
 ignores an event file whose body differs, treats a null body as empty, and
 fails closed when the API call or the check itself fails. Statically, the
-hygiene file reaches the event only as ``github.event.pull_request.number``.
+hygiene steps reach the event only as ``github.event.pull_request.number``.
 """
 
 from __future__ import annotations
@@ -285,12 +285,15 @@ WHITELIST = "reaches the event outside github.event.pull_request.number"
         ("S2-tojson-github", "${{ toJSON(github) }}"),
         ("S2-join-wildcard", "${{ join(github.event.*.body, '') }}"),
         ("S2-changes-body-from", "${{ github.event.changes.body.from }}"),
+        ("S2-changes-title", "${{ github.event.changes.title }}"),
+        ("S2-guard-in-step", scope.HYGIENE_IF),
+        ("S2-name-in-step", scope.HYGIENE_NAME),
         ("S2-event-path-context", "${{ github.event_path }}"),
         ("S2-event-upper-case", "${{ GITHUB.EVENT.PULL_REQUEST.BODY }}"),
         ("S2-number-then-more", "${{ github.event.pull_request.number }}${{ github.event.pull_request.title }}"),
     ],
 )
-def test_s2_the_hygiene_file_reaches_the_event_only_as_the_pull_request_number(case_id, value):
+def test_s2_the_hygiene_steps_reach_the_event_only_as_the_pull_request_number(case_id, value):
     tree = hygiene_tree(lambda job, _t: check_step(job)["env"].update(X=value))
     messages = [str(item) for item in scope.hygiene_event_offenders(tree[HYGIENE], HYGIENE)]
     assert messages and all(WHITELIST in message for message in messages), (case_id, messages)
@@ -309,9 +312,10 @@ def test_s2_the_hygiene_script_may_not_read_the_event_file():
     assert any("'GITHUB_EVENT_PATH'" in message for message in messages), messages
 
 
-def test_s2_the_real_hygiene_file_reaches_the_event_only_as_the_pull_request_number():
+def test_s2_only_job_scheduling_and_naming_read_the_edit_metadata():
     assert scope.hygiene_event_offenders(TREE[HYGIENE], HYGIENE) == []
-    references = [text for text in scope.strings_of(TREE[HYGIENE]) if "github.event" in text]
+    steps = TREE[HYGIENE]["jobs"]["pr-hygiene"]["steps"]
+    references = [text for text in scope.strings_of(steps) if "github.event" in text]
     assert references and all("github.event.pull_request.number" in text for text in references)
 
 

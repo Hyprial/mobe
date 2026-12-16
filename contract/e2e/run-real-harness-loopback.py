@@ -43,6 +43,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _daemon_runner import IsolatedDaemon, mobe_executable
 from _deepseek import local_provider_environment
 from _fake_provider import FakeProvider
+from _interactive_member import (
+    CarrierEvidenceUnavailableError,
+    member_diagnostic_snapshot,
+    observe_interactive_member,
+    require_confirmed_interactive_member,
+)
 
 _REPLY = "LOOPBACK_REPLY"
 _TIMEOUT_SECONDS = 75.0
@@ -172,18 +178,18 @@ def _wait_headless_ready(daemon: IsolatedDaemon, name: str, harness: str) -> Non
 
 
 def _wait_interactive_ready(daemon: IsolatedDaemon, actor: str, harness: str) -> None:
-    expected_source = "pi-extension" if harness == "pi" else "codex-app-server"
-
     def ready() -> bool:
-        sessions = daemon.ps().get("interactiveSessions", [])
-        return any(
-            isinstance(item, dict)
-            and item.get("actor") == actor
-            and item.get("source") == expected_source
-            for item in sessions
+        observation = observe_interactive_member(
+            daemon.ps(), actor, harness=harness
+        )
+        return (
+            require_confirmed_interactive_member(
+                observation, harness=harness
+            )
+            is not None
         )
 
-    _wait_until(ready, f"{harness} interactive session for {actor} to register")
+    _wait_until(ready, f"{harness} interactive member for {actor} to confirm carrier")
 
 
 class InteractiveProcess:
@@ -552,7 +558,9 @@ def _run_scenario(
             "workerPending": daemon.request(
                 "message.pending.list", {"actor": name}
             ),
-            "interactiveSessions": daemon.ps().get("interactiveSessions", []),
+            "member": member_diagnostic_snapshot(
+                daemon.ps(), name, harness=scenario.harness
+            ),
             "workerLog": _worker_log_tail(daemon, name),
         }
         error.add_note("loopback diagnostics:\n" + json.dumps(diagnostics, default=str)[-8000:])
@@ -599,6 +607,9 @@ def main() -> int:
                 )
                 results.append(result)
                 print("PASS " + json.dumps(result, sort_keys=True), flush=True)
+            except CarrierEvidenceUnavailableError as error:
+                print(f"RESULT BLOCKED {scenario.key} {error}", file=sys.stderr, flush=True)
+                return 2
             finally:
                 daemon.stop()
     print(json.dumps({"ok": True, "scenarios": results}, sort_keys=True))

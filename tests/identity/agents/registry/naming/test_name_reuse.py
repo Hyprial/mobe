@@ -14,7 +14,6 @@ import pytest
 from mobe.core.domain.cells.kinds.agent import AgentExistsError, AgentRegistry
 from mobe.core.domain.cells.kinds.agent.actor.ports import (
     CreateAgentCommand,
-    CreateTransferHostedAgentCommand,
     DestroyAgentCommand,
 )
 from mobe.kernel import LifecycleMutationRequest
@@ -47,7 +46,6 @@ def test_every_create_path_reuses_a_destroyed_name_as_a_new_agent(
     registry.destroy("foo")
     for create in (
         lambda: registry.create("foo"),
-        lambda: registry.create_transfer_hosted("foo", pinned_owner="alice"),
         lambda: registry.apply_lifecycle(
             _lifecycle("forward", len(seen), CreateAgentCommand("c", "foo"))
         ),
@@ -94,11 +92,7 @@ def test_named_release_checks_owner_incarnation_and_preserves_default_binding(re
 def test_the_home_create_claim_reuses_a_destroyed_name(homed: AgentRegistry) -> None:
     first = homed.create("foo")
     homed.destroy("foo")
-    for command in (
-        CreateAgentCommand("c1", "foo"),
-        CreateTransferHostedAgentCommand("c2", "foo", "alice"),
-    ):
-        homed.prepare_create_command(command)
+    homed.prepare_create_command(CreateAgentCommand("c1", "foo"))
     homed.apply_lifecycle(_lifecycle("forward", 0, CreateAgentCommand("c4", "foo")))
     assert homed.require("foo").agent_id != first.agent_id
 

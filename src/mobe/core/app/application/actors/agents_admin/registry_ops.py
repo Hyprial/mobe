@@ -516,7 +516,6 @@ class _AgentRegistryOpsMixin:
                         ),
                         "cwdInsideHome": inside_home(agent.cwd, home),
                         "residentOrDsh": False,
-                        "transferReceived": agent.hosted_by == "transfer-receive",
                         "mode": mode,
                         "legacyReason": reason,
                     }

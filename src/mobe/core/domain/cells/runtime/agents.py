@@ -7,7 +7,7 @@ Decision notes (phase A, S3):
   it and refuses a drift rather than minting a second id).
 - Today an agent is a single harness: the cell has one member, the agent
   URI, with role ``harness``.
-- Scope is every live org directory space, like the agent's send-link file.
+- Scope is every live org directory space.
 - Only agents whose owner is the runtime's writer are registered: phase A
   authors cells as the local owner only (plan Q10).  An agent's owner is a
   username, so it is compared with ``identity.writer`` (``user:<username>``),

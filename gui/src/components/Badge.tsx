@@ -11,7 +11,7 @@ export function Badge({
   readonly children: string;
   readonly tone?: 'positive' | 'warning' | 'muted' | 'neutral';
 }) {
-  return <span className={`badge badge-${tone}`}>{children}</span>;
+  return <span title={children} className={`badge badge-${tone}`}>{children}</span>;
 }
 
 export function AvailabilityBadge({

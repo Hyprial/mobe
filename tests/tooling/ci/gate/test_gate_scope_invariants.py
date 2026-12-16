@@ -169,27 +169,27 @@ def test_invariant_1_mutations_are_reported(case_id, mutator, fragment):
 
 def test_invariant_2_the_two_checks_never_share_a_concurrency_group():
     gate_group = scope.concurrency_group(TREE[GATE]["concurrency"])
-    hygiene_group = scope.concurrency_group(TREE[HYGIENE]["concurrency"])
+    assert "concurrency" not in TREE[HYGIENE]
+    hygiene_group = scope.concurrency_group(hygiene_job(TREE)["concurrency"])
     assert gate_group == scope.REQUIRED_CONCURRENCY_GROUPS[GATE] == "gate-${{ github.event.pull_request.number || github.ref }}"
     assert hygiene_group == scope.REQUIRED_CONCURRENCY_GROUPS[HYGIENE] == "pr-hygiene-${{ github.event.pull_request.number }}"
-    assert TREE[HYGIENE]["concurrency"]["cancel-in-progress"] is True
-    for name, document in TREE.items():
-        for job in policy.jobs_of(document).values():
-            assert "concurrency" not in job or name not in policy.STRICT_FILES, name
+    assert hygiene_job(TREE)["concurrency"]["cancel-in-progress"] is True
+    assert all("concurrency" not in job for job in policy.jobs_of(TREE[GATE]).values())
 
 
 @pytest.mark.parametrize(
     "case_id,mutator,fragment",
     [
-        ("I2-hygiene-joins-gate-group", lambda t: t[HYGIENE]["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "pr-hygiene.yml:0: concurrency group is 'gate-"),
+        ("I2-hygiene-joins-gate-group", lambda t: hygiene_job(t)["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "pr-hygiene.yml:0: concurrency group is 'gate-"),
         ("I2-gate-joins-hygiene-group", lambda t: t[GATE]["concurrency"].update(group="pr-hygiene-${{ github.ref }}"), "gate.yml:0: concurrency group is 'pr-hygiene-"),
         ("S4-gate-shared", lambda t: t[GATE]["concurrency"].update(group="gate-shared"), "concurrency group is 'gate-shared', must be exactly"),
-        ("S4-pr-hygiene-all", lambda t: t[HYGIENE]["concurrency"].update(group="pr-hygiene-all"), "concurrency group is 'pr-hygiene-all', must be exactly"),
+        ("S4-pr-hygiene-all", lambda t: hygiene_job(t)["concurrency"].update(group="pr-hygiene-all"), "concurrency group is 'pr-hygiene-all', must be exactly"),
         ("S4-gate-group-without-ref", lambda t: t[GATE]["concurrency"].update(group="gate-${{ github.event.pull_request.number }}"), "gate.yml:0: concurrency group is 'gate-${{ github.event.pull_request.number }}'"),
         ("I2-gate-job-level-group-uses-hygiene-prefix", lambda t: t[GATE]["jobs"]["static"].update(concurrency="pr-hygiene-x"), "job static concurrency group 'pr-hygiene-x' uses pr-hygiene.yml's prefix"),
         ("I2-other-workflow-uses-gate-prefix", lambda t: t["windows-smoke.yml"]["concurrency"].update(group="Gate-${{ github.ref }}"), "uses gate.yml's prefix"),
         ("I2-job-level-group-uses-gate-prefix", lambda t: t["windows-smoke.yml"]["jobs"]["build-wheel"].update(concurrency="gate-x"), "job build-wheel concurrency group"),
-        ("I2-hygiene-job-level-concurrency", lambda t: hygiene_job(t).update(concurrency={"group": "pr-hygiene-x"}), "job-level concurrency"),
+        ("I2-ignored-edit-cancels-check", lambda t: t[HYGIENE].update(concurrency=hygiene_job(t)["concurrency"]), "workflow-level concurrency"),
+        ("I2-hygiene-no-cancel", lambda t: hygiene_job(t)["concurrency"].update({"cancel-in-progress": False}), "cancel-in-progress"),
     ],
 )
 def test_invariant_2_mutations_are_reported(case_id, mutator, fragment):
@@ -198,15 +198,22 @@ def test_invariant_2_mutations_are_reported(case_id, mutator, fragment):
     assert_reported(mutator, fragment)
 
 
-def test_invariant_3_both_required_checks_always_appear():
+def test_invariant_3_both_required_checks_appear_on_every_code_change():
     for name in policy.STRICT_FILES:
         assert scope.trigger_filter_offenders(TREE[name], name) == []
     assert scope.trigger_values(TREE[HYGIENE], "pull_request", "types") == scope.PR_HYGIENE_PR_TYPES
     assert scope.trigger_values(TREE[HYGIENE], "pull_request", "branches") == scope.trigger_values(TREE[GATE], "pull_request", "branches")
     assert on(TREE[HYGIENE])["pull_request"].get("branches") == on(TREE[GATE])["pull_request"].get("branches") == ["dev", "main"]
-    assert {"if", "strategy", "name", "needs", "environment"}.isdisjoint(hygiene_job(TREE))
+    assert {"strategy", "needs", "environment"}.isdisjoint(hygiene_job(TREE))
     assert list(TREE[HYGIENE]["jobs"]) == ["pr-hygiene"]
     assert gate_job(TREE)["if"] == "always()"
+
+
+def test_only_title_and_body_edits_can_report_a_new_hygiene_result():
+    job = hygiene_job(TREE)
+    guard = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
+    assert job.get("if") == guard
+    assert job.get("name") == "${{ (" + guard + ") && 'pr-hygiene' || 'ignored PR edit' }}"
 
 
 def add_prep_job(needs: bool) -> Mutator:
@@ -228,6 +235,8 @@ def add_prep_job(needs: bool) -> Mutator:
     "case_id,mutator,fragment",
     [
         ("I3-hygiene-job-if", lambda t: hygiene_job(t).update({"if": "github.event.action == 'edited'"}), "job pr-hygiene if"),
+        ("I3-hygiene-all-edits", lambda t: hygiene_job(t).pop("if"), "job pr-hygiene if"),
+        ("I3-skipped-edit-shadows-red", lambda t: hygiene_job(t).pop("name"), "check name"),
         ("I3-hygiene-matrix", lambda t: hygiene_job(t).update(strategy={"matrix": {"x": [1]}}), "has a strategy"),
         ("I3-hygiene-name", lambda t: hygiene_job(t).update(name="Submitted-by"), "overrides its check name"),
         ("I3-hygiene-step-if", lambda t: hygiene_job(t)["steps"][-1].update({"if": "false"}), "step-level if"),
@@ -420,6 +429,7 @@ def test_invariant_5_only_a_pull_request_cancels_the_older_run():
 
     assert TREE[GATE]["concurrency"]["group"] == scope.REQUIRED_CONCURRENCY_GROUPS[GATE]
     assert TREE[GATE]["concurrency"]["cancel-in-progress"] == PR_ONLY_CANCEL
+    assert TREE[GATE]["concurrency"].get("queue", "single") == "single"
     assert scope.GATE_CANCEL_IN_PROGRESS == PR_ONLY_CANCEL
     assert scope.trigger_values(TREE[GATE], "push", "branches") == scope.BACKSTOP_BRANCHES == {"dev", "main"}
     jobs = policy.jobs_of(TREE[GATE])
@@ -437,6 +447,7 @@ def test_invariant_5_only_a_pull_request_cancels_the_older_run():
         ("I5-cancel-dev-only", lambda t: t[GATE]["concurrency"].update({"cancel-in-progress": "${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}"}), "cancel-in-progress is"),
         ("I5-cancel-main-too-pr", lambda t: t[GATE]["concurrency"].update({"cancel-in-progress": "${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"}), "cancel-in-progress is"),
         ("I5-cancel-false", lambda t: t[GATE]["concurrency"].update({"cancel-in-progress": False}), "cancel-in-progress is"),
+        ("I5-queue-every-push", lambda t: t[GATE]["concurrency"].update(queue="max"), "concurrency.queue"),
         ("I5-push-drops-main", lambda t: on(t[GATE])["push"].update(branches=["dev"]), "on.push.branches"),
         ("I5-push-removed", lambda t: on(t[GATE]).pop("push"), "on.push.branches"),
         ("N1-push-negates-main", lambda t: on(t[GATE])["push"]["branches"].append("!main"), "on.push.branches is ['!main', 'dev', 'main'], must be exactly"),

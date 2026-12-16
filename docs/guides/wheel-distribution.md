@@ -161,7 +161,6 @@ Hatch hook（`src/mobe/gui_build_hook.py`）在 tailcat 与 GUI 之后运行 nat
   `MOBE_BUILD_ALLOW_GLIBC_RAISE=1`（只认值 `1`）得到如实标为 `manylinux_2_34_x86_64` 的 wheel，
   hook 在 stderr 声明它不得发布。
 - 只为构建主机构建：`MOBE_TAILCAT_TARGET` 指向其他平台时 native 阶段失败（尚无交叉构建矩阵）。
-- worker 精简 wheel（`MOBE_BUILD_WORKER_WHEEL=1`）保留 native 阶段，只省 GUI 与 sidecar。
 - sdist 按 Hatch 默认携带 `crates/`（排除 `crates/target*` 与开发暂存模块），hook 校验 manifest 与 lockfile 存在。
 - editable（`uv sync`）默认不编译：若 `src/mobe/_core/actors.abi3.so`（Windows 为 `actors.pyd`）已暂存，按
   `actors.stamp.json`（`scripts/build/build_native_engine.sh` 写入的 crates/ 摘要与模块 SHA-256）和

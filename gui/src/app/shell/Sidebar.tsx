@@ -19,7 +19,7 @@
  */
 import type { ReactNode } from 'react';
 import { Avatar, type MobeLook } from '../../components/avatar';
-import { Button, Icon, IconButton, Menu, type MenuItem } from '../../components/primitives';
+import { Button, Icon, IconButton, Menu, TruncatedText, type MenuItem } from '../../components/primitives';
 import type { ShellPopover } from '../../state/routes';
 import type { ResolvedTheme } from '../theme';
 import { Anchored } from './Anchored';
@@ -140,8 +140,8 @@ export function Sidebar(props: SidebarProps) {
             <div className="app-account-menu__head">
               <Avatar subject={{ kind: 'person', name: account.name, image: account.image ?? null, look: account.look ?? null }} size={36} decorative />
               <div className="app-account-menu__who">
-                <span className="app-account-menu__name">{account.name}</span>
-                {account.orgLine ? <span className="app-account-menu__line">{account.orgLine}</span> : null}
+                <TruncatedText className="app-account-menu__name">{account.name}</TruncatedText>
+                {account.orgLine ? <TruncatedText className="app-account-menu__line">{account.orgLine}</TruncatedText> : null}
               </div>
               <Button variant="ghost" size="compact" className="app-account-menu__settings" aria-label="用户设置" onClick={account.onSettings}>
                 <Icon name="gear" size="sm" />

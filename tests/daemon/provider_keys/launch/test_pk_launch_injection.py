@@ -179,14 +179,14 @@ def test_a_child_vocabulary_name_is_refused_whatever_the_daemon_environ(harness,
     assert (caught.value.category, caught.value.phase) == ("invalid", "owner-key")
 
 
-def test_the_receipt_writing_call_runs_once_per_launch_and_never_for_foreign_hosted_agents(harness, gate):
+def test_the_receipt_writing_call_runs_once_per_launch_and_never_for_foreign_owner_agents(harness, gate):
     gate("owner-keys")
     harness.service.answer = (frozenset({"openai"}), (harness.held("openai", "OPENAI_API_KEY"),))
     _compose(harness, app=harness.app)
     assert [call[0] for call in harness.service.calls] == ["launch_secrets"]
-    guest = harness.foreign_hosted()
+    foreign = harness.foreign_agent()
     from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
 
-    assert launch_resolver(harness.app, registry=harness.registry)(guest.actor) is None
+    assert launch_resolver(harness.app, registry=harness.registry)(foreign.actor) is None
     assert [call[0] for call in harness.service.calls] == ["launch_secrets"]
     assert harness.resolved == [("worker", None)]

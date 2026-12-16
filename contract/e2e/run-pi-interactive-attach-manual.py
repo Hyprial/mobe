@@ -8,9 +8,10 @@ Attended layer-2/3 companion of the layer-1 contracts.  Flow:
              the wrapper's last-resort cleanup)
   daemon     worker daemon (zenoh listen) + sender daemon (connect), both
              isolated; actor identity is read back from `ps`
-  tui        `mobe agent start pi --name <bare>` inside tmux; the leg waits for the
-             carrier's session.register (source pi-extension) and surfaces
-             pi's project-trust prompt as a MANUAL_ACTION if it appears
+  tui        `mobe agent start pi --name <bare>` inside tmux; the leg waits for
+             the Pi member carrier handshake and turn-boundary confirmation in
+             daemon member observations and surfaces pi's project-trust prompt
+             as a MANUAL_ACTION if it appears
   inject     a marked message is sent from the sender daemon while Allen is
              asked to keep typing: the followUp must not interrupt him
              (manual observation), then the worker must answer explicitly
@@ -51,6 +52,14 @@ from _daemon_runner import (  # noqa: E402
 from _deepseek import (  # noqa: E402
     MODEL as DEEPSEEK_MODEL,
     PROVIDER as DEEPSEEK_PROVIDER,
+)
+from _interactive_member import (  # noqa: E402
+    CarrierEvidenceUnavailableError,
+    InvalidMemberStatusError,
+    create_managed_sender,
+    is_member_released,
+    observe_interactive_member,
+    require_confirmed_interactive_member,
 )
 
 
@@ -144,15 +153,11 @@ def wait_until(
     raise ProbeFailure(f"timeout waiting for {label}; last={str(last)[:400]!r}")
 
 
-def interactive_session(daemon: IsolatedDaemon, actor: str) -> dict[str, Any] | None:
-    status = daemon.ps()
-    sessions = status.get("interactiveSessions", [])
-    if not isinstance(sessions, list):
-        raise ProbeFailure(f"ps interactiveSessions is invalid: {status}")
-    for item in sessions:
-        if isinstance(item, dict) and item.get("actor") == actor:
-            return item
-    return None
+def interactive_member(daemon: IsolatedDaemon, actor: str) -> dict[str, Any] | None:
+    try:
+        return observe_interactive_member(daemon.ps(), actor, harness="pi")
+    except InvalidMemberStatusError as error:
+        raise ProbeFailure(str(error)) from error
 
 
 def pending(daemon: IsolatedDaemon, actor: str) -> list[dict[str, Any]]:
@@ -226,27 +231,18 @@ def main() -> int:
             raise Blocked(f"worker daemon reported no usable identity: {daemon_info}")
 
         bare_name = f"pi-tui-{nonce}"
-        actor = f"agent:{owner}:{node_id}:{bare_name}"
         sender_name = f"pi-sender-{nonce}"
         marker = f"PI-ATTACH-{nonce.upper()}"
 
-        # A CLI-minted sender identity has NO network route (no liveliness
-        # token, no inbox endpoint), so a reply to it parks in the worker's
-        # outbox forever (attempts=0 while nextAttempt advances). Give the
-        # sender a daemon-owned interactive route on the sender daemon: the
-        # raw token outlives the heartbeat TTL for remote peers, and the
-        # endpoint stores reply rows for pending queries. Source "e2e" is the
-        # honest fixture marker -- it never refreshes or heartbeats.
-        sender.request(
-            "session.register",
-            {
-                "actor": sender_name,
-                "sessionRef": f"sender-{nonce}",
-                "cwd": str(root),
-                "command": ["e2e-sender"],
-                "source": "e2e",
-                "runtime": "e2e_interactive",
-            },
+        sender_actor = create_managed_sender(sender.command, sender_name)
+        wait_until(
+            lambda: worker.command("message", "targets", "--json"),
+            lambda value: any(
+                isinstance(item, dict) and item.get("actor") == sender_actor
+                for item in value.get("targets", [])
+            ),
+            timeout=30.0,
+            label=f"managed sender target {sender_actor} visible on worker daemon",
         )
         metadata = __import__("json").loads(
             (worker.root / "state" / "daemon.json").read_text(encoding="utf-8")
@@ -292,14 +288,18 @@ def main() -> int:
 
         def registered() -> dict[str, Any] | None:
             nonlocal trust_hint_printed
-            found = interactive_session(worker, actor)
-            if found is not None and found.get("source") == "pi-extension":
-                return found
+            found = interactive_member(worker, bare_name)
+            try:
+                confirmed = require_confirmed_interactive_member(found, harness="pi")
+            except CarrierEvidenceUnavailableError as error:
+                raise Blocked(str(error)) from error
+            if confirmed is not None:
+                return confirmed
             pane = tmux_pane(session)
             lower = pane.lower()
             if not tmux_alive(session):
                 raise ProbeFailure(
-                    f"pi TUI exited before registration\n{pane[-2000:]}"
+                    f"pi TUI exited before carrier confirmation\n{pane[-2000:]}"
                 )
             if "trust" in lower and not trust_hint_printed:
                 trust_hint_printed = True
@@ -315,8 +315,9 @@ def main() -> int:
             registered,
             lambda item: item is not None,
             timeout=args.setup_timeout,
-            label=f"pi carrier registration actor={actor}",
+            label=f"pi carrier confirmation name={bare_name}",
         )
+        actor = str(registration["actor"])
         emit_stage(
             stage,
             "OK",
@@ -335,7 +336,7 @@ def main() -> int:
             f"mobe 连通性检查:请把标记 {marker} 原样放进回复里,不要加其他内容。"
         )
         sent = sender.command(
-            "message", "send", "--from", sender_name, "--to", actor,
+            "message", "send", "--from", sender_actor, "--to", actor,
             "--summary", text, text, "--json"
         )
         if sent.get("ok") is not True:
@@ -348,7 +349,7 @@ def main() -> int:
         stage = "reply"
         emit_stage(stage, "START")
         wait_until(
-            lambda: pending(sender, sender_name),
+            lambda: pending(sender, sender_actor),
             lambda items: any(
                 marker in str(item.get("summary", "")) for item in items
             ),
@@ -369,12 +370,12 @@ def main() -> int:
         stop_tui(session)
         session = None
         wait_until(
-            lambda: interactive_session(worker, actor),
-            lambda item: item is None or item.get("online") is False,
+            lambda: interactive_member(worker, actor),
+            is_member_released,
             timeout=20.0,
-            label=f"pi session released after TUI exit actor={actor}",
+            label=f"pi member released after TUI exit actor={actor}",
         )
-        emit_stage(stage, "OK", "ps 中会话已消失")
+        emit_stage(stage, "OK", "成员会话已释放")
         result = "PASS"
     except Blocked as error:
         emit_stage(stage, "BLOCKED", str(error).replace("\n", " | ")[:400])

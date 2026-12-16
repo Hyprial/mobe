@@ -1,5 +1,7 @@
 # 独立 mobe GUI：深模块重构 checkpoint（D1）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 ## 目标与授权
 
 本轮目标是从 D0 提取原型形成清晰的深模块与公共接口，隐藏实现细节并保留已验证行为，为后续真实后端开发准备。不是旧 GUI 全量功能复刻、浏览器功能补齐或发行切换。
