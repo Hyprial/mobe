@@ -37,9 +37,10 @@ def examples(method, result, *, empty=None, domain=None):
                             domain_errors_not_applicable="Catalog failures are represented by registry.failed." if domain is None else "")
 
 
+EXAMPLE_ORG = "group-12345678-1234-4234-8234-123456789abc"
 GRANT_ID = "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 GRANT_VIEW = {
-    "org": "group-acme",
+    "org": EXAMPLE_ORG,
     "grantor": "alice",
     "schemaVersion": 1,
     "grantId": GRANT_ID,
@@ -80,7 +81,7 @@ SERVICE_EXAMPLES = (
                 "success",
                 "success",
                 {
-                    "org": "group-acme",
+                    "org": EXAMPLE_ORG,
                     "port": 8443,
                     "device": "bob/device-b",
                     "name": "magpie",
@@ -91,7 +92,7 @@ SERVICE_EXAMPLES = (
             case(
                 "manage-in-cli",
                 "domain-error",
-                {"org": "group-acme", "port": 8443, "device": "bob/device-b", "name": "magpie"},
+                {"org": EXAMPLE_ORG, "port": 8443, "device": "bob/device-b", "name": "magpie"},
                 error=MethodExampleError(
                     ipc_errors.SERVICE_NOT_AUTHORIZED, "manage this grant from the CLI", {"manageFrom": "cli"},
                 ),
@@ -99,7 +100,7 @@ SERVICE_EXAMPLES = (
             case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme", "port": 8443, "device": "@members", "extra": True},
+                {"org": EXAMPLE_ORG, "port": 8443, "device": "@members", "extra": True},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.grant params do not match the declared schema at <root>",
@@ -108,7 +109,7 @@ SERVICE_EXAMPLES = (
             case(
                 "domain-error",
                 "domain-error",
-                {"org": "group-acme", "port": 9999, "device": "bob/device-b"},
+                {"org": EXAMPLE_ORG, "port": 9999, "device": "bob/device-b"},
                 error=MethodExampleError(
                     ipc_errors.SERVICE_NOT_REGISTERED,
                     "port 9999 is not currently exposed on this device",
@@ -123,20 +124,20 @@ SERVICE_EXAMPLES = (
             case(
                 "success",
                 "success",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 result={"grantId": GRANT_ID, "revoked": True},
             ),
             case(
                 "empty",
                 "empty",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 result={"grantId": GRANT_ID, "revoked": False},
                 reason="Grant was already revoked or absent under caller.",
             ),
             case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme"},
+                {"org": EXAMPLE_ORG},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.revoke params do not match the declared schema at <root>",
@@ -145,7 +146,7 @@ SERVICE_EXAMPLES = (
             case(
                 "domain-error",
                 "domain-error",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 error=MethodExampleError(
                     ipc_errors.SERVICE_NOT_AUTHORIZED,
                     "cannot revoke a service grant owned by another member",
@@ -159,7 +160,7 @@ SERVICE_EXAMPLES = (
             case(
                 "success",
                 "success",
-                {"org": "group-acme", "port": 8443},
+                {"org": EXAMPLE_ORG, "port": 8443},
                 result={
                     "granted": [GRANT_VIEW],
                     "received": [
@@ -171,7 +172,7 @@ SERVICE_EXAMPLES = (
                             "serviceName": "magpie",
                         }
                     ],
-                    "documentCount": {"group-acme": 1},
+                    "documentCount": {EXAMPLE_ORG: 1},
                     "documentLimit": 256,
                     "limitedGrantors": [],
                     "unreadableOrgs": [],
@@ -180,11 +181,11 @@ SERVICE_EXAMPLES = (
             case(
                 "empty",
                 "empty",
-                {"org": "group-acme"},
+                {"org": EXAMPLE_ORG},
                 result={
                     "granted": [],
                     "received": [],
-                    "documentCount": {"group-acme": 0},
+                    "documentCount": {EXAMPLE_ORG: 0},
                     "documentLimit": 256,
                     "limitedGrantors": [],
                     "unreadableOrgs": [],
@@ -194,7 +195,7 @@ SERVICE_EXAMPLES = (
             case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme", "unknown": True},
+                {"org": EXAMPLE_ORG, "unknown": True},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.grants params do not match the declared schema at <root>",

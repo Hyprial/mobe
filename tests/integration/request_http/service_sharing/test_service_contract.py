@@ -77,3 +77,16 @@ def test_gateway_examples_share_one_endpoint_and_mapping():
     assert cases["service.disconnect"]["params"]["name"] == mapping["name"]
     assert cases["service.list"]["result"]["services"] == [mapping]
     assert cases["service.revoke"]["params"]["grantId"] == granted["grantId"]
+
+
+def test_grant_examples_use_an_organization_available_to_the_gui():
+    from mobe.core.edge.api.request_catalog.org.examples import ORG_REQUEST_EXAMPLES
+
+    listing = next(item for item in ORG_REQUEST_EXAMPLES if item.method == "org.list")
+    grant = next(item for item in SERVICE_EXAMPLES if item.method == "service.grant")
+    target = next(case.params["org"] for case in grant.cases if case.kind == "success")
+    for case in listing.cases:
+        if case.kind == "success":
+            rows = case.result["orgs"]
+            current = next((row for row in rows if row["current"]), rows[0])
+            assert target == current["org"]
