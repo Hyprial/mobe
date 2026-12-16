@@ -295,6 +295,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         up_slots: Callable[[], tuple[str, ...]] | None = None,
         on_installed: Callable[[], object] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
         launch_environ: Callable[[Mapping[str, str]], Mapping[str, str]] | None = None,
     ) -> None:
         self._environ = dict(environ)
@@ -327,6 +328,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         self._up_slots = up_slots
         self._on_installed = on_installed
         self._admission_source = admission_source
+        self._dm_roster_source = dm_roster_source
         self._launch_environ_projector = launch_environ
         self._lock = threading.Lock()
         self._endpoints: ForwardingEndpoints | None = None
@@ -835,11 +837,14 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 controller = ForwardingSidecarController.from_environment(
                     launch_environ, on_exit=_exit,
                     admission_source=self._admission_source,
+                    dm_roster_source=self._dm_roster_source,
                 )
             else:
                 controller = self._controller_factory(launch_environ, _exit)
                 if self._admission_source is not None:
                     controller.set_admission_description_source(self._admission_source)
+                if self._dm_roster_source is not None:
+                    controller.set_dm_roster_source(self._dm_roster_source)
             exposure_control = ExposureControl(controller)
             self._report_slots(controller)
             for exposure in self._desired_exposures():

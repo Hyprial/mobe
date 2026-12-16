@@ -54,6 +54,64 @@ func Code(err error) string {
 }
 
 const admissionFetchOp = "org-admission-fetch"
+const dmRosterOp = "dm-roster"
+
+type AdmissionRead struct {
+	AdmissionFetchParams
+	Query *DMRosterQuery
+}
+
+type dmDevice struct {
+	DeviceID     string `json:"deviceId"`
+	Owner        string `json:"owner"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+}
+
+type dmGrant struct {
+	Decision       InviteDecision `json:"decision"`
+	ExistingMember bool           `json:"existingMember"`
+}
+
+type DMRosterQuery struct {
+	Authority       dmDevice  `json:"authority"`
+	TailnetRevision uint64    `json:"tailnetRevision"`
+	Grants          []dmGrant `json:"grants"`
+}
+
+type dmSeat struct {
+	DeviceID   string `json:"deviceId"`
+	UID        string `json:"uid"`
+	AddedAt    string `json:"addedAt"`
+	ACLAddedAt string `json:"aclAddedAt"`
+}
+
+type dmSeats struct {
+	ScopeRevision string   `json:"scopeRevision"`
+	Seats         []dmSeat `json:"seats"`
+}
+
+type dmMember struct {
+	DeviceID     string `json:"deviceId"`
+	Owner        string `json:"owner"`
+	MasterPublic string `json:"masterPublic"`
+	ServerPublic string `json:"serverPublic"`
+	UID          string `json:"uid"`
+	AddedAt      string `json:"addedAt"`
+	ACLAddedAt   string `json:"aclAddedAt"`
+	Revision     string `json:"revision"`
+	State        string `json:"state"`
+}
+
+type DMRoster struct {
+	TailnetID         string     `json:"tailnetId"`
+	SpaceID           string     `json:"spaceId"`
+	AuthorityDeviceID string     `json:"authorityDeviceId"`
+	TailnetRevision   uint64     `json:"tailnetRevision"`
+	ScopeRevision     string     `json:"scopeRevision"`
+	Revision          string     `json:"revision"`
+	Members           []dmMember `json:"members"`
+}
 
 type AdmissionFetchParams struct {
 	TailnetID string `json:"tailnetId"`
@@ -67,7 +125,7 @@ type AdmissionFetchResult struct {
 	Description       json.RawMessage `json:"description"`
 }
 
-type AdmissionDescriptionProvider func(context.Context, AdmissionFetchParams, Sender) (json.RawMessage, error)
+type AdmissionDescriptionProvider func(context.Context, AdmissionRead, Sender) (json.RawMessage, error)
 
 type Sender struct {
 	Owner        string `json:"owner"`
