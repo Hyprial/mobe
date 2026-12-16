@@ -861,3 +861,13 @@ unavailable to the caller and defaults to all their groups. A read through
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
 return the existing declared-only refusal.
+
+### Authenticated root group exchange
+
+Access assessment for the cross-owner case of the [group transport probe](../../docs/design/chat-space-and-group-chat-probe-2026-11-17.md#5-文档当作传输时的准入问题-5).
+
+* The organization authority device must own the root. Only its group manager can admit remote identities. The owner home remains private. No peer receives write access to that space. An unbound invitation, directory display name, online event or device address alone cannot authorize delivery.
+* The existing direct message service supplies authenticated devices and current admission revisions. A different query key and a versioned encrypted payload separate group requests from direct messages. Each reply must authenticate the request digest, devices, users and nonce. Publication requires a current grant in the same organization for the destination user or exact Agent. Authority devices and recipient daemons are part of the trust boundary. A device hosting an admitted Agent can process that Agent's messages. Granting an Agent does not enroll the human user.
+* The owner publishes membership events and subsequent messages starting at the earliest active admission on that device. Quoted text before that cutoff is suppressed. A projection expires after 60 seconds without confirmation. Removed readers may retain previously delivered content. The sending daemon issues a withdrawal on the next synchronization and rejects new posts immediately on withdrawal. Revoked routes cannot obtain receipts.
+* The receiving owner validates the claimed sender against the verified device, checks current Agent inventory, reconstructs reply context from its own log and checks sender and mention admission IDs at commit. A receipt confirms storage, never an Agent answer. Only a matching local Agent address may be woken. Replaying the same post does not append a second entry.
+* Scope is limited to online root conversations and plain messages. Child conversations, publication overlays as standalone operations and offline outboxes are outside this protocol. Snapshots above 700000 encoded bytes fail closed. An unavailable view is not evidence of removal.

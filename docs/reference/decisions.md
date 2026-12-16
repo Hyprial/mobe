@@ -134,3 +134,4 @@
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |
 | <a id="d-remote-contact"></a>通讯录中远端 Agent 使用只读身份卡 | 2026-12-16 | [通讯录](../../gui/src/features/account/impl/contacts/ContactsView.tsx) | 生效中 | 组织目录、群成员识别 | 远端 Agent 仅显示已有目录里的所属账号与设备。本机缺少其管理记录不能推断对象已删除，目录可见性也不授予管理或入群权限。 |
 | <a id="d-group-seats"></a>既有群的跨账号成员须绑定当前组织席位 | 2026-12-16 | [群成员契约](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 生效中 | 群名册、添加候选、重试 | 仅根群管理者可添加。组织可达对象需验证身份，Agent 还需核对属主及具体设备。成员关系绑定加入代次，不授予管理权。 |
+| <a id="d-group-peer"></a>跨账号根群由组织权威设备保存和确认 | 2026-12-16 | [准入评估](../../contract/daemon-request/README.md#authenticated-root-group-exchange) | 生效中 | 名册、群消息和投递 | 远端设备仅接收短期视图，帖子必须由权威设备按当前成员代次复核后写入。 |

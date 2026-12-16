@@ -1,0 +1,80 @@
+"""Authenticated, group-specific queries using the current organization device keys."""
+
+import base64
+import hashlib
+import json
+import time
+from uuid import uuid4
+
+from mobe.core.app.application.messaging.direct_users import peer
+from mobe.core.domain.messaging.interface import RecordUnavailable
+from mobe.kernel import DaemonRequestError, is_group_id_segment
+
+FAILURES = (RecordUnavailable, DaemonRequestError, KeyError, TypeError, ValueError, OSError, RuntimeError)
+PROTOCOL = "mobe.group.v1"
+MAX_BYTES = 700000
+
+
+def _binding(route, cid, mid, body, *, incoming):
+    sender, recipient = (route.peer, route.local) if incoming else (route.local, route.peer)
+    return {
+        "senderUid": sender["uid"], "recipientUid": recipient["uid"],
+        "senderDeviceId": sender["deviceId"], "recipientDeviceId": recipient["deviceId"],
+        "conversationId": cid, "messageId": mid, "digest": hashlib.sha256(body).hexdigest(),
+    }
+
+
+class GroupChannel:
+    def __init__(self, direct, receive):
+        self.direct = direct
+        self.app = direct.app
+        self.receive = receive
+        self.registration = direct.session.declare_query_handler(self.key(self.app.node_id), self.answer)
+
+    def key(self, device):
+        keys = self.direct.keys
+        return f"{keys.prefix}/group/v1/{keys.encode_identity(device)}"
+
+    def close(self):
+        self.registration.close()
+
+    def send(self, route, cid, action, data):
+        body = json.dumps([PROTOCOL, time.time_ns() // 1000000, cid, action, data],
+                          separators=(",", ":"), ensure_ascii=False).encode()
+        if len(body) > MAX_BYTES:
+            return False
+        signed = _binding(route, cid, str(uuid4()), body, incoming=False)
+        sealed = self.direct._seal(route, "body", signed, body)
+        for sample in self.direct.session.query(self.key(route.peer["deviceId"]), sealed, timeout=5.0, all_replies=True):
+            try:
+                opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
+                if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
+                    return True
+            except FAILURES:
+                continue
+        return False
+
+    def answer(self, selector, payload):
+        try:
+            frame = peer._frame(payload)
+            route = next((item for item in peer.routes_for(self.app)
+                          if item.view["spaceId"] == frame["spaceId"]
+                          and item.peer["deviceId"] == frame["deviceId"]), None)
+            if route is None:
+                return
+            opened = self.direct._open(route, "body", frame)
+            body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
+            signed = opened["binding"]
+            proto, stamp, cid, action, data = json.loads(body)
+            if (
+                proto != PROTOCOL or type(stamp) is not int or len(body) > MAX_BYTES
+                or abs(time.time_ns() // 1000000 - stamp) > 30000
+                or not isinstance(cid, str) or not is_group_id_segment(cid)
+                or signed != _binding(route, cid, signed["messageId"], body, incoming=True)
+                or not self.direct._current(route)
+            ):
+                return
+            if self.receive(route, cid, action, data) and self.direct._current(route):
+                yield self.key(self.app.node_id), self.direct._seal(route, "receipt", signed, b"")
+        except FAILURES:
+            return

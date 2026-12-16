@@ -47,6 +47,7 @@ def resolve(app, reference: str):
     matches = [
         route for route in routes_for(app)
         if route.org == org and route.local.get("owner") == app.owner
+        and route.view.get("authorityDeviceId") == app.node_id
         and route.local["deviceId"] == app.node_id and route.peer.get("owner") == owner
         and (not agent or agent[1] == route.peer["deviceId"])
     ]
