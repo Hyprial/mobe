@@ -79,3 +79,34 @@ def test_gateway_grant_read_revoke_and_readback(org_http_server, device):
     assert revoked["effective"] is False
     assert "note" not in revoked["service"]
     assert _request(http, "service.revoke", revoke)["revoked"] is False
+
+
+def test_http_cannot_replace_private_grant_or_assert_a_confirmer(org_http_server, isolation):
+    from mobe.kernel import daemon_request_once
+
+    http = org_http_server
+    org = org_key("protected-grant")
+    assert _request(http, "org.create", create_params(org))["devicePublished"]
+    scope = {"org": org, "port": GATEWAY_PORT}
+    params = {**scope, "device": "@members", "name": "models", "protocol": "http"}
+
+    def ipc(method, body):
+        return daemon_request_once(method, body, socket_path=isolation.socket_path, timeout=15)
+
+    note = "private-grant-fixture"
+    existing = ipc("service.grant", {**params, "note": note})["grant"]
+    assert existing["service"]["note"] == note
+    status, _, error = http.request("POST", "/daemon/request/service.grant", body=params)
+    assert status != 200
+    assert error["code"] == "SERVICE_NOT_AUTHORIZED"
+    assert error["data"] == {"manageFrom": "cli"}
+    assert note not in str(error)
+    for forged in (None, f"user:{OWNER}", "user:other"):
+        status, _, error = http.request(
+            "POST", "/daemon/request/service.grant", body={**params, "confirmedBy": forged}
+        )
+        assert (status, error["dispatch"]) == (400, "not-dispatched")
+    assert ipc("service.grants", scope)["granted"] == [existing]
+    assert note not in str(_request(http, "service.grants", scope))
+    assert ipc("service.grant", params)["updated"] is True
+    assert _request(http, "service.grant", params)["updated"] is True

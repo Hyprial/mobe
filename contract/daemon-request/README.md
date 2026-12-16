@@ -769,3 +769,11 @@ objects and array elements. The HTTP schema omits those properties and their
 required entries. The generated HTTP examples and Contract Mock expose the
 same filtered shape. The full IPC declaration remains in `x-mobe-methods`.
 Transport filtering grants no authority to perform an operation.
+
+For `service.grant`, the host injects `confirmedBy` using the admitted owner's
+user URI. Supplying that field in the request body is forbidden. Before
+replacing a grant or cleaning duplicate grants for the same target, the
+daemon rejects an HTTP write if any matching active grant has a credential
+or a note. It returns `SERVICE_NOT_AUTHORIZED` with
+`data: {"manageFrom":"cli"}`. The existing record stays unchanged.
+An explicit CLI renewal still replaces the complete grant.

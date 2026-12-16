@@ -111,6 +111,7 @@ GRANT_PARAMS = {
             "org": {"type": "string", "minLength": 1},
             "port": {"type": "integer", "minimum": 1, "maximum": 65535},
             "device": {"type": "string", "minLength": 1},
+            "confirmedBy": ipc_only({"type": "string", "minLength": 1}),
             "expiresAtMs": {"type": ["integer", "null"], "minimum": 0},
             "name": {"type": ["string", "null"], "minLength": 1},
             "protocol": {"enum": ["tcp", "http", None]},

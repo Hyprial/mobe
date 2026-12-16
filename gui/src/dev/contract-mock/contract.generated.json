@@ -19261,6 +19261,12 @@
           },
           {
             "device": "bob/device-b",
+            "name": "magpie",
+            "org": "group-acme",
+            "port": 8443
+          },
+          {
+            "device": "bob/device-b",
             "org": "group-acme",
             "port": 9999
           }
@@ -19357,6 +19363,24 @@
               "updatedAtMs": null
             },
             "updated": false
+          }
+        },
+        {
+          "description": "manage in cli",
+          "error": {
+            "code": "SERVICE_NOT_AUTHORIZED",
+            "data": {
+              "manageFrom": "cli"
+            },
+            "message": "manage this grant from the CLI"
+          },
+          "kind": "domain-error",
+          "name": "manage-in-cli",
+          "params": {
+            "device": "bob/device-b",
+            "name": "magpie",
+            "org": "group-acme",
+            "port": 8443
           }
         },
         {
