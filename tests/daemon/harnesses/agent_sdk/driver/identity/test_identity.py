@@ -8,7 +8,7 @@ import pytest
 import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk_module
 from mobe.core.runtime.agent.home.environment import CompleteChildEnvironment
 from mobe.core.domain.cells.kinds.agent.runtime.context import resolve_agent_runtime_context
-from mobe.kernel import HarnessLaunchSpec, harden_private_path, posix_metadata_enforced
+from mobe.kernel import HarnessLaunchSpec, harden_private_path, is_directory_link, posix_metadata_enforced
 from tests.support.windows_suite.private_paths import make_nonprivate
 from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, ClaudeAgentSdkProcess, IsolatedAgentSdkClient, create_claude_sdk_client
 from mobe.core.edge.adapters.harness.claude.runtime import ClaudeRuntimeError, prepare_claude_runtime_context, validate_claude_auth_environment
@@ -78,8 +78,8 @@ def test_agent_config_loads_redirected_user_project_local_under_strict_mcp(
             '{"model":"p23-unit"}\n'
         )
         projects = context.roots.native_root / "projects"
-        assert projects.is_symlink()
-        assert projects.readlink() == context.roots.session_root
+        assert is_directory_link(projects)
+        assert projects.resolve(strict=True) == context.roots.session_root.resolve(strict=True)
     finally:
         registry.close()
 
