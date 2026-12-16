@@ -324,9 +324,6 @@ Sections 1-10 remain the approved design and are not restated as new decisions.
 
 - No cell implementation, no Lark/IM/squire wiring, and no default enablement
   or rollout.
-- Containerized authority launches still fail closed at worker startup because
-  the isolated worker has no adjacent `authority_set/model.py`; legacy launches
-  are unaffected and this path is untested.
 - Remote CI is not part of the recorded evidence.
 
 ## Hardening (2026-11-09)

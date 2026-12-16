@@ -1,10 +1,10 @@
 # Handoff prompt — mobe agent teleport
 
-> 将本文件作为开发者的接手提示。目标是从 `dev` 以小片 PR 实现 `mobe agent teleport`，不是继续完成旧 agent-move B01 清单。
+> 本文记录 `mobe agent teleport` 的设计、实施切片和验收范围。
 >
 > 当前状态：设计交接，不代表 teleport 已实现、已接线或已通过真实双机验收。
 >
-> 2026-11-12 修订（Allen 当日决定）：对端认证不再是前置门（§6）；开发改为从 `dev` 切小片 PR 快速合入，不再在 #2147 旧分支上清理（§1、§9、§11）。本文首版来自 #2147 head `2067a47eb`。
+> 2026-11-12 修订：首版对端认证边界见 §6。
 >
 > 2026-12-07 修订（协调者裁定 D5，随 #352 实现）：teleport 不再传输凭据。凭据留在源端；目标以自己的 incarnation 和 binding 把 agent 保存为停止态，由用户在目标显式 `mobe agent start <name>`。prepare 的请求与成功应答都必须带 `landingMode: "stopped"`，目标不再创建或返回接收公钥。归档排除 agent 私有 `secrets/`、`state/credential-backups/` 与 `model-launch/`；落地端拒收这两个凭据前缀下的条目和 `credential_envelope` 字段，credential envelope 模块已删除。目标接收时经 runtime 内部接口按 CAS 采纳源端已提交的逻辑模型 ID：该接口不是公开 daemon 方法，不放宽 `model.configure`，不直写表；接收时不查网关、不授权，启动或唤醒时照常走模型校验。现行契约以 `contract/agent-teleport/README.md` 为准。以下段落已被取代，原文保留作历史记录：§4 中 credential envelope 的两项、§5 prepare 中“返回目标凭据加密公钥”、§6 中“冒充目标的 peer 可以收到随迁凭据”（现在只会收到 home 与会话，不含凭据）。
 
@@ -12,21 +12,16 @@
 
 - Forgejo 仓库：`HyprialOS/hyprial`
 - 开发基线：`dev`。2026-11-12 就绪度核对所用 head 为 `c9b2f33d466e2e1a87ef83ce6bbbb486b58d3c6d`。
-- 历史 PR：<https://code.hyprial.com/HyprialOS/hyprial/pulls/2147>（head 分支 `feat/agent-move-b01-contract`，旧 agent-move B01 工位）。
-
-#2147 的 `contract/agent-move/`、`src/mobe/core/app/move/`、`tests/daemon/move/` 与 `docs/evidence/` 过程材料**不在 `dev` 上**，也不带入 teleport。它们和 `dev` 上的 P2 custody 一样只是历史工作材料，不是 teleport 的需求或验收依据。不要继续补 B01、B02…B18，不要围绕旧 immutable plan、intent、TTL、receipt 或 OrgPolicy 设计新实现。
-
-2026-11-12 核对时 #2147 分支落后 `dev` 616 个提交、有 3 个文件冲突，diff 中约三分之二是过程 evidence。因此 teleport 不从该分支切出，也不需要“清理旧 B01”的提交；该 PR 的去留由 Allen 决定。WORM `docs/notes/` 不篡改。
 
 ## 2. 已确认的产品决策（必须遵守）
 
-1. **业务语义**：teleport 只是把 agent home 和执行主体绑定在该 agent 上的 routine 迁移到另一个 host，并在目标 runtime 重新启动。
-2. **最终命名**：公开命令是 `mobe agent teleport`。旧 `agent move` 和 `agent transfer` 全部退场，不保留 alias。
+1. **业务语义**：teleport 只是把 agent home 和执行主体绑定在该 agent 上的 routine 迁移到另一个 host，在目标设备保存为停止态。
+2. **公开命令**为 `mobe agent teleport`。
 3. **唯一业务边界**：跨机编排在源 daemon。CLI 与 GUI 都只是 daemon request 的包装，不实现业务。
 4. **传输通道**：源 daemon 直接通过 Zenoh 与目标 daemon 协作，不使用 SSH，也不提供 SSH 自动回退。
 5. **首版复制语义**：接受全量复制，不做增量复制、断点续传或 rsync 优化。
 6. **未知结果语义**：接受 receive 后结果未知时由 operator 人工检查，不为此建设自动跨机恢复账本。
-7. **最小功能优先**：删除 move/transfer/P2/B01 的复杂控制面，不建设通用订单、通用授权、通用 receipt、跨机事务或第二套 inbox。
+7. **最小功能优先**：不建设通用订单、通用授权、通用 receipt、跨机事务或第二套 inbox。
 
 任何新方案如果重新引入上述复杂能力，应先停下来与 Allen 确认，不得以“兼容旧设计”为由恢复。
 
@@ -44,7 +39,6 @@ mobe agent teleport AGENT --to HOST [--dry-run | --yes] [--json]
 
 - `--remote-mobe`、container、image、外部 cwd 映射；
 - request/invite/confirm/start/cancel/retry/list/status；
-- moveId、TTL、idempotency-key 业务订单；
 - SSH 用户、目标 socket 或 shell 命令。
 
 `--dryRun` 与正式执行都调用同一个 daemon request。`--yes` 仅是 CLI/GUI 的确认交互，不是授权证明。
@@ -104,20 +98,10 @@ CLI/GUI 不得选择下一步、调用 rollback、推断执行状态或直接 im
 - 目标公钥加密凭据的 envelope 内部实现；
 - OrgFS chunk 的参数与校验思路，但不是 OrgFS namespace、成员语义或业务存储。其编解码绑定 `spaceId` 与 `orgfs-blob` 类型名，只作模式参考，不直接复用。
 
-不复用：
-
-- SSH `RemoteRunner` 和目标机隐藏 CLI；
-- P2 admission/journal/custody/override；
-- 离线 trust-source enrollment、bundle attribution gate 和 prototype credential CLI；
-- B01 的 move order/intent/receipt/OrgPolicy/TTL/消息通知体系。
-
 2026-11-12 对 `dev` 的静态核对（未运行测试）另外确认了以下缺口，实施时需要补：
 
 - routine 没有“等待 in-flight 清零”的接口，只能读 `inFlight`；`yaml_text` 已入库但不随 payload 输出；`routine.add` 的 IPC 路径会在添加后自动 resume，service 层 `add(enabled=False)` 可用；按执行主体列 routine 只有私有 helper。
-- quiesce 与 strict resume 的逻辑嵌在 `daemon/impl/application/actors/transfer.py` 的 `transfer.*` handler 内，删除旧面之前要先抽出。
-- `RuntimeContextActivation` 所在模块依赖 P2 journal 与 `AdmissionStore`，需要搬离 `p2/`。
 - 现有跨节点 Zenoh query 都是拉取式；teleport 的“payload 随 query 推送、落盘后确认”没有先例。接收侧 query 队列有上限，session 重建期间会丢 query，源侧必须按 offset 幂等重试。
-- `dev` 上没有 `move.*` daemon 方法；`transfer.*` 只在 legacy router 中，没有 MethodSpec，也不在 OpenAPI 里。
 - GUI 后端仍是 HTTP 501 占位，GUI 端到端验收在后端接线前只能报 BLOCKED。
 
 ## 5. 最小 Zenoh 协议
@@ -189,7 +173,7 @@ receive 已发出但结果未知时，不盲目恢复源。源 agent 与 routine
 
 决定的依据是 2026-11-12 对 `dev` 的核对，首版 handoff 给出的两条认证路径都不成立或缺接线：
 
-- tailcat device 密钥是 Curve25519（Noise/WireGuard）密钥，只能做密钥交换，不能签名；私钥只在 sidecar 内，不进入 Python；`daemon/impl/transfer/archive/signature.py` 文件头明确禁止把它用于签名。成员记录只登记 nodekey，没有每设备的签名公钥。
+- tailcat device 密钥是 Curve25519（Noise/WireGuard）密钥，只能做密钥交换，不能签名；私钥只在 sidecar 内，不进入 Python。成员记录只登记 nodekey，没有每设备的签名公钥。
 - sidecar 确实校验入站 nodekey，但 Zenoh 入站是不带 PROXY header 的直接转接，Python 的 query handler 只收到 selector 与 payload，拿不到来源身份。
 - Zenoh ACL 未实现（`zenohAcl: not-implemented-0.5.5.1`，`completeInterOrgIsolation: False`）。
 
@@ -198,8 +182,6 @@ receive 已发出但结果未知时，不盲目恢复源。源 agent 与 routine
 - 目标侧：mesh 内 peer 可在目标机上落地并启动其提供的 agent home。
 - 源侧：prepare 返回的凭据加密公钥无法证明来自真实目标；冒充目标的 peer 可以收到 home 与随迁凭据。
 - key 或 payload 中的 node/host/owner 都是自报值。prepare 的 owner 比对只防误操作，不作为安全措施，文档与结果字段不得把它表述为认证。
-
-2026-10-28 的 [Zenoh ACL 与 agent move 职责边界](zenoh-acl-scope-and-move-boundary-2026-10-28.md) 记录了当时“未获授权的搬迁应该立刻拒绝”和 invite 授权流程。那是 agent-move 阶段的设计；teleport 首版按本节执行，不实现 invite、业务授权或签名，拒绝能力留给后续 ACL。
 
 为让后续 ACL 能接上，首版必须做到：
 
@@ -226,17 +208,7 @@ receive 已发出但结果未知时，不盲目恢复源。源 agent 与 routine
 
 routine 名称冲突、在途任务未清零或定义无法重建时，必须在源 home 被触碰前或目标 strict resume 前失败。
 
-## 8. 明确删除范围
-
-实现过程中删除，不保留兼容 alias：
-
-- `mobe agent move` 与整个隐藏 `mobe agent transfer`；
-- `transfer.*` daemon 方法（`dev` 上没有 `move.*`）；
-- P2 custody/journal/override 和 daemon restore/shutdown 中的相关 wiring；
-- `agent_home_chain.py` 的双 daemon 编排；
-- non-agent-home P0、container、外部 cwd/session 专用路径；
-- 离线 trust/signature/prototype CLI 与无其他消费者的实现；
-- 旧 `move`/`transfer` 的公开错误、OpenAPI、文档和无效导出。
+## 8. 数据保留与范围
 
 历史数据库表只停止使用，不主动删除用户数据。`agent home migrate` 是本机 layout 管理，不属于跨机 teleport；`orgfs.move`、通用 `TransportSession` 和其他同名普通词汇不做全局替换。
 
@@ -247,11 +219,11 @@ routine 名称冲突、在途任务未清零或定义无法重建时，必须在
 0. **决策与 handoff 入库**：本文、`GLOSSARY.md` 的 teleport 术语、KP-047。
 1. **routine 能力补齐**：YAML 定义导出、以 paused 状态创建、按执行主体列出、等待 in-flight 清零（带超时）。只加内部能力，不改已发布方法语义。
 2. **teleport wire 与分块**：`agent-teleport` keyspace、prepare/chunk/receive/commit/abort 的编解码、目标私有 staging 与 digest 校验、`contract/agent-teleport/`。用两个真实 Zenoh transport 验证错误 digest、错误目标、重复块和中断重试。
-3. **抽出生命周期原语**：把 quiesce、strict resume 和 `RuntimeContextActivation` 从 `transfer.*` handler 与 `p2/` 中抽成可复用单元，行为不变。
+3. **生命周期原语**包括 quiesce、strict resume 和 `RuntimeContextActivation`。
 4. **目标侧 service**：五类操作的 handler、home landing、runtime context 激活、strict resume；先不含 routine。
 5. **源侧 service 与公开入口**：`AgentTeleportService`、`teleport.run` 的真实 MethodSpec 与 OpenAPI、`mobe agent teleport` CLI、禁止 shell/GUI 导入 daemon 私有 teleport 实现的架构测试、单 agent-home 的真实双 daemon 流程。
 6. **routine 全链路**：暂停与等待、目标 paused 重建与 URI 重写、commit 后恢复 enabled。
-7. **删除旧面**：`agent move`、隐藏 `agent transfer`、`transfer.*`、P2 custody/journal/override 及其 restore/shutdown 接线、SSH 总控，不留 alias；同步 skill、文档与导出面。
+7. **公开面核对**包括 CLI、daemon 方法、技能与文档。
 8. **最终验收**：结构门、焦点测试、全量测试、ruff 和真实双 daemon/Zenoh 验收。GUI 入口在 GUI 后端接线后另行补上。
 
 ## 10. 验收要求
@@ -267,7 +239,6 @@ routine 名称冲突、在途任务未清零或定义无法重建时，必须在
 - receive 结果未知时源不恢复、无双活，返回人工检查信息；
 - 源清理失败时目标 routine 仍 paused；
 - CLI 与 GUI 使用同一 params/result/error 契约（GUI 后端未接线前，GUI 端到端记 BLOCKED）；
-- CLI help 和 daemon catalog 中不存在 `agent move`、`agent transfer`、`transfer.*`；
 - 全量复制，无增量/断点续传；未实测项明确写 NOT_RUN 或 BLOCKED，不称 PASS。
 
 常用检查：
@@ -309,11 +280,10 @@ uv run ruff check .
 | 3 | 生命周期原语 | #2715 |
 | 4a | 协议消息与 bundle 流 | #2716 |
 | 4b–6 | 目标侧与源侧 service、`teleport.run`、CLI、routine 全链路、双 daemon 验收 | #2721 |
-| 7 | 删除 `agent move`、`agent transfer`、`transfer.*`、P2 custody、SSH 总控 | #2723 |
+| 7 | 核对迁移的唯一公开入口 | #2723 |
 | 8 | 验收证据 | #2724 |
 
-`mobe agent teleport AGENT --to HOST [--dry-run | --yes] [--json]` 是唯一的迁移入口。#2147 原有的 B01 实现、
-`contract/agent-move/` 与 `docs/evidence/agent-move-*` 不进入文件树，保留在该分支的 git 历史中。
+`mobe agent teleport AGENT --to HOST [--dry-run | --yes] [--json]` 是唯一的跨设备迁移入口。
 
 未完成或未验证：
 
@@ -324,7 +294,6 @@ uv run ruff check .
 - #2721、#2723、#2724 合入时 CI 未全绿，由产品负责人知情后手动合入。当时的三个未决问题：
   pytest worker 原生崩溃（KP-048）；teleport 双 daemon 用例所在分片的 worker 被杀（推断为 CI 内存上限，未证实）；
   routine 在途场景在 CI 偶发失败（本地未复现，原因未知）。
-- `agent transfer runtime downgrade-state|probe` 已改挂到 `mobe agent runtime …`，不留 alias。
 
 后续工作：
 
@@ -336,5 +305,3 @@ uv run ruff check .
    可能再次触发；需要时提高 runner 内存上限或把新用例放入 isolated 通道。
 3. Zenoh ACL 设计与实现，关闭 KP-047。
 4. 真实 harness 与跨主机验收。
-5. `registry.create_transfer_hosted`、`CreateTransferHostedAgentCommand` 已无生产调用方，可在后续切片清理；
-   `hosted_by='transfer-receive'` 是已发布的数据值，保留。

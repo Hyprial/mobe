@@ -141,13 +141,11 @@ A04须同时处理精确的 A 公共 Python 消费者路由（包括 A01 adapter
 
 实际释放回读：a03-build 请求 `workflow-request:acc29f7ad450468d8f8911caf7d1d48f`、a04-prepare 请求 `workflow-request:d250a0c87dbb45e4966230cf59910779` 均 delivery accepted；agent list 核验两个独立 cwd 中均为 pi / deepseek / deepseek-flash，harnessArgs=`--thinking max --approve`，status=online。对应 Kanban 与 OrgFS 均 doing、验收 0/4；A02 已 done 4/4，未选 reject 旗标保持 false。
 
-
 ## A03 accepted; A04 final build released
 
 A03 #2020 已 fast-forward 合入 `20269c960c98ba5def5abe65d3948a60ea8f8550`；独立 scope PASS 判词为 `docs/evidence/cli-command-surface/a03-review-2d217e207.md`。源代码固定 2d217e207，测试仅增加清单四行与短 socket 路径两项修复。独立 85 焦点、224 清单消费者、link 串行9/并行9、43相关复验及负控通过；52cf 完整套件仍 FAIL（33 failed/15844 passed/3 errors），11项修复已验证，16项旧失败与6项全量专有 UNKNOWN 留最终集成门，不放宽断言。当前3/5，容器WIP。Kanban及OrgFS A03均4/4 done。
 
 PAC a03-review请求3b72f36539f94a20af0a44607190bf7e与a03-accept请求5a4cdfb8292d4f7794aa08bdfa8f786a已完成；未选reject不置位。A04在原卡/#2018继续真实A03接入，不新建重复卡。首次ledger审核seed绑定上述已合SHA：import ledger SHA256 `5b220a29cb1ad95f95d8b63ec2aafb746320f28287c90fd19e334236075eb4e5`，legacy-method ledger SHA256 `46357f8d4da53bc13b122c3717de8b7fe0c3db1ba5f236ea5d1f970473ef10ae`；195 unique observed含4 registered，并非199。后续PR比较真实base，不接受永久缺base回退。A05最终同步最新dev（本次只读5f6e4d0ed）后验证安装产物；A03不会冒称交付完整B/C消费基线。
-
 
 ## A04 accepted and A05 released — 2026-10-28 09:2x CST
 
@@ -271,7 +269,7 @@ anchor or permit new/increased entries. Any such gate change requires focused
 positive and tamper/growth negative controls. No blanket 42-entry exception
 or the worker's proposed eight-entry manifest has been approved.
 
-## GUI and agent-move consumption sequence
+## GUI consumption sequence
 
 The user's proposed sequence is the intended consumer workflow: map user
 journeys and functions to existing methods, wire available capabilities,
@@ -284,6 +282,4 @@ OpenAPI export and real link samples; it does not migrate every CLI command.
 Current GUI dev mode explicitly uses a Node placeholder backend returning
 HTTP 501 (`gui/README.md` and `shell/impl/gui/launcher.py` in dev). A real GUI
 bridge with trusted caller identity is still needed. It should consume the
-same daemon methods, not CLI text output or direct business stores. GUI and
-agent-move consumers can align journeys now; A acceptance remains the code
-baseline prerequisite and does not imply their missing business methods exist.
+same daemon methods. GUI clients can map journeys before all methods are available.

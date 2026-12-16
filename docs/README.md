@@ -40,7 +40,7 @@ Rules for this tree:
 | [Zenoh two-machine setup](guides/zenoh-two-machine.md) · [Network isolation](guides/network-isolation.md) | Explicit endpoints and isolated test daemons |
 | [Agent secrets](guides/agent-secrets.md) · [Agent readiness preflight](guides/agent-readiness-preflight.md) | Manage agent credentials and check an agent before start |
 | [Daemon recovery runbook](guides/daemon-recovery-runbook.md) · [Pi projection recovery](guides/pi-projection-recovery.md) | Recover a broken daemon or Pi setup |
-| [Cross-machine agent move (retired runbook)](guides/transfer-at12-cross-machine-runbook.md) | Historical SSH-chain runbook; use `mobe agent teleport` to move an agent |
+| [Agent teleport](design/agent-teleport-handoff.md) | Transfer an agent between devices owned by the same user with `mobe agent teleport` |
 | [Retired TypeScript install](guides/cutover-runbook.md) | Remove an old TypeScript install before a fresh install |
 | [GUI source mode](guides/gui-dev-mode.md) | Run `mobe gui` and `mobe gui dev` |
 

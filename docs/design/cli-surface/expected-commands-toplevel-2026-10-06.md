@@ -11,7 +11,7 @@ The top level is final at 22 commands, grouped by domain noun. Commands are remo
 | squire | `user-proxy`, which becomes `squire proxy` | Personal assistant |
 | socialware | `install`, which becomes `socialware install` | Placeholder entry only, not implemented yet |
 | user, adapter | adapter absorbs `lark-auth` | |
-| agent | `start`/`stop` (formerly the connector's start/down), `move` plus a `transfer …` subgroup (the 14 transfer-* commands), `top`, the connector/session part of `ps` (folded into `agent list`), `grant` (the old grants-check/visibility) | An agent's whole life cycle |
+| agent | `start`/`stop` (formerly the connector's start/down), `teleport`, `top`, the connector/session part of `ps` (folded into `agent list`), `grant` (the old grants-check/visibility) | An agent's whole life cycle |
 | message | send/ack/reply/targets, plus status/trajectory/outbox/inbox (the old delivery/query) | |
 | org | `fs` | OrgFS belongs to the org |
 | network | `hosts`, which becomes `network peers` | This host's Tailcat network; `org network` stays under org |
@@ -21,6 +21,6 @@ The top level is final at 22 commands, grouped by domain noun. Commands are remo
 | daemon | `restart` and the daemon part of `ps`, which becomes `daemon status` | |
 | upgrade | `autoupdate` | Upgrades the whole install, not just the daemon |
 
-Removed with no replacement as a top-level command: ps, top, targets, hosts, onboarding, install, restart, autoupdate, dispatch, user-proxy, delivery, outbox, query, trajectory, grants-check, grants-visibility, lark-auth, mcp (moved out of the CLI tree), the transfer-* commands, start, down, fs, worktrees, send, ack, reply.
+Removed with no replacement as a top-level command: ps, top, targets, hosts, onboarding, install, restart, autoupdate, dispatch, user-proxy, delivery, outbox, query, trajectory, grants-check, grants-visibility, lark-auth, mcp (moved out of the CLI tree), start, down, fs, worktrees, send, ack, reply.
 
 Next: go through the subcommands group by group, starting with agent. Write this into docs/design/cli-surface/expected-commands.md on PR #1126; waiting on hq to confirm who owns that branch.

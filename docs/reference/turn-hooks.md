@@ -186,5 +186,5 @@ new record, increments a counter, and emits a rate-limited warning rather than
 blocking delivery settlement. A nonempty reply is appended as a separate
 opaque `annotation` entry keyed by delivery ID, preserving the append-only
 file. Persisted excerpts and annotations receive only the neutral path/secret
-portability redaction required for agent transfer; the daemon does not
+portability redaction required for teleport; the daemon does not
 otherwise interpret their content.

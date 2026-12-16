@@ -1,6 +1,6 @@
 # Zenoh / tailnet alignment — 0.5.5.2
 
-2026-10-28 scope clarification: [Zenoh ACL, OrgFS and agent move ownership](zenoh-acl-scope-and-move-boundary-2026-10-28.md) records Allen's latest discussion. Generic access-control mechanisms belong to this line; invite/move/host-specific semantics and execution belong to the upper layers. The historical source/validation statements below remain scoped to their original commits. Development remains paused; the addendum is a documentation update, not an implementation or acceptance claim.
+The [Zenoh ACL and OrgFS scope note](zenoh-acl-scope-2026-10-28.md) explains the authorization boundaries.
 
 Source `ebb696e032c4478ce8b526dcf55f65678e86052c` / tree `4993c9c49246774f79e496f6a4d41c2b0e7d9984`. Contract `docs/design/tailcat-cycle-fix-contract-2026-10-27.md` SHA256 `bbe1d28c3d7edba8206698d3e79d6c721bddfbe19da743b652815f22769f2a27` (declared base `80a5baafa`). Phase 1 documentation; phase 2 awaits the tailnet implementation landing and R&D notification. Current Python/Go forwarding remains v5: merging this design is not implementation-shard acceptance.
 

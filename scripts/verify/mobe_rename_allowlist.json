@@ -455,26 +455,6 @@
         "count": 8
       }
     },
-    "docs/design/agent-move-refactor-proposal-20261028.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 9
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 9
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 9
-      }
-    },
     "docs/design/agent-org-membership-2026-11-18.md": {
       "Hyprial": {
         "categories": [
@@ -495,14 +475,14 @@
           "forgejo_history",
           "forgejo_hosts"
         ],
-        "count": 2
+        "count": 1
       },
       "hyprial": {
         "categories": [
           "forgejo_history",
           "forgejo_hosts"
         ],
-        "count": 3
+        "count": 1
       }
     },
     "docs/design/app-cli-capability-audit-2026-10-08.md": {
@@ -650,34 +630,6 @@
           "forgejo_history"
         ],
         "count": 1
-      }
-    },
-    "docs/design/daemon-request/cli-surface.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 2
-      }
-    },
-    "docs/design/daemon-request/coordination-2026-10-28.md": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 7
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_history"
-        ],
-        "count": 7
       }
     },
     "docs/design/daemon-request/execution-2026-10-28.md": {
