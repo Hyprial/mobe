@@ -149,8 +149,6 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
         agent = _local_agent(app, member_id)
         if member is None or member.joined_at_ms > entry.created_at_ms or agent is None:
             continue
-        if member.address != str(agent.uri):
-            continue
         row = _row(entry, member_id, sender, str(agent.uri))
         try:
             accepted = bool(transport.deliver(row))

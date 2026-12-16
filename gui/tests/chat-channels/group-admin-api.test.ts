@@ -377,19 +377,6 @@ describe('GroupAdminController', () => {
     expect(reports).toEqual([['新建群聊', { code: 'METHOD_NOT_FOUND', source: 'conversations.create' }]]);
   });
 
-  it('requires the exact remote address in the selected organization and excludes collisions', () => {
-    const uri = `agent:bob:node:${WORKER_ID}`;
-    const target = { id: uri, agentId: WORKER_ID, displayName: 'Worker' };
-    const scoped = [{ id: WORKER_ID, chatTargetId: uri }];
-    expect(buildGroupMemberCandidates([target], [], [], scoped)).toEqual([
-      { memberId: WORKER_ID, displayName: 'Worker', uri, remote: true },
-    ]);
-    expect(buildGroupMemberCandidates([target], [], [], [])).toEqual([]);
-    expect(buildGroupMemberCandidates([{ ...target, id: uri + 'x' }], [], [], scoped)).toEqual([]);
-    expect(buildGroupMemberCandidates([target], [], [WORKER_ID], scoped)).toEqual([]);
-    expect(buildGroupMemberCandidates([target], [{ uri: 'other', agentId: WORKER_ID }], [], scoped)).toEqual([]);
-  });
-
   it('computes candidate intersection of targets with agentId and local agent directory', () => {
     const candidates = buildGroupMemberCandidates(
       [

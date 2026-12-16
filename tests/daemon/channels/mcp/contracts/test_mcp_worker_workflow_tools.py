@@ -102,8 +102,8 @@ async def test_only_the_worker_server_advertises_workflow_tools() -> None:
         create_mcp_server(proxy, actor=WORKER, session_ref=SESSION)
     )
 
-    assert {"workflow_complete", "workflow_fail", "harness_admit_member"} <= worker
-    assert not ({"workflow_complete", "workflow_fail", "harness_admit_member"} & interactive)
+    assert {"workflow_complete", "workflow_fail"} <= worker
+    assert not ({"workflow_complete", "workflow_fail"} & interactive)
 
 
 @pytest.mark.anyio

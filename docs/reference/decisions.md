@@ -24,7 +24,6 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
-| <a id="d-codex-idle"></a>受管 headless Codex 新线程到首次尝试提交回合才发布恢复引用 | 2026-12-16 | [CLI 恢复说明](../../contract/cli/README.md#managed-headless-codex-recovery) | 生效中 | Agent home P2、Magpie | 已保存或显式指定的引用仍严格恢复。旧记录缺失 rollout 时由操作者核对归属并决定是否停止后重开 |
 | <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
 | <a id="d-conversation"></a>消息归属与记录统一称 conversation | 2026-11-17 | [设计记录](../design/conversation-implementation-plan-2026-11-17.md) | 生效中 | conversations、术语表 | 检查旧分层图和导航 |
@@ -132,9 +131,8 @@
 | <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
 | <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-codex-idle"></a>受管 headless Codex 新线程到首次尝试提交回合才发布恢复引用 | 2026-12-16 | [CLI 恢复说明](../../contract/cli/README.md#managed-headless-codex-recovery) | 生效中 | Agent home P2、Magpie | 已保存或显式指定的引用仍严格恢复。旧记录缺失 rollout 时由操作者核对归属并决定是否停止后重开 |
 | <a id="d-group-quoted-followup"></a>人类在群内引用并提及原作者 Agent 时，收件批次提示该 Agent 回复 | 2026-12-16 | [批次契约](../../contract/wire/inbox-batch-v1.md) · Q-11 | 生效中 | 群内引用追问 | 保留引用的 reply 意图，单独判定预期动作。仅在非可信消息区展示引用摘录。引用本身不唤醒，Agent 间的回复仍提示确认，明确无需回复时可静默确认。 |
-| <a id="d-bound-root-admission"></a>同组织跨账号根群与接待入群 | 2026-12-16 | 用户当天明确同意跨账号群聊例外及 16B 一次性审批规则，并同意写入 #1090 和决策索引。[请求契约](../../contract/daemon-request/README.md#bound-root-admission) | 已批准 | 群成员、设备投递、收件与审批 | 仅同一组织已认证用户和 Agent、在线纯文本根群。组织权威设备单写，其他设备只读副本 60 秒未确认失效，快照不超过 700000 字节。申请人确认群和接待身份，创建者兼管理员按申请预批一次，可撤销，60 秒内执行时复核身份和席位。记录审批和入群，拒绝重放，接待无管理权。群投影失效、找不到群和非成员均使用相同的不可访问提示，保留清空正文与禁发行为，不推断群是否存在或用户已被移出。受管接待用 harness_admit_member 显式执行，权威端校验原收件已取且未结，读取、确认与回复均不触发入群。允许发起新对话时，空列表和已有最近对话的列表均提供「选择对话对象」，进入同一接待申请页面。 |
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理。群摘要取该对话最新可见的非系统消息，包括已读和本人发送的消息。未读数只计已读位置之后他人的非系统消息。 |
 | <a id="d-remote-contact"></a>通讯录中远端 Agent 使用只读身份卡 | 2026-12-16 | [通讯录](../../gui/src/features/account/impl/contacts/ContactsView.tsx) | 生效中 | 组织目录、群成员识别 | 远端 Agent 仅显示已有目录里的所属账号与设备。本机缺少其管理记录不能推断对象已删除，目录可见性也不授予管理或入群权限。 |
-| <a id="d-group-seats"></a>既有群的跨账号成员须绑定当前组织席位 | 2026-12-16 | [群成员契约](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 生效中 | 群名册、添加候选、重试 | 仅根群管理者可添加。组织可达对象需验证身份，Agent 还需核对属主及具体设备。成员关系绑定加入代次，不授予管理权。 |
-| <a id="d-group-peer"></a>跨账号根群由组织权威设备保存和确认 | 2026-12-16 | [准入评估](../../contract/daemon-request/README.md#authenticated-root-group-exchange) | 生效中 | 名册、群消息和投递 | 远端设备仅接收短期视图，帖子必须由权威设备按当前成员代次复核后写入。 |
+| <a id="d-group-unavailable"></a>群聊访问失败时使用中性提示 | 2026-12-16 | [群管理适配器](../../gui/src/features/chat-channels/impl/group/group-admin.ts) · #1149 | 生效中 | 群读取、成员列表及发送 | 找不到群和非成员均提示暂时无法访问群聊，清空不可读正文并禁止发送。保留原权限检查，不推断群是否解散或用户是否被移出。 |

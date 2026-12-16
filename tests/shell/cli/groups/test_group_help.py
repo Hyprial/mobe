@@ -42,10 +42,10 @@ SNAPSHOT: dict[tuple[str, ...], tuple[str, list[tuple[str, str | None]]]] = {
     ),
     ("message", "group", "members"): ("Add and remove members of a group.", []),
     ("message", "group", "members", "add"): (
-        "Add a member or execute one approved application as the designated receptionist.",
+        "Add an agent to a group.",
         [
             ("CONVERSATION_ID", "Group id (g.…)."),
-            ("AGENT", "Member reference or application:<request> with the approved 32-character lowercase hex ID."),
+            ("AGENT", "Agent to add: its name, a.<id> or address."),
             JSON,
         ],
     ),

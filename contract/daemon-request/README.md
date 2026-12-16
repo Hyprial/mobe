@@ -827,19 +827,6 @@ to either transport. HTTP responses omit notes and all credential values.
 The CLI keeps its existing grant view, including the note and the
 `hasCredential` flag.
 
-### Adding a member in a shared organization
-
-On an existing root, a manager may pass `org/<encoded-org>/<address>` to
-`conversations.members.add`. Encode the selected organization as a URI component.
-The address is a canonical user address or a complete, device-qualified Agent URI.
-An unscoped reference retains local resolution. Remote names alone are insufficient.
-The daemon matches both current organization seats and, for an Agent, the live
-directory entry on the named peer device. The first remote admission fixes the
-organization for the lifetime of the group. Neither directory visibility nor
-membership grants management rights. Unverified identities and changed seats
-return `UNSUPPORTED_TARGET`. Reusing an add key for another target returns
-`INVALID_ARGUMENT`. Retrying the same add never undoes removal.
-
 <a id="group-conversations"></a>
 ## Conversations inside one group
 
@@ -865,45 +852,3 @@ position contribute to `unreadCount`. A read through
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
 return the existing declared-only refusal.
-
-### Authenticated root group exchange
-
-Access assessment for the cross-owner case of the [group transport probe](../../docs/design/chat-space-and-group-chat-probe-2026-11-17.md#5-文档当作传输时的准入问题-5).
-
-* The organization authority device must own the root. Only its group manager can admit remote identities. The owner home remains private. No peer receives write access to that space. An unbound invitation, directory display name, online event or device address alone cannot authorize delivery.
-* The existing direct message service supplies authenticated devices and current admission revisions. A different query key and a versioned encrypted payload separate group requests from direct messages. Each reply must authenticate the request digest, devices, users and nonce. Publication requires a current grant in the same organization for the destination user or exact Agent. Authority devices and recipient daemons are part of the trust boundary. A device hosting an admitted Agent can process that Agent's messages. Granting an Agent does not enroll the human user.
-* The owner publishes membership events and subsequent messages starting at the earliest active admission on that device. Quoted text before that cutoff is suppressed. A projection expires after 60 seconds without confirmation. Removed readers may retain previously delivered content. The sending daemon issues a withdrawal on the next synchronization and rejects new posts immediately on withdrawal. Revoked routes cannot obtain receipts.
-* The receiving owner validates the claimed sender against the verified device, checks current Agent inventory, reconstructs reply context from its own log and checks sender and mention admission IDs at commit. A receipt confirms storage, never an Agent answer. Only a matching local Agent address may be woken. Replaying the same post does not append a second entry.
-* Scope is limited to online root conversations and plain messages. Child conversations, publication overlays as standalone operations and offline outboxes are outside this protocol. Snapshots above 700000 encoded bytes fail closed. An unavailable view is not evidence of removal.
-
-<a id="bound-root-admission"></a>
-## Confirmed admission to an online organization root
-
-On 2026-12-16 the owner approved this narrow exception to same-owner groups.
-It applies only to authenticated users and Agents in one organization, online
-plain text and a root conversation. The organization's authority device is the
-sole writer. Other devices read projections with a 60-second confirmation
-lease and a limit of 700000 encoded bytes per snapshot.
-
-* The operator calls `conversations.admission` with `action=apply`, the
-  exact root ID, title, organization, receptionist Agent URI, a fresh
-  32-character lowercase hexadecimal request ID and explicit confirmation.
-  Only an authenticated organization device query supplies the requester
-  account and device. Historic direct messages confer no authority.
-* The creator-manager uses `list` and selects one request to `approve`
-  or `revoke`. Approval releases a private request to the named Agent.
-  An acknowledgement confirms recording of the application only. If the
-  outcome is uncertain, read the list before any further action.
-* Only that Agent's bound session may submit `application:<request>` as
-  the member argument of `conversations.members.add`. It names no arbitrary
-  beneficiary. Managed MCP workers explicitly call `harness_admit_member`
-  with that exact `messageId` and root `conversationId`. The tool binds its
-  own session and returns the committed entry and conversation IDs. The
-  original delivery must be fetched, still pending and match the sealed
-  request. Read, reply and acknowledgement never execute admission.
-  The authority revalidates the requester, device and seat,
-  root, unique title, membership and receptionist join. A change invalidates
-  the grant. The interval starts at approval and excludes the 60-second end.
-  Revocation and consumption serialize. A durable application record and
-  deterministic membership entry prevent replay across a restart. Revocation
-  cannot undo a committed join. This grants no administrative role.

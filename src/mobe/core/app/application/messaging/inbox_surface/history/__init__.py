@@ -135,11 +135,6 @@ class _MessageHistoryMixin:
         )
         return partial(reader.conversation_messages, participant, conversation_id)
 
-    def _ipc_group_admission(self, params: JsonObject, trusted_origin: str | None) -> JsonObject:
-        from ..groups.remote.authority import handle
-
-        return handle(self, params, trusted_origin)
-
     def _history_caller(
         self, method: str, params: JsonObject, trusted_origin: str | None
     ) -> Any:

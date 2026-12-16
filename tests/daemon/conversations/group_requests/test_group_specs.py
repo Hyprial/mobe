@@ -35,10 +35,6 @@ def test_group_methods_and_their_errors() -> None:
     declared = {name: {error.code for error in spec.errors} - CALLER for name, spec in SPECS.items()}
 
     assert declared == {
-        "conversations.admission": {
-            "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
-            "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
-        },
         "conversations.group.create": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE",
         },
@@ -72,10 +68,7 @@ def test_the_group_methods_bind_the_list_selector() -> None:
     for name, spec in SPECS.items():
         assert spec.http_exposed is True, name
         assert spec.http_binding == CONVERSATIONS_LIST_SPEC.http_binding, name
-        if name == "conversations.admission":
-            assert spec.audience == ("local-operator",)
-        else:
-            assert spec.audience == CONVERSATIONS_LIST_SPEC.audience, name
+        assert spec.audience == CONVERSATIONS_LIST_SPEC.audience, name
         assert spec.owner == "daemon.conversations", name
         properties = spec.params_schema["properties"]
         for field in HOST_ONLY:
@@ -112,8 +105,6 @@ def _server(calls: list[dict[str, Any]]) -> RequestHttpServer:
 
     def request_once(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:
         calls.append({"method": method, "params": dict(params)})
-        if method == "conversations.admission":
-            return {"ok": True, "items": []}
         return {"ok": True, "participant": params["from"], "conversations": [],
                 "nextCursor": None}
 
@@ -155,18 +146,3 @@ def test_http_list_with_kinds_injects_the_owner_and_refuses_a_browser_caller() -
     assert refused.status == 400
     assert refused.payload["dispatch"] == "not-dispatched"
     assert len(calls) == 1
-
-
-def test_http_admission_binds_the_owner_and_rejects_caller_overrides() -> None:
-    calls: list[dict[str, Any]] = []
-    server = _server(calls)
-    method = "conversations.admission"
-    params = {"conversationId": "g." + "a" * 26, "action": "list"}
-    served = server._invoke(method, "http-admission", time.monotonic(), params, None)
-    assert served.status == 200, served.payload
-    for key in HOST_ONLY:
-        forged = {**params, key: "agent:h01-owner:n:a.aaaaaaaaaaaaaaaaaaaaaaaaaa"}
-        refused = server._invoke(method, "http-forged", time.monotonic(), forged, None)
-        assert refused.status == 400, key
-        assert refused.payload["dispatch"] == "not-dispatched"
-    assert calls == [{"method": method, "params": {**params, "from": "user:h01-owner"}}]
