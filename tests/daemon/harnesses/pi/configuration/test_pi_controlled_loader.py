@@ -42,30 +42,12 @@ from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     session_target_path,
 )
+from tests.daemon.harnesses.pi.connections.support import sdk_root
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 NODE = shutil.which("node")
 PI = shutil.which("pi")
-
-
-def _pi_package_root() -> Path | None:
-    if PI is None:
-        return None
-    candidate = Path(PI).resolve()
-    for parent in (candidate, *candidate.parents):
-        manifest = parent / "package.json"
-        if not manifest.is_file():
-            continue
-        try:
-            body = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if body.get("name") == "@earendil-works/pi-coding-agent":
-            return parent
-    return None
-
-
-PI_ROOT = _pi_package_root()
+PI_ROOT = sdk_root(required=False)
 FIXTURE = Path(__file__).resolve().parents[5] / 'tests/fixtures/agent_home_p20/pi'
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or PI_ROOT is None):

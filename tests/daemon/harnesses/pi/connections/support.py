@@ -10,21 +10,35 @@ import shutil
 import subprocess
 import threading
 
-from mobe.core.edge.adapters.harness.pi.loader import PI_CONTROLLED_LOADER
+from mobe.core.edge.adapters.harness.pi.loader import (
+    PI_CONTROLLED_LOADER,
+    PiStartPreconditionError,
+    find_pi_package_root,
+)
 from .test_binding import binding
 
 
-def sdk_root():
+def sdk_root(*, required=True):
     override = os.environ.get("MOBE_TEST_PI_PACKAGE_ROOT")
-    if override:
-        return Path(override)
-    command = shutil.which("pi")
-    if command:
-        for parent in Path(command).resolve().parents:
-            manifest = parent / "package.json"
-            if manifest.is_file() and json.loads(manifest.read_text()).get("name") == "@earendil-works/pi-coding-agent":
-                return parent
-    raise RuntimeError("real Pi SDK required for connection acceptance")
+    if override is not None:
+        root = Path(override)
+        try:
+            manifest = json.loads((root / "package.json").read_text(encoding="utf-8")) if root.is_absolute() else None
+        except (OSError, ValueError):
+            manifest = None
+        if (
+            isinstance(manifest, dict)
+            and manifest.get("name") == "@earendil-works/pi-coding-agent"
+            and (root / "dist" / "index.js").is_file()
+        ):
+            return root.resolve()
+        raise RuntimeError("MOBE_TEST_PI_PACKAGE_ROOT must name an installed Pi SDK package")
+    try:
+        return find_pi_package_root(("pi",), os.environ)
+    except (PiStartPreconditionError, OSError) as error:
+        if required:
+            raise RuntimeError("real Pi SDK required for connection acceptance") from error
+        return None
 
 
 def options(tmp_path, *, selected=None):
@@ -49,6 +63,8 @@ def options(tmp_path, *, selected=None):
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(paths["home"]),
            "PI_CODING_AGENT_DIR": str(paths["native"]), "PI_OFFLINE": "1", "PI_TELEMETRY": "0",
            "MOBE_PI_CONNECTION_KEY": selected.key, "NO_PROXY": "*", "no_proxy": "*"}
+    if "SYSTEMROOT" in os.environ:
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     return payload, env
 
 

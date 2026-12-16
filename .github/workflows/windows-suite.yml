@@ -190,6 +190,33 @@ jobs:
           .venv\Scripts\python.exe -c "import mobe._core.actors as m; assert m.ENGINE_ABI_VERSION == 1, m.ENGINE_ABI_VERSION; print(m.__file__)"
           $code = $LASTEXITCODE
           exit $code
+      - &suite-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - &install-suite-pi-sdk
+        name: Install the pinned Pi SDK
+        timeout-minutes: 5
+        run: |
+          $version = "0.85.1"
+          npm install --global --prefix "$env:RUNNER_TEMP\suite-pi-sdk" --cache "$env:RUNNER_TEMP\suite-pi-cache" --no-audit --no-fund "@earendil-works/pi-coding-agent@$version"
+          $code = $LASTEXITCODE
+          exit $code
+      - &verify-suite-pi-sdk
+        name: Verify the pinned Pi SDK
+        run: |
+          $prefix = (Resolve-Path -LiteralPath "$env:RUNNER_TEMP\suite-pi-sdk").Path
+          $sdk = (Resolve-Path -LiteralPath "$prefix\node_modules\@earendil-works\pi-coding-agent").Path
+          $manifest = Get-Content -LiteralPath "$sdk\package.json" -Raw | ConvertFrom-Json
+          if ($manifest.name -cne '@earendil-works/pi-coding-agent' -or $manifest.version -cne '0.85.1' -or
+              -not (Test-Path -LiteralPath "$sdk\dist\index.js" -PathType Leaf) -or
+              -not (Test-Path -LiteralPath "$prefix\pi.cmd" -PathType Leaf)) {
+            throw "Pinned Pi SDK installation is incomplete or has the wrong package version"
+          }
+          "MOBE_TEST_PI_PACKAGE_ROOT=$sdk" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          "MOBE_REQUIRE_PI_SDK=1" | Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+          $prefix | Add-Content -LiteralPath $env:GITHUB_PATH -Encoding utf8
       - name: Run tier 2 shard waves
         timeout-minutes: 150
         env:
@@ -252,6 +279,9 @@ jobs:
           .venv\Scripts\python.exe -c "import mobe._core.actors as m; assert m.ENGINE_ABI_VERSION == 1, m.ENGINE_ABI_VERSION; print(m.__file__)"
           $code = $LASTEXITCODE
           exit $code
+      - *suite-node
+      - *install-suite-pi-sdk
+      - *verify-suite-pi-sdk
       - name: Run targets waves
         timeout-minutes: 30
         env:
@@ -313,6 +343,9 @@ jobs:
           .venv\Scripts\python.exe -c "import mobe._core.actors as m; assert m.ENGINE_ABI_VERSION == 1, m.ENGINE_ABI_VERSION; print(m.__file__)"
           $code = $LASTEXITCODE
           exit $code
+      - *suite-node
+      - *install-suite-pi-sdk
+      - *verify-suite-pi-sdk
       - name: Run tier1-next waves
         timeout-minutes: 30
         env:
@@ -379,6 +412,9 @@ jobs:
           .venv\Scripts\python.exe -c "import mobe._core.actors as m; assert m.ENGINE_ABI_VERSION == 1, m.ENGINE_ABI_VERSION; print(m.__file__)"
           $code = $LASTEXITCODE
           exit $code
+      - *suite-node
+      - *install-suite-pi-sdk
+      - *verify-suite-pi-sdk
       - name: Run arm-next waves
         timeout-minutes: 30
         env:

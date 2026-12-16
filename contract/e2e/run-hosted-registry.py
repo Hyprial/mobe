@@ -2,7 +2,7 @@
 """AT01: real CLI -> isolated daemon -> old registry upgrade/restart.
 
 No worker, model, container, or production write. Run with the checkout's
-.venv/bin/python; --production-socket is used ONLY for before/after ping.
+.venv interpreter. --production-socket is used ONLY for before/after ping.
 Evidence and synthetic state are retained in the printed temporary directory.
 The daemon's own user agent (UA1b) is split out of the post-start registry
 snapshot and checked on its own (``_user_agent.py``).  The invite steps this
@@ -33,6 +33,10 @@ import traceback
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from contract.e2e._mobe_resolution import worktree_python  # noqa: E402
+
 _UA = importlib.util.spec_from_file_location("e2e_user_agent", Path(__file__).with_name("_user_agent.py"))
 user_agent = importlib.util.module_from_spec(_UA)
 _UA.loader.exec_module(user_agent)
@@ -602,8 +606,8 @@ class Scenario:
             "MOBE_ZENOH_LISTEN": "", "MOBE_ZENOH_CONNECT": "",
             "MOBE_USAGE_DISABLE": "1", "AT01_SOURCE": str(ROOT),
         })
-        self.python = str(ROOT / ".venv/bin/python")
-        assert Path(self.python).exists(), "create this worktree's test venv first"
+        self.python = str(worktree_python(ROOT))
+        assert Path(self.python).is_file(), f"create this worktree's test venv first: {self.python}"
         self.commands = []
         self.attempts = []
         SCENARIO_ROOTS.append(root)
@@ -890,7 +894,7 @@ def main(scenario_type=Scenario):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--production-socket", type=Path, required=True)
     args = parser.parse_args()
-    root = Path(tempfile.mkdtemp(prefix="at01-e2e-", dir="/tmp")).resolve()
+    root = Path(tempfile.mkdtemp(prefix="at01-e2e-")).resolve()
     report = {"scope": getattr(scenario_type, "scope", scenario_type.__name__ + "; no worker execution"), "root": str(root)}
     scenario = None
     # Positive completion marker: set only when scenario.run() actually returned.
