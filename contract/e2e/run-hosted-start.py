@@ -2,8 +2,7 @@
 # - The foreign-owner refusal is proven on the public start surface, ``agent
 #   start pi`` over the CLI, instead of the retired raw ``lifecycle.start``
 #   request.  Both reach the same ``refuse_foreign_owner_launch`` check against
-#   the seeded transfer-receive row, so the code and the message asserted are
-#   unchanged; the caller-supplied ``pinnedOwner`` of the old request is gone
+#   the seeded foreign-owner row. The caller-supplied ``pinnedOwner`` of the old request is gone
 #   because the owner checked is the one the registry row holds.
 # - ``agent start --json`` answers ``ok``/``accepted``/``running`` and no
 #   longer echoes the actor URI (the start already failed on dev at
@@ -12,7 +11,7 @@
 #   shows for the worker after the start.
 """AT03: real CLI/daemon/Pi hosted identity and restart; loopback model only.
 
-The old transfer-receive row is a seeded fixture, not a transfer E2E claim.
+The foreign-owner row is a seeded fixture.
 AT09 grants exactly the driver principal in the worker ledger so harness_send
 settles through the intended send-to path rather than TARGET_NOT_AUTHORIZED.
 """
@@ -188,7 +187,7 @@ class HostedPiScenario(base.Scenario):
                                "--model", LOOPBACK_MODEL, ok=False)
             assert refused.get("code") == "INVALID_ARGUMENT", refused
             assert "belongs to foreign owner 'visitor@example.test'" in refused["error"], refused
-            assert "use transfer receive" in refused["error"], refused
+            assert "cannot run on this daemon" in refused["error"], refused
             base.write_json(self.root / "decision-a-refusal.json", refused)
             driver = self.cli("agent", "create", "--name", "driver")["agent"]["uri"]
             assert driver == f"agent:host-owner:host-node:{base.agent_id_for(base.token_of(self.root, 'driver'))}", driver
