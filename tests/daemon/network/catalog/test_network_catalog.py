@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import threading
 
 import pytest
@@ -128,7 +127,8 @@ def test_restore_gate_and_store_exception_are_preserved(tmp_path):
 
 def test_four_methods_over_isolated_unix_socket(tmp_path, monkeypatch):
     from mobe.core.app.application import DaemonApplication
-    from mobe.kernel import RequestPortError, daemon_request_once
+    from mobe.kernel import RequestPortError
+    from tests.daemon.network.catalog._ipc import serving_ipc
     from mobe.core.app.daemon_wiring import daemon_dependencies
 
     state = tmp_path / "state"
@@ -140,33 +140,17 @@ def test_four_methods_over_isolated_unix_socket(tmp_path, monkeypatch):
     app._restore_done.set()
     app._forwarding_supervisor = _Supervisor()
     monkeypatch.setattr(app, "_start_forwarding_supervisor", lambda: None)
-    monkeypatch.setattr(app, "_start_maintenance_scheduler", lambda: None)
-    app._start_server()
-    thread = threading.Thread(target=app._serve, daemon=True)
-    thread.start()
     try:
-        def call(name, params):
-            return daemon_request_once(name, params, socket_path=app.socket_path, timeout=10)
-        exposure = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none"}
-        assert call("network.expose", exposure) == {"exposure": exposure}
-        assert call("network.exposures", {"ignored": True})["exposures"] == [exposure]
-        assert call("network.peerKey", {"addr": "192.0.2.8:54321"})["found"] is False
-        assert call("network.unexpose", {"port": 8443}) == {"port": 8443, "removed": True, "unrevoked": []}
-        with pytest.raises(RequestPortError) as caught:
-            call("network.expose", {"port": True})
-        assert caught.value.code == ipc_errors.INVALID_ARGUMENT
+        with serving_ipc(app, monkeypatch) as call:
+            exposure = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none"}
+            assert call("network.expose", exposure) == {"exposure": exposure}
+            assert call("network.exposures", {"ignored": True})["exposures"] == [exposure]
+            assert call("network.peerKey", {"addr": "192.0.2.8:54321"})["found"] is False
+            assert call("network.unexpose", {"port": 8443}) == {"port": 8443, "removed": True, "unrevoked": []}
+            with pytest.raises(RequestPortError) as caught:
+                call("network.expose", {"port": True})
+            assert caught.value.code == ipc_errors.INVALID_ARGUMENT
     finally:
-        app.stop_event.set()
-        app._server.close()
-        if app._accept_reserve_fd is not None:
-            os.close(app._accept_reserve_fd)
-            app._accept_reserve_fd = None
-        thread.join(timeout=5)
-        app._close_ipc_clients()
-        if app._ipc_request_owner is not None:
-            app._ipc_request_owner.close(1.0)
-        if app._dispatch_diagnostics is not None:
-            app._dispatch_diagnostics.close(1.0)
         app._agent_session_domains.close()
 
 
