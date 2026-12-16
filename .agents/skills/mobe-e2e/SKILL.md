@@ -245,10 +245,10 @@ local space. A reserved UUID must survive a restart.
 
 There is no receivers routing record any more (S3a): `org.receivers.*` and
 `receivers.json` are deleted, and `state/users.json` is not read at all (S3c;
-runtime capabilities live in `state/runtime-capabilities.json`). Owner-bound
-delivery goes through the user agent cell; do not repair routing by editing
-`state/users.json`. Administrative membership approval remains BLOCKED until the
-role capability is separately integrated and tested.
+runtime capabilities live in `state/runtime-capabilities.json`). Check the bound
+UID in `targets` for local delivery and check platform copies separately.
+Administrative membership approval remains BLOCKED until the role capability
+is separately integrated and tested.
 
 ### Org-membership upgrade (O1b)
 

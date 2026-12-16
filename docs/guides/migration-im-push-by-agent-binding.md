@@ -2,9 +2,7 @@
 
 适用于：从 0.5.5.3.x（或更早）升级到包含 PR #2970（R1）、#2989（R2）与 R3（身份解析器与绑定证明链的删除）的版本。读者是做升级的人，或替人做升级的 agent。
 
-一句话：mobe 不再把用户和 IM 账号绑在一起。发给你（`user:<你>`）的消息一律进对话，在 GUI 和 CLI 里看；只有在下面第 2 节的条件下，才会另外推一份到飞书。daemon 自己不再给你发任何东西，它的通知写进日志。
-
-本说明只写当前 dev 上已经成立的事。标 UNKNOWN 的是没有在真实环境核实的。
+本文保留升级前的清理步骤。本机收件与副本说明按 [UC11 收件契约](../../contract/daemon-request/README.md#bound-uid-recipients-uc11) 更新。旧用户 Agent 不再承担收件或兜底推送。daemon 自己的通知写入日志。
 
 ## 1. 不再发生的事
 
@@ -25,18 +23,13 @@
 
 `mobe user add|show|list`（只有名字的人员登记）保留。
 
-另：squire 本身、send-link 组件与 thread 这个名词，将由 cell 模型那条线另行删除，本说明不涉及。
+Squire 可以作为普通 agent 使用。旧发送许可和会话层的变更见[退役指南](send-link-and-thread-removal.md)。
 
 ## 2. 发给你的消息现在出现在哪里
 
-- **总是**：本机 agent 发给 `user:<你>` 的消息照常入队，并记进该 agent 与你的默认对话。在 GUI 聊天里，或用 CLI 的消息与对话命令都能看到。对话记录只在发送它的那台机器上；同一 owner 的多台机器之间不同步。
-- **另外推一份到飞书**：
-  1. 发消息的 agent 的 cell **有 adapter 角色成员**：daemon 推到这个 cell 写明的聊天（第 3 节，I3），`via: "cell"`；
-  2. 否则（agent 没有 adapter 成员，或发送者是 operator 等不是本机 agent 的发送者），daemon 推到**本机 user agent cell**（`mobe-user`）写明的聊天（第 4 节，I7a），`via: "user-agent"`。user agent cell 里没有 adapter 成员时不推送。user-proxy 不再收到任何副本。
+先运行 `mobe message targets --kind user --json`。向本机已绑定账号发送时，使用目录返回的 `user:u.<sub>` 地址。不要从显示名拼接地址。没有对应的 `local-inbox` 条目时，先核对当前账号与本机绑定。
 
-`message.send` 的结果里能看到推没推：推了是 `pushed: true` 和 `via`；没推是 `pushed: false` 和 `pushCode`，不再等待 3 秒。daemon 日志里对应一条 `send.user_push`，没有目标时带 `pushSkipped`：`sender-cell-silent`（cell 里别的成员负责推送）、`sender-member-unknown`（cell 有多个 harness 成员但没有 entry）、`cell-unavailable`（读不到发送方或 user agent 的 cell）、`no-user-agent-target`（user agent cell 没有推送目标，或本机没有 user agent）或 `sender-is-adapter`（发送方本身是 adapter 地址，从不推回去）。
-
-发给**另一个 owner** 的 `user:` 消息仍走原来的跨机交接；对方那台接收机推到它自己的 user agent cell（I7a），那里没有推送目标就答 `TARGET_UNRESOLVED`；推送结果未知时答 `USER_DELIVERY_FAILED` 并记下，不会再推第二次。不再有 squire 私信，也不再交给 user-proxy。
+本机投递回执中的 `accepted` 和 `queued` 表示收件箱接收情况。平台副本另查 `pushed`、`via` 和 `pushCode`。即使平台推送成功，也不能据此判断用户已读。
 
 ## 3. 绑定了飞书 adapter 的 agent：推到它自己的聊天（I3）
 
@@ -59,32 +52,14 @@
    - `USER_DELIVERY_UNAVAILABLE`：请求还没发出就失败了（`channels.json` 或密钥文件读不了），或者读不到发送方的 cell；
    - `USER_DELIVERY_FAILED`：飞书拒绝（缺权限、机器人不在群里等）；缺权限时授权链接在这行日志的 `data` 里，不在发送结果里；
    - `SUBMIT_OUTCOME_UNKNOWN`：可能已经到了，也可能没有（网络错误、超时）。
-5. ⚠️ **飞书副本只尝试一次**。发送那一刻飞书连不上，这份副本就不会再补发；消息本身照常入队，在 GUI 和 CLI 里看得到，结果是 `pushed: false` 加 `pushCode`，日志里写明每个聊天的原因。daemon 不重试。
-6. role 为 `adapter` 的成员必须写 `cell.members.<成员>.adapter`；不写就哪里都不推（`TARGET_UNRESOLVED`），也不会改走 user agent cell。
-7. ⚠️ **cell 运行时组合失败期间，本机 agent 发给你的消息被拒绝**（KP-129）。daemon 日志出现 `cell.runtime_unavailable` 之后，本机不再把发给 `user:<你>` 的消息入队，每条都只走推送；读不到发送方的 cell，于是本机**每个** agent（绑定了 adapter 的和没绑定的都一样）发给你的 `message.send` 都以 `USER_DELIVERY_UNAVAILABLE` 失败，日志 `send.user_push` 带 `pushSkipped: "cell-unavailable"`。消息既不入队、不进对话记录，也不推送；发送方拿到错误，可以稍后用同一个 key 重发。I7a 起 operator 等不是本机 agent 的发送者也一样（读不到 user agent cell）。routine / workflow 报告遇到这个错误码会保留并重试（重试有没有上限未核实：UNKNOWN）。
-   - 持续多久看 `cell.runtime_unavailable` 的 `reason`：OrgFS 一时不可用这类瞬时原因，daemon 每 30 秒自己重试组合，成功后发送自动恢复；`cache-identity-mismatch`、`cache-unreadable`（持续出现时）与 `authority-uid-missing` **不会自己好**，直到有人修复为止，本机所有 agent 发给你的消息一直被拒。
-   - 怎么恢复：按 `docs/guides/migration-cell-authority-uid.md` 第 4 节处理对应的 `reason`（`cache-identity-mismatch` / `cache-unreadable`：停机，人工备份并移走 `state/cells.sqlite3` 三个文件，再启动；`authority-uid-missing`：补齐 uid 后 `mobe daemon restart`）。之后日志不再出现 `cell.runtime_unavailable`，发送恢复为入队加推送。
+5. `SUBMIT_OUTCOME_UNKNOWN` 表示无法确认平台结果。保留原操作标识，核对回执，避免重复推送。
+6. 为 adapter 成员填写 `cell.members.<成员>.adapter`。缺少绑定时不会另选聊天。
 
-## 4. 没有 adapter 的 agent 与 operator：经 user agent cell 推送（I7a）
+## 4. 检查本机副本
 
-从 I7a 起，user-proxy 不再收到任何副本。没有 adapter 成员的 agent、operator 发给你的消息，由 daemon 推到本机 **user agent**（`mobe-user`）的 cell 写明的聊天，`via: "user-agent"`。
+本机 agent 发出的消息按第 3 节检查发送方 cell。操作员直接发送且未指定 `onBehalfOf` 时，检查选定的本机接收设备和对应路由。只有网关默认路由不足以选中设备。具体条件见[收件契约](../../contract/daemon-request/README.md#bound-uid-recipients-uc11)。
 
-1. ⚠️ **升级后、做完第 2 步之前，这类消息只在 GUI 和 CLI 里**。`mobe user proxy setup` 已删除（I7b，第 14 节）；I7a 与 I7b 之间不单独发版。
-2. **把绑定挪到 user agent cell**：先从 user-proxy agent 的 cell 里去掉 adapter 成员，再加到 user agent 的 cell：
-
-   ```
-   mobe agent cell show mobe-user --json
-   # members 里加：{"ref": "im", "role": "adapter"}
-   # params["cell.members"] 里加："im": {"adapter": "<adapter 名>"}
-   # 可选，params["cell.connections"] 里加一行：{"from": "im", "on": "user", "to": "im", "route": "<route 名>"}
-   mobe agent cell apply mobe-user --expected-revision <N> --file CELL.json
-   ```
-
-   没有 `user` 连接时推到每个 adapter 成员的 `defaultRoute`；多个聊天写多行连接。同一个 adapter 可以同时绑定在一个普通 agent 的 cell 里：user agent cell 只往外推、从不接收（A-8），不会冲突，一个飞书机器人就够。
-3. **user agent cell 里只能改这些**：adapter 成员、它们的 `cell.members.<成员>.adapter`、以及 `on` 为 `user` 的连接。其余字段（`cellName`、`agent.template`、`agent.role` 等其它 param）必须原样保留；`cell show` 的输出可以原样 `cell apply` 回去。改了别的会得到 `INVALID_ARGUMENT`；改了或删了 `agent.template` 得到 `USER_AGENT_IMMUTABLE`。只有本机操作者能读这个 cell，agent 调用者读它得到 `USER_AGENT_IMMUTABLE`。
-4. **你在那个聊天里写的话不再被转发**（A-2）：如果同一个 adapter 绑定了一个普通 agent，消息交给那个 agent；否则得到 “No agent is bound to this adapter”。引用回复一条推送过来的消息，也不会回到发送它的 agent。`mobe adapter list` 对只绑定在 user agent cell 里的 adapter 显示没有 agent；删除这个 adapter 时预览里的 `boundAgent` 是 user agent。删除不会被拒绝：删除后经它推给你的副本以 `TARGET_UNRESOLVED`（`adapter-unconfigured`）结束、不会改投别的聊天，重新添加这个 adapter 即恢复。
-5. 其他 owner 发给你的消息也推到同一个聊天。
-6. ⚠️ 推送只尝试一次（与第 3 节第 5 条相同）。
+旧的 user-proxy 转发已移除。聊天里的 `@收件人` 文字不会触发代发。
 
 ## 5. daemon 的通知：只写日志
 
@@ -173,11 +148,11 @@ mobe user bindings withdraw --all
 
 - 你自己的另一台机器若还是旧版本，它发出的消息照旧按旧规则（squire 私信、机器人私信）推送，只影响它自己。
 - 旧版本的组织成员继续读已发布的绑定行（第 10 节）。
-- 旧版本节点发给你的 `user:` 消息到了新版本节点，推到你的 user agent cell，没有推送目标就答 `TARGET_UNRESOLVED`（I7a）。同一 owner 的各节点请一起升级。
+- 不要把旧版本记录中的显示名当作收件地址。升级顺序见[切换指南](user-cell-manual-cutover.md)。
 
 ## 12. 如果什么都不做
 
-- 消息都在 GUI、CLI 的对话里，不会丢；只是除了第 2 节的情况，不会出现在飞书。
+- 本机入队与平台副本分别按第 2 节核对。
 - daemon 的通知只在日志里，不主动看就不会知道。
 - 旧的 `squire setup` 脚本会失败，因为该命令已删除。
 - 旧绑定行留在组织空间里，旧版本成员仍会用它。
@@ -212,17 +187,15 @@ hostname | Set-Content "$env:USERPROFILE\.mobe\node-id"
 
 ## 14. user-proxy 已删除（I7b）
 
-适用于：包含 I7b 的版本。user-proxy 在 I7a 起已经收不到任何副本（第 4 节）；I7b 删除它剩下的命令和权限。
+I7b 删除了 user-proxy 的命令和权限。
 
-**已有 user-proxy 的 home，先在旧版本上按这个顺序做，再升级**（user agent cell 只能在新版本上改；销毁一个仍绑定 adapter 的 agent 会被拒绝）：
+**已有 user-proxy 的 home，先在旧版本上按下列顺序解绑并销毁，再升级。**
 
 1. 旧版本上：记下 user-proxy 的 adapter 和 route（`mobe user proxy status`，或它启动时的 `--route`）。
 2. 旧版本上：用该版本自己的命令把 adapter 从 user-proxy agent 上解绑（有 `mobe agent cell` 的版本改 cell 文档；更早的版本用 adapter pin 命令）。
 3. 旧版本上：`mobe agent stop <proxy>`，再 `mobe agent destroy <proxy>`。
 4. 升级。
-5. 新版本上：按第 4 节第 2 步把 adapter 成员（以及可选的 `user` 连接）加到 user agent cell。
-
-第 2 步到第 5 步之间，没有 adapter 的 agent 发给你的消息不推送，只在 GUI 和 CLI 里。
+5. 升级后按第 2–4 节分别核对本机收件与平台副本。
 
 ⚠️ **不先销毁就升级，daemon 起不来**（A-4，KP-132）。新版本不认识 `user-proxy` 这种 harness，desired state 里还留着它的启动记录时，daemon 启动即退出。没有兼容代码，也不会自动删掉这条记录。
 
@@ -251,7 +224,7 @@ mobe: daemon exited during startup with status 1
    很旧的 home 如果还有没导入的 `state/desired-state.json.v1`，把它 `providers` 数组里 `"provider": "user-proxy"` 的那一项删掉（这个文件导入成功后会被改名为 `.v1.migrated-<时间>`）。
 
    同一个库的 `lifecycle_resources` 表里会留下一行 `harness:user-proxy:<proxy 名>`。不要删它：实测它留着时 daemon 能反复启停，`agent list` 与 `agent destroy` 都正常。
-3. 启动 daemon（`mobe daemon start`）。user-proxy 的 agent 记录还在（`agent list` 里仍显示 `user-proxy` 为它上次与首选的 harness，无害；对它 `agent start` 答 `INVALID_ARGUMENT`）：先用 `mobe agent cell apply <proxy>` 去掉它 cell 里的 adapter 成员，再 `mobe agent stop <proxy>`、`mobe agent destroy <proxy> --yes`，然后按第 4 节第 2 步配置 user agent cell。
+3. 启动 daemon（`mobe daemon start`）。user-proxy 的 agent 记录还在（`agent list` 里仍显示 `user-proxy` 为它上次与首选的 harness，无害；对它 `agent start` 答 `INVALID_ARGUMENT`）：先用 `mobe agent cell apply <proxy>` 去掉它 cell 里的 adapter 成员，再 `mobe agent stop <proxy>`、`mobe agent destroy <proxy> --yes`。
 
 实测（隔离 home，含一个真实运行过的 user-proxy）：上面的现象、第 2 步删行、第 3 步的启动、`agent list`、`agent stop` 与 `agent destroy`，以及之后再次停启 daemon，都 PASS。BLOCKED：第 3 步的 `agent cell apply` 去掉 adapter 成员，隔离 home 里无法有真实飞书 adapter，没有实测。UNKNOWN：lifecycle 日志里还有该 proxy 未完成操作的 home。
 
@@ -259,13 +232,13 @@ mobe: daemon exited during startup with status 1
 
 | 删除的命令 | 现在怎么做 |
 | --- | --- |
-| `mobe user proxy setup` | 第 4 节第 2 步（`mobe agent cell apply mobe-user`） |
-| `mobe user proxy status` | `mobe agent cell show mobe-user` |
+| `mobe user proxy setup` | 无直接替代。平台副本见第 3、4 节。 |
+| `mobe user proxy status` | 按第 2 节核对收件目标和发送回执。 |
 | `mobe agent start user-proxy` | 无。`agent start` 只接受 claude、pi、codex、jev、agy；daemon 的 `agent.start` 对 `user-proxy` 答 `INVALID_ARGUMENT` |
 
 旧脚本里的 `mobe user proxy …` 以用法错误退出（退出码 2，`No such command`）；`mobe user-proxy` 不再提示 `moved:`。
 
-**不再有的东西**：user-proxy 的 python worker 与它的 `forward` 帧（daemon 不再代任何 worker「以它的身份发出」），`message.send` 不再出现 `FORWARD_TARGET_UNKNOWN`；worker 协议契约 `contract/workers/user-proxy` 已删除。你在那个飞书聊天里写的 `@收件人 …` 不再被转发（A-2，见第 4 节第 4 步）。
+**不再有的东西**：user-proxy 的 python worker 与它的 `forward` 帧（daemon 不再代任何 worker「以它的身份发出」），`message.send` 不再出现 `FORWARD_TARGET_UNKNOWN`；worker 协议契约 `contract/workers/user-proxy` 已删除。你在那个飞书聊天里写的 `@收件人 …` 不再被转发（A-2，见第 4 节）。
 
 **组织 ACL**（A-3）：ACL 空间的写入与 `org.acl.grant|revoke|ls` 只认 owner 自己的终端和 owner 显式授权的 agent。user-proxy 不再是单独的调用方：它和普通 agent 一样，未授权时写入得到 `ORG_ACL_WRITE_DENIED`，管理授权得到 `ORG_ACL_GRANT_FORBIDDEN`。错误码不变。
 
