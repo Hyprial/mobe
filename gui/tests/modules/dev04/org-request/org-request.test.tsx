@@ -319,6 +319,7 @@ describe('org request mailbox: request join flow', () => {
       expect(alert, code).not.toHaveTextContent(`raw-${code}`);
       expect(within(alert).queryByRole('button', { name: '重试' }), code).toBeNull();
       if (code === 'MEMBER_CONFLICT') {
+        expect(screen.getByLabelText(/^组织地址/, { selector: 'input' })).toHaveValue(SAMPLE_ADDRESS);
         expect(alert).toHaveTextContent('请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织');
         expect(alert).not.toHaveTextContent(/刷新组织列表|无需重复申请|已是该组织成员/);
       }

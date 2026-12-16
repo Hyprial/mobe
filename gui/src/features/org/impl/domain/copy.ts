@@ -410,7 +410,7 @@ export const JOIN_FAILURES: Readonly<
   },
   MEMBER_CONFLICT: {
     reason: '这台设备未能通过邀请加入组织',
-    next: '请核对登录账号，并联系组织所有者核实原成员身份。组织开放申请后，可用组织地址申请加入',
+    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
     retry: false,
   },
   INVITE_CONSUMED: {

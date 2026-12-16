@@ -260,7 +260,7 @@ describe('the organisation dialog: join', () => {
     ['INVITE_INVALID', '邀请无效或与当前账号不匹配', '请邀请人重新生成邀请链接'],
     ['INVITE_CONSUMED', '一次性邀请已被使用', '请邀请人重新生成邀请链接'],
     ['INVITE_EXPIRED', '邀请已过期（1 小时）', '请邀请人重新生成邀请链接'],
-    ['MEMBER_CONFLICT', '这台设备未能通过邀请加入组织', '请核对登录账号，并联系组织所有者核实原成员身份。组织开放申请后，可用组织地址申请加入'],
+    ['MEMBER_CONFLICT', '这台设备未能通过邀请加入组织', '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织'],
   ])('%s shows its reason and next step and keeps the draft', async (code, reason, next) => {
     const double = port(() => {
       throw domainError(code, 'org.join', 'dispatched');

@@ -19,3 +19,7 @@
 - 在 `gui` 中执行 `node_modules/.bin/vitest run tests/features/org/ tests/modules/dev04/org tests/daemon-request-host/app-composition.test.tsx tests/features/collaboration-guide/ --maxWorkers=2`，29 个文件 373 项通过。构建、`npm run verify:dev-product-parity` 和 `npm run verify:dev-browser-parity` 通过，双入口 17 项。
 - `node --test --test-concurrency=1 tests/acceptance/org/{org-invite,org-surfaces,org-unknown}.acceptance.mjs` 分开指定 daemon 和 contract-mock。daemon 两项邀请与四项未知回执通过。初次被过滤的 contract-mock 邀请回执单独运行通过。
 - `org-surfaces.acceptance.mjs` 整体 FAIL。基线和本次修改都通过第 138–143 行的无效邀请、零重试及未加入断言，随后在第 156 行等待成员私信提示时超时。基线为另一个未改动的工作树。保留原测试和失败结果，本次没有改私信代码。
+
+## 复审后的最终提示
+
+上表第一行记录初版。两种首次加入方式会导致不同的地址申请结果，页面仅凭这次拒绝无法辨认原记录。最终版本删除了「组织开放申请后，可用组织地址申请加入」这一建议。两种冲突都提示「请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织」。地址申请用例另核对输入原样保留。修改前定向测试 1 项失败、32 项通过，修改后上述 373 项通过，重新构建成功。两种宽度分别再次核对邀请拒绝时的文字、页面无溢出、刷新前后组织均为 0。
