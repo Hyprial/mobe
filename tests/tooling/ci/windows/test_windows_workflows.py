@@ -161,9 +161,10 @@ def test_runner_labels_and_job_timeouts() -> None:
 
     concurrency = value.get("concurrency")
     assert isinstance(concurrency, dict)
-    assert str(concurrency.get("group", "")).startswith(
-        "windows-smoke-${{ github.event_name }}-"
+    assert concurrency.get("group") == (
+        "windows-smoke-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}"
     )
+    assert concurrency.get("queue", "single") == "single"
     assert concurrency.get("cancel-in-progress") == "${{ github.event_name == 'pull_request' }}"
 
 
