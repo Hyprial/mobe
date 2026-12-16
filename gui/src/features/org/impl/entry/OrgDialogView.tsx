@@ -49,7 +49,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const current = progress && 'step' in progress ? progress.step : '';
   const waiting = (pending?.remaining ?? 0) > 0;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
-  const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '邀请链接 …/join#v2.… 或邀请码 mobe-invite:v2:…';
+  const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
   const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '加入组织';
   return (
     <Dialog

@@ -16,7 +16,7 @@ import {
 } from '../../support/org/shell-harness';
 import { orgBackendFor } from '../../support/org-backend';
 
-const LINK = 'https://mobe.example/join#v2.secret-token';
+const LINK = 'mobe://join#v3.example-only';
 
 function port(write: OrgHandler) {
   const rows: OrgRow[] = [{ org: 'group-acme', role: 'owner', current: true }];
@@ -217,6 +217,14 @@ describe('the organisation dialog: create', () => {
 });
 
 describe('the organisation dialog: join', () => {
+  it('asks for a one-time invitation without suggesting retired link formats', async () => {
+    const double = port(() => joinResult('group-partner'));
+    const dialog = await openDialog(double);
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveAttribute('placeholder', '粘贴一次性邀请链接或邀请码');
+    expect(writes(double, 'org.join')).toHaveLength(0);
+  });
+
   it('hands the link to org.join as is, shows the four steps and says the space is ready', async () => {
     const double = port(() => joinResult('group-partner'));
     const dialog = await openDialog(double);
@@ -252,7 +260,7 @@ describe('the organisation dialog: join', () => {
     ['INVITE_INVALID', '邀请无效或与当前账号不匹配', '请邀请人重新生成邀请链接'],
     ['INVITE_CONSUMED', '一次性邀请已被使用', '请邀请人重新生成邀请链接'],
     ['INVITE_EXPIRED', '邀请已过期（1 小时）', '请邀请人重新生成邀请链接'],
-    ['MEMBER_CONFLICT', '当前账号已经是该组织的成员', '请刷新组织列表核对成员状态'],
+    ['MEMBER_CONFLICT', '这台设备未能通过邀请加入组织', '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织'],
   ])('%s shows its reason and next step and keeps the draft', async (code, reason, next) => {
     const double = port(() => {
       throw domainError(code, 'org.join', 'dispatched');
@@ -263,6 +271,10 @@ describe('the organisation dialog: join', () => {
 
     expect(await within(dialog).findByText(reason, { exact: false })).toBeInTheDocument();
     expect(within(dialog).getByText(next, { exact: false })).toBeInTheDocument();
+    if (code === 'MEMBER_CONFLICT') {
+      expect(dialog).not.toHaveTextContent(/刷新组织列表|已经是该组织的成员/);
+      expect(writes(double, 'org.request')).toHaveLength(0);
+    }
     expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(LINK);
     expect(screen.queryByText(/已加入组织/)).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(1);

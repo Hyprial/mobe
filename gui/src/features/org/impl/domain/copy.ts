@@ -246,8 +246,8 @@ export const ORG_REQUEST_FAILURES: Readonly<
     next: '请确认粘贴的是完整的组织地址（以 mobe-org:v2: 开头）',
   },
   MEMBER_CONFLICT: {
-    reason: '当前账号已是该组织成员',
-    next: '无需重复申请；如列表未显示，请刷新组织列表',
+    reason: '组织无法确认当前账号与原成员记录一致',
+    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
   },
   MEMBERSHIP_NOT_INITIALIZED: {
     reason: '本机组织网络尚未就绪',
@@ -409,8 +409,8 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   MEMBER_CONFLICT: {
-    reason: '当前账号已经是该组织的成员',
-    next: '请刷新组织列表核对成员状态',
+    reason: '这台设备未能通过邀请加入组织',
+    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
     retry: false,
   },
   INVITE_CONSUMED: {
