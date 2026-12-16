@@ -57,6 +57,19 @@ class InboxServiceReceiveMixin:
             duplicate = self._db.execute(
                 f"SELECT 1 FROM dedup WHERE dedup_key IN ({placeholders}) LIMIT 1", keys
             ).fetchone()
+            if message.direct_user:
+                original = self._db.execute(
+                    "SELECT * FROM inbox WHERE message_id = ?", (message.message_id,),
+                ).fetchone()
+                if original is not None or duplicate is not None:
+                    match = original is not None and all(
+                        original[key] == getattr(message, key)
+                        for key in ("sender", "recipient", "origin_node", "conversation_id", "idempotency_key")
+                    )
+                    return ReceiveResult(
+                        message.message_id, accepted=False, acknowledged=match, duplicate=match,
+                        code=None if match else "DELIVERY_REJECTED",
+                    )
             if duplicate is not None:
                 # Persist an alias tombstone so a distinct msgid carrying an
                 # already-seen idempotency key can still receive a durable ACK.

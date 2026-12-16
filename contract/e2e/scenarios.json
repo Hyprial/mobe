@@ -164,13 +164,14 @@
       "assertions": [
         "isolated UV tool directories",
         "installed package version 0.4.0.dev0",
-        "one-shot Forgejo commit install is followed by a plain official-source upgrade to the v0.4.0 tag",
-        "version reports the official persistent source and matching locked dependencies",
-        "explicit updateTrack resolves the movable stable tag as a no-op, forced track reinstall pins the exact commit in PEP 610",
-        "missing track tag fails UPGRADE_CHECK_FAILED without falling back to the highest version tag",
+        "install.sh verifies the loopback SHA256SUMS and writes install.json with the wheel digest",
+        "the installed tool verifies its bundled Tailcat without writing login identity",
+        "stable upgrades to 0.4.0 and a second request is a no-op for the same digest",
+        "an older track is declined and a bad digest or missing manifest fails UPGRADE_CHECK_FAILED without fallback",
         "uninstall removes executable and tool environment"
       ],
       "covers": [
+        "install.sh",
         "pyproject.toml",
         "uv.lock",
         "src/mobe/gui_build_hook.py",
@@ -243,8 +244,8 @@
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "layer-2 smoke (CI --smoke): real claude starts, attaches, registers with channelConfirmed=true, exits, and releases session visibility",
-        "layer 1 protocol coverage (not in the TUI runner): registration/supersede/generation-confirm/lease/ref-guarded unregister live in tests/daemon/sessions/test_session_carrier_protocol_contract.py; wake/reply/ack semantics in tests/test_mcp_channel*.py",
+        "layer-2 smoke (CI --smoke): real claude starts, attaches, confirms a fresh interactive member with carrier turn-boundary coverage, exits, and releases the member",
+        "layer 1 protocol coverage (not in the TUI runner): member lifecycle and wake/reply/ack semantics in tests/daemon/harnesses/interactive and tests/daemon/channels/mcp",
         "full attended runner retains the deep protocol legs (reply/ack, explicit harness_ack, busy FIFO, restart re-signal) for manual forensics; they are not part of the release verdict",
         "layer 3 human-experience items (rendering, interrupt/model-switch feel, trust-consent flow) are the manual checklist in docs/notes/tui-human-acceptance-checklist.md"
       ],
@@ -290,7 +291,7 @@
         "configured adapters online and recorded in desired state",
         "on the old daemon a held-open old stdio Channel and the session agent's interactive session register and are visible; the session stays registered and unfinished across the upgrade",
         "mobe upgrade resolves the v0.4.0 tag, reports its exact commit, and automatically restarts the running deployment",
-        "on the upgraded deployment, explicit updateTrack resolves the movable stable tag as a daemon-quiet no-op and a missing track tag fails UPGRADE_CHECK_FAILED without fallback",
+        "after cutover install.sh verifies the candidate wheel against the local SHA256SUMS, the receipt matches the installed digest, stable is a no-op and a missing nightly track fails without restart or fallback",
         "upgrade reports the old and fresh daemon PID plus package version before and after restart",
         "under an isolated HOME only the supervisor's service-account-home-mismatch refusal after a completed upgrade records the automatic restart as BLOCKED (KP-237); the runner then restarts the daemon itself and the overall verdict is BLOCKED, never PASS",
         "connectors recover online with fresh worker PIDs after the upgrade",
@@ -300,6 +301,7 @@
         "in-flight messages survive with stable messageId, fresh deliveryId, FIFO, and no replay after ack"
       ],
       "covers": [
+        "install.sh",
         "src/mobe/core/app/updates/**",
         "src/mobe/core/app/upgrade/**",
         "src/mobe/core/runtime/agent/desired_state/**",

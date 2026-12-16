@@ -52,7 +52,8 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
     <li className={className} data-message-id={item.id} data-author={item.author}>
       {!mine && (
         <span className="chat-message__avatar">
-          <Avatar subject={{ kind: 'agent', name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
+          <Avatar subject={{ kind: item.authorId?.startsWith('user:') ? 'person' : 'agent',
+            name: item.authorName, look: defaultMobeLook(item.authorId ?? item.authorName) }}
             size={28} decorative />
         </span>
       )}

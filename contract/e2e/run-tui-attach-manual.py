@@ -39,6 +39,12 @@ from _deepseek import (
     MODEL as DEEPSEEK_MODEL,
     claude_code_environment,
 )
+from _interactive_member import (
+    CarrierEvidenceUnavailableError,
+    create_managed_sender,
+    observe_interactive_member,
+    require_confirmed_interactive_member,
+)
 
 ROOT = Path(__file__).resolve().parent
 CODEX_LEG = ROOT / "run-codex-interactive-attach-gate.py"
@@ -444,34 +450,32 @@ def run_claude(args: argparse.Namespace, deadline: float) -> str:
         actor: str | None = None
         registered: dict[str, object] | None = None
         while time.monotonic() < deadline:
-            status = ps_from_env(env)
-            sessions = status.get("interactiveSessions", [])
-            if isinstance(sessions, list):
-                for item in sessions:
-                    if (
-                        isinstance(item, dict)
-                        and item.get("channelConfirmed") is True
-                        and item.get("runtime") in {"interactive", "claude_interactive"}
-                    ):
-                        actor = str(item.get("actor"))
-                        registered = item
-                        break
+            observation = observe_interactive_member(
+                ps_from_env(env), name, harness="claude"
+            )
+            registered = require_confirmed_interactive_member(
+                observation, harness="claude"
+            )
             if registered is not None:
+                actor = str(registered["actor"])
                 break
             pane_text = approve_prompts()
             if not pane_alive():
                 if "yes, i trust this folder" in pane_text.lower():
-                    raise RuntimeError("Claude TUI exited at workspace trust prompt before channelConfirmed")
-                raise RuntimeError(f"Claude TUI exited before channelConfirmed; pane={pane_text[-2000:]}")
+                    raise RuntimeError("Claude TUI exited at workspace trust prompt before carrier confirmation")
+                raise RuntimeError(f"Claude TUI exited before carrier confirmation; pane={pane_text[-2000:]}")
             time.sleep(0.5)
         if registered is None or actor is None:
-            raise RuntimeError(f"channelConfirmed was not observed within deadline; pane={capture()[-2000:]}")
-        stage("channel-registration", "OK", f"actor={actor} channelConfirmed=true sessionRef={registered.get('sessionRef')}")
+            raise RuntimeError(f"Claude carrier confirmation was not observed within deadline; pane={capture()[-2000:]}")
+        stage("channel-registration", "OK", f"actor={actor} carrierConfirmed=true sessionRef={registered.get('sessionRef')}")
         marker = f"CLAUDE_TUI_MANUAL_{uuid4().hex[:10]}"
         print(f"MANUAL_ACTION=查看 Claude TUI，等待消息/回复标记 {marker}", flush=True)
         stage("claude-send", "START")
+        sender_actor = create_managed_sender(
+            command, f"claude-leg-sender-{uuid4().hex[:8]}"
+        )
         sender = command(
-            "message", "send", "--from", str(ps_from_env(env).get("daemon", {}).get("nodeId")),
+            "message", "send", "--from", sender_actor,
             "--to", actor,
             "--summary", f"Reply with exactly {marker} and do not use tools.",
             f"Reply with exactly {marker} and do not use tools.", "--json",
@@ -483,8 +487,12 @@ def run_claude(args: argparse.Namespace, deadline: float) -> str:
         stage("claude-send", "OK", f"marker={marker}")
         wait_for("Claude TUI marker", lambda: marker in capture(), timeout=120)
         print(f"PASS claude TUI marker visible marker={marker}", flush=True)
-        print(f"RESULT PASS claude channelConfirmed=true sendVisible=true marker={marker}", flush=True)
+        print(f"RESULT PASS claude carrierConfirmed=true sendVisible=true marker={marker}", flush=True)
         return "PASS"
+    except CarrierEvidenceUnavailableError as error:
+        stage("claude", "BLOCKED", str(error))
+        print(f"RESULT BLOCKED claude {error}", flush=True)
+        return "BLOCKED"
     except TimeoutError as error:
         stage("claude", "BLOCKED", f"timeout={error}")
         print(f"RESULT BLOCKED claude {error}", flush=True)

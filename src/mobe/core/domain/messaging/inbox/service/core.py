@@ -661,7 +661,7 @@ class InboxServiceCoreMixin:
             live = getattr(self._transport, "is_online_only_live", None)
             if callable(live):
                 return bool(live(message.recipient))
-        return self._transport.is_online(message.delivery_target)
+        return message.direct_user or self._transport.is_online(message.delivery_target)
     def _insert_outbox(
         self,
         message: InboxMessage,
@@ -740,6 +740,8 @@ class InboxServiceCoreMixin:
         self._enforce_hold_capacity("outbox", now_ms)
 
     def _ack_received(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         confirm = getattr(self._transport, "ack_received", None)
         return bool(confirm(message)) if callable(confirm) else False
 
@@ -804,7 +806,7 @@ class InboxServiceCoreMixin:
             )
         return False
     def _attempt_custody(self, message: InboxMessage) -> str | None:
-        if message.reply_device is not None:
+        if message.direct_user or message.reply_device is not None:
             return None
         for mailbox in self._transport.online_mailboxes():
             if self._transport.transfer_custody(mailbox, message):
@@ -876,7 +878,7 @@ class InboxServiceCoreMixin:
                     SubmissionResult(message.message_id, False, code="TTL_EXPIRED")
                 )
             else:
-                recipient_online = self._transport.is_online(message.delivery_target)
+                recipient_online = message.direct_user or self._transport.is_online(message.delivery_target)
                 if not recipient_online:
                     self._defer_outbox(message, now)
                     outcomes.append(

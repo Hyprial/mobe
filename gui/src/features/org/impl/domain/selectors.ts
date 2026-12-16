@@ -1,3 +1,4 @@
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { ORG_COPY } from './copy';
 import type {
   OrgDetail,
@@ -185,7 +186,7 @@ function displayUser(value: string): string {
  * 因此整份成员列表保持 UnknownBlock。已知 Agent 归属按 owner 关联到成员。
  */
 export function peopleFromMembers(input: {
-  readonly members: readonly { readonly user: string }[] | null;
+  readonly members: readonly { readonly user: string; readonly uidRef?: string }[] | null;
   readonly spaceOwner: string | null;
   readonly devices: readonly { readonly deviceId: string; readonly owner: string }[];
   readonly selfOwner: string | null | undefined;
@@ -201,6 +202,7 @@ export function peopleFromMembers(input: {
   }
   return input.members.map((member) => ({
     id: member.user,
+    ...(isCanonicalUserUri(`user:${member.uidRef}`) ? { chatTargetId: `user:${member.uidRef}` } : {}),
     displayName: displayUser(member.user),
     account: displayUser(member.user),
     role: sameUser(member.user, input.spaceOwner) ? 'owner' : 'member',

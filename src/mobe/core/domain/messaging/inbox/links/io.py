@@ -283,13 +283,14 @@ class InboxDeliveryIoAdapter:
     def _deliver_to_user(
         self, *, message_id: str, recipient: str, text: str, sender: str
     ) -> DeliveredMessage:
-        """Route one ``user:<owner>`` recipient to its squire DM path.
+        """Route one ``user:<owner>`` recipient to the user-delivery path.
 
         There is deliberately no inbox-message fallback: an inbox message
         for ``user:`` has no consumer, so queueing one would only defer the
         failure to retry exhaustion (and the DLQ) while the sender believes
-        delivery is pending.  A failed or unwired DM path is a terminal,
-        loud error the caller escalates through the alarm path instead.
+        delivery is pending.  A failed or unwired user-delivery path is a
+        terminal, loud error the caller escalates through the alarm path
+        instead.
         """
 
         if self._deliver_user is None:

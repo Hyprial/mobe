@@ -232,10 +232,10 @@ def test_dispatch_diagnostic_overload_keeps_transient_error_code() -> None:
     assert registered.value.code == ipc_errors.DAEMON_UNAVAILABLE
 
 
-def _user_send_app(user_delivery) -> SimpleNamespace:
+def _agent_push_app(user_delivery) -> SimpleNamespace:
     app = SimpleNamespace(
         _authenticated_message_caller=lambda *args, **kwargs: SimpleNamespace(
-            sender="user:alice", subject="user:alice", via="operator", on_behalf_of=None,
+            sender="agent:op:node:worker", subject="agent:op:node:worker", via="daemon", on_behalf_of=None,
         ),
         _queue_agent_activity=lambda *args: None,
         agents=None,
@@ -276,7 +276,7 @@ def test_s10_user_delivery_refusal_survives_the_registry(code: str, target: str)
                 message="the owner's squire is not configured",
             )
 
-    app = _user_send_app(_Refusing())
+    app = _agent_push_app(_Refusing())
     # replyTo skips the advisory open-request read (no inbox on this fake).
     params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
@@ -291,7 +291,7 @@ def test_s10_user_delivery_refusal_survives_the_registry(code: str, target: str)
 @pytest.mark.parametrize("target", REMOTE_TARGETS)
 def test_real_user_delivery_unavailable_keeps_its_code(target: str) -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
-    app = _user_send_app(None)
+    app = _agent_push_app(None)
     params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
@@ -331,7 +331,7 @@ def test_a_user_agent_cell_push_refusal_survives_the_registry(tmp_path, target: 
         return receiver.handle(request)
 
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
-    app = _user_send_app(SimpleNamespace(deliver=deliver))
+    app = _agent_push_app(SimpleNamespace(deliver=deliver))
     params = {**_request(), "to": [target], "replyTo": "request-1"}
     with pytest.raises(DaemonRequestError) as registered:
         registry.invoke(app, "message.send", params)
@@ -353,7 +353,7 @@ def test_invalid_owner_address_is_refused_before_the_remote_delivery_port(target
     def unexpected(request):
         pytest.fail(f"invalid target reached transport: {request.owner}")
 
-    app = _user_send_app(SimpleNamespace(deliver=unexpected))
+    app = _agent_push_app(SimpleNamespace(deliver=unexpected))
     with pytest.raises(DaemonRequestError) as refused:
         registry.invoke(app, "message.send", {**_request(), "to": [target], "replyTo": "request-1"})
     assert refused.value.code == code

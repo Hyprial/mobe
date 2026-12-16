@@ -54073,9 +54073,18 @@
                       },
                       {
                         "items": {
-                          "minLength": 1,
-                          "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-                          "type": "string"
+                          "anyOf": [
+                            {
+                              "minLength": 1,
+                              "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+                              "type": "string"
+                            },
+                            {
+                              "minLength": 1,
+                              "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+                              "type": "string"
+                            }
+                          ]
                         },
                         "maxItems": 1,
                         "minItems": 1,
@@ -55666,9 +55675,18 @@
               },
               "to": {
                 "items": {
-                  "minLength": 1,
-                  "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "minLength": 1,
+                      "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+                      "type": "string"
+                    },
+                    {
+                      "minLength": 1,
+                      "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "maxItems": 1,
                 "minItems": 1,
@@ -78296,6 +78314,10 @@
                             "type": "string"
                           },
                           "space_id": {
+                            "type": "string"
+                          },
+                          "uidRef": {
+                            "pattern": "^u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
                             "type": "string"
                           },
                           "user": {
@@ -149500,9 +149522,18 @@
             },
             "to": {
               "items": {
-                "minLength": 1,
-                "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "minLength": 1,
+                    "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+                    "type": "string"
+                  },
+                  {
+                    "minLength": 1,
+                    "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+                    "type": "string"
+                  }
+                ]
               },
               "maxItems": 1,
               "minItems": 1,
@@ -167510,6 +167541,10 @@
                   "type": "string"
                 },
                 "space_id": {
+                  "type": "string"
+                },
+                "uidRef": {
+                  "pattern": "^u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
                   "type": "string"
                 },
                 "user": {

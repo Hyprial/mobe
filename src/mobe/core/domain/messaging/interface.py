@@ -34,12 +34,21 @@ from .conversations import (
 )
 from .conversations.groups.log import FeedReplyUnavailable
 from .feed import PersonalState, ViewerState
+from .inbox import (
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+)
 from .inbox.contracts.summary import summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
 from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "DEFAULT_HOLD_TTL_MS",
+    "DeliveryLifecycle",
+    "InboxAuthorityUnavailable",
+    "InboxMessage",
+    "decode_delivery_frame",
+    "encode_delivery_frame",
     "BlockCoverage",
     "BlockEdit",
     "SessionBlock",

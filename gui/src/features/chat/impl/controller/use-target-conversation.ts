@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { methodRefusal } from '../../../../client';
 import type { UnavailableDetail } from '../../../../components/notifications';
+import type { ConnectedChatController } from '../../../chat-channels';
 import type { ConversationPorts } from '../ports';
 
 type Find = NonNullable<ConversationPorts['find']>;
@@ -13,6 +14,36 @@ type Report = (subject: string, detail: UnavailableDetail) => void;
 type Result = { readonly kind: 'found'; readonly id: string } | { readonly kind: 'new' } | { readonly kind: 'error' };
 
 type TargetResolution = Result | { readonly kind: 'loading' } | { readonly kind: 'legacy' };
+
+export function useMemberDirectory(controller: ConnectedChatController | null, target?: string, orgId?: string) {
+  const [attempt, setAttempt] = useState(0);
+  const [checked, setChecked] = useState<{
+    controller: ConnectedChatController; target: string; orgId?: string; attempt: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!controller || !target) {
+      setChecked(null);
+      return;
+    }
+    let active = true;
+    async function check(chat: ConnectedChatController, uri: string) {
+      if (chat.getSnapshot().status === 'ready') {
+        await chat.refreshTargets();
+        if (active && chat.getSnapshot().targets.some(row => row.id === uri && (!orgId || row.orgs?.includes(orgId)))) {
+          await chat.refreshDirectory();
+        }
+      }
+      if (active) setChecked({ controller: chat, target: uri, orgId, attempt });
+    }
+    void check(controller, target);
+    return () => { active = false; };
+  }, [controller, target, orgId, attempt]);
+  return {
+    pending: Boolean(controller && target && (checked?.controller !== controller || checked.target !== target
+      || checked.orgId !== orgId || checked.attempt !== attempt)),
+    retry: () => setAttempt(value => value + 1),
+  };
+}
 
 export function useTargetConversation(find: Find | undefined, target: string | undefined, report: Report): {
   readonly resolution: TargetResolution;

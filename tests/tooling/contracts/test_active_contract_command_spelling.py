@@ -93,9 +93,6 @@ EXCLUDED_FILES = {
     "contract/e2e/run-upgrade-cross-minor-limitation.py": (
         "E2E-010 family: asserts on the old executable's own failure text"
     ),
-    "contract/e2e/run-inprocess-autoupdate.py": (
-        '`git config user.name "mobe autoupdate e2e"` is a git identity string'
-    ),
 }
 
 EXCLUDED_DIRECTORIES = {

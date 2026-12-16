@@ -180,6 +180,9 @@ class ForwardingControllerAuthority:
         self._guard = threading.Lock()
         self._pending: dict[str, _SidecarReply] = {}
         self._closed = False
+        self._close_guard = threading.Lock()
+        self._close_command = _CloseSidecar(uuid.uuid4().hex)
+        self._close_reply: _SidecarReply | None = None
         self._timeout = timeout
         self._peers_reported: bool | None = None
         self._connection_telemetry: dict[str, Any] | None = None
@@ -187,7 +190,7 @@ class ForwardingControllerAuthority:
             ActorSpec(
                 name="forwarding-sidecar-io",
                 handler_factory=lambda: self._receive,
-                mailbox_capacity=capacity,
+                mailbox_capacity=capacity + 1,
                 supervision_profile="external_io",
             )
         )
@@ -260,13 +263,14 @@ class ForwardingControllerAuthority:
                 "forwarding sidecar does not support service connect",
             )
 
-    def _call(
-        self, command: object, *, service: bool = False, timeout: float | None = None
-    ) -> object | None:
-        operation_id = command.operation_id  # type: ignore[attr-defined]
+    def _admit(
+        self, command: object, operation_id: str, *, service: bool, closing: bool
+    ) -> _SidecarReply:
         reply = _SidecarReply()
         with self._guard:
-            if self._closed or len(self._pending) >= self._capacity:
+            if closing and self._close_reply is not None:
+                return self._close_reply
+            if not closing and (self._close_reply is not None or len(self._pending) >= self._capacity):
                 if service:
                     raise ServiceControlError(
                         ipc_errors.SERVICE_UNAVAILABLE,
@@ -285,6 +289,16 @@ class ForwardingControllerAuthority:
                 raise ForwardingSidecarError(
                     f"forwarding sidecar I/O admission {admitted.value}"
                 )
+            if closing:
+                self._close_reply = reply
+            return reply
+
+    def _call(
+        self, command: object, *, service: bool = False, timeout: float | None = None
+    ) -> object | None:
+        operation_id = command.operation_id  # type: ignore[attr-defined]
+        closing = isinstance(command, _CloseSidecar)
+        reply = self._admit(command, operation_id, service=service, closing=closing)
         wait_timeout = min(self._timeout, SERVICE_CONTROL_TIMEOUT_SECONDS) if service else self._timeout
         if timeout is not None:
             wait_timeout = min(wait_timeout, timeout)
@@ -296,7 +310,13 @@ class ForwardingControllerAuthority:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
         elif mailbox_cmd and command.deadline is not None:
             wait_timeout = max(0.0, command.deadline - time.monotonic()) + MEMBERSHIP_REPLY_MARGIN_SECONDS
-        if not reply.ready.wait(wait_timeout):
+        ready = reply.ready.wait(wait_timeout)
+        if not ready and closing:
+            interrupt = getattr(self._controller, "interrupt_for_close", None)
+            if callable(interrupt):
+                interrupt()
+                ready = reply.ready.wait(wait_timeout)
+        if not ready:
             if membership:
                 raise ForwardingSidecarError(
                     f"Tailnet membership command {command.op} leg {reply.leg} timed out "
@@ -678,11 +698,10 @@ class ForwardingControllerAuthority:
         return {"services": [validate_service_mapping(item) for item in services]}
 
     def close(self) -> None:
-        with self._guard:
+        with self._close_guard:
             if self._closed:
                 return
-        self._call(_CloseSidecar(uuid.uuid4().hex))
-        with self._guard:
+            self._call(self._close_command)
+            if not self._cell.stop(self._timeout):
+                raise TimeoutError("forwarding sidecar I/O owner did not drain")
             self._closed = True
-        if not self._cell.stop(self._timeout):
-            raise TimeoutError("forwarding sidecar I/O owner did not drain")

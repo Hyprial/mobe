@@ -645,6 +645,10 @@ class _StatusViewsMixin:
                     "status": "local-inbox",
                     "deliverable": True,
                 }
+                if getattr(self, "_direct_messages", None) is not None:
+                    from ..direct_users.peer import user_targets
+
+                    rows.update(user_targets(self))
         targets = [rows[uri] for uri in sorted(rows)]
         if kind is not None:
             targets = [item for item in targets if item["targetKind"] == kind]
