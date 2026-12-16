@@ -784,7 +784,7 @@ def _read_regular_file(root: Path, relative: str) -> bytes:
         raise AgentConfigError(f"cannot inspect config item {relative}: {error}") from error
     if stat.S_ISLNK(before.st_mode) or not stat.S_ISREG(before.st_mode):
         raise AgentConfigError(f"config item {relative} must be a regular file")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         descriptor = os.open(candidate, flags)
     except OSError as error:

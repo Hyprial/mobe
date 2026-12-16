@@ -6,9 +6,12 @@ import os
 import re
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+import mobe.core.domain.cells.persistence.cache as cache_module
 from mobe.core.domain.cells.model import CellBinding
 from mobe.core.domain.cells.ports import CellSpec
 from mobe.core.domain.cells.runtime import (
@@ -36,8 +39,22 @@ def _create(state: Path, *, writer: str = "user:alice", issuer: str = ISSUER) ->
     return path
 
 
-def test_t_id_1_a_new_cache_holds_the_three_keys(tmp_path: Path) -> None:
-    path = _create(tmp_path)
+def test_t_id_1_a_new_cache_holds_the_three_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def open_staging(path: Path, mode: str):
+        stream = open(path, mode)
+        if not stream.writable():
+            stream.close()
+            raise OSError("staging sync requires a writable descriptor")
+        return stream
+
+    fsync = Mock(wraps=os.fsync)
+    with monkeypatch.context() as patch:
+        patch.setattr(cache_module, "open", open_staging, raising=False)
+        patch.setattr(cache_module, "os", SimpleNamespace(**(vars(os) | {"fsync": fsync})))
+        path = _create(tmp_path)
+    fsync.assert_called_once()
     assert not tmp_path.joinpath("cells.sqlite3.new").exists()
     assert sorted(p.name for p in tmp_path.iterdir()) == ["cells.sqlite3"]
     with sqlite3.connect(path) as db:
@@ -89,10 +106,8 @@ def test_create_cell_cache_cleans_only_its_own_staging_file_on_failure(
     failed = tmp_path / "failed"
     failed.mkdir()
 
-    def failing_fsync(_fd: int) -> None:
-        raise OSError("disk full")
-
-    monkeypatch.setattr(os, "fsync", failing_fsync)
+    fsync = Mock(side_effect=OSError("disk full"))
+    monkeypatch.setattr(cache_module, "os", SimpleNamespace(**(vars(os) | {"fsync": fsync})))
     with pytest.raises(OSError, match="disk full"):
         _create(failed)
     assert not (failed / "cells.sqlite3").exists()
@@ -165,7 +180,7 @@ def test_t_id_3_a_matching_cache_is_kept_with_its_cells(tmp_path: Path) -> None:
 def test_t_id_4_only_the_create_flow_writes_cache_meta() -> None:
     writes = re.compile(r"(INSERT|UPDATE|REPLACE|DELETE)[^\n]*cache_meta", re.IGNORECASE)
     hits = sorted(
-        f"{path.relative_to(SRC)}"
+        path.relative_to(SRC).as_posix()
         for path in SRC.rglob("*.py")
         if writes.search(path.read_text(encoding="utf-8"))
     )
