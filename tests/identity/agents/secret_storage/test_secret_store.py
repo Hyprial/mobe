@@ -7,8 +7,9 @@ import hmac
 import sqlite3
 import stat
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 import pytest
@@ -26,8 +27,96 @@ def _store(tmp_path: Path) -> tuple[Path, AgentSecretStore]:
     return agent_home, AgentSecretStore(agent_home)
 
 
+@contextmanager
+def _track_connections(
+    monkeypatch: pytest.MonkeyPatch, database: Path, *, reject_pragma: bool = False,
+) -> Iterator[list[sqlite3.Connection]]:
+    original_connect = sqlite3.connect
+    connections: list[sqlite3.Connection] = []
+
+    def authorize(action, name, *_):
+        if action == sqlite3.SQLITE_PRAGMA and name == "secure_delete":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def connect(path, *args, **kwargs):
+        connection = original_connect(path, *args, **kwargs)
+        if path in (database, database.as_uri() + "?mode=ro"):
+            connections.append(connection)
+            if reject_pragma:
+                connection.set_authorizer(authorize)
+        return connection
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", connect)
+        try:
+            yield connections
+        finally:
+            for connection in connections:
+                connection.close()
+
+
+def _assert_connections_closed(connections: list[sqlite3.Connection]) -> None:
+    assert connections
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connection.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("operation", ["initialize", "get", "list", "history"])
+def test_store_closes_real_connections_after_success(tmp_path, monkeypatch, operation):
+    home = tmp_path / "agent-home"
+    home.mkdir(mode=0o700)
+    database = home / "secrets.sqlite"
+    if operation != "initialize":
+        AgentSecretStore(home)
+    with _track_connections(monkeypatch, database) as connections:
+        if operation == "initialize":
+            AgentSecretStore(home)
+        else:
+            readonly = AgentSecretStore(home, read_only=True)
+            if operation == "get":
+                assert readonly.get("api", "TOKEN") is None
+            elif operation == "list":
+                assert readonly.list() == ()
+            else:
+                assert readonly.history() == ()
+        _assert_connections_closed(connections)
+    database.unlink()
+
+
+def test_store_closes_connection_when_pragma_setup_fails(tmp_path, monkeypatch):
+    home = tmp_path / "agent-home"
+    home.mkdir(mode=0o700)
+    database = home / "secrets.sqlite"
+    with _track_connections(monkeypatch, database, reject_pragma=True) as connections:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            AgentSecretStore(home)
+        _assert_connections_closed(connections)
+    database.unlink()
+
+
+def test_store_rolls_back_value_update_when_event_insert_fails(tmp_path, monkeypatch):
+    _, store = _store(tmp_path)
+    params = {"service": "api", "field": "API_TOKEN", "actor": "user:owner", "via": "cli"}
+    original = store.set(**params, value="A1b2C3d4E5f6G7h8J9k0L1m2N3p4Q5r6", at_ms=1)
+    events = store.history()
+    with closing(sqlite3.connect(store.path)) as connection, connection:
+        connection.execute("""
+            CREATE TRIGGER reject_rotate BEFORE INSERT ON secret_events
+            WHEN NEW.action = 'rotate'
+            BEGIN SELECT RAISE(ABORT, 'rotation event refused'); END
+        """)
+    with _track_connections(monkeypatch, store.path) as connections:
+        with pytest.raises(sqlite3.IntegrityError, match="rotation event refused"):
+            store.rotate(**params, value="Z9y8X7w6V5u4T3s2R1q0P9n8M7k6J5h4", at_ms=2)
+        assert store.get("api", "API_TOKEN") == original
+        assert store.history() == events
+        _assert_connections_closed(connections)
+
+
 def _database_rows(path: Path, table: str) -> list[tuple[object, ...]]:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         return connection.execute(f"SELECT * FROM {table}").fetchall()
 
 
@@ -90,7 +179,7 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     ]
     assert value not in repr(event_rows)
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         tables = {
             row[0]
             for row in connection.execute(
@@ -414,7 +503,7 @@ def test_acceptance_2_update_event_is_aborted_by_append_only_trigger(
         at_ms=102,
     )
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         with pytest.raises(sqlite3.IntegrityError, match="secret_events is append-only"):
             connection.execute("UPDATE secret_events SET result = 'forged'")
 
@@ -432,7 +521,7 @@ def test_acceptance_2_delete_event_is_aborted_by_append_only_trigger(
         at_ms=103,
     )
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         with pytest.raises(sqlite3.IntegrityError, match="secret_events is append-only"):
             connection.execute("DELETE FROM secret_events")
 
