@@ -123,6 +123,7 @@ type Command struct {
 	LocalPort        int
 	MailboxSeal      *MailboxSealCommand
 	MailboxOpen      *MailboxOpenCommand
+	DM               *DMCommand
 }
 
 // PeerMapping is one entry of the peers array on state events: the
@@ -413,6 +414,8 @@ func ParseCommand(line []byte) (Command, error) {
 		return parseMailboxSeal(line, raw)
 	case "mailbox-open":
 		return parseMailboxOpen(line, raw)
+	case "dm-seal", "dm-open":
+		return parseDM(op, raw)
 	case "unexpose":
 		if err := onlyKeys(raw, "v", "op", "requestId", "port"); err != nil {
 			return Command{}, err
@@ -843,7 +846,7 @@ func ParseEvent(line []byte) (Event, error) {
 		}
 	}
 	if name == "membership-result" {
-		if event.RequestID == "" || membership.ValidateResult(event.Op, event.Data) != nil {
+		if event.RequestID == "" || !validMembershipResult(event.Op, event.Data) {
 			return Event{}, ProtocolError("invalid membership result")
 		}
 	}

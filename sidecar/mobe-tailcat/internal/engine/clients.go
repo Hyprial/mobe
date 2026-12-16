@@ -359,6 +359,81 @@ func (e *Engine) Membership(ctx context.Context, r membership.Request) (json.Raw
 	}
 	return m.Execute(ctx, r)
 }
+
+func checkDMMembership(ctx context.Context, m *membership.Manager, self string, c keys.DMContext) error {
+	params, err := json.Marshal(membership.FetchParams{TailnetID: c.TailnetID})
+	if err != nil {
+		return ErrBadInput
+	}
+	data, err := m.Execute(ctx, membership.Request{
+		V: membership.ProtocolVersion, Op: "membership-status", RequestID: "dm-check", Params: params,
+	})
+	if err != nil {
+		return err
+	}
+	var status membership.Status
+	if json.Unmarshal(data, &status) != nil || len(status.Tailnets) != 1 {
+		return ErrBadInput
+	}
+	tn := status.Tailnets[0]
+	if tn.TailnetID != c.TailnetID || !tn.MemberReady || tn.Closed || tn.Code != nil || tn.Revision != c.TailnetRevision {
+		return ErrBadInput
+	}
+	var local, peer bool
+	for _, row := range tn.Members {
+		if row.State != "active" {
+			continue
+		}
+		switch row.DeviceID {
+		case self:
+			local = row.MasterPublic == c.SelfMasterPublic && row.ServerPublic == c.SelfServerPublic
+		case c.PeerDeviceID:
+			peer = row.MasterPublic == c.PeerMasterPublic && row.ServerPublic == c.PeerServerPublic
+		}
+	}
+	if !local || !peer {
+		return ErrBadInput
+	}
+	return nil
+}
+
+func (e *Engine) DirectMessage(ctx context.Context, op string, c keys.DMContext, msg keys.DMMessage, box keys.DMBox) (json.RawMessage, error) {
+	e.mu.Lock()
+	if !e.up || e.membership == nil {
+		e.mu.Unlock()
+		return nil, ErrNotUp
+	}
+	m, self, material := e.membership, e.deviceID, e.material
+	e.mu.Unlock()
+	if !c.Valid() || self == c.PeerDeviceID {
+		return nil, ErrBadInput
+	}
+	if err := checkDMMembership(ctx, m, self, c); err != nil {
+		return nil, err
+	}
+	var result any
+	switch op {
+	case "dm-seal":
+		ct, err := material.SealDM(self, c, msg)
+		if err != nil {
+			return nil, ErrBadInput
+		}
+		result = keys.DMBox{Ciphertext: ct}
+	case "dm-open":
+		opened, err := material.OpenDM(self, c, box.Ciphertext)
+		if err != nil {
+			return nil, ErrBadInput
+		}
+		result = opened
+	default:
+		return nil, ErrBadInput
+	}
+	if err := checkDMMembership(ctx, m, self, c); err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
+}
+
 func (e *Engine) Readiness() membership.Readiness {
 	e.mu.Lock()
 	m := e.membership
