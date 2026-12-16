@@ -314,6 +314,7 @@ class AgentRuntimeContext:
     home_resource_token: str | None = field(default=None, repr=False)
     launch_token: str | None = field(default=None, repr=False)
     notices: tuple[AgentRuntimeNotice, ...] = ()
+    actor_name: str | None = field(default=None, repr=False)
 
     @staticmethod
     def session_root_for(agent_home: Path, harness: str) -> Path:
@@ -683,6 +684,7 @@ def materialize_agent_runtime_context(
         ),
         home_resource_token=receipt.resource_token,
         notices=(migration_notice,) if migration_notice is not None else (),
+        actor_name=preparation.actor_name,
     )
     if shared_credential is not None:
         validate_shared_credential_binding(shared_credential)

@@ -32,7 +32,7 @@ export interface AgentEditViewProps {
 function TabBody({ model, actions }: AgentEditViewProps) {
   switch (model.tab) {
     case 'members':
-      return <MembersSection members={model.members} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
+      return <MembersSection creating={model.mode === 'create'} members={model.members} readOnlyStructure={model.readOnlyStructure} actions={actions} />;
     case 'flow':
       return <FlowSection flow={model.flow} actions={model.readOnlyStructure ? {} : actions} />;
     case 'run':

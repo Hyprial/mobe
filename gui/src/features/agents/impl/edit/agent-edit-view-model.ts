@@ -179,6 +179,7 @@ export interface AgentEditViewModel {
   };
   readonly members: {
     readonly harness: readonly HarnessMemberRow[];
+    readonly selfRef: string | null;
     readonly adapters: readonly AdapterMemberRow[];
     readonly entry: { readonly value: string | null; readonly options: readonly string[] } | null;
   };
@@ -507,6 +508,9 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     },
     members: {
       harness,
+      selfRef: source.agentId === null ? null : source.agentDirectory?.find(
+        (agent) => agent.agentId === source.agentId || agent.actor === source.agentId,
+      )?.uri ?? null,
       adapters,
       entry: refs.length >= 2 ? { value: entry, options: refs } : null,
     },
