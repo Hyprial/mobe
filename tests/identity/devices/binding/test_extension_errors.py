@@ -24,6 +24,7 @@ from mobe.identity.interface import (
     verify_certificate_binding,
 )
 from tests.identity.devices.test_transport_credential import _response, _stage
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 from . import support
 
@@ -187,7 +188,7 @@ def test_lazy_extension_boundary_preserves_control_signals(
 @pytest.mark.parametrize("operation", ["read", "material"])
 def test_unsafe_storage_still_precedes_extension_decoding(tmp_path, monkeypatch, operation):
     staged, response, bundle, credential = _material(tmp_path, committed=True)
-    (tmp_path / "secrets/transport/device-key.pem").chmod(0o640)
+    make_nonprivate(tmp_path / "secrets/transport/device-key.pem")
     before = support.inventory(tmp_path)
     _patch_decoding(monkeypatch, response, bundle, "leaf", lambda: x509.UnsupportedGeneralNameType(DETAIL))
     error_type = TransportClientError if operation == "material" else TransportCredentialError
