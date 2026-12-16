@@ -27,6 +27,8 @@ from mobe.core.domain.cells.kinds.agent import (
     verify_native_projection,
 )
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentProjection
+from mobe.kernel import harden_private_path, inspect_private_file, secure_private_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def _config(source: Path, *, required: bool = True) -> AgentConfig:
@@ -88,8 +90,9 @@ def test_t03_projection_uses_frozen_mapping_and_atomic_private_publish(
     assert projection.mapping_version == NATIVE_CONFIG_MAPPING_VERSION
     assert {item.native_path for item in projection.items} == expected
     assert {path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()} == expected
-    assert stat_mode(target) == 0o700
-    assert {stat_mode(path) for path in target.rglob("*") if path.is_file()} == {0o600}
+    secure_private_directory(target, mode=0o700)
+    for relative in expected:
+        inspect_private_file(target / relative, mode=0o600)
     verify_native_projection(projection, target)
     assert NativeConfigProjection.from_json(projection.to_json()) == projection
     assert ConfigProjectionReceipt.from_json(receipt.to_json()) == receipt
@@ -440,10 +443,6 @@ def test_t16_internal_round_trips_reject_extra_fields(tmp_path: Path) -> None:
         NativeConfigProjection.from_json(payload)
 
 
-def stat_mode(path: Path) -> int:
-    return path.stat().st_mode & 0o777
-
-
 def test_claude_may_rewrite_its_seeded_dot_claude_json_but_nothing_else(
     tmp_path: Path,
 ) -> None:
@@ -489,10 +488,10 @@ def test_claude_may_rewrite_its_seeded_dot_claude_json_but_nothing_else(
             verify_native_projection(projection, target)
         other.unlink()
 
-    seeded.chmod(0o644)
-    with pytest.raises(AgentConfigError, match="mode must be 0600"):
+    make_nonprivate(seeded)
+    with pytest.raises(AgentConfigError, match=r"mode must be 0600|must be account-private \(unsafe-acl\)"):
         verify_native_projection(projection, target)
-    seeded.chmod(0o600)
+    harden_private_path(seeded, mode=0o600)
 
     settings = target / "settings.json"
     original = settings.read_text()
