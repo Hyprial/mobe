@@ -30,6 +30,13 @@ from _daemon_runner import (
     short_temp_root,
 )
 from _deepseek import CC_WORKER_MODEL, claude_code_environment
+from _interactive_member import (
+    CarrierEvidenceUnavailableError,
+    create_managed_sender,
+    is_member_released,
+    observe_interactive_member,
+    require_confirmed_interactive_member,
+)
 
 
 class Blocked(RuntimeError):
@@ -256,17 +263,10 @@ def file_match_count(path: Path, pattern: str) -> int:
     return path.read_text(encoding="utf-8", errors="replace").count(pattern)
 
 
-def interactive_session(
+def interactive_member(
     daemon: IsolatedDaemon, actor: str
 ) -> dict[str, Any] | None:
-    status = daemon.ps()
-    sessions = status.get("interactiveSessions", [])
-    if not isinstance(sessions, list):
-        raise AssertionError(f"ps interactiveSessions is invalid: {status}")
-    for item in sessions:
-        if isinstance(item, dict) and item.get("actor") == actor:
-            return item
-    return None
+    return observe_interactive_member(daemon.ps(), actor, harness="claude")
 
 
 def _approval_keys(label: str, discovered_mcp: str | None) -> tuple[str, ...]:
@@ -587,15 +587,19 @@ def start_tui(
 
     deadline = time.monotonic() + 60.0
     consented: set[str] = set()
+    last_observation: dict[str, Any] | None = None
     while time.monotonic() < deadline:
-        registered = interactive_session(worker, actor)
-        if (
-            registered is not None
-            and registered.get("sessionRef") != previous_session_ref
-        ):
-            if registered.get("channelConfirmed") is not True:
-                stop_tui(session)
-                raise AssertionError(f"session did not confirm Channel: {registered}")
+        last_observation = interactive_member(worker, actor)
+        try:
+            registered = require_confirmed_interactive_member(
+                last_observation,
+                harness="claude",
+                previous_session_ref=previous_session_ref,
+            )
+        except CarrierEvidenceUnavailableError as error:
+            stop_tui(session)
+            raise Blocked(str(error)) from error
+        if registered is not None:
             try:
                 assert_claude_config_dir_used(
                     claude_config_dir, worker.root / "cc-debug.log"
@@ -609,21 +613,31 @@ def start_tui(
         if not tmux_alive(session):
             if "not logged in" in lower or "run /login" in lower:
                 raise Blocked(f"Claude Code authentication unavailable\n{pane[-3000:]}")
-            raise AssertionError(f"CC TUI exited before registration\n{pane[-3000:]}")
+            raise AssertionError(
+                f"CC TUI exited before carrier confirmation (last={last_observation!r})\n"
+                f"{pane[-3000:]}"
+            )
         time.sleep(0.2)
     pane = tmux_pane(session)
     stop_tui(session)
-    raise AssertionError(f"CC TUI did not register within 60s\n{pane[-3000:]}")
+    raise AssertionError(
+        f"CC TUI did not confirm carrier within 60s (last={last_observation!r})\n"
+        f"{pane[-3000:]}"
+    )
 
 
 def send_request(
-    sender: IsolatedDaemon, actor: str, text: str
+    sender: IsolatedDaemon,
+    actor: str,
+    text: str,
+    *,
+    sender_actor: str = DRIVER,
 ) -> dict[str, Any]:
     result = sender.command(
         "message",
         "send",
         "--from",
-        DRIVER,
+        sender_actor,
         "--to",
         actor,
         "--summary",
@@ -641,10 +655,11 @@ def wait_replies(
     sender: IsolatedDaemon,
     expected: list[str],
     *,
+    actor: str = DRIVER,
     timeout: float = 180.0,
 ) -> list[dict[str, Any]]:
     messages = wait_until(
-        lambda: pending(sender),
+        lambda: pending(sender, actor),
         lambda items: [item.get("summary") for item in items] == expected,
         timeout=timeout,
         label=f"ordered replies {expected}",
@@ -653,13 +668,18 @@ def wait_replies(
     return messages
 
 
-def acknowledge_all(sender: IsolatedDaemon, messages: list[dict[str, Any]]) -> None:
+def acknowledge_all(
+    sender: IsolatedDaemon,
+    messages: list[dict[str, Any]],
+    *,
+    sender_actor: str = DRIVER,
+) -> None:
     for message in messages:
         result = sender.command(
             "message",
             "ack",
             "--from",
-            DRIVER,
+            sender_actor,
             str(message["messageId"]),
             "--json",
         )
@@ -689,11 +709,11 @@ def main() -> int:
         "--smoke",
         action="store_true",
         help=(
-            "layer-2 smoke only: real claude starts, attaches, registers "
-            "(channelConfirmed), exits, and releases session visibility. The "
+            "layer-2 smoke only: real claude starts, attaches, confirms its "
+            "member carrier, exits, and releases member visibility. The "
             "deep protocol assertions (reply/ack, explicit ack, busy FIFO, "
             "restart re-signal) are layer-1 contract tests in "
-            "tests/daemon/sessions/test_session_carrier_protocol_contract.py and friends — "
+            "tests/daemon/harnesses/interactive/ and related suites — "
             "see docs/notes/tui-test-layering.md."
         ),
     )
@@ -728,9 +748,7 @@ def main() -> int:
             assert_isolated_network(worker, worker_init, expected_connect=None)
             sender_init = sender.start()
             assert_isolated_network(sender, sender_init, expected_connect=endpoint)
-            # resolve-or-reject (Allen b): the CLI probe sender must be a
-            # registered identity — no more bare node_id as sender.
-            sender.command("agent", "create", "--name", DRIVER, "--json")
+            driver_actor = create_managed_sender(sender.command, DRIVER)
             daemon_info = worker.ps().get("daemon", {})
             owner = str(daemon_info.get("owner") or "").strip() if isinstance(daemon_info, dict) else ""
             node_id = str(daemon_info.get("nodeId") or "").strip() if isinstance(daemon_info, dict) else ""
@@ -747,40 +765,34 @@ def main() -> int:
                 suffix=f"first-{nonce}",
                 attended=args.attended,
             )
+            resolved_actor = str(first_registration["actor"])
             first_ref = str(first_registration["sessionRef"])
             print(
-                f"PASS register actor={worker_actor} node={worker.node_id} "
+                f"PASS register actor={resolved_actor} node={worker.node_id} "
                 f"session={first_ref}"
             )
             if args.smoke:
-                # Layer-2 smoke stops here: the terminal proved it can start,
-                # attach and register. Everything below this point is a
-                # protocol assertion and lives in layer 1 (fake-carrier
-                # contract tests), where a PTY flake cannot masquerade as a
-                # product failure. What remains terminal-flavored: a clean
-                # TUI exit must release the actor's session visibility.
                 stop_tui(tui)
                 tui = None
                 wait_until(
-                    lambda: interactive_session(worker, worker_actor),
-                    lambda session: session is None
-                    or session.get("online") is False,
+                    lambda: interactive_member(worker, resolved_actor),
+                    is_member_released,
                     timeout=15.0,
                     label=(
-                        "CC session released after TUI exit "
-                        f"actor={worker_actor}"
+                        "CC member released after TUI exit "
+                        f"actor={resolved_actor}"
                     ),
                 )
-                print("PASS tui-exit releases session visibility")
+                print("PASS tui-exit releases member visibility")
                 print(
                     "RESULT PASS E2E-008 cc-tui-worker smoke "
-                    "registered=true channelConfirmed=true exitReleases=true"
+                    "registered=true carrierConfirmed=true exitReleases=true"
                 )
                 return 0
             sender.wait(
                 lambda: sender.command("message", "targets", "--json"),
                 lambda value: any(
-                    item.get("actor") == worker_actor
+                    item.get("actor") == resolved_actor
                     for item in value.get("targets", [])
                     if isinstance(item, dict)
                 ),
@@ -790,26 +802,28 @@ def main() -> int:
             roundtrip_marker = f"CC_TUI_ROUNDTRIP_{nonce}"
             send_request(
                 sender,
-                worker_actor,
+                resolved_actor,
                 f"Reply to this Harness request with exactly {roundtrip_marker}",
+                sender_actor=driver_actor,
             )
-            replies = wait_replies(sender, [roundtrip_marker])
-            wait_worker_drained(worker, worker_actor)
-            acknowledge_all(sender, replies)
+            replies = wait_replies(sender, [roundtrip_marker], actor=driver_actor)
+            wait_worker_drained(worker, resolved_actor)
+            acknowledge_all(sender, replies, sender_actor=driver_actor)
             print("PASS channel-wake read reply ack")
 
             ack_marker = f"CC_TUI_ACK_ONLY_{nonce}"
             send_request(
                 sender,
-                worker_actor,
+                resolved_actor,
                 (
                     f"This is the ACK-only marker {ack_marker}. Call harness_read, "
                     "then acknowledge this request without replying by calling "
                     "harness_ack with its messageId. Do not call harness_reply."
                 ),
+                sender_actor=driver_actor,
             )
-            wait_worker_drained(worker, worker_actor, timeout=120.0)
-            if pending(sender):
+            wait_worker_drained(worker, resolved_actor, timeout=120.0)
+            if pending(sender, driver_actor):
                 raise AssertionError("harness_ack-only request unexpectedly replied")
             print("PASS explicit harness_ack no-reply")
 
@@ -817,12 +831,13 @@ def main() -> int:
             busy_second = f"CC_TUI_BUSY_2_{nonce}"
             send_request(
                 sender,
-                worker_actor,
+                resolved_actor,
                 (
                     f"Use Bash to run `touch {busy_sentinel}; sleep 8`, then reply "
                     "to this Harness request "
                     f"with exactly {busy_first}"
                 ),
+                sender_actor=driver_actor,
             )
             busy_consented: set[str] = set()
             busy_deadline = time.monotonic() + 90.0
@@ -833,16 +848,19 @@ def main() -> int:
                     )
                 approve_attended_prompts(tui, args.attended, busy_consented)
                 time.sleep(0.2)
-            if pending(sender):
+            if pending(sender, driver_actor):
                 raise AssertionError("first busy reply arrived before second send")
             send_request(
                 sender,
-                worker_actor,
+                resolved_actor,
                 f"Reply to this Harness request with exactly {busy_second}",
+                sender_actor=driver_actor,
             )
-            replies = wait_replies(sender, [busy_first, busy_second], timeout=240.0)
-            wait_worker_drained(worker, worker_actor)
-            acknowledge_all(sender, replies)
+            replies = wait_replies(
+                sender, [busy_first, busy_second], actor=driver_actor, timeout=240.0
+            )
+            wait_worker_drained(worker, resolved_actor)
+            acknowledge_all(sender, replies, sender_actor=driver_actor)
             print("PASS busy FIFO replies=2 dropped=0 secondSentDuringFirstTurn=true")
 
             debug_path = worker.root / "cc-debug.log"
@@ -856,37 +874,28 @@ def main() -> int:
                 timeout=10.0,
                 label=f"old CC MCP child exit session={first_ref}",
             )
-            # The pane and MCP child have exited — but mobe agent start refuses to
-            # attach while the agent's previous connector is still fenced as
-            # live, and that fence lags the MCP child's exit (observed
-            # 2026-09-03: the restart start died on "already has a live
-            # connector"). The daemon must first release the session's
-            # visibility — the same boundary the smoke path asserts on
-            # exit — before the restart is attempted.
             wait_until(
-                lambda: interactive_session(worker, worker_actor),
-                lambda session: session is None
-                or session.get("online") is False,
+                lambda: interactive_member(worker, resolved_actor),
+                is_member_released,
                 timeout=15.0,
                 label=(
-                    "CC session released before restart "
-                    f"actor={worker_actor}"
+                    "CC member released before restart "
+                    f"actor={resolved_actor}"
                 ),
             )
-            # The pane and MCP child have exited. Recovery metadata may remain
-            # stale; the fresh child must overwrite it with a fenced sessionRef.
             restart_marker = f"CC_TUI_RESTART_{nonce}"
             offline_send = send_request(
                 sender,
-                worker_actor,
+                resolved_actor,
                 f"Reply to this Harness request with exactly {restart_marker}",
+                sender_actor=driver_actor,
             )
             queued = any(
                 item.get("queued") is True
                 for item in offline_send.get("deliveries", [])
                 if isinstance(item, dict)
             )
-            worker_pending = pending(worker, worker_actor)
+            worker_pending = pending(worker, resolved_actor)
             sender_status = sender.ps()
             if queued:
                 if worker_pending or sender_status.get("outboxCount") != 1:
@@ -909,17 +918,21 @@ def main() -> int:
                 attended=args.attended,
                 previous_session_ref=first_ref,
             )
+            if resumed.get("actor") != resolved_actor:
+                raise AssertionError(
+                    f"CC restart changed actor identity: {resolved_actor} -> {resumed.get('actor')}"
+                )
             if resumed.get("sessionRef") == first_ref:
                 raise AssertionError("CC restart reused the killed session identity")
-            replies = wait_replies(sender, [restart_marker])
+            replies = wait_replies(sender, [restart_marker], actor=driver_actor)
             wait_until(
                 lambda: sender.ps().get("outboxCount"),
                 lambda count: count == 0,
                 timeout=20.0,
                 label="sender offline outbox drain after CC restart",
             )
-            wait_worker_drained(worker, worker_actor)
-            acknowledge_all(sender, replies)
+            wait_worker_drained(worker, resolved_actor)
+            acknowledge_all(sender, replies, sender_actor=driver_actor)
             print("PASS restart pending re-signalled=true")
         except Exception as error:
             if tui is not None:
