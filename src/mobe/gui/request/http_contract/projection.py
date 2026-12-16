@@ -363,8 +363,8 @@ def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.errors:
         responses["default"] = {
             "description": (
-                "Declared domain errors. The transport status follows the shared "
-                "code map; dispatch says whether the daemon saw the request."
+                "Domain errors use the shared HTTP status map. "
+                "Dispatch indicates whether the daemon saw the request."
             ),
             "x-mobe-codes": [str(error["code"]) for error in method.errors],
             "content": {

@@ -385,6 +385,10 @@
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
   },
+  "conversations.admission": {
+   "covered": false,
+   "reason": "New operator-only admission method with no pre-change golden. Verified peer requests, manager approval, revocation and single-use execution are covered in tests/daemon/conversations/group_sharing/test_admission_authority.py."
+  },
   "conversations.block.edit": {
    "covered": false,
    "reason": "feed/recap #746 Slice 3 new author-only block edit method (no pre-change behaviour to record); pinned by tests/daemon/conversations/blocks"
