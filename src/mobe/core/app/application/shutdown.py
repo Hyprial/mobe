@@ -36,12 +36,10 @@ from mobe.kernel import (
     DAEMON_CLOSE_STEP_BUDGETS,
     DAEMON_EXIT_BACKSTOP_SECONDS,
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
+    TARGET_KIND_HOST,
 )
 from mobe.core.app.configuration.identity import (
     classify_target_identity,
-)
-from mobe.kernel import (
-    TARGET_KIND_HOST,
 )
 if TYPE_CHECKING:
     pass
@@ -413,13 +411,14 @@ class _ShutdownMixin:
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
         self._user_delivery_settled = False
-        if endpoint := getattr(self, "_owner_device_endpoint", None):
-            self._owner_device_endpoint = None
-            attempt(endpoint.close, "owner-device-endpoint")
-        if self._teleport_target is not None:
-            teleport_target = self._teleport_target
-            self._teleport_target = None
-            attempt(teleport_target.close, "teleport-target")
+        for attr, resource in (
+            ("_direct_users", "direct-users"), ("_owner_device_endpoint", "owner-device-endpoint"),
+            ("_teleport_target", "teleport-target"),
+        ):
+            endpoint = getattr(self, attr, None)
+            if endpoint is not None:
+                setattr(self, attr, None)
+                attempt(endpoint.close, resource)
         def close_autoupdate() -> None:
             if not self._autoupdate.stop(
                 timeout=dict(_CLOSE_STEP_BUDGETS)["autoupdate"]

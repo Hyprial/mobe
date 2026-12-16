@@ -145,6 +145,15 @@ _JSON_VALUE = {"type": ["string", "number", "boolean", "object", "array", "null"
 _FORBIDDEN_VALUE = {**_JSON_VALUE, "x-mobe-http-forbidden": True}
 _AGENT_SEGMENT = r"(?:[^:\s]|[^:\s][^:]*[^:\s])"
 _AGENT_URI_PATTERN = rf"^agent:{_AGENT_SEGMENT}:{_AGENT_SEGMENT}:{_AGENT_SEGMENT}$"
+_DIRECT_USER = {
+    "type": "object",
+    "properties": {
+        "directUser": {**_NONEMPTY_STRING, "pattern": r"^user:[^:\s]+$"},
+        "targetUri": {**_NONEMPTY_STRING, "pattern": r"^user:u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$"},
+    },
+    "required": ["directUser", "targetUri"],
+    "additionalProperties": False,
+}
 
 
 def _data(properties: Mapping[str, Any], required: tuple[str, ...] = ()) -> dict[str, Any]:
@@ -340,7 +349,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
             "type": "object",
             "properties": {
                 "to": {"type": "array", "minItems": 1, "maxItems": 1,
-                       "items": {**_NONEMPTY_STRING, "pattern": _AGENT_URI_PATTERN}},
+                       "items": {"anyOf": [{**_NONEMPTY_STRING, "pattern": _AGENT_URI_PATTERN}, _DIRECT_USER]}},
                 "message": _NONEMPTY_STRING,
                 "summary": {"type": "string", "minLength": 1, "pattern": r"\S"},
                 "conversationId": {"type": "string", "minLength": 1, "pattern": r"\S"},

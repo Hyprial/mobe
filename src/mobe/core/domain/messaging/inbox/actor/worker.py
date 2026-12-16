@@ -266,7 +266,7 @@ class DeliveryIoWorker:
                 recipient_online=True,
                 direct_attempted=True,
             )
-        if item.custody_retry or message.reply_device is not None:
+        if item.custody_retry or message.reply_device is not None or message.direct_device is not None:
             return DispatchOutcome(
                 message_id=message.message_id,
                 kind=DispatchOutcomeKind.QUEUED,

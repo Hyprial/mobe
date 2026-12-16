@@ -136,6 +136,8 @@ class LocalFirstDeliveryTransport:
         return bool(confirm(message)) if callable(confirm) else False
 
     def deliver(self, message: InboxMessage) -> bool:
+        if message.direct_device is not None:
+            return self._inner.deliver(message)
         receiver = self._local_receiver(message.recipient)
         if receiver is None:
             return self._inner.deliver(message)

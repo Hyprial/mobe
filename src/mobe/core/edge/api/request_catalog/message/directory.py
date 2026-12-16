@@ -55,6 +55,7 @@ TARGETS_SPEC = MethodSpec(
         "type": "object",
         "properties": {
             "kind": {"enum": ["agent", "user", None]},
+            "directUser": _STRING,
             "actor": {**_STRING, "x-mobe-http-forbidden": True},
             "from": {**_STRING, "x-mobe-http-forbidden": True},
             "sessionRef": {**_STRING, "x-mobe-http-forbidden": True},

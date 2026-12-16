@@ -54,6 +54,7 @@ def _documents(app: Any, authority: str) -> Any:
         documents = ConversationDocuments(
             fs=placement.read_fs,
             spaces=lambda fs: placement.read_spaces(fs, authority),
+            pairs=getattr(placement, "direct_reads", None),
             index=Path(app.state_dir) / RECORDS_DATABASE,
         )
         app._conversation_documents = documents

@@ -519,8 +519,10 @@ class _WiringTransportMixin:
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_ORGFS_TRANSPORT,
         )
+        from mobe.core.app.composition.conversations.direct import dispatch
+
         network_delivery = stamped_network_transport(
-            transport, presence, origin_node=self.node_id
+            transport, presence, origin_node=self.node_id, direct=lambda message: dispatch(self, message)
         )
         # Local delivery retains the network path's terminal-state semantics.
         local_delivery = LocalFirstDeliveryTransport(

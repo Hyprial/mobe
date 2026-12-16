@@ -175,6 +175,7 @@ def compose_conversation_recorder(
             blocks = BlockStore(
                 fs=placement.fs,
                 space_for=placement.write_space,
+                direct_space=placement.direct_space,
             )
             inbox.bind_body_retention(resolver=ConversationBodies(blocks))
         except Exception as error:  # noqa: BLE001 - composition never breaks startup
@@ -193,6 +194,9 @@ def compose_conversation_recorder(
             _log(log, "warn", "conversation.recorder_unavailable", reason="records-db-failed",
                  errorType=type(error).__name__, detail=str(error)[:300])
             return None
+        from .direct.rooms import DirectRooms
+
+        placement.rooms = DirectRooms(app, store)
         options: dict[str, Any] = {} if clock_ms is None else {"clock_ms": clock_ms}
         recorder = ConversationRecorder(
             feed=inbox,

@@ -54,6 +54,11 @@ class RecordStore:
         self._db = sqlite3.connect(self._path, check_same_thread=False, timeout=5.0)
         with self._db:
             self._db.execute(
+                "CREATE TABLE IF NOT EXISTS direct_spaces ("
+                "space TEXT PRIMARY KEY, cell TEXT NOT NULL, source TEXT NOT NULL, "
+                "peer TEXT NOT NULL, owner TEXT NOT NULL, member TEXT NOT NULL)"
+            )
+            self._db.execute(
                 "CREATE TABLE IF NOT EXISTS feed_cursor ("
                 "source TEXT PRIMARY KEY, position INTEGER NOT NULL)"
             )
@@ -77,6 +82,27 @@ class RecordStore:
     @property
     def path(self) -> Path:
         return self._path
+
+    def direct_spaces(self, source: str) -> tuple[tuple[str, ...], ...]:
+        with self._lock:
+            return tuple(self._db.execute(
+                "SELECT space, cell, peer, owner, member FROM direct_spaces WHERE source = ? ORDER BY space",
+                (source,),
+            ))
+
+    def bind_direct(self, space: str, cell: str, source: str, peer: str, owner: str, member: str) -> None:
+        with self._lock, self._db:
+            existing = self._db.execute(
+                "SELECT space, cell, source, peer, owner, member FROM direct_spaces "
+                "WHERE space = ? OR (source = ? AND (peer = ? OR member = ?))",
+                (space, source, peer, member),
+            )
+            if any(row[1:] != (cell, source, peer, owner, member) for row in existing):
+                raise ValueError("a different direct participant is already recorded")
+            self._db.execute(
+                "INSERT OR IGNORE INTO direct_spaces VALUES (?, ?, ?, ?, ?, ?)",
+                (space, cell, source, peer, owner, member),
+            )
 
     def cursor(self, source: str) -> int:
         with self._lock:

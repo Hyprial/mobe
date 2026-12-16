@@ -123,7 +123,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RetentionFor,
     ThreadIdFor,
     conversation_attribution,
-    conversation_cell_id,
+    record_identity,
     entry_key,
 )
 from mobe.core.domain.messaging.conversations.record.redaction import no_redaction
@@ -502,7 +502,7 @@ class ConversationRecorder:
             omitted, body = OMITTED_REDACTION_INVALID, b""
         else:
             omitted, body = None, kept.body
-        cell_id = conversation_cell_id(authority.get(), thread_id, conversation_id)
+        cell_id = record_identity(authority.get(), thread_id, conversation_id, message.sender, message.recipient)
         entry = RecordEntry(
             key=entry_key(row.source, row.position, row.payload_sha256),
             source=row.source,

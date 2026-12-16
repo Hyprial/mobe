@@ -50449,9 +50449,33 @@
       },
       "to": {
        "items": {
-        "minLength": 1,
-        "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-        "type": "string"
+        "anyOf": [
+         {
+          "minLength": 1,
+          "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+          "type": "string"
+         },
+         {
+          "additionalProperties": false,
+          "properties": {
+           "directUser": {
+            "minLength": 1,
+            "pattern": "^user:[^:\\s]+$",
+            "type": "string"
+           },
+           "targetUri": {
+            "minLength": 1,
+            "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$",
+            "type": "string"
+           }
+          },
+          "required": [
+           "directUser",
+           "targetUri"
+          ],
+          "type": "object"
+         }
+        ]
        },
        "maxItems": 1,
        "minItems": 1,
@@ -84468,6 +84492,10 @@
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
+     },
+     "directUser": {
+      "minLength": 1,
+      "type": "string"
      },
      "from": {
       "minLength": 1,

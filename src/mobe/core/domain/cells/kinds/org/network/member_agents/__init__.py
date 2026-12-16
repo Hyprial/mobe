@@ -209,6 +209,25 @@ def publish_for_app(app: Any, orgs: list[str]) -> dict[str, object]:
     return {"published": published, "errors": errors}
 
 
+def member_devices_for_chat(app: Any, *, org: str | None, owner: str | None):
+    fs = app._require_orgfs_runtime().facade
+    me = directory_owner_principal(app.owner)
+    if fs.author != me:
+        return
+    directory = OrgFsDirectoryStore(fs, invalid_devices=_invalid_device_diagnostics(app))
+    for name, row in sorted(for_app(app, repair_current=False).active.items()):
+        if org is not None and name != org:
+            continue
+        space_id = row["spaceId"]
+        members = {member.user for member in fs.members(space_id)}
+        if me not in members or (owner and owner not in members):
+            continue
+        yield name, space_id, tuple(
+            device for device in directory.list_devices(name)
+            if directory_owner_principal(device.owner) in members
+        )
+
+
 def chat_directory_for_app(app: Any) -> dict[str, object]:
     owner_value = getattr(app, "owner", None)
     if not isinstance(owner_value, str) or not owner_value:

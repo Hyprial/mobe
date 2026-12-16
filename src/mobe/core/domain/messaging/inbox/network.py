@@ -12,6 +12,9 @@ Decisions (cell model phase B, wire option B):
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
+
 from mobe.core.domain.messaging.inbox.envelope.transport import EnvelopeStampingTransport
 from mobe.core.domain.messaging.inbox.links.zenoh_link import ZenohDeliveryTransport
 from mobe.core.edge.adapters.transport.transport import KeySpace, PresenceView, TransportSession
@@ -24,6 +27,7 @@ def stamped_network_transport(
     keys: KeySpace | None = None,
     receipt_timeout: float = 1.0,
     origin_node: str | None = None,
+    direct: Callable[[InboxMessage], bool] | None = None,
 ) -> EnvelopeStampingTransport:
     """A Zenoh delivery transport whose frames carry the payload envelope."""
 
@@ -34,6 +38,7 @@ def stamped_network_transport(
             keys=keys,
             receipt_timeout=receipt_timeout,
             origin_node=origin_node,
+            direct=direct,
         )
     )
 

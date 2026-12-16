@@ -67,12 +67,15 @@ class ConversationDocuments:
         *,
         fs: Callable[[], Any],
         spaces: Spaces,
+        pairs: Callable[[Any], dict[str, tuple[str, str, str]]] | None = None,
         index: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
         sweep_s: float = SWEEP_S,
     ) -> None:
         self._fs = fs
         self._spaces = spaces
+        self._pairs = pairs
+        self._direct: dict[str, tuple[str, str, str]] = {}
         self._index = None if index is None else Path(index)
         self._clock = clock
         self._sweep_s = sweep_s
@@ -132,7 +135,13 @@ class ConversationDocuments:
     def _open(self) -> tuple[Any, tuple[str, ...]]:
         try:
             fs = self._fs()
-            spaces = tuple(self._spaces(fs))
+            pairs = self._pairs(fs) if self._pairs else {}
+            if pairs != self._direct:
+                self._swept_at = None
+                self._direct = pairs
+                self._full.clear()
+                self._light.clear()
+            spaces = (*self._spaces(fs), *pairs)
         except RecordUnavailable:
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure falls back to the queue
@@ -159,7 +168,7 @@ class ConversationDocuments:
                 if getattr(node, "kind", None) != "doc":
                     continue
                 cell_id = _file_cell(str(node.path), self._base)
-                if cell_id is not None:
+                if cell_id is not None and (space not in self._direct or self._direct[space][0] == cell_id):
                     found.setdefault(cell_id, {})[(space, str(node.path))] = str(node.version)
         return found
 
@@ -169,6 +178,8 @@ class ConversationDocuments:
         path = block_path(cell_id)
         found = {}
         for space in spaces:
+            if space in self._direct and self._direct[space][0] != cell_id:
+                continue
             try:
                 found[(space, path)] = str(fs.stat(space, path).version)
             except StorageError as error:
@@ -235,7 +246,13 @@ class ConversationDocuments:
             raise RecordUnavailable(type(error).__name__) from error
         text = str(content)
         entries = tuple(parse_records(text).values())
-        overlays = parse_block_overlays(decode_blocks(text))
+        if space in self._direct:
+            cell, source, peer = self._direct[space]
+            entries = tuple(entry for entry in entries
+                            if entry.cell_id == cell and {entry.sender, entry.recipient} == {source, peer})
+            overlays = EMPTY_OVERLAYS
+        else:
+            overlays = parse_block_overlays(decode_blocks(text))
         self._light[key] = (
             str(read_version), tuple(dataclasses.replace(entry, body=b"") for entry in entries)
         )

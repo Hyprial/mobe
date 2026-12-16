@@ -81,7 +81,8 @@ from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.record.contracts import (
     conversation_attribution,
-    conversation_cell_id,
+    record_identity,
+    user_pair,
 )
 from mobe.kernel import is_thread_id_segment
 
@@ -293,11 +294,11 @@ def conversation_heads(
         queued = threads.get(thread_id)
         key = None if queued is None else queued.key
         counterpart = group.recipient if group.sender == participant else group.sender
-        cell_id = conversation_cell_id(authority, thread_id, group.conversation_id)
+        cell_id = record_identity(authority, thread_id, group.conversation_id, group.sender, group.recipient)
         head = ConversationHead(
             conversation_id=cell_id,
             thread_id=thread_id,
-            kind=None if key is None else key.kind,
+            kind="user" if user_pair(group.sender, group.recipient) else (None if key is None else key.kind),
             peer=peer_of(key, participant, counterpart),
             legacy_conversation_id=group.conversation_id,
             last_message_at_ms=int(group.last_created_at_ms),

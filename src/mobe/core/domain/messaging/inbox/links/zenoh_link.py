@@ -112,7 +112,9 @@ class ZenohDeliveryTransport:
         keys: KeySpace | None = None,
         receipt_timeout: float = 1.0,
         origin_node: str | None = None,
+        direct: Callable[[InboxMessage], bool] | None = None,
     ) -> None:
+        self._direct = direct
         self._session = session
         self._presence = presence
         self._keys = keys or KeySpace()
@@ -167,6 +169,8 @@ class ZenohDeliveryTransport:
         )
 
     def deliver(self, message: InboxMessage) -> bool:
+        if message.direct_device is not None:
+            return bool(self._direct and self._direct(message))
         message = self._stamp_origin(message)
         self._session.put(
             self._keys.inbox(message.delivery_target, message.message_id),
@@ -177,6 +181,8 @@ class ZenohDeliveryTransport:
         )
 
     def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+        if message.direct_device is not None:
+            return False
         message = self._stamp_origin(message)
         self._session.put(
             self._keys.custody(mailbox, message.message_id),

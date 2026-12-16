@@ -72,11 +72,12 @@ class InboxMessage:
     conversation_cell_id: str | None = None
     message_class: MessageClass | None = None
     reply_device: str | None = None
+    direct_device: str | None = None
 
     @property
     def delivery_target(self) -> str:
-        """The previous hop for a direct user reply, never an identity or a wire field."""
-        return self.reply_device or self.recipient
+        """The device route for private delivery, never an identity or a wire field."""
+        return self.direct_device or self.reply_device or self.recipient
 
     def with_payload(self, payload: bytes) -> InboxMessage:
         return replace(self, payload=payload)

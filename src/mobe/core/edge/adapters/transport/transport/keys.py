@@ -130,6 +130,9 @@ class KeySpace:
 
         return f"{self.prefix}/liveliness/daemon/{self.encode_identity(node)}/*"
 
+    def direct_user(self, node: str) -> str:
+        return f"{self.prefix}/direct-user/{self.encode_identity(node)}"
+
     def user_delivery(self, owner: str, message_id: str) -> str:
         return (
             f"{self.prefix}/user/{self.encode_identity(owner)}/"

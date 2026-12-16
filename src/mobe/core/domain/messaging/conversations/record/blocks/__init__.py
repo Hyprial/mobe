@@ -267,9 +267,11 @@ class BlockStore:
 
     def __init__(
         self, *, fs: Callable[[], Any], space_for: Callable[[str], str | None],
+        direct_space: Callable[[Any, str, Sequence[RecordEntry]], str | None] | None = None,
     ) -> None:
         self._fs = fs
         self._space_for = space_for
+        self._direct_space = direct_space
         self._lock = threading.Lock()
         self._cache: OrderedDict[tuple[str, str], tuple[str, dict[str, RecordEntry]]] = OrderedDict()
 
@@ -277,7 +279,9 @@ class BlockStore:
         self, authority: str, cell_id: str, entries: Sequence[RecordEntry],
     ) -> dict[str, tuple[RecordRef, RecordEntry]]:
         try:
-            fs, space = self._fs(), self._space_for(authority)
+            fs = self._fs()
+            private = self._direct_space(fs, cell_id, entries) if self._direct_space else None
+            space = private or self._space_for(authority)
             if not space:
                 raise RecordUnavailable("no-owner-home-space")
 

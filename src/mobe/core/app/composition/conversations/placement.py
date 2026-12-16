@@ -56,6 +56,7 @@ class OwnerHomePlacement:
         self._lock = threading.Lock()
         self._spaces: tuple[Any, CellSpaces] | None = None
         self._closed = False
+        self.rooms = None
 
     @property
     def closed(self) -> bool:
@@ -117,6 +118,13 @@ class OwnerHomePlacement:
             if sorted(row.user for row in fs.members(info.space_id)) == participants:
                 matches.append(info.space_id)
         return tuple(sorted(matches))
+
+    def direct_space(self, fs: Any, cell: str, entries: Any) -> str | None:
+        return self.rooms.writable(fs, cell, entries) if self.rooms else None
+
+    def direct_reads(self, fs: Any) -> dict[str, tuple[str, str, str]]:
+        return {space: (pair.cell, pair.source, pair.user)
+                for space, pair in self.rooms.authorized(fs).items()} if self.rooms else {}
 
     def write_space(self, authority: str) -> str | None:
         """The owner-home space id records of *authority* are written to."""

@@ -93,6 +93,7 @@ from mobe.kernel import (
     MessageClass,
     canonical_agent_uri,
     canonical_user_uri,
+    is_user_id_segment,
     keyed_cell_id,
     parse_adapter_short_uri,
     parse_agent_uri,
@@ -161,6 +162,20 @@ def conversation_key(attribution: str, conversation_id: str | None) -> str:
     """The keyed value one conversation's record id is derived from."""
 
     return f"{attribution}\0{conversation_id or ''}"
+
+
+def user_pair(sender: str, recipient: str) -> bool:
+    return sender != recipient and all(
+        is_user_id_segment(parse_user_uri(end) or "") for end in (sender, recipient)
+    )
+
+
+def record_identity(
+    authority: str, attribution: str, conversation_id: str | None, sender: str, recipient: str,
+) -> str:
+    if user_pair(sender, recipient):
+        authority = min(sender, recipient)
+    return conversation_cell_id(authority, attribution, conversation_id)
 
 
 def conversation_cell_id(

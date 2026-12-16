@@ -73,7 +73,7 @@ from mobe.core.domain.messaging.conversations.read import (
     head_order,
     peer_of,
 )
-from mobe.core.domain.messaging.conversations.record.contracts import RecordEntry
+from mobe.core.domain.messaging.conversations.record.contracts import RecordEntry, user_pair
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX
 from mobe.kernel import MessageClass
 
@@ -235,7 +235,7 @@ def record_heads(
             ConversationHead(
                 conversation_id=cell_id,
                 thread_id=newest.thread_id,
-                kind=None if key is None else key.kind,
+                kind="user" if user_pair(newest.sender, newest.recipient) else (None if key is None else key.kind),
                 peer=peer_of(key, participant, counterpart),
                 legacy_conversation_id=newest.conversation_id,
                 last_message_at_ms=newest.created_at_ms,

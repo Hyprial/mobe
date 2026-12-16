@@ -707,7 +707,7 @@ class InboxServiceRetryMixin:
         """
 
         row = self._db.execute(
-            "SELECT * FROM outbox WHERE message_id = ? AND sender = ?",
+            "SELECT * FROM outbox WHERE message_id = ? AND sender = ? AND direct_device IS NULL",
             (message_id, sender),
         ).fetchone()
         if row is None:

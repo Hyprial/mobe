@@ -239,6 +239,11 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 "message answers; no message was queued or sent",
             )
         _require_sender(self, caller)
+        from mobe.core.app.composition.conversations.direct import admit, message_id as direct_message_id
+
+        direct = admit(self, caller, params)
+        if direct is not None:
+            params = {**params, "to": [direct.user]}
         source = caller.sender
         alias_surface = {
             "adapter": AliasSurface.ADAPTER,
@@ -406,14 +411,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             spans.append((len(deliveries), conversation))
             target_key = f"{operation_id}:{target}"
             agent_key = f"{target_key}:{index}"
-            message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            message_id = (direct_message_id(source, agent_key) if direct else
+                          recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}")))
             request = None
-            if is_user_target(target):
+            if is_user_target(target) and direct is None:
                 request = user_delivery_request(
                     target, message_id=message_id, target_key=target_key,
                     source=source, text=text, conversation=conversation,
                 )
-            queued_user = target == local_target
+            queued_user = direct is not None or target == local_target
             if request is not None and not queued_user:
                 send_to_user_target(self, deliveries, request)
                 continue
@@ -440,6 +446,8 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     replay.update(push_copy())
                 deliveries.append(replay)
                 continue
+            if direct is not None and (target != direct.user or not self._direct_users.prepare(direct)):
+                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no direct chat space", {"target": target})
             if queued_user:
                 capabilities = USER_TARGET_FACTS
             else:
@@ -489,6 +497,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 idempotency_key=agent_key,
                 created_at_ms=time.time_ns() // 1_000_000,
                 summary=summary,
+                direct_device=direct.device if direct else None,
             )
             thread_id = self._conversation_stamp(source, target)
             if thread_id is not None:

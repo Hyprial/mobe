@@ -180,7 +180,7 @@ def test_the_three_tables_gain_summary_and_keep_legacy_rows(tmp_path: Path) -> N
         for table in ("outbox", "inbox", "custody"):
             added = {
                 "summary",
-                *(("reply_device",) if table == "outbox" else ()),
+                *(("reply_device", "direct_device") if table == "outbox" else ()),
                 *(("arrival_ordinal",) if table == "inbox" else ()),
                 "thread_id",
                 "conversation_cell_id",
@@ -197,6 +197,7 @@ def test_the_three_tables_gain_summary_and_keep_legacy_rows(tmp_path: Path) -> N
         queued = service.outbox_items()[0].message
         assert queued.summary is None
         assert queued.reply_device is None
+        assert queued.direct_device is None
         assert queued.delivery_target == queued.recipient
         # Reopening must not repeat the ALTER (a second ALTER would raise).
         service.close()
@@ -213,6 +214,7 @@ def test_the_three_tables_gain_summary_and_keep_legacy_rows(tmp_path: Path) -> N
             ]
             assert reopened.pending_messages("agent:op:node-1:reader")[0].summary is None
             assert _columns(reopened, "outbox").count("reply_device") == 1
+            assert _columns(reopened, "outbox").count("direct_device") == 1
             assert reopened.outbox_items()[0].message == queued
         finally:
             reopened.close()

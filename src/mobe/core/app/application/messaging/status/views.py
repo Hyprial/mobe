@@ -603,6 +603,10 @@ class _StatusViewsMixin:
         ).to_json()
 
     def _ipc_targets(self, params) -> Any:
+        if "directUser" in params:
+            from mobe.core.app.composition.conversations.direct import directory
+
+            return directory(self, params)
         kind = params.get("kind")
         if kind is not None and kind not in DELIVERABLE_TARGET_KINDS:
             raise DaemonRequestError(

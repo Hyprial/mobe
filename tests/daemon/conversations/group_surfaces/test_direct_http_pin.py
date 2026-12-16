@@ -14,6 +14,7 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 改名前的两个对象把产品名换掉之后与现在的对象逐字节相同，投影本身没有变化。
 2026-12-13（feed/recap 切片 4a 提交 1b，#746）：``message.send`` 增加可选的
 ``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
+2026-12-16（真人私信）：保留 Agent 地址，站内用户须同时提供目录选择和规范收件人。
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "5b09fc92ad35b9d5f45d4437d9b49cff33a58aa148e44de942cda2822bc7dd72"
-METHOD_ENTRY_SHA256 = "bd0be7b2845b1f1d1f76c906928093a3f3a7ceecadd4e0d7982317d4a9b2b713"
+OPERATION_SHA256 = "3429770c531722152b17a8567724241490c333fbe915bc1d0cc5deb7b1591ddb"
+METHOD_ENTRY_SHA256 = "9536afda5a8abb59214ae4d48604399ba1103ebfa4acc4ae0a076a031652a0c7"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -52,6 +53,12 @@ def test_the_message_send_http_projection_is_unchanged() -> None:
         "actor", "conversationId", "idempotencyKey", "kind", "message", "summary", "tags", "to",
     ]
     assert schema["required"] == ["to", "message", "summary", "idempotencyKey"]
+    recipients = schema["properties"]["to"]["allOf"][-1]
+    assert recipients["minItems"] == recipients["maxItems"] == 1
+    agent, user = recipients["items"]["anyOf"]
+    assert agent["type"] == "string" and agent["pattern"].startswith("^agent:")
+    assert user["type"] == "object" and user["additionalProperties"] is False
+    assert user["required"] == ["directUser", "targetUri"]
     assert (_digest(operation), _digest(entry)) == (OPERATION_SHA256, METHOD_ENTRY_SHA256)
 
 
