@@ -306,7 +306,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
             return tuple(
                 self._row_agent(row)
                 for row in self._db.execute(
-                    "SELECT * FROM agents ORDER BY actor"
+                    "SELECT * FROM agents WHERE hosted_by IS NULL ORDER BY actor"
                 )
             )
     def now_ms(self) -> int:

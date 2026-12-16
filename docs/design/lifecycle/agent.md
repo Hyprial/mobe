@@ -67,8 +67,8 @@ stateDiagram-v2
 | 步骤 | 角色 | 操作 | 预期结果（状态） | CLI 命令 | daemon 方法 | 现状 | 依据 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | Agent owner | 发起加入或移出组织 | 以组织权限和后端确认结果为准 | — | —（`org.acl.grant/revoke` 不是 Agent 组织归属） | 缺口 | dev@4d676ec37 `src/mobe/core/edge/api/ipc/router.py:56-89,246-266`；PR #2217@06a2aee3b `src/mobe/core/edge/api/request_catalog/org/context.py:178-182`：无 Agent 加入/移出组织及最后组织约束的公开方法 |
-| 2.a | Agent owner | 选择目标机器并确认迁移 | 成功后 owner 不变；目标机器接管运行 | `mobe host list`；`mobe agent move <name> --to <host> --dry-run --yes` | `hosts`；`transfer.plan` / `transfer.precheck`（编排预检） | 有差异 | dev@4d676ec37 `src/mobe/cli/commands/transfer/move.py:48-74,122-161`；`src/mobe/core/edge/api/ipc/router.py:637-645`；契约：有差异：无契约（MethodSpec 未声明）。行为/字段：SSH 冷迁移预检而非 GUI 目标选择 |
-| 2.b | Agent owner | 选择目标机器并确认迁移 | 成功后 owner 不变；目标机器接管运行 | `mobe agent move <name> --to <host> --yes` | `transfer.quiesce` / `transfer.receive` / `transfer.resume` / `transfer.complete` 等 | 有差异 | dev@4d676ec37 `src/mobe/cli/commands/transfer/move.py:106-161`；`src/mobe/core/edge/api/ipc/router.py:637-652`；契约：有差异：无契约（MethodSpec 未声明）。行为/字段：CLI/SSH 编排同 owner 冷迁移，非单一 GUI 迁移操作 |
+| 2.a | Agent owner | 预检目标设备 | 返回迁移计划，不停源 | `mobe agent teleport <name> --to <host> --dry-run` | `teleport.run` | 已接入 | [迁移协议](../agent-teleport-protocol.md) |
+| 2.b | Agent owner | 确认迁移 | 目标持久化停止态并确认后，源端删除 Agent。凭据留在源端 | `mobe agent teleport <name> --to <host> --yes` | `teleport.run` | 已接入 | [交接说明](../agent-teleport-handoff.md) |
 
 异常：移出最后一个组织应拒绝，是在途约束。组织加入审批的状态与事件仍待确认；不能设计成已上线按钮。迁移失败时须以后端回滚或恢复结果为准，不从页面进度推断完成。
 

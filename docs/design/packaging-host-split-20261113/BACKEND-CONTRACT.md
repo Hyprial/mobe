@@ -1,5 +1,7 @@
 # 后端 native-host 契约（P3 分析附录，2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件记录 15c0b3707（A 宿主基线）、dev `7d4dc766`、PR #2727 `33ec5390` 三者在后端
 native-host 契约上的差异与归属。状态：**分析完成，待落地**。主方案见
 `docs/design/packaging-host-split-20261113.md`。

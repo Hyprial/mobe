@@ -1,5 +1,7 @@
 # dev-01 日常账号、设备与模型配置（前端私有区）
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 - 任务：PAC `wf-ad7e98d344714b00beaa87539acfebae` / node `settings`
 - request：`workflow-request:29e9487ebef8471d95fb49c969511e32`
 - worker：`local-linux-worker`（operator 调度）

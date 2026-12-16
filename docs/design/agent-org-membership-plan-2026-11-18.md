@@ -1,5 +1,7 @@
 # Agent 组织归属实施步骤（2026-11-18）
 
+> **状态**　[创建 agent 必须指定组织和公开归属写入](../reference/decisions.md#d-org-membership)。显式归属作为创建前置的设计已失效。
+
 > 历史计划。2026-11-20 的当前范围只使用现有 `targets` 提供同组织 Agent 聊天目标；本计划中的 Agent 显式归属 IPC 未公开。
 
 1. **目录与组织只读键对齐。** 用 `agent.list.agentId` 对接 `org.agents.list.agentId`，保留 actor 作为路由/操作键；GUI 组织筛选和标签按 canonical `agentId` 查归属。先写失败测试，再改适配层并执行聚焦测试。

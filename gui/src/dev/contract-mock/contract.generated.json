@@ -2760,7 +2760,6 @@
                 "mode": "p2",
                 "preferredHarness": "claude",
                 "residentOrDsh": false,
-                "transferReceived": false,
                 "uri": "agent:acme:node-1:worker"
               }
             ],
@@ -2804,7 +2803,6 @@
                 "mode": "p2",
                 "preferredHarness": "claude",
                 "residentOrDsh": false,
-                "transferReceived": false,
                 "uri": "agent:acme:node-1:worker"
               }
             ],

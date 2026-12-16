@@ -424,16 +424,16 @@ def test_wired_binding_key_equates_only_an_id_uri_with_its_frozen_name_uri(
 
     app._routine_runtime_factory = factory
     try:
-        hosted = app.agents.create_transfer_hosted("tx", pinned_owner="alice")
         worker = app.agents.create("worker")
         app._start_runtime()
         key = wired[0].binding_key
-        local_name_uri = f"agent:{app.owner}:{app.node_id}:tx"
-        assert hosted.uri != local_name_uri
-        assert not same_binding(key, hosted.uri, local_name_uri)
-        assert not same_binding(key, local_name_uri, hosted.uri)
-        assert not same_binding(key, "tx", hosted.uri)
         worker_name_uri = f"agent:{app.owner}:{app.node_id}:worker"
+        foreign_name_uri = f"agent:alice:{app.node_id}:worker"
+        foreign_id_uri = f"agent:alice:{app.node_id}:{worker.agent_id}"
+        assert not same_binding(key, foreign_name_uri, worker_name_uri)
+        assert not same_binding(key, worker_name_uri, foreign_name_uri)
+        assert not same_binding(key, foreign_id_uri, worker.uri)
+        assert not same_binding(key, "worker", foreign_name_uri)
         assert same_binding(key, worker.uri, worker_name_uri) is True
         assert same_binding(key, "worker", worker_name_uri) is False
     finally:

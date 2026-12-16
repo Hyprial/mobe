@@ -1,5 +1,7 @@
 # 自驱 socialware:常驻 PAC routine + kanban 自驱(设计 + 实现规划)
 
+> **状态**　[声明式 workflow 统一编译到 PAC 图](../reference/decisions.md#d-pac)。旧编排概念稿由统一工作流契约取代。
+
 > 本文保留为设计历史。本集成分支的当前实现契约见
 > [PAC workflow unification](spec-pac-workflow-unification.md) 与
 > [命令和节点观察](../reference/workflow-node-observation.md)。合入集成分支不代表生产已升级。

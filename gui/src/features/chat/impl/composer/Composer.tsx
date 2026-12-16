@@ -16,7 +16,7 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { Button, IconButton } from '../../../../components/primitives';
+import { Button, IconButton, TruncatedText } from '../../../../components/primitives';
 import type { ChatActions, ChatComposerModel, ComposerSendOptions } from '../chat-view-model';
 import { parseRecapTags } from '../message/recap-model';
 import { MentionPopover } from './MentionPopover';
@@ -111,7 +111,7 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, onM
         <div className="chat-quote-chip" role="group" aria-label={`回复 ${model.quote.authorName}`}>
           <div className="chat-quote-chip__text">
             <span className="chat-quote-chip__author">回复 {model.quote.authorName}</span>
-            <span className="chat-quote-chip__excerpt">{model.quote.excerpt}</span>
+            <TruncatedText className="chat-quote-chip__excerpt">{model.quote.excerpt}</TruncatedText>
           </div>
           {onCancelQuote && <IconButton icon="x" label="取消引用" className="chat-quote-chip__cancel" onClick={onCancelQuote} />}
         </div>

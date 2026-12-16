@@ -81,8 +81,7 @@ daemon 复用官方 SDK 创建与既有配置写入；页面重开按接入名�
 共享/外部凭据保留，daemon 启动时恢复未结算删除，不重复执行平台停止。
 平台权限通过 `adapter.authorization.status` 在详情中独立读取；列表不逐应用查询。
 读取失败不能显示成没有权限，能力 ID 原样展示；此读取不发起授权或启动平台。
-平台身份表的用户行可显式调用 `identity.resolve` 查询绑定；有 unionId 用联合身份，
-否则用 adapter/openId。不对 App/bot 推断创建者，也不把仅出站绑定当已确认身份。
+平台身份表只呈现平台观测。旧账号绑定查询和配置已退役，不从 App、bot 或出站路由推断账号归属。
 Agent 平台绑定中的消息路由走 `adapter.routes.list/candidates/add/remove`，候选来自实际入站观测。
 写入携带读取所得 `expectedRevision`，默认项删除须明确 `clearDefault`；未知回包只读核对，
 保存成功与加载成功分开。预览数据只在 dev 中维护；pin 为入站绑定，route 为命名外发目标。

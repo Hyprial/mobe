@@ -1,5 +1,7 @@
 # WP2-B1 / WP2-B2 第二次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 分支：`wp2b/send-links`，worktree `/private/tmp/hf-wp2b-send-links`，HEAD `db9fa6f8d`
 - 返工区间：`1484449bd..db9fa6f8d`（`b038630e0` 先红测试，`c0260a5f6` 修复，`db9fa6f8d` 证据）
 - 依据：wp2b-acceptance-1 的「集成者补充（2026-10-15 09:xx）」3 条返工；wp2.md §2.4 第 2、6 步与 B5、B6；README 裁定 53/54/55/70

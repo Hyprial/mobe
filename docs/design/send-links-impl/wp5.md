@@ -1,5 +1,7 @@
 # WP5：载体改到 §8.1 契约（实施规格 v2：总览、WP5-A、WP5-D）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 版本：**v2，2026-10-14**。在 v1（`ae0d24bc5`）上并入 §9.4 集成者裁定（README 56–62）与 §11 评审（gpt-6.1-sol，阻断 B1–B9、建议 A1–A4）。评审项逐条落点见 §0.1；正文已是唯一执行依据，§11 原文只作记录。v2 同时把本包拆成四个子包（§1.1）。
 - 段：设计（claude / claude-opus-5-5）
 - 分支：`wp5/send-links`，base `refactor/org-structure-constrain`（WP0、WP1、WP7 已合；集成分支已有裁定 63）

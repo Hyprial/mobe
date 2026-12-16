@@ -9,11 +9,16 @@
 #   which only commands update; the registry rotation is not a command, so
 #   the helper refreshes the projection the way the actor does after a
 #   registry-level change.
-"""Same-name successor incarnations for daemon-application tests."""
+"""Agent incarnations and ownership boundaries for daemon tests."""
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import closing
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from mobe.identity import Agent, AgentRegistry
 
 
 def rotate_incarnation(app: Any, name: str) -> Any:
@@ -29,4 +34,18 @@ def rotate_incarnation(app: Any, name: str) -> Any:
     return rotated
 
 
-__all__ = ["rotate_incarnation"]
+def create_foreign_agent(registry: AgentRegistry, home: Path) -> Agent:
+    """Use another owner's registry to create an ordinary agent in the test database."""
+
+    from mobe.identity import AgentRegistry
+
+    with closing(AgentRegistry(
+        registry.database, owner="other-owner", machine=registry.machine, mobe_home=home,
+    )) as other:
+        agent = other.create("foreign")
+    assert agent.owner != registry.owner and agent.hosted_by is None
+    assert registry.require(agent.actor) == agent
+    return agent
+
+
+__all__ = ["create_foreign_agent", "rotate_incarnation"]

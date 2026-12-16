@@ -24,6 +24,7 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 )
 
@@ -885,4 +886,73 @@ func derivedClientPrivateForTest(t *testing.T, client, server keys.Material) key
 		t.Fatal(err)
 	}
 	return derived
+}
+
+func TestDMRequiresCurrentMembership(t *testing.T) {
+	device := func(id string) (keys.Material, membership.Member) {
+		m := keys.Material{ClientPrivate: key.NewNode(), ServerPrivate: key.NewNode()}
+		addr := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: m.ServerPublic()}, RegionID: 1}
+		return m, membership.Member{Owner: "display-" + id, DeviceID: id, MasterPublic: m.ClientPublic().String(), ServerPublic: m.ServerPublic().String(),
+			Address: string(addr.Addr()), State: "active", Revision: 1, ClientPublicByServer: map[string]string{}}
+	}
+	_, a := device("a")
+	material, b := device("b")
+	pin := membership.Authority{Owner: a.Owner, DeviceID: a.DeviceID, MasterPublic: a.MasterPublic, ServerPublic: a.ServerPublic, Address: a.Address, ControlPort: 7448}
+	self := membership.Sender{Owner: b.Owner, DeviceID: b.DeviceID, MasterPublic: b.MasterPublic, ServerPublic: b.ServerPublic, Address: b.Address}
+	m, err := membership.Open(filepath.Join(t.TempDir(), "state", "membership.json"), self, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	ctx := t.Context()
+	params, err := json.Marshal(membership.InitParams{OperationID: "init", TailnetID: "tn", Authority: pin, Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Execute(ctx, membership.Request{V: membership.ProtocolVersion, Op: "membership-init", RequestID: "init", Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	e := Engine{material: material, membership: m, deviceID: b.DeviceID}
+	c := keys.DMContext{TailnetID: "tn", SpaceID: "org", Revision: "r1", TailnetRevision: 1, Purpose: "receipt", PeerDeviceID: a.DeviceID,
+		PeerMasterPublic: a.MasterPublic, PeerServerPublic: a.ServerPublic, SelfMasterPublic: b.MasterPublic, SelfServerPublic: b.ServerPublic}
+	msg := keys.DMMessage{Binding: keys.DMBinding{SenderUID: "u.a", RecipientUID: "u.b", SenderDeviceID: "a", RecipientDeviceID: "b",
+		MessageID: "m", ConversationID: "c", Digest: strings.Repeat("a", 64)}}
+	check := func(stage string, allowed bool) {
+		t.Helper()
+		data, err := e.DirectMessage(ctx, "dm-seal", c, msg, keys.DMBox{})
+		if (err == nil) != allowed || (len(data) > 0) != allowed {
+			t.Fatalf("%s unexpected result: %v", stage, err)
+		}
+	}
+	check("down", false)
+	e.up = true
+	check("missing", false)
+	roster := membership.Roster{TailnetID: "tn", Authority: pin, Revision: 1, Members: []membership.Member{a, b}, LeaseSeconds: 300}
+	apply := func(start time.Time) {
+		t.Helper()
+		if err := m.ApplyRoster(roster, start); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(time.Now())
+	check("current", true)
+	c.PeerServerPublic = key.NewNode().Public().String()
+	check("wrong peer pin", false)
+	c.PeerServerPublic = a.ServerPublic
+	c.TailnetRevision++
+	check("future revision", false)
+	c.TailnetRevision--
+	apply(time.Now().Add(-membership.Lease - time.Second))
+	check("expired", false)
+	roster.Revision++
+	apply(time.Now())
+	check("old revision", false)
+	c.TailnetRevision = roster.Revision
+	check("renewed", true)
+	roster.Members[1].State = "tombstone"
+	roster.Members[1].Address = ""
+	roster.Revision++
+	c.TailnetRevision = roster.Revision
+	apply(time.Now())
+	check("revoked self", false)
 }

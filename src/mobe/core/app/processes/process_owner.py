@@ -559,6 +559,17 @@ class ProcessOwner:
 
 
 class StreamingProcessOwner(ProcessOwner):
+    def __init__(self, process, **options):
+        self._read_turn_ids = getattr(process, "active_delivery_ids", None)
+        super().__init__(process, **options)
+
+    def active_delivery_ids(self) -> tuple[str, ...]:
+        """Use the live turn projection without queuing I/O or polling cached status."""
+        with self._guard:
+            if self._closing or self._detached or not self._facts.running:
+                return ()
+        return self._read_turn_ids() if callable(self._read_turn_ids) else ()
+
     def enqueue(self, delivery):
         # These ports run on the outer bounded ProcessIoPort/result-scan lanes.
         # Their callers may observe a deadline, but this resource-moving I/O

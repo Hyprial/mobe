@@ -3,9 +3,7 @@
 - Date: 2026-10-28
 - Work package: A-02 (`2188b4ed-b5c5-4fe7-a9ba-d1fe9577a393`)
 - Branch: `refactor/a02-cli-composition`
-- Scope: public registration/DI and the single result output path; no move
-  business, no per-family migration, no new compatibility alias or test-only
-  re-export.
+- Scope includes registration, dependency injection and the single result output path.
 
 ## 1. Modules and lifecycle
 
@@ -26,7 +24,7 @@ app that command decorators already populate, exactly once. It rejects:
 An independent family test constructs `CliRuntime(app=typer.Typer(), ...)` and
 uses `add_registrar`/`add_family`; it does not call `build_app`.
 
-## 2. Minimal B/C usage
+## 2. Minimal usage
 
 A family exports a registrar; A's shared `registration.py` calls it with the
 live runtime and parent group. The family never imports `entry` and never uses
@@ -37,7 +35,6 @@ import typer
 from mobe.cli.output import CliResult
 from mobe.cli.runtime import CliRuntime
 
-
 def register_links(app: typer.Typer, runtime: CliRuntime) -> None:
     @app.command("list")
     def link_list(json_output: bool = typer.Option(False, "--json")) -> None:
@@ -45,7 +42,6 @@ def register_links(app: typer.Typer, runtime: CliRuntime) -> None:
             return CliResult(runtime.request("link.list", {}))
 
         runtime.execute(operation, json_output=json_output)
-
 
 # A-owned shared wiring:
 runtime.add_registrar(register_links, parent=link_app)
@@ -60,10 +56,7 @@ Rules:
 - `runtime.execute(operation, *, json_output, ...)` is the only result/error
   output path. `operation` returns `CliResult`, `CliStream` or a mapping as
   accepted by the existing output layer; a command must not write stdout.
-- Register only commands that have a real handler. A move command is wired in
-  the same B PR that supplies its handler; A-02 adds no placeholder.
-- B keeps move business, MethodSpec/handler ownership and the thin move CLI;
-  C migrates the remaining command groups. Both consume the same `CliRuntime`.
+- Register only commands that have a real handler.
 
 ## 3. Legacy service snapshot and tests
 
@@ -82,13 +75,9 @@ an explicitly assembled mutable instance:
   `tests/shell/cli/runtime/test_cli_composition.py`; C/DR-30 retires it by
   group.
 
-`transfer/runtime` and `transfer/move` keep their own registrar/dependency
-ownership. `parse_depends` is a module-level function in `transfer/move.py`;
-there is no second transfer callback namespace or test-only getter.
-
 ## 4. Verification hooks
 
-- `tests/shell/cli/runtime/test_cli_composition.py`: B/C-style registrar,
+- `tests/shell/cli/runtime/test_cli_composition.py`: registrar,
   injected request, live output boundary, composition lifecycle rejection,
   frozen legacy snapshot, no entry/command import in composition.
 - `tests/shell/cli/output/test_output_discipline.py`: command modules still do
@@ -99,5 +88,3 @@ there is no second transfer callback namespace or test-only getter.
   `intg/cli-command-surface@78d77e360`.
 - `tests/shell/entrypoints/test_shell_cli_entry.py`: installed entry delegates
   to the native Shell `main` and `__all__ == ["main"]`.
-- `tests/integration/transfer/commands/test_transfer_cli_structure.py`:
-  transfer commands use the registered tree and the owning `parse_depends`.

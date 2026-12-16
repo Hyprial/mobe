@@ -1,5 +1,7 @@
 # C1 后端契约审核说明（2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件给 backend owner 复核 C1a（launch/private/contract）使用。C1b
 （initialize/promotion/auth.logout）在 C1a 之后接续；正式 2727 包以 C1b 为门。
 

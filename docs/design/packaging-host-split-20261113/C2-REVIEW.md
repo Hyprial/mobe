@@ -1,5 +1,7 @@
 # C2 平台与 harness CLI 审核说明（2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件给 backend owner 复核 C2a+C2b 使用，排在 C1a/C1b 之后。
 
 ## 1. 分支与提交

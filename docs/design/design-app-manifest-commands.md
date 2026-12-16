@@ -1,5 +1,7 @@
 # App manifest 扩展:命令挂载(H3)+ 事件订阅(H1/H2)
 
+> **状态**　[旧应用安装、manifest 命令挂载及升级](../reference/decisions.md#d-socialware)。原应用安装和命令挂载方案已退役。
+
 > **已退役（2026-10-03，Allen 裁决；2026-10-13 命令面更新）：代码已删除，现行占位
 > `mobe socialware install` 返回 `COMING_SOON`；旧一级 `mobe install` 已删除。**
 > 命令挂载（`discover_mounts` / `_mount_app_commands`）随整套应用安装体系一并删除；

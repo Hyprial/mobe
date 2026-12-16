@@ -1,5 +1,7 @@
 # mobe Python 全栈重写设计稿 v1
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 - 日期:2026-08-07
 - 作者:hq-adjutant(经 Allen 四问 grill 裁决后成稿)
 - 状态:待 Allen 终审

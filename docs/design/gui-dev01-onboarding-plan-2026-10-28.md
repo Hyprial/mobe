@@ -1,5 +1,7 @@
 # GUI dev-01 首次使用设计基线（2026-10-28）
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 状态：任务 A 设计盘点与基线固定。本文只记录设计结论和实现边界，不修改产品代码，不代表真实账号、模型或聊天已经接通。
 
 > **S2d 状态说明（2026-11-22）**：首启中的固定 Squire 步骤、`prepareSquire`、`SquireIdentityStore` 与 `name-frozen` 分支已于 S2d 移除；现行首启采用四步流 `account → device → 普通 Agent 运行配置 → conversation`。下文保留 2026-10-28 基线盘点记录。

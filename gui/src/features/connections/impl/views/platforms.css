@@ -66,17 +66,11 @@
   font-size: var(--ui-text-md);
   font-weight: var(--ui-weight-semibold);
   color: var(--ui-ink-1);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .platform-row__subtitle {
   font-size: var(--ui-text-xs);
   color: var(--ui-ink-3);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .platform-row__end {

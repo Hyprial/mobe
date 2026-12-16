@@ -1,5 +1,7 @@
 # daemon request legacy 方法去向审计（WIR-4）
 
+> **状态**　[旧 provider-key 写入、授权、撤销、状态与登出](../reference/decisions.md#d-provider-key)。旧 provider-key 入口清单已变更，不能据此恢复请求。
+
 日期：2026-12-09。范围：`intg/gui-rework@351c0b87c` 的 220 个 MethodSpec。本文只做去向审计，不删除代码；删除按 owner 批准的 family 另开 PR。
 
 ## 1. 全集分解

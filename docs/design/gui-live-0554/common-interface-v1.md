@@ -1,5 +1,7 @@
 # 公共接口 v1：四线并行开发入口
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 实现入口：`gui/src/app/backend/index.ts`。本包只交付内部注入接口和连接代际保护，
 不启动宿主、不修改普通 App、不宣称 live/首次登录/wheel 已可用。运行时装配另包交付。
 

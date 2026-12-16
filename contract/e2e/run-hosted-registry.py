@@ -271,10 +271,6 @@ def _run_bootstrap():
             except Exception:
                 pass
     _at01_note('imports-done')
-    if os.environ.get('AT01_TEST_ORG_REGISTRY') == '1':
-        from tests.support.org_registry_claim import registry_claim_fixture
-
-        registry_claim_fixture().start()
     import mobe.cli
     _at01_note('cli-main')
     mobe.cli.main()
@@ -485,7 +481,7 @@ def after_p4(old):
     2026-11-03.md §2.4; registry/naming id_form.py and ensure_naming_schema);
     every other column, row and home file stays byte-identical.
     - agents: a name-form uri becomes agent:<its owner>:<its node>:<derived id>
-      (a hosted row keeps its pinned owner); agent_id is stamped, display_name NULL.
+      (retired authorities keep their original URI). IDs are stamped, display_name stays NULL.
     - agent_secret_grants, retired_session_refs: agent_id stamped; a live
       incarnation's retired refs follow its uri. Legacy grants gain exactly
       route_required=0; all existing grant columns remain unchanged.
@@ -518,7 +514,7 @@ def after_p4(old):
     for agent in new["rows"]["agents"]:
         old_uri, token = agent[agents["uri"]], agent[agents["entity_token"]]
         owner, node, name = old_uri.removeprefix("agent:").split(":")
-        if name.startswith("a."):
+        if name.startswith("a.") or agent[agents["hosted_by"]] is not None:
             continue
         agent[agents["uri"]] = uri = f"agent:{owner}:{node}:{agent_id_for(token)}"
         record = records.get(f"agent-record:{agent[agents['actor']]}")
@@ -584,7 +580,6 @@ def seed(root):
 
 
 class Scenario:
-    uses_org_fixture = False
 
     def __init__(self, root, production_socket):
         self.root, self.process, self.generation = root, None, 0
@@ -637,8 +632,6 @@ class Scenario:
             AT01_TIMING_EVIDENCE=str(timing_path),
             AT01_PROBE_EVIDENCE=str(self.root / (label + "-probe.jsonl")),
         )
-        if self.uses_org_fixture and env["AT01_SOURCE"] == str(ROOT):
-            env["AT01_TEST_ORG_REGISTRY"] = "1"
         timeout_seconds = float(self.env.get("AT01_READINESS_TIMEOUT_SECONDS", "45"))
         attempt = {"label": label, "tree": self.env.get("AT01_SOURCE"), "budgetSeconds": timeout_seconds,
                    "startedUtc": utc_now(), "status": None, "observedUtc": None, "elapsedSeconds": None,
@@ -859,17 +852,6 @@ class Scenario:
         if ok is not None:
             assert answer.get("ok") is ok, answer
         return answer
-
-    def ensure_org_space(self, actor, prefix="hosted", timeout=30.0):
-        """Create one org space and return its directory space id."""
-
-        name = f"group-{prefix}-{uuid.uuid4().hex[:8]}"
-        created = self.cli("org", "create", name, ok=None)
-        space_id = created.get("spaceId", created.get("space_id"))
-        if not isinstance(space_id, str) or not space_id:
-            raise AssertionError(f"org create returned no space id: {created}")
-        self.cli("org", "acl", "grant", created["org"], actor)
-        return space_id
 
     def _record_command(self, entry):
         self.commands.append(entry)

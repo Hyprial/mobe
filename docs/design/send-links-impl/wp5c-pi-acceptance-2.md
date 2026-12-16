@@ -1,5 +1,7 @@
 # WP5-C pi attach 第二次验收（opus，2026-10-15）：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 分支 wp5c-pi/send-links，HEAD f71025a27；第一次验收 a4c6c4213（REJECTED，5 项返工）之后提交 55c604a4d（红测试 + 恢复测试 + 两条守护）→ ff9b38345（修复）→ f71025a27（证据追加）。开始时 git status 干净。全部命令经 uv run 使用 worktree 自带 .venv。
 
 结论：返工 5 项全部完成，丢失唤醒已修且有确定性红绿测试；第一次验收的 PASS 项无回归。唯一新偏差是为压到 800 行把 sendHeadReport 的三元合成一行，使 wp5c §7.4 的按行计数从 2 变成 1（字面量仍恰 2 个），按裁定 75 记为偏差，由集成者在合并时还原（见下）。

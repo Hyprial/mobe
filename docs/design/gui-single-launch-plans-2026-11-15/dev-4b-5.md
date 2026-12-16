@@ -1,5 +1,7 @@
 # PR 4b + PR 5 plan — `--with-dev-tools` and `--live-source`
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 - Base read: `dev` @ `9932b2b63` (`forgejo/dev-f`). Date 2026-11-15. Planning only; nothing in a repository worktree was changed.
 - Authority: `docs/design/gui-single-launch-2026-11-14.md` (§3, §4.2, §5, §7, §7a), the owner decisions in the task, `docs/design/gui-single-launch-plans-2026-11-15/host-2-3.md` (host line), `contract/gui-session/README.md` (v1).
 - Measured facts are marked **[M]**. Everything else is read from source at the cited line (paths are relative to the repository root on the base commit; `h2b:` means the unmerged PR 2b worktree the h2b worktree @ `b27b95739`).

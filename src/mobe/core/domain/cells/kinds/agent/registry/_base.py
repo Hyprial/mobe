@@ -54,10 +54,9 @@ Deliberately absent from :class:`Agent`:
     Liveness is runtime state for one daemon generation, so it lives in
     :mod:`mobe.core.domain.cells.kinds.agent.state.liveness`, never on the persisted record.
 
-The host-invite deletion (owner ruling round 2, 2026-11-21) deliberately leaves
-fresh and existing database CHECK constraints unchanged. The stored
-``'host-invite'`` value has no writer but remains valid on reads and rebuilds,
-so legacy rows load, list, and survive without a schema migration.
+No hosted authority is accepted. Any previously hosted row reserves its
+stored name and token. Directory projections omit it, and a direct
+registry read raises RetiredHostingError.
 """
 _LOG = logging.getLogger(__name__)
 def _uri() -> Any:
@@ -77,11 +76,17 @@ RETIRED_SESSION_REF_RETENTION_MS = int(CHANNEL_LIVENESS_TTL_SECONDS * 1000) * 43
 # takeovers consume this budget. 256 therefore covers roughly one new terminal
 # per working day for a year while keeping every Agent incarnation bounded.
 AGENT_SESSION_REF_HISTORY_LIMIT = 256
-HOSTED_BY_VALUES = ("transfer-receive", "host-invite")
+HOSTED_BY_VALUES: tuple[str, ...] = ()
+
 class AgentError(RuntimeError):
     """Base class for every agent-registry failure, carrying an IPC code."""
 
     code = "AGENT_ERROR"
+
+class RetiredHostingError(AgentError):
+    code = ipc_errors.INVALID_ARGUMENT
+
+
 class AgentExistsError(AgentError):
     """Decision A1: a second agent may never claim a name already in use."""
 
@@ -257,8 +262,10 @@ class Agent:
     display_name: str | None = None
 
     def __post_init__(self) -> None:
-        if self.hosted_by not in (None, *HOSTED_BY_VALUES):
-            raise AgentError(f"invalid hosting authority: {self.hosted_by!r}")
+        if self.hosted_by is not None:
+            raise RetiredHostingError(
+                f"agent {self.actor!r} has a retired hosting authority"
+            )
         object.__setattr__(self, "capabilities", normalize_capabilities(self.capabilities))
         object.__setattr__(self, "config", normalize_agent_config(self.config))
         object.__setattr__(
@@ -467,7 +474,7 @@ class HandoverNotice:
         }
 _HOSTED_BY_ALTER = (
     "ALTER TABLE agents ADD COLUMN hosted_by TEXT DEFAULT NULL "
-    "CHECK (hosted_by IN ('transfer-receive', 'host-invite'))"
+    "CHECK (hosted_by IS NULL)"
 )
 _AGENTS_TABLE_DDL = """CREATE TABLE IF NOT EXISTS __TABLE_NAME__ (
     actor TEXT PRIMARY KEY,
@@ -647,24 +654,13 @@ def _rebuild_agents_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         "ALTER TABLE agents_entity_migrated RENAME TO agents"
     )
-    # The renamed table gets hosted_by from the same single ALTER the
-    # fresh-database path uses, then prior hosting values are restored by
-    # primary key (never by iterating a live cursor).
-    connection.execute(_HOSTED_BY_ALTER)
-    connection.executemany(
-        "UPDATE agents SET hosted_by = ? WHERE actor = ?", hosted_values
-    )
-def _hosted_check_needs_rebuild(
-    connection: sqlite3.Connection, columns: Mapping[str, sqlite3.Row],
-) -> bool:
-    # A missing column can use ALTER. An existing CHECK cannot: in particular,
-    # modern databases already have NOT NULL tokens but only two hosting values.
-    if "hosted_by" not in columns:
-        return False
-    row = connection.execute(
-        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'"
-    ).fetchone()
-    return row is not None and "'host-invite'" not in str(row["sql"])
+    if hosted_values:
+        connection.execute("ALTER TABLE agents ADD COLUMN hosted_by TEXT DEFAULT NULL")
+        connection.executemany(
+            "UPDATE agents SET hosted_by = ? WHERE actor = ?", hosted_values
+        )
+    else:
+        connection.execute(_HOSTED_BY_ALTER)
 def _connect(database: Path) -> sqlite3.Connection:
     """Open the agents database with the repo's established sqlite settings.
 
@@ -707,10 +703,7 @@ def _connect(database: Path) -> sqlite3.Connection:
             row["name"]: row for row in connection.execute("PRAGMA table_info(agents)")
         }
         token_column = columns.get("entity_token")
-        if (
-            token_column is not None and int(token_column["notnull"])
-            and not _hosted_check_needs_rebuild(connection, columns)
-        ):
+        if token_column is not None and int(token_column["notnull"]):
             if "config" not in columns:
                 connection.execute("ALTER TABLE agents ADD COLUMN config TEXT DEFAULT NULL")
             if "last_active_at_ms" not in columns:
@@ -724,17 +717,12 @@ def _connect(database: Path) -> sqlite3.Connection:
             connection.rollback()
             connection.execute("PRAGMA foreign_keys=OFF")
             connection.execute("BEGIN IMMEDIATE")
-            # Re-read under the write lock: another process may have rebuilt
-            # the table between the two transactions.
             columns = {
                 row["name"]: row
                 for row in connection.execute("PRAGMA table_info(agents)")
             }
             token_column = columns.get("entity_token")
-            if (
-                token_column is None or not int(token_column["notnull"])
-                or _hosted_check_needs_rebuild(connection, columns)
-            ):
+            if token_column is None or not int(token_column["notnull"]):
                 _rebuild_agents_table(connection)
             else:
                 if "config" not in columns:
@@ -830,7 +818,7 @@ def _connect(database: Path) -> sqlite3.Connection:
             "CREATE TABLE IF NOT EXISTS agent_grant_journal ("
             "seq INTEGER PRIMARY KEY AUTOINCREMENT, at_ms INTEGER NOT NULL, "
             "actor TEXT NOT NULL, entity_token TEXT NOT NULL, "
-            "action TEXT NOT NULL CHECK (action IN ('host-invite','grant','revoke')), "
+            "action TEXT NOT NULL CHECK (action IN ('grant','revoke')), "
             "grant_id TEXT NOT NULL, capability TEXT, scope TEXT, "
             "\"by\" TEXT NOT NULL, revision INTEGER, note TEXT)"
         )

@@ -112,7 +112,3 @@ uv run python contract/e2e/run-cc-tui-worker.py --attended
 - The old TUI pane is stopped and CC reports its MCP child exited cleanly before
   the offline delivery; restarting overwrites any stale recovery metadata with
   a fresh fenced identity and signals that pending work.
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-agent→agent 段在硬切后需要可写组织空间（单节点建 `group-` 空间并等 orgAvailable，跨节点 invite+join）。本条为前置说明；该跑者本轮未改造（记 UNKNOWN，不报通过）。

@@ -1,5 +1,7 @@
 # GUI 设置页 user/org 收敛实施规格
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 日期：2026-11-09
 容器：`intg/gui-setting-fix-109` → `dev`
 初始基线：`e70333d9f5568bd027e8707c9565b82692b1d992`；后续已合并 deep-module 改造及 `dev` 的 `59b62d98a2963f6bed4cab0daffc79fc57c837c0`。

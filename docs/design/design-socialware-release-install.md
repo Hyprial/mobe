@@ -1,5 +1,7 @@
 # 设计:socialware 安装改走 release 制品(公网可用、无需 token)
 
+> **状态**　[旧应用安装、manifest 命令挂载及升级](../reference/decisions.md#d-socialware)。原应用安装和命令挂载方案已退役。
+
 > **已退役（2026-10-03，Allen 裁决；2026-10-13 命令面更新）：代码已删除，现行占位
 > `mobe socialware install` 返回 `COMING_SOON`；旧一级 `mobe install` 已删除。**
 > 整套应用安装体系（catalog、制品下载、manifest、receipt、legacy git 安装、命令挂载、升级）

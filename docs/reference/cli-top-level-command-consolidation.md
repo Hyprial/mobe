@@ -34,26 +34,22 @@
    净增 26 个一级：新增 27 个，退役 1 个（`channel`）。
 2. **上次建议几乎只落地了“修清单”这一类**：`channel` 已退役（但走的是直接删除，没有走
    deprecation 周期）、`help` 改为由 Typer 注册树生成并有 `cli-help-inventory` CI 门、`squire`
-   重复注册已消除。其余 A–J 全部未做，且有四项变得更重：`service` 帮助文案变成更误导的
+   重复注册已消除。其余 A–J 全部未做，且有三项变得更重：`service` 帮助文案变成更误导的
    “Manage the daemon service lifecycle”；`autoupdate` 新增 `restart`；`mcp` 新增隐藏
-   `claude-turn-ended`（且已无产品内调用者）；隐藏 `transfer-*` 从 3 个变成 5 个。
-3. **本轮最大的新问题是迁移域铺满一级**：`transfer` 是叶子命令，同时一级还有 13 个
-   `transfer-*` 名字（7 个可见 bundle/credential 叶子、5 个隐藏远端协议叶子、1 个
-   `transfer-runtime` 组），即 14/59 个一级入口属于同一个领域。
+   `claude-turn-ended`（且已无产品内调用者）。
 4. **daemon 生命周期入口分散在 8 处**：`init`、`daemon run|stop`、`service`、`restart`、
    `autoupdate restart`、`upgrade`（可能重启）、`ps`（状态）；而 `start/down` 管的是 connector，
    不是 daemon，名字却最像 daemon 生命周期。
 5. **新出现的“内部业务/原型”一级**：`grants-check`、`grants-visibility` 是 AT09/AT10 决策核心的
-   纯本地求值器（不读真实 grant 台账），仓内只有测试与设计文档调用；`transfer-credential-*` 的
-   help 自称 prototype 却是可见一级。
+   纯本地求值器（不读真实 grant 台账），仓内只有测试与设计文档调用。
 6. **Allen 2026-09-23 的 PAC 裁决是可复用的先例**：PAC 是基础概念、不是一级命令，`mobe pac`
    直接移除、无 alias、无隐藏注册，并有测试守护（`ccd1ddc6`，
    `tests/shell/cli/presentation/test_cli_top_level_concepts.py:21-29`）。同一裁决把 `workflow`
    与 `routine` 明确为 PAC 的两个操作入口，上次的 `automation workflow|routine` 包装建议因此作废。
-7. 排序后的新建议（详见第 5、6 节）：① transfer 家族收进 `transfer` 组；② `grants-*` 下沉到
+7. 排序后的新建议（详见第 5、6 节）：`grants-*` 下沉到
    `agent`；③ `service` 退役并修正仍在发给用户的文案；④ `autoupdate` 收进 `upgrade`
    （`status/apply`）、`restart` 归入 `daemon`；⑤ 消息观察面收进 `delivery`；⑥ `lark-auth`、
-   `mcp`、隐藏 transfer、`autoupdate run` 内部化（调用者是程序生成的 argv，最后做）。
+   `mcp`、`autoupdate run` 内部化（调用者是程序生成的 argv，最后做）。
    退役策略已由 Allen 裁决为一律直接删除、不支持从旧版本迁移（见 4.3）。
 
 ## 2. 证据口径
@@ -106,14 +102,14 @@
 |---|---|---|---|---|
 | `login` | 可见 | 以 OIDC device flow 登录本 home 的用户身份并生成设备 key（`cc/setup/login.py:18`，`c2a73dff` 2026-09-04 引入） | 人；`skills/mobe-ops/SKILL.md:61-62`、`.agents/skills/mobe-e2e/SKILL.md:150`；`contract/migration/drill-run.py`。原 desktop 账户窗口所用的 Python 模块（`desktop_network.py`）已删除，从来不是 CLI argv | **仓内调用证据** |
 | `help` | 可见 | 由 Typer 注册树生成一级清单，含“Hidden commands (internal)”段（`cc/observe/meta.py:52`，`shell/impl/cli/inventory.py:20-57`） | `contract/cli-blackbox/run.py:155-161`（sealed schema 要求清单含 `mobe service`）；CI `cli-help-inventory`（`.github/workflows/gate-python.yml:32,128` → `scripts/verify/check_cli_help_inventory.py`） | **仓内调用证据**；CI 硬门 |
-| `version` | 可见 | 本地包版本、安装 revision、update source（`cc/observe/meta.py:70`） | E2E-005 `contract/e2e/run-uv-install-flow.py`、`cli-blackbox`、`daemon/impl/autoupdate/alert.py` 文案、`scripts/build/docker/build-worker-image.sh` | **仓内调用证据** |
+| `version` | 可见 | 本地包版本、安装 revision、update source（`cc/observe/meta.py:70`） | E2E-005 `contract/e2e/run-uv-install-flow.py`、`cli-blackbox`、`daemon/impl/autoupdate/alert.py` 文案 | **仓内调用证据** |
 | `install` | 可见 | 已退役占位：接受并忽略一切参数，恒失败 `COMING_SOON`、退出 1（`cc/lifecycle/install.py:18-40`）；Allen 2026-10-03 裁决保留名字 | `skills/mobe-ops/SKILL.md:76-77` 记载占位语义；`gui-workflow`、`mobe-e2e` skill 提及 | **代码确认**：无业务效果 |
-| `ps` | 可见 | daemon、managed connector、adapter、interactive session 概览（`cc/observe/status.py:17`） | 约 30 个 contract 文件（如 `contract/e2e/_daemon_runner.py`）；`daemon/impl/transfer/execution/container.py`；skills。desktop 用的是 IPC `ps`（`desktop/src-tauri/src/runtime/daemon.rs:22`），不是 CLI | **仓内调用证据** |
+| `ps` | 可见 | daemon、managed connector、adapter、interactive session 概览（`cc/observe/status.py:17`） | 约 30 个 contract 文件（如 `contract/e2e/_daemon_runner.py`）；skills。desktop 用的是 IPC `ps`（`desktop/src-tauri/src/runtime/daemon.rs:22`），不是 CLI | **仓内调用证据** |
 | `top` | 可见 | agent 是否在工作：turn、队列、verdict、资源与额度（`cc/observe/status.py:464`）；数据层已与 `targets` 同源（`94f0995e`） | 人；只发现测试 | **仓内调用证据**（仅测试） |
 | `doctor` | 可见 | 只读健康检查（`cc/observe/doctor.py:951`） | `cli-blackbox`、E2E-010 文档、`mobe-ops`/`mobe-e2e` skill | **仓内调用证据** |
 | `worktrees` | 可见 | 只读检查本机 git worktree 遗留工作信号（`cc/observe/worktrees.py:476`，`d4cd9720` 2026-09-28） | `skills/mobe-ops/SKILL.md:128`；测试 | **仓内调用证据**（skill + 测试） |
 | `targets` | 可见 | 列出可投递 target（`cc/observe/overview.py:144`） | 约 10 个 contract runner；`squire/SKILL-template.md:89`；pi mobe TS | **仓内调用证据** |
-| `hosts` | 可见 | 网络上宣告的 node，仅在线状态（`cc/observe/overview.py:184`） | `cli-blackbox/run.py:515`、`run-dual-instance-roundtrip.py:52`、`run-peer-restart-relearn.py:597`、`_two_machine/local.py`。transfer orchestrator 用的是 IPC `hosts`（`daemon/impl/transfer/orchestrator.py:84,284`），不是 CLI | **仓内调用证据** |
+| `hosts` | 可见 | 网络上宣告的 node，仅在线状态（`cc/observe/overview.py:184`） | `cli-blackbox/run.py:515`、`run-dual-instance-roundtrip.py:52`、`run-peer-restart-relearn.py:597`、`_two_machine/local.py` | **仓内调用证据** |
 | `send` | 可见 | 经 daemon 发文本/附件（`cc/messaging.py:58`） | 约 26 个 contract 文件；`squire/SKILL-template.md:24-28` | **仓内调用证据** |
 | `ack` | 可见 | 以 actor 身份确认、不回复（`cc/messaging.py:130`） | 约 16 个 contract 文件；`mobe-workflow` skill | **仓内调用证据** |
 | `reply` | 可见 | 回复一条待处理消息并在持久接收后 ack（`cc/messaging.py:156`，`81d601dc` 2026-09-28） | 只发现测试 | **未发现外部调用者** |
@@ -126,19 +122,6 @@
 | `grants-visibility` | 可见 | AT09：对给定 caller 求值 see-actors/send-to（`cc/agents/grants.py:90`，`b2fb0c6b` 2026-09-30） | 只有 `tests/identity/capabilities/test_grant_visibility.py` | **代码确认**；**未发现外部调用者** |
 | `start` | 可见 | 启动/绑定 claude、pi、codex、dsh、jev、user-proxy；支持 `--tier`（`cc/start.py:20-27`） | 约 16 个 contract 文件；skills | **仓内调用证据** |
 | `down` | 可见 | 停止并注销一个或全部 managed connector（`cc/lifecycle/down.py:14`） | 约 11 个 contract 文件（`_harness_lifecycle/phases/recovery.py` 等） | **仓内调用证据** |
-| `transfer` | 可见 | 叶子：经 SSH 冷迁移 managed headless worker，strict resume 失败即回滚（`cc/transfer/session.py:17`） | 人；测试；`--to` 帮助现要求取自 `mobe host list` 的 nodeId | **仓内调用证据**（测试） |
-| `transfer-bundle-export` | 可见 | AT06：把 agent home 打成 transfer bundle（`cc/transfer/bundle.py:15`，`f32b2533` 2026-09-30） | 测试 | **未发现外部调用者** |
-| `transfer-bundle-validate` | 可见 | AT06：接收前校验 bundle（`cc/transfer/bundle.py:136`） | 测试；`docs/guides/transfer-at12-cross-machine-runbook.md:48` | **仓内调用证据**（runbook） |
-| `transfer-bundle-receive` | 可见 | AT07：把已校验 bundle 落到目标 home（`cc/transfer/bundle.py:198`，`e2dbb58e`） | 测试；runbook:48 | **仓内调用证据**（runbook） |
-| `transfer-bundle-land` | 可见 | AT07：把收到的 bundle 落为本节点 agent，走 IPC `transfer.land`（`cc/transfer/bundle.py:246,286`） | 测试 | **未发现外部调用者** |
-| `transfer-credential-seal` | 可见 | AT06 凭据信封封装，help 自称 prototype（`cc/transfer/credentials.py:15`，`3e0ac8fc`） | 测试 | **未发现外部调用者** |
-| `transfer-credential-open` | 可见 | 打开凭据信封，prototype（`cc/transfer/credentials.py:130`） | 测试 | **未发现外部调用者** |
-| `transfer-bundle-complete` | 可见 | AT11：按身份 fence 清理源端，可续跑（`cc/transfer/bundle.py:298`，`887fdca5`） | 测试 | **未发现外部调用者** |
-| `transfer-precheck` | **隐藏** | 目标端准入检查（`cc/transfer/session.py:176`） | orchestrator 生成 argv（`daemon/impl/transfer/orchestrator.py:373`）；测试 | **内部调用已确认** |
-| `transfer-receive` | **隐藏** | 目标端经 stdin 接收 payload 并 strict resume（`cc/transfer/session.py:198`） | `orchestrator.py:547`、`execution/ssh.py:124`；`contract/e2e/run-hosted-transfer.py:158` 直接调用；E2E-019 文档 | **内部调用已确认**；且 `hosted_by='transfer-receive'` 是持久化 CHECK 值（`identity/impl/agents/registry/_base.py:69,403`） |
-| `transfer-cred-stage` | **隐藏** | 目标端准备/封存凭据暂存目录（`cc/transfer/session.py:232`） | `orchestrator.py:450,473` | **内部调用已确认** |
-| `transfer-container-home` | **隐藏** | 目标端创建 per-worker 容器 home（`cc/transfer/session.py:286`） | `orchestrator.py:491` | **内部调用已确认** |
-| `transfer-session-path` | **隐藏** | 目标端解析/创建 session file 路径（`cc/transfer/session.py:311`） | `orchestrator.py:624` | **内部调用已确认** |
 | `upgrade` | 可见 | 从官方 release 用 uv 升级，必要时重启或记录 pending restart（`cc/lifecycle/upgrade.py:901`） | E2E-005/010 runner；skills；alert 文案 | **仓内调用证据** |
 | `restart` | 可见 | 安全停启 daemon，报告被打断的 turn；有 pending 自动升级时一并确认并清除（`cc/lifecycle/restart.py:205-326`，`e0660b07` 2026-09-25） | `contract/e2e/run-cli-restart.py` | **仓内调用证据** |
 | `gui` | 可见 | 叶子但带位置动词 start/status/stop/upgrade；2026-10-27 起所有动作返回 `GUI_UNAVAILABLE`（退出 1），不再安装/解包/管理旧 GUI | 上文为 2026-10-04 历史盘点；旧 desktop 调用路径已随退场删除。当前失败封闭行为由 CLI 测试覆盖，恢复见退场台账 | **当前实现；历史证据仅对照** |
@@ -157,7 +140,6 @@
 | `fs` | 可见组 | 27 个扁平叶子：`spaces/create/ls/resolve/read/write/mkdir/mv/rm/history/watch/import/export/invite/remove-member/members/join/web/trash/restore/status/serve/checkout/purge-plan/purge/purge-status/unban`（`cc/orgfs/fs.py:16`，`4b12093c` 2026-09-26） | Squire template（`fs ls/read/write`）；`run-tailcat-org-invite-join.py:282-301`、`run-orgfs-forwarding-redial.py` | **仓内调用证据** |
 | `profile` | 可见组 | `list/show/use/create`：网络 profile 即 home 选择（`cc/config/profile.py:71-176`） | `.agents/skills/mobe-e2e/SKILL.md:49`；guides | **仓内调用证据** |
 | `network` | 可见组 | `expose/unexpose/exposures/peer-key`（`cc/config/network.py:15-92`，`f44d1e18` 2026-09-28） | `mobe-ops` SKILL:50；测试 | **仓内调用证据**（skill） |
-| `transfer-runtime` | 可见组 | `downgrade-state`、`probe`：smolvm 映射预检与离线回滚准备（`cc/transfer/runtime.py:10`，`entry.py:270-274`，`c54cd90f`） | `mobe-ops` SKILL:177,183；测试 | **仓内调用证据**（skill） |
 | `workflow` | 可见组 | 12 叶：`plan/run/status/list/inspect/cancel/events/context/reset/complete/fail/gc`；6 个三级组：`history list/status`、`overview show/publish`、`missions collect/finish/check`、`worker stop/restart`、`notify resend`、`migration status`（`cc/routines/workflow.py:31-53`） | `run-pac-graph-slice.py` 等 8 个 runner；`mobe-workflow` SKILL:52-56；Squire template:120-151（missions） | **仓内调用证据** |
 | `dispatch` | 可见组 | 只有 `matrix`（只读，`--probe` 诊断）（`cc/routines/dispatch.py:16`） | `mobe-workflow` SKILL:172；`mobe-ops` SKILL:71-72 | **仓内调用证据**（skill） |
 | `routine` | 可见组 | `plan/add/list/status/rm/set/pause/resume`；`templates [show]`（组带 callback）（`cc/routines/routine.py:22-29`） | `run-selfdrive-routine.py` 等 4 个 runner；`mobe-workflow` skill | **仓内调用证据** |
@@ -168,7 +150,7 @@
 
 以下用法仍可能看不见：f-string/数组拼装/模板/desired-state 中生成的命令；仓外 skill、
 cron/systemd/launchd 与个人脚本；旧版本 daemon 生成、新版本 CLI 执行的混合版本 argv（`autoupdate run`
-和隐藏 `transfer-*` 恰是这种形态）；人工终端与 agent 会话内的临时命令。另外 argv 扫描按字面量
+ 就是这种形态）；人工终端与 agent 会话内的临时命令。另外 argv 扫描按字面量
 匹配，`"agent"`、`"user"` 这类常见词会混入非 CLI 命中，表中只引用人工核对过的位置。
 
 因此“只发现测试”只写成**未发现外部调用者**，不写成“没人用”。
@@ -189,9 +171,8 @@ warning → hide → usage gate → remove 周期**没有执行**，是直接删
 
 - 本轮命令调整一律**直接删除**旧写法：不留 alias、不留隐藏注册、不做 deprecation 周期，也不做
   运行时调用计数。
-- **没有例外**，包括由程序生成、跨版本调用的入口（`mcp ...`、隐藏 `transfer-*`、`autoupdate run`）。
-- 本轮是 breaking change，**不支持从旧版本迁移**：不保证新旧版本混跑（例如新版 source 向旧版
-  target 发起 transfer），也不保证旧版本留下的 MCP 配置、desired state 中的旧 argv 继续可用。
+- **没有例外**，包括由程序生成、跨版本调用的入口（`mcp ...`、`autoupdate run`）。
+- 本轮不保证新旧版本混跑，也不保证旧版本留下的 MCP 配置和 desired state 中的旧 argv 继续可用。
 - 迁移保护因此只剩一条：**改名的同一个提交里，更新仓内所有调用者**（argv 生成器、hook 与
   launcher、skills、SKILL 模板、用户可见文案、contract runner、测试、冻结基线），并加回退守护测试
   （沿用 `test_retired_surface.py`、`test_cli_top_level_concepts.py` 的做法）。
@@ -210,7 +191,6 @@ warning → hide → usage gate → remove 周期**没有执行**，是直接删
 | F `agent` 不并入 `start/down` | **维持** | `agent` 已扩到 11 叶 + 3 个三级组，仍与 runtime binding 分开 |
 | G `lark-auth` → `adapter user-auth` | **已做** | R9 已删除旧一级入口，并同步 runner 与人工完成提示 |
 | H `mcp` 内部化 | **未做**，面变大 | 新增隐藏 `claude-turn-ended`（`cc/adapters/mcp.py:84`，`17730bc5` 2026-09-30），同日即被 stdlib 模块 `mobe.core.app.turn_pulse` 取代为 Stop hook（`cb3d004a`），仓内只剩测试调用 |
-| I 隐藏 `transfer-*` → `transfer internal` | **未做**，面变大 | 隐藏一级从 3 个增至 5 个（新增 `cred-stage`、`container-home`），另有 7 个可见 bundle/credential 一级 |
 | J `daemon run` / `autoupdate run` 保留 | **维持** | `daemon run` 新增 desktop 调用者（`runtime/boot.rs:235`） |
 | K 退役 `channel` | **已做**（直接删除） | 见 4.1 |
 | L `service` 名不副实 | **未做** | 同 D |
@@ -229,36 +209,6 @@ warning → hide → usage gate → remove 周期**没有执行**，是直接删
 最低迁移保护。
 
 ### 5.1 同类功能不要有多个一级 command
-
-#### O. transfer 家族 14 个一级 → 一个 `transfer` 组（新，优先级最高）
-
-目标形态：
-
-```text
-mobe transfer move <name> --to <node>             # 现叶子 `transfer` 的冷迁移
-mobe transfer bundle export|validate|receive|land|complete
-mobe transfer credential seal|open                 # prototype，先隐藏
-mobe transfer runtime probe|downgrade-state
-mobe transfer internal precheck|receive|cred-stage|container-home|session-path   # 隐藏
-```
-
-原因：14/59 个一级入口属于同一个迁移域，且 AT06/07/11 bundle 流程是按步骤编号的一组动作，天然是
-二级资源。现在的扁平拼写同时违反方向 1（同域多个一级）和方向 2（远端协议与原型暴露在一级）。
-
-难点：`transfer` 现在是带位置参数 `<name>` 的叶子。改为组后，旧写法 `mobe transfer <name> --to`
-只能靠组 callback 兜底，且 worker 名若恰为 `move/bundle/credential/runtime/internal` 会与子命令撞名。
-所以目标是显式 `transfer move`；按 4.3 直接删除 `transfer <worker>` 的旧写法，不保留组 callback。
-
-破坏性：
-- 可见 bundle/credential 七个：**低-中**。仓内只有测试、`transfer-at12-cross-machine-runbook.md:48`
-  与冻结基线 `tests/fixtures/transfer_cli/command-graph*.json`（`test_transfer_cli_structure.py:21-31`
-  逐字比对路由）。仓外调用未知，这批命令 2026-09-30 才进入。
-- `transfer-runtime`：**低**。只有 `mobe-ops` SKILL 与测试。
-- 隐藏五个：**高**，见 I。
-
-最低迁移保护：可见部分双入口 + warning 一个发布周期后隐藏旧名；同步 runbook、ops skill 与冻结基线。
-**不得**顺带改持久化值 `hosted_by='transfer-receive'`（`identity/impl/agents/registry/_base.py:69,403`
-的 SQLite CHECK 约束）——它是数据，不是命令名。
 
 #### A（更新）. `autoupdate` + `upgrade` → 一个 `upgrade` 一级
 
@@ -352,8 +302,7 @@ mobe delivery inbox <actor> | delivery query <actor> inbox|outbox   # 名字待�
 替换 zenoh 的切换尚在进行（重构线才有 `peer-key`），现在定型会立刻过时。
 
 破坏性：**中**（若动 `hosts`）。CLI 调用者：`cli-blackbox/run.py:515`、`run-dual-instance-roundtrip.py:52`、
-`run-peer-restart-relearn.py:597`、`_two_machine/local.py`；`transfer --to` 帮助文案。transfer orchestrator
-走 IPC `hosts`，不受 CLI 改名影响。最低迁移保护：切换完成后再设计，`hosts` 长期 alias。
+`run-peer-restart-relearn.py:597`、`_two_machine/local.py`。最低迁移保护见本节。
 
 #### T（新）. `squire probe` 与 `dispatch matrix --probe`：同一数据域，需裁决
 
@@ -405,13 +354,6 @@ runner（`contract/e2e/feishu/identity.py:93`、`_harness_lifecycle/lark_auth.py
 `mobe.cli mcp claude-channel-recover`（`claude.py:262-273,301-316`）。hook argv 活在已运行的
 Claude 进程里，直到该会话重启才会换成新拼写，所以“launcher 先切”之外还要等存量会话自然轮换。
 迁移保护在上次 1-4 条之外增加：E2E-006/012/013 覆盖“旧版本启动的会话 + 新版本 CLI”的 recover 路径。
-
-#### I（并入 O）. 隐藏 `transfer-*` → `transfer internal ...`
-
-现为 5 个，生成方是 `daemon/impl/transfer/orchestrator.py:373,450,473,491,547,624` 与
-`execution/ssh.py:124`，另有 `contract/e2e/run-hosted-transfer.py:158` 直接调用 `transfer-receive`。
-破坏性**高**：source/target 版本可能不一致。保护不变：目标端先同时接受两套 argv；source 在
-destructive quiesce **之前**通过 capability/version 协商选择拼写；持久值 `hosted_by` 不改。
 
 #### V（新）. `workflow` 的三级组
 
@@ -470,10 +412,6 @@ hook 超时，把 Stop hook 换成 stdlib 模块 `python -m mobe.core.app.turn_p
 `17730bc5`–`cb3d004a` 之间版本启动、至今未重启的 Claude 会话。建议保留 parser 一个发布周期后删除
 （它已隐藏，不占 help）。破坏性：**低**。
 
-#### 原型暴露：`transfer-credential-seal|open`
-
-help 自称 prototype（`cc/transfer/credentials.py:15,130`），却是可见一级。并入 O，并在产品化前隐藏。
-
 #### M（已完成）. `help`
 
 见 4.2。剩余小问题：`help` 列出隐藏一级（`cli_inventory.py` 的 “Hidden commands (internal)”），
@@ -496,13 +434,11 @@ help 自称 prototype（`cc/transfer/credentials.py:15,130`），却是可见一
 2. `config_app` 移出 `lifecycle/autoupdate.py`（代码卫生）。
 3. 删除 `scripts/archived/count_cli_alias_references.py` 的过期候选表（仍列 `channel`）；按 4.3 不再
    需要 alias 计数，该脚本是否保留另议。
-4. 请 Allen 裁决剩余事项：`transfer` 叶子改组的形态、T、Y。
+4. 尚待裁决的事项包括 T、Y。
 
 ### Phase 1：只有人或测试调用的入口
 
 1. Q：`grants-*` 移到 `agent` 下，删除旧一级名。
-2. O 的可见部分：`transfer bundle|credential|runtime`，删除 7 个可见 `transfer-*` 一级和
-   `transfer-runtime`；`transfer` 改为组，原叶子行为改为显式 `transfer move`；更新冻结基线。
 3. P + D/L：新增 `daemon status|restart`，删除 `service` 与一级 `restart`。
 4. U：补 `config get|list`。
 5. Y：`install` 的处理（待 Allen 裁决）。
@@ -512,8 +448,6 @@ help 自称 prototype（`cc/transfer/credentials.py:15,130`），却是可见一
 
 这些入口的调用者是 mobe 自己生成的 argv，必须在同一提交里改生成方：
 
-1. I/O 的隐藏部分：5 个隐藏 `transfer-*` 改为 `transfer internal ...`，同时改 SSH orchestrator
-   生成的远端 argv（`daemon/impl/transfer/execution/orchestrator.py`）。
 2. H：`mcp` 内部化，同时改 launcher、Claude hook 与 desired state 中写入的 argv。
 3. A 的 `autoupdate run`：改为新拼写，同时改 daemon 启动子进程的 argv。
 4. G：`lark-auth` 改为 `adapter user-auth`，同时改 Feishu/harness runner 与人工完成提示。
@@ -535,8 +469,6 @@ help 自称 prototype（`cc/transfer/credentials.py:15,130`），却是可见一
 
 | 建议 | 归到哪里 | 破坏性 | 同提交需更新 |
 |---|---|---:|---|
-| O 可见 transfer 家族 | `transfer bundle/credential/runtime`、`transfer move` | 低-中 | 测试、冻结 command-graph 基线、AT12 runbook、ops skill；`hosted_by='transfer-receive'` 是 SQLite CHECK 值，不随命令改名 |
-| I 隐藏 `transfer-*` | `transfer internal` | 高 | SSH orchestrator 生成的 argv、hosted transfer runner |
 | A `autoupdate` 收入 `upgrade` | `upgrade status/apply` | 高 | 告警正文、status 文案、ops skill、daemon 子进程 argv、E2E |
 | P daemon 生命周期 | `daemon status/restart` | 中 | run-cli-restart runner；`via` 字段值不改 |
 | D/L 退役 `service` | `daemon status`（取 `ps` daemon 段） | 低-中 | 升级通知正文、Squire 步骤、cli-blackbox sealed help |
@@ -546,7 +478,7 @@ help 自称 prototype（`cc/transfer/credentials.py:15,130`），却是可见一
 | H `mcp` 内部化 | 隐藏 internal（名待裁） | 关键 | launcher、Claude SessionStart/StopFailure hook、desired state 写入的 argv、恢复 E2E |
 | V workflow 迁移期三级组 | 隐藏 `history`/`migration` | 低 | 迁移提示文案 |
 | R `org` 分层 | `org context ...` | 中 | Squire template |
-| S 网络视图 | `network peers` | 中 | hosts runner、transfer `--to` 文案 |
+| S 网络视图 | `network peers` | 中 | hosts runner |
 | T probe 重叠 | 待裁 | 低-中 | 两份 skill、squire setup runner |
 | U `config get/list` | 只增 | 无 | — |
 | Y `install` | 待裁 | 低 | help 清单测试、skill 文本 |

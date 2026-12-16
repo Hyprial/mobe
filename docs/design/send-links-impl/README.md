@@ -1,5 +1,7 @@
 # send links：实施规格目录
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 设计：[design-send-links-2026-10-14.md](../design-send-links-2026-10-14.md)。
 缝（WP0，已落代码）：`src/mobe/core/app/links/ports.py`，`tests/daemon/links/test_wp0_seams.py`。
 

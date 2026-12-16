@@ -1,5 +1,7 @@
 # 独立 setup 页面（P2 设计附录，2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件记录把安装检测/产品同意从业务 GUI 迁到 packaging-owned setup 页面的分析。状态：
 **设计稿，待实现**。主方案见 `docs/design/packaging-host-split-20261113.md`。
 

@@ -82,17 +82,6 @@ def _seed_agent_with_grant(state: Path, home: Path, *, owner: str = OLD) -> None
         registry.close()
 
 
-def _seed_hosted_collision(state: Path, home: Path, hosted_owner: str) -> None:
-    registry = AgentRegistry(
-        state / "agents.sqlite3", owner=OLD, machine="node", mobe_home=home,
-    )
-    try:
-        registry.create("native")
-        registry.create_transfer_hosted("visitor", pinned_owner=hosted_owner)
-    finally:
-        registry.close()
-
-
 def _profile(server) -> NetworkProfile:
     return NetworkProfile(
         org="acme",

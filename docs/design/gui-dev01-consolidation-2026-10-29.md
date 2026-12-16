@@ -1,5 +1,7 @@
 # GUI 入口与公共能力收拢
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 本批是 dev-01 UI/应用组装调整，不定义新的 daemon/HTTP 权威契约，不修改 src/mobe、原生壳或打包。最终业务目标 intg/gui-init，公共组装由 work-developer 统一集成；当前增量随 #2068 叠加至 #2065。
 
 ## 目录及责任

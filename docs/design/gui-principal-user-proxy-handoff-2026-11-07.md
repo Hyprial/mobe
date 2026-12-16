@@ -1,5 +1,7 @@
 # GUI synthetic operator 退场：交接与最终裁定（2026-11-08）
 
+> **状态**　[user-proxy 进程、转发帧和 setup](../reference/decisions.md#d-proxy)。user-proxy 部分已退役，原文保留以追溯投递方案。
+
 ## 0. 最终裁定与实现
 
 Allen 2026-11-08 在讨论当前 user-proxy 逻辑后裁定：**直接移除 synthetic `agent:<owner>:<node>:operator`，GUI 人的 principal 统一为 `user:<owner>`，不自动创建 user-proxy。** user-proxy 保持既有独立投递能力，不作为 GUI admission 前提。

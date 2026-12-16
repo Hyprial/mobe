@@ -1,5 +1,7 @@
 # WP2-A 第一次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 分支：`wp2/send-links`，worktree `/private/tmp/hf-wp2-send-links`，HEAD `9f4eae902`。
 - 集成基线：merge-base `a4900d08f`；集成分支 `refactor/org-structure-constrain` 在 `aab662594`。返工基线 `0e552780d`。
 - 范围：wp2.md §9.5 WP2-A（`links/store.py` 与 `links/service/` 引擎）。接线、ledger、发送边界归 WP2-B，不在本次验收。

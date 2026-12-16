@@ -1,5 +1,7 @@
 # user-proxy harness 契约 spec(v1)
 
+> **状态**　[user-proxy 进程、转发帧和 setup](../reference/decisions.md#d-proxy)。user-proxy 部分已退役，原文保留以追溯投递方案。
+
 状态:**用途已裁(Allen 2026-09-23),形态与契约为本 spec 的提议,待 Allen 过目**。
 本文只定契约,⛔ 不写实现:`capabilities.py` / `cli.py` / daemon 的现有拒绝是当前的诚实基线,
 保持不动,由后续实施单改。

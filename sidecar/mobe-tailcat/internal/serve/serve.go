@@ -55,6 +55,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 	go scanLines(input, lines, scanErr, descriptions.consume)
 
 	shutdown := func() error {
+		descriptions.stop()
 		eng.Down()
 		return writer.Write(proto.Exited())
 	}
@@ -97,6 +98,9 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 			if command.Op == "down" {
 				return shutdown()
 			}
+			if descriptions.dispatchRoster(ctx, eng, command) {
+				continue
+			}
 			if err := handle(ctx, eng, command, writer); err != nil {
 				eng.Down()
 				return err
@@ -121,8 +125,14 @@ func parseErrorRequestID(line []byte) string {
 // handle executes one parsed command and writes its success or error
 // event. A nil return means the loop continues.
 func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writer *proto.Writer) error {
-	if command.Membership != nil {
-		data, err := eng.Membership(ctx, *command.Membership)
+	if command.Membership != nil || command.DM != nil {
+		var data json.RawMessage
+		var err error
+		if dm := command.DM; dm != nil {
+			data, err = eng.DirectMessage(ctx, command.Op, dm.Context, dm.Message, dm.Box)
+		} else {
+			data, err = eng.Membership(ctx, *command.Membership)
+		}
 		event := proto.Event{V: proto.Version, Event: "membership-result", RequestID: command.RequestID, Op: command.Op, Data: data}
 		if err != nil {
 			event.Event = "error"

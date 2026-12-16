@@ -666,7 +666,6 @@ describe('agents write api mapping (implG2)', () => {
       configInsideHome: true,
       cwdInsideHome: false,
       residentOrDsh: false,
-      transferReceived: false,
       mode: 'p2',
       legacyReason: null,
       harness: 'claude',

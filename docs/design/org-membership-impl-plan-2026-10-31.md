@@ -1,5 +1,7 @@
 # Org 成员模型：0.5.5.3 实施计划（#2078）
 
+> **状态**　[任务专用写入、图审计与自动关联](../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。 [创建 agent 必须指定组织和公开归属写入](../reference/decisions.md#d-org-membership)。显式归属作为创建前置的设计已失效。
+
 > **组织生命周期及 Agent 归属规则已被 [#2883 Draft](https://code.hyprial.com/HyprialOS/hyprial/pulls/2883) J7/J10/J13 取代（2026-11-19）。**
 > 下文关于个人组织、Agent 至少一个组织，以及 D1 必须删除 Casdoor group / 提供 infra delete-group 端口的描述仅保留为历史实施记录，不再作为新开发的前置条件。现行过渡状态见 [Agent 归属修订](agent-org-membership-2026-11-18.md)。
 
@@ -469,7 +471,7 @@ H1 其余项（受保护 OrgFS 读写端口、provider handoff 集成测试与 f
    owner/host/current org/agent 工作 org 变动不能悄悄搬动 grant 权威。
 2. B 不成为 A 个人 org 的成员；不得因 grant 开放 A 的 receivers、其它 grant 或全部空间。
 3. 用户签名/加密钥未交付时，#2078 端口测试可 GREEN，但 provider 生产发布仍 BLOCKED。
-4. 多 org grant 位置的 #2077 R3 已由 Q7=A 解决；稳定 agent move 化身迁接证明仍由 provider/transfer 线交付。
+4. 多 org grant 位置的 #2077 R3 已由 Q7=A 解决。
 
 对旧计划的明确改写：
 
@@ -688,7 +690,7 @@ mobe-ops 用户级 skill 由其 owner 同步，不能把用户私有目录提交
 | R6 / 研发负责人 | current 指向 left/deleted/sync-problem 时，清空还是返回哪个错误？kind=personal 是否能承载 work 命令？默认候选的 eligibility 要统一。阻塞 O2a 的边界 fixture，不改已裁的显式/current/唯一/ORG_REQUIRED 顺序。 |
 | R7 / 研发负责人 + transport/sidecar owner | 设备重试预算在 daemon 和 sidecar 间谁持唯一拨号计数、wire wake/暂停如何传递？协议文件见 N1；必须冻结新增 wire 字段和计数归属，再开 N1b。还需证明 Zenoh 本地 slot 重连没有热循环。文档目前只给已核对的拨号事实（C20/C21），不臆造现有 pause API。 |
 | R8 / #2077 owner + 安全评审，新增权限交 Allen | Q7=A 已定唯一 grant org，但非成员 B 怎样只取被授信封/grant？个人 org 仍不能邀请 B。受限密文读取、主人离线时可用性、元数据可见范围、签名准入和撤销新鲜度仍需协议。阻塞 H1 的生产 E2a/G1 交接；不能造 owner 消息 bypass 或把 personal org 变公开。 |
-| R9 / 负责人 + transfer/PAC owner | canonical agent URI 含 owner/node；move 与同名重建的归属继承要用稳定身份/化身迁接证明。PAC 临时 worker 默认 current 还是创建者 personal 的可信创建者来源也需核对。阻塞 O2b 对这些创建路径的验收，不能遗漏后声称每个 agent 都有归属。 |
+| R9 / 负责人 + transfer/PAC owner | canonical agent URI 含 owner/node；跨机迁移与同名重建的归属继承要用稳定身份/化身迁接证明。PAC 临时 worker 默认 current 还是创建者 personal 的可信创建者来源也需核对。阻塞 O2b 对这些创建路径的验收，不能遗漏后声称每个 agent 都有归属。 |
 
 ### 8.1 研发负责人裁决（2026-10-31）
 
@@ -706,7 +708,7 @@ mobe-ops 用户级 skill 由其 owner 同步，不能把用户私有目录提交
 - **R6**：current 指向 left、deleted 或 sync-problem 的 org 时，下一条命令自动清除 current，在 stderr 提示，再按“显式、唯一、ORG_REQUIRED”的顺序解析。个人 org 可以承载 work 命令。候选只取 active 的 org。
 - **R7**：sidecar 持唯一的拨号计数；daemon 只发 `wake(device)` 请求。新增的 wire 字段先进 `contract/`，版本化，由 transport owner 冻结后再开 N1b。N1a（daemon 侧状态与 GUI 事件）可以先做。
 - **R8**：不阻塞 #2078 的 0.5.5.3 分片。B 取授权的方式，在 #2077 第二段里设计：由 key 主人的节点在 agent 启动时把密封信封直接交给 B 的节点，B 不读个人 org。生产发布继续等这一段。
-- **R9**：归属跟随 agent 的稳定身份（UUID），不跟随 URI。move 和同名重建都继承 UUID 上的归属；新 UUID 只得到个人 org。PAC 临时 worker 只归属创建者（graph 发送者的主人）的个人 org，不自动加入 current org。
+- **R9**：归属跟随 agent 的稳定身份（UUID），不跟随 URI。跨机迁移和同名重建都继承 UUID 上的归属；新 UUID 只得到个人 org。PAC 临时 worker 只归属创建者（graph 发送者的主人）的个人 org，不自动加入 current org。
 
 ## 9. 本次文档交付验证
 

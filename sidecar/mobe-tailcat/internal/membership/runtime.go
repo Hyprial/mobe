@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net"
+	"sort"
 	"sync"
 	"time"
 
@@ -64,6 +65,13 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		return
 	}
 	r, err := Parse(frame, true)
+	if err == nil && r.Op == dmRosterOp {
+		ctx, cancel := context.WithDeadline(context.Background(), deadline)
+		defer cancel()
+		data, err := m.publishDMRoster(ctx, r, peer)
+		_ = json.NewEncoder(conn).Encode(response(r, data, err))
+		return
+	}
 	if err == nil && r.Op == admissionFetchOp {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
@@ -161,7 +169,7 @@ func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer
 	if provider == nil {
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
-	description, err := provider(ctx, params, *r.Sender)
+	description, err := provider(ctx, AdmissionRead{AdmissionFetchParams: params}, *r.Sender)
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +187,185 @@ func (m *Manager) serveAdmissionDescription(ctx context.Context, r Request, peer
 	result, err := bounded(AdmissionFetchResult{params.TailnetID, params.SpaceID, pin.DeviceID, description})
 	if err == nil {
 		err = ValidateResult(admissionFetchOp, result)
+	}
+	return result, err
+}
+
+func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+	var params AdmissionFetchParams
+	_ = json.Unmarshal(r.Params, &params)
+	m.mu.Lock()
+	tn := m.store.Tailnets[params.TailnetID]
+	if tn == nil {
+		m.mu.Unlock()
+		return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+	}
+	if tn.Closed || !m.valid(tn, time.Now()) || m.codes[params.TailnetID] != "" {
+		m.mu.Unlock()
+		return nil, fail("MEMBER_REVOKED")
+	}
+	pin, self := tn.Authority, m.self
+	m.mu.Unlock()
+	if isAuthority(pin, self) {
+		return m.publishDMRoster(ctx, r, "")
+	}
+	data, err := m.exchange(ctx, pin, r, self)
+	if err != nil {
+		return nil, err
+	}
+	var out DMRoster
+	_ = json.Unmarshal(data, &out)
+	if out.TailnetID != params.TailnetID || out.SpaceID != params.SpaceID || out.AuthorityDeviceID != pin.DeviceID {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn = m.store.Tailnets[params.TailnetID]
+	if tn == nil || tn.Authority != pin {
+		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if tn.Closed || !m.valid(tn, time.Now()) || m.codes[params.TailnetID] != "" || ctx.Err() != nil {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchParams) (*DMRosterQuery, error) {
+	if r.Sender != nil {
+		if _, err := m.localLocked(r, *r.Sender, peer, true); err != nil {
+			return nil, err
+		}
+	}
+	tn, err := m.authorityLocked(params.TailnetID)
+	if err != nil {
+		return nil, err
+	}
+	if !m.valid(tn, time.Now()) || m.codes[params.TailnetID] != "" {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	pin := tn.Authority
+	query := &DMRosterQuery{
+		Authority:       dmDevice{pin.DeviceID, pin.Owner, pin.MasterPublic, pin.ServerPublic},
+		TailnetRevision: tn.Revision, Grants: []dmGrant{},
+	}
+	for id, record := range tn.Invites {
+		if record.State != InviteStateRedeemed || record.BoundSubject == "" {
+			continue
+		}
+		row, err := record.decision(tn.TailnetID, id)
+		if err != nil {
+			return nil, err
+		}
+		member, ok := tn.Members[row.DeviceID]
+		if !ok || member.State != "active" || member.Owner != row.Owner || member.MasterPublic != row.MasterPublic || member.ServerPublic != row.ServerPublic ||
+			member.ClientPublicByServer[pin.ServerPublic] != row.Peer {
+			continue
+		}
+		query.Grants = append(query.Grants, dmGrant{row, record.ExistingMember})
+	}
+	sort.Slice(query.Grants, func(i, j int) bool { return query.Grants[i].Decision.InviteID < query.Grants[j].Decision.InviteID })
+	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "") {
+		return nil, fail("MEMBER_UNKNOWN")
+	}
+	return query, nil
+}
+
+func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string) bool {
+	root, target := false, false
+	var subject string
+	for _, grant := range q.Grants {
+		row := grant.Decision
+		if row.DeviceID != deviceID || (row.SpaceID != params.SpaceID && row.SpaceID != params.TailnetID) {
+			continue
+		}
+		if subject != "" && subject != row.BoundSubject {
+			return false
+		}
+		subject = row.BoundSubject
+		if row.SpaceID == params.SpaceID {
+			if target {
+				return false
+			}
+			target = true
+		}
+		if row.SpaceID == params.TailnetID {
+			if root {
+				return false
+			}
+			root = true
+		}
+	}
+	return root && target && (uid == "" || uid == "u."+subject)
+}
+
+func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	var params AdmissionFetchParams
+	_ = json.Unmarshal(r.Params, &params)
+	m.mu.Lock()
+	query, err := m.dmQueryLocked(r, peer, params)
+	provider, sender := m.admissionDescription, m.self
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if provider == nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	if r.Sender != nil {
+		sender = *r.Sender
+	}
+	snapshot, err := bounded(query)
+	if err != nil {
+		return nil, err
+	}
+	data, err := provider(ctx, AdmissionRead{params, query}, sender)
+	if err != nil {
+		return nil, err
+	}
+	var proof dmSeats
+	if ctx.Err() != nil || decodeFields(data, &proof, true) != nil {
+		return nil, fail("AUTHORITY_UNREACHABLE")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, err := m.dmQueryLocked(r, peer, params)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(snapshot, marshal(current)) {
+		return nil, fail("MEMBER_CONFLICT")
+	}
+	tn := m.store.Tailnets[params.TailnetID]
+	out := DMRoster{
+		TailnetID: params.TailnetID, SpaceID: params.SpaceID, AuthorityDeviceID: tn.Authority.DeviceID,
+		TailnetRevision: tn.Revision, ScopeRevision: proof.ScopeRevision,
+	}
+	for _, seat := range proof.Seats {
+		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID) {
+			return nil, fail("MEMBER_UNKNOWN")
+		}
+		member := tn.Members[seat.DeviceID]
+		out.Members = append(out.Members, dmMember{
+			DeviceID: seat.DeviceID, UID: seat.UID, Owner: member.Owner, MasterPublic: member.MasterPublic, ServerPublic: member.ServerPublic,
+			AddedAt: seat.AddedAt, ACLAddedAt: seat.ACLAddedAt, State: member.State,
+		})
+	}
+	sort.Slice(out.Members, func(i, j int) bool { return out.Members[i].DeviceID < out.Members[j].DeviceID })
+	out.Revision = out.fingerprint()
+	for i := range out.Members {
+		out.Members[i].Revision = out.Revision
+	}
+	if err := checkDMDevices(tn, out, sender.DeviceID); err != nil {
+		return nil, err
+	}
+	result, err := bounded(out)
+	if err == nil {
+		err = ValidateResult(dmRosterOp, result)
 	}
 	return result, err
 }
@@ -415,6 +602,10 @@ func readReply(ctx context.Context, conn net.Conn, r Request) (Response, error) 
 	}
 	var result Response
 	if Decode(frame, &result) != nil {
+		return Response{}, fail("BAD_REQUEST")
+	}
+	if r.Op == dmRosterOp && (decodeFields(frame, &result, true) != nil ||
+		(result.Event == "membership-result" && (result.Code != "" || result.Message != ""))) {
 		return Response{}, fail("BAD_REQUEST")
 	}
 	if result.V != r.V {

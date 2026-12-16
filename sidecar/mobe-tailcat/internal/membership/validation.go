@@ -2,6 +2,8 @@ package membership
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"reflect"
@@ -466,6 +468,68 @@ func integerParams(data []byte) error {
 	}
 }
 func DecodeFields(data []byte, v any) error { return decodeParams(data, v) }
+func (out DMRoster) fingerprint() string {
+	out.Revision = ""
+	out.Members = append([]dmMember(nil), out.Members...)
+	for i := range out.Members {
+		out.Members[i].Revision = ""
+	}
+	digest := sha256.Sum256(marshal(out))
+	return hex.EncodeToString(digest[:])
+}
+
+func decodeDMRoster(data []byte) (DMRoster, error) {
+	var out DMRoster
+	if decodeFields(data, &out, true) != nil || !ID(out.TailnetID, 1024) || !ID(out.SpaceID, 1024) ||
+		!ID(out.AuthorityDeviceID, 1024) || out.TailnetRevision == 0 || out.TailnetRevision > MaxNumber ||
+		len(out.ScopeRevision) != 64 || len(out.Members) == 0 || len(out.Members) > 1024 || out.Revision != out.fingerprint() {
+		return out, fail("BAD_REQUEST")
+	}
+	if _, err := hex.DecodeString(out.ScopeRevision); err != nil {
+		return out, fail("BAD_REQUEST")
+	}
+	last := ""
+	found := false
+	bySeat := map[string]string{}
+	byUID := map[string]string{}
+	for _, row := range out.Members {
+		if !ID(row.DeviceID, 1024) || row.DeviceID <= last || !ID(row.Owner, 1024) || !strings.HasPrefix(row.UID, "u.") ||
+			!validBareUID(strings.TrimPrefix(row.UID, "u.")) || !public(row.MasterPublic) || !public(row.ServerPublic) ||
+			row.MasterPublic == row.ServerPublic || row.State != "active" || row.Revision != out.Revision ||
+			!ID(row.AddedAt, 1024) || !ID(row.ACLAddedAt, 1024) {
+			return out, fail("BAD_REQUEST")
+		}
+		if (bySeat[row.AddedAt] != "" && bySeat[row.AddedAt] != row.UID) || (byUID[row.UID] != "" && byUID[row.UID] != row.AddedAt) {
+			return out, fail("MEMBER_CONFLICT")
+		}
+		bySeat[row.AddedAt], byUID[row.UID] = row.UID, row.AddedAt
+		found = found || row.DeviceID == out.AuthorityDeviceID
+		last = row.DeviceID
+	}
+	if !found {
+		return out, fail("AUTHORITY_PIN_MISMATCH")
+	}
+	return out, nil
+}
+
+func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
+	if tn.Revision != out.TailnetRevision {
+		return fail("ROSTER_ROLLBACK")
+	}
+	found := false
+	for _, row := range out.Members {
+		member, ok := tn.Members[row.DeviceID]
+		if !ok || member.State != "active" || member.Owner != row.Owner || member.MasterPublic != row.MasterPublic || member.ServerPublic != row.ServerPublic {
+			return fail("MEMBER_CONFLICT")
+		}
+		found = found || row.DeviceID == requester
+	}
+	if !found {
+		return fail("MEMBER_UNKNOWN")
+	}
+	return nil
+}
+
 func ValidateResult(op string, data []byte) error {
 	var value any
 	switch op {
@@ -489,6 +553,9 @@ func ValidateResult(op string, data []byte) error {
 		value = &RevokeResult{}
 	case "membership-status":
 		value = &Status{}
+	case dmRosterOp:
+		_, err := decodeDMRoster(data)
+		return err
 	case admissionFetchOp:
 		var result AdmissionFetchResult
 		if err := decodeParams(data, &result); err != nil {
@@ -558,7 +625,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp:
+	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
 		return true
 	}
 	return false
@@ -576,7 +643,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	if err := Decode(data, &r); err != nil {
 		return r, err
 	}
-	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw"
+	exact := (!remote && version == ProtocolVersion) || r.Op == "invite-withdraw" || r.Op == dmRosterOp
 	if err := requireFields(data, reflect.TypeOf(Request{}), exact); err != nil {
 		return r, err
 	}
@@ -603,7 +670,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp:
+		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp, dmRosterOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -638,7 +705,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 		p = &ShutdownParams{}
 	case "tailnet-forget":
 		p = &ForgetParams{}
-	case admissionFetchOp:
+	case admissionFetchOp, dmRosterOp:
 		p = &AdmissionFetchParams{}
 	}
 	if err := decodeFields(r.Params, p, exact); err != nil {

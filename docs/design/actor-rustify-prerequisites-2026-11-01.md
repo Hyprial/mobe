@@ -1,5 +1,7 @@
 # actor-rustify 前置工作规划：ActorRuntime 去持有、引擎端口与黑盒一致性套件
 
+> **状态**　[早期 actor 替换线的 release 搬运安排](../reference/decisions.md#d-actor-plan)。原 release 分支搬运安排已失效。
+
 状态：规划稿（2026-11-01），未实施，待 Allen 裁定 §6 决策项。
 代码基线：`internal/dev` @ `6c38f71f9b`。未经验证的内容一律标 **UNKNOWN**。
 

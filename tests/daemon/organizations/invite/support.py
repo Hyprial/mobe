@@ -1,9 +1,7 @@
 """Shared daemon harness for the hosted-registry upgrade and owner-migration tests.
 
 Identity, home provisioning and SQLite are real; only network presence and the
-inactive harness status surface are doubles.  The host-invite feature these
-helpers grew up with was deleted (owner ruling 2026-11-21); the registry seam
-``create_transfer_hosted`` still writes hosted rows for these tests.
+inactive harness status surface are doubles.
 """
 
 from __future__ import annotations

@@ -81,6 +81,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -107,6 +108,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._timeout = timeout
         self._on_exit = on_exit
         self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
+        self._dm_roster_source = dm_roster_source
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -173,6 +175,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         *,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -199,6 +202,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             environ=environ,
             on_exit=on_exit,
             admission_source=admission_source,
+            dm_roster_source=dm_roster_source,
         )
 
     @property

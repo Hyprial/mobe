@@ -1,5 +1,7 @@
 # WP3 实施规格：summary 列、send/reply 必填、pending 只出摘要、read_body、settle_hint
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 设计依据：[design-send-links-2026-10-14.md](../design-send-links-2026-10-14.md) §4.5、§7、§8.1、§9
 - 缝：`src/mobe/core/app/links/ports.py`（`SUMMARY_MAX_BYTES`、`IPC_MESSAGE_READ_BODY`、`IPC_MESSAGE_SETTLE_HINT`、`SettleHint`、`LinkGate`，名字不改）
 - 基线：集成分支 `refactor/org-structure-constrain` @ `177929d26`（WP0）

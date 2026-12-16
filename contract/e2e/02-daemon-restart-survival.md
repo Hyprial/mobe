@@ -50,7 +50,3 @@ PID it started.
   message processed.
 - No production socket, desired-state file, provider process, or credential is
   read or changed.
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-同一节点上 agent→agent 发送在硬切后需要可写组织空间；该跑者本地发送如未自建 `group-` 空间，首发会以 `LINK_SELF_FULL`/`org-unavailable` 永久 hold。本条为前置说明；WP8 返工 2-E 未改造该跑者（记 UNKNOWN，不报通过）。

@@ -1,5 +1,7 @@
 # WP5-C pi attach 第一次验收（opus，2026-10-15）：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 分支 wp5c-pi/send-links，HEAD d8caa3abb，基线 ba6ae30dc（WP5-A）。worktree /private/tmp/hf-wp5c-pi-send-links，git status 干净；提交 48c4e7694（红）→ 3e139b225（实现）→ d8caa3abb（证据 + 小改 TS）。全部命令经 uv run 使用 worktree 自带 .venv。
 
 结论：硬切、注入、结算、提示文字、闸门全部达标；但 turn 报告重试队列有一个丢失唤醒的竞态（B7 核心机制），已实测导致新测试 P9 约 10% 偶发失败，且实现未按 wp5c §2.3「poll 道每轮尝试队首」接入 poll 道。返工量小（见文末清单），修好后可直接复验。

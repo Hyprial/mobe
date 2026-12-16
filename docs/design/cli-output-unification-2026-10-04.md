@@ -50,7 +50,6 @@
 **`ok:false` 却退出 0**：
 - `doctor` 有失败项时（`observe/doctor.py:196`）；
 - 交互式 `start` 的子进程失败时（`"ok": returncode == 0`）；
-- `agent transfer runtime probe`。
 
 **真实 bug：`_execute` 吞掉 `typer.Exit` 和 `typer.Abort`。** 二者都是 `RuntimeError` 的子类，
 而 `_execute` 捕获 `Exception`，于是：
@@ -62,7 +61,6 @@
 **过程信息的通道不一致。** 大部分走 stderr，但：
 - 人类模式下 `login` 的设备码提示走 stdout；
 - `restart`、`org adopt`、`workflow run` 的确认预览走 stdout；
-- `transfer` 的进度只在 `--json` 时走 stderr。
 
 ## 3. 规则
 
@@ -116,7 +114,6 @@
 class CliResult:
     data: Mapping[str, Any]                                   # JSON 本体，原样输出（只补 ok）
     render: Callable[[Mapping[str, Any]], str] | None = None  # 人类可读；None 时用通用渲染器
-
 
 @dataclass(frozen=True)
 class CliStream:
@@ -188,7 +185,6 @@ def confirm(question: str, *, preview: str | None = None) -> bool: ...
   - `lark_auth.py` 的重新授权链接；
   - `messaging.py` 的"无回复路径"；
   - `workflow` 的提醒；
-  - `transfer/session.py` 的进度；
   - `_announce_setup_guidance`；
   - `restart`、`org`、`agent destroy`、`workflow run` 的确认。
 
@@ -224,10 +220,10 @@ def confirm(question: str, *, preview: str | None = None) -> bool: ...
 | 变化 | 影响范围 | 处理 |
 |---|---|---|
 | 缺 `ok` 的成功结果补 `"ok": true` | `fs` 和部分透传 daemon 结果的命令 | 只增不减。消费方都读 `ok` 或忽略多余字段 |
-| `ok:false` 的结果退出 1 | `doctor` 有失败项、`adapter scopes check` 有未声明的必需权限、`adapter scopes authorize` 无可申请项（`nothing_to_request`）、交互式 `start` 失败、`agent transfer runtime probe`、`fs web --check` 发现问题 | 同步 `contract/cli-blackbox` 中 doctor 的退出码预期；核对 `autoupdate`、`transfer` 是否依赖 doctor 或 probe 的退出码 |
+| `ok:false` 的结果退出 1 | `doctor` 有失败项、`adapter scopes check` 有未声明的必需权限、`adapter scopes authorize` 无可申请项（`nothing_to_request`）、交互式 `start` 失败、`fs web --check` 发现问题 | 同步 `contract/cli-blackbox` 中 doctor 的退出码预期；核对 `autoupdate` 是否依赖 doctor 或 probe 的退出码 |
 | `routine plan` 的 schema 错误改为标准格式并退出 1 | `routine plan` | 同步相关测试；记录在 CHANGELOG |
 | 人类模式的输出文本改变 | 约 145 个命令（原来打印 dict 的） | 人类文本不是契约；断言人类文本的测试一起更新 |
-| 过程提示和确认预览改走 stderr | `login`、`restart`、`org context import`（adopt）、`agent destroy`、`workflow run`、`transfer` 的事实清单（人类模式原在 stdout） | 依赖 stdout 截取设备码的脚本要改读 stderr（仓内只有测试） |
+| 过程提示和确认预览改走 stderr | `login`、`restart`、`org context import`（adopt）、`agent destroy`、`workflow run` 的事实清单（人类模式原在 stdout） | 依赖 stdout 截取设备码的脚本要改读 stderr（仓内只有测试） |
 | `workflow events --snapshot` 人类模式改为渲染 | 人类模式 | JSON 不变 |
 | `routine templates show` 增加 `--json` | 新增能力 | 默认输出（YAML 原文）不变 |
 | `routine templates show` 未知模板退出 1（原退出 2），`--json` 为标准错误格式 `TEMPLATE_NOT_FOUND` | `routine templates show` | 同步测试 |
@@ -241,7 +237,6 @@ def confirm(question: str, *, preview: str | None = None) -> bool: ...
 - 错误码；
 - `help --json` 的 `usage`；
 - 桌面端 Rust 读取的 `onboarding`、`org join`、`org pending` 字段；
-- transfer 经 SSH 读取的 `ok` 与各字段；
 - MCP stdio 协议。
 
 PR 正文写明 `Contract-Impact`，并同步 `contract/cli-blackbox/README.md` 的退出码说明。

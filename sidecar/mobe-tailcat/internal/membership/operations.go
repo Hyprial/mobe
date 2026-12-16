@@ -51,6 +51,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	r = parsed
 	switch r.Op {
+	case dmRosterOp:
+		return m.dmRoster(ctx, r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -327,7 +329,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if !sameIdentity(row, s) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
-			if r.Op == admissionFetchOp {
+			if r.Op == admissionFetchOp || r.Op == dmRosterOp {
 				if tn.Closed || s.DeviceID == m.self.DeviceID {
 					return nil, fail("AUTHORITY_REQUIRED")
 				}

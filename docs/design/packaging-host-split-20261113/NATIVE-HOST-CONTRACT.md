@@ -1,5 +1,7 @@
 # Native host 契约版本（P3/C1 设计附录，2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件定义 A 宿主与目标分支（C）之间的**可版本化、可预检**契约。它回应 Codex review
 第 4 条：`httpContractVersion`/`catalogDigest` 只覆盖 HTTP envelope 与 catalog，不能证明
 启动、bootstrap 生命周期和方法准入半兼容。主方案见

@@ -1,5 +1,7 @@
 # 设计稿：集中、持久的 owner shortname 分配
 
+> **状态**　[login --switch-account 与 owner 自动改写](../reference/decisions.md#d-switch)。跨账号预演和改写方案已被单账号绑定规则取代。
+
 > pi-shortname · 2026-09-14 · **待 Allen 选择登记器位置；不是实现完成或生产切换授权。**
 >
 > 目标状态：规则及实现合入 `intg/login-identity` 后，node-hq-01 生产 owner **一次切到短名**，不先切邮箱再迁一次。将既有裁定视为已生效，本单仍存在：Allen 已定“先做 shortname 规则，碰撞自动加数字后缀”。

@@ -336,8 +336,6 @@ def build_actor_row(
     now_ms: int,
     thresholds: TopThresholds = DEFAULT_THRESHOLDS,
     interactive_turn_stats: InteractiveTurnStats | None = None,
-    inbound_awaiting_injection: int = 0,
-    link_fields: dict[str, int | None] | None = None,
     agent_address: Callable[[str], str] | None = None,
 ) -> JsonObject:
     """Enrich one shared actor-status row for ``top.snapshot``.
@@ -479,8 +477,6 @@ def build_top_snapshot(
     interactive_turn_stats: dict[str, InteractiveTurnStats] | None = None,
     dispatch_without_pac_count: int = 0,
     dispatch_conversation_count: int = 0,
-    inbound_awaiting_injection: dict[str, int] | None = None,
-    link_fields: dict[str, dict[str, int | None]] | None = None,
     batch_claims: dict[str, dict[str, object]] | None = None,
     agent_address: Callable[[str], str] | None = None,
     read_keys: Callable[[str], tuple[str, ...]] | None = None,
@@ -504,7 +500,6 @@ def build_top_snapshot(
 
     statuses = actor_statuses if actor_statuses is not None else connectors
     stats_by_actor = interactive_turn_stats or {}
-    awaiting_by_actor = inbound_awaiting_injection or {}
     actors: list[JsonObject] = []
     for status in statuses:
         status_actor = (
@@ -526,8 +521,6 @@ def build_top_snapshot(
                 now_ms=now_ms,
                 thresholds=thresholds,
                 interactive_turn_stats=stats_by_actor.get(status_actor),
-                inbound_awaiting_injection=awaiting_by_actor.get(status_actor, 0),
-                link_fields=(link_fields or {}).get(status_actor),
                 agent_address=agent_address,
             )
         )

@@ -146,6 +146,7 @@ type Engine struct {
 	derpMapSource string
 	material      keys.Material
 	owner         string
+	deviceID      string
 	allowKeys     *tailcat.KeySet
 	allowAny      atomic.Bool
 
@@ -301,6 +302,7 @@ func (e *Engine) Up(ctx context.Context, cfg UpConfig) (serverPublic, clientPubl
 	}
 	e.material = material
 	e.owner = cfg.Owner
+	e.deviceID = cfg.DeviceID
 	e.ctx = engineCtx
 	e.cancel = cancel
 	e.inboundPairs = make(map[*connPair]struct{})

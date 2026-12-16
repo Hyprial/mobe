@@ -1,5 +1,7 @@
 # AT10 能力枚举 → 真实入口映射（SPEC 修订，卡 359 item 0）
 
+> **状态**　[channel 授权能力与 CHANNEL_NOT_AUTHORIZED](../reference/decisions.md#d-channel)。旧 channel 能力条目已退役。
+
 - 日期：2026-10-01
 - 作者：codex-sw（本线维护者）
 - 状态：**SPEC 修订，待 cc-sw-review 评审合入**；评审通过并合入之前，实现不得以本文件之外的解释扩大执行面
@@ -46,7 +48,7 @@
 - **`shared-path`**：当前没有跨出 agent home 的挂载/读写入口被本线接线（容器挂载属 AT08 范围）；本线只记账。
 - **`isolation`**：`directory` / `container` 是创建/邀请时写入的声明值；本线不把它当运行时强制闸。真实隔离效果由 AT08 的容器边界与冒烟判定，不在本文件承诺范围。
 
-豁免不等于安全：上述三项在没有执行入口期间**不构成越权防线**，对外承诺以支持矩阵（卡 361 / `docs/guides/transfer-at12-cross-machine-runbook.md`）为准。
+豁免不等于安全：上述三项在没有执行入口期间**不构成越权防线**。
 
 ## 5. 已知限制声明（卡 359 item 3）
 

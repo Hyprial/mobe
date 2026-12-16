@@ -1,10 +1,11 @@
-// Closed protocol-v7 parsing and validation for P2 mailbox-seal and mailbox-open.
+// Closed local stdio requests for invitation and direct message sealing and opening.
 package proto
 
 import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -27,6 +28,69 @@ type MailboxOpenCommand struct {
 	AuthorityServerPublic string
 	Binding               keys.MailboxOpenBinding
 	Ciphertext            string
+}
+
+type DMCommand struct {
+	Context keys.DMContext
+	Message keys.DMMessage
+	Box     keys.DMBox
+}
+
+type dmMessageWire struct {
+	Binding keys.DMBinding `json:"binding"`
+	Payload *string        `json:"payload"`
+}
+
+func (w dmMessageWire) message() keys.DMMessage {
+	return keys.DMMessage{Binding: w.Binding, Payload: *w.Payload}
+}
+
+func parseDM(op string, raw map[string]json.RawMessage) (Command, error) {
+	requestID, err := optionalRequestID(raw)
+	if err != nil || requestID == "" || requireExactKeys(raw, "v", "op", "requestId", "params") != nil {
+		return Command{}, ProtocolError("invalid DM request")
+	}
+	var cmd DMCommand
+	if op == "dm-seal" {
+		var p struct {
+			keys.DMContext
+			dmMessageWire
+		}
+		if jsonv2.Unmarshal(raw["params"], &p, jsonv2.RejectUnknownMembers(true)) != nil || !p.DMContext.Valid() || p.Payload == nil || !p.message().Valid(p.Purpose) {
+			return Command{}, ProtocolError("invalid DM seal fields")
+		}
+		cmd.Context, cmd.Message = p.DMContext, p.message()
+	} else {
+		var p struct {
+			keys.DMContext
+			keys.DMBox
+		}
+		if jsonv2.Unmarshal(raw["params"], &p, jsonv2.RejectUnknownMembers(true)) != nil || !p.DMContext.Valid() || !p.DMBox.Valid() {
+			return Command{}, ProtocolError("invalid DM open fields")
+		}
+		cmd.Context, cmd.Box = p.DMContext, p.DMBox
+	}
+	return Command{Op: op, RequestID: requestID, DM: &cmd}, nil
+}
+
+func validMembershipResult(op string, data json.RawMessage) bool {
+	switch op {
+	case "dm-seal":
+		var box keys.DMBox
+		return jsonv2.Unmarshal(data, &box, jsonv2.RejectUnknownMembers(true)) == nil && box.Valid()
+	case "dm-open":
+		var w dmMessageWire
+		if jsonv2.Unmarshal(data, &w, jsonv2.RejectUnknownMembers(true)) != nil || w.Payload == nil {
+			return false
+		}
+		purpose := "body"
+		if *w.Payload == "" {
+			purpose = "receipt"
+		}
+		return w.message().Valid(purpose)
+	default:
+		return membership.ValidateResult(op, data) == nil
+	}
 }
 
 func MailboxSealed(authorityServerPublic, ciphertext string) Event {

@@ -295,7 +295,8 @@
 | KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
 | KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
 | KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | #970 已修一直加载，站内收发待产品决策 |
-| KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | #964 已修首跳，成员回复身份与授权待决定 |
+| KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，待真实双成员复验 |
+| KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5178,11 +5179,20 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-464 指定成员作入口后收到用户原问，直接回复被拒
 
-- 决定。#964 已修首跳，成员回复身份与授权待决定。首跳修正已合入 dev `db30e2e77`，未验证发布包。
+- 决定（2026-12-16）。#964 修复首跳（`db30e2e77`）。当前入口代 Agent 回信，换入口后由新入口接续。隔离回归见 `tests/daemon/conversations/user_target/test_user_reply.py`，真实双成员和发布包待验。
 - 现象。用户给自己的 Agent 发消息，第一位指定的成员已经执行，尝试用原消息编号回复时收到 `MESSAGE_REPLY_UNAVAILABLE`。用户重开对话仍然只有原问。对照组让 Agent 本体作入口，原会话可见一条对应的回复。
 - 复现与证据。#961、#964、#903 的 GUI22。见 #903 的 `docs/notes/gui-repair-2026-12-15/first-batch.md` 中“本体与具名成员直接回信对照”。在 `d5057d910` 的两份独立本机环境各建一个 Agent，配置两个受管 Pi，一份以具名成员为入口，另一份以本体为入口。使用隔离身份和测试模型目录。页面启用第一位，用公开的 `agent.start` 指定第二位，确认两进程在线。各从通讯录打开聊天，只发送一次“请用本批原消息编号调用一次 `harness_reply` 回复指定短语”。核对调用结果，从通讯录重开，再读 `conversations.history`。只计发件人、回复意图和完整短语都相符的消息，原问和自动小结不计。
 - 对照。两组 `message.send` 都是 HTTP 200，都观察到一次真实工具调用。具名成员被拒，回复 0 条。本体调用成功，回复 1 条。两组浏览器均无页面错误或失败请求。发送成功只能说明原问已提交。
-- 影响范围与原因。原问收件人是 Agent，具名成员的会话只持有自己的收件身份。按 `inbox_surface/queries.py` 中的 `_message_consumer_keys` 及 `inbox_surface/reply/__init__.py` 的校验，当前成员找不到允许自己回复的原件。#964 修正了原问送达哪个进程，没有改变谁可以代表 Agent 回信。此处验证第一位直接回信，后续成员通过转交执行任务另计。
+- 影响范围与原因。原问收件人是 Agent，具名成员的会话只持有自己的收件身份。按 `inbox_surface/queries.py` 中的 `_message_consumer_keys` 及 `inbox_surface/reply/__init__.py` 的原有校验，具名成员找不到允许自己回复的原件。#964 修正了原问送达哪个进程，没有改变谁可以代表 Agent 回信。此处验证第一位直接回信，后续成员通过转交执行任务另计。
 - 规避。需要直接回信时，本轮已验证可让本体作入口。
-- 复验条件。成员是否可代表 Agent、如何限定原问和对外署名待产品决定。保持会话隔离，不给成员开放其他收件记录。后续复测还须拒绝非本次收件人和其他会话的消息编号。
-- 负责人。GUI 维护线跟踪复验，成员回复权限需与消息维护线确认。
+- 复验条件。复跑上面的双成员对照，核对原问与回信的收发地址均为用户与 Agent。替换入口后，新入口在同一对话中能答旧问。旧入口、其他收件人或其他对话的编号均应被拒，原问仍待处理。
+- 负责人。消息维护线负责回复授权，GUI 维护线跟踪复验。
+
+## KP-465 macOS 双 daemon 迁移后未记录 Magpie 状态探测
+
+- 决定（2026-12-16）。待核实。保留原断言，单独排查拒绝发生的阶段和探测条件。
+- 复现。在 macOS 上以 Python 3.12、已构建的原生 actor 扩展和隔离的临时 home 执行 `uv run --no-sync pytest -q tests/integration/teleport/test_logical_model.py::test_logical_session_moves_before_offline_start`。用例通过真实的两个 daemon 和回环 Zenoh 迁移已提交的会话，网关保持离线，Magpie 命令由测试替身记录。
+- 现象。目标端已保存停止态，迁移的会话内容逐字节一致，源端已移除该 Agent。显式启动返回预期的 `SERVICE_UNAVAILABLE`，但第 123 行期望观测到 `magpie daemon status`，实际记录为空。独立复查的报错阶段为 `harness.ensure`，消息含 `admission/gateway-unavailable`。目标端仍为 `stopped`，没有运行中的进程。
+- 依据。#1000 的 `ac30a163c1` 与 #997 的 `d1abc30400` 均复现。对照使用 #993 的 `d5f2beb401`，其产品、测试与 E2E runner 和 #991 前的 `c45ef8ac2b` 相同，同一断言也失败。在 #1000 上单独运行整个 `tests/integration/teleport` 得到 12 passed、1 failed。缺少探测记录的原因尚未确认。
+- 影响与规避。该用例为 FAIL。排查时分开核对迁移结果、启动拒绝和命令记录，不凭错误码推定执行过探测。没有已验证的规避办法。其他平台及真实 Magpie 服务的表现为 UNKNOWN。
+- 负责人。teleport 与模型网关维护者共同核对离线启动路径。
