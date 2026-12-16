@@ -365,7 +365,7 @@ describe('organisation overview page', () => {
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('issues an owner invite without an account, once, and removes the link when closed', async () => {
+  it('issues one verified invite without entering the recipient name and removes the link when closed', async () => {
     const link = 'mobe://join#v4.test-credential';
     const port = backend({ 'org.invite': () => ({
       org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
@@ -377,7 +377,9 @@ describe('organisation overview page', () => {
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
     expect(within(dialog).queryByRole('textbox')).toBeNull();
     expect(within(dialog).getByRole('switch', { name: '兼容旧版客户端' })).not.toBeChecked();
-    expect(dialog).toHaveTextContent('已有成员换设备也能使用');
+    expect(dialog).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
+    expect(dialog).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
+    expect(dialog).toHaveTextContent('请保持管理设备在线');
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
     const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });

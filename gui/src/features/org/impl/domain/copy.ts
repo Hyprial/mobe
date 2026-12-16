@@ -86,7 +86,7 @@ export const ORG_COPY = {
   noWriteReason: '你没有该空间的写权限。',
   statsScope: '只统计本机能看到的通信；没有数据不代表没有活动。',
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
-  inviteVerified: '请让对方登录后打开链接。已有成员换设备也能使用，前提是组织能核实原账号。请保持管理设备在线。',
+  inviteVerified: '请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteLegacy: '仅用于邀请使用旧版客户端的新成员。此链接不核验账号，不能用于已有成员换设备。通过它加入后，今后换设备也会受限。',
   inviteWait: '等待组织核验这台设备',
   inviteLegacyChoice: '兼容旧版客户端',
