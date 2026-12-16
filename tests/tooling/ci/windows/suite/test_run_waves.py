@@ -289,7 +289,7 @@ def test_run_waves_reruns_with_deselect_and_synthesizes_remaining_unreported(
         wave_deadline: float,
         job_deadline: float,
         root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         seen_calls.append((list(files), list(deselect)))
         junit = args.results / f"shard-1-wave-{wave_number}-run-{run_number}.xml"
         ledger = args.ledger_root / f"wave-{wave_number}-run-{run_number}"
@@ -304,12 +304,12 @@ def test_run_waves_reruns_with_deselect_and_synthesizes_remaining_unreported(
                     {"event": "start", "nodeid": "tests/a.py::test_part2"},
                 ],
             )
-            return 1, junit, ledger, None, []
+            return 1, junit, ledger, None, [], None
         if run_number == 2:
             write_junit(junit, [{"classname": "tests.a", "name": "test_part2"}])
-            return 0, junit, ledger, None, []
+            return 0, junit, ledger, None, [], None
         write_junit(junit, [])
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -445,7 +445,7 @@ def test_run_waves_catches_duplicate_result_inside_rerun_loop(
         wave_deadline: float,
         job_deadline: float,
         root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         nonlocal calls
         calls += 1
         junit = args.results / f"shard-1-wave-{wave_number}-run-{run_number}.xml"
@@ -459,7 +459,7 @@ def test_run_waves_catches_duplicate_result_inside_rerun_loop(
             ],
         )
         write_complete_ledger(ledger, ["tests/a.py::test_dup"])
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -751,7 +751,7 @@ def test_run_waves_tier2_multi_wave_and_allows_conditional_skips(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace,
         run_number: int, wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         seen_waves.append((wave_number, list(files)))
         junit = args.results / f"shard-1-wave-{wave_number}-run-{run_number}.xml"
         ledger = args.ledger_root / f"wave-{wave_number}-run-{run_number}"
@@ -773,7 +773,7 @@ def test_run_waves_tier2_multi_wave_and_allows_conditional_skips(
         else:
             write_junit(junit, [{"classname": "tests.c", "name": "test_ok"}])
             write_complete_ledger(ledger, ["tests/c.py::test_ok"])
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
