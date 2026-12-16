@@ -17,6 +17,7 @@
 | <a id="d-auth-backend"></a>登录服务端改动归独立 BetterAuth 仓库 | 2026-12-14 | [负责人裁定 L234](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L234) | 生效中 | 跨仓契约、客户端 | 本仓不复制服务端实现 |
 | <a id="d-e2e-policy"></a>PR 正文的 E2E 影响逐项声明 | 2026-11-10 | [迁移与操作](../guides/e2e-impact.md) | 已退役 | PR 模板、周期任务 | 保留周期结构校验，核对技能中旧要求 |
 | <a id="d-e2e-glibc"></a>仅本地 Linux 场景可显式选择按实测 glibc 下限标记临时 wheel | 2026-12-16 | [协调者裁定与实测](../notes/kp-428-local-wheel-2026-12-16/README.md) | 生效中 | KP-428 的共享构建函数 | 默认、CI 与发布仍严格校验 manylinux_2_17，临时包不得发布 |
+| <a id="d-batch-claim-ci"></a>登记观察排队批次的单次派发计数失败 | 2026-12-16 | [协调者裁定与作业证据](known-problems.md#kp-466-排队批次的首次派发计数在-ci-中为-0) | 生效中 | KP-466，批次占用测试 | 原因 UNKNOWN，保留原断言与超时，继续收集证据 |
 
 ## 发送、会话与身份
 
