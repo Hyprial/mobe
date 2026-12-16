@@ -734,10 +734,13 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
     async invite(org, verifyAccount = false) {
       const result = await client.org.invite(verifyAccount ? { org, verifyAccount } : { org });
       const receipt = checkInvite(result);
-      if (verifyAccount && (
-        result.org !== org || !result.invite.startsWith('mobe-invite:v4:') ||
-        result.link !== result.deepLink || !result.link.endsWith('#v4.' + result.invite.slice('mobe-invite:v4:'.length))
-      )) throw bad('invite');
+      if (verifyAccount) {
+        const prefix = 'mobe-invite:v4:';
+        const payload = result.invite.slice(prefix.length);
+        if (!result.invite.startsWith(prefix) || !payload || result.org !== org ||
+            result.link !== result.deepLink || result.link !== `mobe://join#v4.${payload}` ||
+            result.command !== `mobe org join '${result.link}'`) throw bad('invite');
+      }
       return receipt;
     },
     async address(org) {

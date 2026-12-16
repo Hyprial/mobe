@@ -260,6 +260,12 @@ describe('the organisation dialog: join', () => {
   it.each([
     ['INVITE_INVALID', '邀请无效或与当前账号不匹配', '请邀请人重新生成邀请链接'],
     ['INVITE_CONSUMED', '一次性邀请已被使用', '请邀请人重新生成邀请链接'],
+    ['IDENTITY_UNBOUND', '需要先登录才能核验这台设备', '请登录邀请对应的账号。已有成员请使用原账号'],
+    ['ORG_REQUESTS_CLOSED', '该邀请的核验通道已关闭', '请联系邀请人核实链接是否仍然有效'],
+    ['ORG_REQUEST_AUTHORITY_CHANGED', '组织的管理设备已变更', '请向组织所有者索取新邀请'],
+    ['ORG_REQUEST_OWNER_UNSUPPORTED', '当前账号无法登记为组织成员', '请联系组织所有者核对账号信息'],
+    ['MEMBER_REVOKED', '当前设备的成员资格已被撤销', '如需重新加入，请联系组织所有者'],
+    ['MEMBER_UNKNOWN', '加入该子组织需要先成为上级组织的成员', '请先加入上级组织后再接受邀请'],
     ['INVITE_EXPIRED', '邀请已过期（1 小时）', '请邀请人重新生成邀请链接'],
     ['MEMBER_CONFLICT', '这台设备未能通过邀请加入组织', '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织'],
   ])('%s shows its reason and next step and keeps the draft', async (code, reason, next) => {
@@ -273,12 +279,30 @@ describe('the organisation dialog: join', () => {
     expect(await within(dialog).findByText(reason, { exact: false })).toBeInTheDocument();
     expect(within(dialog).getByText(next, { exact: false })).toBeInTheDocument();
     if (code === 'MEMBER_CONFLICT') {
-      expect(dialog).not.toHaveTextContent(/刷新组织列表|已经是该组织的成员/);
+      expect(dialog).not.toHaveTextContent(/刷新组织列表|已经是该组织的成员|连接邀请人/);
       expect(writes(double, 'org.request')).toHaveLength(0);
     }
     expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(LINK);
     expect(screen.queryByText(/已加入组织/)).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(1);
+  });
+
+  it('honours the invitation rate limit and never submits another request in the background', async () => {
+    const double = port(() => {
+      throw new DomainError('RATE_LIMITED', 'limited', { retryAfterMs: 400 }, {
+        method: 'org.join', requestId: null, status: null, dispatch: 'dispatched', catalogDigest: null,
+        attempts: 1, startedAt: 0, durationMs: 1,
+      });
+    });
+    const dialog = await openDialog(double);
+    joinIn(dialog, 'mobe://join#v4.test-credential');
+    expect(await within(dialog).findByText('核验邀请过于频繁')).toBeInTheDocument();
+    const submit = within(dialog).getByRole('button', { name: '加入组织' });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest('form')!);
+    await waitFor(() => expect(submit).toBeEnabled(), { timeout: 2000 });
+    expect(writes(double, 'org.join')).toHaveLength(1);
+    expect(writes(double, 'org.request')).toHaveLength(0);
   });
 
   it('checks the same pending invitation explicitly without posting a public request', async () => {

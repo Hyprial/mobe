@@ -6,7 +6,7 @@ import { ipcCall } from '../support/daemon.mjs';
 import { driverEnabled, recordNotRun, waitFor } from '../support/home.mjs';
 import { assertNoCredentialLeak, withOrgApp } from './org-page.mjs';
 
-async function beginInvite(app) {
+async function beginInvite(app, verifyAccount) {
   const { page } = app;
   await openOrganisation(page, 'invites');
   await page.locator('[data-org-section="invites"]').getByRole('button', { name: '生成邀请链接' }).click();
@@ -16,8 +16,8 @@ async function beginInvite(app) {
   assert.equal(app.sent('org.invite').length, 0);
   const compatibility = form.getByRole('switch', { name: '兼容旧版客户端' });
   assert.equal(await compatibility.isChecked(), false);
-  await compatibility.click();
-  assert.equal(await compatibility.isChecked(), true);
+  if (!verifyAccount) await compatibility.click();
+  assert.equal(await compatibility.isChecked(), !verifyAccount);
   const keys = [];
   const capture = (request) => {
     if (new URL(request.url()).pathname === '/daemon/request/org.invite') {
@@ -28,7 +28,7 @@ async function beginInvite(app) {
   try {
     await form.getByRole('button', { name: '生成邀请链接' }).click();
     await waitFor(() => app.answered('org.invite').length === 1, 'one invite response');
-    assert.deepEqual(keys, [['org']]);
+    assert.deepEqual(keys, [verifyAccount ? ['org', 'verifyAccount'] : ['org']]);
     return form;
   } finally {
     page.off('request', capture);
@@ -50,21 +50,28 @@ async function verifyInviteReceipt(app, gui) {
 }
 
 const cases = [
+  { driver: 'daemon', name: 'account verification needs login', verifyAccount: true, options: { mode: 'normal' } },
   { driver: 'contract-mock', name: 'contract receipt', options: { mode: 'dev', scenario: 'success' } },
   { driver: 'daemon', name: 'network unavailable', options: { mode: 'normal' } },
   { driver: 'daemon', name: 'membership port fixture', options: { mode: 'normal', daemonOptions: { membershipDouble: true } } },
 ];
 
-for (const { driver, name, options } of cases) {
-  test(`unbound invite through ${driver}: ${name}`, { timeout: 300_000 }, async () => {
+for (const { driver, name, options, verifyAccount = false } of cases) {
+  test(`owner invite through ${driver}: ${name}`, { timeout: 300_000 }, async () => {
     if (!driverEnabled(driver)) {
       recordNotRun(`org-invite ${driver} ${name}`, 'filtered by MOBE_ACCEPTANCE_DRIVERS');
       return;
     }
     const seed = (daemon) => ipcCall(daemon.socketPath, 'org.create', { name: 'invite-check', spaceId: randomUUID() });
     await withOrgApp({ prefix: 'mobe-gui-invite-check-', seed, ...options }, async ({ gui, app }) => {
-      const form = await beginInvite(app);
-      if (name === 'network unavailable') {
+      const form = await beginInvite(app, verifyAccount);
+      if (verifyAccount) {
+        assert.equal(app.answered('org.invite')[0].body?.code, 'IDENTITY_UNBOUND');
+        await form.getByRole('alert').getByText(/请先登录/).waitFor();
+        assert.equal(await app.page.getByRole('dialog', { name: '邀请链接已生成' }).count(), 0);
+        assert.equal(app.sent('org.invite').length, 1);
+        assert.equal(app.sent('org.request_policy.set').length, 0);
+      } else if (name === 'network unavailable') {
         assert.equal(app.answered('org.invite')[0].body?.code, 'MEMBERSHIP_NOT_INITIALIZED');
         await form.getByRole('alert').getByText(/组织网络尚未就绪/).waitFor();
         assert.equal(await app.page.getByRole('dialog', { name: '邀请链接已生成' }).count(), 0);

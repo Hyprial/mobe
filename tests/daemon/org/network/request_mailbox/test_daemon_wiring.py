@@ -30,6 +30,7 @@ def test_authority_refuses_unrepresentable_owner_before_membership_access():
 
 def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_application, monkeypatch):
     import ssl
+    import time
     from types import SimpleNamespace
 
     from cryptography.hazmat.primitives import serialization
@@ -37,6 +38,9 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
     import pytest
 
     from mobe.core.domain.cells.kinds.org.interface import OrgAddressV2, encode_address_v2
+    from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation, register_invitation
+    from mobe.core.domain.cells.kinds.org.network.request.invitations.ledger import resolve_proof
+    from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
     from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
     from mobe.kernel import DaemonRequestError
     from tests.daemon.identity.org_request_mailbox import test_betterauth_wire_and_jwks as wire
@@ -82,9 +86,6 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
         reads = [row for row in server.received if row["path"].startswith(f"{wire.V1_BASE}/request/")]
         assert len(posts) == len(reads) == 1
 
-        import time
-        from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation
-
         private = app._request_mailbox_ports.mailbox.create_mailbox("invite:group-test")
         ticket = AccountInvitation.create(
             OrgAddressV2("12345678-1234-4234-8234-123456789abc", server.issuer, private.mailbox_id, pin),
@@ -99,3 +100,20 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
         assert pending.value.data["requestId"] in server.requests
         assert pending.value.data["retryAfterMs"] > 0
         assert len([row for row in server.received if row["path"] == f"{wire.V1_BASE}/request"]) == 2
+
+        ports = app._request_mailbox_ports
+        item, = ports.mailbox.list_requests(private.mailbox_id).items
+        now_ms = int(time.time() * 1000)
+        verified = ports.verifier.verify_request(
+            item, expected_issuer=server.issuer, expected_mailbox_id=private.mailbox_id, now_ms=now_ms,
+        )
+        assert verified.request_id == pending.value.data["requestId"]
+        assert (verified.sub, verified.preferred_username, verified.device_public_key) == (uid, wire.OWNER, wire.V1_NODEKEY)
+        assert verified.nonce == ticket.nonce(uid, wire.OWNER, wire.V1_NODEKEY)
+        authority = tmp_path / "authority"
+        space = ticket.address.org_id
+        with mailbox_space_lock(authority, space):
+            register_invitation(authority, ticket, tailnet_id=space, now_ms=now_ms)
+            assert resolve_proof(
+                authority, space, space, verified, now_ms=now_ms, reserve=True,
+            ) == ticket.expires_at_ms

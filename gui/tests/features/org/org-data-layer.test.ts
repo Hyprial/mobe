@@ -166,6 +166,17 @@ describe('one-time invitation contract', () => {
     expect(port.calls).toEqual([{ method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } }]);
   });
 
+  it.each([
+    ['mobe://join#v4.', 'mobe-invite:v4:'],
+    ['mobe://other#v4.test', 'mobe-invite:v4:test'],
+    ['mobe://join#v4.one', 'mobe-invite:v4:two'],
+    ['mobe://join#v4.one', 'mobe-invite:v4:one'],
+  ])('never offers an inconsistent account invitation (%s)', async (link, invite) => {
+    const port = fakePort(() => ({ ...INVITE_RESULT, link, deepLink: link, invite }));
+    await expect(createOrgRequestApiForPort(port).invite('group-acme', true)).rejects.toThrow(/格式不正确/);
+    expect(port.calls).toHaveLength(1);
+  });
+
   it('sends only the organisation and does not require retired reply fields', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const result = await createOrgRequestApiForPort(port).invite('group-acme');

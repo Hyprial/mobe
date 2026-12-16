@@ -193,13 +193,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const [progress, setProgress] = useState<JoinProgress | null>(null);
   const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
+  const [inviteLimit, setInviteLimit] = useState<number | null>(null);
   const [inviteUntil, setInviteUntil] = useState<number | null>(null);
   const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joined, setJoined] = useState<OrgSummary | null>(null);
   const pendingRemaining = useCountdown(mode === 'join' ? inviteUntil : pending?.until ?? null);
-  const cooldown = useCountdown(rateLimitUntil);
+  const cooldown = useCountdown(mode === 'join' ? inviteLimit : rateLimitUntil);
   const inFlight = useRef(false);
   const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
@@ -237,7 +238,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
-      setProgress({ kind: 'failed', step: lastStep });
+      setProgress(result.kind === 'failed' && result.code === 'MEMBER_CONFLICT' ? null : { kind: 'failed', step: lastStep });
       setOutcome({ tone: 'error', text: known.reason, next: known.next });
       return;
     }
@@ -263,6 +264,9 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
           setInviteUntil(Date.now() + (result.retryAfterMs ?? 5000));
         }
         return;
+      }
+      if (joining && alive.current && result.kind === 'failed' && result.code === 'RATE_LIMITED' && result.retryAfterMs) {
+        setInviteLimit(Date.now() + result.retryAfterMs);
       }
       settle(result, verb, joining ? lastStep : null);
     } catch {
@@ -336,7 +340,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   };
 
   const onSubmit = () => {
-    if (inFlight.current || (mode === 'join' && (inviteUntil ?? 0) > Date.now())) return;
+    if (inFlight.current || (mode === 'join' && Math.max(inviteUntil ?? 0, inviteLimit ?? 0) > Date.now())) return;
     if (mode === 'request') {
       if (!unknownRequest) void submitRequest(draft);
       return;
@@ -367,7 +371,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId }
       : mode === 'join' && inviteUntil !== null ? { remaining: pendingRemaining } : null,
     requestUnknown: unknownRequest !== null,
-    cooldown: mode === 'request' ? cooldown : 0,
+    cooldown: mode === 'create' ? 0 : cooldown,
     joined,
     onMode: (next) => {
       if (busy || joined || next === mode) return;
