@@ -121,3 +121,4 @@
 | <a id="d-org-membership"></a>创建 agent 必须指定组织和公开归属写入 | 2026-11-20 | [设计记录](../design/agent-org-membership-2026-11-18.md) | 已退役 | agent.create、组织目录 | 不把归属当作创建或启动前置 |
 | <a id="d-actor-spec"></a>Rust handler v0.1 接口草案 | 2026-10-24 | [设计记录](../design/actor-rustify-handler-contract-draft-2026-10-24.md) | 已退役 | actor 接口草案 | 设计讨论转入 v0.2 |
 | <a id="d-chat-switch"></a>在聊天页切换应用内和平台沟通 | 2026-11-11 | [设计记录](../design/lifecycle/message-connection.md) | 已退役 | 聊天目标选择 | 保留原旅程作分析 |
+| <a id="d-service-sharing-http"></a>GUI 服务共享由 daemon 校验本机模型网关，HTTP 过滤仅供 IPC 的结果字段 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#service-sharing-http) · #1023–#1032 | 生效中 | 服务授权、转发与 GUI | 沿用设备或全员授权，检查运行时及契约示例脱敏 |
