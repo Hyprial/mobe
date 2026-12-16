@@ -19,6 +19,7 @@ import base64
 import http.client
 import json
 import socket
+import socketserver
 import ssl
 import tempfile
 import threading
@@ -28,7 +29,8 @@ from pathlib import Path
 
 import pytest
 
-from mobe.kernel import LocalIpcStream, listen_local_ipc
+from mobe.kernel import LocalIpcStream, listen_local_ipc, local_ipc_stream_server_base
+from mobe.core.edge.services.orgfs_web.webserver import server as server_module
 from mobe.core.edge.services.orgfs_web.webserver import (
     CLIENT_ADDRESS_PROXY_V2,
     CLIENT_ADDRESS_SOCKET,
@@ -279,9 +281,45 @@ def _config(
     )
 
 
+def unix_listener_available() -> bool:
+    """Recognize only the kernel's explicit refusal of Unix stream servers."""
+
+    try:
+        local_ipc_stream_server_base()
+    except OSError as error:
+        if str(error) != "serving on a local unix socket is not supported on this platform":
+            raise
+        return False
+    return True
+
+
+class _PairedStreamServer(socketserver.BaseServer):
+    """One private stream for PROXY v2 and TLS, with no address accepting peers."""
+
+    timeout = 10
+
+    def __init__(self, address, handler):
+        super().__init__(address, handler)
+        self.socket, self.client = socket.socketpair()
+        self.client.settimeout(self.timeout)
+
+    def fileno(self):
+        return self.socket.fileno()
+
+    def get_request(self):
+        return self.socket, self.server_address
+
+    def close_request(self, request):
+        request.close()
+
+    def server_close(self):
+        self.client.close()
+        self.socket.close()
+
+
 @pytest.fixture
 def serve_web():
-    servers: list[object] = []
+    servers = []
 
     def start(
         config: WebServiceConfig,
@@ -291,18 +329,33 @@ def serve_web():
         server = build_server(
             config, resolver=resolver, nodekey_resolver=nodekey_resolver
         )
-        thread = threading.Thread(
-            target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
-        )
+        if isinstance(server, _PairedStreamServer):
+            thread = threading.Thread(target=server.handle_request, daemon=True)
+        else:
+            thread = threading.Thread(
+                target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True
+            )
         thread.start()
-        servers.append(server)
+        servers.append((server, thread))
         return server
 
     yield start
-    for server in servers:
-        server.shutdown()
+    for server, thread in servers:
+        if not isinstance(server, _PairedStreamServer):
+            server.shutdown()
         server.server_close()
+        thread.join(timeout=10)
+        assert not thread.is_alive()
     time.sleep(0.05)
+
+
+@pytest.fixture
+def serve_proxy(serve_web, monkeypatch):
+    """Keep production PROXY v2 admission and TLS even without a Unix listener."""
+
+    if not unix_listener_available():
+        monkeypatch.setattr(server_module, "local_ipc_stream_server_base", lambda: _PairedStreamServer)
+    return serve_web
 
 
 def _client_context() -> ssl.SSLContext:
@@ -361,7 +414,7 @@ def _socket_mode_server(serve_web, fake_daemon, cert_paths, identity_by_addr, da
 
 
 def _proxy_mode_server(serve_web, fake_daemon, cert_paths, sock_dir, daemon=None, directory=None):
-    """proxy-v2 mode: a unix listener; identity only from the front's TLV 0xE0."""
+    """Resolve PROXY v2 identity only from the front's TLV 0xE0."""
 
     daemon = daemon or fake_daemon()
     listen = f"unix:{sock_dir / 'fs' / 'web.sock'}"
@@ -400,11 +453,17 @@ def _nodekey_tlv(nodekey: str) -> bytes:
 
 
 def _raw_connect(server) -> socket.socket:
+    if isinstance(server, _PairedStreamServer):
+        return server.client
     if not isinstance(server.server_address, tuple):
-        raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        raw.settimeout(10)
-        raw.connect(server.server_address)
-        return raw
+        raw = socket.socket(server.address_family, server.socket_type)
+        try:
+            raw.settimeout(10)
+            raw.connect(server.server_address)
+            return raw
+        except BaseException:
+            raw.close()
+            raise
     host, port = server.server_address[:2]
     return socket.create_connection((host, port), timeout=10)
 
@@ -563,6 +622,8 @@ __all__ = [
     'build_proxy_v2_header',
     'cert_paths',
     'fake_daemon',
+    'serve_proxy',
     'serve_web',
+    'unix_listener_available',
     'sock_dir',
 ]
