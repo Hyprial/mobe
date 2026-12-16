@@ -246,7 +246,7 @@ class CommandMethods:
             # executing shell. Leave all other substitutions symbolic.
             raw = re.sub(
                 r'\$\(dirname\s+["\']?\$\{BASH_SOURCE\[0\]\}["\']?\)',
-                str(self.root / Path(file).parent),
+                lambda _: (self.root / Path(file).parent).as_posix(),
                 raw,
             )
             raw = self.substitutions(
