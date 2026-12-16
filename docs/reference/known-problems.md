@@ -126,7 +126,7 @@
 | KP-120b | `mobe gui --stdin-stop` 收到 `SIGHUP` 时前端子进程留在孤立会话 | 观察 / 暂不修（用关闭 stdin 停机；PR #3051 实测 F4）；核实 2026-12-14 |
 | KP-121 | 升级前处于登录态、升级后未重新登录就 `mobe logout` 的老 home，同一账号再登录以 `IDENTITY_CONFLICT`（`reason=home-binding-missing`）被拒 | 接受（不在登出时自动补写绑定；迁移说明与 CHANGELOG 警告，手工补写 `homeAccount` 恢复）；核实 2026-12-14 |
 | KP-122 | cell 成员 reconcile（I6-2）的一次有界漂移重启失败后，该成员在本次 daemon 运行内停在 `FAILED`（`config-digest-mismatch`），旧进程仍在运行；另有几处已知边界 | 暂缓（cell 模型线；改文档回到与运行中进程一致或重启 daemon 可恢复）；核实 2026-12-14 |
-| KP-123 | Windows 上以提升权限的进程运行时，`mkdir(0o700)` 建出的目录没有当前用户 ACE，旧私有性校验报 `unsafe-acl` | 修复已实现，待托管 Windows runner 的提升与标准令牌验收；真机未测；负责人 Windows 可移植性线 |
+| KP-123 | Windows 上以提升权限的进程运行时，`mkdir(0o700)` 建出的目录没有当前用户 ACE，旧私有性校验报 `unsafe-acl` | 已修复；托管 Windows runner 提升与标准令牌定向验收均通过；Windows 全量和真机不在本次验收范围；负责人 Windows 可移植性线 |
 | KP-124 | Windows 上 `mobe gui --no-open --json` 启动记录的 `handoff_note` 仍称「private 0600 file」，而 Windows 没有 mode 位，文件私有性靠运行时目录的账号私有访问 | 暂不修（登记；`handoff_note` 是可改写的说明文字，不影响 `handoff_path` 与文件本身；负责人 Windows 可移植性线）；核实 2026-12-14 |
 | KP-125 | 同一 adapter 被两个 agent 的 cell 声明时，写入不拒绝，路由读作“未绑定” | 延后（I6-4 critic P2-3；cm 线）；核实 2026-12-14 |
 | KP-126 | cell 文档里的 adapter 成员不检查 adapter 是否存在 | 延后（I6-4 critic P2-4；cm 线）；核实 2026-12-14 |
@@ -1964,8 +1964,9 @@
 
 ## KP-123 Windows 提升权限进程下 `mkdir(0o700)` 目录被判 `unsafe-acl`
 
-- 决定（2026-12-16）：修复产品，不要求用户自行准备目录或修改 ACL。提升与标准令牌的托管 Windows runner 验收均待测；Windows 真机未测。
-- 已实现：私有目录仅接受当前用户属主，或进程令牌确实提升且启用 Administrators 时的 Administrators 属主。目录 DACL 只允许当前用户、SYSTEM、Administrators，以及解析为已验证属主的 OWNER RIGHTS；宽授予（包括继承）、无 DACL、重解析点、无法核实的 ACE 或无法读取的描述符仍拒绝。文件（含锁）的私有性规则和 POSIX 权限规则不变。首次运行尝试、用户密钥及 request-http 运行目录复用内核的私有目录创建逻辑，在 Windows 上创建时带受保护的 DACL；既有和并发创建成功的目录仅校验，不覆盖 ACL。下述现象与对照是修复前的证据，不代表修复后的 Windows 验收。
+- 决定（2026-12-16）：修复产品，不要求用户自行准备目录或修改 ACL。
+- 定向验收（2026-12-16）：修复提交 `41742360eef521e8710c49619f40dc47d72890d6` 集成到基线 `dd074d79ac84070afbe02317095e8a72eb8a5c2f`，产品树为 `249f5d010ac9ff366a6ffcef3489e9f33fe6365d`；探针提交 `c5999237b306cc9c466038f880d0940b80de76c0` 只追加探针与工作流。[GitHub 托管 Windows runner 实测](https://github.com/Hyprial/mobe/actions/runs/49705613356/job/153113357009)（Windows Server 2025 x64、CPython 3.12.10）：提升令牌 5/5、标准令牌 5/5，两个进程退出码均为 0。两腿都验证了 CPython 私有目录准入、新建产品目录的受保护 DACL、既有合规目录下 `Store.ensure()` 两次成功且目录 ACL 不变、拒绝既有继承宽授权且 ACL 不变、拒绝缺少当前账号授权的锁文件。仅为定向验收，不代替 Windows 全量、ARM 或真机测试。
+- 已实现：私有目录仅接受当前用户属主，或进程令牌确实提升且启用 Administrators 时的 Administrators 属主。目录 DACL 只允许当前用户、SYSTEM、Administrators，以及解析为已验证属主的 OWNER RIGHTS；宽授予（包括继承）、无 DACL、重解析点、无法核实的 ACE 或无法读取的描述符仍拒绝。文件（含锁）的私有性规则和 POSIX 权限规则不变。首次运行尝试、用户密钥及 request-http 运行目录复用内核的私有目录创建逻辑，在 Windows 上创建时带受保护的 DACL；既有和并发创建成功的目录仅校验，不覆盖 ACL。下述现象与对照是修复前的历史证据。
 
 - 现象：CPython 3.12.4+（gh-118486）在 Windows 上对 `os.mkdir(path, 0o700)` 写入受保护的 DACL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)`。提升权限的进程（管理员 PowerShell、内置 Administrator、关闭 UAC 的管理员账户）新建对象的默认 owner 是 `BUILTIN\Administrators`，不是用户本人。这样建出的目录没有当前用户 ACE，`OWNER RIGHTS` 又只在 owner 等于当前用户时才计为当前用户可读，`private_metadata_violation` 返回 `unsafe-acl`。被 `secure_private_directory(create=True)` 建出并 harden 的 home 与 state 不受影响；之后用普通 `mkdir(mode=0o700)` 建、随后被校验的目录受影响，例如 `src/mobe/core/app/onboarding/first_run_attempt.py:791`（`FIRST_RUN_STORE_UNAVAILABLE`）与 `src/mobe/core/domain/cells/kinds/user/user_key/store.py:61`（`USER_KEY_QUARANTINED`）。这些目录下新建的文件继承同一 DACL，owner 同样是 Administrators。
 - 影响：只有 Windows、Python 3.12.4 及以后、且进程处于提升状态。bootstrap 在 admission 通过后的下一个私有目录上失败。此前在提升状态下运行失败而留下的 home，其 `state\` 已存在，launcher 不改写，仍被拒。非提升进程不受影响；POSIX 不受影响。
