@@ -131,4 +131,7 @@
 | <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
 | <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-peer"></a>同组织跨账号根群沿用唯一群日志 | 2026-12-16 | 负责人批准的[投影与写入规则](../../contract/daemon-request/README.md#authenticated-root-group-exchange) | 已批准 | 在线纯文本根群 | 组织权威设备独占写入，仍由创建者私有空间中的根文档推导成员。其他设备的只读投影未获确认满 60 秒即失效，每份快照最多 700000 个编码后字节。 |
+| <a id="d-group-seats"></a>同组织跨账号成员须绑定当前席位 | 2026-12-16 | [成员准入](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 已批准 | 已认证用户与 Agent | 复核组织、席位和加入代次，Agent 还须匹配属主与具体设备。用户与 Agent 各自入群，不互相授权。 |
+| <a id="d-bound-root-admission"></a>接待 Agent 仅可执行指定申请的一次性预批（16B） | 2026-12-16 | 负责人明确同意[同组织跨账号例外和单次审批规则](../../contract/daemon-request/README.md#bound-root-admission) | 已批准 | 根群申请、审批与入群 | 申请人明确确认组织、群和接待人。创建者兼管理员的预批可撤销，60 秒内限指定接待会话执行一次。权威端复核身份和席位，持久记录审批与入群，拒绝重放。接待无管理权。 |
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |
