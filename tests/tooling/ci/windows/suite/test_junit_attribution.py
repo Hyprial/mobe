@@ -287,7 +287,7 @@ def test_skipped_module_and_dropped_files_reach_manifest_and_summary(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace,
         run_number: int, wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         args.results.mkdir(parents=True, exist_ok=True)
         junit = write_xml(
             args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml",
@@ -295,7 +295,7 @@ def test_skipped_module_and_dropped_files_reach_manifest_and_summary(
             module_case("tests.pkg.test_optional", SKIP_BODY),
         )
         ledger = write_ledger(args.ledger_root / f"wave-{wave_number}-run-{run_number}")
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
