@@ -432,7 +432,7 @@ describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', ()
     fireEvent.click(screen.getByRole('switch', { name: '周末小帮手 · Agent' }));
     fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 
-    expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();
+    expect(await screen.findByText(/无法核实此成员在当前群和组织中的身份/)).toBeInTheDocument();
     expect(toast).toHaveBeenCalledWith({ tone: 'error', text: '创建群聊暂不可用。' });
     expect(navigate).not.toHaveBeenCalled();
 
@@ -498,7 +498,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     fireEvent.click(screen.getByRole('switch', { name: '周末小帮手' }));
     fireEvent.click(screen.getByRole('button', { name: '添加' }));
 
-    expect(await screen.findByText(/不能将其他所有者的对象加入群聊/)).toBeInTheDocument();
+    expect(await screen.findByText(/无法核实此成员在当前群和组织中的身份/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '重试' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '放弃' }));
 

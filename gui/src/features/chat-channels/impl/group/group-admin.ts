@@ -71,6 +71,7 @@ export interface GroupMemberCandidate {
   readonly memberId: string;
   readonly displayName: string;
   readonly uri: string;
+  readonly remote?: boolean;
 }
 
 export interface GroupAdminApi {
@@ -153,7 +154,7 @@ export const EMPTY_GROUP_ADMIN_SNAPSHOT: GroupAdminSnapshot = {
 
 export const GROUP_ADMIN_REFUSALS: Readonly<Record<string, string>> = {
   AGENT_NOT_FOUND: '找不到这个 Agent（可能已删除或不在本机）。',
-  UNSUPPORTED_TARGET: '不能将其他所有者的对象加入群聊。',
+  UNSUPPORTED_TARGET: '无法核实此成员在当前群和组织中的身份。',
   INVALID_ARGUMENT: '请求参数无效，请检查名称或成员选择。',
   CALLER_NOT_AUTHORIZED: '当前身份无权执行此群聊操作。',
   CONVERSATION_NOT_FOUND: '这个群已不存在。',
@@ -354,6 +355,7 @@ export function buildGroupMemberCandidates(
     readonly displayName?: string;
   }[],
   excludeMemberIds: readonly string[] = [],
+  scopedAgents: readonly { readonly id: string; readonly chatTargetId?: string }[] = [],
 ): readonly GroupMemberCandidate[] {
   const localUris = new Set(localAgents.map((agent) => agent.uri));
   const localAgentIds = new Set(localAgents.flatMap((agent) => (agent.agentId ? [agent.agentId] : [])));
@@ -365,13 +367,16 @@ export function buildGroupMemberCandidates(
     const memberId = typeof target.agentId === 'string' ? target.agentId.trim() : '';
     if (!memberId) continue;
     const uri = target.targetUri ?? target.id ?? '';
-    const isLocal = (uri.length > 0 && localUris.has(uri)) || localAgentIds.has(memberId);
-    if (!isLocal || excluded.has(memberId) || seen.has(memberId)) continue;
+    const isLocal = uri ? localUris.has(uri) : localAgentIds.has(memberId);
+    if (excluded.has(memberId) || seen.has(memberId)) continue;
+    if (!isLocal && (!uri || localAgentIds.has(memberId)
+      || !scopedAgents.some(row => row.id === memberId && row.chatTargetId === uri))) continue;
     seen.add(memberId);
     candidates.push({
       memberId,
       displayName: target.displayName?.trim() || memberId,
       uri: uri || memberId,
+      ...(!isLocal ? { remote: true } : {}),
     });
   }
   return candidates;

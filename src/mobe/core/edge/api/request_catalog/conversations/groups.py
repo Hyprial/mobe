@@ -118,7 +118,8 @@ _GET_PARAMS = _params(["conversationId"], conversationId=GROUP_ID)
 _ADD_PARAMS = _params(
     ["conversationId", "member", "idempotencyKey"],
     conversationId=GROUP_ID,
-    member=_MEMBER_REF,
+    member={**_STRING, "description": "Local member or org/<percent-encoded organization>/<user URI or full agent URI> "
+            "verified against current organization seats. Only group managers may add members."},
     idempotencyKey=_KEY,
 )
 _REMOVE_PARAMS = _params(
@@ -182,7 +183,7 @@ _AGENT_NOT_FOUND = MethodError(
 _UNSUPPORTED = MethodError(
     ipc_errors.UNSUPPORTED_TARGET,
     _data(member=_STRING),
-    description="the member belongs to another owner",
+    description="the member cannot be verified for this group and organization",
 )
 _UNAVAILABLE = MethodError(
     ipc_errors.DAEMON_UNAVAILABLE,
