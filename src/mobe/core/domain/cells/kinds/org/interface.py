@@ -85,7 +85,6 @@ from .network.request import (
     stop_org_request_mailbox_worker_for_app,
 )
 from .network.tailnet.seat_fence import withdraw_seat_grants
-from .network.member_agents import member_devices_for_chat
 
 from .network.request.requester import (
     CallBudget, MailboxRequester, call_budget_seconds, step_caps,
@@ -93,7 +92,6 @@ from .network.request.requester import (
 
 
 __all__ = [
-    "member_devices_for_chat",
     "AdmissionSeats",
     "CallBudget",
     "CreateClaimPlan",

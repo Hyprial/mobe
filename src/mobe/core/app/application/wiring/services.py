@@ -42,12 +42,10 @@ class _WiringServicesMixin:
 
     def _start_owner_device_endpoint(self, session, keys):
         from mobe.core.app.composition.owner_devices import ServingOwnerDevices
-        from mobe.core.app.composition.conversations.direct import start
 
         if endpoint := getattr(self, "_owner_device_endpoint", None):
             endpoint.close()
         self._owner_device_endpoint = ServingOwnerDevices(self, session, keys)
-        start(self, session, keys)
 
     def _owner_copy_policy(self, target):
         endpoint = getattr(self, "_owner_device_endpoint", None)

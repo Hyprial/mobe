@@ -14,7 +14,7 @@ def start(app: Any, session: Any, keys: Any) -> None:
     if previous := getattr(app, "_direct_users", None):
         previous.close()
         app._direct_users = None
-    if callable(getattr(session, "declare_query_handler", None)):
+    if getattr(app, "node_id", None) and callable(getattr(session, "declare_query_handler", None)):
         app._direct_users = DirectUsers(app, session, keys)
 
 

@@ -115,7 +115,7 @@ class DirectUsers:
                 if not self.rooms.ready(peer):
                     return ()
                 message = _incoming(peer, request)
-                if not self.app._inbox.receive(message).acknowledged:
+                if not self.app._receive_member_message(message):
                     return ()
                 result["messageId"] = message.message_id
             else:

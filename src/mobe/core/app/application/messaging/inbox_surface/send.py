@@ -187,6 +187,13 @@ class _MessageSendMixin(_SendReceiptsMixin):
     def _bound_inbox_uid(self) -> str | None:
         return bound_user_uid(self.mobe_home, self.owner, self.user_id, self.user_issuer)
 
+    def _receive_member_message(self, message: InboxMessage) -> bool:
+        local = bound_inbox_target(self, (message.recipient,))
+        if local != message.recipient or message.direct_device is not None:
+            return False
+        with inbox_route(self, message.recipient, bound_target=local):
+            return self._local_delivery.deliver(message)
+
     def _send_local_user_message(
         self, selection: str, params: JsonObject, *, recorded_message_id: str | None = None,
     ) -> JsonObject:

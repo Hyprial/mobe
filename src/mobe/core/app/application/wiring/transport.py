@@ -984,6 +984,8 @@ class _WiringTransportMixin:
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
         self._start_owner_device_endpoint(graph.transport, user_keys)
+        from mobe.core.app.composition.conversations.direct import start as start_direct_users
+        start_direct_users(self, graph.transport, user_keys)
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,
