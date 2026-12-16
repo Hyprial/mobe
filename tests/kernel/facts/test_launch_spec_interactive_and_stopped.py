@@ -59,7 +59,11 @@ def test_member_mode_is_used_for_launch_and_digests():
     assert headless.base_digest == "5ad6ca2511d81c3c5eda40dc5bcbc49d50c2a5e89db55c5982e6dafa065b2c9f"
     assert headless.config_digest == "6d1aaea3ab6cd175202bdc4486ed073389a44d09059f7d41789768c41622639e"
     assert headless.policy_digest == "4bcd4257aab1775f046771eb3773bc903c24de8d426e0a46fabdfcae9462bcb9"
-    assert headless.to_launch_spec("agent").headless is True
+    assert headless.to_launch_spec("agent") == HarnessLaunchSpec(
+        harness="claude", name="agent", member="worker", headless=True,
+        cwd="/workspace", command=("claude",), args=("--verbose",),
+        model_provider="anthropic", model="example-model",
+    )
 
     interactive, error = resolve_member_desired_spec(facts.agent_id, member, replace(facts, headless=False))
     assert error is None and interactive is not None
