@@ -315,6 +315,43 @@ describe('connected account port', () => {
     expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
   });
 
+  it('starts a fresh login immediately after confirmed cancellation during the poll interval', async () => {
+    const { client, actions, start } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('pending'))
+      .mockResolvedValueOnce(loginReceipt('cancelled')).mockResolvedValueOnce(loginReceipt('authenticated', 'op-2'));
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    const first = start();
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(actions.cancelAccount!()).resolves.toEqual({ ok: true, cancelled: true });
+    client.auth.login.begin.mockResolvedValueOnce({ operationId: 'op-2', state: 'pending' });
+    const second = start();
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(2);
+    await expect(second).resolves.toMatchObject({ status: 'authenticated' });
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(first).resolves.toMatchObject({ status: 'failed', retryable: false });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores late progress for a cancelled code after switching accounts', async () => {
+    const { client, actions, start } = waitingLogin();
+    const progress = vi.fn();
+    actions.subscribeAccountProgress!(progress);
+    let resolveOld!: (value: ReturnType<typeof loginReceipt>) => void;
+    client.auth.operation.get.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(loginReceipt('cancelled')).mockResolvedValueOnce(loginReceipt('authenticated', 'op-2'));
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    const first = start();
+    await vi.advanceTimersByTimeAsync(10);
+    await actions.cancelAccount!();
+    client.auth.login.begin.mockResolvedValueOnce({ operationId: 'op-2', state: 'pending' });
+    const second = start();
+    resolveOld(loginReceipt('pending'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'device' }));
+    await expect(first).resolves.toMatchObject({ status: 'failed' });
+    await expect(second).resolves.toMatchObject({ status: 'authenticated' });
+  });
+
   it('stops a scheduled read after an explicit cancellation is confirmed', async () => {
     const { client, start, actions } = waitingLogin();
     client.auth.operation.get.mockRejectedValueOnce(transient()).mockResolvedValue(loginReceipt('cancelled'));

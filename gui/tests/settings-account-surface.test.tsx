@@ -45,6 +45,7 @@ describe('settings account surface', () => {
     }));
     expect(screen.getByText(/请在浏览器完成登录或注册/)).toBeInTheDocument();
     expect(screen.getByText('授权码：SETTINGS')).toBeInTheDocument();
+    expect(screen.getByText(/切换账号.*取消授权.*重新登录.*新链接/)).toBeVisible();
     expect(screen.queryByText(/轮询间隔/)).not.toBeInTheDocument();
 
     await act(async () => finish({

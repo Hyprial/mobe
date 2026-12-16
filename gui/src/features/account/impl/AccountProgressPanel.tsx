@@ -234,6 +234,11 @@ export function AccountProgressPanel({
           {waited && <p className="account-progress__detail">{waited}</p>}
           {authorization?.userCode && !expired && <p>授权码：{authorization.userCode}</p>}
           {authorization && <p className="account-progress__meta">{validityLabel(authorization, authorizationElapsed)}</p>}
+          {authorization && !expired && (
+            <p className="account-progress__detail">
+              切换账号或授权被拒时，请先点“{cancelLabel}”，在浏览器切换账号后重新登录 mobe，使用新链接授权。
+            </p>
+          )}
           {nativeOpenFailed && (
             <p role="alert" className="account-progress__detail">
               {settledOpen?.retryable === false

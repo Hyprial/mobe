@@ -174,6 +174,7 @@ describe('restoring a device login in Settings', () => {
     expect(link).toHaveAttribute('href', 'https://auth.example/device');
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByText('授权码：ABCD')).toBeVisible();
+    expect(screen.getByText(/切换账号.*取消授权.*重新登录.*新链接/)).toBeVisible();
     expect(screen.getByText(/授权剩余约 [45] 分/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
     expect(await screen.findByRole('link', { name: '打开授权页' })).toBeVisible();

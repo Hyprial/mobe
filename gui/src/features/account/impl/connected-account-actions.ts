@@ -67,8 +67,6 @@ export interface ConnectedAccountPort {
 
 interface ActiveOperation {
   readonly key: string;
-  readonly operationId: string | null;
-  readonly deadlineAt: number;
   readonly promise: Promise<AccountActionResult>;
 }
 
@@ -256,7 +254,6 @@ export function createConnectedAccountPort(
 
   let viewRetired = false;
   let loginStatusDue = false;
-  let cancelledLoginId: string | null = null;
   const reconnecting = () => unknown('登录期间连接已变化，正在重新连接本机服务。如未恢复，请重新打开 mobe。');
   function retiredAfterLogin(error: unknown): boolean {
     if (viewRetired) return true;
@@ -401,6 +398,7 @@ export function createConnectedAccountPort(
 
   async function pollLogin(
     operationId: string,
+    operationKey: string,
     budgetDeadlineAt: number,
     signal?: AbortSignal,
   ): Promise<AccountActionResult> {
@@ -409,9 +407,10 @@ export function createConnectedAccountPort(
     // server published (never a local constant, never faster after a slow-down).
     let deadlineAt = budgetDeadlineAt;
     let interval = POLL_INTERVAL_MS;
+    const current = () => inFlight.current?.key === operationKey;
     while (true) {
       if (viewRetired) return reconnecting();
-      if (cancelledLoginId === operationId) return failed('授权已取消。', false);
+      if (!current()) return failed('授权已取消。', false);
       const remaining = deadlineAt - Date.now();
       if (remaining <= 0) {
         return unknown(`授权操作 ${operationId} 未在期限内确认；不会自动重发。`);
@@ -420,11 +419,11 @@ export function createConnectedAccountPort(
       try {
         receipt = await observeTransition(
           () => client.auth.operation.get({ operationId }, { signal, budgetMs: Math.max(1_000, deadlineAt - Date.now()) }),
-          () => !viewRetired && operationId === lastOperationId && cancelledLoginId !== operationId, deadlineAt, signal,
+          () => !viewRetired && current(), deadlineAt, signal,
         );
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
-        if (cancelledLoginId === operationId) return failed('授权已取消。', false);
+        if (!current()) return failed('授权已取消。', false);
         if (retiredAfterLogin(error)) return reconnecting();
         if (transitionUnavailable(error)) {
           if (operationId === lastOperationId) unreconciledLoginId = operationId;
@@ -436,6 +435,7 @@ export function createConnectedAccountPort(
           : failed('无法读取授权回执，请手动重试。');
       }
       if (viewRetired) return reconnecting();
+      if (!current()) return failed('授权已取消。', false);
       const operation = receipt.operation;
       if (operation.kind === 'logout') {
         return failed('服务端返回了不匹配的回执类型。', false);
@@ -533,7 +533,7 @@ export function createConnectedAccountPort(
       }
       // Even a terminal begin projection must be confirmed by its receipt.
       const expiresAt = begin.verification ? Date.parse(begin.verification.expiresAt) : NaN;
-      return await pollLogin(begin.operationId, Number.isFinite(expiresAt) ? Math.min(deadlineAt, expiresAt) : deadlineAt, signal);
+      return await pollLogin(begin.operationId, operationKey, Number.isFinite(expiresAt) ? Math.min(deadlineAt, expiresAt) : deadlineAt, signal);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error instanceof ClientError) {
@@ -580,6 +580,7 @@ export function createConnectedAccountPort(
       );
     }
     const key = newOperationKey();
+    lastOperationId = null;
     statusRead += 1;
     reconciledLogin = null;
     const promise = (async () => {
@@ -589,7 +590,7 @@ export function createConnectedAccountPort(
         if (inFlight.current?.key === key) inFlight.current = null;
       }
     })();
-    inFlight.current = { key, operationId: lastOperationId, deadlineAt: Date.now() + LOGIN_BUDGET_MS, promise };
+    inFlight.current = { key, promise };
     return promise;
   }
 
@@ -598,7 +599,7 @@ export function createConnectedAccountPort(
       const receipt = await client.auth.operation.get({ operationId });
       const operation = receipt.operation;
       if (operation.kind !== 'login' || operation.operationId !== operationId) return false;
-      if (operation.state === 'cancelled') cancelledLoginId = operationId;
+      if (operation.state === 'cancelled' && lastOperationId === operationId) inFlight.current = null;
       return operation.state !== 'authenticated' && operation.state !== 'pending';
     } catch {
       return null;
