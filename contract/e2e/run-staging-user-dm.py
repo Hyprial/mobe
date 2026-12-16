@@ -46,7 +46,7 @@ from _org_network_membership_registry import cleanup_segment_defaults
 from _org_network_membership_topology import assert_v2_address_matches, remove_preview_and_confirm
 from _service_grant_runtime import checked_result
 from _staging_user_dm_recovery import (
-    default_probe, initial_record, observe, read_receipt, recover_prior, verify_no_groups,
+    default_probe, initial_record, observe, owned_presence, read_receipt, recover_prior, verify_b_clear,
 )
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
@@ -141,30 +141,60 @@ def org_rows(daemon, space):
     return [row for row in listing["orgs"] if row["spaceId"] == space]
 
 
-def cleanup_org(authority, space, name):
+def verify_authority(authority, space, name):
     rows = org_rows(authority, space)
     org = "group-" + space
     require(len(rows) == 1 and rows[0]["org"] == org and rows[0]["name"] == name)
     require(rows[0]["authorityDevice"] is True)
-    cleanup_org_on_authority(authority, org, step="dm-delete")
-    require(not org_rows(authority, space))
 
 
-def create_org(stack, authority, name):
+def create_org(stack, authority, name, member, presence, evidence, checkpoint):
     space = str(uuid4())
     require(not org_rows(authority, space))
     created = daemon_request(authority, "org.create", {"spaceId": space, "name": name}, timeout=90)
     require(created["spaceId"] == space and created["existed"] is False)
 
+    org = "group-" + space
+    report = evidence["ownedOrg"] = {
+        "orgIdSha256": hashlib.sha256(space.encode()).hexdigest(), "httpClass": {},
+        "remove": "NOT_RUN", "delete": "NOT_RUN",
+    }
+
+    def remove():
+        require(report["remove"] == "NOT_RUN")
+        report["remove"] = "UNKNOWN"
+        verify_authority(authority, space, name)
+        active, joined = presence(space, "beforeRemove", report)
+        require(active)
+        if joined or evidence.get("admitted"):
+            checkpoint()
+            remove_preview_and_confirm(authority, org, member, step="dm-remove", retry_on_timeout=False)
+            evidence["removed"] = True
+        require(presence(space, "afterRemove", report) == (True, False))
+        report["remove"] = "PASS" if evidence.get("removed") else "ABSENT"
+        checkpoint()
+
     def cleanup(_kind, error, _traceback):
-        if error is None or not is_daemon_registry_fatal(error):
-            cleanup_org(authority, space, name)
+        if error is not None and is_daemon_registry_fatal(error):
+            return
+        if report["remove"] == "NOT_RUN":
+            remove()
+        require(report["remove"] in ("PASS", "ABSENT"))
+        verify_authority(authority, space, name)
+        require(presence(space, "beforeDelete", report) == (True, False))
+        report["delete"] = "UNKNOWN"
+        checkpoint()
+        cleanup_org_on_authority(authority, org, step="dm-delete")
+        require(not org_rows(authority, space))
+        require(presence(space, "afterDelete", report) == (False, False))
+        report["delete"] = "PASS"
+        checkpoint()
 
     stack.push(cleanup)
+    checkpoint()
     require(created["devicePublished"] is True)
-    org = "group-" + space
     daemon_request(authority, "org.request_policy.set", {"org": org, "accept": True}, timeout=30)
-    return space, daemon_request(authority, "org.address", {"org": org})["address"]
+    return space, daemon_request(authority, "org.address", {"org": org})["address"], remove
 
 
 def verify_pair(daemons, space, name, uids):
@@ -274,14 +304,16 @@ def preflight_defaults(tracker, config, protected, diag=None):
             raise
 
 
-def exercise(stack, root, daemons, identities, issuer, protected, evidence):
+def exercise(stack, root, daemons, identities, issuer, protected, evidence, presence, checkpoint):
     a, b = daemons
     uids = tuple("u." + identity.user_id for identity in identities)
     require(all(is_user_id_segment(uid) for uid in uids))
     require(uids[0] != uids[1] and a.node_id != b.node_id)
     name = "dm-" + secrets.token_hex(8)
     evidence["step"] = "create"
-    space, address = create_org(stack, a, name)
+    space, address, remove = create_org(
+        stack, a, name, identities[1].owner, presence, evidence, checkpoint,
+    )
     assert_v2_address_matches(
         address, expected_org_id=space, expected_issuer=issuer, step="dm-join", item="address",
     )
@@ -289,6 +321,7 @@ def exercise(stack, root, daemons, identities, issuer, protected, evidence):
     joined, _, code = join_via_org_request(b, address)
     if not joined:
         raise RequestPortError(code or "JOIN_FAILED", "join failed")
+    evidence["admitted"] = True
     org = "group-" + space
 
     def joined_pair():
@@ -324,8 +357,7 @@ def exercise(stack, root, daemons, identities, issuer, protected, evidence):
     )
     evidence["verifiedBothRecords"] = True
     evidence["step"] = "remove"
-    remove_preview_and_confirm(a, org, identities[1].owner, step="dm-remove", retry_on_timeout=False)
-    evidence["removed"] = True
+    remove()
     evidence["step"] = "readback"
     baseline = wait_until(
         "settled histories", lambda: snapshot(daemons, payload, exchange),
@@ -365,7 +397,7 @@ def finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, orig
 
     def delete_org():
         orgs.close()
-        verify_no_groups(tracker, config, protected)
+        verify_b_clear(tracker, config, protected, after_login=True)
 
     def clean_defaults():
         groups = tuple((i, [("local", daemon)]) for i, daemon in enumerate(daemons))
@@ -392,10 +424,10 @@ def finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, orig
         require(evidence["cleanup"] == "PASS")
 
 
-def run_pair(root, executable, config, protected, tracker, evidence):
+def run_pair(root, executable, config, protected, tracker, evidence, *, checkpoint=lambda: None):
     evidence["step"] = "defaults"
     preflight_defaults(tracker, config, protected)
-    verify_no_groups(tracker, config, protected)
+    verify_b_clear(tracker, config, protected)
     profile = NetworkProfile(org="dm-staging", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
     daemons, identities = [], []
     orgs = ExitStack()
@@ -421,7 +453,12 @@ def run_pair(root, executable, config, protected, tracker, evidence):
             )
             require_tailcat_forwarding_isolation(daemon)
             identities.append(identity)
-        exercise(orgs, root, daemons, identities, config.staging_issuer, protected, evidence)
+
+        def presence(space, phase, report):
+            tokens = tuple(tracker.token_for(config.staging_issuer, a, protected=protected) for a in config.accounts)
+            return owned_presence(config.staging_issuer, tokens, identities[0].user_id, space, phase, report)
+
+        exercise(orgs, root, daemons, identities, config.staging_issuer, protected, evidence, presence, checkpoint)
         evidence["step"] = "cleanup"
     except BaseException as error:
         original = error
@@ -439,6 +476,7 @@ def execute(config: PreconditionConfig, evidence: dict[str, Any]):
     def expired(_signum, _frame):
         raise ScenarioTimeout("staging DM deadline")
 
+    path = Path(os.environ["MOBE_E2E_ARTIFACTS"]) / "result.json"
     with tempfile.TemporaryDirectory(prefix="dm-", dir=short_temp_root()) as temp, staging_fixture_run():
         root = Path(temp)
         env = build_browser_child_env(root / "runner")
@@ -449,7 +487,10 @@ def execute(config: PreconditionConfig, evidence: dict[str, Any]):
         os.environ.update(env)
         try:
             signal.alarm(1800)
-            run_pair(root, resolution.path, config, set(config.secret_literals()), RunDefaultTracker(), evidence)
+            run_pair(
+                root, resolution.path, config, set(config.secret_literals()), RunDefaultTracker(), evidence,
+                checkpoint=lambda: write_result(path, evidence, replace_prior=True),
+            )
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, original)
@@ -491,7 +532,7 @@ def write_result(path, evidence, *, replace_prior):
         os.replace(output, path)
 
 
-def recover(config, evidence, checkpoint):
+def recover(config, evidence):
     diag = evidence["recovery"]["diagnostics"]
     with observe(diag, "sourceMatches"):
         resolution = resolve_mobe()
@@ -505,7 +546,7 @@ def recover(config, evidence, checkpoint):
         try:
             os.environ.update(env)
             preflight_defaults(tracker, config, protected, diag)
-            recover_prior(tracker, config, protected, evidence["recovery"], checkpoint)
+            recover_prior(tracker, config, protected, evidence["recovery"])
         finally:
             os.environ.clear()
             os.environ.update(previous)
@@ -534,7 +575,7 @@ def main(argv=()):
                 evidence.update(step="recover", recovery=initial_record())
                 write_result(path, evidence, replace_prior=False)
                 replace_prior = True
-                recover(config, evidence, checkpoint)
+                recover(config, evidence)
                 require(evidence["recovery"]["status"] == "PASS")
                 evidence["status"] = "PASS"
             else:

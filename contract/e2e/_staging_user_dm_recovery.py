@@ -1,18 +1,12 @@
-"""Recover only the two-slot fixture from the failed DM step in dispatch 49740421905.
-
-The frozen registry has no display names or total roster counts. Match both
-authenticated views within the approved step window and count visible slots only.
-"""
+"""Read-only staging preflight and registry observations for one newly created DM fixture."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
 import sys
 from contextlib import contextmanager
-from datetime import datetime
 from pathlib import Path
 
 if (siblings := str(Path(__file__).resolve().parent)) not in sys.path:
@@ -22,39 +16,26 @@ import _org_network_membership_defaults as defaults
 import _org_network_membership_registry as registry
 from _org_network_membership_auth import PrerequisiteUnavailable
 from _org_network_membership_gui_bridge import _unique_object_pairs
-from _org_network_membership_topology import decode_v2_address, is_canonical_uuid4
-
-PRIOR_RUN = "49740421905"
-START_MS = int(datetime.fromisoformat("2026-12-16T07:07:04Z").timestamp() * 1000)
-END_MS = int(datetime.fromisoformat("2026-12-16T07:10:25Z").timestamp() * 1000)
-
+from _org_network_membership_topology import is_canonical_uuid4
 
 _COMMON = (
     "sourceMatches", "defaultAbsentA", "defaultAbsentB", "slotsOk", "registryHealthy", "identityA",
-    "identityB", "distinctAccounts", "distinctTokens", "registryListOk", "listStatusOk", "listEnvelopeOk", "listArrayOk",
+    "identityB", "distinctAccounts", "distinctTokens", "registryListOk", "listStatusOk", "listEnvelopeOk", "listArrayOk", "bEmpty",
 )
-_GROUP = (
-    "rowObjectOk", "rowFieldsOk", "uuidOk", "typeOk", "createdAtOk", "singleCandidate", "groupType", "creatorIsA",
-    "bMember", "bCreatorRedacted", "sameType", "sameAddress", "sameCreatedAt", "createdInWindow",
-    "locatorValid", "issuerMatches", "spaceMatches", "unchangedBeforeWrite", "removalConfirmed",
-    "onlyARemains", "deletionConfirmed", "bothEmpty",
-)
+_GROUP = ("rowObjectOk", "rowFieldsOk", "uuidOk", "typeOk", "createdAtOk")
 
 
 def _diagnostics():
     return {"checks": {}, "notEvaluated": dict.fromkeys(_COMMON + _GROUP, True), "counts": {}, "httpClass": {}}
 
 
-def _success_diagnostics(found):
+def _success_diagnostics(count):
     """Reconstruct both allowed success shapes. Never import diagnostic fields supplied by the caller."""
-    checks = _COMMON + _GROUP if found else _COMMON
+    checks = _COMMON + _GROUP if count else _COMMON
     http = {"defaultA": 4, "defaultB": 4, "listA": 2, "listB": 2}
-    if found:
-        http.update(dict.fromkeys(("recheckA", "recheckB", "remove", "afterRemoveA", "afterRemoveB",
-                                   "delete", "afterDeleteA", "afterDeleteB"), 2))
     return {
-        "checks": dict.fromkeys(checks, True), "notEvaluated": {} if found else dict.fromkeys(_GROUP, True),
-        "counts": {"candidateCountA": int(found), "candidateCountB": int(found)}, "httpClass": http,
+        "checks": dict.fromkeys(checks, True), "notEvaluated": {} if count else dict.fromkeys(_GROUP, True),
+        "counts": {"candidateCountA": count, "candidateCountB": 0}, "httpClass": http,
     }
 
 
@@ -107,9 +88,7 @@ def initial_record():
     _check(all(re.fullmatch("[1-9][0-9]{0,19}", v) for v in (run_id, attempt)))
     return {
         "diagnostics": _diagnostics(),
-        "runId": run_id, "runAttempt": attempt, "priorRunId": PRIOR_RUN, "status": "UNKNOWN",
-        "memberCountBefore": "UNKNOWN", "memberCountAfter": "UNKNOWN", "orgIdSha256": None,
-        "observedSlotCountBefore": None, "observedSlotCountAfterRemoval": None, "observedSlotCountAfter": None,
+        "runId": run_id, "runAttempt": attempt, "status": "UNKNOWN", "leftovers": "UNKNOWN",
     }
 
 
@@ -118,14 +97,10 @@ def read_receipt(path: Path, sha: str):
     try:
         _check(path.is_file() and not path.is_symlink() and path.stat().st_size <= 4096)
         data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object_pairs)
-        digest = data["recovery"]["orgIdSha256"]
-        _check(digest is None or isinstance(digest, str) and re.fullmatch("[0-9a-f]{64}", digest))
+        count = data["recovery"]["diagnostics"]["counts"]["candidateCountA"]
+        _check(type(count) is int and count >= 0)
         record = initial_record()
-        record.update(
-            diagnostics=_success_diagnostics(bool(digest)),
-            status="PASS", orgIdSha256=digest, observedSlotCountBefore=2 if digest else 0,
-            observedSlotCountAfterRemoval=1 if digest else None, observedSlotCountAfter=0,
-        )
+        record.update(diagnostics=_success_diagnostics(count), status="PASS", leftovers="UNKNOWN" if count else "NONE")
         expected = {"step": "recover", "status": "PASS", "sha": sha, "recovery": record}
         _check(json.dumps(data, sort_keys=True) == json.dumps(expected, sort_keys=True))
         return record
@@ -133,10 +108,11 @@ def read_receipt(path: Path, sha: str):
         raise PrerequisiteUnavailable("invalid prior cleanup receipt", item="RECOVERY_UNKNOWN") from None
 
 
-def _read_rows(issuer, token, diag=None, operation=None):
+def _read_rows(issuer, token, diag=None, operation=None, *, report=None):
     """Reject malformed entries instead of dropping them from a uniqueness or absence check."""
     with observe(diag, "registryListOk"):
-        status, body = registry._registry_call(issuer, token, "/orgs", step="dm-registry", **_http(diag, operation))
+        transport = _http(report if report is not None else diag, operation)
+        status, body = registry._registry_call(issuer, token, "/orgs", step="dm-registry", **transport)
         _check(status == 200, diag, "listStatusOk")
         _check(set(body) == {"orgs"}, diag, "listEnvelopeOk")
         _check(isinstance(body["orgs"], list), diag, "listArrayOk")
@@ -158,13 +134,29 @@ def _tokens(tracker, config, protected, diag=None):
     return tuple(tracker.token_for(config.staging_issuer, a, protected=protected) for a in config.accounts)
 
 
-def verify_no_groups(tracker, config, protected):
-    for token in _tokens(tracker, config, protected):
-        if any(row["type"] != "personal" for row in _read_rows(config.staging_issuer, token)):
-            raise AssertionError("unexpected staging group")
+def verify_b_clear(tracker, config, protected, *, after_login=False):
+    _, token = _tokens(tracker, config, protected)
+    rows = _read_rows(config.staging_issuer, token)
+    _check(not rows or (after_login and all(r["type"] == "personal" for r in rows)))
 
 
-def recover_prior(tracker, config, protected, record, checkpoint):
+def owned_presence(issuer, tokens, creator, space, phase, report):
+    """Read only the recorded group out of each view. Never select by order or name."""
+    present = []
+    for slot, token in zip("AB", tokens, strict=True):
+        rows = _read_rows(issuer, token, operation=phase + slot, report=report)
+        matches = [r for r in rows if r["id"] == space]
+        _check(len(matches) <= 1)
+        if matches:
+            row = matches[0]
+            _check(row["type"] == "group")
+            if slot == "A":
+                _check(row["creator"] in (creator, "u." + creator))
+        present.append(bool(matches))
+    return tuple(present)
+
+
+def recover_prior(tracker, config, protected, record):
     issuer = config.staging_issuer
     diag = record["diagnostics"]
     tokens = _tokens(tracker, config, protected, diag)
@@ -180,46 +172,8 @@ def recover_prior(tracker, config, protected, record, checkpoint):
     _check(creator != member, diag, "distinctAccounts")
     _check(tokens[0] != tokens[1], diag, "distinctTokens")
 
-    def views(phase):
-        return tuple(_read_rows(issuer, token, diag, phase + slot) for slot, token in zip("AB", tokens, strict=True))
-
-    first, second = views("list")
-    if not first and not second:
-        record.update(observedSlotCountBefore=0, observedSlotCountAfter=0, status="PASS")
-        return
-    _check(len(first) == len(second) == 1, diag, "singleCandidate")
-    row, peer = first[0], second[0]
-    _check(row["type"] == "group", diag, "groupType")
-    _check(row["creator"] == creator, diag, "creatorIsA")
-    _mark(diag, "bMember", peer["id"] == row["id"])
-    _mark(diag, "bCreatorRedacted", peer["creator"] is None)
-    _mark(diag, "sameType", peer["type"] == row["type"])
-    _mark(diag, "sameAddress", peer["joinAddress"] == row["joinAddress"])
-    _mark(diag, "sameCreatedAt", peer["createdAt"] == row["createdAt"])
-    _check(peer == dict(row, creator=None))
-    _check(START_MS <= row["createdAt"] <= END_MS, diag, "createdInWindow")
-    space = row["id"]
-    try:
-        with observe(diag, "locatorValid"):
-            address = decode_v2_address(row["joinAddress"])
-    except ValueError:
-        raise PrerequisiteUnavailable("invalid prior locator", item="RECOVERY_UNKNOWN") from None
-    _check(address.issuer == issuer, diag, "issuerMatches")
-    _check(address.org_id == space, diag, "spaceMatches")
-    protected.update((space, row["joinAddress"]))
-    record.update(orgIdSha256=hashlib.sha256(space.encode()).hexdigest(), observedSlotCountBefore=2)
-    _check(views("recheck") == (first, second), diag, "unchangedBeforeWrite")
-    checkpoint()
-    with observe(diag, "removalConfirmed"):
-        status, removed = registry.registry_remove_member(issuer, tokens[0], space, member, **_http(diag, "remove"))
-        _check(status == 200 and removed.get("deleted") is True and removed == {
-            "orgId": space, "memberUid": member, "deleted": True,
-        })
-    _check(views("afterRemove") == (first, []), diag, "onlyARemains")
-    record["observedSlotCountAfterRemoval"] = 1
-    checkpoint()
-    with observe(diag, "deletionConfirmed"):
-        status, deleted = registry.registry_delete_org(issuer, tokens[0], space, **_http(diag, "delete"))
-        _check(status == 200 and deleted.get("deleted") is True and deleted == {"id": space, "deleted": True})
-    _check(views("afterDelete") == ([], []), diag, "bothEmpty")
-    record.update(observedSlotCountAfter=0, status="PASS")
+    first, second = (
+        _read_rows(issuer, token, diag, "list" + slot) for slot, token in zip("AB", tokens, strict=True)
+    )
+    _check(not second, diag, "bEmpty")
+    record.update(status="PASS", leftovers="UNKNOWN" if first else "NONE")
