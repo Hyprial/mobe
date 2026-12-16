@@ -10,6 +10,8 @@ Decision record (owner 2026-12-09; docs/design/five-platform-packaging-workflow-
   platforms stay candidate until their S4 credentials arrive). Every packaged
   file is re-hashed and checked against sourceCommit before release, and no
   keychain or certificate file may enter an artifact directory.
+- With one artifact, download-artifact extracts directly into the download root.
+  Verify platform and architecture there because no enclosing artifact name remains.
 - Desktop release names retain the full numeric version. Tauri uses the three
   SemVer components, a macOS bundleVersion, and numeric NSIS build metadata
   (rendered as a four-part VIProductVersion by Tauri bundler 2.10.2).
@@ -624,6 +626,13 @@ def cmd_combine(args: argparse.Namespace) -> int:
 
     for platform_key, artifact_dir_name in expected_platforms:
         src_dir = artifacts_root / artifact_dir_name
+        if (
+            len(expected_platforms) == 1
+            and os.environ.get("RUN_WHEELS") == "false"
+            and not src_dir.exists()
+            and (artifacts_root / "manifest.json").is_file()
+        ):
+            src_dir = artifacts_root
         if not src_dir.is_dir():
             sys.exit(f"missing artifact directory for {platform_key}: {src_dir}")
         _assert_no_key_material(src_dir)
@@ -631,6 +640,10 @@ def cmd_combine(args: argparse.Namespace) -> int:
         if not manifest_path.is_file():
             sys.exit(f"missing manifest for {platform_key}: {manifest_path}")
         record = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if src_dir == artifacts_root and (
+            record.get("platform") != platform_key or record.get("arch") != artifact_dir_name.rsplit("-", 1)[1]
+        ):
+            sys.exit(f"{platform_key} manifest platform or architecture mismatch")
         if record.get("sourceCommit") != source_sha:
             sys.exit(f"{platform_key} manifest sourceCommit mismatch: {record.get('sourceCommit')!r}")
         items = record.get("artifacts") or []

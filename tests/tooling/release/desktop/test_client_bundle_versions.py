@@ -106,3 +106,60 @@ def test_native_config_maps_release_version(tmp_path, capsys, platform, config, 
         assert main(args) == 0
         expected = config if version == "0.5.6.1" else {"version": "0.5.6"}
         assert json.loads(capsys.readouterr().out) == expected
+
+
+
+@pytest.mark.parametrize(
+    ("case", "error"),
+    [
+        ("formal", None),
+        ("wrong-platform", "platform or architecture mismatch"),
+        ("wrong-arch", "platform or architecture mismatch"),
+        ("wrong-source", "sourceCommit mismatch"),
+        ("corrupt", "checksum/size mismatch"),
+        ("multi-platform", "missing artifact directory for macos"),
+        ("with-wheels", "missing artifact directory for macos"),
+    ],
+)
+def test_single_download_at_artifacts_root(tmp_path, monkeypatch, case, error):
+    source = "a" * 40
+    monkeypatch.setenv("SOURCE_SHA", source)
+    monkeypatch.setenv("SHORT_SHA", source[:7])
+    monkeypatch.setenv("MOBE_RELEASE_TRACK", "internal")
+    monkeypatch.setenv("EXPECTED_VERSION", "0.5.6.2+gaaaaaaa")
+    monkeypatch.setenv("SIGNING_MODE", "formal")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    for platform in ("windows", "android", "ios"):
+        monkeypatch.setenv(f"RUN_{platform.upper()}", "false")
+    monkeypatch.setenv("RUN_MACOS", "true")
+    monkeypatch.setenv("RUN_LINUX", "true" if case == "multi-platform" else "false")
+    monkeypatch.setenv("RUN_WHEELS", "true" if case == "with-wheels" else "false")
+
+    root = tmp_path / "artifacts"
+    root.mkdir()
+    bundle = tmp_path / "bundle"
+    name = "mobe_0.5.6_aarch64.dmg"
+    data = b"test image"
+    digest = hashlib.sha256(data).hexdigest()
+    (root / name).write_bytes(b"changed" if case == "corrupt" else data)
+    record = {
+        "sourceCommit": "b" * 40 if case == "wrong-source" else source,
+        "platform": "linux" if case == "wrong-platform" else "macos",
+        "arch": "x86_64" if case == "wrong-arch" else "arm64",
+        "signing": {"mode": "formal"},
+        "artifacts": [{"filename": name, "bytes": len(data), "sha256": digest}],
+    }
+    (root / "manifest.json").write_text(json.dumps(record), encoding="utf-8")
+
+    args = ["combine", str(root), str(bundle)]
+    if error:
+        with pytest.raises(SystemExit, match=error):
+            main(args)
+        assert not (bundle / "clients-manifest.json").exists()
+    else:
+        assert main(args) == 0
+        asset = "mobe_0.5.6.2_aarch64.dmg"
+        assert (bundle / asset).read_bytes() == data
+        assert f"{digest}  {asset}" in (bundle / "SHA256SUMS").read_text().splitlines()
+        combined = json.loads((bundle / "clients-manifest.json").read_text())
+        assert combined["platforms"]["macos"]["signing"] == record["signing"]
