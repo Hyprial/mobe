@@ -627,8 +627,9 @@ export class ConnectedChatController {
 
   private switchDraft(peer: string, id: string | null): void {
     const old = this.snapshot.entries[peer];
-    if (!old || old.conversationId === id || !isCanonicalAgentUri(peer)) return;
-    this.update(this.tabDrafts.switchTo(this.snapshot, peer, old.conversationId, id));
+    if ((old?.conversationId ?? null) === id || !isCanonicalAgentUri(peer)) return;
+    if (!old && !this.tabDrafts.ids(peer).includes(id ?? '')) return;
+    this.update(this.tabDrafts.switchTo(this.snapshot, peer, old?.conversationId ?? null, id));
     this.entry(peer, { notice: undefined, operation: undefined });
   }
 

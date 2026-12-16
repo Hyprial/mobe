@@ -12,11 +12,12 @@ export class DirectDrafts {
   private pending = new Map<string, Set<string>>();
   private saved = new Map<string, { text: string; recap?: RecapDraft }>();
 
-  create(peer: string): string {
+  create(peer: string, draft?: { text: string; recap: RecapDraft }): string {
     const id = crypto.randomUUID();
     const ids = this.pending.get(peer) ?? new Set<string>();
     ids.add(id);
     this.pending.set(peer, ids);
+    if (draft) this.saved.set(JSON.stringify([peer, id]), draft);
     return id;
   }
 
