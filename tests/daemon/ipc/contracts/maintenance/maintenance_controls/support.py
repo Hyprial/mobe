@@ -317,7 +317,6 @@ def seed_headless_agent(
     harness: str,
     name: str,
     *,
-    containerized: bool = False,
     nickname: str | None = None,
 ) -> HarnessLaunchSpec:
     if app.agents.get(name) is None:
@@ -328,7 +327,6 @@ def seed_headless_agent(
         headless=True,
         cwd=str(app.state_dir),
         nickname=nickname,
-        containerized=containerized,
     )
     app.desired_state.upsert_harness(spec)
     assert app._harnesses is not None

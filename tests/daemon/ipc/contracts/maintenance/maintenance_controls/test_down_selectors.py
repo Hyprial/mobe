@@ -124,26 +124,19 @@ def test_serving_down_agents_only_true_skips_adapter_and_missing_client_skips_re
     assert app._agent_liveness.binding(uri) is not None
 
 
-def test_serving_down_all_selector_orders_adapters_before_harnesses_and_retires_containers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_serving_down_all_selector_orders_adapters_before_harnesses(
+    tmp_path: Path
 ) -> None:
     lark = FakeLarkClient()
     app, manager = isolated_app(tmp_path, lark_client=lark)
     seed_adapter(app, "main")
     seed_headless_agent(app, "pi", "foo")
-    seed_headless_agent(app, "claude", "box", containerized=True)
-    retired: list[tuple[str, str]] = []
-    monkeypatch.setattr(
-        app,
-        "_retire_container_artifacts",
-        lambda harness, name: retired.append((harness, name)) or [],
-    )
+    seed_headless_agent(app, "claude", "box")
 
     result = app.handle("down", {"all": True, "target": ""})
 
     assert result == {"ok": True, "removed": ["lark:main", "claude:box", "pi:foo"]}
     assert lark.stopped == ["main"]
-    assert retired == [("claude", "box")]
     assert [op.target.agent_name for op in manager.operations] == ["box", "foo"]
 
 

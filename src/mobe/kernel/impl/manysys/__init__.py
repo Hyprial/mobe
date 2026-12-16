@@ -5,7 +5,6 @@
 
 from mobe.kernel.impl.manysys.interface import (
     FileLockBusy as FileLockBusy,
-    GUEST_WORKER_STATE as GUEST_WORKER_STATE,
     LocalIpcBackend as LocalIpcBackend,
     LocalIpcListener as LocalIpcListener,
     LocalIpcPeer as LocalIpcPeer,

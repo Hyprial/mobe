@@ -56,7 +56,6 @@ class AgentRuntimeMigrationBindings:
         tool_profile: AgentToolProfile | None,
         base_environment: Mapping[str, str],
         cwd: str | None = None,
-        containerized: bool = False,
         runtime_preparers: Mapping[str, HomeRuntimePreparer | None] | None = None,
         notice_reporter: Callable[[AgentRuntimeContext], None] | None = None,
     ) -> None:
@@ -70,7 +69,6 @@ class AgentRuntimeMigrationBindings:
         self.tool_profile = tool_profile
         self.base_environment = dict(base_environment)
         self.cwd = cwd
-        self.containerized = containerized
         self._runtime_preparers = RuntimeHomePreparers(runtime_preparers)
         self._notice_reporter = notice_reporter
         self._contexts: tuple[AgentRuntimeContext, ...] = ()
@@ -119,7 +117,6 @@ class AgentRuntimeMigrationBindings:
                 harness=harness,
                 cwd=cwd,
                 tool_profile=self.tool_profile,
-                containerized=self.containerized,
             )
             if context is None:
                 raise AgentHomeMigrationError(

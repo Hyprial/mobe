@@ -34,9 +34,7 @@ class HarnessLaunchProjection:
     command: tuple[str, ...] = ()
     turn_timeout_seconds: float | None = None
     idle_timeout_seconds: float | None = None
-    containerized: bool = False
     pinned_owner: str | None = None
-    container_image: str | None = None
     model_provider: str | None = None
     model: str | None = None
     member: str | None = None
@@ -76,15 +74,9 @@ class HarnessLaunchProjection:
                 if self.idle_timeout_seconds is not None
                 else {}
             ),
-            **({"containerized": True} if self.containerized else {}),
             **(
                 {"pinnedOwner": self.pinned_owner}
                 if self.pinned_owner is not None
-                else {}
-            ),
-            **(
-                {"containerImage": self.container_image}
-                if self.container_image is not None
                 else {}
             ),
             **(

@@ -146,7 +146,6 @@ from mobe.kernel.interface import (
     request_cancellation as request_cancellation,
     daemon_socket_absent as daemon_socket_absent,
     daemon_socket_path as daemon_socket_path,
-    GUEST_WORKER_STATE as GUEST_WORKER_STATE,
     IPC_MESSAGE_READ_BODY as IPC_MESSAGE_READ_BODY,
     IPC_MESSAGE_SETTLE_HINT as IPC_MESSAGE_SETTLE_HINT,
     DECLARED_HARNESSES as DECLARED_HARNESSES,

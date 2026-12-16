@@ -1,9 +1,5 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3: quiesce as a unit with no ``transfer.*`` params.
-#   Collaborators are plain callables so the transfer handler and a teleport
-#   service drive the same sequence.
-# - Order, owned by ``transfer.quiesce`` before extraction: resolve once to
-#   refuse an unknown worker before any node-wide write-back, force-sync the
+# - Resolve once to refuse an unknown worker before any node-wide write-back, force-sync the
 #   session refs, resolve again so the spec carries the freshest ref, stop that
 #   spec, then read the quiescence proof.
 # - The proof is produced by an injected port and returned untouched; a proof

@@ -1,4 +1,4 @@
-"""Harness session-file locators for worker transfer (P0 cold migration).
+"""Harness session-file locators for teleport and local resume.
 
 A persisted ``sessionRef`` (#190) is only a pointer: the object it points at
 is a harness-private, machine-local file.  This module is the ONLY consumer
@@ -35,8 +35,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from mobe.identity import AgentRuntimeContext
 
-#: Harnesses whose sessions P0 can move.  dsh is excluded by design (#190:
-#: its resume is refused in code); lark adapters are not workers.
 TRANSFERABLE_HARNESSES = frozenset({"pi", "codex", "claude"})
 
 #: claude encodes a project dir by mapping every non-alphanumeric character

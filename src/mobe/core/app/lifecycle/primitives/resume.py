@@ -1,7 +1,4 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3: strict resume and the resume pre-check as units
-#   with plain arguments, runnable without a ``transfer.receive`` params dict
-#   or a daemon application.
 # - ``strict_resume`` reads only ``wait_ready`` and ``session_refs`` and never
 #   stops or removes anything: compensation stays with each caller.  Its
 #   refusal is ``STRICT_RESUME_FAILED`` carrying the data shape that
@@ -11,7 +8,7 @@
 # - ``require_resumable_session`` reads no process environment and no real
 #   home: the daemon passes ``Path.home()`` and ``PI_CODING_AGENT_DIR``.
 # - Session-file helpers are imported inside the function: importing the
-#   ``transfer`` package at module load pulls the whole transfer stack, which
+#   ``transfer`` package at module load pulls the archive dependencies, which
 #   the activation module (same package) must stay free of.
 """Strict resume verification and the resumable-transcript pre-check."""
 

@@ -91,7 +91,7 @@ Decision (tailnet-module-unification slice 4, 2026-12-13): OfflineMembership
 moved from mobe.core.edge.services.forwarding.membership.hardening.offline to
 mobe.core.edge.services.tailnet. The test asserts the current OfflineMembership
 target explicitly, keeps OfflineMembership in the hashed map, and re-pins the
-digest to ed6124a315deaade022cd35e49b709a0e5d40ef9ae0922cc707336ab43c9597b;
+digest to feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422;
 restoring only that single old target reproduces the prior digest
 b4c0c3441eb3632c00143d9cf28d9a510d919f079c084d8f0cfabeafc8496288, proving every
 other binding, target, and order is unchanged.
@@ -189,7 +189,7 @@ def test_daemon_exports_keep_names_order_targets_and_lazy_loading():
         [values["__all__"], values["_FACADE_EXPORTS"]], sort_keys=True
     ).encode()
     assert hashlib.sha256(encoded).hexdigest() == (
-        "ed6124a315deaade022cd35e49b709a0e5d40ef9ae0922cc707336ab43c9597b"
+        "feac3d6d5b70c813dbe44bdad0c13303f7d91b4e201f56c3583e0181ced64422"
     )
     result = subprocess.run(
         [sys.executable, "-c", """

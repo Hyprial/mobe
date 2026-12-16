@@ -106,9 +106,7 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 "command_json": _json_text(list(item.command)),
                 "turn_timeout_seconds": item.turn_timeout_seconds,
                 "idle_timeout_seconds": item.idle_timeout_seconds,
-                "containerized": int(item.containerized),
                 "pinned_owner": item.pinned_owner,
-                "container_image": item.container_image,
                 "model_vendor": item.model_provider,
                 "model": item.model,
                 # U0b (design ①): the harnesses table gained a status column;
@@ -245,9 +243,7 @@ def _populate(store: DesiredStateStore) -> str:
             command=("/usr/local/bin/codex", "proto"),
             turn_timeout_seconds=90.5,
             idle_timeout_seconds=30.0,
-            containerized=True,
             pinned_owner="owner-1",
-            container_image="mobe-worker:latest",
             model_provider="openai",
             model="gpt-5.2",
         )
@@ -404,3 +400,59 @@ def test_legacy_execution_runtime_fails_closed_in_json_and_sqlite(tmp_path: Path
 
     with pytest.raises(DesiredStateError, match="executionRuntime is unsupported"):
         DesiredStateStore(path)
+
+
+def test_existing_home_keeps_members_and_accepts_next_write(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.set_mailbox_role(True)
+    with store.state_db.transaction() as db:
+        db.execute("DROP TABLE harnesses")
+        db.execute("""
+            CREATE TABLE harnesses (
+                harness TEXT NOT NULL, name TEXT NOT NULL, member TEXT NOT NULL DEFAULT '',
+                headless INTEGER NOT NULL, args_json TEXT NOT NULL, ownership TEXT NOT NULL,
+                nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
+                turn_timeout_seconds REAL, idle_timeout_seconds REAL, containerized INTEGER NOT NULL,
+                pinned_owner TEXT, container_image TEXT, model_vendor TEXT, model TEXT,
+                status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')),
+                model_binding_json TEXT, PRIMARY KEY (harness, name, member)
+            )
+        """)
+        db.executemany(
+            "INSERT INTO harnesses(harness, name, member, headless, args_json, ownership, "
+            "command_json, session_ref, status, containerized, container_image) "
+            "VALUES('pi', 'desk', ?, 1, '[]', 'managed', '[]', ?, ?, ?, ?)",
+            [("editor", "first", "running", 1, "old"), ("reader", "second", "stopped", 0, None)],
+        )
+        db.execute(
+            "INSERT INTO lifecycle_receipts(domain, attempt_token, operation_id, resource_key, "
+            "created_by_operation, changed, resource_token, retired, completed, attempts) "
+            "VALUES('harness','a','op','harness:pi:editor',1,1,'token',0,0,1)"
+        )
+
+    reopened = DesiredStateStore(path)
+    additional = HarnessLaunchSpec("codex", "new", True)
+    reopened.upsert_harness(additional)
+    state = DesiredStateStore(path).load()
+    expected = (
+        HarnessLaunchSpec("pi", "desk", True, member="editor", session_ref="first"),
+        HarnessLaunchSpec("pi", "desk", True, member="reader", session_ref="second", status="stopped"),
+        additional,
+    )
+    assert set(state.harnesses) == set(expected)
+    assert [receipt.attempt_token for receipt in state.lifecycle_receipts] == ["a"]
+
+
+@pytest.mark.parametrize("definition", ["TEXT", "INTEGER NOT NULL DEFAULT 0"])
+def test_writable_surplus_column_does_not_rebuild_harnesses(tmp_path: Path, definition: str) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    with store.state_db.transaction() as db:
+        db.execute(f"ALTER TABLE harnesses ADD COLUMN extra {definition}")
+        db.execute("UPDATE harnesses SET extra = 42")
+
+    reopened = DesiredStateStore(path)
+    with reopened.state_db.read() as db:
+        assert str(db.execute("SELECT extra FROM harnesses").fetchone()[0]) == "42"

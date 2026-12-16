@@ -18,7 +18,6 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.kernel import (
-    GUEST_WORKER_STATE,
     ProcessLivenessState,
     executable_filename,
     file_modes_are_significant,
@@ -448,10 +447,9 @@ def test_scoped_birth_marker_darwin_confirmation_and_legacy_scheme_fencing(
     assert len(killed) == 4
 
 
-def test_executable_filename_fd_count_bus_dir_and_guest_worker_constant(
+def test_executable_filename_fd_count_bus_dir(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    assert GUEST_WORKER_STATE == "/run/mobe-worker"
     if sys.platform != "win32":
         fd_count = open_descriptor_count()
         assert fd_count is None or fd_count > 0

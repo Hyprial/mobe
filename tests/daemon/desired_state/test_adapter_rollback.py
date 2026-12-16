@@ -152,12 +152,12 @@ def test_migration_write_failure_rolls_back_and_retry_succeeds(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("extra", [
-    {"turnTimeoutSeconds": 19}, {"containerized": False}, {"nickname": None},
+    {"turnTimeoutSeconds": 19}, {"nickname": None},
     {"turnTimeoutSeconds": 19.5}, {},
-    {"args": [], "ownership": "managed", "command": [], "containerized": False,
+    {"args": [], "ownership": "managed", "command": [],
      "nickname": None, "cwd": None, "endpoint": None, "sessionRef": None,
      "turnTimeoutSeconds": None, "idleTimeoutSeconds": None, "pinnedOwner": None,
-     "containerImage": None, "executionRuntime": None, "modelProvider": None, "model": None},
+     "executionRuntime": None, "modelProvider": None, "model": None},
     {"idleTimeoutSeconds": 19},
 ])
 @pytest.mark.parametrize("old_save", [False, True], ids=["sqlite", "actual-base-save"])
@@ -179,7 +179,7 @@ def test_repeated_restore_preserves_semantic_legacy_intent(tmp_path, monkeypatch
 
 @pytest.mark.parametrize("changed", [
     {"turnTimeoutSeconds": 19.5}, {"nickname": "changed"},
-    {"containerized": True}, {"unknownLegacyField": None},
+    {"unknownLegacyField": None},
 ])
 def test_restore_refuses_real_legacy_metadata_change(tmp_path, changed):
     from dataclasses import replace
@@ -187,7 +187,7 @@ def test_restore_refuses_real_legacy_metadata_change(tmp_path, changed):
     path = tmp_path / "desired-state.json"
     document = {"schemaVersion": 1, "interactiveSessions": [], "providers": [
         {"provider": "lark", "name": "alerts", "headless": True,
-         "turnTimeoutSeconds": 19, "containerized": False, "nickname": None},
+         "turnTimeoutSeconds": 19, "nickname": None},
     ]}
     path.with_suffix(".json.v1").write_text(json.dumps(document))
     DesiredStateStore(path)

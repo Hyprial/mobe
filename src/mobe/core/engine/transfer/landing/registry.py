@@ -1,9 +1,6 @@
 """AT07 wiring: land a received bundle through this target's agent registry.
 
-``land_agent_home`` (``mobe.transfer.landing``) is the authority-agnostic
-half of a landing: materialise the home, then ask an authority to adopt it.  A
-daemon cannot run it in that order, and the reason is concrete rather than
-stylistic:
+The registry must provision the home before the payload can be installed.
 
 * The target's custody receipt lives **inside** its own home at
   ``state/home-receipt.json``, and the registry refuses to provision a home
@@ -23,9 +20,6 @@ reverse on any failure:
 3. the staged payload is moved into that home, skipping the source's custody
    receipt, and only into the directories a registry home may hold;
 4. the agent-private grants recorded in the manifest are materialised.
-
-The two-machine run, container materialisation and strict resume named by card
-356 are not part of this slice.
 
 UA1b (2026-11-18): a bundle whose actor is the user agent's reserved name is
 refused before the row is minted.  Every machine ensures its own user agent,
@@ -235,7 +229,7 @@ class RegistryLandingAuthority:
         ``cwd`` is the operator's resolved working directory on *this* target;
         the row records it so the landed agent's own record agrees with the
         runtime context the activation binds, instead of leaving the record
-        with a cwd of ``None`` (P0 records it through ``create_transfer_hosted``).
+        with a cwd of ``None``.
         ``provider``/``model``/``preferred_harness`` are the source registry
         row's launch wiring, read from the sealed bundle identity bag; without
         them a dispatched message cannot resolve a launch.
@@ -383,8 +377,7 @@ def land_bundle_into_registry(
     whether the landing succeeds or is undone.  ``dry_run`` stops after the
     read-only checks and reports what a real landing would do.
 
-    ``harness`` is the harness this landing is for, when the caller knows it
-    (the P2 chain does).  It only gates the bundle's carried launch wiring: a
+    ``harness`` is the harness this landing is for, when the caller knows it.  It only gates the bundle's carried launch wiring: a
     bundle stamped for another harness is refused before anything is written,
     so one harness's provider/model can never be bound to another's row.
 

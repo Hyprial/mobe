@@ -150,8 +150,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 )
                 if stored_identity != identity:
                     raise AgentError(
-                        "save cannot authorize or change hosted identity; "
-                        "hosting requires transfer receive"
+                        "save cannot authorize or change hosted identity"
                     )
             if existing is not None and str(existing["entity_token"]) != agent.entity_token:
                 raise AgentError(

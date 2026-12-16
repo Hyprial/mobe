@@ -555,7 +555,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         spec is never created here.
 
         The registry, not the directory projection, decides whether the
-        record exists: a transfer landing writes its record straight into
+        record exists: a teleport landing writes its record straight into
         the registry, so the projection may not hold it yet.  The early
         create therefore reuses an existing record exactly as the step's
         ``reuse_existing`` create does, which also brings that record into
@@ -687,7 +687,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if spec.pinned_owner is not None and spec.pinned_owner != self.owner:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
-                "start cannot create a foreign-owner entity; use transfer receive",
+                "start cannot create a foreign-owner entity",
             )
         resume_ref = spec.session_ref if "sessionRef" in params else None
         if resume_ref is not None:
@@ -871,10 +871,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
                 )
-                if spec.containerized:
-                    self._retire_container_artifacts(
-                        spec.harness, spec.name
-                    )
                 removed.append(f"{spec.harness}:{spec.name}")
         else:
             target = _required_string(params.get("target"), "target")
@@ -906,10 +902,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     self._run_lifecycle_operation(
                         LifecycleOperation.deactivate(operation_id, target_spec)
                     )
-                    if spec.containerized:
-                        self._retire_container_artifacts(
-                            spec.harness, spec.name
-                        )
                     removed.append(f"{spec.harness}:{spec.name}")
             if not removed and not matched_adapter and not is_adapter_provider(harness):
                 # Nothing in desired state matched, but `down` is also the

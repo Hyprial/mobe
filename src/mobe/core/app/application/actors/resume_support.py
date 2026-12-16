@@ -1,13 +1,4 @@
-# Decision record (file header; no inline comments by repository rule):
-# - These three methods were the shared tail of the retired transfer mixin:
-#   the pre-start transcript gate and the post-start strict resume that
-#   ``lifecycle_ops`` runs for a resumed start, and the container artifact
-#   retirement that a removal runs.  They keep their bodies and the
-#   application method names that ``lifecycle_ops`` and its tests use.
-# - The leftovers log carries ``agent=``, not ``name=``: the logger owns the
-#   ``name`` field and refuses it from callers, so passing it crashed instead
-#   of reporting leftovers.
-"""Resume gates and container retirement shared by the lifecycle operations."""
+"""Session checks before and after a resumed start."""
 
 from __future__ import annotations
 
@@ -83,7 +74,6 @@ class _ResumeSupportMixin:
                     spec.harness,
                     cwd,
                     None,
-                    containerized=spec.containerized,
                     legacy_reporter=self._report_legacy_agent_home,
                 )
             except (
@@ -178,34 +168,3 @@ class _ResumeSupportMixin:
         )
         return replace(operation.target, deactivate_fences=fences,
                        expected_launch_attempt=harness_receipt.attempt_token)
-
-    def _retire_container_artifacts(
-        self, harness: str, name: str
-    ) -> list[str]:
-        """Decision D-A: retirement removes containers, the volume, the home.
-
-        Best effort and loud: leftovers come back in the result (and the
-        log) instead of masking the operation that triggered the cleanup.
-        """
-
-        from mobe.core.engine.transfer.execution import container as xfer_container
-
-        try:
-            problems = xfer_container.prune_worker(
-                xfer_container.DockerRunner(),
-                harness=harness,
-                name=name,
-                state_dir=self.state_dir,
-            )
-        except Exception as error:  # noqa: BLE001 - report, never mask
-            problems = [str(error)]
-        if problems:
-            self._log(
-                "warn",
-                "transfer",
-                "container.retire.leftovers",
-                harness=harness,
-                agent=name,
-                leftovers=problems,
-            )
-        return problems

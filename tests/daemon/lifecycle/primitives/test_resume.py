@@ -1,10 +1,7 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3: strict resume and the resumable-session pre-check
-#   become units callable with plain arguments, so the teleport target can run
-#   them without a ``transfer.receive`` params dict or a daemon application.
 # - ``strict_resume`` reads only ``wait_ready`` and ``session_refs`` from the
 #   harness runtime.  It never stops, removes or undoes anything: compensation
-#   stays with each caller (receive removes, lifecycle start deactivates).
+#   stays with each caller.
 # - Its refusal is the existing ``STRICT_RESUME_FAILED`` ``DaemonRequestError``
 #   carrying the data shape ``_verify_started_resume`` already publishes:
 #   harness, name, sessionRef (expected) and established (None when the worker

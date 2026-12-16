@@ -94,11 +94,6 @@ class AppSourceHost:
                 "node; start it first"
             ) from error
         spec = target.spec
-        if spec is not None and spec.containerized:
-            raise _unsupported(
-                f"agent {record.actor!r} runs in a container runtime, "
-                "which a teleport does not move"
-            )
         return SourceAgent(
             name=record.actor,
             uri=record.uri,
