@@ -775,7 +775,7 @@ class _MaintenanceMixin:
         if store is None:
             return None
         for spec in store.load().harnesses:
-            if f"{spec.harness}:{spec.name}" == key:
+            if f"{spec.harness}:{spec.member or spec.name}" == key:
                 return spec
         return None
 

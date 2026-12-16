@@ -124,7 +124,7 @@ class HarnessRuntimeFacade:
         operation_id = uuid.uuid4().hex
         receipt = HarnessSettlementReceipt(
             operation_id,
-            tuple(f"{spec.harness}:{spec.name}" for spec in targets),
+            tuple(f"{spec.harness}:{spec.member or spec.name}" for spec in targets),
         )
         budget = self._actor.restore_settlement_budget(len(targets))
         try:

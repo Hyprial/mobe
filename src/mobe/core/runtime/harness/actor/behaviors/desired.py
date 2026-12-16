@@ -248,17 +248,13 @@ class _DesiredBehavior:
         if batch is None or key not in batch.pending:
             return
         record = self._records.get(key)
-        expected_member = (
-            record.spec.member or record.spec.name if record is not None else None
-        )
-        expected_harness = record.spec.harness if record is not None else key.split(":", 1)[0]
-        expected_name = record.spec.name if record is not None else key.split(":", 1)[1]
         committed = (
             completion.result is True
+            and record is not None
             and any(
-                spec.harness == expected_harness
-                and spec.name == expected_name
-                and (spec.member or spec.name) == expected_member
+                spec.harness == record.spec.harness
+                and spec.name == record.spec.name
+                and (spec.member or spec.name) == (record.spec.member or record.spec.name)
                 and spec.status == "failed"
                 for spec in completion.snapshot.harnesses
             )

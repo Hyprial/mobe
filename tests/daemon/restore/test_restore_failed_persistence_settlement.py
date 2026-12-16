@@ -14,6 +14,7 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort, DesiredStateOperation
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
+from mobe.core.runtime.harness.actor.contracts import HarnessSettlementOutcomeUnknown
 from mobe.core.runtime.harness.actor.facade import HarnessRuntimeFacade
 from mobe.core.runtime.harness.runtime.ports import HarnessRestoreCompleted
 
@@ -33,6 +34,128 @@ def _runtime(tmp_path: Path):
 
 def _restore(facade: HarnessRuntimeFacade, store: DesiredStateStore):
     return facade.restore(tuple(store.load().harnesses))
+
+
+def test_named_restore_marks_only_the_failed_member_and_survives_reopen(tmp_path: Path):
+    path = tmp_path / "members.json"
+    store = DesiredStateStore(path)
+    team = "desk"
+    for member in ("lead", "editor", team):
+        store.upsert_harness(HarnessLaunchSpec("pi", team, True, member=member))
+
+    class Launcher(_Launcher):
+        def start(self, spec):
+            if spec.member == "editor":
+                raise RuntimeError("member session unavailable")
+            return super().start(spec)
+
+    actor = HarnessRuntimeActor(Launcher(), desired_state=store, failure_budget=3)
+    facade = HarnessRuntimeFacade(actor, reply_timeout=5)
+    try:
+        summary = _restore(facade, store)
+        assert (summary.attempted, summary.restored, summary.failed, summary.deferred) == (3, 2, 1, 0)
+        assert facade.drain_failed_events() == ("pi:editor",)
+    finally:
+        assert actor.close_runtime(3.0)
+    reopened = DesiredStateStore(path).load().harnesses
+    assert {(s.name, s.member or s.name): s.status for s in reopened} == {
+        (team, "lead"): "running", (team, "editor"): "failed", (team, team): "running",
+    }
+    second = HarnessRuntimeActor(_Launcher(), desired_state=DesiredStateStore(path))
+    try:
+        desired = tuple(s for s in reopened if s.status == "running")
+        resumed = HarnessRuntimeFacade(second).restore(desired)
+        assert (resumed.attempted, resumed.restored) == (2, 2)
+    finally:
+        assert second.close_runtime(3.0)
+
+
+def test_named_reconcile_failure_budget_marks_the_member_not_its_parent(tmp_path: Path):
+    store = DesiredStateStore(tmp_path / "failures.json")
+    body = HarnessLaunchSpec("pi", "desk", True)
+    child = HarnessLaunchSpec("pi", "desk", True, member="editor")
+    store.upsert_harness(body)
+    store.upsert_harness(child)
+    launcher = _Launcher()
+    actor = HarnessRuntimeActor(launcher, desired_state=store, failure_budget=1)
+    facade = HarnessRuntimeFacade(actor)
+    try:
+        assert facade.restore((child,)).restored == 1
+        launcher.processes[0].running = False
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            facade.reconcile()
+            rows = {(s.member or s.name): s.status for s in store.load().harnesses}
+            if rows["editor"] == "failed":
+                break
+            time.sleep(0.01)
+        assert rows == {"desk": "running", "editor": "failed"}
+        assert facade.drain_failed_events() == ("pi:editor",)
+    finally:
+        assert actor.close_runtime(3.0)
+
+
+@pytest.mark.parametrize("member", [None, "editor"])
+def test_failure_cannot_consume_a_stopped_session(tmp_path: Path, member: str | None):
+    path = tmp_path / "stopped.json"
+    store = DesiredStateStore(path)
+    original = HarnessLaunchSpec(
+        "pi", "desk", True, member=member, cwd=str(tmp_path),
+        session_ref="retained", args=("--offline", "--approve"),
+    )
+    store.upsert_harness(original)
+    assert store.mark_harness_stopped("pi", "desk", member)
+    stopped, = store.load().harnesses
+    assert stopped.status == "stopped"
+
+    assert not store.mark_harness_failed("pi", "desk", member)
+    assert DesiredStateStore(path).load().harnesses == (stopped,)
+
+    live = DesiredStateStore(tmp_path / "live" / "running.json")
+    live.upsert_harness(original)
+    assert live.load().harnesses[0].status == "running"
+    assert live.mark_harness_failed("pi", "desk", member)
+    assert live.mark_harness_failed("pi", "desk", member)
+    failed, = live.load().harnesses
+    assert failed.status == "failed"
+    assert failed.session_ref == "retained"
+
+
+def test_late_named_failure_cannot_mark_a_different_agent_with_the_member_name(tmp_path: Path):
+    store = DesiredStateStore(tmp_path / "replacement.json")
+    replacement = HarnessLaunchSpec("pi", "editor", True)
+    store.upsert_harness(replacement)
+    stale = HarnessLaunchSpec("pi", "desk", True, member="editor")
+    actor = HarnessRuntimeActor(_Launcher(start_failures=1), desired_state=store)
+    facade = HarnessRuntimeFacade(actor)
+    try:
+        with pytest.raises(RuntimeError) as failure:
+            facade.restore((stale,))
+        assert failure.value.code == "HARNESS_PERSISTENCE_FAILED"
+        row, = store.load().harnesses
+        assert (row.name, row.status) == ("editor", "running")
+        assert facade.drain_failed_events() == ()
+    finally:
+        assert actor.close_runtime(3.0)
+
+
+def test_unknown_restore_receipt_identifies_each_member(monkeypatch):
+    actor = HarnessRuntimeActor(_Launcher())
+    facade = HarnessRuntimeFacade(actor)
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError
+
+    monkeypatch.setattr(facade, "_request", timeout)
+    try:
+        with pytest.raises(HarnessSettlementOutcomeUnknown) as caught:
+            facade.restore((
+                HarnessLaunchSpec("pi", "desk", True, member="editor"),
+                HarnessLaunchSpec("pi", "desk", True),
+            ))
+        assert caught.value.receipt.targets == ("pi:editor", "pi:desk")
+    finally:
+        assert actor.close_runtime(3.0)
 
 
 @pytest.mark.parametrize("restart_guardian", [False, True])

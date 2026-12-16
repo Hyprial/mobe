@@ -27,6 +27,13 @@ from mobe.kernel import ReadinessReport
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence, _LIFECYCLE_SETTLED_CAPACITY, _PendingCall, _Record
 
+def _failure_target(record: _Record) -> tuple[str, ...]:
+    spec = record.spec
+    if spec.member and spec.member != spec.name:
+        return spec.harness, spec.name, spec.member
+    return spec.harness, spec.name
+
+
 class _ProcessEventsBehavior:
     """Start attempts, failure/fence and completion-publication behaviour."""
 
@@ -197,12 +204,12 @@ class _ProcessEventsBehavior:
                 # must not be hostage to a status write. Restore keeps its
                 # own exact write and batch correlation below.
                 if self._desired_state is not None and record.restore_batch is None:
-                    harness, name = key.split(":", 1)
+                    target = _failure_target(record)
                     self._persist_desired(
                         DesiredStateOperation.MARK_HARNESS_FAILED,
-                        (harness, name),
-                        (harness, name),
-                        context=("mark_failed", harness, name),
+                        target,
+                        target,
+                        context=("mark_failed", *target),
                     )
             return
         base = self._restart_backoff_seconds
@@ -272,9 +279,7 @@ class _ProcessEventsBehavior:
             # Keep the batch key pending; process start admission is separate.
             record.restore_batch = None
             assert batch_id is not None
-            self._persist_restore_failure(
-                batch_id, key, record.incarnation, record.generation
-            )
+            self._persist_restore_failure(batch_id, key, record)
             return
         self._report_readiness(
             key,
@@ -355,10 +360,7 @@ class _ProcessEventsBehavior:
                 )
 
 
-    def _persist_restore_failure(
-        self, batch_id: str, key: str, record_incarnation: str,
-        record_generation: int,
-    ) -> None:
+    def _persist_restore_failure(self, batch_id: str, key: str, record: _Record) -> None:
         batch = self._restore_batches.get(batch_id)
         if batch is None or key not in batch.pending:
             return
@@ -369,16 +371,15 @@ class _ProcessEventsBehavior:
                 "Harness desired-state persistence is unavailable",
             )
             return
-        harness, name = key.split(":", 1)
         request = DesiredStateIoRequest(
             operation_id=f"harness-state-{uuid.uuid4().hex}",
             owner_generation=self._handler_generation,
             owner_version=self._version,
             operation=DesiredStateOperation.MARK_HARNESS_FAILED,
-            args=(harness, name),
+            args=_failure_target(record),
             context=(
                 "restore_mark_failed", batch_id, key,
-                record_incarnation, record_generation,
+                record.incarnation, record.generation,
             ),
         )
         admission = persistence.submit(request)
