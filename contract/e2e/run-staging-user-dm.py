@@ -42,6 +42,7 @@ from _org_network_membership_probes import (
 from _org_network_membership_registry import cleanup_segment_defaults
 from _org_network_membership_topology import assert_v2_address_matches, remove_preview_and_confirm
 from _service_grant_runtime import checked_result
+from _staging_user_dm_recovery import initial_record, read_receipt, recover_prior, verify_no_groups
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
 SCRIPT = REPO_ROOT / "gui/scripts/user-dm-acceptance.mjs"
@@ -246,10 +247,12 @@ def check_restart(before, after):
 
 
 def stop_pair(daemons):
+    bootstraps = [getattr(daemon, "_e2e_bootstrap_proc", None) for daemon in daemons]
     stop_daemons(daemons[::-1])
     for daemon in daemons:
         daemon.wait_stopped()
         require(not (daemon.root / "state" / "daemon.sock").exists())
+    require(all(proc is None or proc.poll() is not None for proc in bootstraps))
 
 
 def preflight_defaults(tracker, config, protected):
@@ -333,49 +336,91 @@ def exercise(stack, root, daemons, identities, issuer, protected, evidence):
     evidence["queuesAndHistoriesUnchanged"] = True
 
 
-def run_pair(root, executable, config, protected, tracker, evidence):
-    evidence["step"] = "defaults"
-    preflight_defaults(tracker, config, protected)
-    profile = NetworkProfile(org="dm-staging", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
-    with ExitStack() as resources:
-        relay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
-        resources.callback(TAILCAT["_stop_labrelay"], relay)
-        daemons, identities = [], []
-        resources.callback(stop_pair, daemons)
-        evidence["cleanup"] = "UNKNOWN"
+def finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, original):
+    """Check each owned resource independently and preserve any original acceptance error."""
+    details = evidence["cleanupDetails"]
+    failures = []
+
+    def attempt(key, action, *, registry=False):
+        if registry and tracker.fatal_triggered:
+            details[key] = "BLOCKED"
+            return
         try:
-            with ExitStack() as orgs:
-                for account, slot in zip(config.accounts, ("s1-a1", "s1-b1"), strict=True):
-                    evidence["step"] = "login"
-                    listen = free_tcp_endpoint()
-                    daemon = IsolatedDaemon(executable, root / slot, slot, listen=listen, tailcat_forwarding=True)
-                    daemon.env.update(build_browser_child_env(daemon.root / "os"))
-                    daemon.env.update(MOBE_SERVICE_AUTOINSTALL="0", MOBE_DAEMON_AUTOSTART="0")
-                    daemons.append(daemon)
-                    identity = staging_login_account(
-                        daemon, profile, config.tailcat_binary, account, checked_result_fn=checked_result,
-                        protected=protected, derp=derp, keep_running=True,
-                    )
-                    configure_and_start_daemon(
-                        daemon, identity, listen=listen, binary=config.tailcat_binary, derp=derp,
-                        issuer=config.staging_issuer, protected=protected,
-                    )
-                    require_tailcat_forwarding_isolation(daemon)
-                    identities.append(identity)
-                exercise(orgs, root, daemons, identities, config.staging_issuer, protected, evidence)
-                evidence["step"] = "cleanup"
+            action()
         except Exception as error:
             if is_daemon_registry_fatal(error):
                 tracker.record_fatal(error)
-            raise
-        finally:
-            if not tracker.fatal_triggered:
-                groups = tuple((i, [("local", daemon)]) for i, daemon in enumerate(daemons))
-                cleanup_segment_defaults(tracker, config, groups, protected=protected, step="dm-cleanup")
-                verify_final_defaults(tracker, config, protected=protected)
-            else:
-                evidence["cleanup"] = "BLOCKED"
-    evidence["cleanup"] = "PASS"
+            unknown = getattr(error, "stop_reason", None) in ("teardown_outcome_unknown", "registry_outcome_unknown")
+            details[key] = "UNKNOWN" if unknown else "FAIL"
+            failures.append(error)
+        else:
+            details[key] = "PASS"
+
+    def delete_org():
+        orgs.close()
+        verify_no_groups(tracker, config, protected)
+
+    def clean_defaults():
+        groups = tuple((i, [("local", daemon)]) for i, daemon in enumerate(daemons))
+        cleanup_segment_defaults(tracker, config, groups, protected=protected, step="dm-cleanup")
+        require(not tracker.fatal_triggered)
+        verify_final_defaults(tracker, config, protected=protected)
+
+    def stop_relay():
+        TAILCAT["_stop_labrelay"](relay)
+        require(relay.poll() is not None)
+
+    if original is not None and is_daemon_registry_fatal(original):
+        tracker.record_fatal(original)
+    attempt("org", delete_org, registry=True)
+    attempt("defaults", clean_defaults, registry=True)
+    attempt("daemons", lambda: stop_pair(daemons))
+    attempt("relay", stop_relay)
+    evidence["cleanup"] = next(
+        (status for status in ("FAIL", "UNKNOWN", "BLOCKED") if status in details.values()), "PASS",
+    )
+    if original is None:
+        if failures:
+            raise failures[0]
+        require(evidence["cleanup"] == "PASS")
+
+
+def run_pair(root, executable, config, protected, tracker, evidence):
+    evidence["step"] = "defaults"
+    preflight_defaults(tracker, config, protected)
+    verify_no_groups(tracker, config, protected)
+    profile = NetworkProfile(org="dm-staging", issuer=config.staging_issuer, client_id=CLIENT_AUDIENCE)
+    daemons, identities = [], []
+    orgs = ExitStack()
+    original = None
+    evidence["cleanup"] = "UNKNOWN"
+    evidence["cleanupDetails"] = dict.fromkeys(("org", "defaults", "daemons", "relay"), "UNKNOWN")
+    relay, derp = TAILCAT["_start_labrelay"](config.labrelay_binary)
+    try:
+        for account, slot in zip(config.accounts, ("s1-a1", "s1-b1"), strict=True):
+            evidence["step"] = "login"
+            listen = free_tcp_endpoint()
+            daemon = IsolatedDaemon(executable, root / slot, slot, listen=listen, tailcat_forwarding=True)
+            daemon.env.update(build_browser_child_env(daemon.root / "os"))
+            daemon.env.update(MOBE_SERVICE_AUTOINSTALL="0", MOBE_DAEMON_AUTOSTART="0")
+            daemons.append(daemon)
+            identity = staging_login_account(
+                daemon, profile, config.tailcat_binary, account, checked_result_fn=checked_result,
+                protected=protected, derp=derp, keep_running=True,
+            )
+            configure_and_start_daemon(
+                daemon, identity, listen=listen, binary=config.tailcat_binary, derp=derp,
+                issuer=config.staging_issuer, protected=protected,
+            )
+            require_tailcat_forwarding_isolation(daemon)
+            identities.append(identity)
+        exercise(orgs, root, daemons, identities, config.staging_issuer, protected, evidence)
+        evidence["step"] = "cleanup"
+    except BaseException as error:
+        original = error
+        raise
+    finally:
+        finish_pair(orgs, daemons, relay, tracker, config, protected, evidence, original)
 
 
 def execute(config: PreconditionConfig, evidence: dict[str, Any]):
@@ -427,17 +472,72 @@ def configuration():
     return replace(config, accounts=config.accounts[:2])
 
 
-def main():
+def write_result(path, evidence, *, replace_prior):
+    data = json.dumps(evidence, sort_keys=True) + "\n"
+    if not replace_prior:
+        with path.open("x", encoding="utf-8") as output:
+            output.write(data)
+        return
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        output = Path(directory) / "result.json"
+        output.write_text(data, encoding="utf-8")
+        os.replace(output, path)
+
+
+def recover(config, evidence, checkpoint):
+    resolution = resolve_mobe()
+    require(resolution.tree_head == evidence["sha"] and resolution.src_dir == REPO_ROOT)
+    tracker = RunDefaultTracker()
+    protected = set(config.secret_literals())
+    with tempfile.TemporaryDirectory(prefix="dm-prior-", dir=short_temp_root()) as temp, staging_fixture_run():
+        previous = dict(os.environ)
+        env = build_browser_child_env(Path(temp), base_env={})
+        os.environ.clear()
+        try:
+            os.environ.update(env)
+            preflight_defaults(tracker, config, protected)
+            recover_prior(tracker, config, protected, evidence["recovery"], checkpoint)
+        finally:
+            os.environ.clear()
+            os.environ.update(previous)
+
+
+def main(argv=()):
     evidence = {"step": "preflight", "status": "BLOCKED"}
+    directory = os.environ.get("MOBE_E2E_ARTIFACTS")
+    path = Path(directory) / "result.json" if directory else None
+    replace_prior = False
+
+    def checkpoint():
+        write_result(path, evidence, replace_prior=True)
+
     try:
         with open(os.devnull, "w") as sink, redirect_stdout(sink), redirect_stderr(sink):
+            if path is None or tuple(argv) not in ((), ("--recover",)):
+                raise PrerequisiteUnavailable("recovery setup missing", item="RECOVERY_UNKNOWN")
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if not argv and path.exists():
+                evidence["recovery"] = read_receipt(path, os.environ.get("GITHUB_SHA"))
+                replace_prior = True
             config = configuration()
             evidence["sha"] = os.environ["GITHUB_SHA"]
-            execute(config, evidence)
-            evidence.update(status="PASS", step="complete")
+            if argv:
+                evidence.update(step="recover", recovery=initial_record())
+                write_result(path, evidence, replace_prior=False)
+                replace_prior = True
+                recover(config, evidence, checkpoint)
+                require(evidence["recovery"]["status"] == "PASS")
+                evidence["status"] = "PASS"
+            else:
+                if not replace_prior:
+                    raise PrerequisiteUnavailable("missing recovery", item="RECOVERY_UNKNOWN")
+                checkpoint()
+                execute(config, evidence)
+                evidence.update(status="PASS", step="complete")
     except PrerequisiteUnavailable as error:
         evidence["code"] = error.item if error.item in (
             "DEV_DISPATCH_REQUIRED", "DEFAULT_ORG_LEFTOVER", "BROWSER_UNAVAILABLE", "BROWSER_INPUT_INVALID",
+            "RECOVERY_UNKNOWN",
         ) else "STAGING_SETUP_INVALID"
     except Exception as error:
         evidence["status"] = "FAIL"
@@ -450,13 +550,9 @@ def main():
             "OVERALL_TIMEOUT", "TEARDOWN_OUTCOME_UNKNOWN", "REGISTRY_OUTCOME_UNKNOWN",
         ):
             evidence["code"] = code
-    if directory := os.environ.get("MOBE_E2E_ARTIFACTS"):
+    if path is not None and (replace_prior or not path.exists()):
         try:
-            target = Path(directory)
-            target.mkdir(mode=0o700, parents=True, exist_ok=True)
-            with (target / "result.json").open("x", encoding="utf-8") as output:
-                json.dump(evidence, output, sort_keys=True)
-                output.write("\n")
+            write_result(path, evidence, replace_prior=replace_prior)
         except OSError:
             evidence.update(status="FAIL", step="artifact")
     print(json.dumps(evidence, sort_keys=True), flush=True)
@@ -464,4 +560,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
