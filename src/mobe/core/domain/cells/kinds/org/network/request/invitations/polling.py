@@ -55,10 +55,10 @@ def has_active_invitations(home: Path, space_id: str, now_ms: int) -> bool:
 
 def accepts_invitations(fs: Any, space_id: str) -> bool:
     from ...binding import OrgFsError
-    from ...directory import OrgFsDirectoryStore
+    from ...directory import space_state_details
 
     try:
-        state, problem = OrgFsDirectoryStore(fs).space_state_details(space_id, org=space_id)
+        state, problem = space_state_details(fs, space_id, org=space_id)
     except (OrgFsError, OSError, ValueError):
         return False
     return state == "active" or (

@@ -119,6 +119,52 @@ def network_directory_projection(
     return directory, pending
 
 
+def space_state_details(
+    fs: OrgFs, space_id: str, *, org: str, logger: Callable[..., None] | None = None
+) -> tuple[str, dict[str, object] | None]:
+    """Classify one resolved directory using only its lifecycle metadata."""
+
+    def unmarked() -> str:
+        acl_space_id = fs.space_meta(space_id).get("aclSpaceId")
+        return (
+            "legacy-active"
+            if isinstance(acl_space_id, str) and bool(acl_space_id)
+            else "partial"
+        )
+
+    def problem(reason: str, *, value: str | None = None) -> dict[str, object]:
+        details: dict[str, object] = {
+            "org": org,
+            "path": ORG_META_DOC,
+            "reason": reason,
+        }
+        if value is not None:
+            details["value"] = value
+        if logger is not None:
+            logger("warn", "org", "state.data-problem", **details)
+        return details
+
+    try:
+        text, _version = fs.read_text(space_id, ORG_META_DOC)
+    except OrgFsError as error:
+        if error.code == "unknown-doc":
+            return unmarked(), None
+        raise
+    try:
+        record = json.loads(text)
+    except ValueError:
+        return unmarked(), problem("invalid-json")
+    if not isinstance(record, dict):
+        return unmarked(), problem("invalid-object")
+    state = record.get("state")
+    if not isinstance(state, str) or not state:
+        reason = "missing-state" if state is None else "invalid-state"
+        return unmarked(), problem(reason)
+    if state in {"active", "creating", "partial", "deleted"}:
+        return state, None
+    return "partial", problem("unknown-state", value=state)
+
+
 class OrgFsDirectoryStore(ServiceGrantDocuments):
     """:class:`~mobe.core.domain.cells.kinds.org.org_directory.DirectoryStore` over OrgFS.
 
@@ -519,61 +565,7 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
     ) -> tuple[str, dict[str, object] | None]:
         """Classify lifecycle metadata and expose malformed marker data."""
 
-        return self.space_state_details(self._space_id(org), org=org)
-
-    def space_state_details(
-        self, space_id: str, *, org: str
-    ) -> tuple[str, dict[str, object] | None]:
-        """Classify an already resolved directory without a second name lookup."""
-        try:
-            text, _version = self._fs.read_text(space_id, ORG_META_DOC)
-        except OrgFsError as error:
-            if error.code == "unknown-doc":
-                return self._unmarked_org_state(space_id), None
-            raise
-        try:
-            record = json.loads(text)
-        except ValueError:
-            return self._unmarked_org_state(space_id), self._org_state_problem(
-                org, "invalid-json"
-            )
-        if not isinstance(record, dict):
-            return self._unmarked_org_state(space_id), self._org_state_problem(
-                org, "invalid-object"
-            )
-        state = record.get("state")
-        if not isinstance(state, str) or not state:
-            reason = "missing-state" if state is None else "invalid-state"
-            return self._unmarked_org_state(space_id), self._org_state_problem(
-                org, reason
-            )
-        if state in {"active", "creating", "partial", "deleted"}:
-            return state, None
-        return "partial", self._org_state_problem(
-            org, "unknown-state", value=state
-        )
-
-    def _org_state_problem(
-        self, org: str, reason: str, *, value: str | None = None
-    ) -> dict[str, object]:
-        problem: dict[str, object] = {
-            "org": org,
-            "path": ORG_META_DOC,
-            "reason": reason,
-        }
-        if value is not None:
-            problem["value"] = value
-        if self._logger is not None:
-            self._logger("warn", "org", "state.data-problem", **problem)
-        return problem
-
-    def _unmarked_org_state(self, space_id: str) -> str:
-        acl_space_id = self._fs.space_meta(space_id).get("aclSpaceId")
-        return (
-            "legacy-active"
-            if isinstance(acl_space_id, str) and bool(acl_space_id)
-            else "partial"
-        )
+        return space_state_details(self._fs, self._space_id(org), org=org, logger=self._logger)
 
     # -- internals ----------------------------------------------------------
 
