@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..policy import _NON_ACTIVE_STATES, _read_org_meta, read_accept_requests, read_request_mailbox_ref
+from ..policy import read_accept_requests, read_request_mailbox_ref
 from ..store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
 from .ledger import invitation_box
 
@@ -53,12 +53,23 @@ def has_active_invitations(home: Path, space_id: str, now_ms: int) -> bool:
         return False
 
 
+def accepts_invitations(fs: Any, space_id: str) -> bool:
+    from ...binding import OrgFsError
+    from ...directory import OrgFsDirectoryStore
+
+    try:
+        state, problem = OrgFsDirectoryStore(fs).space_state_details(space_id, org=space_id)
+    except (OrgFsError, OSError, ValueError):
+        return False
+    return state == "active" or (
+        state == "legacy-active" and (problem is None or problem["reason"] == "missing-state")
+    )
+
+
 def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTarget]:
-    meta = _read_org_meta(fs, space_id)
-    if not meta or meta.get("state") in _NON_ACTIVE_STATES:
-        return []
     public_ref = read_request_mailbox_ref(fs, space_id) if read_accept_requests(fs, space_id) else None
-    if not public_ref and not has_active_invitations(home, space_id, now_ms):
+    invited = has_active_invitations(home, space_id, now_ms) and accepts_invitations(fs, space_id)
+    if not public_ref and not invited:
         return []
     try:
         with mailbox_space_lock(home, space_id):
@@ -67,7 +78,7 @@ def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTa
             if public_ref and public:
                 targets.append(PollTarget(*public_ref, public.get("cursor"), False))
             box = invitation_box(home, space_id)
-            if box and meta.get("state") == "active":
+            if invited and box:
                 targets.append(PollTarget(box.address.issuer, box.address.mailbox_id, box.cursor, True))
             return [target for target in targets if target.active(home, space_id, now_ms)]
     except MailboxStoreError:

@@ -540,6 +540,14 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         generation = [1]
         monkeypatch.setattr("mobe.identity.read_login_generation", lambda _: generation[0])
 
+        original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
+        with pytest.raises(DaemonRequestError) as invalid_meta:
+            issue_for_account(owner_app, ORG)
+        assert invalid_meta.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        assert len(mailbox_port.created_calls) == 1
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+
         def changed_session():
             generation[0] += 1
 
@@ -548,7 +556,12 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             with pytest.raises(DaemonRequestError) as switched:
                 issue_for_account(owner_app, ORG)
             assert switched.value.code == "IDENTITY_CONFLICT"
-        private_invites = [issue_for_account(owner_app, ORG) for _ in range(2)]
+        restored = json.loads(original)
+        del restored["state"]
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, json.dumps(restored))
+        legacy = issue_for_account(owner_app, ORG)
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+        private_invites = [legacy, issue_for_account(owner_app, ORG)]
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
         assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]

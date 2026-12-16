@@ -519,7 +519,12 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
     ) -> tuple[str, dict[str, object] | None]:
         """Classify lifecycle metadata and expose malformed marker data."""
 
-        space_id = self._space_id(org)
+        return self.space_state_details(self._space_id(org), org=org)
+
+    def space_state_details(
+        self, space_id: str, *, org: str
+    ) -> tuple[str, dict[str, object] | None]:
+        """Classify an already resolved directory without a second name lookup."""
         try:
             text, _version = self._fs.read_text(space_id, ORG_META_DOC)
         except OrgFsError as error:

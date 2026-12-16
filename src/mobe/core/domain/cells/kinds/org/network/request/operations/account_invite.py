@@ -8,12 +8,18 @@ from mobe.identity import MailboxNotLoggedIn
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ..address import OrgAddressV2, validate_issuer, validate_mailbox_id, validate_org_name
 from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
+from ..invitations.polling import accepts_invitations
 from ..policy import (
     RequestPolicyPlan, _lookup_recovered, _require_live_mailbox_authority, _require_ports,
     _resolve_deployed_issuer, authority_server_public, notify_request_policy_enabled, policy_operation_lock,
 )
 from ..store import mailbox_space_lock
 from ..worker import _app_account_generation, _is_authenticated_generation
+
+
+def _require_invitable_directory(service: Any, plan: RequestPolicyPlan) -> None:
+    if not accepts_invitations(service._fs, plan.space_id):
+        raise DaemonRequestError("ORG_ACTION_NOT_AUTHORIZED", "Organization is not active.")
 
 
 def _private_address(service: Any, plan: RequestPolicyPlan) -> OrgAddressV2:
@@ -65,11 +71,13 @@ def issue_for_account(app: Any, org: str) -> dict[str, str]:
         with policy_operation_lock(Path(service._home), org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(True)
+            _require_invitable_directory(service, plan)
             address = _private_address(service, plan)
             with actors.use_org(org) as actor:
                 current = actor.org_request_policy_prepare(True)
             if current != plan or generation() != initial:
                 raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "Invitation context changed.")
+            _require_invitable_directory(service, plan)
             return _mint(service, plan, address)
     except DaemonRequestError:
         raise

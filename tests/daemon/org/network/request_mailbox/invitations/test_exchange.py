@@ -11,6 +11,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
 )
 from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation, register_invitation
 from mobe.core.domain.cells.kinds.org.network.request.store import mailbox_space_lock
+from mobe.identity import ORG_META_DOC
 from tests.daemon.org.network.request_mailbox.test_mailbox_worker_and_idempotency import (
     BOB_PUB, BOB_SUB, BOB_USER, CAROL_PUB, ISSUER, NOW_MS, _FakeMailboxPort, _FakeVerifier,
     _close_org_app, _create_org, _item, _make_org_app, _verified,
@@ -150,3 +151,18 @@ def test_two_devices_racing_to_consume_only_one_grant(exchange):
         assert set(pool.map(reserve, exchange.mailbox.pending)) == {NOW_MS + 45_000, "INVITE_CONSUMED"}
     assert exchange.poll()["approved"] == 1
     assert len(exchange.signed) == 1
+
+
+@pytest.mark.parametrize(("marker", "allow"), [
+    (None, True), ("{}", True), ('{"state":"partial"}', False), ('{"state":"creating"}', False),
+    ('{"state":"deleted"}', False), ('{"state":"unexpected"}', False), ("not-json", False),
+])
+def test_legacy_invitation_uses_the_original_directory_with_acl(exchange, marker, allow):
+    if marker is None:
+        exchange.fs.remove(exchange.space, ORG_META_DOC, permanent=True)
+    else:
+        exchange.fs.write_text(exchange.space, ORG_META_DOC, marker)
+    exchange.post("legacy")
+    assert not read_accept_requests(exchange.fs, exchange.space)
+    assert exchange.poll()["approved"] == int(allow)
+    assert exchange.listed == (["private-invite"] if allow else [])
