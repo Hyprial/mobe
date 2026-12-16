@@ -27,7 +27,10 @@
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
 | <a id="d-conversation"></a>消息归属与记录统一称 conversation | 2026-11-17 | [设计记录](../design/conversation-implementation-plan-2026-11-17.md) | 生效中 | conversations、术语表 | 检查旧分层图和导航 |
 | <a id="d-host-invite"></a>跨用户的 agent host-invite 创建与写入 | 2026-11-21 | [变更记录 L879](../../CHANGELOG.md#L879) | 已退役 | agent 注册、CLI、契约 | 检查枚举、约束和旧行读取 |
-| <a id="d-host-read"></a>host-invite 旧行读取例外 | 2026-12-16 复核 | [变更记录 L886](../../CHANGELOG.md#L886) | 被 [删除旧功能时不增加迁移和兼容逻辑](#d-no-compat) 取代 | registry、hosted 测试 | 原发布记录保留，读取清理待前序注册表变更 |
+| <a id="d-host-read"></a>host-invite 旧行读取例外 | 2026-12-16 复核 | [变更记录 L886](../../CHANGELOG.md#L886) | 被 [删除旧功能时不增加迁移和兼容逻辑](#d-no-compat) 取代 | registry、hosted 测试 | 旧发布记录保留。#1017 拒绝带标记的身份，历史记录不转成本机身份 |
+| <a id="d-hosted-results"></a>Agent、targets 与进程结果中的 `hosted` 和 `hostedBy` | 2026-12-16 | [收件与目录契约](../../contract/daemon-request/README.md#agent-directory-and-home-census) | 已退役 | 注册表投影、请求目录、GUI 客户端 | 同一用户迁移无需代持。旧行继续隔离，GUI 的 dataMode 不变 |
+| <a id="d-guest-policy"></a>代持访客专用策略和 grant 模拟的 `--hosted` | 2026-12-16 | [CLI 契约](../../contract/cli/README.md) | 已退役 | grant、可见性、发送和组织读取 | 保留普通授权模拟、跨用户限制和会话校验 |
+| <a id="d-org-context-error"></a>访客拒绝码 `ORG_CONTEXT_NOT_AUTHORIZED` | 2026-12-16 | [读取契约](../../contract/daemon-request/README.md#organization-content-reads) | 已退役 | IPC 冻结词表、HTTP 映射和 OrgFS 方法 | 唯一发出点随访客策略移除。三个读取方法和导出保留会话错误 |
 | <a id="d-no-compat"></a>删除旧功能时不增加迁移和兼容逻辑 | 2026-11-21 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 生效中 | 删除 PR、迁移说明 | 12-16 复核适用于旧邀请行，不自动改写用户库 |
 | <a id="d-move"></a>旧 agent move、transfer 与容器迁移 | 2026-11-12 | [设计记录](../design/agent-teleport-handoff.md) | 被 [同一用户在不同 host 之间迁移，目标端保持停止状态](#d-teleport) 取代 | 迁移命令、worker | 旧设计失效，注册表清理独立核对 |
 | <a id="d-teleport"></a>同一用户在不同 host 之间迁移，目标端保持停止状态 | 2026-12-07 | [现行契约](../../contract/agent-teleport/README.md) | 生效中 | teleport、启动绑定 | D5，移除随迁凭据及接收公钥 |

@@ -817,7 +817,6 @@ def _agent(value: AgentProjection) -> Agent:
         last_session_id=value.last_session_id,
         last_active_at_ms=value.last_active_at_ms,
         created_at_ms=value.created_at_ms,
-        hosted_by=value.hosted_by,
         display_name=value.display_name,
     )
 

@@ -70,8 +70,6 @@ def agent_row(*, user_agent: bool = False) -> dict[str, Any]:
         "lastHarness": None,
         "lastSessionId": None,
         "createdAtMs": 1,
-        "hosted": False,
-        "hostedBy": None,
         "status": "stopped",
         "harness": None,
         "runtime": None,

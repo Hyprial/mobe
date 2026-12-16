@@ -74,6 +74,7 @@ def pair(tmp_path, monkeypatch):
             routes=(peer.Route("org", view, local, remote),),
         )
         app.dm = peer.DirectMessages(app, session, KeySpace())
+        app.dm.bind_receiver(app._inbox.receive)
         app.dm.start()
         apps.append(app)
     monkeypatch.setattr(peer, "routes_for", lambda app: app.routes)
@@ -139,6 +140,7 @@ def people(golden_daemon, monkeypatch):
         monkeypatch.setattr(app, "_tailnet_service", box, raising=False)
         app._test_routes = (peer.Route("org", view, local, remote),)
         app._direct_messages = peer.DirectMessages(app, session, KeySpace())
+        app._direct_messages.bind_receiver(app._inbox.receive)
         app._direct_messages.start()
         app._local_delivery._direct_user = app._direct_messages.deliver
         apps.append(app)
@@ -264,3 +266,12 @@ def test_user_reply_requires_current_original_route(people):
         second._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
     row, = first._inbox.pending_messages(ALICE)
     assert (row.sender, row.message_id) == (BOB, answer["replyMessageId"])
+
+
+def test_direct_receipt_uses_the_receiver_bound_at_startup(pair, monkeypatch):
+    first, second, _ = pair
+    message = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
+    with monkeypatch.context() as scope:
+        scope.setattr(second, "_inbox", None)
+        assert first.dm.deliver(message)
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [message.message_id]

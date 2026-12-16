@@ -576,7 +576,9 @@ class _WiringTransportMixin:
             DaemonStartupPhase.ACTOR_RUNTIME_INBOX_STORE,
         )
         inbox = DeliveryCustodyFacade(inbox_coordinator, inbox_database)
-        local_delivery.bind_receiver(inbox.receive)
+        receive = inbox.receive
+        local_delivery.bind_receiver(receive)
+        self._direct_messages.bind_receiver(receive)
         self._local_delivery = local_delivery
         # PAC owns this outbound path independently of WorkflowService.  The
         # v1 service may share the same typed inbox authority while it exists,

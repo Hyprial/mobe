@@ -3,7 +3,7 @@
 Card 358 wants ``targets`` and ``send`` to answer per *verified* caller
 identity, with three hard rules:
 
-* a hosted visitor with no grant sees only itself;
+* a verified caller with no grant sees only itself;
 * a grant is a JSON array of principal URIs, and withdrawal takes effect on the
   next call (the decision reads the ledger, it does not cache);
 * the caller identity must come from a controlled channel, never from a
@@ -66,7 +66,6 @@ class CallerIdentity:
     """
 
     uri: str
-    hosted: bool = False
     verified: bool = True
 
     def __post_init__(self) -> None:
@@ -222,12 +221,7 @@ def explain_target(
         )
     return Decision(
         allowed=False,
-        reason=(
-            f"no {capability} grant: a hosted visitor without a grant sees "
-            "only itself"
-            if caller.hosted
-            else f"no {capability} grant names {target}"
-        ),
+        reason=f"no {capability} grant names {target}",
         capability=capability,
         caller=caller.uri,
         target=target,

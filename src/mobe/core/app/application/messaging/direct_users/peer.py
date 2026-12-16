@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from mobe.core.domain.messaging.interface import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import org_from_space_name
@@ -120,11 +120,20 @@ class DirectMessages:
         self.session = session
         self.keys = keys
         self.registration = None
+        self._receive = None
+
+    def bind_receiver(self, receive):
+        """Bind the same committed receive operation as local delivery."""
+        if self._receive is not None:
+            raise RuntimeError("direct receiver already bound")
+        self._receive = receive
 
     def _key(self, device):
         return f"{self.keys.prefix}/dm/{self.keys.encode_identity(device)}"
 
     def start(self):
+        if self._receive is None:
+            raise RuntimeError("direct receiver not bound")
         self.registration = self.session.declare_query_handler(self._key(self.app.node_id), self._answer)
 
     def close(self):
@@ -200,7 +209,7 @@ class DirectMessages:
                 or not self._current(route)
             ):
                 return
-            result = self.app._inbox.receive(replace(message, idempotency_key=f"dm:{route.pin}:{digest}"))
+            result = self._receive(replace(message, idempotency_key=f"dm:{route.pin}:{digest}"))
             if result.acknowledged and self._current(route):
                 yield self._key(self.app.node_id), self._seal(route, "receipt", binding, b"")
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
@@ -228,20 +237,6 @@ def reply_pin(app, original: InboxMessage) -> str:
         ):
             return route.pin
     raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "original delivery no longer verified")
-
-
-def queue_direct(app, message: InboxMessage):
-    from mobe.kernel import ipc_errors
-
-    verify_size(message, app.node_id)
-    try:
-        return app._inbox.submit(
-            message, defer_direct=True, correlation_id=f"inbox:direct-submit:{message.message_id}",
-        )
-    except InboxAuthorityUnavailable as error:
-        if not str(error).startswith("SUBMISSION_RECEIPT_CONFLICT"):
-            raise
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "direct operation conflicts with prior send") from error
 
 
 def verify_size(message: InboxMessage, device: str) -> None:

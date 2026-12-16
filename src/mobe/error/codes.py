@@ -52,11 +52,6 @@
 # UNSUPPORTED_TARGET (a malformed address) and TARGET_IS_NODE (a node is not
 # a delivery target): here the address is fine and the caller may not use it.
 #
-# >>> ORG_CONTEXT_NOT_AUTHORIZED
-# Minted at a real capability entry point when a verified caller's
-# capability ledger does not name the resource (AT10 / card 359): reads of
-# the org shared folder that the accepted-document grant does not cover.
-#
 # >>> SUMMARY_REQUIRED
 # -- send links (docs/design/design-send-links-2026-10-14.md §4, §7, §9) --
 # A send without ``summary``: refused at the send boundary, nothing queued.
@@ -361,7 +356,6 @@ TARGET_UNRESOLVED = "TARGET_UNRESOLVED"
 SENDER_UNRESOLVED = "SENDER_UNRESOLVED"
 TARGET_NOT_AUTHORIZED = "TARGET_NOT_AUTHORIZED"
 SENDER_NOT_AUTHENTICATED = "SENDER_NOT_AUTHENTICATED"
-ORG_CONTEXT_NOT_AUTHORIZED = "ORG_CONTEXT_NOT_AUTHORIZED"
 ORG_REQUIRED = "ORG_REQUIRED"
 MESSAGE_REPLY_UNAVAILABLE = "MESSAGE_REPLY_UNAVAILABLE"
 MESSAGE_REPLY_RESOURCES_UNSUPPORTED = "MESSAGE_REPLY_RESOURCES_UNSUPPORTED"

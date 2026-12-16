@@ -5,8 +5,7 @@
 §1 的表钉在代码单一真相源上：枚举项、可授予集合、以及「哪几项真的接了执行入口」
 三者对不上就红。
 
-``WIRED`` 是唯一在 daemon 真实入口上有执行点的能力（#1074）；``channel`` 已于
-2026-11-24 退役。新增入口必须先改 SPEC。
+``WIRED`` 只计真实执行入口。访客策略移除后，台账模拟不再计入。
 """
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from mobe.core.domain.cells.kinds.agent.runtime.enforcement import CAPABILITY_EN
 ROOT = Path(__file__).resolve().parents[3]
 DOC = ROOT / "docs" / "design" / "design-at10-capability-entry-map.md"
 
-WIRED = {"org-context"}
+WIRED: set[str] = set()
 
 
 def _table_rows() -> dict[str, list[str]]:

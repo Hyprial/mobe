@@ -10,7 +10,6 @@ import pytest
 
 from mobe.core.domain.cells.kinds.agent import Agent, AgentRegistry
 from mobe.core.domain.cells.kinds.agent.registry._base import (
-    HOSTED_BY_VALUES,
     RetiredHostingError,
     agent_id_for_entity_token,
 )
@@ -19,22 +18,7 @@ from ..support import NODE, OWNER
 from .test_squire_container_removed import OLD_TABLE
 
 
-def test_host_invite_is_removed_from_allowlist_and_entity() -> None:
-    assert HOSTED_BY_VALUES == ()
-
-    with pytest.raises(RetiredHostingError) as direct:
-        Agent(
-            uri=f"agent:{OWNER}:{NODE}:legacy",
-            actor="legacy",
-            owner=OWNER,
-            machine=NODE,
-            entity_token="a" * 32,
-            hosted_by="host-invite",
-        )
-    assert direct.value.code == "INVALID_ARGUMENT"
-    assert "legacy" in str(direct.value)
-    assert "host-invite" not in str(direct.value)
-
+def test_legacy_json_does_not_reactivate_a_hosted_identity() -> None:
     with pytest.raises(RetiredHostingError) as from_json:
         Agent.from_json(
             {
@@ -56,10 +40,8 @@ def test_host_invite_is_removed_from_allowlist_and_entity() -> None:
         machine=NODE,
         entity_token="b" * 32,
     )
-    assert local.hosted_by is None
     payload = local.to_json()
-    assert payload["hosted"] is False
-    assert payload["hostedBy"] is None
+    assert {"hosted", "hostedBy"}.isdisjoint(payload)
 
 
 def test_fresh_database_rejects_host_invite_in_agents_and_journal(

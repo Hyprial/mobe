@@ -142,7 +142,6 @@ class _SessionWrites:
         }
         if not is_group_id_segment(conversation_id):
             head = self._direct(agent_id, conversation_id)
-            self.app._enforce_send_to(self.app._visibility_identity(agent_id), (head.peer,))
             params.update(to=[head.peer], conversationId=head.legacy_conversation_id)
         result = self.app._ipc_message_send("message.send", params, "daemon", recorded_message_id=block_id)
         if result["messageId"] != block_id:

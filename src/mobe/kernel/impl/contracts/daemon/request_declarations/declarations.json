@@ -1211,8 +1211,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1248,8 +1246,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1294,8 +1290,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1730,8 +1724,6 @@
        "harness": "claude",
        "harnessArgs": {},
        "heartbeatAgeSeconds": null,
-       "hosted": false,
-       "hostedBy": null,
        "lastActiveAtMs": null,
        "lastHarness": "claude",
        "lastSessionId": null,
@@ -2341,8 +2333,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -12380,8 +12370,6 @@
        "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "reviewer",
-       "hosted": false,
-       "hostedBy": null,
        "status": "online",
        "targetKind": "agent",
        "targetUri": "agent:alice:node:reviewer"
@@ -12391,8 +12379,6 @@
        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "worker",
-       "hosted": false,
-       "hostedBy": null,
        "status": "online",
        "targetKind": "agent",
        "targetUri": "agent:alice:node:worker"
@@ -12446,8 +12432,6 @@
        "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "reviewer",
-       "hosted": false,
-       "hostedBy": null,
        "orgs": [
         "group-12345678-1234-4234-8234-123456789abc",
         "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
@@ -12461,8 +12445,6 @@
        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "worker",
-       "hosted": false,
-       "hostedBy": null,
        "orgs": [
         "group-12345678-1234-4234-8234-123456789abc",
         "group-33345678-1234-4234-8234-123456789abc",
@@ -18862,18 +18844,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -19357,8 +19327,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -19582,18 +19550,6 @@
           },
           "type": "object"
          },
-         "hosted": {
-          "type": "boolean"
-         },
-         "hostedBy": {
-          "enum": [
-           null
-          ],
-          "type": [
-           "string",
-           "null"
-          ]
-         },
          "lastActiveAtMs": {
           "type": [
            "integer",
@@ -19660,8 +19616,6 @@
          "lastSessionId",
          "lastActiveAtMs",
          "createdAtMs",
-         "hosted",
-         "hostedBy",
          "agentId",
          "displayName"
         ],
@@ -19760,18 +19714,6 @@
         },
         "type": "object"
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "lastActiveAtMs": {
         "type": [
          "integer",
@@ -19838,8 +19780,6 @@
        "lastSessionId",
        "lastActiveAtMs",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "agentId",
        "displayName"
       ],
@@ -20669,18 +20609,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -21173,8 +21101,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -21405,9 +21331,6 @@
        "capability": {
         "type": "string"
        },
-       "hosted": {
-        "type": "boolean"
-       },
        "resource": {
         "type": "string"
        },
@@ -21429,7 +21352,6 @@
       },
       "required": [
        "caller",
-       "hosted",
        "unverified",
        "capability",
        "resource",
@@ -21575,9 +21497,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
        "seeActors": {
         "type": [
          "string",
@@ -21602,7 +21521,6 @@
       },
       "required": [
        "caller",
-       "hosted",
        "unverified",
        "seeActors",
        "sendTo",
@@ -21707,9 +21625,6 @@
       },
       "type": "array"
      },
-     "hosted": {
-      "type": "boolean"
-     },
      "verified": {
       "type": "boolean"
      },
@@ -21722,7 +21637,6 @@
     },
     "required": [
      "caller",
-     "hosted",
      "verified",
      "decisions",
      "visible"
@@ -22150,18 +22064,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -22645,8 +22547,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -22850,18 +22750,6 @@
        "heartbeatAgeSeconds": {
         "type": [
          "number",
-         "null"
-        ]
-       },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
          "null"
         ]
        },
@@ -23357,8 +23245,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -23789,18 +23675,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -24284,8 +24158,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -25057,18 +24929,6 @@
           "null"
          ]
         },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
-         "enum": [
-          null
-         ],
-         "type": [
-          "string",
-          "null"
-         ]
-        },
         "idleAgeMs": {
          "type": [
           "integer",
@@ -25553,8 +25413,6 @@
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
-        "hosted",
-        "hostedBy",
         "activityHints",
         "status",
         "harness",
@@ -28859,18 +28717,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -29354,8 +29200,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -63522,38 +63366,6 @@
      "description": "orgfs runtime error"
     },
     {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
-    },
-    {
      "code": "STALE_SESSION",
      "dataSchema": null,
      "description": "the presented session no longer owns the actor"
@@ -66041,38 +65853,6 @@
      "description": "orgfs runtime error"
     },
     {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
-    },
-    {
      "code": "STALE_SESSION",
      "dataSchema": null,
      "description": "the presented session no longer owns the actor"
@@ -68505,38 +68285,6 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
-    },
-    {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
     },
     {
      "code": "STALE_SESSION",
@@ -72561,38 +72309,6 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
-    },
-    {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
     },
     {
      "code": "STALE_SESSION",
@@ -78294,16 +78010,6 @@
          },
          "properties": {},
          "type": "object"
-        },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
-         "description": "Explicit hosting authority or null for local agents (blackbox).",
-         "type": [
-          "string",
-          "null"
-         ]
         },
         "lastHarness": {
          "type": [
@@ -86070,15 +85776,6 @@
          "const": true
         },
         "displayName": {
-         "type": [
-          "string",
-          "null"
-         ]
-        },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
          "type": [
           "string",
           "null"

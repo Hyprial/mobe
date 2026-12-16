@@ -30,20 +30,7 @@ from mobe.core.app.configuration.identity import (
     normalize_agent_recipient,
 )
 from mobe.identity import (
-    SEE_ACTORS,
-    SEND_TO,
-    CallerIdentity,
-    GrantRecord,
     InvalidAgentNameError,
-    VisibilityError,
-    may_send,
-)
-from mobe.identity import (
-    EnforcementError,
-    GRANTABLE_CAPABILITIES,
-    CapabilityRecord,
-    Principal,
-    check_org_context,
 )
 from mobe.kernel import (
     ADAPTER_URI_PREFIX,
@@ -639,9 +626,6 @@ class _VisibilityMixin:
         that a name-form URI of a registered local agent whose record is
         minted under its ``a.`` id resolves to that official id address, so
         the session never registers a route the agent is not reached at.
-        That holds for every agent this node hosts: the URI's owner segment
-        picks the record (this daemon's owner, or a hosted visitor's owner),
-        so a hosted carrier's name-form URI reaches its id address too.
         """
 
         if ":" not in actor:
@@ -659,7 +643,7 @@ class _VisibilityMixin:
         parsed = parse_agent_uri(actor)
         if (
             parsed is not None
-            and parsed[1] == self.node_id
+            and parsed[:2] == (self.owner, self.node_id)
             and not is_agent_id_segment(short)
         ):
             official = self._agent_address(short, parsed[0])
@@ -681,200 +665,3 @@ class _VisibilityMixin:
         if "sessionRef" not in params:
             return actor
         return self._canonical_interactive_actor(actor)
-
-    def _visibility_identity(self, actor: str) -> CallerIdentity:
-        """Wrap one identity this daemon has already verified.
-
-        ``hosted`` comes from the registry row, never from the request: the
-        payload may not promote a hosted visitor to a host-local caller.
-        """
-
-        agent = self.agents.get(actor)
-        hosted = agent is not None and agent.hosted_by is not None
-        return CallerIdentity(uri=actor, hosted=hosted, verified=True)
-
-    def _visibility_caller(self, params: JsonObject) -> CallerIdentity | None:
-        """The caller a see-actors/send-to decision may trust, or ``None``.
-
-        Card 358 puts identity on a controlled channel: this daemon mints the
-        session bindings, so ``actor`` + ``sessionRef`` is the only shape that
-        counts.  No binding is the local operator path (CLI, this daemon's own
-        workers, another node's inbound forward) and keeps today's behaviour.
-        A binding that does not verify -- a presented identity with a made-up
-        or superseded ``sessionRef`` -- is refused by the fence below rather
-        than downgraded to "unverified": a claimed identity is not a
-        credential.
-
-        A verified NATIVE caller keeps today's view on purpose.  Card 358
-        names hosted visitors ("no grant: see only itself"); an agent running
-        natively on this host runs with the operator's own credentials, so
-        tightening it is a ruling, not a side effect of wiring (AT09, the
-        reviewer's (iv) note).
-        """
-
-        if "sessionRef" not in params:
-            return None
-        claimed = self._mcp_actor(params)
-        if not self._visibility_identity(claimed).hosted:
-            # Only a HOSTED visitor is fenced and restricted here.  MCP puts
-            # actor+sessionRef on every invoke, native agents included, so
-            # fencing first would newly refuse a native caller's ``targets``
-            # with STALE_SESSION / SESSION_SUPERSEDED after a daemon restart or
-            # a carrier re-register -- a change to today's behaviour that card
-            # 358 does not ask for (reviewer's (b) finding, 2026-09-30), and one
-            # that ``message.send`` -- which fences ``source`` itself -- would
-            # not share.  Recorded limitation: a caller that presents another
-            # actor's name is not separable from that actor on this path, so a
-            # hosted visitor that claims a native name sees the host-local view.
-            # Closing that needs an identity this build does not have (L2 is a
-            # ruling, card 358's own scope note), not a fence on natives.
-            return None
-        actor = self._fence_interactive_session(claimed, params)
-        return self._visibility_identity(actor)
-
-    def _visibility_grants(self, actor: str) -> list[GrantRecord]:
-        """The caller's live see-actors/send-to grants, read on every call.
-
-        Nothing here caches a verdict, which is what makes a withdrawal take
-        effect on the next request.  A ledger row the decision cannot parse is
-        logged and dropped: dropping can only narrow the answer, and the
-        warning keeps it from being silent.  A row whose capability is not in
-        the vocabulary never reaches this read: the registry skips it, and only
-        the actor's grant journal (``agent.grants`` with ``audit``) shows it.
-
-        The ledger keys rows by the local actor NAME and ``read_capability_grants``
-        already joins them to this actor's live incarnation, so every row it
-        returns belongs to ``actor``: the record is stamped with the caller URI
-        the decision compares against, not with the bare name.
-        """
-
-        records: list[GrantRecord] = []
-        for grant in self._agent_session_domains.agent.read_capability_grants(actor):
-            if grant.capability not in (SEE_ACTORS, SEND_TO):
-                continue
-            try:
-                records.append(
-                    GrantRecord(
-                        actor=actor,
-                        capability=grant.capability,
-                        scope=grant.scope,
-                        revision=grant.revision,
-                    )
-                )
-            except VisibilityError:
-                self._log(
-                    "warn",
-                    "visibility",
-                    "visibility.grant.unusable",
-                    actor=grant.actor,
-                    capability=grant.capability,
-                )
-        return records
-
-    def _enforce_send_to(
-        self, caller: CallerIdentity, targets: tuple[str, ...]
-    ) -> None:
-        """Refuse a delivery the caller's send-to ledger does not name.
-
-        Only the host-local path is exempt: see ``_visibility_caller``.  This
-        is deliberately separate from the ``targets`` filter -- filtering a
-        list never stopped anyone from naming an address directly.
-        """
-
-        if not caller.hosted:
-            return
-        grants = self._visibility_grants(caller.uri)
-        for target in targets:
-            decision = may_send(target, caller=caller, grants=grants)
-            if decision.allowed:
-                continue
-            raise DaemonRequestError(
-                ipc_errors.TARGET_NOT_AUTHORIZED,
-                f"{caller.uri} may not send to {target}: {decision.reason}",
-                {
-                    "caller": caller.uri,
-                    "target": target,
-                    "capability": decision.capability,
-                    "reason": decision.reason,
-                },
-            )
-
-    def _capability_caller(self, params: JsonObject) -> Principal | None:
-        """The verified caller a capability entry point may trust, or ``None``.
-
-        Every presented binding must verify before a content read. A hosted
-        visitor is then returned as a ``Principal``; a host-local operator or
-        verified native agent remains exempt from the capability grant. The
-        disclosed native-name exemption for target listing does not authorize
-        reading contents with a forged or stale session reference.
-        """
-
-        if "sessionRef" not in params:
-            return None
-        claimed = self._mcp_actor(params)
-        actor = self._fence_interactive_session(claimed, params)
-        identity = self._visibility_identity(actor)
-        if not identity.hosted:
-            return None
-        return Principal(uri=identity.uri, hosted=True, verified=True)
-
-    def _capability_records(self, actor: str) -> list[CapabilityRecord]:
-        """The caller's live capability grants, read on every call.
-
-        Mirrors ``_visibility_grants``: nothing caches a verdict, so a
-        withdrawal takes effect on the next request.  Rows for capabilities
-        this layer does not decide (see-actors / send-to, which AT09 owns) or
-        that fail to parse are logged and dropped -- dropping can only narrow
-        the answer.  Rows of a capability outside the vocabulary are already
-        skipped by the registry and are not logged here.
-        """
-
-        records: list[CapabilityRecord] = []
-        for grant in self._agent_session_domains.agent.read_capability_grants(actor):
-            if grant.capability not in GRANTABLE_CAPABILITIES:
-                continue
-            try:
-                records.append(
-                    CapabilityRecord(
-                        actor=actor,
-                        capability=grant.capability,
-                        scope=grant.scope,
-                        revision=grant.revision,
-                    )
-                )
-            except EnforcementError:
-                self._log(
-                    "warn",
-                    "capability",
-                    "capability.grant.unusable",
-                    actor=grant.actor,
-                    capability=grant.capability,
-                )
-        return records
-
-    def _enforce_org_context(self, caller: Principal | None) -> None:
-        """Refuse an org-shared-folder read the caller's org-context grant omits.
-
-        org-context is granted only for the accepted document (fixed scope
-        ``accepted``), never per space (AT10 / card 359).  ``None`` is the
-        host-local path and is not restricted here.
-        """
-
-        if caller is None:
-            return
-        decision = check_org_context(
-            caller=caller, records=self._capability_records(caller.uri)
-        )
-        if decision.allowed:
-            return
-        raise DaemonRequestError(
-            ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED,
-            f"{caller.uri} may not read the org shared folder: {decision.reason}",
-            {
-                "caller": caller.uri,
-                "capability": decision.capability,
-                "entryPoint": decision.entry_point,
-                "resource": decision.resource,
-                "reason": decision.reason,
-            },
-        )

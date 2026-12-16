@@ -526,7 +526,7 @@ describe('org live source', () => {
       if (method === 'org.list') return LIST_RESULT;
       if (method === 'targets') return { targets: [{
         targetKind: 'agent', targetUri: 'agent:bob:node:' + id, actor: 'agent:bob:node:' + id,
-        status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: id, displayName: 'b',
+        status: 'offline', deliverable: true, agentId: id, displayName: 'b',
       }] };
       return {};
     });

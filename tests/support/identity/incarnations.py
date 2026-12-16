@@ -43,7 +43,7 @@ def create_foreign_agent(registry: AgentRegistry, home: Path) -> Agent:
         registry.database, owner="other-owner", machine=registry.machine, mobe_home=home,
     )) as other:
         agent = other.create("foreign")
-    assert agent.owner != registry.owner and agent.hosted_by is None
+    assert agent.owner != registry.owner
     assert registry.require(agent.actor) == agent
     return agent
 
