@@ -20,10 +20,7 @@ import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
 import { MessageList } from './message/MessageList';
 
-const MEMBERSHIP_COPY = {
-  'not-member': '你不在这个群聊里，只能查看。',
-  removed: '这个群聊已不存在，或你已被移出。',
-} as const;
+const MEMBERSHIP_COPY = '请检查网络连接和群成员资格后重试。';
 
 function SubjectPill({ model, onOpenPanel }: { readonly model: ChatViewModel; readonly onOpenPanel?: () => void }) {
   const subject = model.subject;
@@ -197,7 +194,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
         <Body model={model} actions={actions} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
-      {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY[closed]}</p>}
+      {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">当前连接不能发消息，只能查看。</p>
       )}

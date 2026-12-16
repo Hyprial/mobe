@@ -158,8 +158,8 @@ export const GROUP_ADMIN_REFUSALS: Readonly<Record<string, string>> = {
   UNSUPPORTED_TARGET: '无法核实此成员在当前群和组织中的身份。',
   INVALID_ARGUMENT: '请求参数无效，请检查名称或成员选择。',
   CALLER_NOT_AUTHORIZED: '当前身份无权执行此群聊操作。',
-  CONVERSATION_NOT_FOUND: '这个群已不存在。',
-  CONVERSATION_NOT_MEMBER: '你已不在这个群里。',
+  CONVERSATION_NOT_FOUND: '暂时无法访问群聊。',
+  CONVERSATION_NOT_MEMBER: '暂时无法访问群聊。',
   MOCK_EXAMPLE_MISSING: '当前预览示例未覆盖这组参数。',
   SENDER_UNRESOLVED: '无法确认操作者身份。',
   SENDER_NOT_AUTHENTICATED: '操作者身份未通过验证。',
@@ -424,8 +424,9 @@ function classifyGroupGetError(error: unknown): {
   readonly message: string;
 } {
   if (error instanceof ClientError) {
-    if (error.code === 'CONVERSATION_NOT_MEMBER') return { code: error.code, message: '你已不在这个群里。' };
-    if (error.code === 'CONVERSATION_NOT_FOUND') return { code: error.code, message: '这个群已不存在。' };
+    if (error.code === 'CONVERSATION_NOT_MEMBER' || error.code === 'CONVERSATION_NOT_FOUND') {
+      return { code: error.code, message: GROUP_ADMIN_REFUSALS[error.code] };
+    }
     if (error.code === 'DAEMON_UNAVAILABLE') return { code: error.code, message: '当前无法读取成员名单，请稍后再试。' };
     return { code: error.code, message: formatClientRejection(error, '成员名单读取失败') };
   }
