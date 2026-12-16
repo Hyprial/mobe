@@ -166,3 +166,32 @@ def test_bound_home_keeps_the_group_owner_member(golden_daemon, monkeypatch, ope
         assert sent["actingPrincipal"] == BOUND_TARGET
         rows = _handle(pc, "conversations.history", conversationId=group)["entries"]
         assert [row["from"] for row in rows if row["messageId"] == sent["messageId"]] == [OWNER]
+
+
+def test_group_association_http_owner_and_refusals(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    server = _http_server(booted)
+    gid = booted.create(["alpha"])["groupId"]
+    params = {"groupId": gid, "title": "release", "idempotencyKey": "another"}
+
+    def invoke(method, body):
+        return server._invoke("conversations." + method, f"test-{method}", time.monotonic(), dict(body), None)
+
+    for method, body in (("group.create", params), ("group.list", {"groupId": gid})):
+        forged = invoke(method, {**body, "from": booted.address("alpha")})
+        assert forged.status == 400 and forged.payload["dispatch"] == "not-dispatched"
+        assert invoke(method, {**body, "groupId": UNKNOWN}).code == "CONVERSATION_NOT_FOUND"
+    created = invoke("group.create", params)
+    assert created.status == 200, created.payload
+    cid = created.payload["result"]["conversationId"]
+    assert created.payload["result"]["createdBy"] == OWNER
+    assert invoke("group.create", params).payload["result"] == created.payload["result"]
+    assert invoke("group.create", {**params, "title": "changed"}).code == "INVALID_ARGUMENT"
+    rows = invoke("group.list", {"groupId": gid}).payload["result"]["conversations"]
+    assert [row["conversationId"] for row in rows] == [gid, cid]
+    sent = invoke("post", {"conversationId": cid, "message": "plan", "summary": "plan",
+                           "idempotencyKey": "group-planning-message-01"})
+    mid = sent.payload["result"]["messageId"]
+    assert invoke("read.mark", {"conversationId": cid, "throughMessageId": mid}).status == 200
+    rows = invoke("unread.list", {"conversationIds": [gid, cid]}).payload["result"]["items"]
+    assert {item["conversationId"]: item["lastReadMessageId"] for item in rows} == {gid: None, cid: mid}

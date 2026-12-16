@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+import json
 from typing import Any, Protocol
 
-from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, GroupEntry, fold_group, ordered
+from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
 )
@@ -47,6 +48,13 @@ class GroupRead:
     entries: tuple[GroupEntry, ...]
     pending: bool
     overlays: BlockOverlays = EMPTY_OVERLAYS
+    group_id: str | None = None
+    state: GroupState = GroupState()
+    root_entries: tuple[GroupEntry, ...] = ()
+
+    @property
+    def timeline(self) -> tuple[GroupEntry, ...]:
+        return self.entries + self.root_entries
 
 
 class FeedReplyUnavailable(Exception):
@@ -66,7 +74,8 @@ def _check_continuation(
     entry: GroupEntry, root: str, other: GroupRead, values: dict[str, str],
 ) -> None:
     entries = ordered((*other.entries, *_group_entries(entry.conversation_id, values)))
-    if fold_group(entries).member(entry.sender) is None:
+    membership = other.state if other.group_id else fold_group(entries)
+    if membership.member(entry.sender) is None:
         raise FeedReplyUnavailable
     overlays = merge_overlays((other.overlays, parse_block_overlays(values)))
     publication = overlays.publishes.get(root)
@@ -112,6 +121,23 @@ class GroupLog:
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
 
+    def associate(self, conversation_id: str, group_id: str, title: str, creator: str, at: int) -> GroupRead:
+        """Write only immutable conversation metadata. Membership lives in the root."""
+        _require_group(conversation_id)
+        _require_group(group_id)
+        try:
+            space = self._placement.write_space()
+            if not space:
+                raise RecordUnavailable("no-owner-home-space")
+            metadata = json.dumps({"groupId": group_id, "title": title, "createdBy": creator,
+                                   "createdAtMs": at}, sort_keys=True)
+            append_blocks(self._placement.fs(), space, conversation_id, {"group": metadata})
+            return self.read_status(conversation_id)
+        except RecordUnavailable:
+            raise
+        except Exception as error:
+            raise _unavailable(error) from error
+
     def groups(self) -> tuple[str, ...]:
         """Every group id a readable home has a file for; raises ``RecordUnavailable``."""
 
@@ -155,9 +181,9 @@ class GroupLog:
         if not space:
             raise RecordUnavailable("no-owner-home-space")
         spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
-        if feed_block_id is not None:
-            spaces = tuple(other for other in spaces if other != space)
         existing = self._read_files(fs, spaces, group_id)
+        if feed_block_id is not None and not existing.group_id and not existing.pending:
+            existing = self._read_files(fs, tuple(other for other in spaces if other != space), group_id)
         if existing.pending:
             raise RecordUnavailable(ORGFS_CONTENT_PENDING)
         present = {entry.entry_id: entry for entry in existing.entries}
@@ -183,7 +209,8 @@ class GroupLog:
                 present[key] = item
         return {entry.entry_id: present[entry.entry_id] for entry in entries}
 
-    def _read_files(self, fs: Any, spaces: Sequence[str], group_id: str) -> GroupRead:
+    def _read_files(self, fs: Any, spaces: Sequence[str], group_id: str, *, root_only: bool = False) -> GroupRead:
+        links = set()
         found: list[GroupEntry] = []
         overlay_sets: list[BlockOverlays] = []
         pending = False
@@ -195,10 +222,32 @@ class GroupLog:
                     raise
                 pending = True
                 continue
+            if "group" in values:
+                links.add(values["group"])
             overlay_sets.append(parse_block_overlays(values))
             found.extend(_group_entries(group_id, values))
         overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
-        return GroupRead(ordered(found), pending, overlays)
+        entries = ordered(found)
+        if not links:
+            return GroupRead(entries, pending, overlays, state=fold_group(entries))
+        if root_only or any(entry.system for entry in entries):
+            raise RecordUnavailable("invalid-group-association")
+        metadata = [json.loads(value) for value in links]
+        if any(type(row["createdAtMs"]) is not int or row["createdAtMs"] < 0
+               or not isinstance(row["title"], str) or not row["title"].strip() for row in metadata):
+            raise RecordUnavailable("invalid-group-association")
+        link = min(metadata, key=lambda row: row["createdAtMs"])
+        root_id = link["groupId"]
+        _require_group(root_id)
+        if any(row["groupId"] != root_id or row["title"] != link["title"]
+               or row["createdBy"] != link["createdBy"] for row in metadata):
+            raise RecordUnavailable("conflicting-group-association")
+        root = self._read_files(fs, spaces, root_id, root_only=True)
+        if root.state.created_by != link["createdBy"] or root.state.created_by is None:
+            raise RecordUnavailable("missing-group-root")
+        state = replace(root.state, title=link["title"], created_at_ms=link["createdAtMs"])
+        return GroupRead(entries, pending or root.pending, overlays, root_id, state,
+                         tuple(entry for entry in root.entries if entry.system))
 
     @staticmethod
     def _listing(fs: Any, space: str, path: str, *, recursive: bool) -> tuple[Any, ...]:

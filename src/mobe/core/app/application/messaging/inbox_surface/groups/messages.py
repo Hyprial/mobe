@@ -16,13 +16,11 @@ brief GC3):
 - The author is the group member id of the authenticated sender.
   The bound local UID maps to the owner member and ``onBehalfOf`` does not move it, so the owner acting
   for an agent writes as ``user:<owner>``.  The author must be a current
-  member (``CONVERSATION_NOT_MEMBER``); a ``g.`` id whose document holds no
-  ``created`` entry is ``CONVERSATION_NOT_FOUND``.
+  member (``CONVERSATION_NOT_MEMBER``) of the conversation's root group.
 - Message id: ``uuid5(NAMESPACE_URL, "mobe:send:<operationId>:<g.id>:0")``,
   the agent-target formula with the group id as target.  The same key from
   the same author is a replay: nothing is written and the one delivery says
-  ``duplicate: true``.  It is recognised before the membership check, so a
-  member removed since may still replay.  The same key from another author
+  ``duplicate: true``. Replays require current membership. The same key from another author
   names a message that is not the caller's and is ``INVALID_ARGUMENT``.
 - ``mentions`` are member ids of current members, each once.  ``replyTo``
   names an interaction entry of this group; ``replyTo.from`` and the
@@ -79,7 +77,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
 from .history import interaction_content
 from .members import member_id_of
-from .requests import _existing_read, _not_member, _stamp, _write, _writer, group_log
+from .requests import _existing_read, _not_member, _stamp, _write_read, _writer, group_log
 
 EXCERPT_CHARS = 120
 _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
@@ -124,18 +122,19 @@ def append_message(
     if len(entry.to_line().encode("utf-8")) > ENTRY_MAX_BYTES:
         raise _invalid("the message is too large for the group document")
     try:
-        stored = _write(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
+        read = _write_read(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
     except FeedReplyUnavailable:
         raise DaemonRequestError(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
             {"conversationId": entry.conversation_id, "blockId": feed_block_id},
         ) from None
-    written = next((item for item in stored if item.entry_id == entry.entry_id), entry)
-    deliver_written(app, written, stored)
+    written = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
+    if not read.pending:
+        deliver_written(app, written, read.state)
     return written
 
 
-def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_id: str,
+def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_id: str, entry_id: str,
              overlays: BlockOverlays,
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
@@ -148,7 +147,7 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, group_id: str, entry_
         conversation_id=group_id,
         message_class=CLASS_INTERACTION,
         sender=author,
-        created_at_ms=_stamp(entries),
+        created_at_ms=max(created + 1, _stamp(entries)),
         recorded_at_ms=time.time_ns() // 1_000_000,
         writer=_writer(app),
         from_address=sender,
@@ -204,6 +203,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     log = group_log(app)
     read, state = _existing_read(log, group_id)
     entries = read.entries
+    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
@@ -211,7 +211,6 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
-    require_group_sender(group_id, author, state.member)
     feed_block_id = params.get("feedBlockId")
     if feed_block_id is not None and (not params.get("replyTo") or block.get("kind", "message") != "message"):
         raise _invalid("feedBlockId requires a message reply to the published recap or its thread")
@@ -221,7 +220,8 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         reply_to = _replied(entries, str(params["replyTo"]))
         if reply_to is None:
             raise _invalid("replyTo must name a message of this group")
-    entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
+    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
+                     entry_id=entry_id, author=author,
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
@@ -288,12 +288,12 @@ def reply_in_group(
     entries = read.entries
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
+    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
         return stored
     if not pending:
         raise _unanswerable("pending message was not found")
-    require_group_sender(group_id, author, state.member)
     group_message = _row_group_message(row)
     replied = None if group_message is None else _replied(entries, group_message)
     if replied is None:
@@ -301,7 +301,8 @@ def reply_in_group(
     resolved_mentions = _reply_mentions(
         replied, state, author=author, mentions=mentions, no_mention=no_mention
     )
-    entry = _message(app, entries, group_id=group_id, entry_id=entry_id, author=author,
+    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
+                     entry_id=entry_id, author=author,
                      overlays=read.overlays,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)

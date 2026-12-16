@@ -1,9 +1,8 @@
-"""Examples for unread state, group title and direct lookup (GUI rework C, declared only).
+"""Examples for group read state, group title and direct lookup.
 
 Decision notes (C-methods §2.2, 2026-12-08): the release group story of the
 group examples.  alice last read her own post; worker's answer is unread.
-Her direct conversation with worker, ``c.conversationone…``, is read.  Her
-default conversation with worker is ``c.defaultconversation…``.  She has no
+Her default conversation with worker is ``c.defaultconversation…``.  She has no
 conversation with reviewer.
 """
 
@@ -12,7 +11,6 @@ from __future__ import annotations
 from mobe.kernel import MethodExampleSet, ipc_errors
 
 from ...daemon.declared import empty, invalid_case, refused, success
-from ..blocks.examples import DIRECT_ID
 from ..group_examples import GROUP_ID, REVIEWER_ID, WORKER_ID
 
 DEFAULT_ID = "c.defaultconversationaaaaaaa"
@@ -27,14 +25,12 @@ EXAMPLES = (
         method="conversations.unread.list",
         cases=(
             success(
-                "group-and-direct", "worker's answer in the group is unread; the direct conversation is read",
-                {"conversationIds": [GROUP_ID, DIRECT_ID]},
+                "group", "the latest group reply is unread",
+                {"conversationIds": [GROUP_ID]},
                 {"items": [
                     {"conversationId": GROUP_ID, "unreadCount": 1, "lastReadMessageId": _POSTED,
                      "preview": {"messageId": _ANSWERED, "fromDisplayName": "worker",
                                  "excerpt": "tagged the release", "bodyOmitted": False}},
-                    {"conversationId": DIRECT_ID, "unreadCount": 0, "lastReadMessageId": _DIRECT_LAST,
-                     "preview": None},
                 ]},
             ),
             empty(
@@ -63,7 +59,7 @@ EXAMPLES = (
             refused(
                 "foreign-message", "the message belongs to another conversation",
                 {"conversationId": GROUP_ID, "throughMessageId": _DIRECT_LAST},
-                "MESSAGE_NOT_IN_CONVERSATION", "the message does not belong to this conversation",
+                ipc_errors.MESSAGE_NOT_IN_CONVERSATION, "the message does not belong to this conversation",
                 {"conversationId": GROUP_ID, "messageId": _DIRECT_LAST},
             ),
         ),

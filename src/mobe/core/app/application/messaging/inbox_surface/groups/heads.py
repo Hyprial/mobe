@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from mobe.core.domain.messaging.conversations import RecordUnavailable
-from mobe.core.domain.messaging.conversations.groups import CLASS_INTERACTION, fold_group
+from mobe.core.domain.messaging.conversations.groups import CLASS_INTERACTION
 from mobe.kernel import DaemonRequestError
 
 
@@ -35,6 +35,7 @@ class GroupHead:
     """One group as ``conversations.list`` lists it."""
 
     conversation_id: str
+    group_id: str
     title: str
     member_count: int
     last_message_at_ms: int
@@ -44,6 +45,7 @@ class GroupHead:
     def to_json(self) -> dict[str, Any]:
         return {
             "kind": "group",
+            "groupId": self.group_id,
             "conversationId": self.conversation_id,
             "legacyConversationId": self.conversation_id,
             "title": self.title,
@@ -70,15 +72,16 @@ def group_heads(app: Any, participant: str) -> tuple[tuple[GroupHead, ...], bool
         for group_id in log.groups():
             read = log.read_status(group_id)
             entries = read.entries
-            state = fold_group(entries)
+            state = read.state
             if state.created_by is None or state.member(member_id, pending=read.pending) is None:
                 continue
             messages = [entry for entry in entries if entry.message_class == CLASS_INTERACTION]
             heads.append(GroupHead(
                 conversation_id=group_id,
+                group_id=read.group_id or group_id,
                 title=str(state.title),
                 member_count=len(state.members),
-                last_message_at_ms=entries[-1].created_at_ms,
+                last_message_at_ms=entries[-1].created_at_ms if entries else int(state.created_at_ms),
                 last_message_id=messages[-1].entry_id if messages else None,
                 messages=len(messages),
             ))

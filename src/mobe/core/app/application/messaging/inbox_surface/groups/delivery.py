@@ -67,7 +67,6 @@ from mobe.core.domain.messaging.conversations.groups import (
     MEMBER_USER,
     GroupEntry,
     GroupState,
-    fold_group,
     wake_members,
 )
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
@@ -162,11 +161,11 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
     return delivered
 
 
-def deliver_written(app: Any, entry: GroupEntry, entries: tuple[GroupEntry, ...]) -> None:
+def deliver_written(app: Any, entry: GroupEntry, state: GroupState) -> None:
     """The kick after a local write of *entry*; never raises."""
 
     try:
-        deliver_entry(app, entry, fold_group(entries), wake=True)
+        deliver_entry(app, entry, state, wake=True)
     except Exception as error:  # noqa: BLE001 - the write stands; the next start delivers
         _log(app, "warn", "conversation.group_rows_failed", conversationId=entry.conversation_id,
              entryId=entry.entry_id, errorType=type(error).__name__)
@@ -183,10 +182,11 @@ def deliver_recent(app: Any) -> int:
     log = group_log(app)
     delivered = 0
     for group_id in log.groups():
-        entries = log.read(group_id)
-        state = fold_group(entries)
-        for entry in entries:
-            delivered += deliver_entry(app, entry, state, wake=False)
+        read = log.read_status(group_id)
+        if read.pending:
+            raise RuntimeError("group membership is still syncing")
+        for entry in read.entries:
+            delivered += deliver_entry(app, entry, read.state, wake=False)
     return delivered
 
 

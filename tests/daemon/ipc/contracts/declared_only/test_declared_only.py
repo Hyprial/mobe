@@ -37,8 +37,6 @@ CONVERSATION_BLOCKS = {
     "conversations.members.publish.set",
 }
 CONVERSATION_SURFACE = {
-    "conversations.unread.list",
-    "conversations.read.mark",
     "conversations.title.set",
     "conversations.find",
 }

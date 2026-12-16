@@ -98,6 +98,7 @@ def test_a_new_group_head_has_no_message_yet(golden_daemon, monkeypatch) -> None
 
     newest_join = max(member["joinedAtMs"] for member in created["members"])
     assert head == {
+        "groupId": created["conversationId"],
         "kind": "group",
         "conversationId": created["conversationId"],
         "legacyConversationId": created["conversationId"],
