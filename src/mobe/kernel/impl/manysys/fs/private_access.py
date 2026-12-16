@@ -113,6 +113,7 @@ __all__ = [
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _ACCESS_ALLOWED_ACE_TYPE = 0
 _ACCESS_DENIED_ACE_TYPE = 1
+_ERROR_FILE_EXISTS = 80
 _ERROR_ALREADY_EXISTS = 183
 _UNVERIFIABLE_ALLOW_ACE_TYPES = frozenset({4, 5, 9, 11})
 _NON_GRANTING_ACE_TYPES = frozenset({1, 2, 3, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17})
@@ -333,6 +334,26 @@ def _require_private_directory(path: Path, mode: int | None) -> None:
         raise PrivateAccessUnsupported(violation)
 
 
+def _private_creation_attributes():
+    windows = _windows_security()
+    if windows is None:
+        raise PrivateAccessUnsupported("unsupported-private-acl")
+    try:
+        win32file = importlib.import_module("win32file")
+        pywintypes = importlib.import_module("pywintypes")
+        attributes = pywintypes.SECURITY_ATTRIBUTES()
+        descriptor = windows.security.SECURITY_DESCRIPTOR()
+        descriptor.SetSecurityDescriptorDacl(True, _current_user_dacl(windows), False)
+        protected = windows.security.SE_DACL_PROTECTED
+        descriptor.SetSecurityDescriptorControl(protected, protected)
+        attributes.SECURITY_DESCRIPTOR = descriptor
+    except PrivateAccessUnsupported:
+        raise
+    except Exception as error:
+        raise OSError("cannot prepare a protected Windows DACL") from error
+    return windows, win32file, attributes
+
+
 def mkdir_private_directory(
     path: Path, *, mode: int = 0o700, parents: bool = False, exist_ok: bool = False,
 ) -> None:
@@ -361,23 +382,7 @@ def mkdir_private_directory(
             except FileNotFoundError:
                 missing.append(parent)
 
-    windows = _windows_security()
-    if windows is None:
-        raise PrivateAccessUnsupported("unsupported-private-acl")
-    try:
-        win32file = importlib.import_module("win32file")
-        pywintypes = importlib.import_module("pywintypes")
-        attributes = pywintypes.SECURITY_ATTRIBUTES()
-        descriptor = windows.security.SECURITY_DESCRIPTOR()
-        descriptor.SetSecurityDescriptorDacl(True, _current_user_dacl(windows), False)
-        protected = windows.security.SE_DACL_PROTECTED
-        descriptor.SetSecurityDescriptorControl(protected, protected)
-        attributes.SECURITY_DESCRIPTOR = descriptor
-    except PrivateAccessUnsupported:
-        raise
-    except Exception as error:
-        raise OSError("cannot prepare a protected Windows directory DACL") from error
-
+    _windows, win32file, attributes = _private_creation_attributes()
     for directory in reversed(missing):
         try:
             win32file.CreateDirectory(str(directory), attributes)
@@ -404,12 +409,34 @@ def inspect_private_file(path: Path, *, mode: int = 0o600) -> os.stat_result:
     return metadata
 
 
+def _create_windows_lock_file(path: Path) -> os.stat_result:
+    windows, win32file, attributes = _private_creation_attributes()
+    con = windows.con
+    try:
+        handle = win32file.CreateFile(
+            str(path), con.GENERIC_WRITE, con.FILE_SHARE_READ | con.FILE_SHARE_WRITE,
+            attributes, con.CREATE_NEW, con.FILE_ATTRIBUTE_NORMAL, None,
+        )
+    except Exception as error:
+        if isinstance(error, FileExistsError) or getattr(error, "winerror", None) == _ERROR_FILE_EXISTS:
+            return inspect_private_file(path)
+        raise OSError("cannot create private Windows lock") from error
+    try:
+        return inspect_private_file(path)
+    finally:
+        handle.Close()
+
+
 def prepare_private_lock_file(path: Path) -> os.stat_result:
     """Prepare a dedicated empty lock in a validated home without changing an existing file."""
     try:
         return inspect_private_file(path)
     except FileNotFoundError:
         pass
+    if os.name == "nt":
+        return _create_windows_lock_file(path)
+    if not posix_metadata_enforced():
+        raise PrivateAccessUnsupported("unsupported-private-acl")
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -418,10 +445,7 @@ def prepare_private_lock_file(path: Path) -> os.stat_result:
         created = os.fstat(fd)
         if created.st_nlink != 1 or not os.path.samestat(created, path.lstat()):
             raise PrivateAccessUnsupported("unsafe-file")
-        if posix_metadata_enforced():
-            os.fchmod(fd, 0o600)
-        else:
-            harden_private_path(path, mode=0o600)
+        os.fchmod(fd, 0o600)
         verified = inspect_private_file(path)
         if not os.path.samestat(created, verified):
             raise PrivateAccessUnsupported("unsafe-file")

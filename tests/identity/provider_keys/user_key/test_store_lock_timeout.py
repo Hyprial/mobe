@@ -38,14 +38,15 @@ def test_the_default_lock_wait_is_unchanged_and_the_short_wait_gives_up_at_the_t
     held = ProcessFileLock(store.root / ".lock")
     held.acquire(0.0)
     try:
-        started = time.monotonic()
+        started = time.perf_counter()
         with pytest.raises(identity.UserKey.Error) as refused:
             store.ensure(lock_timeout=0.3)
-        elapsed = time.monotonic() - started
+        elapsed = time.perf_counter() - started
+        start_locked = time.perf_counter()
         with pytest.raises(identity.UserKey.Error) as refused_by_locked:
             with store.locked(timeout=0.3):
                 raise AssertionError("the lock was taken")
-        locked_elapsed = time.monotonic() - started - elapsed
+        locked_elapsed = time.perf_counter() - start_locked
     finally:
         held.release()
 
