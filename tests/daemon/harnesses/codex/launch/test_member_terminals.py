@@ -1,3 +1,4 @@
+import tomllib
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -7,7 +8,8 @@ from mobe.core.edge.adapters.harness.codex.interface import (
     CodexInteractiveResumePending, connect_codex_member, prepare_codex_terminals,
 )
 from mobe.core.edge.adapters.harness.codex.process import CodexAppServerRpcError
-from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported
+from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported, link_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def prepare(root, *, resume=None, args=(), channel=None):
@@ -26,7 +28,7 @@ def prepare(root, *, resume=None, args=(), channel=None):
 
 
 def test_pair_owns_one_private_endpoint_and_only_tui_creates_or_resumes(tmp_path):
-    endpoint = f'unix://{tmp_path}/app.sock'
+    endpoint = f"unix://{tmp_path / 'app.sock'}"
     fresh = prepare(tmp_path)
     assert fresh.server_argv[:3] == ('/bin/codex', '--no-daemon', 'app-server')
     assert fresh.server_argv[-2:] == ('--listen', endpoint)
@@ -44,7 +46,10 @@ def test_worker_shell_and_mcp_share_only_the_confirmed_native_reference(tmp_path
     pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
     assert 'MOBE_WORKER_SESSION_REF' not in pair.environment
     assert pair.environment['MOBE_WORKER_SESSION_REF_FILE'] == str(ref)
-    assert str(ref) in ' '.join(pair.server_argv) and not ref.exists()
+    encoded = next(arg for arg in pair.server_argv if arg.startswith("mcp_servers.mobe.args="))
+    args = tomllib.loads(encoded)["mcp_servers"]["mobe"]["args"]
+    assert args[-2:] == ["--session-ref-file", str(ref)]
+    assert not ref.exists()
 
 
 def test_only_the_app_server_mounts_the_mobe_channel(tmp_path):
@@ -80,11 +85,14 @@ def test_public_or_redirected_generation_directory_is_refused(tmp_path):
     private = tmp_path / 'private'
     private.mkdir(mode=0o700)
     link = tmp_path / 'link'
-    link.symlink_to(private)
-    for unsafe in (link, tmp_path):
-        tmp_path.chmod(0o755)
-        with pytest.raises((PrivateAccessUnsupported, ValueError)):
-            prepare(unsafe)
+    link_directory(private, link)
+    with pytest.raises((PrivateAccessUnsupported, ValueError)):
+        prepare(link)
+    public = tmp_path / "public"
+    public.mkdir(mode=0o700)
+    make_nonprivate(public)
+    with pytest.raises((PrivateAccessUnsupported, ValueError)):
+        prepare(public)
 
 
 def test_existing_generation_never_spawns_or_unlinks(tmp_path, monkeypatch):

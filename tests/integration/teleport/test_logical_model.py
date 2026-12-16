@@ -14,7 +14,7 @@ from mobe.core.engine.teleport.source.link import TeleportLink
 from mobe.core.engine.teleport.stream import pack_bundle
 from mobe.core.engine.teleport.stream.sessions import TRANSCRIPT
 from mobe.core.engine.transfer.archive.bundle import export_bundle
-from mobe.kernel import write_private_file_atomic
+from mobe.kernel import user_service_manager, write_private_file_atomic
 
 from .conftest import (
     SOURCE_NODE,
@@ -120,7 +120,8 @@ def test_logical_session_moves_before_offline_start(pair, tmp_path):
         {"name": name, "harness": "claude"},
     )
     assert failed["error"]["code"] == "SERVICE_UNAVAILABLE", failed
-    assert set(pair.stub_calls()) == {"magpie daemon status"}
+    expected = {"magpie daemon status"} if user_service_manager() is not None else set()
+    assert set(pair.stub_calls()) == expected
     assert not running(pair.target, name)
     assert desired_harness(pair.target, name)["status"] == "stopped"
 

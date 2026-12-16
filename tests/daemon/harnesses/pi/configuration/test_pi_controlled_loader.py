@@ -42,30 +42,13 @@ from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     session_target_path,
 )
+from tests.daemon.harnesses.pi.connections.support import sdk_root
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 NODE = shutil.which("node")
 PI = shutil.which("pi")
-
-
-def _pi_package_root() -> Path | None:
-    if PI is None:
-        return None
-    candidate = Path(PI).resolve()
-    for parent in (candidate, *candidate.parents):
-        manifest = parent / "package.json"
-        if not manifest.is_file():
-            continue
-        try:
-            body = json.loads(manifest.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if body.get("name") == "@earendil-works/pi-coding-agent":
-            return parent
-    return None
-
-
-PI_ROOT = _pi_package_root()
+PI_ROOT = sdk_root(required=False)
 FIXTURE = Path(__file__).resolve().parents[5] / 'tests/fixtures/agent_home_p20/pi'
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or PI_ROOT is None):
@@ -135,14 +118,12 @@ def _probe(tmp_path: Path) -> tuple[PiLoaderReceipt, Path, Path, Path, Path]:
         command,
         check=True,
         cwd=cwd,
-        env={
-            "HOME": str(isolated_home),
-            "PATH": os.environ.get("PATH", ""),
+        env=node_environment(isolated_home, {
             "PI_CODING_AGENT_DIR": str(native_root),
             "PI_OFFLINE": "1",
             "PI_TELEMETRY": "0",
-        },
-        text=True,
+        }),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -225,8 +206,8 @@ def test_t04_non_git_boundary_is_rejected_instead_of_walking_to_root(
         command,
         check=False,
         cwd=repository,
-        env={"HOME": str(isolated_home), "PATH": os.environ.get("PATH", "")},
-        text=True,
+        env=node_environment(isolated_home),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -268,8 +249,8 @@ def test_t04_workspace_trust_scope_accepts_a_private_non_git_root(
         command,
         check=False,
         cwd=workspace,
-        env={"HOME": str(isolated_home), "PATH": os.environ.get("PATH", "")},
-        text=True,
+        env=node_environment(isolated_home),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -306,8 +287,8 @@ def test_t04_context_symlink_is_rejected_before_native_consumption(
         command,
         check=False,
         cwd=repository,
-        env={"HOME": str(isolated_home), "PATH": os.environ.get("PATH", "")},
-        text=True,
+        env=node_environment(isolated_home),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -343,8 +324,8 @@ def test_t06_dynamic_package_is_rejected_before_native_resolution(
         command,
         check=False,
         cwd=repository,
-        env={"HOME": str(isolated_home), "PATH": os.environ.get("PATH", "")},
-        text=True,
+        env=node_environment(isolated_home),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -376,7 +357,7 @@ def _run_sdk_rpc(
         check=True,
         cwd=cwd,
         env=environment,
-        text=True,
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=30,
@@ -428,13 +409,11 @@ def test_t13_real_sdk_rpc_uses_explicit_session_root_and_cold_resume(
         "sessionName": "P23 Pi RPC",
         "receiptPath": str(receipt_path),
     }
-    environment = {
-        "HOME": str(isolated_home),
-        "PATH": os.environ.get("PATH", ""),
+    environment = node_environment(isolated_home, {
         "PI_CODING_AGENT_DIR": str(native_root),
         "PI_OFFLINE": "1",
         "PI_TELEMETRY": "0",
-    }
+    })
 
     # Node canonicalizes a symlinked main-module path in ``import.meta.url``.
     # The loader's entry guard must canonicalize argv too; otherwise it returns
@@ -594,11 +573,10 @@ if (settings.getDefaultThinkingLevel() !== undefined) throw new Error('reload di
 """
         completed = subprocess.run(
             [NODE, "--input-type=module", "-e", script, str(PI_CONTROLLED_LOADER), json.dumps(options)],
-            cwd=cwd, env={
-                "HOME": str(context.roots.tool_home), "PATH": os.environ.get("PATH", ""),
+            cwd=cwd, env=node_environment(context.roots.tool_home, {
                 "PI_CODING_AGENT_DIR": str(context.roots.native_root),
                 "PI_OFFLINE": "1", "PI_TELEMETRY": "0",
-            }, capture_output=True, text=True, timeout=30, check=False,
+            }), capture_output=True, encoding="utf-8", timeout=30, check=False,
         )
         assert completed.returncode == 0, completed.stderr
         assert json.loads(completed.stdout)["thinking"] == "low"
@@ -655,8 +633,7 @@ if (settings.drainErrors().length) throw Error('legacy write failed');
         subprocess.run(
             [NODE, "--input-type=module", "-e", script, str(PI_ROOT), str(cwd),
              str(context.roots.projection_root)], check=True, capture_output=True, timeout=30,
-            env={"HOME": str(context.roots.tool_home), "PATH": os.environ.get("PATH", ""),
-                 "PI_OFFLINE": "1", "PI_TELEMETRY": "0"},
+            env=node_environment(context.roots.tool_home, {"PI_OFFLINE": "1", "PI_TELEMETRY": "0"}),
         )
         def resolve():
             return resolve_agent_runtime_context(

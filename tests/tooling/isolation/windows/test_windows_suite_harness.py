@@ -254,6 +254,7 @@ def test_a_serial_run_records_each_test_and_never_applies_the_test_timeout(
     (slow,) = _of(events, "end", "test_outlives_the_test_timeout")
     assert slow["duration"] >= 3
     assert not [event for event in events if event["event"] == "crash"]
+    assert not (ledger / "shutdown").exists()
     assert not list(ledger.glob("hang-*.txt"))
     assert not (ledger / "stacks-controller.txt").exists()
 
@@ -330,9 +331,121 @@ def test_a_worker_records_outcomes_failures_and_collection_errors(tmp_path: Path
     assert collected["collected"] == 6
     assert [error["nodeid"].rsplit("/", 1)[-1] for error in collected["errors"]] == ["test_broken.py"]
     assert not [event for event in events if event["event"] == "crash"]
+    assert not [event for event in events if event["event"] == "shutdown"]
     assert not (ledger / "controller.jsonl").exists()
+    assert [event["stage"] for event in _events(ledger / "shutdown", "gw0")] == [
+        "worker-sessionfinish", "worker-unconfigure", "worker-cleanup",
+    ]
+    controller = _events(ledger / "shutdown", "controller")
+    assert [event["stage"] for event in controller] == [
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+    ]
     assert not list(ledger.glob("hang-*.txt"))
     assert not list(ledger.glob("stacks-*.txt"))
+
+
+def test_finished_worker_exits_while_other_workers_are_still_running(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "conftest.py": WORKER_EXIT_CONFTEST + """
+import pytest
+
+
+@pytest.hookimpl(wrapper=True, specname="pytest_testnodedown")
+def pytest_wait_for_first_exit(node, error):
+    result = yield
+    if len(_workers) == 1:
+        node.gateway._io.popen.wait(timeout=20)
+    return result
+""",
+            "test_probe.py": """
+            import pytest
+
+
+            @pytest.mark.parametrize("value", range(8))
+            def test_distributed(value):
+                assert value >= 0
+            """,
+        },
+        workers=2,
+        env=_ledger_env(ledger, **{watchdog.LEAK_ENV: "4"}),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "8 passed" in result.stdout
+    assert _worker_exits(tmp_path) == {"gw0": 0, "gw1": 0}
+    for name in ("gw0", "gw1"):
+        assert not any(event["event"] == "crash" for event in _events(ledger, name))
+
+
+def test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "conftest.py": WORKER_EXIT_CONFTEST + """
+import pytest
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtestloop(session):
+    result = yield
+    if not hasattr(session.config, "workerinput"):
+        _workers["gw0"].wait(timeout=15)
+    return result
+""",
+            "test_probe.py": """
+            import pytest
+
+
+            def test_first():
+                pass
+
+
+            @pytest.mark.parametrize("value", ["synthetic-private-parameter"])
+            def test_last(value):
+                assert value
+            """,
+        },
+        workers=1,
+        env=_ledger_env(ledger, **{watchdog.LEAK_ENV: "2"}),
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "2 passed" in result.stdout
+    assert "INTERNALERROR" not in result.stdout + result.stderr
+    events = _events(ledger, "gw0")
+    last_end = [event for event in events if event["event"] == "end"][-1]
+    assert last_end["nodeid"].endswith("::test_last[synthetic-private-parameter]")
+    shutdown_path = ledger / "shutdown"
+    assert shutdown_path.is_dir(), "missing durable shutdown diagnostics"
+    shutdown = _events(shutdown_path, "gw0")
+    assert [event["stage"] for event in shutdown] == [
+        "worker-sessionfinish", "worker-unconfigure", "worker-cleanup",
+    ]
+    start, unconfigure, cleanup = shutdown
+    assert start["seconds"] == 2
+    assert start["last_completed_nodeid"] == last_end["nodeid"].split("[", 1)[0]
+    assert "synthetic-private-parameter" not in json.dumps(shutdown)
+    (crash,) = [event for event in events if event["event"] == "crash"]
+    assert (crash["reason"], crash["exit_code"], crash["threads"]) == ("leak-timeout", 97, [])
+    assert last_end["mono"] <= start["mono"] <= unconfigure["mono"] <= cleanup["mono"]
+    assert cleanup["mono"] < crash["mono"]
+    assert _worker_exits(tmp_path) == {"gw0": watchdog.LEAK_TIMEOUT_EXIT}
+    hang = (ledger / "hang-gw0.txt").read_text(encoding="utf-8")
+    assert "in integrate_as_primary_thread" in hang
+    assert "in _thread_receiver" in hang
+
+    controller = _events(shutdown_path, "controller")
+    assert [event["stage"] for event in controller] == [
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+    ]
+    started, down, begin, end = controller
+    assert started["pid"] == down["pid"] and started["parent_pid"] > 0
+    assert down["node"] == "gw0" and down["error"] is False
+    assert down["mono"] <= begin["mono"] <= end["mono"]
+    assert crash["wall"] <= begin["wall"]
 
 
 def test_l1_dumps_records_and_ends_a_hung_worker_with_96(tmp_path: Path) -> None:
@@ -600,3 +713,32 @@ def test_a_leftover_probe_directory_is_ignored_by_an_ordinary_collection(tmp_pat
             assert "collected 0 items" in result.stdout, result.stdout + result.stderr
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_nested_pytest_cannot_report_cases_to_the_parent_wave(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "test_probe.py": """
+            import subprocess
+            import sys
+
+            def test_outer(tmp_path):
+                nested = tmp_path / "test_nested.py"
+                nested.write_text("def test_inner(): pass\\n", encoding="utf-8")
+                completed = subprocess.run(
+                    [sys.executable, "-m", "pytest", "-p", "tests.conftest",
+                     "-q", "--confcutdir", str(tmp_path), str(nested)],
+                    capture_output=True, text=True, timeout=40,
+                )
+                assert completed.returncode == 0, completed.stdout + completed.stderr
+                assert "1 passed" in completed.stdout
+            """,
+        },
+        workers=1,
+        env=_ledger_env(ledger),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(_of(_events(ledger, "gw0"), "end", "test_outer")) == 1
+    assert not (ledger / "controller.jsonl").exists()

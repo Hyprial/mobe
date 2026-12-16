@@ -170,7 +170,10 @@ def test_the_seed_is_length_framed_so_a_boundary_shift_changes_the_id() -> None:
     assert default_conversation_id("ab", "c") != default_conversation_id("a", "bc")
 
 
-@pytest.mark.parametrize("value", (None, 7, b"agent", "\ud800", "x" * 70_000))
+@pytest.mark.parametrize(
+    "value",
+    (None, 7, b"agent", "\ud800", pytest.param("x" * 70_000, id="long-string")),
+)
 def test_the_function_is_total(value: object) -> None:
     derived = pair_id(value, ALPHA)  # type: ignore[arg-type]
     assert derived.startswith(DEFAULT_CONVERSATION_PREFIX)

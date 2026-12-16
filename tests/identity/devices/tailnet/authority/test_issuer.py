@@ -3,6 +3,7 @@
 import pytest
 
 from mobe.identity import TailnetCredentialError
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 from .support import LocalContext, state, secret, prepare, journal, inventory
 
@@ -79,9 +80,9 @@ def test_authority_ca_rejects_unsafe_key_paths_without_touching_outside(tmp_path
         path.unlink()
         path.symlink_to(outside) if mutation == "symlink" else os.link(outside, path)
     elif mutation == "mode":
-        path.chmod(0o644)
+        make_nonprivate(path)
     else:
-        path.parent.chmod(0o755)
+        make_nonprivate(path.parent)
     with pytest.raises(TailnetCredentialError):
         context.provision()
     assert outside.read_bytes() == original

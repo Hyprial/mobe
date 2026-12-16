@@ -24,6 +24,7 @@ from __future__ import annotations
 import errno
 import os
 import socket
+from functools import partial
 import struct
 import sys
 import time
@@ -34,6 +35,7 @@ from mobe.kernel.impl.manysys.ipc.streams import (
     LocalIpcListener,
     LocalIpcPeer,
     LocalIpcStream,
+    unlink_owned_endpoint,
 )
 
 _CONNECT_BACKLOG_ERRNOS = frozenset({errno.EAGAIN, errno.EWOULDBLOCK})
@@ -141,17 +143,25 @@ class PosixUnixBackend:
     """AF_UNIX sockets behind the local IPC seam."""
 
     def listen(
-        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None
+        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
+        exclusive: bool = False,
     ) -> LocalIpcListener:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        remove_endpoint = None
         try:
             server.bind(str(endpoint))
+            if exclusive:
+                remove_endpoint = partial(unlink_owned_endpoint, endpoint, endpoint.lstat())
             os.chmod(endpoint, 0o600)
             server.listen(backlog)
         except BaseException:
-            server.close()
+            try:
+                if remove_endpoint is not None:
+                    remove_endpoint()
+            finally:
+                server.close()
             raise
-        return LocalIpcListener(server, peer_factory=_peer)
+        return LocalIpcListener(server, peer_factory=_peer, remove_endpoint=remove_endpoint)
 
     def connect(
         self, endpoint: Path, timeout: float, *, clock: Any | None = None

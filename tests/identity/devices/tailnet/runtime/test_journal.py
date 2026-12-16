@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives import serialization
 import pytest
 
 from mobe.identity import TailnetCredentialError, write_device_record
+from mobe.kernel import harden_private_path, private_metadata_violation
 
 from .support import Context, child, inventory, prepare, secret, state
 
@@ -42,8 +43,8 @@ def test_prepared_operation_survives_a_new_facade_with_exact_key_and_csr(tmp_pat
         assert context.facade().inspect_journal(tailnet_id="tailnet-A", operation_id=identifier) == result
         assert inventory(context.home) == before
         assert len(context.targets) == 1  # Bootstrap only, no mutation dial.
-        assert path.stat().st_mode & 0o777 == 0o600
-        assert key_path.stat().st_mode & 0o777 == 0o600
+        assert private_metadata_violation(path, path.lstat(), mode=0o600) is None
+        assert private_metadata_violation(key_path, key_path.lstat(), mode=0o600) is None
     finally:
         context.close()
 
@@ -89,8 +90,12 @@ def test_copying_a_journal_to_another_home_cannot_recover_it(tmp_path):
         result = prepare(context)
         clone = tmp_path / "clone"
         shutil.copytree(context.home, clone)
+        harden_private_path(clone, mode=0o700)
+        for entry in clone.rglob("*"):
+            harden_private_path(entry, mode=0o700 if entry.is_dir() else 0o600)
         other = context.facade().__class__(clone, membership=context, dial=context.dial)
         before = inventory(clone)
+        assert before == inventory(context.home)
         with pytest.raises(TailnetCredentialError) as caught:
             other.inspect_journal(tailnet_id="tailnet-A", operation_id=result["operationId"])
         assert caught.value.code == "TAILNET_JOURNAL_INVALID"
@@ -263,13 +268,13 @@ def test_staging_write_file_not_found_is_typed_and_path_free_and_keeps_preparing
 
 
 def test_same_slot_waits_for_os_lock_while_another_tailnet_progresses(tmp_path):
-    from mobe.kernel import lock_exclusive, unlock
+    from mobe.kernel import ProcessFileLock
 
     context = Context(tmp_path / "home")
     context.runtime().status()
     lock_path = state(context.home) / "operation.lock"
     inode = lock_path.stat().st_ino
-    descriptor = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+    lock = ProcessFileLock(lock_path)
     marker = tmp_path / "worker-started"
     code = '''
 from pathlib import Path
@@ -285,7 +290,7 @@ print(json.dumps(facade.runtime(tailnet_id=sys.argv[2]).status()), flush=True)
 '''
     process = None
     try:
-        lock_exclusive(descriptor)
+        lock.acquire(timeout=0.0)
         process = subprocess.Popen(["uv", "run", "--no-sync", "python", "-c", code,
                                     str(context.home), "tailnet-A", str(marker)],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -301,8 +306,7 @@ print(json.dumps(facade.runtime(tailnet_id=sys.argv[2]).status()), flush=True)
         assert json.loads(other.stdout)["tailnetId"] == "tailnet-B"
         assert process.poll() is None
     finally:
-        unlock(descriptor)
-        os.close(descriptor)
+        lock.release()
         if process is not None:
             try:
                 stdout, stderr = process.communicate(timeout=20)

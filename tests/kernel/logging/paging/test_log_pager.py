@@ -1,9 +1,14 @@
-from pathlib import Path
+from contextlib import contextmanager
 import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from mobe.kernel import LogPager, LogCursorInvalid
+import mobe.kernel.impl.log.paging as paging
 
 
 def line(number=1):
@@ -34,6 +39,38 @@ def test_rotated_truncated_and_tampered_cursor(tmp_path):
     log.rename(tmp_path / "old.jsonl")
     log.write_bytes(line() * 3)
     with pytest.raises(LogCursorInvalid):
+        pager.read(cursor=cursor)
+
+
+def test_zero_directory_entry_identity_still_checks_the_opened_file(tmp_path, monkeypatch):
+    def without_identity(entry):
+        actual = entry.stat(follow_symlinks=False)
+        metadata = SimpleNamespace(
+            st_dev=0,
+            st_ino=0,
+            st_mode=actual.st_mode,
+            st_size=actual.st_size,
+            st_mtime_ns=actual.st_mtime_ns,
+            st_file_attributes=getattr(actual, "st_file_attributes", 0),
+        )
+        return Mock(wraps=entry, path=entry.path, stat=Mock(return_value=metadata))
+
+    @contextmanager
+    def scandir(directory):
+        with os.scandir(directory) as entries:
+            yield (without_identity(entry) for entry in entries)
+
+    monkeypatch.setattr(paging, "os", SimpleNamespace(**(vars(os) | {"scandir": scandir})))
+    log = tmp_path / "daemon.jsonl"
+    log.write_bytes(line(1) + line(2))
+    pager = LogPager(tmp_path)
+    first = pager.read(limit=1)
+    assert [entry["number"] for entry in first["entries"]] == [1]
+    cursor = first["nextCursor"]
+    assert cursor
+    log.rename(tmp_path / "daemon.jsonl.1")
+    log.write_bytes(line(1) + line(2))
+    with pytest.raises(LogCursorInvalid, match="log snapshot changed"):
         pager.read(cursor=cursor)
 
 
@@ -91,7 +128,6 @@ def test_budget_boundary_does_not_drop_a_valid_record(tmp_path):
 
 
 def test_truncation_and_expiry_fail_closed(tmp_path, monkeypatch):
-    import mobe.kernel.impl.log.paging as paging
     path = tmp_path / "daemon.jsonl"
     path.write_bytes(line() * 3)
     pager = LogPager(tmp_path)

@@ -15,7 +15,10 @@ Decisions:
   core socket that exists but cannot report its status fails closed.
   The process trees are real and detached from pytest, so the daemon-ancestry
   refusal cannot make an operator case pass or fail by accident; only the
-  core's status reply comes from the fake hc server.
+  core's status reply comes from the fake hc server. An orphan with an
+  unreadable parent must be refused. For the complete-ancestry control in
+  that case only, model the detached root's parent as init. All intervening
+  processes, ownership, birth markers and the status channel remain real.
   The router reads the private-core rule through a port that the daemon
   application binds; the router does not import the application layer for it,
   and an unbound port fails closed (coordinator 2026-12-09, #511 architecture
@@ -26,7 +29,7 @@ Decisions:
 import ast
 import os
 from pathlib import Path
-import signal
+import sys
 import subprocess
 import time
 from threading import Lock
@@ -43,10 +46,51 @@ from tests.daemon.cells.user.devices.test_device_operator import Application, ap
 from tests.daemon.cells.user.test_login_recovery import commit
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
-TREE = """echo $$ > "$1/holder.pid"
-bash -c 'echo $$ > "$1/program.pid"; sleep 600 & echo $! > "$1/agent.pid"; wait' _ "$1" &
-bash -c 'sleep 600 & echo $! > "$1/other.pid"; wait' _ "$1" &
-wait
+TREE = """
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(__file__).parent
+role = sys.argv[1]
+children = {
+    "root": ["private-holder", "operator-holder", "private-server", "operator-server", "outside"],
+    "private-holder": ["private-program", "private-other"],
+    "operator-holder": ["operator-program", "operator-other"],
+    "private-program": ["private-agent"],
+    "operator-program": ["operator-agent"],
+}
+
+
+def launch(name):
+    return subprocess.Popen(
+        [sys.executable, "-I", "-S", __file__, name],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+
+
+if role == "detach":
+    launch("root")
+else:
+    processes = []
+    try:
+        for child in children.get(role, ()):
+            processes.append(launch(child))
+        marker = root / (role + ".pid")
+        temp = marker.with_suffix(".tmp")
+        temp.write_text(str(os.getpid()))
+        temp.replace(marker)
+        deadline = time.monotonic() + 90
+        while not (root / "stop").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+    finally:
+        for child in processes:
+            if child.wait(timeout=10) != 0:
+                raise RuntimeError("topology child failed")
+        if role == "root":
+            (root / "done").write_text("1")
 """
 
 
@@ -90,39 +134,31 @@ def _ancestry(pid):
 class _Trees:
     def __init__(self, root):
         self.root = root
-        self.pids = []
-
-    def detached(self, name, script, *args):
-        directory = self.root / name
-        directory.mkdir()
-        body = directory / "tree.sh"
-        body.write_text(script)
-        subprocess.run(["bash", "-c", 'bash "$0" "$@" </dev/null >/dev/null 2>&1 & exit 0', str(body), *args],
-                       check=True)
-        return directory
+        script = root / "tree.py"
+        script.write_text(TREE, encoding="utf-8")
+        interpreter = getattr(sys, "_base_executable", None) or sys.executable
+        subprocess.run([interpreter, "-I", "-S", str(script), "detach"], check=True, timeout=10)
 
     def core(self, name):
-        directory = self.detached(name, TREE, str(self.root / name))
-        tree = {key: _wait_for(directory / f"{key}.pid") for key in ("holder", "program", "agent", "other")}
-        server = self.detached(f"{name}-server", 'sleep 600 & echo $! > "$1/server.pid"; wait\n',
-                               str(self.root / f"{name}-server"))
-        tree["server"] = _wait_for(server / "server.pid")
-        self.pids.extend(tree.values())
-        return tree
-
-    def outside(self):
-        directory = self.detached("outside", 'sleep 600 & echo $! > "$1/outside.pid"; wait\n',
-                                  str(self.root / "outside"))
-        pid = _wait_for(directory / "outside.pid")
-        self.pids.append(pid)
-        return pid
+        return {
+            key: _wait_for(self.root / f"{name}-{key}.pid")
+            for key in ("holder", "program", "agent", "other", "server")
+        }
 
     def close(self):
-        for pid in reversed(self.pids):
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
+        (self.root / "stop").touch()
+        _wait_for(self.root / "done")
+
+
+def _root_parent(monkeypatch, root, parent):
+    from mobe.core.app.terminals import connector, topology
+    from mobe.core.edge.api.ipc import router
+
+    def read_parent(pid):
+        return parent if pid == root else process_parent_pid(pid)
+
+    for module in (connector, topology, router):
+        monkeypatch.setattr(module, "process_parent_pid", read_parent)
 
 
 def _core(socket, tree):
@@ -132,24 +168,29 @@ def _core(socket, tree):
 
 @pytest.fixture
 def topology(tmp_path, monkeypatch):
-    trees = _Trees(tmp_path)
     commit(tmp_path / "o")
     app = TopologyApplication(tmp_path / "o", LocalOrgFs(author="user:alice"))
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     socket = hc_core_socket_path(app.mobe_home)
     socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    trees = _Trees(tmp_path)
     try:
         private = trees.core("private")
         operator = trees.core("operator")
-        outside = trees.outside()
+        outside = _wait_for(tmp_path / "outside.pid")
+        root = _wait_for(tmp_path / "root.pid")
         for pid in (private["agent"], private["other"], operator["agent"], outside):
+            assert root in _ancestry(pid)
             assert os.getpid() not in _ancestry(pid), "the process tree must not descend from the test process"
         assert private["holder"] in _ancestry(private["agent"])
         assert private["server"] not in _ancestry(private["agent"])
         operator_socket = tmp_path / "operator-hc.sock"
         with _core(socket, private) as private_core, _core(operator_socket, operator):
             monkeypatch.setenv("HC_SOCKET", str(operator_socket))
+            if process_parent_pid(root) is None:
+                assert _gates(app, outside, None) == REFUSED
+                _root_parent(monkeypatch, root, 1)
             yield app, private, operator, outside, private_core
     finally:
         trees.close()
@@ -204,6 +245,12 @@ def test_unreadable_private_core_status_fails_closed(topology):
     assert _gates(app, outside, None) == REFUSED
     socket.unlink()
     assert _gates(app, outside, None) == ADMITTED
+
+
+def test_unreadable_detached_root_fails_closed(topology, monkeypatch, tmp_path):
+    app, _private, _operator, outside, _core = topology
+    _root_parent(monkeypatch, _wait_for(tmp_path / "root.pid"), None)
+    assert _gates(app, outside, None) == REFUSED
 
 
 def test_unbound_topology_port_fails_closed(topology):

@@ -1,7 +1,7 @@
 # Decision record (W2B-1, 2026-11-21):
 # - Guards select.kqueue and select.kevent behind explicit capability checks
 #   (elif hasattr(select, "kqueue") and hasattr(select, "kevent")) so platforms
-#   with neither poll nor kqueue degrade cleanly without raising AttributeError.
+#   with neither poll nor kqueue use the kernel's Windows output-pipe probe.
 """Lifetime of a public CLI follow stream, independent of parent signal policy.
 
 No stdin is consumed: a subscriber launched with /dev/null stdin is valid. A
@@ -18,11 +18,14 @@ import stat
 import sys
 from contextlib import contextmanager
 
+from mobe.kernel import manysys
+
 
 class OutputWatch:
     def __init__(self, stream):
         self.poller = None
         self.queue = None
+        self.pipe_fd = None
         try:
             fd = stream.fileno()
             mode = os.fstat(fd).st_mode
@@ -41,6 +44,8 @@ class OutputWatch:
             except BaseException:
                 self.queue.close()
                 raise
+        elif stat.S_ISFIFO(mode):
+            self.pipe_fd = fd
 
     def closed(self) -> bool:
         if self.poller is not None:
@@ -48,6 +53,8 @@ class OutputWatch:
         if self.queue is not None:
             return any(event.flags & (select.KQ_EV_EOF | select.KQ_EV_ERROR)
                        for event in self.queue.control(None, 1, 0))
+        if self.pipe_fd is not None:
+            return manysys.output_pipe_closed(self.pipe_fd)
         return False
 
     def close(self) -> None:

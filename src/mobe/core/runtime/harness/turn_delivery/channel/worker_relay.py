@@ -1,36 +1,13 @@
-"""Host-owned Unix relay exposing only one managed worker's IPC capability.
+"""Host-owned local relay exposing only one managed worker's IPC capability.
 
-The guest mounts this socket, never the daemon socket or its state directory.
-The launcher supplies the binding; guests cannot register/refresh it. This
-relay is opt-in for scoped worker IPC channels.
-
-Decision record (ipc-seam 2026-11-19): both endpoints go through the
-kernel's one local-IPC seam.  The relay's own guard still runs first: the
-directory must not exist and is created ``0700``, so the seam's
-``mkdir(exist_ok=True)``/stale-endpoint removal can never adopt a path this
-relay did not create.  The socket identity ``(st_dev, st_ino)`` is recorded
-after the backend binds and gates the close-time unlink; endpoint hardening
-(``0600`` between bind and listen) is backend-owned.
-
-Decision record (s6 relay 2026-11-27): ``(st_dev, st_ino)`` proves the path
-is this relay's socket only while the relay's bound listener still holds that
-inode.  Once the listener closes, ext4 hands the freed inode number to the
-next socket bound at the same path (measured 1962/2000 and 2000/2000
-unlink+rebind pairs; tmpfs and APFS 0/2000), so a concurrent
-``listen_local_ipc`` at this path during close looked like ours and was
-unlinked.  ``close()`` therefore takes the identity once and decides the
-unlink before it closes the listener; a repeated ``close()`` has no identity
-left and never unlinks.  Adding ``st_ctime_ns`` was not chosen: it differed
-in all 2000 ext4 reuses measured, but its granularity is filesystem-defined
-and any metadata change moves it, and once ordering pins the inode it adds
-nothing.  Birth time is not exposed by ``os.stat`` on Linux, and a pin fd
-cannot be opened portably on an AF_UNIX socket file (``open`` fails with
-``ENXIO``; ``O_PATH`` is Linux-only).
+The launcher supplies the binding and creates a fresh private directory.
+The kernel's exclusive listener owns publication and removal of its endpoint.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import socket
 import stat
 import threading
@@ -48,6 +25,8 @@ from mobe.kernel import (
     bound_request,
     connect_local_ipc,
     listen_local_ipc,
+    mkdir_private_directory,
+    path_is_reparse,
 )
 
 
@@ -104,7 +83,7 @@ class BoundWorkerRelay:
         self._acceptor: threading.Thread | None = None
         self._clients: set[LocalIpcStream] = set()
         self._threads: set[threading.Thread] = set()
-        self._socket_identity: tuple[int, int] | None = None
+        self._directory_identity: os.stat_result | None = None
         self._started = False
 
     def __enter__(self) -> BoundWorkerRelay:
@@ -123,12 +102,11 @@ class BoundWorkerRelay:
             or not self.directory.parent.is_dir()
         ):
             raise ValueError("Relay requires a canonical absolute directory")
-        self.directory.mkdir(mode=0o700)  # Never adopt a preexisting path/link.
+        mkdir_private_directory(self.directory)
         self._started = True
         try:
-            self._server = listen_local_ipc(self.socket_path, backlog=4)
-            info = self.socket_path.lstat()
-            self._socket_identity = (info.st_dev, info.st_ino)
+            self._directory_identity = self.directory.lstat()
+            self._server = listen_local_ipc(self.socket_path, backlog=4, exclusive=True)
             self._server.settimeout(0.1)
             self._acceptor = threading.Thread(target=self._accept, daemon=True)
             self._acceptor.start()
@@ -239,20 +217,8 @@ class BoundWorkerRelay:
                 self._threads.discard(threading.current_thread())
             self._slots.release()
 
-    def _unlink_own_socket(self, identity: tuple[int, int]) -> None:
-        """Unlink the path only while the open listener still pins ``identity``."""
-        try:
-            info = self.socket_path.lstat()
-            if stat.S_ISSOCK(info.st_mode) and (info.st_dev, info.st_ino) == identity:
-                self.socket_path.unlink()
-        except FileNotFoundError:
-            pass
-
     def close(self) -> None:
         self._closed.set()
-        identity, self._socket_identity = self._socket_identity, None
-        if identity is not None:
-            self._unlink_own_socket(identity)
         if self._server is not None:
             self._server.close()
         with self._lock:
@@ -268,8 +234,15 @@ class BoundWorkerRelay:
                 thread.join(max(0, deadline - time.monotonic()))
                 if thread.is_alive():
                     raise RuntimeError("Worker relay did not stop")
-        if self._started:
+        identity, self._directory_identity = self._directory_identity, None
+        if identity is not None:
             try:
-                self.directory.rmdir()  # Refuse to delete unrelated files.
+                current = self.directory.lstat()
+                if (
+                    stat.S_ISDIR(current.st_mode)
+                    and not path_is_reparse(current)
+                    and os.path.samestat(identity, current)
+                ):
+                    self.directory.rmdir()
             except OSError:
                 pass

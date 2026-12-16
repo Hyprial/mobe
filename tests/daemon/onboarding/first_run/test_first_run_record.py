@@ -20,7 +20,13 @@ from mobe.core.app.onboarding.first_run import (
 )
 from mobe.core.edge.api.request_catalog.onboarding import FirstRunSnapshot
 from mobe.identity import OnboardingSubject
-from mobe.kernel import PrivateAccessUnsupported
+from mobe.kernel import (
+    PrivateAccessUnsupported,
+    harden_private_path,
+    posix_metadata_enforced,
+    private_metadata_violation,
+)
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 ISSUER = "https://issuer.example.test"
 USER_ID = "user-123"
@@ -45,6 +51,16 @@ def _store(tmp_path: Path) -> FirstRunStore:
     return FirstRunStore(tmp_path / "onboarding")
 
 
+def _permissions(path: Path) -> int | str:
+    if posix_metadata_enforced():
+        return stat.S_IMODE(path.lstat().st_mode)
+    import win32security
+
+    info = win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION
+    descriptor = win32security.GetNamedSecurityInfo(str(path), win32security.SE_FILE_OBJECT, info)
+    return win32security.ConvertSecurityDescriptorToStringSecurityDescriptor(descriptor, 1, info)
+
+
 def test_absent_record_is_not_an_empty_completion(tmp_path):
     snapshot = _store(tmp_path).read(_subject())
     assert snapshot.state == "none"
@@ -67,8 +83,8 @@ def test_confirmation_is_strict_and_atomic(tmp_path):
     assert snapshot.revision == 1
     assert snapshot.confirmed == ("configuration",)
     path = tmp_path / "onboarding" / "first-run.json"
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
+    assert private_metadata_violation(path, path.lstat(), mode=0o600) is None
+    assert private_metadata_violation(path.parent, path.parent.lstat(), mode=0o700) is None
     document = json.loads(path.read_text(encoding="utf-8"))
     assert document["version"] == 1
     assert document["records"] == [
@@ -399,10 +415,11 @@ def test_directory_mode_is_rejected_and_preserved(tmp_path):
         now="2026-11-18T00:00:00Z",
     )
     root = tmp_path / "onboarding"
-    root.chmod(0o755)
+    make_nonprivate(root)
+    before = _permissions(root)
 
     assert store.read(_subject()).state == "corrupt"
-    assert stat.S_IMODE(root.stat().st_mode) == 0o755
+    assert _permissions(root) == before
 
 
 def test_file_mode_is_rejected_and_preserved(tmp_path):
@@ -414,10 +431,11 @@ def test_file_mode_is_rejected_and_preserved(tmp_path):
         operation_key=KEY,
         now="2026-11-18T00:00:00Z",
     )
-    store.path.chmod(0o644)
+    make_nonprivate(store.path)
+    before = _permissions(store.path)
 
     assert store.read(_subject()).state == "corrupt"
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o644
+    assert _permissions(store.path) == before
 
 
 def test_symlinked_root_is_not_followed(tmp_path):
@@ -437,22 +455,26 @@ def test_symlinked_root_is_not_followed(tmp_path):
 
 
 def test_confirmation_flushes_the_directory(tmp_path, monkeypatch):
-    observations: list[bool] = []
-    original = os.fsync
+    store = _store(tmp_path)
+    observations: list[Path] = []
+    original = first_run_module.fsync_directory
 
-    def observe(descriptor):
-        observations.append(stat.S_ISDIR(os.fstat(descriptor).st_mode))
-        return original(descriptor)
+    def observe(path):
+        assert store.path.is_file()
+        observations.append(path)
+        flushed = original(path)
+        assert flushed or not posix_metadata_enforced()
+        return flushed
 
-    monkeypatch.setattr(os, "fsync", observe)
-    _store(tmp_path).confirm(
+    monkeypatch.setattr(first_run_module, "fsync_directory", observe)
+    store.confirm(
         _subject(),
         step="configuration",
         expected_revision=0,
         operation_key=KEY,
         now="2026-11-18T00:00:00Z",
     )
-    assert True in observations
+    assert observations == [store.path.parent]
 
 
 def test_post_replace_flush_failure_is_unconfirmed(tmp_path, monkeypatch):
@@ -535,13 +557,13 @@ def test_idempotent_retry_requires_a_successful_directory_flush(tmp_path, monkey
 def test_raced_public_root_is_refused_without_chmod(tmp_path, monkeypatch):
     root = tmp_path / "onboarding"
     original = Path.mkdir
-    raced: list[bool] = []
+    raced: list[int | str] = []
 
     def create_public(self, *args, **kwargs):
         if self == root and not raced:
             original(self, mode=0o755)
-            self.chmod(0o755)
-            raced.append(True)
+            make_nonprivate(self)
+            raced.append(_permissions(self))
             raise FileExistsError(str(self))
         return original(self, *args, **kwargs)
 
@@ -554,8 +576,8 @@ def test_raced_public_root_is_refused_without_chmod(tmp_path, monkeypatch):
             operation_key=KEY,
             now="2026-11-18T00:00:00Z",
         )
-    assert raced == [True]
-    assert stat.S_IMODE(root.stat().st_mode) == 0o755
+    assert raced == [_permissions(root)]
+    assert private_metadata_violation(root, root.lstat(), mode=0o700) is not None
     assert not (root / "first-run.json").exists()
 
 
@@ -567,7 +589,7 @@ def test_raced_private_root_is_accepted(tmp_path, monkeypatch):
     def create_private(self, *args, **kwargs):
         if self == root and not raced:
             original(self, mode=0o700)
-            self.chmod(0o700)
+            harden_private_path(self, mode=0o700)
             raced.append(True)
             raise FileExistsError(str(self))
         return original(self, *args, **kwargs)
@@ -582,7 +604,7 @@ def test_raced_private_root_is_accepted(tmp_path, monkeypatch):
     )
     assert raced == [True]
     assert result.state == "recorded"
-    assert stat.S_IMODE(root.stat().st_mode) == 0o700
+    assert private_metadata_violation(root, root.lstat(), mode=0o700) is None
 
 
 def test_raced_missing_parent_symlink_is_rejected_before_child_creation(
@@ -625,7 +647,7 @@ def test_raced_private_parent_is_accepted(tmp_path, monkeypatch):
     def create_private(self, *args, **kwargs):
         if self == parent and not raced:
             original(self, mode=0o700)
-            self.chmod(0o700)
+            harden_private_path(self, mode=0o700)
             raced.append(True)
             raise FileExistsError(str(self))
         return original(self, *args, **kwargs)
@@ -640,7 +662,7 @@ def test_raced_private_parent_is_accepted(tmp_path, monkeypatch):
     )
     assert raced == [True]
     assert result.state == "recorded"
-    assert stat.S_IMODE(parent.stat().st_mode) == 0o700
+    assert private_metadata_violation(parent, parent.lstat(), mode=0o700) is None
     assert (root / "first-run.json").is_file()
 
 

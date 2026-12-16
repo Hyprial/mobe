@@ -27,6 +27,9 @@
 // that is pi's job, not ours).  stderr carries only the error class name,
 // never the provider's error body (token endpoints echo request fields back).
 
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
 const [, , piPackageRoot, providerId] = process.argv;
 
 if (!piPackageRoot || !providerId) {
@@ -34,7 +37,7 @@ if (!piPackageRoot || !providerId) {
   process.exit(1);
 }
 
-const runtime = await import(`${piPackageRoot}/dist/index.js`);
+const runtime = await import(pathToFileURL(join(piPackageRoot, "dist", "index.js")).href);
 const { ModelRuntime } = runtime;
 
 const modelRuntime = await ModelRuntime.create({

@@ -24,9 +24,11 @@ from urllib.parse import urlsplit
 
 from mobe.kernel import (
     FileLockBusy,
+    PrivateAccessUnsupported,
     ProcessFileLock,
     canonical_user_uri,
     fsync_directory,
+    mkdir_private_directory,
     path_is_reparse,
     private_config_file_violation,
     private_tree_violation,
@@ -413,23 +415,21 @@ def prepare_runtime_dir(config: RequestHttpConfig) -> None:
 
     directory = config.runtime_dir
     try:
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        mkdir_private_directory(directory, parents=True, exist_ok=True)
         info = directory.lstat()
+        if stat.S_ISLNK(info.st_mode) or path_is_reparse(info) or not stat.S_ISDIR(info.st_mode):
+            violation = "unsafe-directory"
+        else:
+            violation = private_tree_violation(directory, info)
+    except PrivateAccessUnsupported as error:
+        violation = str(error)
     except OSError as error:
+        reason = os.strerror(error.errno) if error.errno is not None else None
         raise ConfigFailure(
-            "RUNTIME_UNAVAILABLE", f"cannot prepare runtime dir: {error.strerror}", exit_code=4
+            "RUNTIME_UNAVAILABLE", f"cannot prepare runtime dir: {reason}", exit_code=4
         ) from error
-    if (
-        stat.S_ISLNK(info.st_mode)
-        or path_is_reparse(info)
-        or not stat.S_ISDIR(info.st_mode)
-    ):
-        raise ConfigFailure(
-            "RUNTIME_UNAVAILABLE",
-            "runtime.dir must be a real directory",
-            exit_code=4,
-        )
-    violation = private_tree_violation(directory, info)
+    if violation == "unsafe-directory":
+        raise ConfigFailure("RUNTIME_UNAVAILABLE", "runtime.dir must be a real directory", exit_code=4)
     if violation is not None:
         raise _private_failure(
             violation,

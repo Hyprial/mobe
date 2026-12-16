@@ -33,6 +33,7 @@ from mobe.core.edge.services.forwarding import (
 )
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.windows_suite.host import pid_alive
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 
@@ -517,7 +518,9 @@ def test_forwarding_start_waits_for_orgfs_before_service_admission(
         app._close()
 
 
-def test_status_payload_exposes_off_running_and_failed(tmp_path, monkeypatch) -> None:
+def test_status_payload_exposes_off_running_and_failed(
+    tmp_path, monkeypatch, forwarding_slots
+) -> None:
     plain = DaemonApplication(
         state_dir=tmp_path / "a-state",
         socket_path=tmp_path / "a-state/daemon.sock",
@@ -532,11 +535,7 @@ def test_status_payload_exposes_off_running_and_failed(tmp_path, monkeypatch) ->
 
     app = _app(tmp_path, monkeypatch, command='["/missing/candidate","forward"]')
     try:
-        from mobe.core.edge.services.forwarding.slots import slot_endpoints
-
-        # A failed start still dials the fixed slot set (derivable from the
-        # home -- design §5), never an empty or fallback set.
-        assert app._discover_peer_endpoints() == slot_endpoints(tmp_path / "home", 2)
+        assert app._discover_peer_endpoints() == forwarding_slots.before_start
         # Real timers under the real budget: 0.5s + 1.0s backoff, then terminal.
         deadline = time.monotonic() + 15.0
         while time.monotonic() < deadline:
@@ -552,27 +551,32 @@ def test_status_payload_exposes_off_running_and_failed(tmp_path, monkeypatch) ->
 
 
 def _one_shot_exit_wrapper(tmp_path: Path) -> Path:
-    """First launch dies after ready (exit 17); later launches stay up."""
+    """The first child exits with code 17 when the test releases it."""
 
     wrapper = tmp_path / "one_shot_sidecar.py"
+    started = tmp_path / "one-shot-started"
+    release = tmp_path / "one-shot-release"
     wrapper.write_text(
-        "import os, runpy\n"
+        "import os, runpy, threading, time\n"
         "from pathlib import Path\n"
-        f"fixture = {str(FIXTURE)!r}\n"
-        "marker = Path(os.environ['FWD_COEXIST_ONE_SHOT_MARKER'])\n"
-        "if not marker.exists():\n"
-        "    marker.write_text('1', encoding='utf-8')\n"
-        "    os.environ['FAKE_FORWARD_EXIT_AFTER_READY'] = '17'\n"
-        f"runpy.run_path(fixture, run_name='__main__')\n",
+        f"started = Path({str(started)!r})\n"
+        f"release = Path({str(release)!r})\n"
+        "def exit_on_release():\n"
+        "    while not release.exists():\n"
+        "        time.sleep(0.01)\n"
+        "    os._exit(17)\n"
+        "if not started.exists():\n"
+        "    started.touch()\n"
+        "    threading.Thread(target=exit_on_release, daemon=True).start()\n"
+        f"runpy.run_path({str(FIXTURE)!r}, run_name='__main__')\n",
         encoding="utf-8",
     )
     return wrapper
 
 
 def test_daemon_relaunches_real_sidecar_after_exit_and_recovers(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, forwarding_slots
 ) -> None:
-    monkeypatch.setenv("FWD_COEXIST_ONE_SHOT_MARKER", str(tmp_path / "one-shot"))
     wrapper = _one_shot_exit_wrapper(tmp_path)
     app = _app(
         tmp_path, monkeypatch, command=json.dumps([sys.executable, str(wrapper)])
@@ -585,12 +589,10 @@ def test_daemon_relaunches_real_sidecar_after_exit_and_recovers(
         lambda _level, _component, event, **fields: events.append((event, fields)),
     )
     try:
-        from mobe.core.edge.services.forwarding.slots import slot_endpoints
-
-        slots = slot_endpoints(tmp_path / "home", 2)
-        # The connect set is the fixed slot set across the exit and relaunch
-        # -- it never changes, which is the whole point of the pool.
-        assert app._discover_peer_endpoints() == slots
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        original = app._forwarding_status_json()["pid"]
+        assert isinstance(original, int)
+        (tmp_path / "one-shot-release").touch()
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
             if app._forwarding_status_json()["state"] == "running" and any(
@@ -600,14 +602,18 @@ def test_daemon_relaunches_real_sidecar_after_exit_and_recovers(
             time.sleep(0.05)
         status = app._forwarding_status_json()
         assert status["state"] == "running"
-        assert isinstance(status["pid"], int)
-        assert app._discover_peer_endpoints() == slots
+        replacement = status["pid"]
+        assert isinstance(replacement, int) and replacement != original
+        assert not pid_alive(original)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        exits = [fields["exitStatus"] for event, fields in events if event == "zenoh.forwarding.exited"]
+        assert exits == [17]
         names = [event for event, _fields in events]
-        assert "zenoh.forwarding.exited" in names
         assert "zenoh.forwarding.restarting" in names
         assert "zenoh.forwarding.started" in names
     finally:
         app._close()
+    assert not pid_alive(replacement)
 
 
 def test_composed_supervisor_passes_the_membership_bound_to_the_io_owner(

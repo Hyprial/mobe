@@ -8,7 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.operations.service import manager as service_manager
 from mobe.core.app.operations.service import supervisor as service_module
+from mobe.kernel import current_uid, harden_private_path, posix_metadata_enforced
+from tests.support.windows_suite.private_paths import make_nonprivate
 from mobe.core.app.operations.service import (
     USER_BUS_ADDRESS_UNREACHABLE_REASON,
     USER_BUS_UNAVAILABLE_REASON,
@@ -84,7 +87,10 @@ def manager(tmp_path: Path, runner: LaunchdSupervisor) -> ServiceManager:
     )
     value.unit_path.parent.mkdir(parents=True, mode=0o700)
     value.unit_path.write_text(value.templates.render_launchd(config), encoding="utf-8")
-    value.unit_path.chmod(0o644)
+    if posix_metadata_enforced():
+        value.unit_path.chmod(0o644)
+    else:
+        harden_private_path(value.unit_path, mode=0o600)
     return value
 
 
@@ -281,6 +287,36 @@ def test_restart_rejects_an_unchanged_manager_job_pid(tmp_path: Path) -> None:
     assert observed.serving_pid == before_pid
 
 
+def _unsafe_unit_entry(target, writable, monkeypatch):
+    if writable:
+        if posix_metadata_enforced():
+            target.chmod(0o775 if target.is_dir() else 0o664)
+        else:
+            make_nonprivate(target)
+        return
+    if not posix_metadata_enforced():
+        inspect = service_manager.private_metadata_violation
+
+        def foreign_owner(path, metadata, *, mode):
+            if path == target:
+                return "wrong-owner"
+            return inspect(path, metadata, mode=mode)
+
+        monkeypatch.setattr(service_manager, "private_metadata_violation", foreign_owner)
+        return
+    original_stat = Path.stat
+
+    def stat_with_foreign_owner(path, *, follow_symlinks=True):
+        observed = original_stat(path, follow_symlinks=follow_symlinks)
+        if path == target:
+            values = list(observed)
+            values[4] = current_uid() + 1
+            return os.stat_result(values)
+        return observed
+
+    monkeypatch.setattr(Path, "stat", stat_with_foreign_owner)
+
+
 @pytest.mark.parametrize(
     ("scope", "failure_reason"),
     [
@@ -299,22 +335,7 @@ def test_service_custody_requires_safe_filesystem_ownership(
     runner = LaunchdSupervisor()
     service = manager(tmp_path, runner)
     target = service.unit_path.parent if scope.startswith("directory") else service.unit_path
-    if scope.endswith("mode"):
-        target.chmod(0o775 if target.is_dir() else 0o664)
-    else:
-        original_stat = Path.stat
-
-        def stat_with_foreign_owner(
-            path: Path, *, follow_symlinks: bool = True
-        ) -> os.stat_result:
-            observed = original_stat(path, follow_symlinks=follow_symlinks)
-            if path == target:
-                values = list(observed)
-                values[4] = os.getuid() + 1
-                return os.stat_result(values)
-            return observed
-
-        monkeypatch.setattr(Path, "stat", stat_with_foreign_owner)
+    _unsafe_unit_entry(target, scope.endswith("mode"), monkeypatch)
 
     observed = service.inspect(serving_pid=runner.job_pid)
 
@@ -355,23 +376,7 @@ def test_first_install_refuses_unsafe_existing_unit_directory_before_write_or_lo
     runner.loaded = False
     service = manager(tmp_path, runner)
     service.unit_path.unlink()
-    if unsafe_scope == "mode":
-        service.unit_path.parent.chmod(0o777)
-    else:
-        target = service.unit_path.parent
-        original_stat = Path.stat
-
-        def stat_with_foreign_owner(
-            path: Path, *, follow_symlinks: bool = True
-        ) -> os.stat_result:
-            observed = original_stat(path, follow_symlinks=follow_symlinks)
-            if path == target:
-                values = list(observed)
-                values[4] = os.getuid() + 1
-                return os.stat_result(values)
-            return observed
-
-        monkeypatch.setattr(Path, "stat", stat_with_foreign_owner)
+    _unsafe_unit_entry(service.unit_path.parent, unsafe_scope == "mode", monkeypatch)
 
     with pytest.raises(ServiceOwnershipError) as caught:
         service.install()

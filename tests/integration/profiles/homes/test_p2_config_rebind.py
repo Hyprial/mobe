@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import os
 import socket
-import stat
 from pathlib import Path
+from types import SimpleNamespace
 from typing import ClassVar
 
 import pytest
@@ -18,10 +18,18 @@ from mobe.identity import (
     AgentConfig,
     agent_config_digest,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import (
+    HarnessLaunchSpec,
+    harden_private_path,
+    posix_metadata_enforced,
+    private_metadata_violation,
+)
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
+from tests.support.windows_suite.private_paths import make_nonprivate
+
+from .config_rebind_support import private_tree as _private_tree
 
 
 class _StubPiProcess:
@@ -102,20 +110,6 @@ def application(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):  # type: ignor
         _close_application(app)
 
 
-def _private_tree(root: Path, files: dict[str, bytes]) -> Path:
-    root.mkdir(mode=0o700)
-    for relative, body in files.items():
-        target = root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        for parent in (target.parent, *target.parent.parents):
-            if parent == root.parent:
-                break
-            parent.chmod(0o700)
-        target.write_bytes(body)
-        target.chmod(0o600)
-    return root
-
-
 def _routine_projection(app: DaemonApplication, actor: str) -> tuple[object, ...]:
     assert app._routine_service is not None
     rows = app._routine_service.list()["routines"]
@@ -135,10 +129,13 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     home = Path(receipt_before.path)
     malformed = home / "config" / "AGENTS.md"
     malformed.write_bytes(b"# malformed root persona\n")
-    malformed.chmod(0o600)
+    harden_private_path(malformed, mode=0o600)
     misplaced_routine = home / "config" / "nas-manager-routine.yaml"
     misplaced_routine.write_bytes(b"version: 2\nmode: scheduled\n")
-    misplaced_routine.chmod(0o600)
+    harden_private_path(misplaced_routine, mode=0o600)
+    make_nonprivate(misplaced_routine)
+    legacy_violation = "unsafe-mode" if posix_metadata_enforced() else "unsafe-acl"
+    assert private_metadata_violation(misplaced_routine, misplaced_routine.lstat(), mode=0o600) == legacy_violation
     routine_before = _routine_projection(app, "manager")
 
     app._agent_session_domains.agent.prepare_workspace("manager")
@@ -204,9 +201,9 @@ def test_rebind_repairs_malformed_c_real_headless_start_and_exact_rollback(
     )
     assert rolled["state"] == "rolled-back"
     assert malformed.read_bytes() == b"# malformed root persona\n"
-    assert stat.S_IMODE(malformed.stat().st_mode) == 0o600
+    assert private_metadata_violation(malformed, malformed.lstat(), mode=0o600) is None
     assert misplaced_routine.read_bytes() == b"version: 2\nmode: scheduled\n"
-    assert stat.S_IMODE(misplaced_routine.stat().st_mode) == 0o600
+    assert private_metadata_violation(misplaced_routine, misplaced_routine.lstat(), mode=0o600) == legacy_violation
     rolled_agent = app.agents.require("manager")
     assert (rolled_agent.uri, rolled_agent.entity_token, rolled_agent.config) == (
         agent_before.uri,
@@ -936,17 +933,34 @@ def test_rebind_refuses_staging_owned_by_another_account(
     source = _private_tree(
         tmp_path / "foreign-source", {"native/pi/AGENTS.md": b"safe\n"}
     )
-    original_lstat = Path.lstat
+    if posix_metadata_enforced():
+        original_lstat = Path.lstat
 
-    def foreign_lstat(path: Path):  # type: ignore[no-untyped-def]
-        info = original_lstat(path)
-        if path == source or source in path.parents:
-            fields = list(info)
-            fields[4] = info.st_uid + 1
-            return os.stat_result(fields)
-        return info
+        def foreign_lstat(path: Path) -> os.stat_result:
+            info = original_lstat(path)
+            if path == source:
+                fields = list(info)
+                fields[4] = info.st_uid + 1
+                return os.stat_result(fields)
+            return info
 
-    monkeypatch.setattr(Path, "lstat", foreign_lstat)
+        monkeypatch.setattr(Path, "lstat", foreign_lstat)
+    else:
+        import win32security
+
+        get_security_info = win32security.GetNamedSecurityInfo
+        foreign_sid = win32security.CreateWellKnownSid(win32security.WinWorldSid, None)
+
+        def foreign_owner(path, *args):
+            descriptor = get_security_info(path, *args)
+            if Path(path) == source:
+                return SimpleNamespace(
+                    GetSecurityDescriptorOwner=lambda: foreign_sid,
+                    GetSecurityDescriptorDacl=descriptor.GetSecurityDescriptorDacl,
+                )
+            return descriptor
+
+        monkeypatch.setattr(win32security, "GetNamedSecurityInfo", foreign_owner)
     with pytest.raises(DaemonRequestError) as failed:
         app.handle("agent.config.rebind", {"name": "foreign", "source": str(source)})
     assert failed.value.code == "AGENT_CONFIG_REBIND_OWNERSHIP"
@@ -976,7 +990,7 @@ def test_rebind_refuses_symlink_and_unsafe_mode(
         app.handle("agent.config.rebind", {"name": "linked", "source": str(source)})
     assert linked.value.code == "AGENT_CONFIG_REBIND_SYMLINK"
     (source / "native" / "pi" / "alias.md").unlink()
-    (source / "native" / "pi" / "real.md").chmod(0o644)
+    make_nonprivate(source / "native" / "pi" / "real.md")
     with pytest.raises(DaemonRequestError) as mode:
         app.handle("agent.config.rebind", {"name": "linked", "source": str(source)})
     assert mode.value.code == "AGENT_CONFIG_REBIND_MODE"
