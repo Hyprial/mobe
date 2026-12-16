@@ -42,9 +42,9 @@ derived independently.
    behavior change.
 4. The test dependency is an optional extra. The reproducible full gate is
    `uv run --locked --extra test pytest`, not bare `uv run pytest`.
-5. E2E-005 publishes old and new version tags into a disposable bare remote,
-   installs the old tag, then proves `mobe daemon upgrade` selects the highest PEP 440
-   tag and reports its exact tag plus commit. No branch participates.
+5. E2E-005 builds two candidate wheels and serves a disposable local track.
+   The repository installer verifies the initial manifest. The installed CLI
+   upgrades to the second wheel and checks the receipt, no-op and refusal cases.
 
 ## Gates
 
