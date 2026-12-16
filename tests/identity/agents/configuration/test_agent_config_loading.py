@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -111,6 +112,20 @@ def test_t03_projection_uses_frozen_mapping_and_atomic_private_publish(
             entity_token="incarnation-2",
             projection_root=target,
         )
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_freeze_manifest_preserves_config_bytes(tmp_path: Path, newline: bytes) -> None:
+    source = tmp_path / "C"
+    item = source / "native" / "claude" / "CLAUDE.md"
+    item.parent.mkdir(parents=True)
+    body = newline.join((b"# Agent instructions", b"Review changes before publishing."))
+    item.write_bytes(body)
+
+    (manifest_item,) = _config(source).freeze_manifest().items
+
+    assert manifest_item.size == len(body)
+    assert manifest_item.digest == hashlib.sha256(body).hexdigest()
 
 
 def test_t03_rejects_mapping_collisions_instead_of_inventing_precedence(
