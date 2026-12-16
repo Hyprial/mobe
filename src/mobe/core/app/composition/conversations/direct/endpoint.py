@@ -110,6 +110,7 @@ class DirectUsers:
                 return ()
             if action == "open":
                 result["space"] = self.rooms.ensure(peer)
+                result["document"] = self.rooms.document(peer, result["space"])
             elif action == "send":
                 if not self.rooms.ready(peer):
                     return ()
@@ -154,7 +155,7 @@ class DirectUsers:
                 return False
             if not local_owner:
                 self.rooms.ensure(peer)
-            return self.rooms.ready(peer)
+            return self.rooms.ready(peer) and self.rooms.document(peer, space) == result.get("document")
         except Exception as error:
             self._error("open", error)
             return False

@@ -17,6 +17,7 @@ from mobe.core.domain.messaging.conversations.record.contracts import (
     RecordEntry,
     RecordRef,
     RecordUnavailable,
+    user_pair,
 )
 from mobe.core.domain.messaging.conversations.record.kinds import parse_block_overlays
 from mobe.core.runtime.ports import StorageError
@@ -229,6 +230,9 @@ def parse_records(content: str) -> dict[str, RecordEntry]:
         entry = RecordEntry.from_line(value)
         if entry is None or entry.message_id != block_id:
             continue
+        if user_pair(entry.sender, entry.recipient):
+            records["direct:" + entry.message_id] = entry
+            continue
         records[entry.key] = entry
         raw = json.loads(value)
         for source in raw.get("sources", []):
@@ -297,7 +301,8 @@ class BlockStore:
                 block = RecordEntry.from_line(stored[entry.message_id])
                 if block is None or block.cell_id != cell_id or block.message_id != entry.message_id:
                     raise RecordUnavailable("invalid-message-block")
-                result[entry.key] = (RecordRef(space, block_path(cell_id), block.key), block)
+                key = "direct:" + entry.message_id if private else block.key
+                result[entry.key] = (RecordRef(space, block_path(cell_id), key), block)
             return result
         except (OSError, StorageError, ValueError, KeyError) as error:
             raise RecordUnavailable(str(getattr(error, "code", type(error).__name__))) from error
@@ -312,7 +317,7 @@ class BlockStore:
             with self._lock:
                 cached = self._cache.get(key)
             if cached is not None and cached[0] == version:
-                return cached[1].get(ref.key)
+                return self._resolve(fs, ref, cached[1])
             content, read_version = fs.read_text(ref.space_id, ref.path)
             entries = parse_records(content)
             with self._lock:
@@ -320,6 +325,15 @@ class BlockStore:
                 self._cache.move_to_end(key)
                 while len(self._cache) > READ_CACHE_FILES:
                     self._cache.popitem(last=False)
-            return entries.get(ref.key)
+            return self._resolve(fs, ref, entries)
         except (OSError, StorageError, RecordUnavailable):
             return None
+
+    def _resolve(self, fs: Any, ref: RecordRef, entries: dict[str, RecordEntry]) -> RecordEntry | None:
+        entry = entries.get(ref.key)
+        if entry and user_pair(entry.sender, entry.recipient):
+            if not self._direct_space or block_path(entry.cell_id) != ref.path:
+                return None
+            if self._direct_space(fs, entry.cell_id, (entry,)) != ref.space_id:
+                return None
+        return entry

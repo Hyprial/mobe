@@ -1,6 +1,9 @@
 """Two golden operators, real inbox authorities and a three-member in-memory mesh."""
 
+from contextlib import closing
 from dataclasses import replace
+import json
+import sqlite3
 from types import SimpleNamespace
 
 import pytest
@@ -8,6 +11,7 @@ import pytest
 from mobe.core.app.composition.conversations.direct import endpoint, start
 from mobe.core.app.composition.conversations.direct.channel import Channel, Device
 from mobe.core.app.composition.conversations.wiring import compose_conversation_recorder
+from mobe.core.domain.messaging.conversations.record.contracts import RecordRef
 from mobe.core.domain.messaging.inbox.network import stamped_network_transport
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.transport.transport import KeySpace
@@ -217,3 +221,55 @@ def test_changed_member_is_rechecked_before_send(pair, monkeypatch, change):
     assert not a.user_delivery.requests
     assert not x._inbox.outbox_items() and not y._inbox.pending_messages(original)
     assert not any(s.name == "mobe-chat" for s in left.fs.spaces())
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_the_two_recorders_share_one_document_before_writing(pair, mesh, reverse):
+    a, b, routes, left, right, _, events = pair
+    x, y = (b.app, a.app) if reverse else (a.app, b.app)
+    space = routes[x].space_id()
+    try:
+        sent = submit(x, routes[y].source, routes[x].remote.owner, "first")
+    except DaemonRequestError:
+        if events:
+            raise events[0][1]
+        raise
+    assert sent["deliveries"][0]["queued"] is False, events
+    source, = x._conversation_placement.rooms.store.direct_spaces(routes[x].source)
+    path = "conversations/" + source[1] + ".blocks"
+    owner_doc, = left.fs.resolve(space, path)
+    other_doc, = right.fs.resolve(space, path)
+    assert owner_doc.doc_id and other_doc.doc_id == owner_doc.doc_id
+    mesh.network.drop_updates = True
+    for app in (x, y):
+        result = app._conversation_recorder.run_once()
+        assert not result.failed and not result.unavailable
+    mesh.network.drop_updates = False
+    for side, other in ((left, right), (right, left), (left, right)):
+        side.sync(space).sync_from(other.node_id)
+    grants = []
+    for app, side in ((a.app, left), (b.app, right)):
+        single, = side.fs.resolve(space, path)
+        assert single.doc_id == owner_doc.doc_id
+        page = app.handle("conversations.history", {
+            "from": "user:" + app.owner, "conversationId": source[1],
+        })
+        assert page["recordAvailable"] is True
+        entry, = page["entries"]
+        assert (entry["messageId"], entry["message"]) == (sent["messageId"], "hello first")
+        with closing(sqlite3.connect(app._conversation_placement.rooms.store.path)) as db:
+            grant, = db.execute("SELECT ref FROM records WHERE cell_id=? AND status='granted'", (source[1],))
+        grants.append(grant[0])
+    assert grants[0] == grants[1]
+    for app in (x, y):
+        ref = RecordRef.parse(grants[0])
+        assert ref is not None
+        resolved = app._conversation_recorder._blocks.read(ref)
+        assert resolved and json.loads(resolved.body)["message"] == "hello first"
+    left.fs.remove_member(space, right.author)
+    assert not a.app._conversation_placement.rooms.authorized(left.fs)
+    assert a.app._conversation_recorder._blocks.read(ref) is None
+    with pytest.raises(DaemonRequestError) as denied:
+        submit(a.app, routes[b.app].source, right.author, "no-regrant")
+    assert denied.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert [m.user for m in left.fs.members(space)] == [left.author]

@@ -7,7 +7,7 @@ from threading import Lock
 from typing import Any
 
 from mobe.core.domain.messaging.interface import (
-    default_conversation_id, endpoint_key,
+    block_path, default_conversation_id, endpoint_key, update_blocks,
     RecordUnavailable, conversation_pair_key, record_identity, user_pair,
 )
 from mobe.kernel import canonical_user_uri
@@ -96,13 +96,22 @@ class DirectRooms:
                     fs.update_space_meta(space, {
                         "kind": "mobe-chat", "owners": peer.owners, "conversation": peer.cell,
                     })
+                    update_blocks(fs, space, peer.cell, lambda values: values.update({"direct:cell": peer.cell}))
                     fs.invite(space, peer.owner, "rw")
                 else:
                     info = fs.join(space, timeout=3.0)
             if not peer.allowed(fs, info) or self._source() != peer.source:
                 raise ValueError("invalid direct chat membership")
+            self.document(peer, space)
             self.store.bind_direct(space, peer.cell, peer.source, peer.user, peer.mine, peer.owner)
             return space
+
+    def document(self, peer: Peer, space: str) -> str:
+        fs = self.app._conversation_placement.read_fs()
+        node = fs.stat(space, block_path(peer.cell))
+        if node.kind != "doc" or not node.doc_id:
+            raise ValueError("missing shared conversation document")
+        return node.doc_id
 
     def authorized(self, fs: Any) -> dict[str, Pair]:
         source = self._source()
@@ -130,5 +139,7 @@ class DirectRooms:
                 {e.sender, e.recipient} == {pair.source, pair.user}
                 and e.conversation_id == conversation(pair.source, pair.user) for e in entries
             ):
+                if not fs.stat(space, block_path(cell)).doc_id:
+                    raise RecordUnavailable("missing shared conversation document")
                 return space
         raise RecordUnavailable("missing direct conversation space")
