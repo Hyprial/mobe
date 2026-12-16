@@ -26,6 +26,7 @@ def run_nested(tmp_path: Path, source: str, name: str) -> tuple[Path, subprocess
 def test_passed_tmp_path_waits_for_module_teardown_and_is_reclaimed(tmp_path):
     source = '''
 import sqlite3
+from contextlib import closing
 import pytest
 
 database = None
@@ -34,7 +35,7 @@ database = None
 def module_guard():
     yield
     assert database.is_file()
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         assert connection.execute("select value from marker").fetchone() == (7,)
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def indirect_fixture(tmp_path):
 def test_pass(indirect_fixture):
     global database
     database = indirect_fixture / "state.sqlite"
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection:
         connection.execute("create table marker (value integer)")
         connection.execute("insert into marker values (7)")
         connection.commit()
