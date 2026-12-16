@@ -129,7 +129,7 @@ def test_url_free_uv_sync_is_uncovered(tmp_path):
 
 
 def test_script_relative_dirname_keeps_the_checkout_path_literal(tmp_path):
-    checkout = tmp_path / (r"checkout \Users" if os.name != "nt" else "checkout space")
+    checkout = tmp_path / r'checkout space\Users'
     inventory = scan(
         checkout,
         command="bash scripts/entry.sh",
