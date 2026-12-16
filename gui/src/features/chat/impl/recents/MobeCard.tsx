@@ -2,11 +2,13 @@
  * The built-in assistant has no address in the session catalogue. Keep the draft local to the
  * connected account and do not route it to an ordinary Agent that happens to have the same name.
  */
-import { useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useGuiCapabilities } from '../../../../app/capabilities';
 import { Avatar, defaultMobeLook } from '../../../../components/avatar';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import { Button, Chip, Dialog } from '../../../../components/primitives';
+import type { GuiRoute } from '../../../../state/routes';
+import { QuestionPicker } from '../assistant/QuestionPicker';
 import { Composer } from '../composer/Composer';
 import './recents.css';
 
@@ -19,38 +21,54 @@ const STARTERS = [
   ['安排周末待办', '周末要还书、买菜和洗衣服。图书馆中午关门，帮我排个顺序。'],
 ] as const;
 
-function AssistantEntry() {
+type Navigation = { readonly navigate?: (route: GuiRoute) => void };
+
+function AssistantEntry({ navigate }: Navigation) {
+  const [picking, setPicking] = useState(false);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
   const [recapDraft, setRecapDraft] = useState({ enabled: false, tags: '' });
   const input = useRef<HTMLTextAreaElement>(null);
   const unavailable = useNotifyUnavailable();
+  const openPage = useCallback((route: GuiRoute) => {
+    if (route.page === 'chat') {
+      setDraft('');
+      setRecapDraft({ enabled: false, tags: '' });
+    }
+    setOpen(false);
+    navigate?.(route);
+  }, [navigate]);
   const identity = <><Avatar subject={{ kind: 'agent', name: 'mobe', look: defaultMobeLook('mobe') }} size={56} decorative />
     <span className="mobe-card__name">mobe</span></>;
   return <>
     <Button variant="ghost" className="mobe-card" data-mobe-card="true" aria-label="和 mobe 对话"
-      onClick={() => setOpen(true)}>{identity}</Button>
+      onClick={() => { setPicking(false); setOpen(true); }}>{identity}</Button>
     <Dialog open={open} title="和 mobe 对话" onClose={() => setOpen(false)} className="assistant-dialog">
-      <div className="assistant-intro">
-        {identity}
-        <h3>今天想和 mobe 做点什么？</h3>
-        <div className="chat-starters__options">
-          {STARTERS.map(([label, text]) => <Chip key={label} label={label} onClick={() => {
-            setDraft(text);
-            input.current?.focus();
-          }} />)}
+      {open && picking && navigate ? <QuestionPicker draft={draft} recap={recapDraft}
+        onBack={() => setPicking(false)} onOpen={openPage} /> : <>
+        <div className="assistant-intro">
+          {identity}
+          <h3>今天想和 mobe 做点什么？</h3>
+          {navigate && <p className="question-hint">写好问题后选择个人 Agent，在新对话里确认发送。</p>}
+          <div className="chat-starters__options">
+            {STARTERS.map(([label, text]) => <Chip key={label} label={label} onClick={() => {
+              setDraft(text);
+              input.current?.focus();
+            }} />)}
+          </div>
         </div>
-      </div>
-      <Composer inputRef={input} onRecapDraftChange={setRecapDraft} model={{ draft, recapDraft, placeholder: '给 mobe 发消息', capability: 'ready',
-        sending: false, blocked: false, quote: null, mentions: [], mentionCandidates: null }}
-        onDraftChange={setDraft} onSend={() => unavailable('和 mobe 对话')} />
+        <Composer inputRef={input} onRecapDraftChange={setRecapDraft} continueLabel={navigate ? '选择接收人' : undefined}
+          model={{ draft, recapDraft, placeholder: navigate ? '写下你的问题' : '给 mobe 发消息', capability: 'ready',
+          sending: false, blocked: false, quote: null, mentions: [], mentionCandidates: null }}
+          onDraftChange={setDraft} onSend={() => navigate ? setPicking(true) : unavailable('和 mobe 对话')} />
+      </>}
     </Dialog>
   </>;
 }
 
-export function MobeCard({ connected }: { readonly connected?: boolean }) {
+export function MobeCard({ connected, navigate }: Navigation & { readonly connected?: boolean }) {
   const session = useGuiCapabilities().chatSession;
-  if (connected ?? Boolean(session?.actor)) return <AssistantEntry key={session?.actor} />;
+  if (connected ?? Boolean(session?.actor)) return <AssistantEntry key={JSON.stringify([session?.actor, session?.generation])} navigate={navigate} />;
   return (
     <div className="mobe-card" data-mobe-card="true">
       <Avatar subject={{ kind: 'agent', name: 'mobe', look: defaultMobeLook('mobe') }} size={56} decorative />

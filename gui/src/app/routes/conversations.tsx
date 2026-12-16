@@ -168,7 +168,7 @@ export const conversationsModule = defineRouteModule<ConversationPorts>({
   },
 
   sidebar: {
-    mobeCard: () => <MobeCard />,
+    mobeCard: (ctx) => <MobeCard navigate={ctx.shell.navigate} />,
     recents: (ctx) => <Recents ctx={ctx} />,
   },
 });

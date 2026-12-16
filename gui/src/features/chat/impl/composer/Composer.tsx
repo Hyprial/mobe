@@ -26,6 +26,7 @@ export interface ComposerProps {
   readonly model: ChatComposerModel;
   readonly onDraftChange: (draft: string) => void;
   readonly onRecapDraftChange?: ChatActions['onRecapDraftChange'];
+  readonly continueLabel?: string;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
@@ -33,7 +34,7 @@ export interface ComposerProps {
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
+export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, continueLabel, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
   const unavailable = useNotifyUnavailable();
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
@@ -204,7 +205,8 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, onM
           <IconButton icon="waveform" label="语音模式" className="chat-composer-float__send" onClick={() => unavailable('语音模式')} />
         )}
         {model.draft.trim().length > 0 && onSend && (
-          <IconButton icon="paper-plane-tilt" label={model.sending ? '发送中' : '发送'} className="chat-composer-float__send"
+          <IconButton icon={continueLabel ? 'arrow-right' : 'paper-plane-tilt'}
+            label={model.sending ? '发送中' : continueLabel ?? '发送'} className="chat-composer-float__send"
             disabled={model.blocked} onClick={send} />
         )}
       </div>
