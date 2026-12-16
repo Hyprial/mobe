@@ -12,6 +12,7 @@ from ...lifecycle.registry import (
     registry_directory_id,
     validate_registry_locator,
 )
+from ...member_agents import member_devices_for_chat
 from ...rename import ipc_org_rename
 from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
@@ -131,6 +132,7 @@ def claim_and_create_default_org(
 
 
 __all__ = [
+    "member_devices_for_chat",
     "claim_and_create_default_org",
     "committed_org_deletion",
     "default_create_intent",

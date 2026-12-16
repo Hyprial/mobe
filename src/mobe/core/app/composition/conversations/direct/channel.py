@@ -13,7 +13,7 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from mobe.core.domain.cells.kinds.org.network.member_agents import member_devices_for_chat
+from mobe.core.domain.cells.kinds.org.network.request.operations import member_devices_for_chat
 from mobe.identity import EncryptionKey, directory_owner_principal, machine_fingerprint, read_onboarding_subject
 from mobe.kernel import canonical_user_uri, is_device_id_segment
 
