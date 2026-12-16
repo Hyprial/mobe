@@ -1,5 +1,6 @@
 """Public messaging services and conversation block operations."""
 
+from .conversations.groups import MEMBER_AGENT, MEMBER_USER
 from .conversations import (
     BlockCoverage,
     BlockEdit,
@@ -43,6 +44,8 @@ from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "MEMBER_AGENT",
+    "MEMBER_USER",
     "DEFAULT_HOLD_TTL_MS",
     "DeliveryLifecycle",
     "InboxAuthorityUnavailable",

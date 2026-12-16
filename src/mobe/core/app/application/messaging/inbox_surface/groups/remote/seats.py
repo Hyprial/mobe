@@ -7,12 +7,16 @@ import json
 from urllib.parse import unquote
 
 from mobe.core.app.application.messaging.direct_users.peer import Route, routes_for
-from mobe.core.domain.cells.kinds.org.network.member_agents import chat_targets_for_app
-from mobe.core.domain.cells.user_agent.naming import is_user_agent_address
-from mobe.core.domain.messaging.conversations.groups import MEMBER_AGENT, MEMBER_USER
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri, parse_user_uri
+from mobe.core.domain.messaging.interface import MEMBER_AGENT, MEMBER_USER
+from mobe.kernel import (
+    DaemonRequestError, canonical_user_uri, ipc_errors, is_agent_id_segment, parse_agent_uri, parse_user_uri,
+)
 
 from ..members import Candidate
+
+
+def chat_targets_for_app(app):
+    return app._ipc_targets({"kind": "agent"})["targets"]
 
 
 def _digest(parts):
@@ -38,7 +42,7 @@ def resolve(app, reference: str):
     org = unquote(encoded)
     agent = parse_agent_uri(uri)
     owner = agent[0] if agent else parse_user_uri(uri)
-    if not org or not owner or owner == app.owner or is_user_agent_address(uri):
+    if not org or not owner or owner == app.owner or (agent and not is_agent_id_segment(agent[2])):
         raise _refuse()
     matches = [
         route for route in routes_for(app)
@@ -55,7 +59,7 @@ def resolve(app, reference: str):
         return Candidate(uri, MEMBER_USER, owner), route
     rows = [
         row for row in chat_targets_for_app(app)
-        if row["targetUri"] == uri and row["agentId"] == agent[2] and org in row["orgs"]
+        if row.get("targetUri") == uri and row.get("agentId") == agent[2] and org in row.get("orgs", ())
         and row["deliverable"] is True
     ]
     if len(rows) != 1:
