@@ -7,6 +7,7 @@ import { loadTable } from '../contract-mock/serve.ts';
 import { browserExecutable } from './support/browser.mjs';
 import { withContractMockView } from './support/contract-mock-gui.mjs';
 
+const deviceReads = ['user.device.list', 'daemon.status', 'agent.list'];
 const cjk = '组织名称'.repeat(50);
 const token = 'X'.repeat(300);
 const mixed = '🧑🏽‍💻العربية🚀עברית'.repeat(18);
@@ -87,7 +88,7 @@ async function inspect(page, label) {
   assert.deepEqual(issues, [], label + ' at ' + page.viewportSize().width + 'px: ' + issues.join(', '));
 }
 
-test('long text stays inside the shell and page actions remain reachable', async t => {
+test('long text stays inside the shell and page actions remain reachable', { timeout: 180_000 }, async t => {
   const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
   t.after(() => browser.close());
   const selection = longExamples();
@@ -97,124 +98,163 @@ test('long text stays inside the shell and page actions remain reachable', async
         viewport: { width, height }, reducedMotion: 'reduce', colorScheme: width === 375 || width === 760 ? 'dark' : 'light',
       });
       page.setDefaultTimeout(15_000);
+      if (width === 1440) {
+        const session = await page.context().newCDPSession(page);
+        await session.send('Network.emulateNetworkConditionsByRule', {
+          offline: false,
+          matchedNetworkConditions: deviceReads.map(method => ({
+            urlPattern: view.origin + '/daemon/request/' + method,
+            latency: 150, downloadThroughput: -1, uploadThroughput: -1,
+          })),
+        });
+      }
+      let currentView = 'home';
+      const startedIn = new WeakMap();
+      const failures = [];
       const counts = { views: 0, consoleErrors: 0, pageErrors: 0, failed: 0, external: 0, sameOrigin: 0 };
       page.on('pageerror', () => counts.pageErrors++);
       page.on('console', message => { if (message.type() === 'error') counts.consoleErrors++; });
-      page.on('requestfailed', () => counts.failed++);
+      const failureDetails = request => {
+        const url = new URL(request.url());
+        return {
+          view: currentView,
+          startedIn: startedIn.get(request) ?? 'unknown',
+          method: request.method(),
+          url: url.origin === view.origin ? url.pathname : '[external]' + (url.protocol.startsWith('http') ? url.pathname : ''),
+          reason: request.failure()?.errorText ?? 'unknown',
+        };
+      };
+      page.on('requestfailed', request => {
+        failures.push(failureDetails(request));
+        counts.failed++;
+      });
       page.on('request', request => {
+        startedIn.set(request, currentView);
         const url = new URL(request.url());
         if (url.origin === view.origin) counts.sameOrigin++;
         else if (url.protocol !== 'data:') counts.external++;
       });
-      const check = async label => {
+      const open = async (label, control, reads = []) => {
+        currentView = label;
+        const ready = reads.map(async method => {
+          const url = view.origin + '/daemon/request/' + method;
+          const request = await page.waitForRequest(req => req.method() === 'POST' && req.url() === url);
+          const response = await request.response();
+          if (!response || await response.finished() || request.failure()) {
+            assert.fail(JSON.stringify(failureDetails(request)));
+          }
+        });
+        await Promise.all([...ready, control.click()]);
+      };
+      const check = async () => {
         counts.views++;
-        await inspect(page, label);
+        await inspect(page, currentView);
       };
       const button = name => page.getByRole('button', { name, exact: true });
-      const back = () => button(width <= 820 ? '返回' : '返回对话').click();
+      const back = () => open('home', button(width <= 820 ? '返回' : '返回对话'));
       try {
         await page.goto(view.launchUrl());
         await page.locator('.org-pill__name').waitFor();
         await page.locator('.recents .ui-list-row').first().waitFor();
-        await check('home');
+        await check();
         await assertTruncated(page.locator('.org-pill__name'), token);
         await assertTruncated(page.locator('.recents .ui-list-row__title').first(), cjk);
-        await button('搜索').click();
+        await open('search', button('搜索'));
         await page.locator('.chat-search__input').fill('组织');
         await page.locator('[data-search-conversation-id]').first().waitFor();
-        await check('search');
+        await check();
         await page.keyboard.press('Escape');
-        await button(/^通知/).first().click();
+        await open('notifications', button(/^通知/).first());
         await page.locator('.notifications-row').filter({ hasText: token }).first().waitFor();
-        await check('notifications');
+        await check();
         await page.keyboard.press('Escape');
-        await button('当前组织，点击切换').click();
+        await open('switcher', button('当前组织，点击切换'));
         await assertTruncated(page.locator('.org-switcher__name').filter({ hasText: mixed }), mixed);
-        await check('switcher');
-        await button(/^管理 /).first().click();
+        await check();
+        await open('manage', button(/^管理 /).first());
         await page.locator('[data-page="org-manage"]').waitFor();
-        await check('manage');
-        await button('返回组织').click();
+        await check();
+        await open('org', button('返回组织'));
         await page.locator('.org-overview__name').waitFor();
         await page.getByRole('tab', { name: '文件' }).waitFor();
-        await check('org');
-        await page.getByRole('tab', { name: '文件' }).click();
+        await check();
+        await open('files', page.getByRole('tab', { name: '文件' }));
         await page.locator('[data-org-section="files"] .ui-list-row').first().waitFor();
-        await check('files');
-        await page.locator('.ui-shell-page__header').getByRole('button', { name: '邀请成员' }).click();
-        await check('invite');
-        await button('生成邀请链接').click();
+        await check();
+        await open('invite', page.locator('.ui-shell-page__header').getByRole('button', { name: '邀请成员' }));
+        await check();
+        await open('dialog', button('生成邀请链接'));
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();
-        await check('dialog');
-        await dialog.getByRole('button', { name: '生成邀请链接' }).click();
+        await check();
+        await open('link', dialog.getByRole('button', { name: '生成邀请链接' }));
         await dialog.locator('code').waitFor();
-        await check('link');
+        await check();
         await dialog.getByRole('button', { name: '复制链接' }).click({ trial: true });
         await page.keyboard.press('Escape');
         await back();
-        await button(/^设备/).first().click();
+        await open('devices', button(/^设备/).first());
         await page.locator('.device-row').first().waitFor();
-        await check('devices');
+        await check();
         await assertTruncated(page.locator('.device-row .ui-list-row__title').first(), token);
-        await page.locator('.device-row button').first().click();
+        await open('device', page.locator('.device-row button').first(), deviceReads);
         await button('模型服务商').waitFor();
-        await check('device');
-        await button('模型服务商').click();
+        await check();
+        await open('providers', button('模型服务商'));
         await page.locator('.model-providers').getByText(token, { exact: true }).first().waitFor();
-        await check('providers');
-        await button('返回设备页').click();
-        await button('平台接入').click();
+        await check();
+        await open('device', button('返回设备页'), deviceReads);
+        await open('platforms', button('平台接入'));
         await page.locator('.platform-row__title').filter({ hasText: token }).first().waitFor();
-        await check('platforms');
-        await button('返回设备页').click();
+        await check();
+        await open('device', button('返回设备页'), deviceReads);
         await back();
-        await button('我的账号').click();
-        await check('account');
-        await button('用户设置').click();
+        await open('account', button('我的账号'));
+        await check();
+        await open('settings', button('用户设置'), ['user.device.list', 'user.profile.get']);
         await page.locator('[data-shell-page="settings"]').waitFor();
         await button('更换头像').waitFor();
-        await check('settings');
+        await check();
         await back();
-        await button('新建').click();
-        await page.getByRole('menuitem', { name: '通讯录' }).click();
+        await open('new', button('新建'));
+        await open('contacts', page.getByRole('menuitem', { name: '通讯录' }), ['agent.list']);
         await page.locator('[data-contacts-group="agents"]').getByText(mixed, { exact: true }).waitFor();
         await page.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
-        await check('contacts');
+        await check();
         await button('创建 Agent').click({ trial: true });
         await button('新增本地用户').click({ trial: true });
-        await page.locator('[data-contacts-group="agents"] .ui-list-row').filter({ hasText: 'worker' }).first().click();
-        await page.getByRole('tab', { name: '资料库' }).click();
+        await open('agent', page.locator('.contacts__row:not(:has(.ui-button)) .ui-list-row').filter({ hasText: 'worker' }));
+        await open('library', page.getByRole('tab', { name: '资料库' }));
         await page.getByText(token + '.md', { exact: true }).waitFor();
-        await check('library');
-        await button('编辑').click();
-        await page.getByRole('tab', { name: '成员', exact: true }).click();
-        await check('editor');
-        await page.locator('.agent-edit__group .ui-list-row').first().click();
-        await check('harness');
-        await page.locator('.member-model__trigger').click();
+        await check();
+        await open('edit', button('编辑'));
+        await open('editor', page.getByRole('tab', { name: '成员', exact: true }));
+        await check();
+        await open('harness', page.locator('.agent-edit__group .ui-list-row').first());
+        await check();
+        await open('model', page.locator('.member-model__trigger'));
         await page.locator('.member-model__item').filter({ hasText: token }).first().waitFor();
-        await check('model');
-        await button('完成').click();
-        await check('edited');
+        await check();
+        await open('edited', button('完成'));
+        await check();
         await back();
-        await button(/^动态/).first().click();
+        await open('feed', button(/^动态/).first());
         await page.locator('.feed-card').filter({ hasText: mixed }).first().waitFor();
-        await check('feed');
+        await check();
         await button('筛选').click({ trial: true });
         await back();
-        await page.locator('.recents .ui-list-row').first().click();
+        await open('chat', page.locator('.recents .ui-list-row').first());
         await page.locator('.chat-view__subject-name').waitFor();
         await page.locator('.chat-message__bubble').filter({ hasText: token }).first().waitFor();
-        await check('chat');
-        await button('打开对象面板').click();
+        await check();
+        await open('members', button('打开对象面板'));
         await page.locator('.chat-panel__member-row').filter({ hasText: mixed }).first().waitFor();
-        await check('members');
+        await check();
         await button('编辑').click({ trial: true });
-        await button('关闭面板').click();
-        assert.equal(counts.consoleErrors + counts.pageErrors + counts.failed + counts.external, 0, JSON.stringify(counts));
+        await open('chat', button('关闭面板'));
+        assert.equal(counts.consoleErrors + counts.pageErrors + counts.failed + counts.external, 0, JSON.stringify({ ...counts, failures }));
       } finally {
-        t.diagnostic(JSON.stringify({ width, ...counts }));
+        t.diagnostic(JSON.stringify({ width, ...counts, failures }));
         await page.close();
       }
     }));
