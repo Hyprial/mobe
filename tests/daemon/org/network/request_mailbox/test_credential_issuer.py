@@ -30,6 +30,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     process_org_mailbox_once,
     write_private_mailbox,
 )
+from mobe.core.domain.cells.kinds.org.network.request.ports import InvitationProof
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError, OrgNetworkService
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.identity import (
@@ -424,6 +425,21 @@ def test_credential_issuer_reuses_p1_workflow_separates_identities_recovers_unse
         assert clamped_link.expires_at == datetime.fromtimestamp(
             expected_clamped_ms / 1000, tz=UTC
         ).isoformat().replace("+00:00", "Z")
+
+        outer_deadline = int(base_now.timestamp() * 1000) + 45_000
+        bound_reply = clamped_issuer.issue_and_encrypt(
+            operation_id="op-invitation", org=ORG, space_id=space_id, tailnet_id=space_id,
+            mailbox_id="mbx-invite", verified_sub=CAROL_SUB, preferred_username=CAROL_USER,
+            device_public_key=CAROL_PUB, request_id="req-invitation", invitation=InvitationProof("a" * 22, outer_deadline),
+        )
+        assert bound_reply.expires_at_ms == outer_deadline
+        _, bound_payload = clamped_sidecar.mailbox_open(
+            ciphertext=bound_reply.reply_ciphertext, request_id="req-invitation", mailbox_id="mbx-invite",
+            org=space_id, uid=CAROL_SUB, owner=CAROL_USER, device_public_key=CAROL_PUB,
+        )
+        prefix = "mobe-account-grant:v4:" + "a" * 22 + ":"
+        assert bound_payload.startswith(prefix)
+        assert decode_invite(bound_payload.removeprefix(prefix)).tailnet["expiresAtMs"] == outer_deadline
 
         clock["now"] = base_now - timedelta(seconds=7200)
         expired_sidecar = _FakeSidecarMailbox(authority_member=authority.local)
