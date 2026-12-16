@@ -726,6 +726,10 @@
    "covered": false,
    "reason": "Forwarding sidecar surface; network must not import cells/conversations (boundary rule B1) and is not touched."
   },
+  "network.modelGateway": {
+   "covered": false,
+   "reason": "New verified local gateway discovery has no previous result to replay. Identity, stale receipt and exposure matching are covered by tests/daemon/network/catalog/test_model_gateway.py and tests/integration/request_http/network_sharing."
+  },
   "network.peerKey": {
    "covered": false,
    "reason": "Forwarding sidecar surface; network must not import cells/conversations (boundary rule B1) and is not touched."
