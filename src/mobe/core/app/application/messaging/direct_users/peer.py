@@ -121,6 +121,7 @@ class DirectMessages:
         self.keys = keys
         self.registration = None
         self._receive = None
+        self.groups = None
 
     def bind_receiver(self, receive):
         """Bind the same committed receive operation as local delivery."""
@@ -136,7 +137,17 @@ class DirectMessages:
             raise RuntimeError("direct receiver not bound")
         self.registration = self.session.declare_query_handler(self._key(self.app.node_id), self._answer)
 
+        if callable(getattr(self.app, "_dm_roster", None)):
+            from ..inbox_surface.groups.remote.exchange import GroupExchange
+            from ..inbox_surface.groups.requests import group_log
+
+            self.groups = GroupExchange(self, lambda: group_log(self.app, local_only=True))
+            self.groups.worker.start()
+
     def close(self):
+        if self.groups is not None:
+            self.groups.close()
+            self.groups = None
         if self.registration is not None:
             self.registration.close()
             self.registration = None

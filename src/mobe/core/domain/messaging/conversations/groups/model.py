@@ -213,6 +213,7 @@ class GroupEntry:
     kind: str = ENTRY_KIND
     tags: tuple[str, ...] = ()
     mention_joins: tuple[str, ...] = ()
+    sender_join: str | None = None
 
     @property
     def key(self) -> str:
@@ -239,6 +240,7 @@ class GroupEntry:
             "intent": self.intent,
             "payloadSha256": self.payload_sha256,
             "operationKeySha256": self.operation_key_sha256,
+            "senderJoin": self.sender_join,
         }
         document.update({name: value for name, value in optional.items() if value is not None})
         if self.kind == "recap":
@@ -293,6 +295,7 @@ class GroupEntry:
             "writer": _text(document, "writer"),
             "from_address": _optional_text(document, "fromAddress"),
             "operation_key_sha256": _optional_text(document, "operationKeySha256"),
+            "sender_join": _optional_text(document, "senderJoin"),
         }
         if kind == "recap":
             if message_class != CLASS_INTERACTION:

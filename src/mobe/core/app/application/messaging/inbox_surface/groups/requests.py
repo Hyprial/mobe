@@ -69,13 +69,18 @@ from .members import Candidate, caller_member_id, owner_candidate, owner_member_
 _ENTRY_NAMESPACE = uuid.UUID("6b1f3c58-2f0e-5d6a-9c41-3e8d7a0b5c21")
 
 
-def group_log(app: Any) -> GroupLog:
+def group_log(app: Any, *, local_only: bool = False) -> GroupLog:
     """The group log of this daemon's owner; ``DAEMON_UNAVAILABLE`` without a placement."""
 
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:
         raise _unavailable()
     placement = OwnerHomeGroupPlacement(homes, conversation_authority(app))
+    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    if not local_only and exchange is not None:
+        from .remote.exchange import SharedLog
+
+        return SharedLog(placement, exchange)
     return GroupLog(placement=placement)
 
 
@@ -300,7 +305,7 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
             raise _unavailable() from None
         return {"ok": True, "groupId": gid, "conversations": rows}
 
-    if caller != owner_member_id(app):
+    if caller != owner_member_id(app) or caller != state.created_by:
         raise _not_authorized()
     title = params["title"].strip()
     if not title:

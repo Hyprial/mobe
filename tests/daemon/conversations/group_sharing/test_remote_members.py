@@ -33,7 +33,7 @@ def _routes(boot, patch):
 
     local = dict(uid='u.' + 'l' * 26, owner=boot.app.owner, deviceId=boot.app.node_id, addedAt='1')
     peer = dict(uid='u.' + 'g' * 26, owner='guest', deviceId='node-b', addedAt='2')
-    route = Route('support', {'spaceId': 'space', 'tailnetId': 'net'}, local, peer)
+    route = Route('support', {'spaceId': 'space', 'tailnetId': 'net', 'authorityDeviceId': boot.app.node_id}, local, peer)
     routes = [route]
     targets = [dict(agentId=BOT, targetUri=ADDRESS, displayName='Pat', orgs=['support'], deliverable=True)]
     patch.setattr(seats, 'routes_for', lambda app: routes)
@@ -98,3 +98,11 @@ def test_group_scope_survives_a_removed_member(golden_daemon, monkeypatch):
     routes[0] = replace(routes[0], org='other')
     assert boot.refused(ADD, conversationId=cid, member='org/other/user:guest',
                         idempotencyKey='other').code == 'UNSUPPORTED_TARGET'
+
+
+def test_only_authority_may_publish_a_root(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    routes[0].view["authorityDeviceId"] = "node-b"
+    result = boot.refused(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="wrong-owner")
+    assert result.code == "UNSUPPORTED_TARGET"
