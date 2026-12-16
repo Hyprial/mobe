@@ -20,7 +20,9 @@ import subprocess
 import sys
 import sysconfig
 import time
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock, sentinel
 import venv
 
 import pytest
@@ -279,13 +281,21 @@ def test_windows_warm_up_checks_job_after_process_exit(tmp_path, monkeypatch, jo
     assert (report["status"], report["survivors"]) == (("ok", []) if job_stops else ("reap-failed", None))
 
 
+def _stub_posix_killpg(suite: Any, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    killpg = Mock()
+    monkeypatch.setattr(suite, "os", SimpleNamespace(killpg=killpg))
+    monkeypatch.setattr(suite, "signal", SimpleNamespace(SIGKILL=sentinel.SIGKILL))
+    return killpg
+
+
 def test_run_bounded_unobservable_group_is_reap_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     suite = _load_suite()
     process = type("Process", (), {"pid": 424242, "returncode": 0, "communicate": lambda self, timeout: ("", "")})()
     monkeypatch.setattr(suite.subprocess, "Popen", lambda *a, **k: process)
-    monkeypatch.setattr(suite.os, "killpg", lambda *_: None, raising=False)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
     monkeypatch.setattr(suite, "group_members", lambda pgid, timeout: None)
     ran = suite._run_bounded_posix([sys.executable, "-c", "pass"], {}, tmp_path, 5)
+    killpg.assert_called_once_with(process.pid, sentinel.SIGKILL)
     assert ran["status"] == "reap-failed" and ran["survivors"] is None
 
 
@@ -480,8 +490,9 @@ def test_reap_shares_one_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(suite.subprocess, "Popen", Stuck)
     monkeypatch.setattr(suite, "group_members", slow_ps)
-    monkeypatch.setattr(suite.os, "killpg", lambda *_: None, raising=False)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
     ran = suite._run_bounded_posix(["x"], {}, tmp_path, 1)
+    killpg.assert_called_once_with(Stuck.pid, sentinel.SIGKILL)
     assert ran["status"] == "reap-failed"
     assert ran["seconds"] <= 1 + suite.REAP_TIMEOUT + 0.2, ran["seconds"]
 
@@ -504,8 +515,9 @@ def test_budget_counts_process_creation(tmp_path: Path, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(suite.subprocess, "Popen", SlowSpawn)
     monkeypatch.setattr(suite, "group_members", lambda pgid, timeout: [])
-    monkeypatch.setattr(suite.os, "killpg", lambda *_: None, raising=False)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
     ran = suite._run_bounded_posix(["x"], {}, tmp_path, 1)
+    killpg.assert_called_once_with(SlowSpawn.pid, sentinel.SIGKILL)
     assert ran["status"] == "timeout"
 
 
