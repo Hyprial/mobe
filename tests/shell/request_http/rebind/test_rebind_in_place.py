@@ -13,13 +13,12 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import threading
 import time
 
 import pytest
 
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import canonical_user_uri, private_metadata_violation
 from mobe.gui.request.request_http.config import server_json_path
 from mobe.gui.request.request_http.server import RequestHttpServer, StartupRefusal
 
@@ -28,6 +27,7 @@ from .support import (
     OWNER,
     Gate,
     PhaseDaemon,
+    after_rebind_tick,
     get,
     gui_config,
     install_daemon,
@@ -99,7 +99,8 @@ def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path
         assert second["principal"]["owner"] == OWNER
         assert second["principal"]["actor"] == canonical_user_uri(OWNER)
         assert "transport" not in first and "transport" not in second
-        assert stat.S_IMODE(server_json_path(server.config.runtime_dir).stat().st_mode) == 0o600
+        published = server_json_path(server.config.runtime_dir)
+        assert private_metadata_violation(published, published.lstat(), mode=0o600) is None
         _refused_everywhere(server, bearer0)
         status, catalog = get(server, "/daemon/request")
         assert status == 200 and catalog["catalogDigest"] == digest
@@ -185,7 +186,7 @@ def test_a_request_admitted_before_the_change_is_never_dispatched_under_the_new_
         assert envelope.dispatch == "not-dispatched"
         assert not new_gate.dispatched("conversations.list")
         assert not old_gate.dispatched("conversations.list")
-        late = server._invoke("conversations.list", "http-late", time.monotonic(), {}, None)
+        late = server._invoke("conversations.list", "http-late", after_rebind_tick(server), {}, None)
         assert late.status == 200, late.payload
         assert new_daemon.calls[-1] == ("conversations.list", {"from": canonical_user_uri(OTHER)})
     finally:
