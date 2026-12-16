@@ -110,7 +110,7 @@ class DefaultCredentialMixin:
         if kind not in {"setup-token", "native"}:
             raise ValueError("unsupported Claude credential source")
         owner = self.require(owner_actor)
-        if owner.hosted_by is not None or owner.owner != self.owner:
+        if owner.owner != self.owner:
             raise ValueError("default credential must belong to a local owned agent")
         grant = SecretGrant(owner.actor, owner.entity_token, "default-claude", SecretSource.AGENT_SHARED,
                             entry_id, OAUTH_FIELD, (OAUTH_FIELD,), 1, owner.actor, owner.entity_token)
@@ -138,8 +138,7 @@ class DefaultCredentialMixin:
                 "entryId": entry_id, "fieldName": OAUTH_FIELD, "kind": kind}
 
     def _grant_default_claude_locked(self, agent) -> None:
-        if (agent.preferred_harness != "claude" or agent.hosted_by is not None
-                or agent.owner != self.owner):
+        if agent.preferred_harness != "claude" or agent.owner != self.owner:
             return
         default = self.default_claude_credential()
         if default is None:

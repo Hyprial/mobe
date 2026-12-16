@@ -10,11 +10,11 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from .specs import SPECS
 
 
-def _identity(cls, caller, hosted, unverified, error_code):
+def _identity(cls, caller, unverified, error_code):
     if caller is None:
         return None
     try:
-        return cls(caller, hosted=hosted, verified=not unverified)
+        return cls(caller, verified=not unverified)
     except (EnforcementError, VisibilityError) as error:
         raise DaemonRequestError(error_code, str(error)) from error
 
@@ -22,8 +22,7 @@ def _identity(cls, caller, hosted, unverified, error_code):
 def check(_app, params, *, trusted_message_origin=None):
     scenario = params['scenario']
     caller = scenario['caller']
-    identity = _identity(Principal, caller, scenario['hosted'], scenario['unverified'],
-                         ipc_errors.ENFORCEMENT_ERROR)
+    identity = _identity(Principal, caller, scenario['unverified'], ipc_errors.ENFORCEMENT_ERROR)
     try:
         records = [CapabilityRecord(actor=caller, capability=scenario['capability'],
                                     scope=scope, revision=scenario['revision'])
@@ -43,8 +42,7 @@ def check(_app, params, *, trusted_message_origin=None):
 def visibility(_app, params, *, trusted_message_origin=None):
     scenario = params['scenario']
     caller = scenario['caller']
-    identity = _identity(CallerIdentity, caller, scenario['hosted'], scenario['unverified'],
-                         ipc_errors.VISIBILITY_ERROR)
+    identity = _identity(CallerIdentity, caller, scenario['unverified'], ipc_errors.VISIBILITY_ERROR)
     try:
         grants = []
         if caller is not None and scenario['seeActors'] is not None:
@@ -61,7 +59,7 @@ def visibility(_app, params, *, trusted_message_origin=None):
         if error.code != "visibility_scope_invalid":
             raise
         raise DaemonRequestError(ipc_errors.VISIBILITY_SCOPE_INVALID, str(error)) from error
-    return {'caller': caller, 'hosted': scenario['hosted'], 'verified': not scenario['unverified'],
+    return {'caller': caller, 'verified': not scenario['unverified'],
             'decisions': decisions, 'visible': visible}
 
 

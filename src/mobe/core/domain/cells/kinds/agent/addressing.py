@@ -40,9 +40,6 @@ class AddressedAgent(Protocol):
     @property
     def machine(self) -> str: ...
 
-    @property
-    def hosted_by(self) -> str | None: ...
-
 
 AgentReader = Callable[[str], AddressedAgent | None]
 
@@ -86,29 +83,27 @@ def resolve_local_actor(
 
     ``read`` answers one key (actor name, stored URI or ``a.`` id) with the
     live record.  An id names exactly one incarnation, so it resolves only to
-    a record whose owner and machine match the address it arrived in.  A
-    four-segment name URI for another owner resolves only through an exact
-    stored hosted URI, as before.
+    a record whose owner and machine match the local identity. Full URIs
+    must also match the corresponding address segments.
     """
 
     parsed = parse_agent_uri(value)
     if parsed is not None:
         if is_agent_id_segment(parsed[2]):
             record = read(parsed[2])
-            if record is None or (record.owner, record.machine) != parsed[:2]:
+            if parsed[:2] != (owner, machine) or record is None or (record.owner, record.machine) != parsed[:2]:
                 return None
             return record.actor
         if parsed[0] != owner or parsed[1] != machine:
-            record = read(value)
-            if record is None or record.uri != value or record.hosted_by is None:
-                return None
-            return record.actor
+            return None
         candidate = parsed[2]
     elif ":" in value:
         return None
     elif is_agent_id_segment(value):
         record = read(value)
-        return None if record is None else record.actor
+        if record is None or (record.owner, record.machine) != (owner, machine):
+            return None
+        return record.actor
     else:
         candidate = value
     if normalize is None:

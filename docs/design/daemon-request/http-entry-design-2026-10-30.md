@@ -1,5 +1,7 @@
 # H-01 设计：真实 HTTP 请求入口与 daemon 权威可用目录（R1/R2 修订）
 
+> **状态**　[访客拒绝码](../../reference/decisions.md#d-org-context-error)已退役。下文对应的 HTTP 映射仅作历史记录。
+
 状态：**R2 收尾稿；设计已通过，H-01 实现中（不改已审技术契约）**。
 日期：2026-10-30。
 容器：`/Users/amyws/projects/request-http-h01`，分支 `feat/http-request-entry`。

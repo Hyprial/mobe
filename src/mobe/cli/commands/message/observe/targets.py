@@ -26,14 +26,12 @@ def _render_targets(rows: list[JsonObject]) -> str:
     is deliverable by construction; the KIND column tells agents from users.
     """
 
-    headers = ["TARGET", "KIND", "STATUS", "hosted", "hostedBy"]
+    headers = ["TARGET", "KIND", "STATUS"]
     cells: list[list[str]] = [
         [
             str(row.get("targetUri", "?")),
             str(row.get("targetKind", "?")),
             str(row.get("status", "?")),
-            str(row["hosted"]).lower() if "hosted" in row else "-",
-            str(row.get("hostedBy") or "-"),
         ]
         for row in rows
     ]

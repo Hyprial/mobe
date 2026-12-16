@@ -384,7 +384,7 @@ def test_a_worker_caller_cannot_change_the_machine_default(
 def foreign_provider_app(tmp_path: Path) -> DaemonApplication:
     app = _provider_application(tmp_path, foreign=True)
     foreign = app.agents.require("foreign")
-    assert foreign.owner != app.owner and foreign.hosted_by is None
+    assert foreign.owner != app.owner
     return app
 
 

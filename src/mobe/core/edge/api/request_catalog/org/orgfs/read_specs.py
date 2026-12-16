@@ -24,7 +24,7 @@ from .wire import (
     CHANGE_EVENT,
     MEMBER,
     NODE,
-    ORG_CONTEXT_ERRORS,
+    SESSION_ERRORS,
     READ_ERRORS,
     SESSION_PROPERTIES,
     SPACE,
@@ -260,10 +260,7 @@ def _spec(
     )
 
 
-#: The application enforces org-context on exactly these reads.  The session
-#: fence can also answer STALE_SESSION / SESSION_SUPERSEDED before the grant
-#: check, so those two are declared here rather than on every orgfs method.
-_ORG_CONTEXT_READ_ERRORS = READ_ERRORS + ORG_CONTEXT_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
+_ORG_CONTEXT_READ_ERRORS = READ_ERRORS + SESSION_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 _SPACE_READ_ERRORS = READ_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 
 ORGFS_SPACES_SPEC = _spec("orgfs.spaces", _SPACES_PARAMS, _SPACES_RESULT)

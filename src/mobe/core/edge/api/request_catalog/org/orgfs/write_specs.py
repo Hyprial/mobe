@@ -31,7 +31,6 @@ from .wire import (
     MEMBER,
     NODE,
     LAYOUT_UNSUPPORTED_ERRORS,
-    ORG_CONTEXT_ERRORS,
     ORG_SPACE_MEMBERSHIP_ERRORS,
     PATH_ERRORS,
     PURGE_ERRORS,
@@ -296,7 +295,7 @@ ORGFS_EXPORT_SPEC = _write_spec(
     _EXPORT_PARAMS,
     NODE,
     # The path policy authenticates ``from`` (address admission).
-    errors=PATH_ERRORS + ORG_CONTEXT_ERRORS + LAYOUT_UNSUPPORTED_ERRORS + (AGENT_ADDRESS_RETIRED_ERROR,),
+    errors=PATH_ERRORS + SESSION_ERRORS + LAYOUT_UNSUPPORTED_ERRORS + (AGENT_ADDRESS_RETIRED_ERROR,),
     identity=IdentityBinding("local-owner-selector", "from"),
 )
 ORGFS_IMPORT_SPEC = _write_spec(

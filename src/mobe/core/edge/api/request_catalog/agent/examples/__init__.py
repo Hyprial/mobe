@@ -84,8 +84,6 @@ _AGENT_ROW = {
     "lastSessionId": None,
     "lastActiveAtMs": None,
     "createdAtMs": 1760000000000,
-    "hosted": False,
-    "hostedBy": None,
     "activityHints": {
         "createdAtMs": 1760000000000,
         "hasLastSessionId": False,

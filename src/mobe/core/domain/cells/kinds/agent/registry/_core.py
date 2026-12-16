@@ -14,6 +14,7 @@ from ._base import (
     ACTOR_NAME_PATTERN,
     Agent,
     AgentError,
+    RetiredHostingError,
     AgentNotFoundError,
     InvalidAgentNameError,
     _MAX_ACTOR_NAME_LENGTH,
@@ -361,6 +362,8 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
         name = self.local_actor(actor)
         return False if name is None else self.exists(name)
     def _row_agent(self, row: sqlite3.Row) -> Agent:
+        if row["hosted_by"] is not None:
+            raise RetiredHostingError(f"agent {row['actor']!r} has a retired hosting authority")
         # Fail closed on a blank token instead of stringifying it: ``str(None)``
         # is ``"None"``, and a ``"None"`` agent facing a ``"None"`` grant row
         # would make the incarnation fence constant-true.  The schema (new or
@@ -397,7 +400,6 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
                 else int(row["last_active_at_ms"])
             ),
             created_at_ms=int(row["created_at_ms"]),
-            hosted_by=row["hosted_by"],
             display_name=row["display_name"],
         )
     def _import_legacy_files(self, directory: Path) -> None:
@@ -422,10 +424,6 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
                 )
             except (OSError, ValueError, AgentError):
                 continue  # unreadable: keep the file, import the rest
-            if record.hosted_by is not None:
-                # Legacy configuration is not a hosting authorization source.
-                # Leave it untouched, exactly as an invalid legacy record.
-                continue
             with self._lock:
                 exists = (
                     self._db.execute(

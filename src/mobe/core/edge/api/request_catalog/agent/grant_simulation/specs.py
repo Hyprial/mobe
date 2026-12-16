@@ -11,7 +11,7 @@ def obj(properties, required):
 STRING = {'type': 'string'}
 NULL_STRING = {'type': ['string', 'null']}
 BOOL = {'type': 'boolean'}
-COMMON = {'caller': NULL_STRING, 'hosted': BOOL, 'unverified': BOOL}
+COMMON = {'caller': NULL_STRING, 'unverified': BOOL}
 CHECK_SCENARIO = obj({**COMMON, 'capability': STRING, 'resource': STRING,
                       'scope': {'type': 'array', 'items': STRING}, 'revision': {'type': 'integer'}, 'write': BOOL},
                      [*COMMON, 'capability', 'resource', 'scope', 'revision', 'write'])
@@ -25,9 +25,9 @@ VERDICT = obj({'allowed': BOOL, 'reason': STRING, 'capability': STRING, 'entryPo
 DECISION = obj({'allowed': BOOL, 'reason': STRING, 'capability': STRING, 'caller': NULL_STRING, 'target': STRING},
                ['allowed', 'reason', 'capability', 'caller', 'target'])
 ROW = obj({'target': STRING, 'seeActors': DECISION, 'sendTo': DECISION}, ['target', 'seeActors', 'sendTo'])
-VISIBILITY = obj({'caller': NULL_STRING, 'hosted': BOOL, 'verified': BOOL,
+VISIBILITY = obj({'caller': NULL_STRING, 'verified': BOOL,
                   'decisions': {'type': 'array', 'items': ROW}, 'visible': {'type': 'array', 'items': STRING}},
-                 ['caller', 'hosted', 'verified', 'decisions', 'visible'])
+                 ['caller', 'verified', 'decisions', 'visible'])
 
 
 def spec(name, scenario, result, errors):

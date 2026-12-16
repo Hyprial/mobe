@@ -144,8 +144,6 @@ def _require_targets(app, caller, targets):
     for target in targets:
         _require_deliverable_send_target(target)
     users = uid_recipients(targets)
-    if caller.via == "session":
-        app._enforce_send_to(app._visibility_identity(caller.sender), targets)
     return users
 
 

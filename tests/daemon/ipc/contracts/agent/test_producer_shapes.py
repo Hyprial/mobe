@@ -28,6 +28,7 @@ from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.daemon.lifecycle.process.manager.support import _spec
 
 _RETIRED_UNPRODUCED_KEYS = frozenset({"recoveryStatus", "recoveryError", "recoveryCleanup"})
+_REMOVED_HOSTING_KEYS = frozenset({"hosted", "hostedBy"})
 
 
 def _literal_dict_keys(function):
@@ -36,6 +37,24 @@ def _literal_dict_keys(function):
         key.value for node in ast.walk(tree) if isinstance(node, ast.Dict)
         for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)
     }
+
+
+def test_closed_agent_results_omit_hosting_fields():
+    from mobe.core.edge.api.request_catalog.agent.admin.specs import GET_SPEC
+    from mobe.core.edge.api.request_catalog.agent.lifecycle import AGENT_CREATE_SPEC
+    from mobe.core.edge.api.request_catalog.message.directory import TARGETS_SPEC
+
+    create = AGENT_CREATE_SPEC.result_schema["properties"]
+    for row in (
+        create["agent"],
+        create["resumeSnapshot"],
+        GET_SPEC.result_schema["properties"]["agent"],
+        AGENT_LIST_SPEC.result_schema["properties"]["agents"]["items"],
+        TARGETS_SPEC.result_schema["properties"]["targets"]["items"],
+    ):
+        assert row["additionalProperties"] is False
+        assert _REMOVED_HOSTING_KEYS.isdisjoint(row["properties"])
+        assert _REMOVED_HOSTING_KEYS.isdisjoint(row["required"])
 
 
 def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
@@ -67,12 +86,13 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     install_retained_user_agent(app)
     retained = app._handle_agent("agent.get", {"name": USER_AGENT_NAME})["agent"]
     assert retained["userAgent"] is True and retained["userActor"]
+    assert _REMOVED_HOSTING_KEYS.isdisjoint(retained)
     listed = app._handle_agent("agent.list", {"includeUserAgent": True})["agents"]
     assert [item["uri"] for item in listed] == [agent.uri]
     assert {"userAgent", "userActor"}.isdisjoint(listed[0])
     assert not produced & _RETIRED_UNPRODUCED_KEYS
+    assert _REMOVED_HOSTING_KEYS.isdisjoint(produced)
     assert produced | _RETIRED_UNPRODUCED_KEYS == set(row["properties"])
-    assert tuple(row["properties"]["hostedBy"]["enum"]) == (None,)
 
 
 def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(app):

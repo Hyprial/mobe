@@ -36,8 +36,6 @@ _TARGET = {
         "actor": _STRING,
         "status": _STRING,
         "deliverable": {"const": True},
-        "hosted": {"type": "boolean"},
-        "hostedBy": {"type": ["string", "null"]},
         # Local agent rows only: the stable a.<id> address and the registry
         # display name (falling back to the actor name).
         "agentId": {"type": ["string", "null"]},
@@ -106,13 +104,13 @@ TARGETS_EXAMPLES = MethodExampleSet(
                       params={"kind": "agent"}, result={"targets": [{
                           "targetKind": "agent", "targetUri": "agent:alice:node:reviewer",
                           "actor": "agent:alice:node:reviewer", "status": "online",
-                          "deliverable": True, "hosted": False, "hostedBy": None,
+                          "deliverable": True,
                           "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
                           "displayName": "reviewer",
                       }, {
                           "targetKind": "agent", "targetUri": "agent:alice:node:worker",
                           "actor": "agent:alice:node:worker", "status": "online",
-                          "deliverable": True, "hosted": False, "hostedBy": None,
+                          "deliverable": True,
                           "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                           "displayName": "worker",
                       }]}),
@@ -137,14 +135,14 @@ TARGETS_EXAMPLES = MethodExampleSet(
                           "targets": [{
                               "targetKind": "agent", "targetUri": "agent:alice:node:reviewer",
                               "actor": "agent:alice:node:reviewer", "status": "online",
-                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "deliverable": True,
                               "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
                               "displayName": "reviewer",
                               "orgs": ['group-12345678-1234-4234-8234-123456789abc', 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b', ],
                           }, {
                               "targetKind": "agent", "targetUri": "agent:alice:node:worker",
                               "actor": "agent:alice:node:worker", "status": "online",
-                              "deliverable": True, "hosted": False, "hostedBy": None,
+                              "deliverable": True,
                               "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
                               "displayName": "worker",
                               "orgs": ['group-12345678-1234-4234-8234-123456789abc', 'group-33345678-1234-4234-8234-123456789abc', 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b', ],

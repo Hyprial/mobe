@@ -407,8 +407,6 @@ def test_a_registered_agent_that_is_not_running_reports_offline(
             "actor": address(app, "foo"),
             "status": "offline",
             "deliverable": True,
-            "hosted": False,
-            "hostedBy": None,
             "displayName": "foo",
         }
     ]

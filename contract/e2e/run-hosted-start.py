@@ -209,9 +209,9 @@ class HostedPiScenario(base.Scenario):
                 assert row == identity, (row, identity)
                 ps = request(self.root / "state/daemon.sock", "ps", {})
                 target = next(x for x in self.cli("message", "targets")["targets"] if x["targetUri"] == expected)
-                assert target["hostedBy"] is None and target["status"] != "offline", target
+                assert {"hosted", "hostedBy"}.isdisjoint(target) and target["status"] != "offline", target
                 actor = next(x for x in ps["agents"] if x["uri"] == expected)
-                assert actor["hostedBy"] is None and actor["status"] != "offline", actor
+                assert {"hosted", "hostedBy"}.isdisjoint(actor) and actor["status"] != "offline", actor
                 base.write_json(self.root / f"identity-{turn}.json", {"row": row, "target": target, "psAgent": actor})
             answer = self.cli("agent", "start", "pi", "--name", "worker", "--headless", "--cwd", str(workspace),
                               "--provider", LOOPBACK_PROVIDER, "--model", LOOPBACK_MODEL, "--approve")

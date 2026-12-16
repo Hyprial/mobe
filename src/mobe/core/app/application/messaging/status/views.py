@@ -17,9 +17,6 @@ from mobe.core.app.configuration.identity import (
     classify_target_identity,
     normalize_agent_recipient,
 )
-from mobe.identity import (
-    visible_targets,
-)
 from mobe.kernel import (
     TARGET_KIND_AGENT,
     TARGET_KIND_HOST,
@@ -622,8 +619,6 @@ class _StatusViewsMixin:
                     agent = local_agents.get(actor)
                     if agent is not None:
                         rows[actor].update(
-                            hosted=agent.hosted_by is not None,
-                            hostedBy=agent.hosted_by,
                             agentId=agent.to_json()["agentId"],
                             displayName=agent.display,
                         )
@@ -653,20 +648,14 @@ class _StatusViewsMixin:
         targets = [rows[uri] for uri in sorted(rows)]
         if kind is not None:
             targets = [item for item in targets if item["targetKind"] == kind]
-        caller = self._visibility_caller(params)
-        if caller is not None and caller.hosted:
-            targets = visible_targets(
-                targets,
-                caller=caller,
-                grants=self._visibility_grants(caller.uri),
-            )
+        if "sessionRef" in params:
+            self._mcp_actor(params)
         return {
             "targets": targets,
             **(
                 {"orgDirectoryStatus": chat_directory["orgDirectoryStatus"]}
                 if kind in (None, TARGET_KIND_AGENT)
                 and chat_directory["orgDirectoryStatus"]
-                and (caller is None or not caller.hosted)
                 else {}
             ),
         }

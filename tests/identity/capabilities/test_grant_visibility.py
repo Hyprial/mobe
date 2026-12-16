@@ -39,19 +39,19 @@ def test_host_local_operator_is_unrestricted() -> None:
     assert may_send(OTHER).allowed is True
 
 
-def test_hosted_caller_without_a_grant_sees_only_itself() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+def test_caller_without_a_grant_sees_only_itself() -> None:
+    caller = CallerIdentity(VISITOR)
     visible = visible_targets(_rows(SELF, OTHER, OWNER), caller=caller)
 
     assert [row["targetUri"] for row in visible] == [SELF]
 
     denied = may_send(OTHER, caller=caller)
     assert denied.allowed is False
-    assert "only itself" in denied.reason
+    assert "no send-to grant" in denied.reason
 
 
 def test_an_unverified_caller_gets_nothing() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True, verified=False)
+    caller = CallerIdentity(VISITOR, verified=False)
 
     decision = explain_target(SELF, capability=SEE_ACTORS, caller=caller)
     assert decision.allowed is False
@@ -60,7 +60,7 @@ def test_an_unverified_caller_gets_nothing() -> None:
 
 
 def test_see_actors_grant_expands_the_visible_set() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     grant = GrantRecord(
         actor=VISITOR, capability=SEE_ACTORS, scope=json.dumps([OTHER]), revision=2
     )
@@ -71,7 +71,7 @@ def test_see_actors_grant_expands_the_visible_set() -> None:
 
 
 def test_send_to_is_separate_from_see_actors() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     see = GrantRecord(actor=VISITOR, capability=SEE_ACTORS, scope=json.dumps([OTHER]))
 
     assert may_send(OTHER, caller=caller, grants=[see]).allowed is False
@@ -81,7 +81,7 @@ def test_send_to_is_separate_from_see_actors() -> None:
 
 
 def test_another_actors_grant_does_not_leak() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     someone_else = GrantRecord(
         actor=OTHER, capability=SEE_ACTORS, scope=json.dumps([OWNER])
     )
@@ -92,7 +92,7 @@ def test_another_actors_grant_does_not_leak() -> None:
 
 
 def test_withdrawal_takes_effect_on_the_next_call() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     grant = GrantRecord(actor=VISITOR, capability=SEND_TO, scope=json.dumps([OWNER]))
 
     assert may_send(OWNER, caller=caller, grants=[grant]).allowed is True
@@ -103,7 +103,7 @@ def test_withdrawal_takes_effect_on_the_next_call() -> None:
 
 
 def test_revision_is_reported_in_the_reason() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     grant = GrantRecord(
         actor=VISITOR, capability=SEE_ACTORS, scope=json.dumps([OTHER]), revision=7
     )
@@ -136,7 +136,7 @@ def test_visible_targets_requires_a_uri_key() -> None:
 
 
 def test_decision_serialises_for_audit() -> None:
-    caller = CallerIdentity(VISITOR, hosted=True)
+    caller = CallerIdentity(VISITOR)
     payload = may_send(OTHER, caller=caller).as_dict()
     assert payload["allowed"] is False
     assert payload["capability"] == SEND_TO
@@ -156,7 +156,7 @@ def test_cli_visibility_audit(online) -> None:
 
     runner = CliRunner()
 
-    hosted = runner.invoke(
+    denied = runner.invoke(
         cli.app,
         [
             "agent",
@@ -165,7 +165,6 @@ def test_cli_visibility_audit(online) -> None:
             "visibility",
             "--caller",
             VISITOR,
-            "--hosted",
             "--target",
             SELF,
             "--target",
@@ -173,8 +172,9 @@ def test_cli_visibility_audit(online) -> None:
             "--json",
         ],
     )
-    assert hosted.exit_code == 0, hosted.output
-    body = _json.loads(hosted.stdout)
+    assert denied.exit_code == 0, denied.output
+    body = _json.loads(denied.stdout)
+    assert "hosted" not in body
     assert body["visible"] == [SELF]
     decisions = {entry["target"]: entry for entry in body["decisions"]}
     assert decisions[OTHER]["seeActors"]["allowed"] is False
@@ -200,7 +200,6 @@ def test_cli_visibility_audit_applies_grants_and_the_operator_exemption(online) 
             "visibility",
             "--caller",
             VISITOR,
-            "--hosted",
             "--see-actors",
             _json.dumps([OTHER]),
             "--send-to",
@@ -216,6 +215,7 @@ def test_cli_visibility_audit_applies_grants_and_the_operator_exemption(online) 
     )
     assert granted.exit_code == 0, granted.output
     body = _json.loads(granted.stdout)
+    assert "hosted" not in body
     assert body["visible"] == [SELF, OTHER]
     decisions = {entry["target"]: entry for entry in body["decisions"]}
     assert decisions[OWNER]["seeActors"]["allowed"] is False
