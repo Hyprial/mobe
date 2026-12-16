@@ -50,3 +50,25 @@ def test_only_safe_fields_are_marked_for_http():
     for view in (results["service.grant"]["grant"], grants["granted"]["items"], grants["received"]["items"]):
         endpoint = view["properties"]["service"]["anyOf"][1]
         assert endpoint["properties"]["note"]["x-mobe-http-forbidden"] is True
+
+
+def test_gateway_examples_share_one_endpoint_and_mapping():
+    from mobe.core.edge.api.request_catalog.network.examples import NETWORK_EXAMPLES
+
+    cases = {
+        examples.method: example_to_json(next(case for case in examples.cases if case.kind == "success"))
+        for examples in (*NETWORK_EXAMPLES, *SERVICE_EXAMPLES)
+    }
+    discovered = cases["network.modelGateway"]["result"]
+    exposed = cases["network.expose"]["result"]["exposure"]
+    granted = cases["service.grant"]["result"]["grant"]
+    listed = cases["service.grants"]["result"]
+    assert discovered["exposurePort"] == exposed["port"] == granted["service"]["port"]
+    assert cases["network.exposures"]["result"]["exposures"] == [exposed]
+    assert listed["granted"] == [granted]
+    received = listed["received"][0]
+    mapping = cases["service.connect"]["result"]["service"]
+    assert received["serviceName"] == mapping["name"] == cases["service.guide"]["result"]["entry"]["name"]
+    assert cases["service.disconnect"]["params"]["name"] == mapping["name"]
+    assert cases["service.list"]["result"]["services"] == [mapping]
+    assert cases["service.revoke"]["params"]["grantId"] == granted["grantId"]

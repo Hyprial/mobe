@@ -19084,7 +19084,7 @@
         "additionalProperties": false,
         "examples": [
           {
-            "name": "subapi"
+            "name": "magpie"
           },
           {
             "name": "missing"
@@ -19122,14 +19122,14 @@
           "kind": "success",
           "name": "success",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           },
           "result": {
             "safeGuide": "Use local port 18080 while the mapping is listening.",
             "service": {
               "errorCode": null,
               "localPort": 18080,
-              "name": "subapi",
+              "name": "magpie",
               "state": "listening"
             }
           }
@@ -19164,13 +19164,13 @@
         "additionalProperties": false,
         "examples": [
           {
-            "name": "subapi"
+            "name": "magpie"
           },
           {
-            "name": "subapi"
+            "name": "magpie"
           },
           {
-            "name": "subapi"
+            "name": "magpie"
           }
         ],
         "properties": {
@@ -19203,10 +19203,10 @@
           "kind": "success",
           "name": "success",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           },
           "result": {
-            "name": "subapi",
+            "name": "magpie",
             "removed": true
           }
         },
@@ -19225,11 +19225,11 @@
           "kind": "empty",
           "name": "empty",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           },
           "reason": "No matching mapping exists.",
           "result": {
-            "name": "subapi",
+            "name": "magpie",
             "removed": false
           }
         },
@@ -19242,7 +19242,7 @@
           "kind": "domain-error",
           "name": "domain-error",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           }
         }
       ]
@@ -19256,7 +19256,7 @@
             "device": "bob/device-b",
             "name": "magpie",
             "org": "group-acme",
-            "port": 8447,
+            "port": 8443,
             "protocol": "http"
           },
           {
@@ -19329,7 +19329,7 @@
             "device": "bob/device-b",
             "name": "magpie",
             "org": "group-acme",
-            "port": 8447,
+            "port": 8443,
             "protocol": "http"
           },
           "result": {
@@ -19351,7 +19351,7 @@
                 "deviceId": "device-a",
                 "kind": "model-gateway",
                 "name": "magpie",
-                "port": 8447,
+                "port": 8443,
                 "protocol": "http"
               },
               "updatedAtMs": null
@@ -19371,7 +19371,7 @@
             "device": "@members",
             "extra": true,
             "org": "group-acme",
-            "port": 8447
+            "port": 8443
           }
         },
         {
@@ -19397,7 +19397,7 @@
         "examples": [
           {
             "org": "group-acme",
-            "port": 8447
+            "port": 8443
           },
           {
             "org": "group-acme"
@@ -19443,7 +19443,7 @@
           "name": "success",
           "params": {
             "org": "group-acme",
-            "port": 8447
+            "port": 8443
           },
           "result": {
             "documentCount": {
@@ -19469,7 +19469,7 @@
                   "deviceId": "device-a",
                   "kind": "model-gateway",
                   "name": "magpie",
-                  "port": 8447,
+                  "port": 8443,
                   "protocol": "http"
                 },
                 "updatedAtMs": null
@@ -19498,7 +19498,7 @@
                   "deviceId": "device-a",
                   "kind": "model-gateway",
                   "name": "magpie",
-                  "port": 8447,
+                  "port": 8443,
                   "protocol": "http"
                 },
                 "serviceName": "magpie",
@@ -19560,7 +19560,7 @@
         "additionalProperties": false,
         "examples": [
           {
-            "name": "subapi"
+            "name": "magpie"
           },
           {
             "name": "missing"
@@ -19598,12 +19598,12 @@
           "kind": "success",
           "name": "success",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           },
           "result": {
             "entry": {
               "localPort": 18080,
-              "name": "subapi"
+              "name": "magpie"
             },
             "safeGuide": "Connect the service, then use the assigned local port.",
             "source": "discovery"
@@ -19666,7 +19666,7 @@
               {
                 "errorCode": null,
                 "localPort": 18080,
-                "name": "subapi",
+                "name": "magpie",
                 "state": "listening"
               }
             ]
@@ -19681,7 +19681,7 @@
           "kind": "invalid-params",
           "name": "invalid-params",
           "params": {
-            "name": "subapi"
+            "name": "magpie"
           }
         },
         {
