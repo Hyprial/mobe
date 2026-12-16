@@ -453,6 +453,45 @@ def process_cpu_sample(pid: int) -> tuple[str, float] | None:
     return None
 
 
+def sample_process_table() -> dict[int, tuple[int, float, int, float, float]]:
+    """Map PID to parent PID, CPU percent, resident KiB, CPU seconds, and elapsed seconds."""
+    if sys.platform == "win32":
+        from mobe.kernel.impl.manysys.process.windows_process import windows_sample_process_table
+
+        return windows_sample_process_table()
+
+    try:
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,ppid=,etime=,%cpu=,rss=,time="],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if result.returncode != 0:
+        return {}
+    table: dict[int, tuple[int, float, int, float, float]] = {}
+    for line in result.stdout.splitlines():
+        fields = line.split(None, 5)
+        if len(fields) != 6:
+            continue
+        try:
+            pid = int(fields[0])
+            ppid = int(fields[1])
+            cpu_percent = float(fields[3])
+            rss_kb = int(fields[4])
+        except ValueError:
+            continue
+        elapsed_seconds = _parse_ps_cputime(fields[2])
+        cpu_seconds = _parse_ps_cputime(fields[5])
+        if elapsed_seconds is None or cpu_seconds is None:
+            continue
+        table[pid] = (ppid, cpu_percent, rss_kb, cpu_seconds, elapsed_seconds)
+    return table
+
+
 def _ps_utc_process_identity(pid: int) -> str | None:
     env = {"PATH": os.defpath, "TZ": "UTC0", "LC_ALL": "C"}
     try:

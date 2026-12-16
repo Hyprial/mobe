@@ -8,6 +8,42 @@ export interface ComposerDrafts {
   readonly recapDrafts: Readonly<Record<string, RecapDraft | undefined>>;
 }
 
+export class DirectDrafts {
+  private pending = new Map<string, Set<string>>();
+  private saved = new Map<string, { text: string; recap?: RecapDraft }>();
+
+  create(peer: string): string {
+    const id = crypto.randomUUID();
+    const ids = this.pending.get(peer) ?? new Set<string>();
+    ids.add(id);
+    this.pending.set(peer, ids);
+    return id;
+  }
+
+  ids(peer: string) {
+    return [...(this.pending.get(peer) ?? [])];
+  }
+
+  listed(peer: string, id: string) {
+    this.pending.get(peer)?.delete(id);
+  }
+
+  switchTo(state: ComposerDrafts, peer: string, from: string | null, to: string | null): Partial<ComposerDrafts> {
+    if (from === to) return {};
+    const key = (id: string | null) => JSON.stringify([peer, id]);
+    const text = state.drafts[peer] ?? '';
+    const recap = state.recapDrafts[peer];
+    if (text || recap) this.saved.set(key(from), { text, recap });
+    else this.saved.delete(key(from));
+    const restore = this.saved.get(key(to));
+    this.saved.delete(key(to));
+    return {
+      drafts: { ...state.drafts, [peer]: restore?.text ?? '' },
+      recapDrafts: { ...state.recapDrafts, [peer]: restore?.recap },
+    };
+  }
+}
+
 export function clearAcceptedDraft(current: ComposerDrafts, submitted: ComposerDrafts, id: string): Partial<ComposerDrafts> {
   if (current.drafts[id] !== submitted.drafts[id] || current.recapDrafts[id] !== submitted.recapDrafts[id]) return {};
   return {

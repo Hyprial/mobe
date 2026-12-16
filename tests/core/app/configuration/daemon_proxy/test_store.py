@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -16,7 +19,14 @@ from mobe.core.app.configuration.daemon_proxy.store import (
     RevisionConflict,
     StoreUnavailable,
 )
-from mobe.kernel import ProcessFileLock, secure_private_directory
+from mobe.kernel import (
+    ProcessFileLock,
+    inspect_private_file,
+    secure_private_directory,
+    write_private_file_atomic,
+)
+from mobe.kernel.impl.manysys.fs import private_access
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def _normalize(mode: object, endpoint: object, no_proxy: object) -> tuple[str, str | None, list[str]]:
@@ -51,10 +61,9 @@ def _home(tmp_path: Path, name: str = "home") -> Path:
     return secure_private_directory(tmp_path / name, create=True, mode=0o700)
 
 
-def _write_raw(home: Path, payload: bytes, *, mode: int = 0o600) -> Path:
+def _write_raw(home: Path, payload: bytes) -> Path:
     path = home / "daemon-proxy.json"
-    path.write_bytes(payload)
-    os.chmod(path, mode)
+    write_private_file_atomic(path, payload)
     return path
 
 
@@ -78,7 +87,7 @@ def test_missing_defaults_and_home_isolation(tmp_path: Path) -> None:
         "endpoint": "http://localhost:8080",
         "noProxy": ["localhost", ".example.test"],
     }
-    assert (home_a / "daemon-proxy.json").stat().st_mode & 0o777 == 0o600
+    inspect_private_file(home_a / "daemon-proxy.json", mode=0o600)
     assert store_a.read() == saved
     assert store_b.read()["revision"] == 0 and not (home_b / "daemon-proxy.json").exists()
 
@@ -176,7 +185,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     (broken_file / "daemon-proxy.json").symlink_to(tmp_path / "missing-target")
     os.link(target, hard_file / "daemon-proxy.json")
     loose_file = _home(tmp_path, "h4")
-    _write_raw(loose_file, valid, mode=0o644)
+    make_nonprivate(_write_raw(loose_file, valid))
 
     sym_home = tmp_path / "sym-home"
     sym_home.symlink_to(_home(tmp_path, "real-home"))
@@ -184,9 +193,8 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     _home(parent_dir, "nested-home")
     sym_parent = tmp_path / "sym-parent"
     sym_parent.symlink_to(parent_dir)
-    loose_home = tmp_path / "loose-home"
-    loose_home.mkdir(mode=0o755)
-    os.chmod(loose_home, 0o755)
+    loose_home = _home(tmp_path, "loose-home")
+    make_nonprivate(loose_home)
 
     for bad_home in (sym_file, broken_file, hard_file, loose_file, sym_home, sym_parent / "nested-home", loose_home, tmp_path / "missing"):
         with pytest.raises(StoreUnavailable):
@@ -195,7 +203,7 @@ def test_reject_insecure_links_and_permissions(tmp_path: Path) -> None:
     lock_sym, lock_perm = _home(tmp_path, "h5"), _home(tmp_path, "h6")
     (lock_sym / ".daemon-proxy.lock").symlink_to(target)
     (lock_perm / ".daemon-proxy.lock").write_bytes(b"")
-    os.chmod(lock_perm / ".daemon-proxy.lock", 0o644)
+    make_nonprivate(lock_perm / ".daemon-proxy.lock")
     for bad_lock_home in (lock_sym, lock_perm):
         with pytest.raises(StoreUnavailable):
             ProxyStore(bad_lock_home, normalize=_normalize).set(expected_revision=0, mode="off", no_proxy=[])
@@ -251,3 +259,153 @@ def test_outcome_unknown_on_uncertain_commit(tmp_path: Path, monkeypatch: pytest
         store.set(expected_revision=0, mode="off", no_proxy=[])
     assert "secret-sentinel" not in str(err.value)
     assert store.read() == {"version": 1, "revision": 1, "mode": "off", "noProxy": []}
+
+
+def test_lock_is_private_before_first_acquire_and_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    path = home / ".daemon-proxy.lock"
+    store = ProxyStore(home, normalize=_normalize)
+    acquire = ProcessFileLock.acquire
+    locks = []
+
+    def acquire_existing(self, *args, **kwargs):
+        locks.append(inspect_private_file(self.path))
+        return acquire(self, *args, **kwargs)
+
+    monkeypatch.setattr(ProcessFileLock, "acquire", acquire_existing)
+    store.set(expected_revision=0, mode="off", no_proxy=[])
+    store.set(expected_revision=1, mode="auto", no_proxy=[])
+    assert len(locks) == 2
+    assert all(os.path.samestat(meta, inspect_private_file(path)) for meta in locks)
+
+
+def test_lock_replaced_before_acquisition_is_refused_and_released(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    path = home / ".daemon-proxy.lock"
+    store = ProxyStore(home, normalize=_normalize)
+    store.set(expected_revision=0, mode="off", no_proxy=[])
+    acquire = ProcessFileLock.acquire
+
+    def swap(self, *args, **kwargs):
+        path.rename(home / "previous")
+        write_private_file_atomic(path, b"", exclusive=True)
+        return acquire(self, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ProcessFileLock, "acquire", swap)
+        with pytest.raises(StoreUnavailable):
+            store.set(expected_revision=1, mode="auto", no_proxy=[])
+    assert store.read()["revision"] == 1
+    assert ProcessFileLock(path).probe() == "free"
+    assert store.set(expected_revision=1, mode="auto", no_proxy=[])["revision"] == 2
+
+
+def test_other_process_cannot_acquire_the_lock_during_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    path = home / ".daemon-proxy.lock"
+    store = ProxyStore(home, normalize=_normalize)
+    write = store_module.write_private_file_atomic
+    probes = []
+
+    def check_lock(target, *args, **kwargs):
+        if target == home / "daemon-proxy.json":
+            result = subprocess.run(
+                [sys.executable, "-c",
+                 "from pathlib import Path\nimport sys\nfrom mobe.kernel import ProcessFileLock\n"
+                 "print(ProcessFileLock(Path(sys.argv[1])).probe())", str(path)],
+                check=True, capture_output=True, text=True, timeout=30,
+            )
+            probes.append(result.stdout.strip())
+        return write(target, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "write_private_file_atomic", check_lock)
+    store.set(expected_revision=0, mode="off", no_proxy=[])
+    assert probes == ["held"]
+    assert ProcessFileLock(path).probe() == "free"
+
+
+def test_two_creators_contend_on_one_private_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    lock_path = home / ".daemon-proxy.lock"
+    barrier = threading.Barrier(2)
+    observed = []
+    inspect = private_access.inspect_private_file
+
+    def race(path, **kwargs):
+        try:
+            meta = inspect(path, **kwargs)
+        except FileNotFoundError:
+            if path == lock_path:
+                barrier.wait(timeout=5)
+            raise
+        if path == lock_path:
+            observed.append(meta)
+        return meta
+
+    def write():
+        store = ProxyStore(home, normalize=_normalize)
+        try:
+            saved = store.set(expected_revision=0, mode="off", no_proxy=[])
+            return "saved", saved["revision"]
+        except RevisionConflict as exc:
+            return "conflict", exc.current_revision
+
+    monkeypatch.setattr(private_access, "inspect_private_file", race)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(write) for _ in range(2)]
+        assert {future.result(timeout=10) for future in futures} == {("saved", 1), ("conflict", 1)}
+    assert len(observed) == 2
+    assert all(os.path.samestat(item, inspect(lock_path)) for item in observed)
+
+
+def test_first_lock_is_hardened_even_without_inherited_access(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    program = """
+import sys
+from pathlib import Path
+from mobe.core.app.configuration.daemon_proxy.store import ProxyStore
+from mobe.kernel import apply_private_umask, inspect_private_file
+home = Path(sys.argv[1])
+apply_private_umask(0o600)
+store = ProxyStore(home, normalize=lambda mode, endpoint, excludes: (mode, endpoint, list(excludes)))
+store.set(expected_revision=0, mode="auto", no_proxy=[])
+inspect_private_file(home / ".daemon-proxy.lock")
+"""
+    subprocess.run([sys.executable, "-c", program, str(home)], check=True, timeout=30)
+    assert not (home / "daemon-proxy.json").exists()
+
+
+def test_lock_creation_race_never_repairs_a_foreign_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    lock_path = home / ".daemon-proxy.lock"
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"preserve")
+    make_nonprivate(target)
+    inspect = private_access.inspect_private_file
+
+    def insert_link(path, **kwargs):
+        try:
+            return inspect(path, **kwargs)
+        except FileNotFoundError:
+            assert path == lock_path
+            os.link(target, path)
+            raise
+
+    monkeypatch.setattr(private_access, "inspect_private_file", insert_link)
+    with pytest.raises(StoreUnavailable):
+        ProxyStore(home, normalize=_normalize).set(expected_revision=0, mode="off", no_proxy=[])
+    lock_path.unlink()
+    assert target.read_bytes() == b"preserve"
+    with pytest.raises(private_access.PrivateAccessUnsupported):
+        inspect(target)

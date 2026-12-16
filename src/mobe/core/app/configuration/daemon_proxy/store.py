@@ -28,6 +28,7 @@ from mobe.kernel import (
     configured_mobe_home,
     inspect_private_file,
     is_directory_link,
+    prepare_private_lock_file,
     read_private_file,
     secure_private_directory,
     write_private_file_atomic,
@@ -231,17 +232,16 @@ class ProxyStore:
     def _locked(self, home: Path) -> Iterator[None]:
         lock_path = home / LOCK_FILENAME
         try:
-            try:
-                inspect_private_file(lock_path, mode=0o600)
-            except FileNotFoundError:
-                pass
+            before = prepare_private_lock_file(lock_path)
             lock = ProcessFileLock(lock_path, mode=0o600)
             lock.acquire(timeout=self._lock_timeout)
         except (FileLockBusy, OSError, PrivateAccessUnsupported, RuntimeError):
             raise StoreUnavailable("daemon proxy lock is unavailable") from None
         try:
             try:
-                inspect_private_file(lock_path, mode=0o600)
+                after = inspect_private_file(lock_path, mode=0o600)
+                if not os.path.samestat(before, after):
+                    raise StoreUnavailable("daemon proxy lock is unavailable")
             except (OSError, PrivateAccessUnsupported):
                 raise StoreUnavailable("daemon proxy lock is unavailable") from None
             yield

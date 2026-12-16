@@ -498,6 +498,62 @@ describe('ChatView renders its model', () => {
 });
 
 describe('useChatController', () => {
+  it('does not reuse the default conversation when an old draft route has expired', async () => {
+    const { capabilities, calls } = world();
+    const route = { targetUri: WORKER, draftId: 'expired' };
+    open(capabilities, route);
+    expect(await screen.findByText('这份对话草稿已失效，请从对象重新打开。')).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(calls.history).toHaveLength(0);
+  });
+
+  it('keeps new Agent conversations separate from the default conversation and preserves drafts', async () => {
+    const { capabilities, calls } = world();
+    const { navigate, rerender } = open(capabilities, { conversationId: DOCUMENT });
+    const first = await screen.findByRole('tab', { name: /Worker/ });
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '原草稿' } });
+    fireEvent.click(screen.getByRole('button', { name: '与 Worker 新建对话' }));
+    const fresh = navigate.mock.lastCall![0];
+    expect(fresh).toMatchObject({ page: 'chat', targetUri: WORKER, draftId: expect.any(String) });
+    rerender(<Harness capabilities={capabilities} route={fresh} navigate={navigate} />);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue(''));
+    expect(screen.getByRole('tab', { selected: true })).toHaveTextContent('Worker');
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '另一份' } });
+    fireEvent.click(screen.getByRole('tab', { name: first.textContent! }));
+    expect(navigate).toHaveBeenLastCalledWith({ page: 'chat', conversationId: DOCUMENT });
+    rerender(<Harness capabilities={capabilities} route={{ conversationId: DOCUMENT }} navigate={navigate} />);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('原草稿'));
+    fireEvent.click(screen.getByRole('tab', { name: /新对话/ }));
+    rerender(<Harness capabilities={capabilities} route={navigate.mock.lastCall![0]} navigate={navigate} />);
+    await waitFor(() => expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('另一份'));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.sent[0]).toMatchObject({ to: [WORKER], conversationId: fresh.draftId, message: '另一份' }));
+    expect(fresh.draftId).not.toEqual(SEND_ID);
+  });
+
+  it('opens a title dialog only when creation inside a group is provided', () => {
+    const subject: ChatSubjectModel = { kind: 'group', id: GROUP, title: '项目群',
+      avatar: { kind: 'group', name: '项目群', members: [] }, panel: null };
+    const model = chatViewModel({ subject, now: NOW });
+    const create = vi.fn(() => new Promise<boolean>(() => {}));
+    render(<ChatView model={model} actions={{ onOpenReference: vi.fn(), onDraftChange: vi.fn(),
+      tabs: { items: [{ id: GROUP, label: subject.title }], selected: GROUP, select: vi.fn(), create } }} />);
+    fireEvent.click(screen.getByRole('button', { name: '在 项目群 新建对话' }));
+    expect(screen.getByRole('button', { name: '创建对话' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox', { name: '对话标题' }), { target: { value: '  进度  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建对话' }));
+    expect(create).toHaveBeenCalledWith('进度');
+  });
+
+  it('does not create a second group when the group has no conversation API', async () => {
+    const { capabilities, calls } = world();
+    open(capabilities, { conversationId: GROUP });
+    expect(await screen.findByRole('tab', { name: /项目群/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: /在 项目群 新建对话/ })).toBeDisabled();
+    expect(screen.getByText('待实现')).toBeVisible();
+    expect(calls.posts).toHaveLength(0);
+  });
+
   it('offers no object panel for a target without an agent id instead of inferring one from the address', async () => {
     const { capabilities } = world();
     const anonymous: GuiCapabilities = { ...capabilities, chatTargets: async () => [{

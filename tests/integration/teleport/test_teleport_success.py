@@ -71,7 +71,7 @@ def _assert_moved(pair: Pair, worker: Worker, before: dict[str, str],
         (landed / "state" / "sessions" / "claude").glob(f"*/{transcript_name}")
     )
     assert len(landed_transcripts) == 1, landed_transcripts
-    source_relative = str(worker.transcript.relative_to(worker.home))
+    source_relative = worker.transcript.relative_to(worker.home).as_posix()
     assert tree_digest(landed_transcripts[0].parent)[transcript_name] == before[
         source_relative
     ]

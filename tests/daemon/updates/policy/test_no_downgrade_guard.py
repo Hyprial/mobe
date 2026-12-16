@@ -91,9 +91,12 @@ def test_a_rebuilt_nightly_with_the_same_public_version_is_an_upgrade() -> None:
         _decide("0.5.5.6+g940c665", "0.5.5.6+gabcdef0", receipt_sha="e" * 64, offered_sha="f" * 64)
         == updates.DECISION_UPGRADE
     )
+
+
+def test_same_full_version_does_not_reinstall_on_digest_change() -> None:
     assert (
         _decide("0.5.5.6+g940c665", "0.5.5.6+g940c665", receipt_sha="e" * 64, offered_sha="f" * 64)
-        == updates.DECISION_UPGRADE
+        == updates.DECISION_CURRENT
     )
 
 

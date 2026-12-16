@@ -1,29 +1,9 @@
 /**
  * Decision record (ordinary connected chat controller, 2026-11-05)
-- Abandoning the tab-local key is a tab-level action, so it must clear every
-  target's state that the key produced, not only the selected target's (#2475
-  cross-target review). A tab keeps one key, so `unknown` on any target and the
-  `pending-operation` refusal on any other target both belong to that key; the
-  owner can click the page-level row while another target is selected. Leaving
-  them behind permanently disabled that target's composer after the key was
-  gone, and there was no longer any control able to clear it.
-- A recovery result belongs to the target that dispatched the key, never to the
-  target that happens to be selected when a late answer arrives. `pendingOwner`
-  records that target while the tab holds the key; `recover()` projects onto it
-  (or onto the conversation the daemon names) and otherwise only at page level, so
-  switching targets while a lookup is in flight cannot attribute A's result to B.
-- The same ChatView renders every composition. Without a target directory,
-  a listed direct conversation can send to its canonical agent peer using the
-  listed send id. Only the target directory enables starting a conversation.
-- Method wiring, in the order the page needs it:
-  `targets` (authoritative chat-object directory; membership, kind and
-  deliverable flag; the label is the row's displayName, otherwise the full
-  targetUri), `conversations.list` (paged participant-scoped directory; a
-  head names the document id and the send id), `message.query` inbox+outbox
-  (additional discovery of send ids), `conversations.history` (the
-  conversation document, only for a document this directory listed),
-  `message.send` and `message.send.key_lookup` through the frozen ChatSendApi
-  adapter.
+- A single tab-local recovery key belongs to the sending target across selections.
+  Abandoning it releases every affected target. Unknown sends are never replayed.
+- Only an eligible target can start an explicit conversation. Per-connection drafts
+  use the send id until the daemon supplies a document id.
 - The chat reads the conversation document (slice G1, 2026-11-18). An entry
   keeps two ids: `conversationId`, the id `message.send` takes and the value
   of the session selector, and `documentId`, the `c.` id `conversations.history`
@@ -146,11 +126,11 @@ import {
   isChatSendMethodRefused,
   type ChatSendApi,
 } from './daemon-api';
-import { historyBlockMetadata, type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
+import { type ConversationHead, type ConversationKind, type ConversationPage, type GroupHead, type HistoryPage, type HistoryMode, type QueryEntry } from './message-read-api';
 import { applyHistoryPage, EMPTY_HISTORY_PROGRESS, nextHistoryQuery, TAIL_HISTORY_QUERY, type HistoryProgress } from './history-progress';
-import { sendSessionsFromMessages, type SendDirectoryTarget } from './send-session-selection';
-import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
-import { agentTargetDisplayName } from '../../agent-chat';
+import { sendSessionsFromMessages } from './send-session-selection';
+import { DirectDrafts, clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from './composer-draft';
+import { mergeMessages, readDirectTargets, targetOf, type Reader, type ConnectedChatTargetRow, type ReadChatTargets } from './direct-targets';
 
 export const CONNECTED_CHAT_RECOVERY_PENDING_NOTICE =
   '本标签页还有一个未结算的发送操作键；只能按键查询，不会自动重发。';
@@ -158,16 +138,8 @@ export const CONNECTED_CHAT_ABANDONED_NOTICE =
   '已放弃本地恢复键；本次没有重发，也不代表那次发送失败。';
 
 
-export interface ConnectedChatTargetRow extends SendDirectoryTarget {
-  readonly actor: string | null;
-  /** Local agent rows only (UUID addressing): stable id and registry display name. */
-  readonly agentId?: string | null;
-  readonly displayName?: string | null;
-  readonly status?: string;
-}
-
 export interface ConnectedChatPort {
-  readonly targets?: (kind: 'agent') => Promise<readonly ConnectedChatTargetRow[]>;
+  readonly targets?: ReadChatTargets;
   readonly query?: (view: 'inbox' | 'outbox') => Promise<readonly QueryEntry[]>;
   readonly conversations?: (cursor?: string, kinds?: readonly ConversationKind[]) => Promise<ConversationPage>;
   readonly includeGroups?: boolean;
@@ -266,49 +238,6 @@ function heldByAbandonedKey(entry: ConnectedChatEntry): boolean {
     && entry.operation.error === CHAT_SEND_PENDING_NOTICE;
 }
 
-function eligibleAgents(rows: readonly ConnectedChatTargetRow[]) {
-  return rows.filter(row => row.targetKind === 'agent' && row.deliverable && isCanonicalAgentUri(row.targetUri));
-}
-
-function targetOf(row: ConnectedChatTargetRow): SessionTarget {
-  return {
-    id: row.targetUri,
-    agentId: row.agentId,
-    kind: 'agent',
-    displayName: agentTargetDisplayName(row),
-    role: row.targetUri,
-    availability: row.status === 'online' ? 'available' : 'needs-connection',
-    avatarTone: 'green',
-    capabilities: [],
-  };
-}
-
-function authorOf(
-  { from, to }: HistoryPage['entries'][number], peer: string, identity?: string,
-): ConversationMessage['author'] {
-  if (!identity) return from.startsWith('user:') ? 'user' : 'assistant';
-  if (from === identity) return 'user';
-  const ownerAlias = identity.startsWith('user:') && !identity.startsWith('user:u.');
-  return ownerAlias && from.startsWith('user:u.') && to === peer ? 'user' : 'assistant';
-}
-
-function messageOf(entry: HistoryPage['entries'][number], targetId: string, identity?: string): ConversationMessage {
-  const sender = typeof entry.author === 'string' && entry.author.length > 0 ? entry.author : entry.from;
-  const system = entry.messageClass === 'system';
-  return {
-    id: entry.messageId, targetId, author: system ? 'system' : authorOf({ ...entry, from: sender }, targetId, identity),
-    text: entry.message, createdAt: new Date(entry.createdAtMs).toISOString(),
-    ...(system ? {} : { authorId: sender }), ...(entry.bodyOmitted === undefined ? {} : { bodyNotRecorded: true }),
-    ...historyBlockMetadata(entry),
-  };
-}
-
-function mergeMessages(current: readonly ConversationMessage[], entries: HistoryPage['entries'], targetId: string, identity?: string): ConversationMessage[] {
-  const messages = new Map(current.map(message => [message.id, message]));
-  for (const item of entries) messages.set(item.messageId, messageOf(item, targetId, identity));
-  return [...messages.values()].sort((a, b) => (a.createdAt ?? '').localeCompare(b.createdAt ?? '') || a.id.localeCompare(b.id));
-}
-
 type Directory = Pick<ConnectedChatSnapshot, 'participant' | 'sessions' | 'groups' | 'groupsUnknown'>;
 
 /** Owns chat read/send projection; components stay controlled and stateless. */
@@ -327,10 +256,15 @@ export class ConnectedChatController {
   private pendingOwner: string | null = null;
   /** The page notice currently shown was produced by key recovery, so settling clears it. */
   private recoveryOwnsNotice = false;
+  readonly tabDrafts = new DirectDrafts();
   private conversations = new Map<string, string>();
   /** (peer, send id) → document id, filled only from `conversations.list` heads. */
   private documents = new Map<string, string>();
   private eligible: readonly ConnectedChatTargetRow[] = [];
+  private localUser?: string;
+  private get reader(): Reader {
+    return { participant: this.snapshot.participant, identity: this.port.identity, localUser: this.localUser };
+  }
   private refreshEpoch?: number;
   /** (peer, send id) → attach budget of an entry waiting for its document. */
   private attaching = new Map<string, AttachBudget>();
@@ -380,13 +314,24 @@ export class ConnectedChatController {
         this.update({ targetRefresh: undefined });
         return;
       }
-      const rows = await this.port.targets('agent');
+      const { eligible, localUser } = await readDirectTargets(this.port.targets, this.port.identity);
       if (epoch !== this.targetEpoch) return;
-      this.eligible = eligibleAgents(rows);
-      this.update({ targets: this.eligible.map(targetOf), targetRefresh: undefined });
+      this.eligible = eligible;
+      this.localUser = localUser;
+      this.update({
+        targets: eligible.map(targetOf), targetRefresh: undefined,
+        sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')
+          || eligible.some(row => row.targetUri === head.peer)),
+      });
     } catch (error) {
       if (epoch === this.targetEpoch) {
-        this.update({ targetRefresh: { status: 'error', error: `聊天对象读取失败：${failureText(error)}` } });
+        this.eligible = this.eligible.filter(row => row.targetKind === 'agent');
+        this.localUser = undefined;
+        this.update({
+          targets: this.eligible.map(targetOf),
+          sessions: this.snapshot.sessions.filter(head => !head.peer.startsWith('user:')),
+          targetRefresh: { status: 'error', error: `聊天对象读取失败：${failureText(error)}` },
+        });
       }
     }
   }
@@ -401,9 +346,9 @@ export class ConnectedChatController {
     this.directoryRefused = false;
     this.eligible = [];
     const { targets, query, send } = this.port;
-    let rows: readonly ConnectedChatTargetRow[];
+    let directory;
     try {
-      rows = targets ? await targets('agent') : [];
+      directory = targets ? await readDirectTargets(targets, this.port.identity) : { eligible: [] };
     } catch (error) {
       if (epoch !== this.startEpoch) return;
       this.update({
@@ -413,7 +358,8 @@ export class ConnectedChatController {
       return;
     }
     if (epoch !== this.startEpoch) return;
-    const eligible = eligibleAgents(rows);
+    const { eligible, localUser } = directory;
+    this.localUser = localUser;
     this.eligible = eligible;
     this.update({ targets: eligible.map(targetOf), error: undefined, sessions: [], groups: [], groupsUnknown: false, conversationTargetIds: [] });
 
@@ -479,7 +425,7 @@ export class ConnectedChatController {
     do {
       const page = this.port.includeGroups ? await list(cursor, ['direct', 'group']) : await list(cursor);
       if (!fresh()) return null;
-      if (this.port.identity?.startsWith('u.')) participant ??= page.participant;
+      participant ??= page.participant;
       entries.push(...page.entries);
       if (page.groups) groupEntries.push(...page.groups);
       if (page.recordAvailable === false) recordUnavailable = true;
@@ -488,7 +434,10 @@ export class ConnectedChatController {
       if (cursor) cursors.add(cursor);
     } while (cursor);
     const newest = newestByKey(entries, head => documentKey(head.peer, head.conversationId), head => head.lastMessageAtMs);
-    for (const [key, head] of newest) this.documents.set(key, head.documentId);
+    for (const [key, head] of newest) {
+      this.documents.set(key, head.documentId);
+      this.tabDrafts.listed(head.peer, head.conversationId);
+    }
     const groupMap = newestByKey(groupEntries, group => group.conversationId, group => group.lastMessageAtMs);
     return {
       participant,
@@ -513,7 +462,7 @@ export class ConnectedChatController {
     try {
       const dir = await this.readDirectory(() => epoch === this.startEpoch);
       if (dir === null) return { status: 'stale' };
-      this.update({ sessions: dir.sessions, groups: dir.groups, groupsUnknown: dir.groupsUnknown });
+      this.update({ participant: dir.participant, sessions: dir.sessions, groups: dir.groups, groupsUnknown: dir.groupsUnknown });
     } catch (error) {
       if (methodRefusal(error) !== null) this.directoryRefused = true;
       return { status: 'failed', error };
@@ -654,7 +603,7 @@ export class ConnectedChatController {
     }
   }
 
-  select(targetId: string, mode?: 'new'): void {
+  select(targetId: string, mode?: 'new', draftId?: string): void {
     if (!this.knownTarget(targetId)) return;
     this.update({ activeTargetId: targetId });
     const conversationId = mode === 'new' ? null : this.conversations.get(targetId) ?? null;
@@ -663,12 +612,24 @@ export class ConnectedChatController {
       return;
     }
     this.historyEpoch += 1;
+    if (draftId && this.attaching.has(documentKey(targetId, draftId))) {
+      void this.loadHistory(targetId, draftId);
+      return;
+    }
+    this.switchDraft(targetId, draftId ?? null);
     this.entry(targetId, {
       ...EMPTY_HISTORY_PROGRESS,
-      conversationId: null, documentId: null,
-      historyStatus: this.unstartedStatus(),
+      conversationId: draftId ?? null, documentId: null,
+      historyStatus: draftId ? 'new' : this.unstartedStatus(),
       historyError: undefined, messages: [], loadingMore: false,
     });
+  }
+
+  private switchDraft(peer: string, id: string | null): void {
+    const old = this.snapshot.entries[peer];
+    if (!old || old.conversationId === id || !isCanonicalAgentUri(peer)) return;
+    this.update(this.tabDrafts.switchTo(this.snapshot, peer, old.conversationId, id));
+    this.entry(peer, { notice: undefined, operation: undefined });
   }
 
   selectConversation(targetId: string, conversationId: string): void {
@@ -795,6 +756,7 @@ export class ConnectedChatController {
     const history = this.port.history;
     const epoch = ++this.historyEpoch;
     const prior = this.snapshot.entries[targetId];
+    this.switchDraft(targetId, conversationId);
     if (!history) {
       this.entry(targetId, { ...EMPTY_HISTORY_PROGRESS, conversationId, documentId: null, historyStatus: 'unconfirmed', messages: [], loadingMore: false });
       return;
@@ -850,7 +812,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
         conversationId, historyStatus: 'ready',
-        messages: mergeMessages(sentRows(), page.entries, targetId, this.snapshot.participant ?? this.port.identity),
+        messages: mergeMessages(sentRows(), page.entries, targetId, this.reader),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch) return;
@@ -873,17 +835,31 @@ export class ConnectedChatController {
     const targetId = this.snapshot.activeTargetId;
     const entry = targetId ? this.snapshot.entries[targetId] : undefined;
     const history = this.port.history;
-    if (!targetId || !history || !entry?.conversationId) return;
+    if (!targetId || !history || !entry) return;
     const conversationId = entry.conversationId;
-    if (reload && (entry.historyStatus !== 'ready' || !entry.pendingHistory?.size)) {
+    if (conversationId && reload && (entry.historyStatus !== 'ready' || !entry.pendingHistory?.size)) {
       await this.loadHistory(targetId, conversationId);
       return;
     }
     const epoch = this.historyEpoch;
     if (this.refreshEpoch === epoch || entry.loadingMore) return;
-    const budget = entry.historyStatus === 'unread' ? this.attaching.get(documentKey(targetId, conversationId)) : undefined;
     this.refreshEpoch = epoch;
     try {
+      if (!conversationId) {
+        if (!targetId.startsWith('user:') || !this.port.conversations || this.directoryRefused
+          || !this.knownTarget(targetId) || this.snapshot.recoveryPending || entry.operation?.status === 'in-flight') return;
+        const fresh = () => epoch === this.historyEpoch && this.snapshot.activeTargetId === targetId
+          && this.snapshot.entries[targetId] === entry && this.knownTarget(targetId);
+        const directory = await this.readDirectory(fresh);
+        if (!directory || !fresh()) return;
+        const head = directory.sessions.find(row => row.peer === targetId);
+        if (head) {
+          this.applyDirectory(directory, true);
+          await this.loadHistory(targetId, head.conversationId);
+        }
+        return;
+      }
+      const budget = entry.historyStatus === 'unread' ? this.attaching.get(documentKey(targetId, conversationId)) : undefined;
       if (budget) {
         await this.attach(targetId, conversationId, budget, history);
         return;
@@ -896,7 +872,7 @@ export class ConnectedChatController {
       if (current?.conversationId !== conversationId || current.historyStatus !== 'ready') return;
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page),
-        messages: mergeMessages(current.messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId, this.reader),
         historyError: undefined,
       });
     } catch (error) {
@@ -948,7 +924,7 @@ export class ConnectedChatController {
         this.entry(targetId, {
           ...applyHistoryPage(EMPTY_HISTORY_PROGRESS, TAIL_HISTORY_QUERY, page),
           documentId: lookup.documentId, historyStatus: 'ready', historyError: undefined,
-          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
+          messages: mergeMessages(this.snapshot.entries[targetId].messages, page.entries, targetId, this.reader),
         });
         return;
       } catch (error) {
@@ -982,7 +958,7 @@ export class ConnectedChatController {
       this.entry(targetId, {
         ...applyHistoryPage(current, query, page, true),
         loadingMore: false,
-        messages: mergeMessages(current.messages, page.entries, targetId, this.snapshot.participant ?? this.port.identity),
+        messages: mergeMessages(current.messages, page.entries, targetId, this.reader),
       });
     } catch (error) {
       if (epoch !== this.historyEpoch || this.snapshot.entries[targetId].historyStatus !== 'ready') return;

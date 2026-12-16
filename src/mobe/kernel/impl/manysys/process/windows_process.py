@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import ctypes
+import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -33,6 +34,8 @@ _WAIT_TIMEOUT = 258
 _ERROR_INVALID_PARAMETER = 87
 _TH32CS_SNAPPROCESS = 0x00000002
 _INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+_FILETIME_UNIX_EPOCH = 116_444_736_000_000_000
+_FILETIME_TICKS_PER_SECOND = 10_000_000
 
 
 class _ProcessBasicInformation(ctypes.Structure):
@@ -147,11 +150,64 @@ def windows_process_cpu_sample(pid: int) -> tuple[str, float] | None:
         if kernel.WaitForSingleObject(handle, 0) != _WAIT_TIMEOUT:
             return None
         stamp, kernel_ticks, user_ticks = _read_live_times(kernel, handle)
-        return f"win-filetime:{stamp}", (kernel_ticks + user_ticks) / 1e7
+        return f"win-filetime:{stamp}", (kernel_ticks + user_ticks) / _FILETIME_TICKS_PER_SECOND
     except OSError:
         return None
     finally:
         kernel.CloseHandle(handle)
+
+
+def windows_sample_process_table() -> dict[int, tuple[int, float, int, float, float]]:
+    """Take one PID snapshot and sample each accessible live process once.
+
+    PSAPI provides the PID list and current working set. GetProcessTimes on
+    the same handle provides creation time and cumulative CPU time in 100 ns
+    ticks. CPU percent is the lifetime average, with 100% equal to one logical
+    CPU. Only attach a child to a sampled parent born no later than the child.
+    """
+    try:
+        import pywintypes
+        import win32process
+    except ImportError:
+        return {}
+
+    try:
+        kernel = _bind_kernel32()
+        pids = win32process.EnumProcesses()
+    except (OSError, pywintypes.error):
+        return {}
+
+    table: dict[int, tuple[int, float, int, float, float]] = {}
+    births: dict[int, int] = {}
+    access = _PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE
+    for pid in pids:
+        if pid <= 0:
+            continue
+        handle = kernel.OpenProcess(access, False, pid)
+        if not handle:
+            continue
+        try:
+            created, kernel_ticks, user_ticks = _read_live_times(kernel, handle)
+            rss_kb = win32process.GetProcessMemoryInfo(handle)["WorkingSetSize"] // 1024
+            parent_pid = _ntquery_parent_pid(handle) or 0
+            if kernel.WaitForSingleObject(handle, 0) != _WAIT_TIMEOUT:
+                continue
+            now = time.time_ns() // 100 + _FILETIME_UNIX_EPOCH
+            elapsed_seconds = max(0, now - created) / _FILETIME_TICKS_PER_SECOND
+            cpu_seconds = (kernel_ticks + user_ticks) / _FILETIME_TICKS_PER_SECOND
+            cpu_percent = 100 * cpu_seconds / elapsed_seconds if elapsed_seconds else 0.0
+            births[pid] = created
+            table[pid] = (parent_pid, cpu_percent, rss_kb, cpu_seconds, elapsed_seconds)
+        except (OSError, pywintypes.error):
+            continue
+        finally:
+            kernel.CloseHandle(handle)
+
+    for pid, (parent_pid, cpu_percent, rss_kb, cpu_seconds, elapsed_seconds) in table.items():
+        parent_created = births.get(parent_pid)
+        if parent_pid == pid or parent_created is None or parent_created > births[pid]:
+            table[pid] = (0, cpu_percent, rss_kb, cpu_seconds, elapsed_seconds)
+    return table
 
 
 def _ntquery_parent_pid(handle: int) -> int | None:

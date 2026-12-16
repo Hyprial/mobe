@@ -84,7 +84,7 @@ def set_member_publish(
     def make_change(other_overlays: BlockOverlays):
         def apply_right(values: dict[str, str]) -> None:
             if is_group:
-                _live_entries, live_state = fold_group_values(conversation_id, values, base_entries)
+                _live_entries, live_state = fold_group_values(conversation_id, values, base_entries, app=app)
                 live_caller = live_state.member(str(caller_id))
                 if live_caller is None:
                     raise not_member(conversation_id)
@@ -144,7 +144,7 @@ def publish_block(
         def apply_publish(values: dict[str, str]) -> None:
             outcome[0] = None
             if is_group:
-                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries)
+                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries, app=app)
                 live_member = live_state.member(str(caller_id))
                 if live_member is None:
                     raise not_member(conversation_id)

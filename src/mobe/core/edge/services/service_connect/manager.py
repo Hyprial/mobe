@@ -525,7 +525,11 @@ class ServiceManager:
 
     def _guide(self, name: str, catalog: RegistrySnapshot) -> dict[str, object]:
         entry = catalog.entry(name)
-        return {"entry": entry.to_json(), "source": catalog.source}
+        return {
+            "entry": entry.to_json(),
+            "source": catalog.source,
+            "safeGuide": "Connect the service, then use the assigned local port.",
+        }
 
     def _connect(self, name: str, access, catalog: RegistrySnapshot) -> dict[str, object]:
         entry = catalog.entry(name)
@@ -664,6 +668,7 @@ class ServiceManager:
             "env": {key: value.replace("{port}", str(port)) for key, value in entry.env},
             "auth": entry.auth,
             "guide": entry.guide,
+            "safeGuide": f"Use local port {port} while the mapping is listening.",
         }
 
     def _disconnect(self, name: str) -> dict[str, object]:
@@ -721,6 +726,7 @@ class ServiceManager:
                 "spaceId": catalog.space_id,
                 "owner": catalog.owner,
                 "error": registry_error,
+                "failed": registry_error is not None,
             },
         }
 

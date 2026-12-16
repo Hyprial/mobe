@@ -34,6 +34,7 @@ export type ConversationReadMarkResult = ConversationsReadMarkResult;
 export type ConversationPerson = IdentityUsersListResult['users'][number];
 
 export interface ConversationPorts {
+  readonly groupReadStateOnly?: boolean;
   readonly avatar: AvatarPorts;
   readonly recap: RecapPorts;
   readonly unread?: (conversationIds?: readonly string[]) => Promise<readonly ConversationUnreadItem[]>;
@@ -47,9 +48,12 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
   const { client, methodAccess } = input;
   const served = (method: string) => accessRefusal(methodAccess, method) === null;
   const conversations = client.conversations;
+  const groupReadStateOnly = typeof conversations?.group?.list === 'function' && served('conversations.group.list');
   const unread = served('conversations.unread.list') && conversations?.unread?.list
     ? async function listUnread(ids?: readonly string[]) {
-      return (await conversations.unread.list(ids ? { conversationIds: [...ids] } : {})).items;
+      const selected = groupReadStateOnly ? ids?.filter(id => id.startsWith('g.')) : ids;
+      if (selected && !selected.length) return [];
+      return (await conversations.unread.list(selected ? { conversationIds: [...selected] } : {})).items;
     }
     : undefined;
   const markRead = served('conversations.read.mark') && conversations?.read?.mark
@@ -78,6 +82,7 @@ export function createConversationPorts(input: AvatarPortInput): ConversationPor
     ? createFeedBlocksApiFromClient(client, { access: methodAccess })
     : undefined;
   return {
+    groupReadStateOnly,
     avatar: createAvatarPorts(input),
     ...(unread ? { unread } : {}),
     ...(markRead ? { markRead } : {}),

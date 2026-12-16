@@ -2,7 +2,7 @@
 """AT01: real CLI -> isolated daemon -> old registry upgrade/restart.
 
 No worker, model, container, or production write. Run with the checkout's
-.venv/bin/python; --production-socket is used ONLY for before/after ping.
+.venv interpreter. --production-socket is used ONLY for before/after ping.
 Evidence and synthetic state are retained in the printed temporary directory.
 The daemon's own user agent (UA1b) is split out of the post-start registry
 snapshot and checked on its own (``_user_agent.py``).  The invite steps this
@@ -33,6 +33,10 @@ import traceback
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from contract.e2e._mobe_resolution import worktree_python  # noqa: E402
+
 _UA = importlib.util.spec_from_file_location("e2e_user_agent", Path(__file__).with_name("_user_agent.py"))
 user_agent = importlib.util.module_from_spec(_UA)
 _UA.loader.exec_module(user_agent)
@@ -276,12 +280,21 @@ def _run_bootstrap():
     mobe.cli.main()
 
 
+if __name__ == '__main__' and (nice := getattr(os, 'nice', None)) is not None:
+    try:
+        nice(10)
+    except OSError:
+        pass
+
+stack_signal = getattr(signal, 'SIGUSR2', None) if hasattr(faulthandler, 'register') else None
 with open(os.environ['AT01_FAULTHANDLER_EVIDENCE'], 'w') as stack_dump:
-    faulthandler.register(signal.SIGUSR2, file=stack_dump, all_threads=True)
+    if stack_signal is not None:
+        faulthandler.register(stack_signal, file=stack_dump, all_threads=True)
     try:
         _run_bootstrap()
     finally:
-        faulthandler.unregister(signal.SIGUSR2)
+        if stack_signal is not None:
+            faulthandler.unregister(stack_signal)
 """
 
 
@@ -320,7 +333,7 @@ def ledger_paths(root):
     for scenario_root in SCENARIO_ROOTS:
         resolved = Path(scenario_root).resolve()
         if resolved == root or resolved.is_relative_to(root):
-            found.append(str((resolved / "attempts.json").relative_to(root)))
+            found.append((resolved / "attempts.json").relative_to(root).as_posix())
     return sorted(set(found))
 
 
@@ -544,8 +557,7 @@ def record_json(snap, agent, uri):
         "provider": row["provider"], "model": row["model"], "capabilities": loads(row["capabilities"]),
         "harnessArgs": loads(row["harness_args"]), "preferredHarness": row["preferred_harness"],
         "lastHarness": row["last_harness"], "lastSessionId": row["last_session_id"], "lastActiveAtMs": None,
-        "createdAtMs": row["created_at_ms"], "hosted": row["hosted_by"] is not None,
-        "hostedBy": row["hosted_by"], "agentId": agent_id_for(row["entity_token"]), "displayName": None,
+        "createdAtMs": row["created_at_ms"], "agentId": agent_id_for(row["entity_token"]), "displayName": None,
     }
 
 
@@ -595,6 +607,11 @@ class Scenario:
             assert path.resolve().is_relative_to(root)
             path.mkdir(mode=0o700)
             self.env[key] = str(path)
+        if os.name == "nt":
+            system_root = os.environ["SYSTEMROOT"]
+            self.env.update(SYSTEMROOT=system_root, PATH=str(Path(system_root) / "System32"),
+                            USERPROFILE=self.env["HOME"], APPDATA=self.env["XDG_CONFIG_HOME"],
+                            LOCALAPPDATA=self.env["XDG_CONFIG_HOME"], TEMP=self.env["TMPDIR"], TMP=self.env["TMPDIR"])
         self.env.update({
             "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1",
             "MOBE_OWNER": "host-owner", "MOBE_NODE_ID": "host-node",
@@ -603,8 +620,8 @@ class Scenario:
             "MOBE_ZENOH_LISTEN": "", "MOBE_ZENOH_CONNECT": "",
             "MOBE_USAGE_DISABLE": "1", "AT01_SOURCE": str(ROOT),
         })
-        self.python = str(ROOT / ".venv/bin/python")
-        assert Path(self.python).exists(), "create this worktree's test venv first"
+        self.python = str(worktree_python(ROOT))
+        assert Path(self.python).is_file(), f"create this worktree's test venv first: {self.python}"
         self.commands = []
         self.attempts = []
         SCENARIO_ROOTS.append(root)
@@ -658,7 +675,6 @@ class Scenario:
                     self.process = subprocess.Popen(
                         [self.python, "-c", BOOTSTRAP, "daemon", "run", "--json"],
                         cwd=ROOT, env=env, stdout=out, stderr=err,
-                        preexec_fn=lambda: os.nice(10),
                     )
                 except OSError as error:
                     observe("spawn-error", error=f"{type(error).__name__}: {error}")
@@ -741,23 +757,26 @@ class Scenario:
         except Exception:
             daemon_lines = "unknown"
 
-        signal_status = "not-sent"
-        try:
-            os.kill(process.pid, signal.SIGUSR2)
-            signal_status = "sent"
-            dump_deadline = time.monotonic() + 2
-            while time.monotonic() < dump_deadline:
-                if dump_path.exists() and dump_path.stat().st_size:
-                    signal_status = "dump-written"
-                    break
-                time.sleep(0.05)
-        except Exception as error:
-            signal_status = f"failed-{type(error).__name__}"
+        signal_status = "unsupported"
+        if (stack_signal := getattr(signal, "SIGUSR2", None)) is not None:
+            try:
+                os.kill(process.pid, stack_signal)
+                signal_status = "sent"
+                dump_deadline = time.monotonic() + 2
+                while time.monotonic() < dump_deadline:
+                    if dump_path.exists() and dump_path.stat().st_size:
+                        signal_status = "dump-written"
+                        break
+                    time.sleep(0.05)
+            except Exception as error:
+                signal_status = f"failed-{type(error).__name__}"
 
         sample_path = self.root / (label + "-sample.txt")
         sample_error = ""
         if sys.platform.startswith("linux"):
             sample_status = "skipped-linux"
+        elif sys.platform != "darwin":
+            sample_status = "unsupported"
         else:
             try:
                 sampled = subprocess.run(
@@ -891,7 +910,7 @@ def main(scenario_type=Scenario):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--production-socket", type=Path, required=True)
     args = parser.parse_args()
-    root = Path(tempfile.mkdtemp(prefix="at01-e2e-", dir="/tmp")).resolve()
+    root = Path(tempfile.mkdtemp(prefix="at01-e2e-")).resolve()
     report = {"scope": getattr(scenario_type, "scope", scenario_type.__name__ + "; no worker execution"), "root": str(root)}
     scenario = None
     # Positive completion marker: set only when scenario.run() actually returned.

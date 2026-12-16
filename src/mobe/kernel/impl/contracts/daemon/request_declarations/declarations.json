@@ -1211,8 +1211,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1248,8 +1246,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1294,8 +1290,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -1730,8 +1724,6 @@
        "harness": "claude",
        "harnessArgs": {},
        "heartbeatAgeSeconds": null,
-       "hosted": false,
-       "hostedBy": null,
        "lastActiveAtMs": null,
        "lastHarness": "claude",
        "lastSessionId": null,
@@ -2341,8 +2333,6 @@
       "harness": "claude",
       "harnessArgs": {},
       "heartbeatAgeSeconds": null,
-      "hosted": false,
-      "hostedBy": null,
       "lastHarness": "claude",
       "lastSessionId": null,
       "machine": "node-1",
@@ -4206,6 +4196,7 @@
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "createdAtMs": 1790000120000,
      "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "kind": "group",
      "members": [
       {
@@ -4372,6 +4363,7 @@
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "createdAtMs": 1790000120000,
      "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "kind": "group",
      "members": [
       {
@@ -4434,6 +4426,143 @@
     "name": "unknown-group",
     "params": {
      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+    }
+   }
+  ],
+  "conversations.group.create": [
+   {
+    "description": "Planning in the release group",
+    "kind": "success",
+    "name": "planning",
+    "params": {
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    },
+    "result": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "createdAtMs": 1790000125000,
+     "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "kind": "group",
+     "members": [
+      {
+       "addedBy": "user:alice",
+       "canPublish": true,
+       "displayName": "alice",
+       "joinedAtMs": 1790000120000,
+       "kind": "user",
+       "manager": true,
+       "memberId": "user:alice"
+      },
+      {
+       "addedBy": "user:alice",
+       "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+       "canPublish": false,
+       "displayName": "worker",
+       "joinedAtMs": 1790000120001,
+       "kind": "agent",
+       "manager": false,
+       "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+       "addedBy": "user:alice",
+       "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+       "canPublish": false,
+       "displayName": "reviewer",
+       "joinedAtMs": 1790000120002,
+       "kind": "agent",
+       "manager": false,
+       "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+      }
+     ],
+     "ok": true,
+     "title": "planning"
+    }
+   },
+   {
+    "description": "groupId is required",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "groupId is required"
+    },
+    "kind": "invalid-params",
+    "name": "missing-group",
+    "params": {
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    }
+   },
+   {
+    "description": "No such group",
+    "error": {
+     "code": "CONVERSATION_NOT_FOUND",
+     "data": {
+      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+     },
+     "message": "no such group conversation"
+    },
+    "kind": "domain-error",
+    "name": "unknown-group",
+    "params": {
+     "groupId": "g.unknowngroupaaaaaaaaaaaaaa",
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    }
+   }
+  ],
+  "conversations.group.list": [
+   {
+    "description": "Planning in the release group",
+    "kind": "success",
+    "name": "planning",
+    "params": {
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    },
+    "result": {
+     "conversations": [
+      {
+       "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "createdAtMs": 1790000120000,
+       "createdBy": "user:alice",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "title": "release"
+      },
+      {
+       "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "createdAtMs": 1790000125000,
+       "createdBy": "user:alice",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "title": "planning"
+      }
+     ],
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "ok": true
+    }
+   },
+   {
+    "description": "groupId is required",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "groupId is required"
+    },
+    "kind": "invalid-params",
+    "name": "missing-group",
+    "params": {}
+   },
+   {
+    "description": "No such group",
+    "error": {
+     "code": "CONVERSATION_NOT_FOUND",
+     "data": {
+      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+     },
+     "message": "no such group conversation"
+    },
+    "kind": "domain-error",
+    "name": "unknown-group",
+    "params": {
+     "groupId": "g.unknowngroupaaaaaaaaaaaaaa"
     }
    }
   ],
@@ -4944,6 +5073,7 @@
      "conversations": [
       {
        "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
        "kind": "group",
        "lastMessageAtMs": 1790000300000,
        "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -4993,6 +5123,7 @@
      "conversations": [
       {
        "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
        "kind": "group",
        "lastMessageAtMs": 1790000300000,
        "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -5527,13 +5658,12 @@
   ],
   "conversations.unread.list": [
    {
-    "description": "worker's answer in the group is unread; the direct conversation is read",
+    "description": "the latest group reply is unread",
     "kind": "success",
-    "name": "group-and-direct",
+    "name": "group",
     "params": {
      "conversationIds": [
-      "g.5nwm5tv7i6fkxiryphjufinzvu",
-      "c.conversationoneaaaaaaaaaaa"
+      "g.5nwm5tv7i6fkxiryphjufinzvu"
      ]
     },
     "result": {
@@ -5548,12 +5678,6 @@
         "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
        },
        "unreadCount": 1
-      },
-      {
-       "conversationId": "c.conversationoneaaaaaaaaaaa",
-       "lastReadMessageId": "msg-conversation-1-reply",
-       "preview": null,
-       "unreadCount": 0
       }
      ]
     }
@@ -7770,6 +7894,139 @@
      "conversationId": "conversation-1",
      "target": "agent:alice:node:worker",
      "text": "演示消息，请确认收到。"
+    }
+   }
+  ],
+  "network.expose": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {
+     "port": 8443
+    },
+    "result": {
+     "exposure": {
+      "kind": "model-gateway",
+      "port": 8443,
+      "proxyProtocol": "none"
+     }
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARDING_UNAVAILABLE",
+     "message": "model gateway unavailable or port conflict"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "port": 8443
+    }
+   }
+  ],
+  "network.exposures": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {},
+    "result": {
+     "exposures": [
+      {
+       "kind": "model-gateway",
+       "port": 8443,
+       "proxyProtocol": "none"
+      }
+     ],
+     "rejected": []
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARD_PROTOCOL",
+     "message": "desired network exposures have an unsupported format"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {}
+   },
+   {
+    "description": "No desired or rejected exposures.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No desired or rejected exposures.",
+    "result": {
+     "exposures": [],
+     "rejected": []
+    }
+   }
+  ],
+  "network.modelGateway": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {},
+    "result": {
+     "exposurePort": 8443,
+     "port": 8443,
+     "ready": true
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARD_PROTOCOL",
+     "message": "desired network exposures have an unsupported format"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {}
+   },
+   {
+    "description": "No verified gateway.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No verified gateway.",
+    "result": {
+     "exposurePort": null,
+     "port": null,
+     "ready": false
     }
    }
   ],
@@ -11662,6 +11919,462 @@
     }
    }
   ],
+  "service.connect": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "magpie"
+    },
+    "result": {
+     "safeGuide": "Use local port 18080 while the mapping is listening.",
+     "service": {
+      "errorCode": null,
+      "localPort": 18080,
+      "name": "magpie",
+      "state": "listening"
+     }
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "service is not registered"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "missing"
+    }
+   }
+  ],
+  "service.disconnect": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "magpie"
+    },
+    "result": {
+     "name": "magpie",
+     "removed": true
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "name": "magpie"
+    },
+    "reason": "No matching mapping exists.",
+    "result": {
+     "name": "magpie",
+     "removed": false
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "service teardown failed"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "magpie"
+    }
+   }
+  ],
+  "service.grant": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "device": "bob/device-b",
+     "name": "magpie",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "port": 8443,
+     "protocol": "http"
+    },
+    "result": {
+     "grant": {
+      "effective": true,
+      "expiresAtMs": null,
+      "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "grantedAtMs": 1700000000000,
+      "grantor": "alice",
+      "hasCredential": false,
+      "org": "group-12345678-1234-4234-8234-123456789abc",
+      "recipient": {
+       "deviceId": "device-b",
+       "owner": "bob"
+      },
+      "revokedAtMs": null,
+      "schemaVersion": 1,
+      "service": {
+       "deviceId": "device-a",
+       "kind": "model-gateway",
+       "name": "magpie",
+       "port": 8443,
+       "protocol": "http"
+      },
+      "updatedAtMs": null
+     },
+     "updated": false
+    }
+   },
+   {
+    "description": "renew",
+    "kind": "success",
+    "name": "renew",
+    "params": {
+     "device": "bob/device-b",
+     "name": "magpie",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "port": 8443,
+     "protocol": "http"
+    },
+    "result": {
+     "grant": {
+      "effective": true,
+      "expiresAtMs": null,
+      "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "grantedAtMs": 1700000000000,
+      "grantor": "alice",
+      "hasCredential": false,
+      "org": "group-12345678-1234-4234-8234-123456789abc",
+      "recipient": {
+       "deviceId": "device-b",
+       "owner": "bob"
+      },
+      "revokedAtMs": null,
+      "schemaVersion": 1,
+      "service": {
+       "deviceId": "device-a",
+       "kind": "model-gateway",
+       "name": "magpie",
+       "port": 8443,
+       "protocol": "http"
+      },
+      "updatedAtMs": 1700000001000
+     },
+     "updated": true
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.grant params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "device": "@members",
+     "extra": true,
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "port": 8443
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "port 9999 is not currently exposed on this device"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "device": "bob/device-b",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "port": 9999
+    }
+   }
+  ],
+  "service.grants": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "port": 8443
+    },
+    "result": {
+     "documentCount": {
+      "group-12345678-1234-4234-8234-123456789abc": 1
+     },
+     "documentLimit": 256,
+     "granted": [
+      {
+       "effective": true,
+       "expiresAtMs": null,
+       "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "grantedAtMs": 1700000000000,
+       "grantor": "alice",
+       "hasCredential": false,
+       "org": "group-12345678-1234-4234-8234-123456789abc",
+       "recipient": {
+        "deviceId": "device-b",
+        "owner": "bob"
+       },
+       "revokedAtMs": null,
+       "schemaVersion": 1,
+       "service": {
+        "deviceId": "device-a",
+        "kind": "model-gateway",
+        "name": "magpie",
+        "port": 8443,
+        "protocol": "http"
+       },
+       "updatedAtMs": null
+      }
+     ],
+     "limitedGrantors": [],
+     "received": [
+      {
+       "connected": false,
+       "effective": true,
+       "entryId": null,
+       "expiresAtMs": null,
+       "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "grantedAtMs": 1700000000000,
+       "grantor": "alice",
+       "hasCredential": false,
+       "keyStored": false,
+       "org": "group-12345678-1234-4234-8234-123456789abc",
+       "recipient": {
+        "deviceId": "device-b",
+        "owner": "bob"
+       },
+       "revokedAtMs": null,
+       "schemaVersion": 1,
+       "service": {
+        "deviceId": "device-a",
+        "kind": "model-gateway",
+        "name": "magpie",
+        "port": 8443,
+        "protocol": "http"
+       },
+       "serviceName": "magpie",
+       "updatedAtMs": null
+      }
+     ],
+     "unreadableOrgs": []
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    },
+    "reason": "No effective service grants exist for caller.",
+    "result": {
+     "documentCount": {
+      "group-12345678-1234-4234-8234-123456789abc": 0
+     },
+     "documentLimit": 256,
+     "granted": [],
+     "limitedGrantors": [],
+     "received": [],
+     "unreadableOrgs": []
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.grants params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "unknown": true
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "org directory space is not available"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "org": "group-missing"
+    }
+   }
+  ],
+  "service.guide": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "magpie"
+    },
+    "result": {
+     "entry": {
+      "localPort": 18080,
+      "name": "magpie"
+     },
+     "safeGuide": "Connect the service, then use the assigned local port.",
+     "source": "discovery"
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "service is not registered"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "missing"
+    }
+   }
+  ],
+  "service.list": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {},
+    "result": {
+     "registry": {
+      "failed": false,
+      "source": "discovery"
+     },
+     "services": [
+      {
+       "errorCode": null,
+       "localPort": 18080,
+       "name": "magpie",
+       "state": "listening"
+      }
+     ]
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "name": "magpie"
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No matching mapping exists.",
+    "result": {
+     "registry": {
+      "failed": false,
+      "source": "discovery"
+     },
+     "services": []
+    }
+   }
+  ],
+  "service.revoke": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    },
+    "result": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "revoked": true
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    },
+    "reason": "Grant was already revoked or absent under caller.",
+    "result": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "revoked": false
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.revoke params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_AUTHORIZED",
+     "message": "cannot revoke a service grant owned by another member"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    }
+   }
+  ],
   "targets": [
    {
     "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
@@ -11677,8 +12390,6 @@
        "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "reviewer",
-       "hosted": false,
-       "hostedBy": null,
        "status": "online",
        "targetKind": "agent",
        "targetUri": "agent:alice:node:reviewer"
@@ -11688,8 +12399,6 @@
        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "worker",
-       "hosted": false,
-       "hostedBy": null,
        "status": "online",
        "targetKind": "agent",
        "targetUri": "agent:alice:node:worker"
@@ -11743,8 +12452,6 @@
        "agentId": "a.revieweraaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "reviewer",
-       "hosted": false,
-       "hostedBy": null,
        "orgs": [
         "group-12345678-1234-4234-8234-123456789abc",
         "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
@@ -11758,8 +12465,6 @@
        "agentId": "a.workeraaaaaaaaaaaaaaaaaaaa",
        "deliverable": true,
        "displayName": "worker",
-       "hosted": false,
-       "hostedBy": null,
        "orgs": [
         "group-12345678-1234-4234-8234-123456789abc",
         "group-33345678-1234-4234-8234-123456789abc",
@@ -18159,18 +18864,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -18654,8 +19347,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -18879,18 +19570,6 @@
           },
           "type": "object"
          },
-         "hosted": {
-          "type": "boolean"
-         },
-         "hostedBy": {
-          "enum": [
-           null
-          ],
-          "type": [
-           "string",
-           "null"
-          ]
-         },
          "lastActiveAtMs": {
           "type": [
            "integer",
@@ -18957,8 +19636,6 @@
          "lastSessionId",
          "lastActiveAtMs",
          "createdAtMs",
-         "hosted",
-         "hostedBy",
          "agentId",
          "displayName"
         ],
@@ -19057,18 +19734,6 @@
         },
         "type": "object"
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "lastActiveAtMs": {
         "type": [
          "integer",
@@ -19135,8 +19800,6 @@
        "lastSessionId",
        "lastActiveAtMs",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "agentId",
        "displayName"
       ],
@@ -19966,18 +20629,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -20470,8 +21121,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -20702,9 +21351,6 @@
        "capability": {
         "type": "string"
        },
-       "hosted": {
-        "type": "boolean"
-       },
        "resource": {
         "type": "string"
        },
@@ -20726,7 +21372,6 @@
       },
       "required": [
        "caller",
-       "hosted",
        "unverified",
        "capability",
        "resource",
@@ -20872,9 +21517,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
        "seeActors": {
         "type": [
          "string",
@@ -20899,7 +21541,6 @@
       },
       "required": [
        "caller",
-       "hosted",
        "unverified",
        "seeActors",
        "sendTo",
@@ -21004,9 +21645,6 @@
       },
       "type": "array"
      },
-     "hosted": {
-      "type": "boolean"
-     },
      "verified": {
       "type": "boolean"
      },
@@ -21019,7 +21657,6 @@
     },
     "required": [
      "caller",
-     "hosted",
      "verified",
      "decisions",
      "visible"
@@ -21447,18 +22084,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -21942,8 +22567,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -22147,18 +22770,6 @@
        "heartbeatAgeSeconds": {
         "type": [
          "number",
-         "null"
-        ]
-       },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
          "null"
         ]
        },
@@ -22654,8 +23265,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -23086,18 +23695,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -23581,8 +24178,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -24354,18 +24949,6 @@
           "null"
          ]
         },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
-         "enum": [
-          null
-         ],
-         "type": [
-          "string",
-          "null"
-         ]
-        },
         "idleAgeMs": {
          "type": [
           "integer",
@@ -24850,8 +25433,6 @@
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
-        "hosted",
-        "hostedBy",
         "activityHints",
         "status",
         "harness",
@@ -28156,18 +28737,6 @@
          "null"
         ]
        },
-       "hosted": {
-        "type": "boolean"
-       },
-       "hostedBy": {
-        "enum": [
-         null
-        ],
-        "type": [
-         "string",
-         "null"
-        ]
-       },
        "idleAgeMs": {
         "type": [
          "integer",
@@ -28651,8 +29220,6 @@
        "lastHarness",
        "lastSessionId",
        "createdAtMs",
-       "hosted",
-       "hostedBy",
        "status",
        "harness",
        "runtime",
@@ -37564,6 +38131,11 @@
       "minLength": 1,
       "type": "string"
      },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
      "kind": {
       "const": "group"
      },
@@ -37629,6 +38201,7 @@
     },
     "required": [
      "ok",
+     "groupId",
      "conversationId",
      "kind",
      "title",
@@ -38094,6 +38667,11 @@
       "minLength": 1,
       "type": "string"
      },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
      "kind": {
       "const": "group"
      },
@@ -38164,6 +38742,7 @@
     },
     "required": [
      "ok",
+     "groupId",
      "conversationId",
      "kind",
      "title",
@@ -38172,6 +38751,590 @@
      "members",
      "self",
      "canManageMembers"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator",
+    "bound-agent"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CONVERSATION_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "no readable chat space holds this group"
+    },
+    {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "the caller is not a current member of this group"
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the owner creates groups and manages their members"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.group.create",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "idempotencyKey": {
+      "description": "Scoped to groupId. Reuse with a different title is invalid.",
+      "minLength": 1,
+      "type": "string"
+     },
+     "onBehalfOf": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "groupId",
+     "title",
+     "idempotencyKey"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "conversationId": {
+      "description": "The group conversation: its g. id, also the id message.send takes.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "createdAtMs": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "createdBy": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "kind": {
+      "const": "group"
+     },
+     "members": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "addedBy": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "address": {
+         "description": "The agent's address when it was added: a routing hint only.",
+         "minLength": 1,
+         "type": "string"
+        },
+        "canPublish": {
+         "description": "Whether this member is on the conversation's publish whitelist.",
+         "type": "boolean"
+        },
+        "displayName": {
+         "type": "string"
+        },
+        "joinedAtMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "kind": {
+         "enum": [
+          "user",
+          "agent"
+         ]
+        },
+        "manager": {
+         "description": "Whether this member may add and remove members.",
+         "type": "boolean"
+        },
+        "memberId": {
+         "description": "user:<owner> for the owner, a.<id> for an agent.",
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "memberId",
+        "kind",
+        "displayName",
+        "manager",
+        "joinedAtMs",
+        "addedBy"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "ok": {
+      "const": true
+     },
+     "title": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "groupId",
+     "conversationId",
+     "kind",
+     "title",
+     "createdBy",
+     "createdAtMs",
+     "members"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator",
+    "bound-agent"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CONVERSATION_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "no readable chat space holds this group"
+    },
+    {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "the caller is not a current member of this group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "conversations.group.list",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "onBehalfOf": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     }
+    },
+    "required": [
+     "groupId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "conversations": {
+      "description": "Root first, then associated conversations by id.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "conversationId": {
+         "description": "The group conversation: its g. id, also the id message.send takes.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "createdAtMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "createdBy": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "groupId": {
+         "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "title": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "conversationId",
+        "createdAtMs",
+        "createdBy",
+        "groupId",
+        "title"
+       ],
+       "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "ok": {
+      "const": true
+     }
+    },
+    "required": [
+     "conversations",
+     "groupId",
+     "ok"
     ],
     "type": "object"
    },
@@ -38906,6 +40069,11 @@
            "pattern": "^g\\.[a-z2-7]{26}$",
            "type": "string"
           },
+          "groupId": {
+           "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+           "pattern": "^g\\.[a-z2-7]{26}$",
+           "type": "string"
+          },
           "kind": {
            "const": "group"
           },
@@ -38943,6 +40111,7 @@
          },
          "required": [
           "kind",
+          "groupId",
           "conversationId",
           "legacyConversationId",
           "title",
@@ -40973,6 +42142,7 @@
       "x-mobe-http-forbidden": true
      },
      "conversationIds": {
+      "description": "Group conversations only. Omit for all groups. Direct ids are unsupported.",
       "items": {
        "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
        "pattern": "^[cg]\\.[a-z2-7]{26}$",
@@ -50425,9 +51595,18 @@
       },
       "to": {
        "items": {
-        "minLength": 1,
-        "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-        "type": "string"
+        "anyOf": [
+         {
+          "minLength": 1,
+          "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+          "type": "string"
+         },
+         {
+          "minLength": 1,
+          "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+          "type": "string"
+         }
+        ]
        },
        "maxItems": 1,
        "minItems": 1,
@@ -52478,38 +53657,46 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "required": [
+      "port"
+     ],
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
    "name": "network.expose",
    "owner": "daemon.forwarding",
    "paramsSchema": {
-    "additionalProperties": {
-     "type": [
-      "string",
-      "number",
-      "boolean",
-      "null",
-      "array",
-      "object"
-     ]
-    },
+    "additionalProperties": false,
     "properties": {
      "kind": {
       "enum": [
        "model-gateway"
-      ]
+      ],
+      "x-mobe-http-forbidden": true
      },
      "port": {
+      "maximum": 65535,
+      "minimum": 1,
       "type": "integer"
      },
      "proxyProtocol": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      },
      "target": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      }
     },
     "type": "object"
@@ -52537,7 +53724,8 @@
         ]
        },
        "target": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
@@ -52582,24 +53770,21 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": false,
    "name": "network.exposures",
    "owner": "daemon.forwarding",
    "paramsSchema": {
-    "additionalProperties": {
-     "type": [
-      "string",
-      "number",
-      "boolean",
-      "null",
-      "array",
-      "object"
-     ]
-    },
+    "additionalProperties": false,
     "properties": {},
     "type": "object"
    },
@@ -52627,7 +53812,8 @@
          ]
         },
         "target": {
-         "type": "string"
+         "type": "string",
+         "x-mobe-http-forbidden": true
         }
        },
        "required": [
@@ -52651,10 +53837,12 @@
           "null",
           "array",
           "object"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "reason": {
-         "type": "string"
+         "type": "string",
+         "x-mobe-http-forbidden": true
         }
        },
        "required": [
@@ -52669,6 +53857,82 @@
     "required": [
      "exposures",
      "rejected"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "FORWARD_PROTOCOL",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "network.modelGateway",
+   "owner": "daemon.forwarding",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "exposurePort": {
+      "maximum": 65535,
+      "minimum": 1,
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "port": {
+      "maximum": 65535,
+      "minimum": 1,
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "ready": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ready",
+     "port",
+     "exposurePort"
     ],
     "type": "object"
    },
@@ -62059,38 +63323,6 @@
      "description": "orgfs runtime error"
     },
     {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
-    },
-    {
      "code": "STALE_SESSION",
      "dataSchema": null,
      "description": "the presented session no longer owns the actor"
@@ -64578,38 +65810,6 @@
      "description": "orgfs runtime error"
     },
     {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
-    },
-    {
      "code": "STALE_SESSION",
      "dataSchema": null,
      "description": "the presented session no longer owns the actor"
@@ -67042,38 +68242,6 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
-    },
-    {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
     },
     {
      "code": "STALE_SESSION",
@@ -71098,38 +72266,6 @@
       "type": "object"
      },
      "description": "orgfs runtime error"
-    },
-    {
-     "code": "ORG_CONTEXT_NOT_AUTHORIZED",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "caller": {
-        "type": "string"
-       },
-       "capability": {
-        "type": "string"
-       },
-       "entryPoint": {
-        "type": "string"
-       },
-       "reason": {
-        "type": "string"
-       },
-       "resource": {
-        "type": "string"
-       }
-      },
-      "required": [
-       "caller",
-       "capability",
-       "entryPoint",
-       "resource",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the caller has no org-context grant for the accepted document"
     },
     {
      "code": "STALE_SESSION",
@@ -76831,16 +77967,6 @@
          },
          "properties": {},
          "type": "object"
-        },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
-         "description": "Explicit hosting authority or null for local agents (blackbox).",
-         "type": [
-          "string",
-          "null"
-         ]
         },
         "lastHarness": {
          "type": [
@@ -82748,8 +83874,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -82771,15 +83912,22 @@
     "additionalProperties": false,
     "properties": {
      "auth": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      },
      "env": {
       "additionalProperties": {
        "type": "string"
       },
-      "type": "object"
+      "type": "object",
+      "x-mobe-http-forbidden": true
      },
      "guide": {
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "safeGuide": {
+      "pattern": "^Use local port [0-9]{1,5} while the mapping is listening\\.$",
       "type": "string"
      },
      "service": {
@@ -82787,18 +83935,28 @@
       "properties": {
        "activeConnections": {
         "minimum": 0,
-        "type": "integer"
+        "type": "integer",
+        "x-mobe-http-forbidden": true
        },
        "deviceId": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "errorCode": {
-        "type": [
-         "string",
-         "null"
+        "enum": [
+         null,
+         "INVALID_ARGUMENT",
+         "SERVICE_INVALID_TARGET",
+         "SERVICE_PORT_IN_USE",
+         "SERVICE_UNAVAILABLE",
+         "SERVICE_NOT_REGISTERED",
+         "SERVICE_SIDECAR_UNSUPPORTED",
+         "SERVICE_REGISTRY_INVALID",
+         "SERVICE_DEVICE_UNAVAILABLE",
+         "SERVICE_NOT_AUTHORIZED"
         ]
        },
        "lastDialMs": {
@@ -82806,27 +83964,31 @@
         "type": [
          "number",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastDialState": {
         "enum": [
          "unknown",
          "ok",
          "error"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastError": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastErrorAtMs": {
         "minimum": 0,
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "localPort": {
         "type": [
@@ -82835,6 +83997,7 @@
         ]
        },
        "name": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
         "type": "string"
        },
        "observedAtMs": {
@@ -82842,32 +84005,37 @@
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "path": {
         "enum": [
          "direct",
          "relay",
          "unknown"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "pathDetail": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "recordGeneration": {
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "remotePort": {
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "state": {
         "enum": [
@@ -82900,7 +84068,8 @@
      "service",
      "env",
      "auth",
-     "guide"
+     "guide",
+     "safeGuide"
     ],
     "type": "object"
    },
@@ -82973,8 +84142,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -83067,8 +84251,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "confirmedBy"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": true,
    "name": "service.grant",
@@ -83076,6 +84266,11 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "confirmedBy": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
      "credential": {
       "anyOf": [
        {
@@ -83101,7 +84296,8 @@
         ],
         "type": "object"
        }
-      ]
+      ],
+      "description": "A saved credential reference. Omit to keep the sealed value on renewal. Null clears it."
      },
      "device": {
       "minLength": 1,
@@ -83122,6 +84318,7 @@
       ]
      },
      "note": {
+      "description": "Omit to keep the current note on renewal. Null clears it.",
       "type": [
        "string",
        "null"
@@ -83240,6 +84437,7 @@
             ]
            },
            "name": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
             "type": [
              "string",
              "null"
@@ -83249,7 +84447,8 @@
             "type": [
              "string",
              "null"
-            ]
+            ],
+            "x-mobe-http-forbidden": true
            },
            "port": {
             "maximum": 65535,
@@ -83357,8 +84556,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": false,
    "name": "service.grants",
@@ -83489,6 +84694,7 @@
              ]
             },
             "name": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
              "type": [
               "string",
               "null"
@@ -83498,7 +84704,8 @@
              "type": [
               "string",
               "null"
-             ]
+             ],
+             "x-mobe-http-forbidden": true
             },
             "port": {
              "maximum": 65535,
@@ -83591,6 +84798,7 @@
          "type": "boolean"
         },
         "entryId": {
+         "pattern": "^grant\\.[a-z2-7]{52}$",
          "type": [
           "string",
           "null"
@@ -83679,6 +84887,7 @@
              ]
             },
             "name": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
              "type": [
               "string",
               "null"
@@ -83688,7 +84897,8 @@
              "type": [
               "string",
               "null"
-             ]
+             ],
+             "x-mobe-http-forbidden": true
             },
             "port": {
              "maximum": 65535,
@@ -83714,6 +84924,7 @@
          ]
         },
         "serviceName": {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
          "type": [
           "string",
           "null"
@@ -83835,8 +85046,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -83861,19 +85087,23 @@
       "additionalProperties": false,
       "properties": {
        "auth": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "deviceId": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "env": {
         "additionalProperties": {
          "type": "string"
         },
-        "type": "object"
+        "type": "object",
+        "x-mobe-http-forbidden": true
        },
        "guide": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "localPort": {
         "type": [
@@ -83882,19 +85112,23 @@
         ]
        },
        "name": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
         "type": "string"
        },
        "protocol": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "remotePort": {
-        "type": "integer"
+        "type": "integer",
+        "x-mobe-http-forbidden": true
        },
        "usage": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
@@ -83910,13 +85144,21 @@
       ],
       "type": "object"
      },
+     "safeGuide": {
+      "const": "Connect the service, then use the assigned local port."
+     },
      "source": {
-      "type": "string"
+      "enum": [
+       "discovery",
+       "orgfs",
+       "cache"
+      ]
      }
     },
     "required": [
      "entry",
-     "source"
+     "source",
+     "safeGuide"
     ],
     "type": "object"
    },
@@ -83989,8 +85231,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -84012,29 +85260,40 @@
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
+       },
+       "failed": {
+        "type": "boolean"
        },
        "owner": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "source": {
-        "type": "string"
+        "enum": [
+         "discovery",
+         "orgfs",
+         "cache"
+        ]
        },
        "spaceId": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
        "source",
        "spaceId",
        "owner",
-       "error"
+       "error",
+       "failed"
       ],
       "type": "object"
      },
@@ -84044,18 +85303,28 @@
        "properties": {
         "activeConnections": {
          "minimum": 0,
-         "type": "integer"
+         "type": "integer",
+         "x-mobe-http-forbidden": true
         },
         "deviceId": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "errorCode": {
-         "type": [
-          "string",
-          "null"
+         "enum": [
+          null,
+          "INVALID_ARGUMENT",
+          "SERVICE_INVALID_TARGET",
+          "SERVICE_PORT_IN_USE",
+          "SERVICE_UNAVAILABLE",
+          "SERVICE_NOT_REGISTERED",
+          "SERVICE_SIDECAR_UNSUPPORTED",
+          "SERVICE_REGISTRY_INVALID",
+          "SERVICE_DEVICE_UNAVAILABLE",
+          "SERVICE_NOT_AUTHORIZED"
          ]
         },
         "lastDialMs": {
@@ -84063,27 +85332,31 @@
          "type": [
           "number",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastDialState": {
          "enum": [
           "unknown",
           "ok",
           "error"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastError": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastErrorAtMs": {
          "minimum": 0,
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "localPort": {
          "type": [
@@ -84092,6 +85365,7 @@
          ]
         },
         "name": {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
          "type": "string"
         },
         "observedAtMs": {
@@ -84099,32 +85373,37 @@
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "path": {
          "enum": [
           "direct",
           "relay",
           "unknown"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "pathDetail": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "recordGeneration": {
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "remotePort": {
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "state": {
          "enum": [
@@ -84215,8 +85494,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": true,
    "name": "service.revoke",
@@ -84437,15 +85722,6 @@
          "const": true
         },
         "displayName": {
-         "type": [
-          "string",
-          "null"
-         ]
-        },
-        "hosted": {
-         "type": "boolean"
-        },
-        "hostedBy": {
          "type": [
           "string",
           "null"

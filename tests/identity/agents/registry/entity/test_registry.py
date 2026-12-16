@@ -68,8 +68,6 @@ def test_agent_record_stores_configuration_and_no_runtime_state() -> None:
         "last_session_id",
         "last_active_at_ms",
         "created_at_ms",
-        # Explicit hosting authority is identity metadata, not runtime state.
-        "hosted_by",
         "display_name",
     )
     assert "harness" not in fields

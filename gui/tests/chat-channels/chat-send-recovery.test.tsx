@@ -236,7 +236,7 @@ it.each(['lookup', 'send'] as const)('fences a previous identity %s receipt from
   expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('new identity message');
 });
 
-it('refuses a non-canonical agent target without dispatching', async () => {
+it('refuses a legacy owner target without dispatching', async () => {
   const { storage, values } = memoryStorage();
   const { calls, port } = frozenPort(async (params) => acceptedSend(params));
   const api = createChatSendApi(port, { storage, randomBytes: () => new Uint8Array(32).fill(4) });
@@ -247,7 +247,7 @@ it('refuses a non-canonical agent target without dispatching', async () => {
   expect(outcome).toEqual({
     status: 'not-started',
     reason: 'target-not-canonical',
-    notice: '只能向一个 canonical agent 目标发送；本次未派发。',
+    notice: '请选择一位成员或一个 Agent，本次未发送。',
   });
   expect(calls).toHaveLength(0);
   expect(values.size).toBe(0);

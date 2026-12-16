@@ -131,28 +131,12 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
         self._validate_config_location(agent)
         with self._lock, self._db:
             existing = self._db.execute(
-                "SELECT owner, machine, uri, hosted_by, entity_token, last_active_at_ms, harness_args "
+                "SELECT hosted_by, entity_token, last_active_at_ms, harness_args "
                 "FROM agents WHERE actor = ?",
                 (agent.actor,),
             ).fetchone()
-            if agent.hosted_by is not None or (
-                existing is not None and existing["hosted_by"] is not None
-            ):
-                identity = (agent.owner, agent.machine, agent.uri, agent.hosted_by)
-                stored_identity = (
-                    None
-                    if existing is None
-                    else (
-                        str(existing["owner"]),
-                        str(existing["machine"]),
-                        str(existing["uri"]),
-                        existing["hosted_by"],
-                    )
-                )
-                if stored_identity != identity:
-                    raise AgentError(
-                        "save cannot authorize or change hosted identity"
-                    )
+            if existing is not None and existing["hosted_by"] is not None:
+                raise AgentError("save cannot authorize or change hosted identity")
             if existing is not None and str(existing["entity_token"]) != agent.entity_token:
                 raise AgentError(
                     "save cannot change an agent incarnation; use the authority rotation API"
@@ -191,7 +175,6 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                         "last_session_id",
                         "last_active_at_ms",
                         "created_at_ms",
-                        "hosted_by",
                     )
                     if column != "harness_args" or not preserve_harness_args
                 ),
@@ -203,8 +186,8 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
         return (
             "INSERT INTO agents (actor, owner, machine, uri, entity_token, cwd, config, provider, "
             "model, capabilities, harness_args, preferred_harness, "
-            "last_harness, last_session_id, last_active_at_ms, created_at_ms, hosted_by, agent_id, "
-            "display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "last_harness, last_session_id, last_active_at_ms, created_at_ms, agent_id, "
+            "display_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 agent.actor,
                 agent.owner,
@@ -230,7 +213,6 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 agent.last_session_id,
                 agent.last_active_at_ms,
                 agent.created_at_ms,
-                agent.hosted_by,
                 agent.agent_id,
                 agent.display_name,
             ),

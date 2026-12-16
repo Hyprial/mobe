@@ -35,6 +35,7 @@ def test_org_create_succeeds_on_an_isolated_daemon() -> None:
             )
         finally:
             daemon.stop()
+            daemon.wait_stopped()
 
     assert created["ok"] is True
     assert created["spaceId"]

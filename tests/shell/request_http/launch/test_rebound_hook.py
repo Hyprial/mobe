@@ -25,7 +25,7 @@ from tests.shell.request_http.launch.support import (
     over_socket,
     status_of,
 )
-from tests.shell.request_http.rebind.support import OWNER, Gate, gui_config, with_owner
+from tests.shell.request_http.rebind.support import OWNER, Gate, after_rebind_tick, gui_config, with_owner
 
 READ = ("POST", "/daemon/request/conversations.list", {})
 
@@ -108,6 +108,7 @@ def test_listener_mode_fires_the_hook_once_per_rebind_and_writes_the_file(tmp_pa
         assert [value.token for value in seen] == [server.token]
         published = json.loads((server.config.runtime_dir / "server.json").read_text())
         assert published["token"] == server.token
+        after_rebind_tick(server)
         assert over_socket(server, *READ[:2], READ[2])[0] == 200
     finally:
         server.shutdown()

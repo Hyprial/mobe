@@ -226,6 +226,8 @@ daemon, is subject to its restore gate and ordinary IPC limits, and has no
 local simulation fallback. The supplied caller and flags describe the scenario;
 they do not authenticate a caller, read the grant ledger, or authorize an
 operation. The actor argument remains unused by these two simulations.
+Both verbs reject the retired `--hosted` flag. The targets table contains the
+address, kind and status. Agent and target results omit `hosted` and `hostedBy`.
 
 The host CLI keeps its existing success shapes and error formatting. The new
 IPC methods use canonical `ENFORCEMENT_ERROR`, `ENFORCEMENT_SCOPE_INVALID`,
@@ -359,6 +361,14 @@ requires explicit downgrade approval. This command also works before the
 home is created. With an initialized home, both it and
 `mobe config set autoUpgrade true|false` use `autoupdate.configure`.
 Developer installs reject both settings with `INVALID_CONFIGURATION`.
+
+A matching wheel digest or an exact full version match (including the local
+build suffix) gives `availableDecision: current`. Scheduled and manual upgrades
+skip installation in that case unless the operator explicitly passes `--force`.
+Distinct local builds with the same public version and different digests remain
+eligible. The downloaded wheel must match the manifest SHA-256. The installer
+checks the staged executable's `version --json` before switching and restores
+the previous tool if the active check or receipt publication fails.
 
 For a developer installation the command exits successfully, including before
 `mobe init`. The JSON result includes `ok: true`, `upgraded: false`,

@@ -109,6 +109,7 @@ from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     is_declared_error_code,
 )
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
+from mobe.kernel.impl.contracts.daemon.http_params.results import project_http_result
 from mobe.kernel.impl.contracts.daemon.method_spec import (
     HttpBinding,
     HttpIdentityMode,
@@ -276,6 +277,7 @@ from mobe.kernel.impl.manysys.interface import (
     host_hc_release_target,
     host_machine_identifier,
     inspect_private_file,
+    prepare_private_lock_file,
     is_directory_link,
     is_windows_owned_process_group,
     isolated_launch_search_path,
@@ -288,6 +290,7 @@ from mobe.kernel.impl.manysys.interface import (
     lock_exclusive,
     loopback_inbound_supported,
     mark_executable,
+    mkdir_private_directory,
     native_profile_environment,
     open_descriptor_count,
     open_private_file,
@@ -298,6 +301,7 @@ from mobe.kernel.impl.manysys.interface import (
     posix_runtime_dir_environment,
     private_access_supported,
     private_config_file_violation,
+    file_metadata_matches_mode,
     private_metadata_violation,
     private_tree_violation,
     probe_process,
@@ -319,6 +323,7 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root
 from mobe.kernel.impl.primitives import (
     uri,
 )
@@ -506,6 +511,7 @@ __all__ = [
     "ExampleSpecError",
     "HttpBinding",
     "project_http_params_schema",
+    "project_http_result",
     "HttpIdentityMode",
     "IdentityBinding",
     "IdempotencySpec",
@@ -577,6 +583,7 @@ __all__ = [
     "hc_state_root",
     "hc_version_root",
     "harden_private_path",
+    "mkdir_private_directory",
     "managed_harness_args_supported",
     "merge_harness_launch_args",
     "normalize_harness_args",
@@ -606,6 +613,7 @@ __all__ = [
     "mint_group_id",
     "mint_thread_id",
     "native_profile_environment",
+    "find_npm_package_root",
     "node_owner_or_none",
     "subject_cell_id",
     "LIFECYCLE_IPC_MARGIN_SECONDS",
@@ -672,12 +680,14 @@ __all__ = [
     "PRE_TRAJECTORY_ARCHIVE",
     "append_private_file",
     "inspect_private_file",
+    "prepare_private_lock_file",
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
     "private_config_file_violation",
     "posix_metadata_enforced",
     "PrivateAccessUnsupported",
+    "file_metadata_matches_mode",
     "private_metadata_violation",
     "private_tree_violation",
     "read_private_file",

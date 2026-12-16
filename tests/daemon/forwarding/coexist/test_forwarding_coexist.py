@@ -17,26 +17,21 @@ from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
+import shlex
 import sys
 from pathlib import Path
+
+import pytest
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
-from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.daemon.forwarding.launch_home import direct_sidecar_home
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 
-#: The forwarding half dials the fixed slot set now, not per-peer loopback
-#: ports.  Real-fixture tests use a 2-slot pool (``_slot_set``); the
-#: injected-backend tests use this explicit pair.
 SLOTS = ("unixsock-stream/s/slot-00", "unixsock-stream/s/slot-01")
-
-
-def _slot_set(tmp_path: Path) -> tuple[str, ...]:
-    return slot_endpoints(tmp_path / "home", 2)
 
 
 def _up(tmp_path: Path) -> dict[str, object]:
@@ -62,13 +57,17 @@ DIRECTORY = {
 def _command_backend(tmp_path: Path, *endpoints: str) -> str:
     """The escape-hatch directory: one endpoint per line, loopback only."""
 
-    script = tmp_path / "directory.sh"
+    script = tmp_path / "directory.py"
+    output = "\n".join(endpoints)
+    receipt = tmp_path / "directory-called"
     script.write_text(
-        "#!/bin/sh\n"
-        + "".join(f"echo {endpoint}\n" for endpoint in endpoints)
+        "import sys\n"
+        "from pathlib import Path\n"
+        f"Path({str(receipt)!r}).touch()\n"
+        f"sys.stdout.buffer.write({output.encode('utf-8')!r})\n",
+        encoding="utf-8",
     )
-    script.chmod(0o755)
-    return str(script)
+    return shlex.join((sys.executable, str(script)))
 
 
 class _Controller:
@@ -164,7 +163,7 @@ def _events(app: DaemonApplication, monkeypatch) -> list[tuple[str, dict[str, ob
 
 
 def test_union_is_forwarding_first_discovery_after_no_duplicates(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     """The coexist contract: both halves dial, forwarding pinned first.
 
@@ -173,7 +172,7 @@ def test_union_is_forwarding_first_discovery_after_no_duplicates(
     forwarding keeps it tried first instead of racing the directory.
     """
 
-    slots = _slot_set(tmp_path)
+    slots = forwarding_slots.running
     directory = _command_backend(tmp_path, slots[1], "tcp/127.0.0.1:7801")
     app = _app(
         tmp_path,
@@ -282,7 +281,7 @@ def test_discovery_failure_leaves_forwarding_endpoints_and_logs_warn(
 
 
 def test_exclusive_switch_restores_forwarding_only_no_fallback(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     """`MOBE_FORWARDING_EXCLUSIVE=1` is the old behaviour, explicitly."""
 
@@ -297,28 +296,28 @@ def test_exclusive_switch_restores_forwarding_only_no_fallback(
     )
     _pin_directory(app, monkeypatch)
     try:
-        assert app._discover_peer_endpoints() == _slot_set(tmp_path)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        assert not (tmp_path / "directory-called").exists()
     finally:
         app._close()
 
 
+@pytest.mark.parametrize(
+    "exclusive", [pytest.param(False, id="coexist"), pytest.param(True, id=pytest.HIDDEN_PARAM)]
+)
 def test_exclusive_switch_with_dead_sidecar_still_dials_the_fixed_slot_set(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots, exclusive: bool
 ) -> None:
-    """The slots negative control: exclusive means no directory fallback --
-    but the fixed slot set is derivable from the home, so a dead sidecar
-    still dials it (design §5), and the directory is never consulted."""
+    """A failed first start leaves only static slots and any enabled discovery."""
 
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", '["/missing/candidate","fwd"]')
     direct_sidecar_home(tmp_path)
     monkeypatch.setenv("MOBE_FORWARDING_UP", json.dumps(_up(tmp_path)))
-    monkeypatch.setenv("MOBE_FORWARDING_EXCLUSIVE", "1")
+    monkeypatch.setenv("MOBE_FORWARDING_EXCLUSIVE", "1" if exclusive else "0")
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "1")
-    monkeypatch.setenv(
-        "MOBE_PEER_DISCOVERY_COMMAND",
-        _command_backend(tmp_path, "tcp/127.0.0.1:7801"),
-    )
+    directory = ("tcp/127.0.0.1:7801",)
+    monkeypatch.setenv("MOBE_PEER_DISCOVERY_COMMAND", _command_backend(tmp_path, *directory))
     app = DaemonApplication(
         state_dir=tmp_path / "daemon-state",
         socket_path=tmp_path / "daemon-state/daemon.sock",
@@ -328,25 +327,25 @@ def test_exclusive_switch_with_dead_sidecar_still_dials_the_fixed_slot_set(
     **_deep_module_daemon_dependencies())
     events = _events(app, monkeypatch)
     try:
-        assert app._discover_peer_endpoints() == _slot_set(tmp_path)
+        expected = forwarding_slots.before_start + (() if exclusive else directory)
+        assert app._discover_peer_endpoints() == expected
+        assert (tmp_path / "directory-called").exists() is (not exclusive)
     finally:
         app._close()
     names = [event for event, _fields in events]
     assert names[0] == "zenoh.forwarding.start_failed"
-    # The directory answered 7801, and exclusive still returned only the
-    # slot set: proving the switch cut the directory, not a dead directory.
     assert "zenoh.discovery.failed" not in names
 
 
 def test_peer_discovery_zero_with_forwarding_leaves_only_forwarding(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     """`MOBE_PEER_DISCOVERY=0` still cuts the system half (infra-op shape)."""
 
     app = _app(tmp_path, monkeypatch, forwarding_env=True, discovery="0")
     _pin_directory(app, monkeypatch)
     try:
-        assert app._discover_peer_endpoints() == _slot_set(tmp_path)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
     finally:
         app._close()
 

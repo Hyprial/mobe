@@ -171,7 +171,15 @@ def test_perform_upgrade_installs_the_verified_wheel_with_this_interpreter(
     ]
     assert len(install_argv) == 8
     assert Path(install_argv[7]).name == offered.name
-    assert calls["kwargs"]["env"] == updates.uv_install_environment()
+    child = calls["kwargs"]["env"]
+    stage = Path(child["UV_TOOL_DIR"])
+    assert stage.parent == tmp_path / "tools"
+    assert not stage.exists()
+    assert child == {
+        **updates.uv_install_environment(),
+        "UV_TOOL_DIR": str(stage),
+        "UV_TOOL_BIN_DIR": str(stage / "entrypoints"),
+    }
     assert calls["kwargs"]["env"]["UV_PYTHON"] == "3.99"
     assert channel.downloads == [offered.name]
     assert channel.receipts_written == [

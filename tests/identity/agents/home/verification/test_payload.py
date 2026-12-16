@@ -24,6 +24,52 @@ def verify(actor, agent, expected):
     return actor.verify_landing_payload(agent.actor, expected_entity_token=agent.entity_token, expected_files=expected)
 
 
+def test_private_staged_transcript_uses_sealed_mode_and_verified_access(home_owner, tmp_path, monkeypatch):
+    from mobe.kernel import write_private_file_atomic
+
+    _registry, actor, agent = home_owner(configured=False)
+    stage = tmp_path / "stage"
+    relative = "state/teleport-transcript.jsonl"
+    content = b'{"type":"user"}\n'
+    write_private_file_atomic(stage / relative, content)
+    expected = tuple(replace(item, mode=0o600) for item in snapshot_home_payload(stage))
+    from mobe.core.runtime.agent.home import provisioner
+
+    def snapshot(root):
+        items = snapshot_home_payload(root)
+        return tuple(replace(item, mode=0o666) for item in items) if Path(root) == stage else items
+
+    monkeypatch.setattr(provisioner, "snapshot_home_payload", snapshot)
+    monkeypatch.setattr(provisioner, "posix_metadata_enforced", lambda: False)
+    home = actor.materialise_landing_home(
+        agent.actor, str(stage), expected_entity_token=agent.entity_token, expected_files=expected
+    )
+    assert (Path(home) / relative).read_bytes() == content
+    assert verify(actor, agent, expected) == "present"
+
+
+def test_private_file_mode_rechecked_before_and_after_staging(tmp_path, monkeypatch):
+    from mobe.core.runtime.agent.home import provisioner
+    from mobe.kernel import write_private_file_atomic
+
+    stage = tmp_path / "stage"
+    path = stage / "state" / "teleport-transcript.jsonl"
+    write_private_file_atomic(path, b"preserve")
+    expected = tuple(replace(item, mode=0o600) for item in snapshot_home_payload(stage))
+    snapshot = provisioner.snapshot_home_payload
+
+    def reported(root):
+        return tuple(replace(item, mode=0o666) for item in snapshot(root))
+
+    monkeypatch.setattr(provisioner, "snapshot_home_payload", reported)
+    monkeypatch.setattr(provisioner, "posix_metadata_enforced", lambda: False)
+    assert provisioner._staged_payload_matches(stage, expected)
+    assert not provisioner._staged_payload_matches(stage, expected * 2)
+    assert not provisioner._staged_payload_matches(stage, (replace(expected[0], mode=0o400),))
+    path.write_bytes(b"replaced")
+    assert not provisioner._staged_payload_matches(stage, expected)
+
+
 def test_absent_then_present_then_partial_are_fresh_reads(home_owner, tmp_path):
     registry, actor, agent = home_owner(configured=False)
     stage, expected = payload(tmp_path)

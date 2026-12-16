@@ -61,6 +61,11 @@ GROUP_ID = {
     "description": "The group conversation: its g. id, also the id message.send takes.",
 }
 
+ROOT_GROUP_ID = {
+    **GROUP_ID,
+    "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+}
+
 KINDS = {
     "type": "array",
     "items": {"enum": [KIND_DIRECT, KIND_GROUP]},
@@ -104,19 +109,21 @@ MEMBERS = {"type": "array", "items": MEMBER}
 GROUP_PROPERTIES = {
     "ok": {"const": True},
     "conversationId": GROUP_ID,
+    "groupId": ROOT_GROUP_ID,
     "kind": {"const": KIND_GROUP},
     "title": _STRING,
     "createdBy": _STRING,
     "createdAtMs": _MS,
     "members": MEMBERS,
 }
-GROUP_REQUIRED = ["ok", "conversationId", "kind", "title", "createdBy", "createdAtMs", "members"]
+GROUP_REQUIRED = ["ok", "groupId", "conversationId", "kind", "title", "createdBy", "createdAtMs", "members"]
 
 GROUP_HEAD = {
     "type": "object",
     "properties": {
         "kind": {"const": KIND_GROUP},
         "conversationId": GROUP_ID,
+        "groupId": ROOT_GROUP_ID,
         "legacyConversationId": GROUP_ID,
         "title": _STRING,
         "memberCount": {"type": "integer", "minimum": 1},
@@ -126,7 +133,7 @@ GROUP_HEAD = {
         "messageClass": {"const": "interaction"},
     },
     "required": [
-        "kind", "conversationId", "legacyConversationId", "title", "memberCount",
+        "kind", "groupId", "conversationId", "legacyConversationId", "title", "memberCount",
         "lastMessageAtMs", "lastMessageId", "messages", "messageClass",
     ],
     "additionalProperties": False,
@@ -186,6 +193,7 @@ __all__ = [
     "GROUP_ID_PATTERN",
     "GROUP_PROPERTIES",
     "GROUP_REQUIRED",
+    "ROOT_GROUP_ID",
     "KINDS",
     "KIND_DIRECT",
     "KIND_GROUP",

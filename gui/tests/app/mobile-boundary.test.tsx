@@ -151,6 +151,7 @@ describe('mobile GUI runtime boundary guard', () => {
     const navButtons = Array.from(sidebar.querySelectorAll('button'));
     const navLabels = navButtons.map(btn => btn.textContent?.trim() ?? '');
 
+    expect(within(sidebar).queryByRole('button', { name: '服务' })).toBeNull();
     expect(navLabels.join('|')).not.toMatch(/Agent|凭据|接入|组织|首次设置/);
     expect(screen.queryByRole('heading', { name: /首次设置|创建 Agent/ })).toBeNull();
 

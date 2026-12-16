@@ -616,4 +616,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/services/tailnet/credentials/runtime/schema.py": ("resident", ("relocated from identity/impl/device/tailnet/runtime/schema.py (slice 5)",)),
     "core/edge/services/tailnet/credentials/runtime/slot.py": ("resident", ("relocated from identity/impl/device/tailnet/runtime/slot.py (slice 5)",)),
     "core/edge/services/tailnet/credentials/runtime/workflow.py": ("resident", ("relocated from identity/impl/device/tailnet/runtime/workflow.py (slice 5)",)),
+    "core/app/updates/staging.py": ("resident", ("new-module: stage, verify and roll back script upgrades",)),
 }

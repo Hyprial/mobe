@@ -9,6 +9,7 @@ import os
 from typing import Any
 from mobe import __version__
 from mobe.core.app.autoupdate import SCHEDULE
+from mobe.core.runtime.ports import verified_local_gateway
 from mobe.kernel import DaemonRequestError, EXPOSURE_KINDS, MODEL_GATEWAY_KIND, ipc_errors, process_parent_pid
 from mobe.kernel import DEFAULT_PEER_PORT
 from mobe.core.edge.services.forwarding  import (
@@ -84,6 +85,7 @@ _IPC_STATS_METHODS = frozenset(
         "message.status",
         "network.expose",
         "network.exposures",
+        "network.modelGateway",
         "network.peerKey",
         "network.unexpose",
         "org.acl.grant",
@@ -386,6 +388,29 @@ class _IpcDispatchMixin:
             "rejected": self._exposure_store.rejected(),
         }
 
+    def _verified_model_gateway(self) -> tuple[str, int, int | None] | None:
+        endpoint = verified_local_gateway(self)
+        if endpoint is None:
+            return None
+        host, port = endpoint
+        address = f"[{host}]" if ":" in host else host
+        target = validate_exposure_target(f"tcp:{address}:{port}")
+        matches = [
+            row["port"] for row in self._exposure_store.list()
+            if row.get("kind") == MODEL_GATEWAY_KIND
+            and row["target"] == target and row["proxyProtocol"] == "none"
+        ]
+        if len(matches) > 1:
+            return None
+        return target, port, matches[0] if matches else None
+
+    def _ipc_network_model_gateway(self) -> dict[str, object]:
+        gateway = self._verified_model_gateway()
+        if gateway is None:
+            return {"ready": False, "port": None, "exposurePort": None}
+        _, port, exposure_port = gateway
+        return {"ready": True, "port": port, "exposurePort": exposure_port}
+
     def _ipc_network_expose(self, params) -> Any:
         port = params.get("port")
         target = params.get("target")
@@ -403,6 +428,20 @@ class _IpcDispatchMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 f"port {port} is reserved for peer forwarding",
             )
+        controlled = set(params) == {"port"}
+        if controlled:
+            try:
+                gateway = self._verified_model_gateway()
+                if gateway and any(
+                    isinstance(item["exposure"], dict) and item["exposure"].get("port") == port
+                    for item in self._exposure_store.rejected()
+                ):
+                    gateway = None
+            except ForwardingSidecarError:
+                gateway = None
+            if gateway is None or gateway[1] != port or gateway[2] not in (None, port):
+                raise DaemonRequestError("FORWARDING_UNAVAILABLE", "model gateway unavailable or port conflict")
+            target, proxy_protocol = gateway[0], "none"
         if not isinstance(target, str) or not target:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "target must be a non-empty string"
@@ -412,7 +451,7 @@ class _IpcDispatchMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "proxyProtocol must be v2 or none",
             )
-        kind = params.get("kind")
+        kind = MODEL_GATEWAY_KIND if controlled else params.get("kind")
         if "kind" in params and (not isinstance(kind, str) or kind not in EXPOSURE_KINDS):
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, "kind must be model-gateway or omitted"
@@ -434,7 +473,7 @@ class _IpcDispatchMixin:
                 "target": target,
                 "proxyProtocol": proxy_protocol,
             }
-            record = {**exposure, "kind": kind} if "kind" in params else dict(exposure)
+            record = {**exposure, "kind": kind} if kind is not None else dict(exposure)
             existing = next(
                 (
                     item
@@ -457,9 +496,11 @@ class _IpcDispatchMixin:
                 applied = supervisor.ensure_exposure(exposure)
                 if applied is None:
                     return {"exposure": existing}
-            if "kind" in record:
-                applied = {**applied, "kind": record["kind"]}
             try:
+                if controlled and applied != exposure:
+                    raise ForwardingSidecarError("unexpected model gateway exposure")
+                if "kind" in record:
+                    applied = {**applied, "kind": record["kind"]}
                 self._exposure_store.set(applied)
             except Exception:
                 try:
@@ -475,6 +516,8 @@ class _IpcDispatchMixin:
                 if str(error).startswith("SIDECAR_EXPOSE_UNSUPPORTED")
                 else "FORWARDING_UNAVAILABLE"
             )
+            if controlled:
+                raise DaemonRequestError(code, "model gateway exposure unavailable") from None
             raise DaemonRequestError(code, str(error)) from error
 
     def _notify_service_admission_changed(self) -> None:

@@ -107,7 +107,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.domain.cells.kinds.agent import set_default_registry
-from mobe.kernel import secure_private_directory
+from mobe.kernel import harden_private_path, secure_private_directory
 from mobe.kernel.impl.primitives.node_identity import mint_node_id
 
 # Warm every known one-time fd owner before any per-test measurement, so a
@@ -175,7 +175,7 @@ def pytest_runtest_protocol(item, nextitem):
 def tmp_path(tmp_path: Path) -> Path:
     """Harden pytest's shared temporary directory before tests hand it to products."""
 
-    secure_private_directory(tmp_path.resolve(), create=True)
+    harden_private_path(tmp_path.resolve(), mode=0o700)
     return tmp_path
 
 
@@ -261,7 +261,7 @@ def isolated_mobe_home(monkeypatch: pytest.MonkeyPatch, tripwire=None) -> Iterat
         from tests.support.runtime.environment import isolated_environment
 
         root = Path(raw).resolve()
-        secure_private_directory(root, create=True)
+        harden_private_path(root, mode=0o700)
         environment = isolated_environment(root)
         _isolate_os_home(monkeypatch, environment)
         home = secure_private_directory(root / "home", create=True)

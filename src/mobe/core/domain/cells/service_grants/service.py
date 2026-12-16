@@ -16,8 +16,8 @@
 #   whatever fields still validate.
 # - Integration fix (2026-11-27): at most one effective grant exists per
 #   (local device, port, recipient), and a grant that finds it rewrites it in
-#   place: the grantId and grantedAtMs stay, credential, expiry, name,
-#   protocol and note are written again and updatedAtMs is set. The recipient
+#   place. Omitted credential and note retain the current values under the
+#   same writer as revocation. Explicit null clears the field. The recipient
 #   keeps the same Key entry and service entry, and its own edits to them. A
 #   new grantId is issued only when no effective grant exists (never granted,
 #   revoked or expired). Should a race have left several effective grants for
@@ -72,6 +72,10 @@
 #   are still reported in the one service.grant.cleaned event before the
 #   refusal leaves (UC12 review of #328, 2026-12-08): a deletion must never
 #   happen without its event.
+# - Each daemon shares one bounded writer across per-request services. Exposure
+#   and device lookups precede it. Select the current grant only after entry,
+#   and release before IPC schedules admission. Listings and the separate
+#   unexpose policy do not acquire this writer.
 """Service-grant domain service: ``service.grant``, ``service.revoke``, ``service.grants``."""
 
 from __future__ import annotations
@@ -79,8 +83,12 @@ from __future__ import annotations
 import base64
 import dataclasses
 import time
-from collections.abc import Callable, Mapping
+from _thread import LockType
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from enum import Enum, auto
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
@@ -92,7 +100,7 @@ from mobe.identity import (
     org_space_name,
     read_user_provider_value,
 )
-from mobe.kernel import EXPOSURE_KINDS, DaemonRequestError, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, MODEL_GATEWAY_KIND, DaemonRequestError, canonical_user_uri, ipc_errors
 
 from .consumer.keys import stored_key
 from .models import (
@@ -209,6 +217,13 @@ def _row_owner(row: Any) -> str | None:
         return None
 
 
+class _Missing(Enum):
+    OMITTED = auto()
+
+
+_WRITER_TIMEOUT_SECONDS = 2.0
+
+
 class ServiceGrantService:
     """Owner-authored service grant lifecycle and readonly listing."""
 
@@ -220,11 +235,13 @@ class ServiceGrantService:
         owner: str,
         local_device_id: str,
         lookup_exposure: Callable[[int], ExposureRef | None],
+        writer: LockType | None = None,
         bound_grantor: Callable[[str], tuple[str, str, int] | None] | None = None,
         now_ms: Callable[[], int] | None = None,
         logger: Callable[..., None] | None = None,
         status: Callable[[], Mapping[ServiceGrantOrigin, Mapping[str, Any]]] | None = None,
     ) -> None:
+        self._writer = writer if writer is not None else Lock()
         self._store = store
         self._home = Path(home)
         self._owner = normalize_bare_owner(owner)
@@ -237,6 +254,15 @@ class ServiceGrantService:
         self._logger = logger
         self._status = status
 
+    @contextmanager
+    def _writing(self) -> Iterator[None]:
+        if not self._writer.acquire(timeout=_WRITER_TIMEOUT_SECONDS):
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "service grant writer is busy")
+        try:
+            yield
+        finally:
+            self._writer.release()
+
     def _require_bound_grantor(self, expected: tuple[str, str, int] | None = None) -> tuple[str, str, int]:
         current = self._bound_grantor(self._owner) if self._bound_grantor is not None else None
         if current is None or (expected is not None and current != expected):
@@ -247,7 +273,9 @@ class ServiceGrantService:
         self, item: StoredServiceGrant, now: int, statuses: Mapping[ServiceGrantOrigin, Mapping[str, Any]]
     ) -> dict[str, Any]:
         origin = ServiceGrantOrigin(item.org, item.grantor, item.grant.grant_id)
-        entry_id = stored_key(self._home, origin)
+        endpoint = item.grant.service
+        gateway = endpoint is not None and endpoint.kind == MODEL_GATEWAY_KIND
+        entry_id = None if gateway else stored_key(self._home, origin)
         status = statuses.get(origin, {})
         service_name = status.get("serviceName")
         return received_grant_view(
@@ -267,10 +295,11 @@ class ServiceGrantService:
         port: int,
         device: str,
         expires_at_ms: int | None = None,
-        name: str | None = None,
+        name: str | None | _Missing = _Missing.OMITTED,
         protocol: str | None = None,
-        note: str | None = None,
-        credential: Mapping[str, Any] | None = None,
+        note: str | None | _Missing = _Missing.OMITTED,
+        credential: Mapping[str, Any] | None | _Missing = _Missing.OMITTED,
+        confirmed_by: str | None = None,
     ) -> dict[str, Any]:
         """Authorize one recipient device or ``@members`` to reach an exposed local port."""
 
@@ -289,26 +318,19 @@ class ServiceGrantService:
             endpoint = ServiceEndpoint(
                 device_id=self._local_device_id,
                 port=port,
-                name=name,
+                name=None if name is _Missing.OMITTED else name,
                 protocol=resolved_protocol,
-                note=note,
+                note=None if note is _Missing.OMITTED else note,
             )
         except ValueError as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from None
 
         cred_ref: tuple[str, str | None] | None = None
-        if credential is not None:
+        if credential is not _Missing.OMITTED and credential is not None:
             if recipient == ALL_MEMBERS:
                 raise DaemonRequestError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service grant for @members cannot include a credential",
-                )
-            if endpoint.name is None:
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "a service grant with a credential needs a name: the recipient "
-                    "uses the Key through a service entry, and gets one only for a "
-                    "named service",
                 )
             cred_ref = _parse_credential_ref(credential)
 
@@ -383,56 +405,77 @@ class ServiceGrantService:
                     ) from None
 
         grantor = self._require_bound_grantor()
-        current = self._current(org, port=port, kind=endpoint.kind, recipient=recipient, now=now, grantor=grantor)
-        self._clean(org, now, grantor=grantor)
-        if current is None:
-            self._check_room(org)
-            grant_id = generate_grant_id()
-            granted_at_ms: int | None = now
-            updated_at_ms: int | None = None
-        else:
-            grant_id = current.grant_id
-            granted_at_ms = current.granted_at_ms
-            updated_at_ms = now
-
-        sealed_credential: dict[str, Any] | None = None
-        if cred_ref is not None:
-            assert isinstance(recipient, GrantRecipient)
-            assert recipient_public_bytes is not None
-            entry_id, field_name = cred_ref
+        with self._writing():
             self._require_bound_grantor(grantor)
-            secret_bytes = _read_secret(self._home, entry_id, field_name)
-            try:
-                sealed_credential = SealedEnvelope.seal_service_grant(
-                    secret_bytes,
-                    org=org,
-                    grant_id=grant_id,
-                    grantor=self._owner,
-                    service_device=self._local_device_id,
-                    port=port,
-                    recipient_owner=recipient.owner,
-                    recipient_device=recipient.device_id,
-                    recipient_public_key=recipient_public_bytes,
+            now = self._now_ms()
+            if expires_at_ms is not None and expires_at_ms <= now:
+                raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "expiresAtMs must be an integer in the future")
+            if confirmed_by is not None and confirmed_by != canonical_user_uri(self._owner):
+                raise DaemonRequestError(ipc_errors.SERVICE_NOT_AUTHORIZED, "grantor identity mismatch")
+            current = self._current(
+                org, port=port, kind=endpoint.kind, recipient=recipient, now=now, grantor=grantor,
+            )
+            sealed_credential = None
+            if current is not None and current.service is not None:
+                if credential is _Missing.OMITTED:
+                    sealed_credential = current.credential
+                if note is _Missing.OMITTED:
+                    endpoint = dataclasses.replace(endpoint, note=current.service.note)
+                if name is _Missing.OMITTED and (sealed_credential is not None or cred_ref is not None):
+                    endpoint = dataclasses.replace(endpoint, name=current.service.name)
+            if endpoint.name is None and (sealed_credential is not None or cred_ref is not None):
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "a service grant with a credential needs a name for the recipient's service entry",
                 )
-            except SealedEnvelope.ServiceGrantError as error:
-                raise DaemonRequestError(error.code, str(error)) from None
+            self._clean(org, now, grantor=grantor)
+            if current is None:
+                self._check_room(org)
+                grant_id = generate_grant_id()
+                granted_at_ms: int | None = now
+                updated_at_ms: int | None = None
+            else:
+                grant_id = current.grant_id
+                granted_at_ms = current.granted_at_ms
+                updated_at_ms = now
 
-        grant = ServiceGrant(
-            schema_version=SCHEMA_VERSION,
-            grant_id=grant_id,
-            service=endpoint,
-            recipient=recipient,
-            granted_at_ms=granted_at_ms,
-            expires_at_ms=expires_at_ms,
-            revoked_at_ms=None,
-            credential=sealed_credential,
-            updated_at_ms=updated_at_ms,
-        )
-        self._require_bound_grantor(grantor)
-        try:
-            self._store.put_service_grant(org, self._owner, grant_id, grant.as_record())
-        except OrgFsError as error:
-            raise _translate_orgfs_error(error, context="write service grant") from None
+            if cred_ref is not None:
+                assert isinstance(recipient, GrantRecipient)
+                assert recipient_public_bytes is not None
+                entry_id, field_name = cred_ref
+                self._require_bound_grantor(grantor)
+                secret_bytes = _read_secret(self._home, entry_id, field_name)
+                try:
+                    sealed_credential = SealedEnvelope.seal_service_grant(
+                        secret_bytes,
+                        org=org,
+                        grant_id=grant_id,
+                        grantor=self._owner,
+                        service_device=self._local_device_id,
+                        port=port,
+                        recipient_owner=recipient.owner,
+                        recipient_device=recipient.device_id,
+                        recipient_public_key=recipient_public_bytes,
+                    )
+                except SealedEnvelope.ServiceGrantError as error:
+                    raise DaemonRequestError(error.code, str(error)) from None
+
+            grant = ServiceGrant(
+                schema_version=SCHEMA_VERSION,
+                grant_id=grant_id,
+                service=endpoint,
+                recipient=recipient,
+                granted_at_ms=granted_at_ms,
+                expires_at_ms=expires_at_ms,
+                revoked_at_ms=None,
+                credential=sealed_credential,
+                updated_at_ms=updated_at_ms,
+            )
+            self._require_bound_grantor(grantor)
+            try:
+                self._store.put_service_grant(org, self._owner, grant_id, grant.as_record())
+            except OrgFsError as error:
+                raise _translate_orgfs_error(error, context="write service grant") from None
 
         stored = StoredServiceGrant(org=org, grantor=self._owner, grant=grant)
         self._emit(
@@ -457,7 +500,7 @@ class ServiceGrantService:
         }
 
     def _current(
-        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int]
+        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int],
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -547,9 +590,10 @@ class ServiceGrantService:
             validate_grant_id(grant_id)
         except ValueError as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from None
-        result = self._revoke(org, grant_id)
-        self._clean(org, self._now_ms())
-        return result
+        with self._writing():
+            result = self._revoke(org, grant_id)
+            self._clean(org, self._now_ms())
+            return result
 
     def _revoke(self, org: str, grant_id: str, *, grantor: tuple[str, str, int] | None = None) -> dict[str, Any]:
         try:

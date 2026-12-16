@@ -1,0 +1,212 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
+import { ChatView, useChatController } from '../../src/features/chat';
+import {
+  ConnectedChatController, createChatSendApi,
+  type ChatSendParams, type ConversationHead, type HistoryPage,
+} from '../../src/features/chat-channels';
+
+const LOCAL = 'user:u.00000000-0000-4000-8000-000000000001';
+const PEER = 'user:u.ou_aaaaaaaaaaaaaaaa';
+const OTHER = 'user:u.ou_bbbbbbbbbbbbbbbb';
+const AGENT = 'agent:owner:node:worker';
+const ORG = 'group-one';
+const documentId = 'c.local';
+const conversationId = 'default-local';
+
+function person(targetUri: string, status = 'unknown', orgs = [ORG]) {
+  return { targetKind: 'user', actor: targetUri, targetUri, displayName: 'Member', status, deliverable: true, orgs };
+}
+
+function message(messageId: string, from: string, to: string, createdAtMs: number) {
+  return { kind: 'message' as const, messageId, conversationId, from, to, intent: 'request' as const,
+    createdAtMs, message: messageId, origin: {} };
+}
+
+function directory() {
+  const agents = [{ targetKind: 'agent', actor: AGENT, targetUri: AGENT, deliverable: true, status: 'online' }];
+  const users = [person(LOCAL, 'local-inbox', []), person(PEER)];
+  const heads: ConversationHead[] = [];
+  const history = vi.fn(async (_id: string): Promise<HistoryPage> => ({ entries: [], nextCursor: null }));
+  const targets = vi.fn(async (kind: string) => kind === 'agent' ? agents : users);
+  const conversations = vi.fn(async () => ({ participant: 'user:owner', entries: heads, nextCursor: null }));
+  const send = vi.fn(async (params: ChatSendParams) => ({
+    ok: true, operationId: params.idempotencyKey, messageId: 'mine', conversationId,
+    deliveries: [{ target: params.to[0], messageId: 'mine', conversationId }],
+  }));
+  const api = createChatSendApi({ send, keyLookup: async () => null }, { randomBytes: n => new Uint8Array(n) });
+  const controller = new ConnectedChatController({ targets, identity: LOCAL.slice(5), conversations, history, send: api });
+  const caps: GuiCapabilities = {
+    ...createWebGuiCapabilities(), chatTargets: targets, chatSession: { actor: LOCAL.slice(5), generation: 'one' },
+    messageRead: { conversations, history, query: async () => [], lookup: async () => ({ status: 'unknown', reason: 'not-found' }) },
+    chatSend: api,
+  };
+  return { controller, users, targets, heads, history, send, api, caps };
+}
+
+function Chat({ caps, targetUri, find }: {
+  caps: GuiCapabilities; targetUri: string; find?: () => Promise<string | null>;
+}) {
+  const route = { targetUri, orgId: ORG };
+  const chat = useChatController({ capabilities: caps, route, navigate: vi.fn(), findConversation: find });
+  return <ChatView {...chat} />;
+}
+
+it('keeps only exact, remote, deliverable UID targets alongside agents', async () => {
+  const { users, controller, targets } = directory();
+  users.push(person('user:member'), person('user:u.member'), person(OTHER, 'online'),
+    person('user:u.ou_cccccccccccccccc', 'unknown', []),
+    { ...person('user:u.ou_dddddddddddddddd'), actor: PEER },
+    { ...person('user:u.ou_eeeeeeeeeeeeeeee'), deliverable: false });
+  await controller.start();
+  expect(targets).toHaveBeenCalledWith('user');
+  expect(controller.getSnapshot().targets).toEqual([
+    expect.objectContaining({ id: AGENT, kind: 'agent' }),
+    expect.objectContaining({ id: PEER, kind: 'human', displayName: 'Member' }),
+  ]);
+});
+
+it('rejects conflicting local and remote identities and ambiguous directory rows', async () => {
+  const { users, controller } = directory();
+  users[0] = person(OTHER, 'local-inbox');
+  await controller.start();
+  expect(controller.getSnapshot().targets.map(row => row.id)).toEqual([AGENT]);
+  users[0] = person(LOCAL, 'local-inbox');
+  users.push(person(PEER, 'local-inbox'));
+  await controller.refreshTargets();
+  expect(controller.getSnapshot().targets.map(row => row.id)).toEqual([AGENT]);
+});
+
+it('uses the local inbox UID when the host and participant identify the reader by owner', async () => {
+  const { caps, heads, history } = directory();
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+  history.mockResolvedValue({ entries: [
+    message('sent', LOCAL, PEER, 1), message('third', OTHER, PEER, 2),
+  ], nextCursor: null });
+  render(<Chat caps={{ ...caps, chatSession: { actor: 'user:owner', generation: 'one' } }} targetUri={PEER} />);
+  expect((await screen.findByText('sent')).closest('li')).toHaveAttribute('data-author', 'me');
+  expect(screen.getByText('third').closest('li')).toHaveAttribute('data-author', 'other');
+});
+
+it('does not use cached permission when opening a member from a warm sidebar after a directory failure', async () => {
+  const { caps, targets, history } = directory();
+  const view = render(<Chat caps={caps} targetUri={AGENT} />);
+  await screen.findByRole('textbox', { name: '发消息' });
+  targets.mockRejectedValue(new Error('offline'));
+  view.rerender(<Chat caps={caps} targetUri={PEER} />);
+  await screen.findByText(/聊天对象读取失败/);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(history).not.toHaveBeenCalled();
+});
+
+it('sends once to the UID, adopts the default id, reads only the listed local document and deduplicates', async () => {
+  const { controller, heads, history, send } = directory();
+  await controller.start();
+  controller.select(PEER);
+  heads.push({ documentId, conversationId, peer: PEER, lastMessageAtMs: 5 });
+  history.mockResolvedValue({ entries: [
+    message('mine', LOCAL, PEER, 1), message('reply', PEER, LOCAL, 2),
+  ], nextCursor: null });
+  await controller.send(PEER, 'mine');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toMatchObject({ to: [PEER], message: 'mine' });
+  expect(send.mock.calls[0][0]).not.toHaveProperty('conversationId');
+  await waitFor(() => expect(controller.getSnapshot().entries[PEER]?.historyStatus).toBe('ready'));
+  expect(history).toHaveBeenCalledWith(documentId, undefined, 'tail');
+  expect(controller.getSnapshot().entries[PEER].messages.map(row => [row.id, row.author]))
+    .toEqual([['mine', 'user'], ['reply', 'assistant']]);
+  await controller.send(PEER, 'second');
+  expect(send.mock.calls[1][0]).toMatchObject({ to: [PEER], conversationId });
+});
+
+it('discovers the first inbound message while an empty member chat is open and preserves the draft', async () => {
+  const { controller, heads, history, send } = directory();
+  await controller.start();
+  controller.select(PEER);
+  controller.setDraft(PEER, 'unfinished');
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+  history.mockResolvedValue({ entries: [message('first', PEER, LOCAL, 1)], nextCursor: null });
+  await controller.refresh();
+  expect(controller.getSnapshot().entries[PEER]).toMatchObject({
+    documentId, conversationId, historyStatus: 'ready', messages: [{ text: 'first', author: 'assistant' }],
+  });
+  expect(controller.getSnapshot().drafts[PEER]).toBe('unfinished');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('renders a sendable member chat and submits exactly one UID-only intent from the composer', async () => {
+  const { caps, send } = directory();
+  render(<Chat caps={caps} targetUri={PEER} />);
+  const input = await screen.findByRole('textbox', { name: '发消息' });
+  expect(screen.getByText('给 Member 发第一条消息。')).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Member · 私聊', selected: true })).toBeVisible();
+  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
+  expect(screen.queryByText('帮我整理今天的待办')).toBeNull();
+  fireEvent.change(input, { target: { value: 'hello' } });
+  fireEvent.click(screen.getByRole('button', { name: '发送' }));
+  await waitFor(() => expect(input).toHaveValue(''));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toEqual({
+    to: [PEER], message: 'hello', summary: 'hello', idempotencyKey: expect.any(String),
+  });
+});
+
+it.each([[LOCAL, PEER], [PEER, LOCAL]])('reopens %s’s own document and distinguishes participant, inbox and third-party authors', async (self, peer) => {
+  const { users, caps, heads, history } = directory();
+  users.splice(0, users.length, person(self, 'local-inbox', []), person(peer));
+  const id = self === LOCAL ? 'c.first' : 'c.second';
+  heads.push({ peer, documentId: id, conversationId, lastMessageAtMs: 3 });
+  history.mockResolvedValue({ entries: [
+    message('mine', self, peer, 1), message('alias', 'user:owner', peer, 2),
+    message('theirs', peer, self, 3), message('third', OTHER, peer, 4),
+  ], nextCursor: null });
+  const find = vi.fn(async () => null);
+  render(<Chat caps={{ ...caps, chatSession: { actor: self.slice(5), generation: 'one' } }} targetUri={peer} find={find} />);
+  await screen.findByText('theirs');
+  expect(find).not.toHaveBeenCalled();
+  expect(history).toHaveBeenCalledWith(id, undefined, 'tail');
+  for (const [text, author] of [['mine', 'me'], ['alias', 'me'], ['theirs', 'other'], ['third', 'other']]) {
+    expect(screen.getByText(text).closest('li')).toHaveAttribute('data-author', author);
+  }
+});
+
+it('rejects another organisation, then retries the directory and reopens existing history without sending', async () => {
+  const { heads, caps, users, send, history } = directory();
+  users[1] = person(PEER, 'unknown', ['group-other']);
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+  history.mockResolvedValue({ entries: [message('previous', PEER, LOCAL, 1)], nextCursor: null });
+  render(<Chat caps={caps} targetUri={PEER} />);
+  await screen.findByText('当前无法给这位成员发私信。');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(history).not.toHaveBeenCalled();
+  users[1] = person(PEER);
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  await screen.findByText('previous');
+  expect(screen.getByRole('textbox')).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('removes stale user access on a failed refresh while leaving agents available', async () => {
+  const { controller, targets, heads, send } = directory();
+  heads.push({ peer: PEER, documentId, conversationId, lastMessageAtMs: 4 });
+  await controller.start();
+  expect(controller.getSnapshot().sessions).toHaveLength(1);
+  targets.mockImplementation(async kind => {
+    if (kind === 'user') throw new Error('unreachable');
+    return [{ targetKind: 'agent', actor: AGENT, targetUri: AGENT, deliverable: true, status: 'online' }];
+  });
+  await controller.refreshTargets();
+  expect(controller.getSnapshot().targets.map(row => row.id)).toEqual([AGENT]);
+  expect(controller.getSnapshot().sessions).toHaveLength(0);
+  await controller.send(PEER, 'must not send');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('refuses owner names and malformed addresses before dispatch', async () => {
+  const { api, send } = directory();
+  for (const to of ['user:owner', 'user:u.owner', PEER + ':alias', ' ' + PEER, PEER + '\n']) {
+    expect(await api.send({ to: [to], message: 'ignored' })).toMatchObject({ reason: 'target-not-canonical' });
+  }
+  expect(send).not.toHaveBeenCalled();
+});

@@ -206,7 +206,8 @@ mobe agent secret grant <agent> \
 | --- | --- |
 | 授权人撤销（`mobe org service revoke <授权 id> --org group-<name>`） | 映射拆掉、连接意图删除、条目从 `service list` 消失、Key 条目被删 |
 | 授权到期 | 同上 |
-| 授权人不带 `--credential` 再次授权（原地更新，授权还在） | Key 条目被删；**连接保留** |
+| 授权人续授时省略 `--credential` | 原 Key 保留 |
+| 授权人在续授请求中显式传 `credential: null` | Key 条目被删，连接保留 |
 | 授权人把那台设备移出目录 | 条目、映射、Key 都收回：没有设备行就无处可连 |
 | 本机离开该 org | 该 org 的授权全部收回；其它 org 的不受影响 |
 

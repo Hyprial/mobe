@@ -14,6 +14,7 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 改名前的两个对象把产品名换掉之后与现在的对象逐字节相同，投影本身没有变化。
 2026-12-13（feed/recap 切片 4a 提交 1b，#746）：``message.send`` 增加可选的
 ``kind``（``message`` | ``recap``）与 ``tags``，必填键与直发行为不变，摘要随之更新。
+2026-12-16（KP-463）：HTTP 单目标允许已核验的远端成员 UID，保留 Agent 地址和身份注入规则。
 """
 
 from __future__ import annotations
@@ -32,8 +33,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "5b09fc92ad35b9d5f45d4437d9b49cff33a58aa148e44de942cda2822bc7dd72"
-METHOD_ENTRY_SHA256 = "bd0be7b2845b1f1d1f76c906928093a3f3a7ceecadd4e0d7982317d4a9b2b713"
+OPERATION_SHA256 = "6f8bd6ab902af65cc0752d3ba2f0d3b2922a05450729adc794928741288dd573"
+METHOD_ENTRY_SHA256 = "a988bb423c4642dc6666c5731095b0b8b47ef68af7614c807061a6ce54cbbe6b"
 KEY = "direct-http-pin-key-0001"
 
 

@@ -160,7 +160,8 @@ it('offers one retry for a failed chat directory read instead of a dead page', a
   const base = capabilities(send);
   const failing: GuiCapabilities = {
     ...base,
-    chatTargets: async () => {
+    chatTargets: async kind => {
+      if (kind === 'user') return [];
       attempts += 1;
       if (attempts === 1) throw new Error('READ_FAILED');
       return [{ targetUri, targetKind: 'agent', deliverable: true, actor: targetUri }];

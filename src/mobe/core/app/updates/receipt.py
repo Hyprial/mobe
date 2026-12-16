@@ -18,11 +18,14 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TypeGuard
+
+from mobe.kernel import ProcessFileLock
 
 TRACKS = ("stable", "nightly", "internal")
 
@@ -167,6 +170,15 @@ def write_install_receipt(
     return _replace_atomically(receipt_path(environ), {"schema": 1, "install": install})
 
 
+@contextmanager
+def installation_lock(environ: Mapping[str, str] | None = None) -> Iterator[None]:
+    """Serialize track edits and the short tool publication across all homes."""
+    path = receipt_path(environ).with_name(".upgrade.lock")
+    with ProcessFileLock(path) as lock:
+        lock.acquire(timeout=0)
+        yield
+
+
 def write_receipt_track(
     track: str, environ: Mapping[str, str] | None = None
 ) -> InstallReceipt:
@@ -174,6 +186,11 @@ def write_receipt_track(
 
     if track not in TRACKS:
         raise ValueError(f"updateTrack must be one of {', '.join(TRACKS)}; got {track!r}")
+    with installation_lock(environ):
+        return _write_receipt_track(track, environ)
+
+
+def _write_receipt_track(track: str, environ: Mapping[str, str] | None) -> InstallReceipt:
     receipt = read_install_receipt(environ)
     if receipt is None:
         raise ValueError(

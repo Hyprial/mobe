@@ -63,9 +63,6 @@ _TRANSPORT_ERRORS: tuple[TransportError, ...] = (
     TransportError(ipc_errors.SENDER_NOT_AUTHENTICATED, 403, "the sender is not authenticated"),
     TransportError(ipc_errors.SENDER_UNRESOLVED, 403, "the sender cannot be resolved"),
     TransportError(ipc_errors.TARGET_NOT_AUTHORIZED, 403, "the daemon refused the target"),
-    TransportError(
-        ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED, 403, "the daemon refused the org context"
-    ),
     TransportError(ipc_errors.STALE_SESSION, 403, "the session is stale"),
     TransportError(ipc_errors.SESSION_SUPERSEDED, 403, "the session was superseded"),
     TransportError(ipc_errors.METHOD_NOT_FOUND, 404, "the method is unknown or unexposed"),

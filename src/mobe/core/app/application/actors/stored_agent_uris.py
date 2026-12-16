@@ -71,7 +71,7 @@ def resolve_routine_target(app: Any, name: str, target: str) -> str:
     if (agent is not None and binding is not None and spec is not None
             and (target == agent.uri if is_agent_id_segment(parsed[2]) else agent.actor == parsed[2])
             and (agent.owner, agent.machine) == parsed[:2]
-            and agent.hosted_by is None and spec.headless and spec.nickname == marker
+            and spec.headless and spec.nickname == marker
             and binding.runtime == "headless" and binding.harness == spec.harness
             and runtime is not None):
         observation = runtime.projection.read_observation_source(

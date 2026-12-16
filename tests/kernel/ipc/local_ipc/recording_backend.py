@@ -22,11 +22,13 @@ class RecordingBackend:
         self.listens: list[tuple[Path, int]] = []
 
     def listen(
-        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None
+        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
+        exclusive: bool = False,
     ) -> Any:
         self.listens.append((Path(endpoint), backlog))
+        options = {"exclusive": True} if exclusive else {}
         return self._inner.listen(
-            endpoint, backlog=backlog, gui_write_sid=gui_write_sid
+            endpoint, backlog=backlog, gui_write_sid=gui_write_sid, **options,
         )
 
     def connect(

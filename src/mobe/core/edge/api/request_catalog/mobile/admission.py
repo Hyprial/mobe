@@ -101,9 +101,14 @@ def _to_plain_json(value: Any) -> Any:
 
 
 def project_mobile_params_schema(spec: MethodSpec) -> dict[str, Any]:
-    """Project a MethodSpec paramsSchema for mobile clients, stripping all identity fields."""
+    """Strip identity fields and keep mobile direct sends limited to agents."""
 
     constraints = spec.http_binding.params_constraints if spec.http_binding is not None else None
+    if spec.name == "message.send" and constraints is not None:
+        from ..message.send.specs import agent_recipient_schema
+
+        constraints = _to_plain_json(constraints)
+        constraints["properties"]["to"]["items"] = agent_recipient_schema()
     projected = _to_plain_json(project_http_params_schema(spec.params_schema, constraints))
     properties = projected.get("properties")
     if isinstance(properties, dict):

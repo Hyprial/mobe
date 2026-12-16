@@ -5,12 +5,12 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 
 import json
 import shutil
-import socket
 import tempfile
 import threading
 from pathlib import Path
 from typing import Any
 
+from mobe.kernel import listen_local_ipc
 from mobe.core.edge.adapters.platform.lark import (
     ActorTarget,
     LarkAdapter,
@@ -51,7 +51,7 @@ class _Presence:
 
 
 class _DroppingDaemonSocket:
-    """Real AF_UNIX framing; process the first request but discard its reply."""
+    """Use local IPC. Process the first request but discard its reply."""
 
     def __init__(self, path: Path, app: DaemonApplication) -> None:
         self.path = path
@@ -59,19 +59,18 @@ class _DroppingDaemonSocket:
         self.requests: list[dict[str, Any]] = []
         self._drop_next = True
         self._stop = threading.Event()
-        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self._thread = threading.Thread(target=self._serve, daemon=True)
 
     def start(self) -> None:
-        self._server.bind(str(self.path))
-        self._server.listen(8)
+        self._server = listen_local_ipc(self.path, backlog=8)
         self._server.settimeout(0.05)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        self._thread.join(timeout=2)
         self._server.close()
+        self._thread.join(timeout=2)
+        assert not self._thread.is_alive()
         self.path.unlink(missing_ok=True)
 
     def _serve(self) -> None:
@@ -81,6 +80,7 @@ class _DroppingDaemonSocket:
             except (TimeoutError, OSError):
                 continue
             with connection:
+                connection.settimeout(1.0)
                 buffer = bytearray()
                 while b"\n" not in buffer:
                     chunk = connection.recv(64 * 1024)

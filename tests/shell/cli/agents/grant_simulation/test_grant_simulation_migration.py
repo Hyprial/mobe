@@ -26,7 +26,7 @@ def test_invalid_simulated_caller_retains_uncoded_failure(online, verb, extra, m
 def test_operator_simulation_ignores_unused_scope_and_revision(online):
     result = CliRunner().invoke(cli.app, ["agent", "grant", "ignored", "check",
         "--capability", "tool-surface", "--resource", "shell", "--scope", "not-json",
-        "--revision", "0", "--hosted", "--unverified", "--json"])
+        "--revision", "0", "--unverified", "--json"])
     assert result.exit_code == 0, result.output
     result_json = json.loads(result.stdout)
     assert result_json["allowed"] is True
@@ -48,7 +48,19 @@ def test_simulation_dispatches_to_daemon(monkeypatch, verb, extra, method):
     result = CliRunner().invoke(cli.app, ["agent", "grant", "ignored", verb, *extra, "--json"])
     assert result.exit_code == 0, result.output
     assert len(calls) == 1 and calls[0][0] == method
+    assert "hosted" not in calls[0][1]["scenario"]
     assert json.loads(result.stdout) == {"ok": True, "sentinel": "daemon-result"}
+
+
+@pytest.mark.parametrize(("verb", "extra"), [
+    ("check", ["--capability", "tool-surface", "--resource", "shell"]),
+    ("visibility", ["--target", "user:someone"]),
+])
+def test_removed_hosted_flag_is_rejected_before_request(monkeypatch, verb, extra):
+    monkeypatch.setattr(support, "_daemon_request", lambda *a, **k: pytest.fail("request for removed option"))
+    result = CliRunner().invoke(cli.app, ["agent", "grant", "ignored", verb, *extra, "--hosted", "--json"])
+    assert result.exit_code == 2
+    assert "--hosted" in result.output
 
 
 def test_missing_capability_is_reported_before_request(monkeypatch):

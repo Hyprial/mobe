@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -10,7 +11,7 @@ from typing import Any, NoReturn
 
 import typer
 
-from mobe.kernel import RequestPortError
+from mobe.kernel import RequestPortError, manysys
 from mobe.cli.output.errors import human_message, json_failure
 from mobe.cli.output.render import render_generic
 from mobe.cli.output.result import CliResult, CliStream
@@ -56,16 +57,34 @@ def _silence_stdout() -> None:
         os.close(null)
 
 
+def _confirmed_output_pipe_error(error: OSError) -> bool:
+    """The Windows CRT can report a disconnected stdout writer as EINVAL."""
+    if error.errno != errno.EINVAL:
+        return False
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, ValueError, OSError):
+        return False
+    return manysys.output_pipe_closed(fd)
+
+
 def _emit_stream(stream: CliStream, *, json_output: bool) -> None:
     """Write each item as it is produced; a closed reader or Ctrl-C ends it."""
     render = stream.render_item if stream.render_item is not None else render_generic
     try:
         for item in stream.items:
-            if json_output:
-                _write_json(item)
-            else:
-                _print_human(render(item))
-            sys.stdout.flush()
+            value = item if json_output else render(item)
+            try:
+                if json_output:
+                    _write_json(value)
+                else:
+                    _print_human(value)
+                sys.stdout.flush()
+            except OSError as error:
+                if not _confirmed_output_pipe_error(error):
+                    raise
+                _silence_stdout()
+                return
     except KeyboardInterrupt:
         return
     except BrokenPipeError:

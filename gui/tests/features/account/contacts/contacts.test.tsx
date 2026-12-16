@@ -344,6 +344,15 @@ describe('contacts', () => {
     expectUnavailableToast('成员私聊暂不可用。');
   });
 
+  it('uses the verified UID in the viewed organisation even when the contact has a display name', async () => {
+    const uidRef = 'u.ou_aaaaaaaaaaaaaaaa';
+    const page = await openContacts(backend({ 'orgfs.members': (_, params) => ({
+      members: [{ space_id: params.spaceId, user: 'user:bob', uidRef, mode: 'ro', added_by: 'user:me', added_at: '2' }],
+    }) }));
+    fireEvent.click(await within(group(page, 'members')).findByRole('button', { name: '给 Bob Chen 发消息' }));
+    expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: `user:${uidRef}`, orgId: 'group-acme' }]);
+  });
+
   it('opens the object panel for an Agent by its agent id and for a member by owner', async () => {
     const page = await openContacts(backend());
     fireEvent.click(await within(group(page, 'agents')).findByRole('button', { name: /^Writer/ }));

@@ -72,7 +72,6 @@ STATUS_BY_CODE: Mapping[str, int] = {
     ipc_errors.SENDER_NOT_AUTHENTICATED: 403,
     ipc_errors.SENDER_UNRESOLVED: 403,
     ipc_errors.TARGET_NOT_AUTHORIZED: 403,
-    ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED: 403,
     ipc_errors.STALE_SESSION: 403,
     ipc_errors.SESSION_SUPERSEDED: 403,
 }

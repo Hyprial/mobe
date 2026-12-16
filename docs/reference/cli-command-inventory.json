@@ -6133,24 +6133,6 @@
         },
         {
           "opts": [
-            "--hosted"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "With check/visibility: treat the caller as a hosted visitor.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
             "--unverified"
           ],
           "secondaryOpts": [],

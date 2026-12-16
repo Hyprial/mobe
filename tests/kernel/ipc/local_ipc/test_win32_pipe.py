@@ -35,7 +35,10 @@ from mobe.kernel import (
     LocalIpcPeer,
     listen_local_ipc,
     local_ipc_path_limit,
+    mkdir_private_directory,
+    private_metadata_violation,
 )
+from mobe.kernel.impl.manysys.ipc.windows import WindowsPipeBackend
 
 from .test_contract import close_pair, connect_pair, read_frame
 
@@ -762,6 +765,36 @@ def test_accept_timeout_reuses_pending_pipe_and_race_with_close_disposes_once(
     finally:
         cancel_called.set()
         worker.join(_CLOSE_BOUND_SECONDS)
+
+
+@pytest.mark.parametrize("replace_hint", [False, True], ids=["owned", "replacement"])
+def test_exclusive_pipe_hint_is_private_and_only_removes_its_own_file(
+    fake_pipe_module, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace_hint: bool,
+) -> None:
+    module, _io = fake_pipe_module
+    monkeypatch.setitem(sys.modules, "mobe.kernel.impl.manysys.ipc.windows_pipe", module)
+    directory = tmp_path / "relay"
+    mkdir_private_directory(directory)
+    endpoint = directory / "daemon.sock"
+    backend = WindowsPipeBackend()
+    listener = backend.listen(endpoint, backlog=4, gui_write_sid=None, exclusive=True)
+    try:
+        assert private_metadata_violation(endpoint, endpoint.lstat(), mode=0o600) is None
+        document = json.loads(endpoint.read_text(encoding="utf-8"))
+        assert document["transport"] == "windows-pipe-v1"
+        with pytest.raises(FileExistsError):
+            backend.listen(endpoint, backlog=4, gui_write_sid=None, exclusive=True)
+        assert json.loads(endpoint.read_text(encoding="utf-8")) == document
+        if replace_hint:
+            endpoint.rename(endpoint.with_name("original.sock"))
+            endpoint.write_text("replacement", encoding="utf-8")
+    finally:
+        listener.close()
+    if not replace_hint:
+        assert not endpoint.exists()
+        endpoint.write_text("replacement", encoding="utf-8")
+    listener.close()
+    assert endpoint.read_text(encoding="utf-8") == "replacement"
 
 
 def test_init_endpoint_write_failure_closes_prepared_pipe_once(

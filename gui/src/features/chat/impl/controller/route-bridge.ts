@@ -26,10 +26,10 @@ export interface ChatDirectory {
   readonly groupIds: readonly string[];
 }
 
-export type ChatRouteRef = Pick<ChatRoute, 'conversationId' | 'targetUri'>;
+export type ChatRouteRef = Pick<ChatRoute, 'conversationId' | 'targetUri' | 'draftId'>;
 
 export function chatRouteKey(route: ChatRouteRef): string {
-  return `${route.conversationId ?? ''}\u0000${route.targetUri ?? ''}`;
+  return `${route.conversationId ?? ''}\u0000${route.targetUri ?? ''}\u0000${route.draftId ?? ''}`;
 }
 
 export function selectionForRoute(route: ChatRouteRef, directory: ChatDirectory): ChatSelection {

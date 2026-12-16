@@ -26,6 +26,7 @@ export type OrgfsSpaceView = OrgfsSpace;
 
 export interface OrgfsMemberView {
   readonly user: string;
+  readonly uidRef?: string;
   readonly mode: 'ro' | 'rw';
   readonly addedBy: string;
   readonly addedAt: string;
@@ -112,6 +113,8 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
         }
         return {
           user: value.user,
+          ...(value.space_id === spaceId && 'uidRef' in value && typeof value.uidRef === 'string'
+            ? { uidRef: value.uidRef } : {}),
           mode: value.mode,
           addedBy: value.added_by,
           addedAt: value.added_at,

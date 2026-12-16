@@ -260,6 +260,14 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
     revs = {m["name"]: m["revision"] for m in ok_frame["methods"]}
     post_rev = revs["conversations.post"]
 
+    for target in ("user:u.ou_" + "a" * 32, "user:u.00000000-0000-4000-8000-000000000001"):
+        params = {"to": [target], "message": "hello", "summary": "hello", "idempotencyKey": OP_KEY}
+        request = _rpc("message.send", params, rev=revs["message.send"], op_key=OP_KEY)
+        denied, close = handle_rpc_request(app, session, request)
+        assert not close and denied["dispatch"] == "not-dispatched"
+        assert denied["code"] == ipc_errors.INVALID_ARGUMENT
+        assert calls == []
+
     resp, close = handle_rpc_request(app, session, _rpc("agent.list", {}))
     assert not close and resp["code"] == ipc_errors.METHOD_NOT_FOUND and resp["data"] is None
 

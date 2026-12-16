@@ -86,7 +86,6 @@ class Principal:
     """The verified caller (``verified`` is set by the transport, not a field)."""
 
     uri: str
-    hosted: bool = False
     verified: bool = True
 
     def __post_init__(self) -> None:
@@ -254,7 +253,6 @@ def explain(
             allowed=False,
             reason=(
                 f"no live {capability} grant for {caller.uri} at {entry}"
-                + (" (hosted visitor: default deny)" if caller.hosted else "")
             ),
             capability=capability,
             entry_point=entry,

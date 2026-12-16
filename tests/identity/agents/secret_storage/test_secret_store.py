@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import sqlite3
-import stat
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.secret_store import store as store_module
+
+from mobe.kernel import harden_private_path, inspect_private_file, secure_private_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 from mobe.identity import (
     AgentSecretStore,
     FingerprintUnavailable,
@@ -26,8 +32,96 @@ def _store(tmp_path: Path) -> tuple[Path, AgentSecretStore]:
     return agent_home, AgentSecretStore(agent_home)
 
 
+@contextmanager
+def _track_connections(
+    monkeypatch: pytest.MonkeyPatch, database: Path, *, reject_pragma: bool = False,
+) -> Iterator[list[sqlite3.Connection]]:
+    original_connect = sqlite3.connect
+    connections: list[sqlite3.Connection] = []
+
+    def authorize(action, name, *_):
+        if action == sqlite3.SQLITE_PRAGMA and name == "secure_delete":
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def connect(path, *args, **kwargs):
+        connection = original_connect(path, *args, **kwargs)
+        if path in (database, database.as_uri() + "?mode=ro"):
+            connections.append(connection)
+            if reject_pragma:
+                connection.set_authorizer(authorize)
+        return connection
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", connect)
+        try:
+            yield connections
+        finally:
+            for connection in connections:
+                connection.close()
+
+
+def _assert_connections_closed(connections: list[sqlite3.Connection]) -> None:
+    assert connections
+    for connection in connections:
+        with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
+            connection.execute("SELECT 1")
+
+
+@pytest.mark.parametrize("operation", ["initialize", "get", "list", "history"])
+def test_store_closes_real_connections_after_success(tmp_path, monkeypatch, operation):
+    home = tmp_path / "agent-home"
+    home.mkdir(mode=0o700)
+    database = home / "secrets.sqlite"
+    if operation != "initialize":
+        AgentSecretStore(home)
+    with _track_connections(monkeypatch, database) as connections:
+        if operation == "initialize":
+            AgentSecretStore(home)
+        else:
+            readonly = AgentSecretStore(home, read_only=True)
+            if operation == "get":
+                assert readonly.get("api", "TOKEN") is None
+            elif operation == "list":
+                assert readonly.list() == ()
+            else:
+                assert readonly.history() == ()
+        _assert_connections_closed(connections)
+    database.unlink()
+
+
+def test_store_closes_connection_when_pragma_setup_fails(tmp_path, monkeypatch):
+    home = tmp_path / "agent-home"
+    home.mkdir(mode=0o700)
+    database = home / "secrets.sqlite"
+    with _track_connections(monkeypatch, database, reject_pragma=True) as connections:
+        with pytest.raises(sqlite3.DatabaseError, match="not authorized"):
+            AgentSecretStore(home)
+        _assert_connections_closed(connections)
+    database.unlink()
+
+
+def test_store_rolls_back_value_update_when_event_insert_fails(tmp_path, monkeypatch):
+    _, store = _store(tmp_path)
+    params = {"service": "api", "field": "API_TOKEN", "actor": "user:owner", "via": "cli"}
+    original = store.set(**params, value="A1b2C3d4E5f6G7h8J9k0L1m2N3p4Q5r6", at_ms=1)
+    events = store.history()
+    with closing(sqlite3.connect(store.path)) as connection, connection:
+        connection.execute("""
+            CREATE TRIGGER reject_rotate BEFORE INSERT ON secret_events
+            WHEN NEW.action = 'rotate'
+            BEGIN SELECT RAISE(ABORT, 'rotation event refused'); END
+        """)
+    with _track_connections(monkeypatch, store.path) as connections:
+        with pytest.raises(sqlite3.IntegrityError, match="rotation event refused"):
+            store.rotate(**params, value="Z9y8X7w6V5u4T3s2R1q0P9n8M7k6J5h4", at_ms=2)
+        assert store.get("api", "API_TOKEN") == original
+        assert store.history() == events
+        _assert_connections_closed(connections)
+
+
 def _database_rows(path: Path, table: str) -> list[tuple[object, ...]]:
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         return connection.execute(f"SELECT * FROM {table}").fetchall()
 
 
@@ -56,8 +150,8 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     )
 
     assert store.path == agent_home / "secrets.sqlite"
-    assert stat.S_IMODE(agent_home.stat().st_mode) == 0o700
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    secure_private_directory(agent_home, mode=0o700)
+    inspect_private_file(store.path, mode=0o600)
     assert stored.fingerprint == hashlib.sha256(value.encode()).hexdigest()[:16]
     assert _database_rows(store.path, "secrets") == [
         ("forgejo", "FORGEJO_TOKEN", value, stored.fingerprint, 101)
@@ -90,7 +184,7 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     ]
     assert value not in repr(event_rows)
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         tables = {
             row[0]
             for row in connection.execute(
@@ -131,6 +225,35 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     assert triggers == {"secret_events_no_update", "secret_events_no_delete"}
 
 
+def test_fingerprint_key_round_trips_binary_bytes_without_text_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, store = _store(tmp_path)
+    key = b"\n\r\n\x1a" * 8
+    text_descriptors = set()
+
+    def descriptor(path, flags, *args, **kwargs):
+        fd = os.open(path, flags, *args, **kwargs)
+        if Path(path) == store.key_path and not flags & binary:
+            text_descriptors.add(fd)
+        return fd
+
+    def write(fd, data):
+        if fd not in text_descriptors:
+            return os.write(fd, data)
+        os.write(fd, bytes(data).replace(b"\n", b"\r\n"))
+        return len(data)
+
+    binary = getattr(os, "O_BINARY", 1 << 29)
+    monkeypatch.setattr(store_module, "secrets", SimpleNamespace(token_bytes=lambda size: key[:size]))
+    monkeypatch.setattr(store_module, "os", SimpleNamespace(**(vars(os) | {
+        "open": descriptor, "write": write, "O_BINARY": binary,
+    })))
+    store.set(service="door", field="DOOR_PIN", value="test", actor="user:test", via="cli", at_ms=1)
+    assert store.key_path.read_bytes() == key
+    assert AgentSecretStore(store.agent_home, read_only=True).fingerprint_available
+
+
 def test_a3_low_entropy_fingerprint_uses_private_hmac_key(tmp_path: Path) -> None:
     agent_home, store = _store(tmp_path)
     value = "9182"
@@ -147,7 +270,7 @@ def test_a3_low_entropy_fingerprint_uses_private_hmac_key(tmp_path: Path) -> Non
     key_path = agent_home / ".secret-hmac-key"
     key = key_path.read_bytes()
     assert len(key) == 32
-    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    inspect_private_file(key_path, mode=0o600)
     assert stored.fingerprint == "hmac16:" + hmac.new(
         key, value.encode("utf-8"), hashlib.sha256
     ).hexdigest()[:16]
@@ -219,7 +342,7 @@ def test_a3_missing_or_invalid_key_refuses_value_write_without_a_row(
     ]
 
     key_path.write_bytes(b"x" * 32)
-    key_path.chmod(0o644)
+    make_nonprivate(key_path)
     with pytest.raises(FingerprintUnavailable, match="fingerprint_unavailable"):
         store.rotate(
             service="door",
@@ -304,7 +427,7 @@ def test_a4_legacy_store_bootstraps_one_key_event_then_requires_key(
 
     replacement = b"x" * 32
     store.key_path.write_bytes(replacement)
-    store.key_path.chmod(0o600)
+    harden_private_path(store.key_path, mode=0o600)
     with pytest.raises(
         FingerprintUnavailable, match=r"fingerprint_unavailable\{key_mismatch\}"
     ):
@@ -414,7 +537,7 @@ def test_acceptance_2_update_event_is_aborted_by_append_only_trigger(
         at_ms=102,
     )
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         with pytest.raises(sqlite3.IntegrityError, match="secret_events is append-only"):
             connection.execute("UPDATE secret_events SET result = 'forged'")
 
@@ -432,7 +555,7 @@ def test_acceptance_2_delete_event_is_aborted_by_append_only_trigger(
         at_ms=103,
     )
 
-    with sqlite3.connect(store.path) as connection:
+    with closing(sqlite3.connect(store.path)) as connection, connection:
         with pytest.raises(sqlite3.IntegrityError, match="secret_events is append-only"):
             connection.execute("DELETE FROM secret_events")
 

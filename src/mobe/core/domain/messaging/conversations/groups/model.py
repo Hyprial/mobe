@@ -201,6 +201,7 @@ class GroupEntry:
     system: SystemEvent | None = None
     kind: str = ENTRY_KIND
     tags: tuple[str, ...] = ()
+    mention_joins: tuple[str, ...] = ()
 
     @property
     def key(self) -> str:
@@ -243,6 +244,8 @@ class GroupEntry:
             document["replyTo"] = self.reply_to.to_json()
         if self.mentions:
             document["mentions"] = list(self.mentions)
+        if self.mention_joins:
+            document["mentionJoins"] = list(self.mention_joins)
         return document
 
     def to_line(self) -> str:
@@ -293,6 +296,12 @@ class GroupEntry:
             ):
                 raise _Invalid("mentions")
             fields["mentions"] = tuple(mentions)
+        if "mentionJoins" in document:
+            joins = document["mentionJoins"]
+            if (not isinstance(joins, list) or not joins or len(joins) != len(fields.get("mentions", ()))
+                    or not all(isinstance(value, str) and value for value in joins)):
+                raise _Invalid("mentionJoins")
+            fields["mention_joins"] = tuple(joins)
         if message_class == CLASS_SYSTEM:
             if "body" in document or "bodyOmitted" in document:
                 raise _Invalid("body")
@@ -332,6 +341,7 @@ class GroupState:
     created_by: str | None = None
     created_at_ms: int | None = None
     members: tuple[GroupMember, ...] = ()
+    join_ids: tuple[tuple[str, str], ...] = ()
 
     def member(self, member_id: str, *, pending: bool = False) -> GroupMember | None:
         """On a partial read, only the owner who created the group has confirmed membership."""
@@ -362,6 +372,7 @@ def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
     created_by: str | None = None
     created_at_ms: int | None = None
     members: dict[str, GroupMember] = {}
+    joins: dict[str, str] = {}
     for entry in ordered(entries):
         event = entry.system
         if event is None:
@@ -372,16 +383,19 @@ def fold_group(entries: Iterable[GroupEntry]) -> GroupState:
             if created_by is None and event.member is not None:
                 title, created_by, created_at_ms = event.title, entry.sender, entry.created_at_ms
                 members[event.member_id] = event.member
+                joins[event.member_id] = entry.entry_id
         elif event.event == EVENT_MEMBER_ADDED:
             if author is not None and author.manager and target is None and event.member:
                 members[event.member_id] = event.member
+                joins[event.member_id] = entry.entry_id
         elif target is None or target.manager:
             continue
         elif (event.event == EVENT_MEMBER_REMOVED and author is not None and author.manager) or (
             event.event == EVENT_MEMBER_LEFT and entry.sender == event.member_id
         ):
             del members[event.member_id]
-    return GroupState(title, created_by, created_at_ms, tuple(members.values()))
+            del joins[event.member_id]
+    return GroupState(title, created_by, created_at_ms, tuple(members.values()), tuple(joins.items()))
 
 
 def _mapping(document: object) -> Mapping[str, Any]:

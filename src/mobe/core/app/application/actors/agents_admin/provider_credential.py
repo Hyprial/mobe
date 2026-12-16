@@ -163,8 +163,6 @@ def handle_provider_login(application: Any, params: JsonObject) -> dict[str, obj
     if not isinstance(make_default, bool):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "makeDefault must be boolean")
     agent = _owned_agent(application, actor)
-    if make_default and agent.hosted_by is not None:
-        raise DaemonRequestError(ipc_errors.TARGET_NOT_AUTHORIZED, "a hosted agent cannot own the machine default")
     receipt = application._agent_registry.home_receipt(agent.actor, require_ready=False)
     if "setupToken" in params:
         token = params["setupToken"]

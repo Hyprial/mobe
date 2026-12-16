@@ -112,6 +112,10 @@ def test_ps_spec_is_ipc_only_handler_owned_with_open_composite_result() -> None:
 
     assert spec.result_schema["type"] == "object"
     assert spec.result_schema.get("additionalProperties") is not False
+    agent_row = spec.result_schema["properties"]["agents"]["items"]
+    assert agent_row.get("additionalProperties") is not False
+    assert {"hosted", "hostedBy"}.isdisjoint(agent_row["properties"])
+    assert {"hosted", "hostedBy"}.isdisjoint(agent_row["required"])
 
     catalog_entries = {entry["name"]: entry for entry in daemon_catalog()["methods"]}
     assert "ps" in catalog_entries

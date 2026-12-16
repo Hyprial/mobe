@@ -135,7 +135,6 @@ MINIMAL_ROUTINE_YAML = (
 
 MINIMAL_CHECK_SCENARIO: dict[str, Any] = {
     "caller": "user:visitor",
-    "hosted": True,
     "unverified": False,
     "capability": "tool-surface",
     "resource": "shell",
@@ -146,7 +145,6 @@ MINIMAL_CHECK_SCENARIO: dict[str, Any] = {
 
 MINIMAL_VISIBILITY_SCENARIO: dict[str, Any] = {
     "caller": None,
-    "hosted": False,
     "unverified": False,
     "seeActors": None,
     "sendTo": None,
@@ -309,7 +307,6 @@ def sample_inner_result(method: str) -> dict[str, Any]:
         },
         "agent.grant.visibility": {
             "caller": "user:op",
-            "hosted": False,
             "verified": False,
             "decisions": [],
             "visible": [],

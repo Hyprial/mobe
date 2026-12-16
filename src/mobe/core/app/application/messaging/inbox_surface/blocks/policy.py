@@ -143,7 +143,7 @@ def mutate_overlay(
     conversation_id: str,
     make_change: Callable[[BlockOverlays], Callable[[dict[str, str]], None]],
 ) -> None:
-    """Run a pure ``update_blocks`` callback with other-space overlays merged."""
+    """Merge other-space overlays before each serialized block update."""
 
     homes = getattr(app, "_conversation_placement", None)
     if homes is None:

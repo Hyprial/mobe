@@ -31,10 +31,16 @@ CALLER = {
 SPECS = {spec.name: spec for spec, _handler in GROUP_BINDINGS}
 
 
-def test_the_four_methods_and_their_errors() -> None:
+def test_group_methods_and_their_errors() -> None:
     declared = {name: {error.code for error in spec.errors} - CALLER for name, spec in SPECS.items()}
 
     assert declared == {
+        "conversations.group.create": {
+            "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE",
+        },
+        "conversations.group.list": {
+            "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "DAEMON_UNAVAILABLE",
+        },
         "conversations.create": {
             "CALLER_NOT_AUTHORIZED", "AGENT_NOT_FOUND", "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
         },
@@ -67,7 +73,7 @@ def test_the_group_methods_bind_the_list_selector() -> None:
         properties = spec.params_schema["properties"]
         for field in HOST_ONLY:
             assert properties[field]["x-mobe-http-forbidden"] is True, (name, field)
-        assert spec.mutates is (name != "conversations.get"), name
+        assert spec.mutates is (name not in ("conversations.get", "conversations.group.list")), name
 
 
 def test_every_group_example_set_validates_against_its_declaration() -> None:

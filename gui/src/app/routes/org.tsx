@@ -82,7 +82,8 @@ function useOrgAvailable(): boolean {
 
 function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['shell'] }) {
   const manage = usePageAvailable('org-manage');
-  return <OrgSwitcherScreen shell={shell} manage={manage} />;
+  const roster = usePageAvailable('org');
+  return <OrgSwitcherScreen shell={shell} manage={manage} roster={roster} />;
 }
 
 export const orgModule = defineRouteModule<OrgPorts>({
