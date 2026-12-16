@@ -71,13 +71,19 @@ def test_top_inspect_rejects_arbitrary_pid():
 
 def test_ps_timeout_and_os_failure_return_missing_metrics(monkeypatch):
     import subprocess
+    from types import SimpleNamespace
+
     from mobe.core.app.operations import top
+    from mobe.kernel.impl.manysys.process import owned_process
 
     snapshot = {"daemon": {}, "actors": [{"pid": 11}], "stranded": [], "quota": {}}
+    monkeypatch.setattr(owned_process, "sys", SimpleNamespace(platform="linux"))
     for failure in (subprocess.TimeoutExpired("ps", 5), OSError("unavailable")):
         def fail(*args, **kwargs):
             raise failure
-        monkeypatch.setattr(top.subprocess, "run", fail)
+        monkeypatch.setattr(owned_process, "subprocess", SimpleNamespace(
+            run=fail, TimeoutExpired=subprocess.TimeoutExpired,
+        ))
         assert top.inspect_snapshot(snapshot)["actors"][0]["processMetrics"] is None
 
 
@@ -128,6 +134,10 @@ def test_real_socket_samples_the_daemon_host_process(top_socket, monkeypatch):
     metrics = result["actors"][0]["processMetrics"]
     assert metrics is not None
     assert set(metrics) == {"cpuPercent", "rssKb", "cpuSeconds", "elapsedSeconds"}
+    assert metrics["cpuPercent"] >= 0.0
+    assert metrics["rssKb"] > 0
+    assert metrics["cpuSeconds"] >= 0.0
+    assert metrics["elapsedSeconds"] >= 0.0
     assert "processMetrics" not in snapshot["actors"][0]
 
 

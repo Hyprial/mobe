@@ -13,6 +13,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -22,6 +23,7 @@ from mobe.kernel import (
     executable_filename,
     file_modes_are_significant,
     host_machine_identifier,
+    manysys,
     open_descriptor_count,
     posix_runtime_bus_dir,
     process_birth_identity,
@@ -155,6 +157,119 @@ def test_real_host_parent_pid_cpu_sample_and_scoped_marker() -> None:
     finally:
         child.terminate()
         child.wait(timeout=5)
+
+
+def test_process_table_samples_a_live_child_and_its_parent() -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        deadline = time.monotonic() + 5
+        table = manysys.sample_process_table()
+        while (child.pid not in table or table[child.pid][2] == 0) and time.monotonic() < deadline:
+            time.sleep(0.02)
+            table = manysys.sample_process_table()
+        parent = os.getpid()
+        assert parent in table
+        assert child.pid in table
+        ppid, cpu_percent, rss_kb, cpu_seconds, elapsed_seconds = table[child.pid]
+        assert ppid == parent
+        assert cpu_percent >= 0.0
+        assert rss_kb > 0
+        assert cpu_seconds >= 0.0
+        assert elapsed_seconds >= 0.0
+    finally:
+        child.terminate()
+        child.wait(timeout=5)
+    assert child.pid not in manysys.sample_process_table()
+
+
+def test_posix_process_table_parses_ps_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    stdout = (
+        "11 1 2-03:04:05 0.5 1024 0:02.65\n"
+        "12 11 07:35:34 2.0 256 00:01\n"
+        "13 11 not-a-time 1.0 128 00:01\n"
+        "malformed\n"
+    )
+
+    def run(args, *, check, capture_output, text, timeout):
+        assert args == ["ps", "-eo", "pid=,ppid=,etime=,%cpu=,rss=,time="]
+        assert not check
+        assert capture_output and text and timeout == 5.0
+        return subprocess.CompletedProcess(args, 0, stdout)
+
+    monkeypatch.setattr(owned_process_module, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(owned_process_module, "subprocess", SimpleNamespace(
+        run=run, TimeoutExpired=subprocess.TimeoutExpired,
+    ))
+    assert manysys.sample_process_table() == {
+        11: (1, 0.5, 1024, 2.65, 183845.0),
+        12: (11, 2.0, 256, 1.0, 27334.0),
+    }
+
+
+def test_windows_process_table_samples_metrics_and_ignores_unavailable_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    epoch = 116_444_736_000_000_000
+    fake = _FakeWindowsKernel32({
+        10: {"created": epoch + 100_000_000, "kernel": 10_000_000, "user": 30_000_000},
+        11: {"created": epoch + 150_000_000, "kernel": 20_000_000},
+        12: {"created": epoch + 50_000_000},
+        13: {"created": epoch, "wait_state": 0},
+        14: {"created": epoch},
+    })
+    parents = {10: 1, 11: 10, 12: 10, 13: 10, 14: 10}
+    enumeration_calls = []
+
+    class WindowsError(Exception):
+        pass
+
+    def enum_processes():
+        enumeration_calls.append(True)
+        return [0, 10, 11, 12, 13, 14, 15]
+
+    def memory_info(handle):
+        pid = fake._handles[handle]
+        if pid == 14:
+            raise WindowsError("access denied")
+        return {"WorkingSetSize": pid * 1024, "PeakWorkingSetSize": pid * 2048}
+
+    monkeypatch.setattr(owned_process_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(windows_process, "time", SimpleNamespace(time_ns=lambda: 20_000_000_000), raising=False)
+    monkeypatch.setattr(windows_process, "_bind_kernel32", lambda: fake)
+    monkeypatch.setattr(windows_process, "_ntquery_parent_pid", lambda handle: parents[fake._handles[handle]])
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=WindowsError))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(
+        EnumProcesses=enum_processes, GetProcessMemoryInfo=memory_info,
+    ))
+
+    assert manysys.sample_process_table() == {
+        10: (0, 40.0, 10, 4.0, 10.0),
+        11: (10, 40.0, 11, 2.0, 5.0),
+        12: (0, 0.0, 12, 0.0, 15.0),
+    }
+    assert enumeration_calls == [True]
+    assert len(fake.closed_handles) == 5
+    assert fake._handles == {}
+
+
+def test_windows_process_table_is_empty_when_enumeration_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class WindowsError(Exception):
+        pass
+
+    def enum_processes():
+        raise WindowsError("unavailable")
+
+    monkeypatch.setattr(owned_process_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(windows_process, "_bind_kernel32", lambda: _FakeWindowsKernel32({}))
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=WindowsError))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(EnumProcesses=enum_processes))
+    assert manysys.sample_process_table() == {}
 
 
 def test_scoped_birth_marker_supports_custom_proc_root_and_ps_fallback(
