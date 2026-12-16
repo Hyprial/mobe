@@ -362,9 +362,13 @@ def ipc_org_repair(app: Any, params: JsonObject) -> dict:
 
 
 def ipc_org_invite(app: Any, params: JsonObject) -> dict:
-    if params.keys() - {"org"}:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "org.invite accepts only org")
+    if params.keys() - {"org", "verifyAccount"} or type(params.get("verifyAccount", False)) is not bool:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "org.invite accepts org and optional verifyAccount")
     org = _required_string(params.get("org"), "org")
+    if params.get("verifyAccount"):
+        from .request.operations.account_invite import issue_for_account
+
+        return _access_changed(app, "org-invite", issue_for_account(app, org), org=org)
     actors = _org_actors(app)
     try:
         with actors.use_org(org) as actor:
@@ -400,10 +404,17 @@ def _join_and_settle(app: Any, link: str) -> dict:
 
 def ipc_org_join(
     app: Any, params: JsonObject, *, declared_errors: tuple[MethodError, ...] = (),
+    deadline_seconds: int | None = None,
 ) -> dict:
-    """``org.join``: all three link forms, over the service execute path (§5.1)."""
+    """Resolve verified invitations before joining with the bound credential."""
+    from .request.invitations import is_account_invitation
 
     link = _required_string(params.get("link"), "link")
+    if is_account_invitation(link):
+        port = getattr(app, "org_request_admission", None)
+        if port is None or deadline_seconds is None:
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Invitation service unavailable.")
+        return port.accept_invitation(link, deadline_seconds=deadline_seconds)
     try:
         return _join_and_settle(app, link)
     except (OrgFsError, ForwardingSidecarError, InviteError, OrgNetworkError, ValueError) as error:

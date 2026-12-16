@@ -148,6 +148,12 @@ class OrgRequestAdmission:
         )
 
     def request(self, address, *, deadline_seconds, bound_principal=None):
+        return self._requester(deadline_seconds, bound_principal).request(address)
+
+    def accept_invitation(self, link, *, deadline_seconds):
+        return self._requester(deadline_seconds).accept_invitation(link, wait=self.app.stop_event.wait)
+
+    def _requester(self, deadline_seconds, bound_principal=None):
         entered = time.monotonic()
         if self.app.stop_event.is_set():
             raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "the daemon is stopping")
@@ -177,7 +183,7 @@ class OrgRequestAdmission:
             open_reply=supervisor.mailbox_open,
             join=lambda link: join_approved_request(self.app, link),
             budget=budget, log=self.app._log,
-        ).request(address)
+        )
 
     def _failed(self, error):
         if error.data:

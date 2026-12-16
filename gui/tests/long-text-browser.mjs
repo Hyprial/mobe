@@ -26,7 +26,12 @@ function longExamples() {
   group.title = cjk;
   group.members[1].displayName = mixed;
   example('conversations.history', 'group-page').entries.at(-1).message = token + '.txt';
-  example('org.invite', 'invite-created').link += token;
+  const invite = example('org.invite', 'invite-verified');
+  const longLink = invite.link + token;
+  invite.command = invite.command.replace(invite.link, longLink);
+  invite.invite += token;
+  invite.deepLink = longLink;
+  invite.link = longLink;
   example('onboarding.status', 'authenticated-device-pending').username = mixed;
   example('user.profile.get', 'named').displayName = mixed;
   example('user.device.list', 'three-devices').devices[0].name = token;
@@ -189,6 +194,7 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await open('link', dialog.getByRole('button', { name: '生成邀请链接' }));
         await dialog.locator('code').waitFor();
+        assert.ok((await dialog.locator('code').textContent()).endsWith(token));
         await check();
         await dialog.getByRole('button', { name: '复制链接' }).click({ trial: true });
         await page.keyboard.press('Escape');

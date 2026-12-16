@@ -12,8 +12,8 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   a first create that published this device, and a resumed create whose
   device row was already current. Both publish flags confirm the requested
   state, including the idempotent case without another write.
-- ``org.invite`` covers the recipient-free invitation and join command; the link
-  strings here are synthetic and are not redeemable credentials.
+- ``org.invite`` covers ordinary and account-verified invitations. Both
+  examples contain synthetic link forms that cannot be redeemed.
 - ``org.join`` shows the four bootstrap steps in execution order and the
   primary domain failures: a malformed link, an expired link, and an offline
   holder (``no-holder-online`` with the space it could not reach).
@@ -449,9 +449,25 @@ _ORG_INVITE = MethodExampleSet(
             },
         ),
         MethodExample(
+            name="invite-verified",
+            kind="success",
+            description="a one-use invitation requiring account and device verification",
+            params={"org": "group-12345678-1234-4234-8234-123456789abc", "verifyAccount": True},
+            result={
+                "org": "group-12345678-1234-4234-8234-123456789abc",
+                "spaceId": _SYNTHETIC_SPACE_ID,
+                "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
+                "link": "mobe://join#v4.example-payload",
+                "deepLink": "mobe://join#v4.example-payload",
+                "command": "mobe org join 'mobe://join#v4.example-payload'",
+                "invite": "mobe-invite:v4:example-payload",
+                "expiresAt": _SYNTHETIC_EXPIRES_AT,
+            },
+        ),
+        MethodExample(
             name="recipient-field-rejected",
             kind="invalid-params",
-            description="only the organization is accepted when issuing a link",
+            description="an invitation does not accept a recipient name",
             params={"org": 'group-12345678-1234-4234-8234-123456789abc', "user": "user:bob@example"},
             error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "unexpected parameter: user"),
         ),

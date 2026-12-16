@@ -14,7 +14,7 @@ import pytest
 
 from jsonschema import Draft202012Validator
 
-from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS
+from mobe.core.edge.api.request_catalog.org import ORG_BINDINGS, ORG_JOIN_SPEC
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -247,9 +247,11 @@ def test_join_keeps_no_holder_and_not_a_member_data(
             params: dict[str, Any],
             *,
             declared_errors,
+            deadline_seconds,
             code: str = code,
             data: dict[str, Any] = data,
         ) -> dict[str, Any]:
+            assert deadline_seconds == ORG_JOIN_SPEC.call_timeout_seconds
             raise DaemonRequestError(code, "real producer", data)
 
         monkeypatch.setattr(org_ipc, "ipc_org_join", failing)

@@ -12,7 +12,7 @@
  *   log. An `inFlight` ref blocks a second submit before React re-renders the busy button.
  * - The daemon reports join steps only after `org.join` returns; while the request is in flight every step is
  *   pending. A known failure marks the last reported step failed with the `JOIN_FAILURES` reason and next step;
- *   an unknown result hides the steps. Only the address-request flow offers an explicit same-address recheck.
+ *   an unknown result hides the steps. Address requests and pending verified invites can recheck the same request.
  *   A create that did not publish is a failure.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
@@ -193,12 +193,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const [progress, setProgress] = useState<JoinProgress | null>(null);
   const [outcome, setOutcome] = useState<OrgDialogOutcome | null>(null);
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
-  const pending = continuation?.kind === 'pending' ? continuation : null;
+  const [inviteLimit, setInviteLimit] = useState<number | null>(null);
+  const [inviteUntil, setInviteUntil] = useState<number | null>(null);
+  const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joined, setJoined] = useState<OrgSummary | null>(null);
-  const pendingRemaining = useCountdown(pending?.until ?? null);
-  const cooldown = useCountdown(rateLimitUntil);
+  const pendingRemaining = useCountdown(mode === 'join' ? inviteUntil : pending?.until ?? null);
+  const cooldown = useCountdown(mode === 'join' ? inviteLimit : rateLimitUntil);
   const inFlight = useRef(false);
   const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
@@ -236,7 +238,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
-      setProgress({ kind: 'failed', step: lastStep });
+      setProgress(result.kind === 'failed' && result.code === 'MEMBER_CONFLICT' ? null : { kind: 'failed', step: lastStep });
       setOutcome({ tone: 'error', text: known.reason, next: known.next });
       return;
     }
@@ -248,6 +250,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
+    setInviteUntil(null);
     setProgress(joining ? { kind: 'pending' } : null);
     let lastStep: JoinStep = 'connect';
     try {
@@ -255,6 +258,16 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
         lastStep = step;
         if (alive.current) setProgress({ kind: 'running', step });
       });
+      if (joining && result.kind === 'failed' && !result.unknown && result.code === 'REQUEST_PENDING') {
+        if (alive.current) {
+          setProgress(null);
+          setInviteUntil(Date.now() + (result.retryAfterMs ?? 5000));
+        }
+        return;
+      }
+      if (joining && alive.current && result.kind === 'failed' && result.code === 'RATE_LIMITED' && result.retryAfterMs) {
+        setInviteLimit(Date.now() + result.retryAfterMs);
+      }
       settle(result, verb, joining ? lastStep : null);
     } catch {
       if (alive.current) {
@@ -327,7 +340,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   };
 
   const onSubmit = () => {
-    if (inFlight.current) return;
+    if (inFlight.current || (mode === 'join' && Math.max(inviteUntil ?? 0, inviteLimit ?? 0) > Date.now())) return;
     if (mode === 'request') {
       if (!unknownRequest) void submitRequest(draft);
       return;
@@ -355,12 +368,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     busy,
     progress,
     outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
-    pending: mode === 'request' && pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
+    pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId }
+      : mode === 'join' && inviteUntil !== null ? { remaining: pendingRemaining } : null,
     requestUnknown: unknownRequest !== null,
-    cooldown: mode === 'request' ? cooldown : 0,
+    cooldown: mode === 'create' ? 0 : cooldown,
     joined,
     onMode: (next) => {
       if (busy || joined || next === mode) return;
+      setInviteUntil(null);
       setChosen(next);
       createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
@@ -370,6 +385,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     },
     onDraft: (text) => {
       if (mode === 'create' && createIntent.current?.name !== text.trim()) createIntent.current = null;
+      if (mode === 'join' && text.trim() !== draft.trim()) setInviteUntil(null);
       setDraft(text);
       setFieldError(null);
       if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {
@@ -379,6 +395,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     onSubmit,
     onRecheck: () => {
       if (mode === 'request' && continuation) void submitRequest(continuation.address);
+      if (mode === 'join' && inviteUntil !== null) onSubmit();
     },
     onClose: () => {
       if (joined) finish(joined, '已加入组织');

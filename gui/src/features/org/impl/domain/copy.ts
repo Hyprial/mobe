@@ -85,7 +85,11 @@ export const ORG_COPY = {
   spaceUnknownReason: '该空间状态未确认，刷新后再操作。',
   noWriteReason: '你没有该空间的写权限。',
   statsScope: '只统计本机能看到的通信；没有数据不代表没有活动。',
-  inviteSecretHint: '链接最多一小时有效，只能由最先兑换的人使用。请私发给被邀请人。',
+  inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
+  inviteVerified: '请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
+  inviteLegacy: '仅用于邀请使用旧版客户端的新成员。此链接不核验账号，不能用于已有成员换设备。通过它加入后，今后换设备也会受限。',
+  inviteWait: '等待组织核验这台设备',
+  inviteLegacyChoice: '兼容旧版客户端',
   copied: '已复制',
   copyFailed: '复制失败，请手动选择文本',
   copyLink: '复制邀请链接',
@@ -246,8 +250,8 @@ export const ORG_REQUEST_FAILURES: Readonly<
     next: '请确认粘贴的是完整的组织地址（以 mobe-org:v2: 开头）',
   },
   MEMBER_CONFLICT: {
-    reason: '当前账号已是该组织成员',
-    next: '无需重复申请；如列表未显示，请刷新组织列表',
+    reason: '组织无法确认当前账号与原成员记录一致',
+    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
   },
   MEMBERSHIP_NOT_INITIALIZED: {
     reason: '本机组织网络尚未就绪',
@@ -409,8 +413,39 @@ export const JOIN_FAILURES: Readonly<
     retry: false,
   },
   MEMBER_CONFLICT: {
-    reason: '当前账号已经是该组织的成员',
-    next: '请刷新组织列表核对成员状态',
+    reason: '这台设备未能通过邀请加入组织',
+    next: '请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织',
+    retry: false,
+  },
+  IDENTITY_UNBOUND: {
+    reason: '需要先登录才能核验这台设备',
+    next: '请登录邀请对应的账号。已有成员请使用原账号',
+    retry: false,
+  },
+  ORG_REQUESTS_CLOSED: {
+    reason: '该邀请的核验通道已关闭',
+    next: '请联系邀请人核实链接是否仍然有效',
+    retry: false,
+  },
+  ORG_REQUEST_AUTHORITY_CHANGED: {
+    reason: '组织的管理设备已变更',
+    next: '请向组织所有者索取新邀请',
+    retry: false,
+  },
+  ORG_REQUEST_OWNER_UNSUPPORTED: {
+    reason: '当前账号无法登记为组织成员',
+    next: '请联系组织所有者核对账号信息',
+    retry: false,
+  },
+  MEMBER_REVOKED: { ...ORG_REQUEST_FAILURES.MEMBER_REVOKED, retry: false },
+  MEMBER_UNKNOWN: {
+    reason: ORG_REQUEST_FAILURES.MEMBER_UNKNOWN.reason,
+    next: '请先加入上级组织后再接受邀请',
+    retry: false,
+  },
+  RATE_LIMITED: {
+    reason: '核验邀请过于频繁',
+    next: '请稍后再试',
     retry: false,
   },
   INVITE_CONSUMED: {
