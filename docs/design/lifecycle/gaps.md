@@ -26,8 +26,6 @@ R&D 负责人据此拆成 0.5.5.4 的工作项。说明见 [README.md](README.md
 | Agent | agent.md / LC-AGENT-02 / 2 | 写 | 有差异 | agent.secret.grant | 批量防覆盖在 CLI | 补 grant 契约，评审是否下沉批量编排 | 待立项 |
 | Agent | agent.md / LC-AGENT-02 / 3.a | 写 | 有差异 | lifecycle.start | 启动已有 IPC，运行态须另查 | 补启动参数、错误、重试边界契约 | 待立项 |
 | Agent | agent.md / LC-AGENT-02 / 3.b | 读 | 有差异 | ps | list 有运行投影，但 model 来自 Agent 记录 | 补 ps 契约；区分配置模型与实测运行模型，再定义展示来源 | 待立项 |
-| Agent | agent.md / LC-AGENT-03 / 2.a | 读（预检） | 有差异 | hosts / transfer.plan / transfer.precheck | 机器读取与 SSH 冷迁移预检，不是 GUI 目标选择 | 补读取/预检契约；不把 home migrate 当跨机迁移 | 待立项 |
-| Agent | agent.md / LC-AGENT-03 / 2.b | 写 | 有差异 | transfer.quiesce / transfer.receive / transfer.resume / transfer.complete 等 | 冷迁移由 CLI/SSH 组合多个 IPC | 补各方法契约；评审单一确认操作及进度/回滚查询 | 待立项 |
 | 对话会话 | conversation.md / LC-CONV-01 / 1.a | 读 | 有差异 | message.history | 历史仅按已有 conversationId 读取，无会话列表 | 为历史读声明契约，并与会话目录职责分开 | 待立项 |
 | 对话会话 | conversation.md / LC-CONV-01 / 2.a | 写 | 有差异 | message.send | send 有幂等底层但 CLI 不带 idempotencyKey；受理不代表回复 | 可信宿主固定原请求 ID，补发送契约与重试规则 | 待立项 |
 | 对话会话 | conversation.md / LC-CONV-01 / 2.b | 读 | 有差异 | message.status / message.history | 投递状态与回复历史分开；无首次设置完成方法 | 补读取契约；以真实回复为完成证据，保留投递/回复区别 | 待立项 |

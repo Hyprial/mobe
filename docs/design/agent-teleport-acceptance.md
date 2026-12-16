@@ -7,7 +7,7 @@
 
 - 规划与检查标准由协调者编写（本文）；每个切片先由测试编写者按本文产出先失败的测试，再由开发者实现到通过。
 - 测试编写者不写产品实现；开发者不得为了通过而删改、跳过或放宽测试。测试本身有错时，开发者在交付说明里列出改动与理由，由协调者裁决。
-- 每个切片一个小 PR 进 `dev`。全部完成后在 #2147 补 evidence 并合入。
+- 每个切片一个小 PR 进 `dev`。
 
 ## 所有切片共同的检查标准
 
@@ -71,13 +71,12 @@ handoff §5 让 prepare 携带 manifest digest，但 home 的导出发生在 pre
 
 ## 切片 3：抽出生命周期原语
 
-目标：把 quiesce、strict resume 与 `RuntimeContextActivation` 变成 teleport 可直接调用的单元，现有 `transfer.*` 行为不变。
+目标：把 quiesce、strict resume 与 `RuntimeContextActivation` 变成 teleport 可直接调用的单元。
 
 检查标准：
 
-- 存在不依赖 `transfer.*` 请求参数形状的可调用单元：quiesce（同步 session ref 后停用并给出静止证明）、strict resume（就绪后 session ref 必须等于期望值，否则 `STRICT_RESUME_FAILED`）、resume 前置检查（transcript 存在）。
+- 存在可调用单元：quiesce（同步 session ref 后停用并给出静止证明）、strict resume（就绪后 session ref 必须等于期望值，否则 `STRICT_RESUME_FAILED`）、resume 前置检查（transcript 存在）。
 - `RuntimeContextActivation` 可从不属于 `p2/` 的模块导入；该模块不导入 `p2.journal`、`AdmissionStore`、`RemoteRunner`、`orchestrator`。
-- `transfer.*` handler 改为调用这些单元；`tests/` 中既有 transfer 与 lifecycle 测试原样通过，不修改其断言。
 - 新增测试直接调用抽出的单元，覆盖成功、session ref 不符、transcript 缺失三种结果。
 
 ## 切片 4：目标侧 service
@@ -117,17 +116,15 @@ handoff §5 让 prepare 携带 manifest digest，但 home 的导出发生在 pre
 - 源清理失败时目标 routine 保持 paused。chunk 阶段失败时源 routine 恢复原 enabled 状态。
 - 真实双 daemon 场景包含一个 enabled 与一个 disabled routine。
 
-## 切片 7：删除旧面
+## 切片 7：公开入口
 
 检查标准：
 
-- CLI help 与 daemon 方法清单中不存在 `agent move`、`agent transfer`、`transfer.*`；不留 alias。
-- P2 custody/journal/override、其 restore/shutdown 接线、SSH 总控与 `agent_home_chain.py` 删除；teleport 仍在用的 bundle、landing、envelope 保留并迁到不叫 `transfer/p2` 的位置或原位保留，由结构门与边界门决定。
-- 无引用的测试、契约、文档、导出面同步清理；`.agents/skills/` 中描述旧命令的内容更新（`Skill-Impact: updated`）。
+- CLI help 列出 `mobe agent teleport`，daemon 方法清单和 OpenAPI 列出 `teleport.run`。
 - 历史数据库表只停止使用，不删除用户数据。
 
-## 切片 8：最终验收与 #2147
+## 切片 8：最终验收
 
 - 全量 `uv run --with libcst==1.9.0 pytest tests/`、`uv run ruff check .`、两个结构门、`./contract/run-all.sh --isolated-only`。
 - handoff §10 的每一项逐条给出 PASS / FAIL / BLOCKED / NOT_RUN 与证据；对端认证与 GUI 端到端按既定结论分别记“未实现”与 BLOCKED。
-- 证据写入 `docs/evidence/`，并在 #2147 补充后合入。
+- 证据写入 `docs/evidence/`。

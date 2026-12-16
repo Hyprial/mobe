@@ -2,18 +2,14 @@
 
 基线：`4a51775186e3e6087bde7c5826980d195333ed65`。主设计见 [design.md](design.md)。
 
-2026-10-28：本表记录旧基线事实与当时的迁移提案，**不是 agent move 最终命令树**。
-`agent move`、隐藏 transfer 入口及其拟新增方法须按[跨线协调记录](coordination-2026-10-28.md)
-与 [A 提案的 R4 活动命令表](cli-surface.md) 对齐；用户已选择不可变单/八动作，
-本表的旧 `transfer.*` 拟议名不再是 move 目标契约，不能据此批量固化旧命名。
-本表 DR 编号仅保留首版任务索引；新的 A/B/C 归属与审批流程见 [A 提案](cli-surface.md)。
+本表 DR 编号仅保留首版任务索引；新的 A/C 归属与审批流程见 [A 提案](cli-surface.md)。
 
-本表来自在临时空 home/state 下加载**该基线源码**后的完整 Typer 注册树；仅枚举注册信息，
+本表来自在临时空 home/state 下加载**该基线源码**后的Typer 注册树；仅枚举注册信息，
 没有执行命令业务、连接 daemon 或访问生产配置。解释器为已安装 mobe 的 Python 3.12，
 Typer 0.27.2；不是本工作树锁定依赖测试环境。锁定依赖安装的限制见主 PR 验证记录。
 
-共 **223 个叶子 + 4 个可直接执行的组 callback = 227 个入口**；25 个源码命令族，
-其中 GUI 1 个入口标 D，其余 24 族进入任务。H 表示隐藏（包含父组隐藏），G 表示组 callback。
+本附录保留基线中的 **208 个入口**，涉及 24 个源码命令族，
+其中 GUI 1 个入口标 D，其余 23 族进入任务。H 表示隐藏（包含父组隐藏），G 表示组 callback。
 普通分组的 help/注册 callback 不重复算业务命令；root 参数解析由 DR-30/31 覆盖。
 
 分类：I 已有 IPC；N 需要新增 IPC/扩展现有方法接走本地业务；I+N 混合；
@@ -49,7 +45,6 @@ I 不表示迁移已经完成，仍须去掉间接业务调用和旧导入。全
 | `service` | 9 | DR-06 |
 | `socialware` | 1 | DR-26 |
 | `squire` | 3 | DR-20 |
-| `transfer` | 19 | DR-28 |
 | `upgrade` | 4 | DR-25 |
 | `user` | 9 | DR-08 |
 | `work` | 13 | DR-15 |
@@ -307,30 +302,6 @@ I 不表示迁移已经完成，仍须去掉间接业务调用和旧导入。全
 | `squire setup` | — | I+N | `identity.bindings.list`, `identity.override.set`, `identity.users.list`, `management.squire.ensure` | 拟 squire.setup；组装已有 management/identity 操作，CLI 不读配置 | [squire_setup](../../../src/mobe/shell/impl/cli/commands/squire/squire.py#L369) |
 | `user-proxy status` | — | I+N | `ps` | 拟 user-proxy.status；合并状态与路由配置读取 | [user_proxy_status](../../../src/mobe/shell/impl/cli/commands/squire/user_proxy.py#L41) |
 | `user-proxy setup` | — | I+N | `adapter.pin`, `adapter.pins`, `agent.create`, `lifecycle.start`, `ps` | 拟 user-proxy.setup；注册/启动编排归后端 | [user_proxy_setup](../../../src/mobe/shell/impl/cli/commands/squire/user_proxy.py#L70) |
-
-## transfer
-
-| 命令（省略 mobe） | 标记 | 类别 | 已有 IPC 线索 | 目标 / 验收边界 | 来源 |
-| --- | --- | --- | --- | --- | --- |
-| `agent move` | — | N | — | 拟 transfer.move；当前迁移编排归后端；复用既有 transfer 阶段 | [register_session_commands.transfer](../../../src/mobe/shell/impl/cli/commands/transfer/move.py#L15) |
-| `agent transfer bundle-export` | H  | N | — | 拟 transfer.bundle.export；导出业务和状态读取归后端 | [register_bundle_commands.transfer_bundle_export](../../../src/mobe/shell/impl/cli/commands/transfer/bundle.py#L16) |
-| `agent transfer bundle-validate` | H  | N | — | 拟 transfer.bundle.validate；包格式与业务校验归后端 | [register_bundle_commands.transfer_bundle_validate](../../../src/mobe/shell/impl/cli/commands/transfer/bundle.py#L158) |
-| `agent transfer bundle-receive` | H  | N | — | 拟 transfer.bundle.receive；接收和落盘状态归后端 | [register_bundle_commands.transfer_bundle_receive](../../../src/mobe/shell/impl/cli/commands/transfer/bundle.py#L220) |
-| `agent transfer bundle-land` | H  | I | `transfer.land` | 复用现有方法；领域 helper/身份或业务校验下沉，CLI 仅传参和渲染 | [register_bundle_commands.transfer_bundle_land](../../../src/mobe/shell/impl/cli/commands/transfer/bundle.py#L279) |
-| `agent transfer credential-seal` | H  | N | — | 拟 transfer.credential.seal；凭据封装归后端，不把值写日志 | [register_credential_commands.transfer_credential_seal](../../../src/mobe/shell/impl/cli/commands/transfer/credentials.py#L15) |
-| `agent transfer credential-open` | H  | N | — | 拟 transfer.credential.open；凭据解封和授权归后端 | [register_credential_commands.transfer_credential_open](../../../src/mobe/shell/impl/cli/commands/transfer/credentials.py#L130) |
-| `agent transfer bundle-complete` | H  | I+N | `agent.destroy` | 拟 transfer.bundle.complete；源端清理与销毁编排归后端 | [register_bundle_complete_command.transfer_bundle_complete](../../../src/mobe/shell/impl/cli/commands/transfer/bundle.py#L331) |
-| `agent transfer trust-source-add` | H  | N | — | 拟 transfer.trust-source.add；信任记录写入归后端 | [register_trust_commands.transfer_trust_source_add](../../../src/mobe/shell/impl/cli/commands/transfer/trust.py#L61) |
-| `agent transfer trust-source-list` | H  | N | — | 拟 transfer.trust-source.list；信任记录查询归后端 | [register_trust_commands.transfer_trust_source_list](../../../src/mobe/shell/impl/cli/commands/transfer/trust.py#L153) |
-| `agent transfer trust-source-retire` | H  | N | — | 拟 transfer.trust-source.retire；信任退役归后端 | [register_trust_commands.transfer_trust_source_retire](../../../src/mobe/shell/impl/cli/commands/transfer/trust.py#L190) |
-| `agent transfer precheck` | H  | I | `transfer.precheck` | 复用现有方法；领域 helper/身份或业务校验下沉，CLI 仅传参和渲染 | [register_hidden_session_commands.transfer_precheck](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L18) |
-| `agent transfer receive` | H  | I | `transfer.receive` | 复用现有方法；领域 helper/身份或业务校验下沉，CLI 仅传参和渲染 | [register_hidden_session_commands.transfer_receive](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L40) |
-| `agent transfer recipient-key` | H  | I | `transfer.recipientKey` | 复用现有方法；领域 helper/身份或业务校验下沉，CLI 仅传参和渲染 | [register_hidden_session_commands.transfer_recipient_key](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L74) |
-| `agent transfer cred-stage` | H  | N | — | 拟 transfer.credential.stage；临时凭据接收/staging 归后端 | [register_hidden_session_commands.transfer_cred_stage](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L95) |
-| `agent transfer container-home` | H  | N | — | 拟 transfer.container-home；容器 home 定位/业务规则归后端 | [register_hidden_session_commands.transfer_container_home](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L149) |
-| `agent transfer session-path` | H  | N | — | 拟 transfer.session-path；会话路径规则归后端 | [register_hidden_session_commands.transfer_session_path](../../../src/mobe/shell/impl/cli/commands/transfer/internal.py#L174) |
-| `agent transfer runtime downgrade-state` | H  | B | — | B09；在线子步骤仍复用相应 IPC，见设计 §5 | [register_runtime_commands.transfer_runtime_downgrade_state](../../../src/mobe/shell/impl/cli/commands/transfer/runtime.py#L12) |
-| `agent transfer runtime probe` | H  | N | — | 拟 transfer.runtime.probe；runtime 检查归后端，独立于停机 downgrade 白名单 | [register_runtime_commands.transfer_runtime_probe](../../../src/mobe/shell/impl/cli/commands/transfer/runtime.py#L26) |
 
 ## upgrade
 

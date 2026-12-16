@@ -14,7 +14,7 @@
 
 ### 当前 dev 合并与启动核对（2026-11-14）
 
-最新对齐目标为 `dev@f04d40b3abb014636b3e4daea01bf8fb6c73a876`。#2723退役旧agent move/transfer/P2实现，两个修改/删除冲突均保留dev删除；本线曾给P2 receive加入的pin端口消费者随之删除，Agent pin权威与删除预约仍保留。九个旧transfer方法属于legacy router退役，本次没有重新声明或提供别名。重新导入目录：b685为153声明/124 HTTP，dev为138/102，合并树为153/124；本线每个声明哈希和OpenAPI不变，dev声明零丢失。源码中旧P2引用已消除；运行、启动器及浏览器结果须以此次合并的新证据为准。
+最新对齐目标为 `dev@f04d40b3abb014636b3e4daea01bf8fb6c73a876`。重新导入目录：b685为153声明/124 HTTP，dev为138/102，合并树为153/124；本线每个声明哈希和OpenAPI不变，dev声明零丢失。源码中旧P2引用已消除；运行、启动器及浏览器结果须以此次合并的新证据为准。
 
 合并定向后端497 PASS，CI计划/收集134 PASS；方法登记、请求契约、结构/边界、daemon架构、术语、生成客户端和TypeScript检查通过。包含隔离真实HTTP登录/初始化/退出生命周期，未重跑外部厂商认证、完整浏览器旅程或全量Python。证据 `/private/tmp/gmf-y294ryjw`；固定新SHA独立审核与用户手测单独结算。
 
@@ -520,7 +520,6 @@ GUI 只能读当前可信主体有权查看的历史；“像 TUI 一样完整�
 5. 最终移除迁走的 CLI 编排和 GUI 专用分发，只保留同一业务权威与共享实现；
    “daemon 已有方法”和“CLI 已全部走 daemon request”分开验收，不将前者写成后者。
 
-
 ## 七、Auth 前端效果与逻辑（2026-11-13）
 
 当前共享前端与 mock 的行为如下；正式元数据读取已接入，导入与启动证据的剩余缺口见下方 T12b 增量。
@@ -590,7 +589,6 @@ F1 修后验证：实际 HTTP 四种名称组合及身份/契约/HTTP 清单焦�
 
 2026-11-14 独立复核 `ad135057d4e6556670ea815019620b53ef966a5e` 限定 PASS（图 `wf-6aa1cc60f0e7457f9c4c69fec3437698`）：实际 HTTP 13 PASS、扩大后端/契约 1303 PASS、GUI 焦点 30 PASS；受控空名称浏览器链路 PASS（一次 sync、两次 list、7 行/1 部分错误、1440/390 无横溢）。权限/采集器/预算/retry/baseline 不变；真实飞书、修后全量 Python 与远端 Python CI 仍未验收。证据 `/private/tmp/evidence-platform-null-ad13505-20261114/REPORT.md`。下一项为已有应用 adapter.register；CLI 只作为既有业务实现的查验来源，不作 GUI 执行通道。
 
-
 ### T11 已有应用注册请求面（2026-11-14，独立审核 PASS）
 
 - 链路：共享 `PlatformIntegrationsSection` → `platform-integrations-api.ts` → GeneratedClient `adapter.register` → HTTP → `request_catalog/adapter/registration.py` → `_ipc_adapter_register` → 既有 `bootstrap/adapter_registration.add_lark_gateway`；随后 daemon 调既有 reload。无 CLI 子进程、无 Tauri 业务旁路、无第二份配置。
@@ -602,7 +600,6 @@ F1 修后验证：实际 HTTP 四种名称组合及身份/契约/HTTP 清单焦�
 - 验证：后端 RED 11 FAIL→11 PASS，扩大到 190 PASS；GUI 四文件 38 PASS，含恢复读失败负例与 mock 重名语义。实际隔离 daemon/HTTP/production Node/Chrome：首次保存、同名拒绝、加载失败后显式恢复，3 register/1 reload/0 start，无 JS 错误，1440/390 无溢出。受控身份/设备、合成 App 凭据；真实飞书授权和整个配置→启动旅程仍 UNKNOWN。浏览器 `/private/tmp/gui-platform-register-e2e-vvnmdgky/result.json`、日志 `/tmp/gui-platform-register-*` 不入库。
 
 注册增量回归：GUI 全量 2101 PASS / 12 FAIL / 2 SKIP，失败仅 KP-050；构建/typecheck、client/fixture/parity、结构/模块、Windows、方法登记/契约、GUI 架构、glossary、CI scope/plan 156 项通过。daemon 架构的 21 项与上一快照相同；未增 baseline/checker。源码工作树 Ruff 被未跟踪的历史 docs/notes 探针污染，交付使用干净固定快照复跑，不改历史材料。
-
 
 ### T11 平台权限读取（2026-11-14，独立审核 PASS）
 
@@ -648,7 +645,7 @@ F1 修后验证：实际 HTTP 四种名称组合及身份/契约/HTTP 清单焦�
 
 2026-11-14 权限装配核对：cli-developer 在 dev@46a29ba48 确认 KP-030 所缺为生产 OwnerSpaceResolver→S3 owner-home 的 sub/owner 映射、provider record/grant 写入准入、U2 可信签发/绑定/发布/撤销及 composition 注入。现有 OrgFS/ACL、OwnerKeyPort 和签名原语应复用；只打开 HTTP 或 authority gate 不能补齐信任链。当前分支已按2026-11-10决定提前暴露HTTP，不恢复legacy Key兼容；已要求其按当前HEAD修正旧F-9建议。未接通项维持BLOCKED，属于T10待完成范围。
 
-用户确认的个人权限边界（2026-11-14）：用户保存自己的 Key，在自己的 Agent 配置中选用；不增加组织审批、加入组织前置条件或额外 ACL 设置页面。`agent.provider.allow` 表达该 Agent 使用选中 Key 的许可，并不赋予组织管理权。现有 `provider_keys/context.py::is_local/resolve_agent` 仅接受同 owner 且非 host-invite 的本地 Agent；组织中可见不等于可修改，后续 move 也须按后端实际归属/授权判断，不能由页面自行解锁。本轮不扩展组织与 move。
+用户确认的个人权限边界（2026-11-14）：用户保存自己的 Key，在自己的 Agent 配置中选用；不增加组织审批、加入组织前置条件或额外 ACL 设置页面。`agent.provider.allow` 表达该 Agent 使用选中 Key 的许可，并不赋予组织管理权。现有 `provider_keys/context.py::is_local/resolve_agent` 仅接受同 owner 且非 host-invite 的本地 Agent；组织中可见不等于可修改，不能由页面自行解锁。本轮不扩展组织权限。
 
 KP-030 是上述个人操作所依赖的正式存储、身份与签名装配缺口，不是组织管理员未批准。cli-developer 已实读4cfc1b29a确认（回复1418d959-c5a7-5fdd-80b8-638694ee9307）：本人本机的新 Key 通路仍依赖 U2、owner-store 和写入准入，没有已批准且现存的个人正式替代通道；仓库及其可见 Forgejo 范围未发现正式 U2 发行实现，契约也未指定实现负责人。默认 legacy 旧方法仍有实现，但不满足本分支已确定的新方法路线；不静默切回旧方法，也不为缩短旅程另造权限体系。组织 Agent 的 provider.status 同样拒绝，不把目录可见写成凭据可读。
 

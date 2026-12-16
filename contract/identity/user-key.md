@@ -70,7 +70,7 @@ Fingerprint, deviceUid or sub mismatch quarantines the record. Login scrubs its
 private field before archiving the public record under `quarantine/<keyId>.json`
 and generating a new key. A crash after scrubbing cannot leave an archived private
 key; rerunning login resumes from the public quarantined record. Owner-slug
-collisions are refused, never adopted. Agent move/destroy does not touch this root.
+collisions are refused, never adopted. Neither teleport nor agent destruction does not touch this root.
 
 ## IPC and CLI
 

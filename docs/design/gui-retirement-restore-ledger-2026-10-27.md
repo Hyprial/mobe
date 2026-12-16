@@ -48,7 +48,7 @@ skip 不冒充通过。
 - 清理前 SHA：`3252c112c2ddc29374ce04c3fda1463334d36f65`。
 - 实际改动：`pyproject.toml` 注册保留；钩子内部不再加载/构建 GUI（见 R02）。
   `scripts/ci/check_module_boundaries.py` 本批不改（CI owner）。
-- 原因/保留消费者：CLI wheel/sdist、worker image、发布构建仍需要这个薄钩子承载
+- 原因/保留消费者：CLI wheel/sdist、发布构建仍需要这个薄钩子承载
   Tailcat 载荷；删除注册会破坏 CLI 安装链。
 - 新位置/恢复 owner/PR：新 GUI 资源构建接入由后续 GUI/build PR 设计，不复用旧 hook
   硬编码；恢复 owner 待 coordinator 指定。当前 CI 结构门仍把 `gui_build_hook.py` 当
@@ -56,28 +56,19 @@ skip 不冒充通过。
 - 验证：导入/钩子静态测试见 R02/V5；`uv build --wheel` 重负载 `NOT_RUN`（需 slot）。
 - 状态：`保留待恢复`。
 
-## R02 — `gui_build_hook.py` GUI staging、worker-image provenance
+## R02 — `gui_build_hook.py` GUI staging
 
 - 旧入口/符号：`src/mobe/gui_build_hook.py` 模块级
   `bundle_tools = runpy.run_path(...gui/bundle.py)`、`build_gui`、
-  `CustomBuildHook._stage_gui`；`scripts/build/docker/build-worker-image.sh`
-  `stamp=src/mobe/gui-source.json`、`git status -- src/gui`、`runpy ... bundle.py`
-  及 stamp trap；`scripts/build/docker/Dockerfile.mobe-worker` 旧 GUI 注释；
+  `CustomBuildHook._stage_gui`；
   `src/mobe/cli/packaging/tailcat_wheel.py` 旧 `bundle.py` 注释。
 - 清理前 SHA：`3252c112c2ddc29374ce04c3fda1463334d36f65`。
 - 实际改动（本 PR）：`gui_build_hook.py` 只加载 `tailcat_wheel.py`，删除 GUI 导入和
-  `_stage_gui`，保留 `MOBE_BUILD_WORKER_WHEEL=1` 与
-  `MOBE_TAILCAT_ALLOW_MISSING` 语义；worker-image 脚本删除 GUI provenance
-  stamp/git 探针，直接 `uv build --wheel` → 版本读取 → `docker build`；Dockerfile 和
-  tailcat 注释去掉旧 GUI provenance 声明。
-- 原因/保留消费者：旧 GUI 构建与 `src/gui` 同时退场，但 CLI wheel/sdist 和 worker
-  wheel 的 Tailcat 载荷必须继续可构建；worker wheel 仍由 builder stage 提供 sidecar。
+  `_stage_gui`，保留 `MOBE_TAILCAT_ALLOW_MISSING` 语义。
+- 原因/保留消费者：CLI wheel/sdist 的 Tailcat 载荷必须继续可构建。
 - 新位置/恢复 owner/PR：新 GUI 静态资源构建/载荷契约由后续 GUI + packaging PR 恢复；
   新位置按 `gui/`、`packaging/clients/`；owner 待 coordinator 指定。
-- 验证：`tests/shell/packaging/test_gui_build_hook_worker_switch.py`（含“无 GUI stage”
-  断言）、`tests/shell/packaging/test_tailcat_wheel.py`、
-  `tests/tooling/containers/test_build_worker_image.py`、
-  `tests/tooling/containers/test_worker_image_gitless_wheel.py` 静态臂。真实 wheel 构建
+- 验证：`tests/shell/packaging/test_tailcat_wheel.py`。真实 wheel 构建
   属 V7，`NOT_RUN`，需先报告资源/slot。
 - 状态：`已清理并轻量验证`（真实 wheel/docker 见 V7 `NOT_RUN`）。
 
@@ -258,11 +249,9 @@ skip 不冒充通过。
   C 合入后的 A rebase 与实际 CI。实际 required contexts 仍 `UNKNOWN`，不声称绿色。
 - 状态：`暂留`（owner 待 C/CI owner 处理；B 路由待 operator 选定）。
 
-## R12 — 通用 pytest/build-worker/Docker/release 中的 GUI 消费者
+## R12 — 通用 pytest/Docker/release 中的 GUI 消费者
 
 - 旧入口/符号：
-  `scripts/build/docker/build-worker-image.sh` 的 GUI provenance（已删）；
-  `scripts/build/docker/Dockerfile.mobe-worker` 旧 GUI 注释（已改）；
   `.dockerignore` 的 `src/gui/node_modules`（已删）；
   `scripts/ci/github_publish.py` 的条件
   `out/src/mobe/shell/impl/gui/bundle.py` + `src/gui/package.json` provenance 块
@@ -274,12 +263,12 @@ skip 不冒充通过。
   `scripts/refactor/PENDING-DECISIONS.md` 仍描述旧 `src/gui`/`gui_runtime` 模块
   （历史重构输入，无活动执行消费者，保留不改）。
 - 清理前 SHA：`3252c112c2ddc29374ce04c3fda1463334d36f65`。
-- 实际改动：worker-image 最小 GUI stamp 清除和对应测试改写在本 PR；发布 snapshot
+- 实际改动：发布 snapshot
   GUI provenance 测试删除；`github_publish.py` 不改，留作悬空 CI 条目给 CI owner。
-- 原因/保留消费者：CLI 发布和 worker image 构建仍需工作；不能恢复旧 GUI 硬编码。
+- 原因/保留消费者：CLI 发布构建仍需工作；不能恢复旧 GUI 硬编码。
 - 新位置/恢复 owner/PR：新载荷契约与发布构建由 packaging/release owner 后续 PR；
   `github_publish.py` 死块由 CI owner 删除或改写。
-- 验证：worker-image 静态测试、snapshot 测试见 V5；真实 docker/wheel `NOT_RUN`。
+- 验证：snapshot 测试见 V5；真实 docker/wheel `NOT_RUN`。
 - 状态：`已清理并轻量验证`（CI 死块 `暂留`）。
 
 ## R13 — 旧 GUI 测试、fixture、结构根、保留 adapter 测试
@@ -292,10 +281,9 @@ skip 不冒充通过。
   `test_gui_unpack.py`；`tests/support/release/gui_release_test_support.py`。
 - 改写保留：`tests/shell/gui/lifecycle/test_gui_apps.py`、`test_gui_runtime.py`
   改为 fail-closed 覆盖；`tests/shell/upgrades/test_upgrade_gui_unpack.py` 改为
-  GUI 不可用不阻挡 upgrade；`tests/shell/packaging/test_gui_build_hook_worker_switch.py`
-  增加“无 GUI stage”；`test_tailcat_wheel.py` 移除 `_gui` fixture 依赖；
-  `test_build_worker_image.py`、`test_worker_image_gitless_wheel.py` 移除 GUI
-  stamp/fixture；`test_snapshot.py` 删除 GUI provenance 用例；
+  GUI 不可用不阻挡 upgrade。
+  `test_tailcat_wheel.py` 移除 `_gui` fixture 依赖；
+  `test_snapshot.py` 删除 GUI provenance 用例；
   `test_open_source_project_docs.py` 更新文档断言；
   `tests/supervision_exemptions.json` 与 `test_authority_migration.py` 移除 GUI
   监管豁免（68 条）。
@@ -352,7 +340,7 @@ skip 不冒充通过。
 | R | 旧入口/能力 | 本批实际处理 |
 | --- | --- | --- |
 | R01 | `scripts/ci/check_module_boundaries.py` `OUTER_ENTRIES` | 保留；CI owner 后续改根时同步 |
-| R02 | `build-worker-image.sh` GUI stamp；`Dockerfile.mobe-worker` 注释；`tailcat_wheel.py` 注释 | 已清除/更新；worker wheel 与 Tailcat 语义保留 |
+| R02 | `tailcat_wheel.py` 注释 | 已更新，Tailcat 语义保留 |
 | R03 | `shell/interface.py` `product_gui_bundle`；`mobe/_gui` | 已删除注册与旧载荷生产；用户数据不动 |
 | R04 | `entry.py`/`services.py` 的 `start_gui_background`；`supervision_exemptions.json` GUI 常量 | 公共名称保留并 fail-closed；监督豁免删除并更新摘要；Z-7 A2（2026-11-19）删除这些名称，只留 `apps.upgrade` |
 | R05/R06 | `src/gui` 开发预览/启动脚本 | PR A #1999 已删除 78 文件；新 dev-mode 另案 |
@@ -378,7 +366,7 @@ registry 不变，精确 PR head 以 Forgejo 为准，合并时 CI 在最终 hea
 | V2 | CLI 启动注册、`mobe gui` 明确不可用 | `test_gui_apps.py`、`test_gui_runtime.py`、CLI help inventory/coverage | PASS：本批 18 passed（生命周期/升级）+ 377 passed（含 help inventory/coverage、daemon start/unavailable）；`GUI_UNAVAILABLE` 扁平错误与 exit 1 有测试断言。手工 `env ... .venv/bin/mobe gui status --json` 冒烟 BLOCKED（Bash 返回“This command requires approval”，未绕过，改由测试路径覆盖） |
 | V3 | daemon/agent/message 核心冒烟 | `uv run pytest -q tests/shell/cli/communication`；`tests/shell/cli/test_cli_daemon_start.py`、`test_cli_daemon_unavailable.py` | PASS：communication 38 passed；daemon start/unavailable 与 CLI 注册在 377 passed 批次内；测试隔离，不触碰生产 daemon/用户数据 |
 | V4 | 保留 adapter 测试 | `uv run pytest -q tests/shell/gui/adapter tests/shell/cli/presentation/test_cli_help_inventory.py tests/shell/cli/presentation/test_cli_help_coverage.py tests/shell/cli/test_cli_daemon_start.py tests/shell/cli/lifecycle/test_cli_daemon_unavailable.py` | PASS：377 passed |
-| V5 | hook/Tailcat/worker-image 静态 | `test_gui_build_hook_worker_switch.py`、`test_tailcat_wheel.py`、`test_build_worker_image.py`、`test_worker_image_gitless_wheel.py` 静态臂 | PASS：hook/tailcat 42 passed；worker-image 静态 31 passed、1 deselected（真实 gitless build 属 V7） |
+| V5 | hook/Tailcat 静态 | `test_tailcat_wheel.py` 等 | PASS：当时的 hook/tailcat 测试共 42 passed |
 | V6 | fixture 依赖移除 | `test_upgrade_gui_unpack.py`、`test_snapshot.py`、文档测试、supervision/authority 测试；`ruff`、结构门、模块边界门 | PASS：升级/快照/文档 34+18 passed；supervision/authority 45 passed；`ruff check .` All checks passed；结构门 PASS；模块边界门 PASS（0 violations） |
 | V7 | 真实 wheel/sdist、docker | 需先报告 CPU/内存/缓存/slot | `NOT_RUN`（重负载未执行；未获 slot） |
 | V8 | 全量 pytest/五端打包 | 4GB WSL 与本次范围禁止 | `NOT_RUN` |
@@ -402,7 +390,6 @@ registry 不变，精确 PR head 以 Forgejo 为准，合并时 CI 在最终 hea
 - R11/R12 的 CI 悬空入口由 C/CI owner 处理后更新本表；本 worker 不得把 C 的改动
   记为自己的成果。
 - 任何真实构建、发布、安装、签名、凭据或生产服务操作均不因本台账获得授权。
-
 
 ## R11 follow-up — A integration 2026-10-29
 

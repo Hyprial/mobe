@@ -226,14 +226,9 @@ class SourceRoutines(Protocol):
 
 ## 7. 已核对的代码事实（`dev` `c9b2f33d`）
 
-- 现有 agent-home 链路的顺序是取目标公钥 → quiesce → 封装凭据并导出 → 传输 → receive → 源完成；receive 发出后失败只保持、不回滚：`daemon/impl/transfer/agent_home_chain.py:283-600`。
-- 该链路把工作树作为第二个传输单元单独 rsync：`agent_home_chain.py:428-447`。
 - `export_bundle` 的参数与“导出后复查源树未变”的约束：`transfer/archive/bundle/_export.py:41-74`；manifest 自校验字段 `manifest_digest`：`bundle/_base.py:62,195`。
-- 落地入口 `land_bundle_into_registry` 强制要求 `SignaturePolicy`，并校验 owner 与同名冲突：`transfer/landing/registry.py:353-415`；`allow_unsigned` 存在，生产构造函数不会产生它：`landing/signature_gate.py:109-171`。
+- 落地入口 `land_bundle_into_registry` 校验 owner 与同名冲突，见 `src/mobe/core/engine/transfer/landing/registry.py`。
 - agent home 的拓扑是 `state`、`config`、`secrets`、`workspace`：`landing/registry.py:82`。
-- 现有 P2 目标只落地并激活，不启动 agent；启动与 strict resume 在 P0 的 receive 中，经 `LifecycleOperation.create` 后比对 session ref：`application/actors/transfer.py:617-664`，`transfer/p2/orchestration/receive.py:152-276`。
-- 源侧移除用 `LifecycleOperation.remove`，保留 inbox 行：`application/actors/transfer.py:929-997`。
-- 目标公钥由 `ensure_recipient_key(recipient_key_path(home))` 取得：`application/actors/transfer_p2.py:705-723`；envelope 相对路径 `secrets/transfer/envelope.json`：`transfer/archive/envelope.py:770`。
 - node id 取 `MOBE_NODE_ID` 或主机名：`kernel/impl/primitives/node_identity.py:13-38`。
 - routine YAML 的 URI 改写已有实现可参照：`biz/impl/routine/storage/agent_uris.py:39-117`。
 

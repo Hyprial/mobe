@@ -2,7 +2,7 @@
 
 - 日期：2026-09-25；状态：设计提案，不授权实施，不含产品代码。
 - 代码基线：`dev@df1beae86c99244cc967bab38637c7769c028d01`；本分支起点 `c58b54887810c6171250ac952f8ca397f7d6b8ce`。
-- 上游：`docs/design/design-agent-home-dirs.md`、`docs/design/design-transfer-container.md`、#742/#761（P2）、#793（托管 guest MVP）、#815（迁移入口，基线时未合）。
+- 上游：`docs/design/design-agent-home-dirs.md`、#742/#761（P2）、#793（托管 guest MVP）、#815（迁移入口，基线时未合）。
 
 ## 0. 裁决与设计目标
 
@@ -16,7 +16,7 @@ Allen 依次说：
 
 **第三句是已裁决的分工**：外层只打包、运输、映射与恢复；命令安全、沙箱和审批归各 harness。外层不施加 Seatbelt/bubblewrap 沙箱，也不以 Docker 的默认隔离替代 harness 的安全承诺。候选技术先按能否完整运送 §2 的箱子评估。任何落地环境必须保留 harness 自己的沙箱；拆箱时的沙箱冒烟失败就拒绝启动，不悄悄改成无沙箱；不在已测矩阵内只发 warning（§4）。
 
-**推荐**：定义版本化、内容寻址的运输单元；在 macOS、Linux、WSL2 上以本机目录恢复为通用路径，Docker 只是可选落地点，同样适用 §4 的两层沙箱保证。凭据仅用收件方密钥密封传输，在目标机受控展开；明文不进入可复制的箱体、镜像、argv 或环境变量。现有 P2 与 transfer 一代提供材料和传输通道，但尚未实现本设计。
+**推荐**：定义版本化、内容寻址的运输单元；在 macOS、Linux、WSL2 上以本机目录恢复为通用路径。凭据仅用收件方密钥密封传输，在目标机受控展开；明文不进入可复制的箱体、镜像、argv 或环境变量。现有 P2 与 transfer 一代提供材料和传输通道，但尚未实现本设计。
 
 ## 1. 当前状态与真实边界
 
@@ -27,19 +27,6 @@ Allen 依次说：
 当前有效 C 可以在 home 之外：`agents/config.py:472-496` 只检查冲突/重叠；有效 cwd 也可在外部（`agents/registry.py:1388-1417`、`cli.py:6248`）。所以“搬 home 就搬完所有权威数据”尚不成立。**提议的新规**：新建 agent 的 C 和默认 workspace 应落入 home；存量外部 C/cwd 在打包前逐项分类，快照进箱并改写映射，或声明可验证的外部依赖并在目标机物化。缺失、无法快照、路径别名/符号链接逃逸、未获授权的外部依赖一律停止迁移；不猜测目标路径。原路径在提交后仍留作回滚源，直到完成清理裁决。
 
 生产宿主“285 个 agent、0 个显式 C”只是 hq-adjutant 的**未重核**旧读数，本文与独立审查均未读生产 registry。代码仅证明激活条件，不能推出当前生产激活数为零。M1 的只读清点须重新给出时间、registry 版本、按 harness/C/cwd 分类的计数。
-
-### 1.2 transfer 一代、二代与入口
-
-一代以身份无关镜像、`docker save`、临时凭据 staging→per-worker volume、tmpfs HOME、固定 owner 身份做冷迁（`transfer/container.py:1-29`；`docs/design/design-transfer-container.md:13-18` 的 D-A～D-D）。现有 `docker_run_argv` 固定 `HOME=/home/mobe`，只挂 legacy session/credential volume、cwd 和 daemon state，并按受限键传环境（`transfer/container.py:225-265,298-325`）；它**不能原样承接 P2**。旧设计的“去掉凭据挂载后 401/403”仍是真实供应商身份下的未来验收，不是当前测试已证明的结果（`docs/design/design-transfer-container.md:218`）。
-
-二代 #793 是赶一天进度交付的 **MVP**：无自有 host 的 guest 直接由 host 托管。org-improver 2026-09-25 指出四项推迟且未再向 Allen 呈报：跨机迁移、容器隔离、take-away/清理、可见性过滤；该线目前暂停。`agents/grants.py:1` 说记录 grant 不执行授权；`cli.py:6336` 的准确文字是 “Recording does not enforce runtime permissions”，意思一致，字面不同。`isolation: directory|container` 是 ledger 词表，不是执行证明（`agents/grants.py:36-38`）。#815 提供 preflight/execute/rollback 入口；不能把入口存在等同于可运送单元已建成。
-
-| 二代延期项 | 本设计关系 | 仍需交付的验收 |
-|---|---|---|
-| 跨机迁移 | §2 箱体、§5 目标机恢复覆盖数据路径 | 两机真实 turn、原 owner 身份、失败回滚 |
-| 容器隔离 | Docker 可作为解包目标；不承担 harness 安全 | 每个 harness 在该落地方式上的兼容矩阵与拆箱冒烟（§4）；Pi/Kimi 缺口见 §4 |
-| take-away 与清理 | 箱体移交、epoch fencing、收据和撤销步骤覆盖协议 | guest 离开后源/目标活跃实例、临时卷、密封包的清理证明 |
-| 可见性过滤 | **未被箱体设计涵盖** | 单独的 registry/查询授权设计与测试；本线仍暂停 |
 
 ## 2. 运输单元：装什么、如何封箱
 
@@ -74,7 +61,7 @@ Linux/WSL2：Codex [安全文档](https://learn.chatgpt.com/docs/agent-approvals
 
 **沙箱保证分两层：发布前的兼容矩阵，拆箱时的轻量核对**（Allen 2026-09-26：「不在矩阵内warning即可，harness的更新速度太快，矩阵几乎不可能跟上，但行为不会总是发生剧烈变化，有问题了再说」）。
 
-1. **发布前（CI）兼容矩阵**：按 harness 版本 × 系统（macOS / Linux / WSL2）× 落地方式（本机目录 / Docker / VM）建矩阵，**走真实 worker 执行路径**（例如 codex 走 `app-server`，沙箱与审批策略经线程字段传入），使用 CI 专用测试凭据跑真实回合，证明 workspace 外的写入被拒、workspace 内的写入成功。矩阵要记录被测的 harness 版本与配置指纹，作为拆箱时比对的依据。矩阵跟不上 harness 的更新是预期内的事，不追求全覆盖。
+1. **发布前（CI）兼容矩阵**：按 harness 版本 × 系统（macOS / Linux / WSL2）× 落地方式（本机目录 / VM）建矩阵，**走真实 worker 执行路径**（例如 codex 走 `app-server`，沙箱与审批策略经线程字段传入），使用 CI 专用测试凭据跑真实回合，证明 workspace 外的写入被拒、workspace 内的写入成功。矩阵要记录被测的 harness 版本与配置指纹，作为拆箱时比对的依据。矩阵跟不上 harness 的更新是预期内的事，不追求全覆盖。
 2. **拆箱时轻量核对**：
    - **比对矩阵**：目标机上的 harness 版本、系统、落地方式和配置指纹是否落在已测矩阵内。**不在矩阵内只发 warning**，写明差在哪一项，照常启动，不拒绝。
    - **沙箱冒烟**：用 harness 自己的沙箱执行入口（如 `codex sandbox`），不调模型、不用凭据，花几秒确认两件事：这台机器上沙箱确实生效，工作区外的写入被拒；工作区内的写入成功。**冒烟明确失败就拒绝启动**，因为这是已经观察到的问题，不是"未知"；报错写明失败的步骤和错误类别。
@@ -88,31 +75,10 @@ Linux/WSL2：Codex [安全文档](https://learn.chatgpt.com/docs/agent-approvals
 目标先在私有 staging 展开并验证 §2 收据，建立目标 home 和外部 workspace 的映射，再由**目标端**解析 `AgentRuntimeContext`、生成 provider 投影和 tool profile；签名的 manifest 只存逻辑相对根与原路径对应关系，不把源 host 的绝对 `environment()` 字符串当容器变量。`public_projection()` 用来诊断/对照，不授新权限。所有路径须经过 realpath、所有权、模式、无重叠/逃逸检查。macOS/Linux 本机以目标绝对路径重新生成环境；WSL2 在 Linux 文件系统内恢复，Windows 宿主路径需要显式映射，禁止默默把 `C:\\...` 当 POSIX 路径。不同 OS 的工具二进制、Nix closure、SSH agent socket 不从源机照搬；按目标平台重新安装/授权。会话如含绝对 cwd，必须由 harness 级 locator/严格 resume 证实可映射，或保留经验证的同路径；否则停止迁移。
 
 - macOS：在目标机器私有 H 下恢复，按 Darwin 平台重建 tool profile/native projection，逐个复核 Keychain 之外的认证来源；做 §4 的矩阵比对与沙箱冒烟后 resume。
-- Linux：在目标 H 下恢复；若选 Docker，再按下表 bind 到固定容器路径，做 §4 的矩阵比对与沙箱冒烟后 resume。
+- Linux：在目标 H 下恢复。
 - WSL2：在发行版的 Linux 文件系统内恢复 H 和 workspace；按 WSL2/Linux harness 与 socket 路径重建，拒绝 WSL1，做 §4 的矩阵比对与沙箱冒烟后 resume。
 
-容器方案提议固定目标前缀 `/mobe/agent`，目录结构保留相对 home 布局。以下均来自 `AgentRuntimeContext.roots`（`agents/runtime.py:259-340`），不是从 cwd/HOME/actor URI 推算：
-
-| 逻辑内容/源 root | 容器目标与访问方式 | 环境/用途 |
-|---|---|---|
-| `config_source`，含外部 C 的快照 | `/mobe/agent/config/source` ro | 目标重建投影的输入 |
-| `projection_root` | `/mobe/agent/state/config/<entity>/<rev>/native/<harness>` ro | 投影收据验证；native adapter 消费 |
-| `native_root` 非凭据运行状态 | `/mobe/agent/secrets/native/<harness>` rw | `CLAUDE_CONFIG_DIR` / `CODEX_HOME` / `PI_CODING_AGENT_DIR`；见下文凭据叶挂载 |
-| `session_root` | `/mobe/agent/state/sessions/<harness>` 或 `/mobe/agent/state/pi` rw | strict resume 与 transcript |
-| `tool_home` | `/mobe/agent/state/home` rw | `HOME`；不传源 host HOME |
-| `xdg_config_home` | `/mobe/agent/secrets/tools/xdg` rw | `XDG_CONFIG_HOME` |
-| `xdg_cache_home` | `/mobe/agent/state/xdg/cache` rw | `XDG_CACHE_HOME` |
-| `xdg_data_home` | `/mobe/agent/state/xdg/data` rw | `XDG_DATA_HOME` |
-| `xdg_state_home` | `/mobe/agent/state/xdg/state` rw | `XDG_STATE_HOME` |
-| `tool_profile_root` | `/mobe/agent/state/config/<entity>/<rev>/tools/<profile>` rw/受验证 | `GIT_CONFIG_GLOBAL`、`GIT_SSH_COMMAND` 中的配置路径需重写；SSH socket/identity 单独目标授权 |
-| `workspace` 或显式外部 cwd 快照 | `/mobe/workspace` rw | `-w`、harness cwd；外部依赖必须声明/物化 |
-
-此表是**拟议映射**，非现有 `docker_run_argv`。目标先建立不含 credential 叶的 native 运行状态视图；它可以由 home 中的非凭据文件重建，但**不得直接把仍含 credential 叶的源 native_root 整根 bind 到容器**。对 `context.environment()` 逐键翻译：`HOME`、四个 `XDG_*`、三选一的 provider root、`GIT_CONFIG_GLOBAL` 与 `GIT_SSH_COMMAND` 内的配置文件路径按表替换为容器绝对路径；`SSH_AUTH_SOCK`、identity/known-hosts 路径仅在目标重新授权并建立映射后传入；姓名、邮箱、profile ID 等非路径选择器沿用；未知路径或敏感键拒绝。实现必须替换 legacy `session_mount`、`cred_volume` 及固定 `HOME=/home/mobe` 的假设（`transfer/container.py:225-265,298-325`）；不能一边 tmpfs 覆盖 `/home/mobe` 一边假设 P2 的 HOME 位于那里。新 wrapper 只能把目标端生成的已知路径/非秘密选择器经受限环境传入；现有 `CONTAINER_ENV_PREFIXES` 不允许全部 P2 键，需显式扩展后逐项测试。代理环境只按现有白名单传**名字**，API key/bearer 值不得经 `-e`、argv 或镜像输入；目标 host HOME/Keychain 不挂载。每个 harness 必须证明 native loader、会话链接、profile、cwd、HOME/XDG 与源无关，并通过 §4 的拆箱沙箱冒烟，才可宣称 C1 落地。
-
 `native_root` **不能整根 ro**：Claude 会替换投影链接并建立 `projects` 链接（`harnesses/claude_runtime.py:73-94`）；Codex 会写投影文件并建立 `sessions` 链接（`harnesses/codex.py:356-371`）；Pi auth repair 写 `native_root/auth.json`（`provider_auth/coordinator.py:285-289`）。提议由目标 provider adapter 独占写其 native 运行状态，session 写者独占 session root；credential 叶文件（至少 Claude `.credentials.json`、Codex `auth.json`/兼容凭据、Pi `auth.json`，以目标版本清单为准）在容器运行时由 per-worker 临时 volume 可写挂入，凭据以目标 home 的 `secrets/native` 为**停机/运输保管源**，两者不能同时充当活跃权威。启动前从目标私有密文展开到临时卷；运行中 provider 刷新/repair 写卷；quiesce 时在 epoch 锁下停止写者、把刷新结果原子同步回私有 home、校验模式/摘要，再封入下一箱。同步失败拒绝迁出、退役或回滚。回滚必须先 fence 目标写者、回灌最新已确认凭据版本，再启用源；不可用旧密文覆盖已刷新的 token。D-A 的临时卷在 worker 退役时清除，不能因 P2 home 存在就直接退役。若实现无法把 credential 叶与 native 状态分离，C2 保持阻塞，不允许把整根 rw 映射后声称“摘 credential 挂载”可证明无回退。
-
-**负控制验收**：真实帐号的隔离 fixture 上，先证明挂载凭据可成功认证；再仅移除 credential 叶挂载，保持其它配置/会话/网络完全相同，确认无 host HOME、Keychain、API-key 环境、别处 token 副本，供应商调用失败（预期 401/403 或明确的本地缺凭据错误，记录实际结果）；恢复挂载再成功。此为未来 M3 验收，尚未运行。provider refresh/repair 与 rollback 必须另做正负对照。
-
 ## 6. 新建与存量迁移
 
 拟议：`agent create` 默认产生最小显式 C，使支持的 harness 激活 P2；外部 C/cwd 必须走 §1.1 的归箱规则。默认落地为本机映射，容器是目标机可选解包位置，选择时须过 §4 闸；不把 `host-invite` 的 grant 当安全执行。Pi/Kimi 在 Allen 裁决前不自动进入要求 harness 沙箱的可迁移默认路径。现有无 C agent、residents/DSH 保持逐项清点与分类（#815 的 `migrate preflight`），不能假设统一迁移。
@@ -128,7 +94,7 @@ Linux/WSL2：Codex [安全文档](https://learn.chatgpt.com/docs/agent-approvals
 | M0 | 裁定箱体格式、C/cwd 外部依赖、Pi 准入 | 文档决议；未裁不改默认 |
 | M1 | #815 入口与只读清点 | 隔离 HOME 上 preflight/execute/rollback；重新测量存量数 |
 | M2 | 封箱/验签/三 OS 本机恢复 | 跨机冷迁、恶意路径拒绝、原 owner/epoch fencing、失败回源 |
-| M3 | P2 环境映射、可选 Docker 解包、C2 双向凭据同步 | 为每个获准 harness 建立 §4 的 CI 兼容矩阵（真实 worker 路径 + 测试凭据）、实现拆箱冒烟、做 §5 凭据负控制；Pi/Kimi 待 Q9；失败保持本机路径 |
+| M3 | P2 环境映射、C2 双向凭据同步 | 为每个获准 harness 建立 §4 的 CI 兼容矩阵（真实 worker 路径 + 测试凭据）、实现拆箱冒烟、做 §5 凭据负控制；Pi/Kimi 待 Q9；失败保持本机路径 |
 | M4 | 逐批存量迁移和 guest take-away | §6 批次/观察、每批回滚；可见性过滤仍另立项 |
 | M-N | 可选 Nix 工具链探针 | 非生产 Mac/Linux 各构建，目标平台 closure，凭据不入 store；失败撤销 opt-in |
 | M-R | 可选 rr/CRIU 研究 | Linux 调试或温迁独立探针，不影响 M2/M3 |

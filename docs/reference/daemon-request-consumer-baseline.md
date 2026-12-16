@@ -1,6 +1,6 @@
 # Daemon request public baseline (A-05)
 
-This is the consumable A baseline for the B (`agent teleport`, formerly `agent move`) and C (remaining
+This is the consumable A baseline for the B (`agent teleport`) and C (remaining
 daemon-request migration) workstreams. It records the public Python surface,
 the declared method snapshot, the installed console/resource proof, and the
 reproduction gate. It is **not** a release PASS: the known full-suite and
@@ -97,9 +97,8 @@ The mutating pair carries no idempotency key (mode `never`); the read pair is
 /daemon/request/<method>` OpenAPI paths. `link.add` / `link.drop` stay
 catalogued but not HTTP-exposed.
 
-This is the A-05 snapshot, not the complete future catalogue. B adds `move.*`
-declarations and handlers in its own PR; C adds the remaining command groups.
-Neither may register a placeholder `{}` schema or a fake handler.
+This is the A-05 snapshot, not the complete future catalogue. C adds the remaining command groups.
+No command group may register a placeholder `{}` schema or a fake handler.
 
 ## Historical installed behaviour evidence（A-05，2026-10-28；已退役）
 
@@ -156,27 +155,26 @@ uv run --no-project --python 3.12 \
 
 At the time of capture, exit 0 with `"ok": true` was the A-05 acceptance result. The standard wheel above
 has `0.5.5.1+g069a10e`, 1,159 installed product members byte-matched to the
-wheel, and 13 real isolated daemon/CLI cases. A thin/worker wheel (no sidecar,
-`py3-none-any`), a wrong installed artifact and a tampered contract all exit 1;
-none may be used as proof of the published platform wheel. The standard published wheel
+wheel, and 13 real isolated daemon/CLI cases. A wrong installed artifact and a tampered contract both exit 1.
+Neither may be used as proof of the published platform wheel. The standard published wheel
 always carries the Go sidecar; `MOBE_TAILCAT_ALLOW_MISSING` is not part of
 this acceptance.
 
 ## B/C consumption rules
 
-For B (`agent teleport`, formerly `agent move`):
+For B (`agent teleport`):
 
 1. Declare each method with the public `MethodSpec` and complete
    params/result/error schemas; bind it to a real handler. Do not add a
    compatibility router fallback.
 2. Use `mobe.kernel.daemon_request` / `daemon_request_once` for transport;
-   a business write is never blindly retried. Keep move state ownership in B's
+   a business write is never blindly retried. Keep teleport state ownership in B's
    domain, not in the client or CLI.
 3. Add the thin CLI wrapper through the shared CLI registration/DI and the
    single `CliResult`/`CliStream` output layer. `--json` stdout is one `ok`
    object; progress/warnings/confirmation go to stderr.
 4. Update `contract/daemon-request/` and both ledgers in the same PR; run the
-   request-contract gate with the real PR base. Unimplemented move methods
+   request-contract gate with the real PR base. Unimplemented methods
    must not appear as available commands.
 
 For C (remaining migration):
@@ -199,7 +197,7 @@ For C (remaining migration):
   starts no HTTP gateway.
 - The generic preview protocol exists as a declaration/binding surface but is
   not wired to a business write; durable preview replay is C's scope.
-- B move business, ACL/host acceptance and identity/runtime authority are not
+- Teleport business, ACL/host acceptance and identity/runtime authority are not
   implemented here.
 - The full test suite is not green at this baseline. Known failures and the
   coordinator's final full run remain open; this document does not turn them

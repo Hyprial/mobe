@@ -2,17 +2,13 @@
 
 基线：`4a51775186e3e6087bde7c5826980d195333ed65`。主设计见 [design.md](design.md)。
 
-2026-10-28：这里的既有方法名是盘点事实，不意味着全部名称在 move 改造后保留。
-move 的目标契约仍待确认，变更范围见[跨线协调记录](coordination-2026-10-28.md)。
 本表 DR 编号是首版范围索引，不是当前已建工作项；A 的早期声明/门禁与 C 的完整覆盖见 [A 提案](cli-surface.md)。
 
-共 **195 个不同的方法名**。全部是当前 daemon 已有的分发面，目标均为保留唯一业务实现、
+本附录保留基线中的 **186 个不同的方法名**。目标是保留唯一业务实现、
 补全 MethodSpec 和 contract；方法内部重构不能另立 CLI 专用实现。
 
 盘点方法：解析 router 的方法比较、IPC 常量、org network/ACL 分发表，继续检查
 `agent.*`、`identity.*`、`orgfs.*`、`work.*` 等前缀分发的实际下游方法分支。
-182 个名称来自比较分支，13 个来自 org 分发表，与 195 项 metrics 集合逐项相等；
-该相等只是交叉检查，metrics 集合不是注册权威。
 
 来源列是分发证据，不一定是完整 handler 的定义。任务列表示声明/契约的首要归属，
 内部方法或未随命令族结项的方法还须由 DR-29 收口，不能因为没有 CLI 调用而删除。
@@ -36,7 +32,7 @@ CLI 线索列来自 [CLI 清单](cli-inventory.md) 的静态分析，`—` 不�
 | `adapter.unpin` | DR-19 | `adapter` | [daemon/impl/ipc/router.py:659](../../../src/mobe/daemon/impl/ipc/router.py#L659) |
 | `agent.config.rebind` | DR-18 | `agent` | [daemon/impl/ipc/router.py:664](../../../src/mobe/daemon/impl/ipc/router.py#L664) |
 | `agent.create` | DR-18 | `agent`, `init`, `squire` | [daemon/impl/ipc/router.py:680](../../../src/mobe/daemon/impl/ipc/router.py#L680) |
-| `agent.destroy` | DR-18 | `agent`, `transfer` | [daemon/impl/application/actors/agents_admin/registry_ops.py:803](../../../src/mobe/daemon/impl/application/actors/agents_admin/registry_ops.py#L803) |
+| `agent.destroy` | DR-18 | `agent` | [daemon/impl/application/actors/agents_admin/registry_ops.py:803](../../../src/mobe/daemon/impl/application/actors/agents_admin/registry_ops.py#L803) |
 | `agent.destroy.preview` | DR-18 | `agent` | [daemon/impl/application/actors/agents_admin/registry_ops.py:786](../../../src/mobe/daemon/impl/application/actors/agents_admin/registry_ops.py#L786) |
 | `agent.get` | DR-18 | `agent` | [daemon/impl/application/actors/agents_admin/registry_ops.py:753](../../../src/mobe/daemon/impl/application/actors/agents_admin/registry_ops.py#L753) |
 | `agent.grant` | DR-18 | `agent` | [daemon/impl/application/actors/agents_admin/registry_ops.py:107](../../../src/mobe/daemon/impl/application/actors/agents_admin/registry_ops.py#L107) |
@@ -174,15 +170,6 @@ CLI 线索列来自 [CLI 清单](cli-inventory.md) 的静态分析，`—` 不�
 | `shutdown` | DR-21 | `daemon`, `doctor`, `init`, `login`, `upgrade` | [daemon/impl/ipc/router.py:687](../../../src/mobe/daemon/impl/ipc/router.py#L687) |
 | `targets` | DR-13 | `fs`, `message` | [daemon/impl/ipc/router.py:519](../../../src/mobe/daemon/impl/ipc/router.py#L519) |
 | `top.snapshot` | DR-21 | `daemon` | [daemon/impl/ipc/router.py:474](../../../src/mobe/daemon/impl/ipc/router.py#L474) |
-| `transfer.complete` | DR-28 | — | [daemon/impl/ipc/router.py:645](../../../src/mobe/daemon/impl/ipc/router.py#L645) |
-| `transfer.custody.override` | DR-28 | — | [daemon/impl/ipc/router.py:629](../../../src/mobe/daemon/impl/ipc/router.py#L629) |
-| `transfer.land` | DR-28 | `transfer` | [daemon/impl/ipc/router.py:631](../../../src/mobe/daemon/impl/ipc/router.py#L631) |
-| `transfer.plan` | DR-28 | — | [daemon/impl/ipc/router.py:633](../../../src/mobe/daemon/impl/ipc/router.py#L633) |
-| `transfer.precheck` | DR-28 | `transfer` | [daemon/impl/ipc/router.py:637](../../../src/mobe/daemon/impl/ipc/router.py#L637) |
-| `transfer.quiesce` | DR-28 | — | [daemon/impl/ipc/router.py:635](../../../src/mobe/daemon/impl/ipc/router.py#L635) |
-| `transfer.receive` | DR-28 | `transfer` | [daemon/impl/ipc/router.py:641](../../../src/mobe/daemon/impl/ipc/router.py#L641) |
-| `transfer.recipientKey` | DR-28 | `transfer` | [daemon/impl/ipc/router.py:639](../../../src/mobe/daemon/impl/ipc/router.py#L639) |
-| `transfer.resume` | DR-28 | — | [daemon/impl/ipc/router.py:643](../../../src/mobe/daemon/impl/ipc/router.py#L643) |
 | `upgrade.steps.run` | DR-25 | — | [daemon/impl/ipc/router.py:457](../../../src/mobe/daemon/impl/ipc/router.py#L457) |
 | `upgrade.steps.status` | DR-25 | — | [daemon/impl/ipc/router.py:450](../../../src/mobe/daemon/impl/ipc/router.py#L450) |
 | `work.add` | DR-15 | `work` | [daemon/impl/application/messaging/work_items.py:844](../../../src/mobe/daemon/impl/application/messaging/work_items.py#L844) |
@@ -218,12 +205,12 @@ CLI 线索列来自 [CLI 清单](cli-inventory.md) 的静态分析，`—` 不�
   提案新增 `agent.secret.entries.list`，不复用同名结果而偷偷改变已有方法语义。
 - `agent.destroy.preview` 已存在不代表 execute 已绑定它；DR-04/18 要补 operationId。
 - `message.read_body` 是 consuming read，`message.query`/pending 观察不是 ACK。
-- `worker.channel.request`、session 方法和内部 transfer 阶段必须保留可信调用者/epoch fencing；
+- `worker.channel.request` 和 session 方法必须保留可信调用者/epoch fencing；
   它们有声明不等于可自动挂到公开 HTTP 路由。
 - `pac.gc.preview` 在 router 有真实入口；agents_admin 中同名字的旧分支不是另一个公开方法。
 - 单个 CLI 命令可对应多个 IPC，多个 CLI 也可复用一个 IPC；二者数量不应相等。
 
-新增方法提案逐项列在 CLI 附录的目标列；不是这 195 个已存在方法的一部分。
+新增方法提案逐项列在 CLI 附录的目标列；不是这 186 个已存在方法的一部分。
 预览配对方法及 terminal I/O 等公共协议补充还须同步主设计的声明、语料和任务验收。
 完整 runtime schema/错误语料由对应实现 PR 交付；本附录只证明当前命名/路由盘点，
 不冒充所有方法的参数和副作用已经由测试验证。

@@ -228,7 +228,7 @@ PR A touches no zone file. PR B needs the zone owners' sign-off before pushing.
 - `test_org_join_retries_binding_proof_before_daemon_publishes`: replaced by T6 (the behaviour is deliberately removed).
 - `tests/shell/login/device/support.py:72` `binding_profile` default: removed with the parameter.
 - `tests/fixtures/network/fake_oidc.py:125-134`, `:309-398` (assertion application in the fake): kept; PR B uses it.
-- Unchanged and must stay green: `tests/daemon/identity/**` (publication, withdraw, cache), the logout tests naming `settings.identityBinding`, `tests/shell/packaging/test_installed_baseline.py:104-116` and `tests/tooling/containers/test_worker_image_gitless_wheel.py:190-199` (they use the old path only as a literal string for a path predicate, R).
+- Unchanged and must stay green: `tests/daemon/identity/**` (publication, withdraw, cache), the logout tests naming `settings.identityBinding`, `tests/shell/packaging/test_installed_baseline.py:104-116` (they use the old path only as a literal string for a path predicate, R).
 
 ### 8.3 PR B — fail first **[CANCELLED 2026-11-18]**
 

@@ -18,7 +18,7 @@
 
 ## 运行结构
 
-- **构建器：** 从单一 checkout 的固定 SHA 生成 tailcat 与 GUI 安装产物，记录输入 SHA、依赖锁、镜像 digest、sidecar `version` 记录。复用现有 `Dockerfile.mobe-worker` 的 Go 构建和 pin 校验规则，但验收镜像必须包含正式 GUI wheel，而不是 worker thin wheel。
+- **构建器：** 从单一 checkout 的固定 SHA 生成 tailcat 与 GUI 安装产物，记录输入 SHA、依赖锁、镜像 digest、sidecar `version` 记录。构建阶段校验 Go 模块固定版本。验收镜像必须包含正式 GUI wheel。
 - **测试编排器：** 只管理自己创建的容器、临时 home、relay、端口和浏览器 profile。默认不挂载日常 mobe home、daemon socket、Lark 配置或宿主凭据。运行时秘密仅在明确授权的真实账号场景注入，不能进入镜像层、日志、截图或 Git。
 - **验收驱动：** 浏览器通过一次性 handoff 登录同一产品 `App`；逐项记录页面动作、HTTP requestId、daemon receipt/业务状态与断言。Contract Mock 用于契约负例和状态组合；真实功能 PASS 必须来自真实 daemon。日志和截图先脱敏，再保存非秘密证据索引。
 - **结果清单：** 每项包含候选 SHA、场景、预期、实际、证据路径、`PASS`/`FAIL`/`BLOCKED`/`UNKNOWN` 及原因。只在全部适用硬门 PASS、外部依赖场景完成并经独立审查后，才能写“完整 GUI 功能验收通过”。

@@ -10,6 +10,12 @@ All notable changes to mobe are documented here.
 > 单版本详细发布说明归档于 [docs/notes/changelog/](docs/notes/changelog/)
 > （如 [CHANGELOG-v0.4.2.dev7.md](docs/notes/changelog/CHANGELOG-v0.4.2.dev7.md)）。
 
+## [Next]
+
+### Removed
+
+- 清理已退役的 `mobe agent move` 所用的 Docker worker、镜像构建脚本和启动配置。跨设备迁移请使用 `mobe agent teleport`。凭据留在源设备，迁移完成后需在目标设备启动 Agent。
+
 ## [0.5.6.2] - 2026-12-16
 
 ### Added

@@ -139,7 +139,7 @@ src/mobe/
 
 沿用 PR #1097 的 `cli_commands/transfer.py` 模式（`register_<family>_commands()`），按 typer group 一族一个文件，落 `shell/impl/commands/`：
 
-- 已声明的族：adapter（含 user-auth）、daemon、mcp、squire、user-proxy、outbox、delivery、autoupdate、config、profile、network、org、fs、agent(+secret/migrate/keep)、transfer-runtime、workflow、dispatch、routine、onboarding + 顶层命令（init/login/doctor/version/upgrade…）；
+- 已声明的族：adapter（含 user-auth）、daemon、mcp、squire、user-proxy、outbox、delivery、autoupdate、config、profile、network、org、fs、agent(+secret/migrate/keep)、workflow、dispatch、routine、onboarding + 顶层命令（init/login/doctor/version/upgrade…）；
 - 共享助手 → `shell/impl/commands/_common.py`；
 - cli.py 最终只剩：typer app 声明、add_typer 装配、`main()`；
 - **机器可验证**：`check_cli_help_inventory.py` 的 help 输出逐字不变；`cli_inventory.py` 清单不变。
@@ -175,7 +175,7 @@ src/mobe/
 
 > **执行状态（2026-10-01，`refactor/reconstruct-modules` 分支）**：以下两项已提前落地——
 > ① `notes/`（845 文件）已并入 `docs/notes/`（commit `d1edf6e0`：存在性校验的引用改写 60 处 / 48 文件，夹具字符串与 `hq/` 他仓引用自动豁免；受影响测试子集全绿）；根目录 `CHANGELOG-v0.4.2.dev7.md`、`NOTES-e2e009-load-experiment.md` 同批迁入，`review-input/` 已删除（commits `a5928c40`/`d19a0768`）。
-> ② `tools/`、`spikes/`、`docker/` 已解散进 `scripts/`（commit `b1023d69`）：`tools/verify/*` → `scripts/verify/`、`tools/probe_agent_home_p20.py` → `scripts/archived/`、`spikes/zenoh` → `scripts/verify/zenoh-capability/`、`docker/*` → `scripts/build/docker/`（修复 `build-worker-image.sh` 的 `cd` 深度，`container.py`/`orchestrator.py` 引用同步；受影响测试 232 passed，2 个失败为基线既有环境问题：本机缺 `tea`）。
+> ② `tools/`、`spikes/`、`docker/` 已解散进 `scripts/`（commit `b1023d69`）：`tools/verify/*` → `scripts/verify/`、`tools/probe_agent_home_p20.py` → `scripts/archived/`、`spikes/zenoh` → `scripts/verify/zenoh-capability/`、`docker/*` → `scripts/build/docker/`。
 > ③ **contract/ 内部聚类已执行**（commit `4186817d`）：`wire/`（golden + trajectory.* + message-sender-auth）、`workers/`（python-worker + user-proxy + pi-attach-probe）、`pac/`（mfu-agent-task-v1 + context + events + remote）、`e2e-scenarios` → `e2e/`、`migration-cutover` → `migration/`；cli-blackbox / mcp-tools / daemon-lifecycle 保持原位。组织轴是**外部可观察行为面**，刻意不镜像五模块（契约须在内部重构中保持稳定）。引用改写 102 文件字面量 + 43 文件 Path 拼接形态 + run-all.sh / .dockerignore / e2e/docker/Dockerfile 手工修复；`contract/run-all.sh --isolated-only` 全 PASS，受影响测试全绿（test_e2e001_image_inputs 的 10 个 error 为本机 Xcode git 环境问题，基线同样失败）。README 已加"语料地图"。ROADMAP.md 应急命令路径已同步。
 > ④ **docs/ 五桶收拢已执行**（commit `6c6bd774`）：根部 76 个零散 md 全部入桶（design 29 / guides 10 / reference 22 / domains 12 / evidence 8 + 既有子目录），`gui-migration/`、`squire/` 并入 `domains/`；根相对引用改写 90 文件 + 裸文件名相对链接按原位置语义重算 + gui-migration 深度修正；全仓 markdown 断链校验清零（1 处既存断链 workflow/service.py 遗留待清）。`test_stale_repo_url_lint` 白名单路径与证据目录排除已同步。同批：CHANGELOG.md 重排为 Keep a Changelog（commit `95f7376d`，0.4.1–0.4.6 由 tag 区间重建，专题原始记录按考据日期归入 0.4.2/0.4.3/0.4.5）；GOALS.md 已拆分为 ROADMAP.md + AGENTS.md 失联韧性原则 + `docs/notes/roadmap/` WORM 证据（commit `ad4ce68b`）；GLOSSARY.md 新增于根部（`180e4e45`）。
 > **注意**：C0 基线 commit（`613893e4`）之后已发生上述搬迁，迁移脚本套件的 baseline/manifest 必须以新 HEAD 重新生成；`scripts/refactor/c0_scan.py` 内的 `notes/` 识别模式亦需同步。
@@ -203,16 +203,16 @@ src/mobe/
 
 ### 5.3 docs/ 收拢（204 文件 / 80 个顶层条目 + notes/ 并入）
 
-现状问题：80 个顶层条目混合五种性质——设计决策（design-\*.md ×22、spec-\* ×2）、运维指南（operator-guide、runbook 类）、协议参考（proto、p1–p4、integration-wire 类）、域文档（lark-\* ×4、gui-\* ×9、transfer-\* ×2）、证据（\*-evidence ×7、field-report、handoff），且已有 design/、evidence/、gui-migration/、squire/ 四个子目录各自为政；另有 notes/（845 文件）作为独立顶层 WORM 证据库与 docs/ 长期并存，"文档到底放哪"没有单一答案。
+现状问题：80 个顶层条目混合五种性质——设计决策（design-\*.md ×22、spec-\* ×2）、运维指南（operator-guide、runbook 类）、协议参考（proto、p1–p4、integration-wire 类）、域文档（lark-\* ×4、gui-\* ×9）、证据（\*-evidence ×7、field-report、handoff），且已有 design/、evidence/、gui-migration/、squire/ 四个子目录各自为政；另有 notes/（845 文件）作为独立顶层 WORM 证据库与 docs/ 长期并存，"文档到底放哪"没有单一答案。
 
 **收拢为五桶 + notes 并入**（与既有子目录合并）：
 
 | 桶 | 吸收 |
 |---|---|
 | `docs/design/` | design.md、design-\*.md ×22、spec-\*.md ×2 + 现有 design/ 子目录 |
-| `docs/guides/` | operator-guide、onboarding-checklist、cutover-runbook、upgrade-tracks、wheel-distribution、release-checklist-template、zenoh-two-machine、network-isolation、transfer-at12-cross-machine-runbook、lark-app-onboarding |
+| `docs/guides/` | operator-guide、onboarding-checklist、cutover-runbook、upgrade-tracks、wheel-distribution、release-checklist-template、zenoh-two-machine、network-isolation、lark-app-onboarding |
 | `docs/reference/` | proto、integration-wire、p1–p4 ×6、logging、naming-audit、harness-model-providers、route-outbound、turn-hooks、workflow-node-observation、dsh-session-identity、agent-restore-policy、acceptance-agent-identity、cli-top-level-command-consolidation、pytest-impact-selection、ci-\* ×3 |
-| `docs/domains/` | lark-\* ×3（onboarding 除外）、gui-\* ×9 + gui-migration/、transfer-smolvm-runtime、squire/、org-context.example、mate-gui-integration-workflow |
+| `docs/domains/` | lark-\* ×3（onboarding 除外）、gui-\* ×9 + gui-migration/、squire/、org-context.example、mate-gui-integration-workflow |
 | `docs/evidence/` | \*-evidence ×7、field-report-\*、handoff-\*、windows-gui-snapshot + 现有 evidence/ 子目录 |
 | `docs/notes/` | **整个 notes/（845 文件）原结构迁入**，WORM 语义不变：内部目录树、文件命名、追加式证据链全部保留；`notes/repro` 的 ruff 豁免同步改指 `docs/notes/repro` |
 

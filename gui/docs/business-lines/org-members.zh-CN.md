@@ -36,7 +36,7 @@ Agent 迁移向导。
 | 通信 link 写（添加/收回） | 已退役（原 `link.add`、`link.drop` 已于 T2a/T2b 移除） | 无（`link.py` 已移除） | 无 | **已退役**（无对应 daemon request / IPC 方法） |
 | ACL | `mobe org acl grant/revoke/ls`；IPC `org.acl.grant/revoke/ls`（ipc-inventory.md） | 无 | 无 | **需先做 daemon request 改造**；v1 只显示通信权限状态 |
 | 组织文档/配置 | `mobe org context validate/show/status/fetch/import`；IPC `org.fetch`、`org.publish`（ipc-inventory.md） | `org.fetch` 见上；其余无 | `org.fetch` 已准入；其余无 | **需先做 daemon request 改造**（validate/show/status/import 后端尚无，拟 `org.context.*`，见 cli-inventory.md）；候选采信入口仍不可用 |
-| Agent 迁移（向导/迁移单） | `mobe agent teleport`；IPC `teleport.run`（旧 `agent.migrate.*` 与 `transfer.*` 已移除） | 无 | 无 | **需先做 daemon request 改造**（契约以 `teleport.run` 为准，不固化旧名） |
+| Agent 跨设备迁移 | `mobe agent teleport`；IPC `teleport.run` | 无 | 无 | **需先做 daemon request 改造**（契约以 `teleport.run` 为准） |
 | 组织文件 OrgFS | `mobe org fs *`（27 入口）；IPC `orgfs.ls/read/write/mkdir/move/remove/history/watch/import/export/checkout/spaces/trash/restore/purge*` 等（ipc-inventory.md fs 族） | 无 | 无 | **需先做 daemon request 改造**；「文件」子页签 v1 保留交互，接线按改造进度 |
 | 组织服务暴露 | `mobe org service connect/disconnect/list/guide/expose/unexpose/exposures/whois`；IPC `service.connect/disconnect/list/guide`、`network.expose/unexpose/exposures/peerKey`（ipc-inventory.md DR-06） | 无 | 无 | **需先做 daemon request 改造**；v1 不做页面 |
 | 机器子页签 | IPC `hosts`、`ps`、`top.snapshot`（ipc-inventory.md DR-07） | 无 | 无 | **需先做 daemon request 改造**；dev-05 机器面契约未定，缺数据时「状态未确认」 |

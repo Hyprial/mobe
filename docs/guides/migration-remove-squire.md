@@ -149,7 +149,7 @@
   已记录的历史留在旧 id 下，不搬移。
 - agents 库 `hostedBy` 取值 `squire-container`：Agent 实体与新建库的 CHECK 均不再接受。旧库中仍有
   该值的行会让注册表读取以 `invalid hosting authority: 'squire-container'` 失败（daemon 无法正常使用
-  该库）。`host-invite` 与 `transfer-receive` 不变。
+  该库）。`host-invite` 不变。
 - org-context 成员字段 `squire`：不再是 schema 字段，不再校验、不再有含义；文档中已有的值原样保留。
 - 内部：owner 转发兜底（`owner_requester_addresses`、`_owner_alert_notifier`、
   `_notify_owner_of_diverted`）、跨 owner 投递对 receivers 记录的读取（只剩档案的

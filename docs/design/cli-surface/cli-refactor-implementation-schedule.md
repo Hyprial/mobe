@@ -58,15 +58,15 @@ F9 的 PR = 阈值收拢 + `top` 改语义 + 增补旁证开关（若增强同�
 | W7 | **F8** ＋ **R4** | #11（F5）/ #18（F6） | F8：删定时器安装与 `autoupdate install/uninstall`，启动时检测卸载记日志，`run` 无 daemon 即退；R4：一级 `network`→`host`、`hosts`→`host list`（预留 `host status/create` 形态在本 PR 定） |
 | W8 | **F11** ＋ **R15** | #14（F5）/ M0.3 | F11：`daemon stop` 改严格版（先等退出再判定；PR 附等待窗口实测）；R15：`workflow overview serve` / `routine overview show\|serve` 统一（模型/页面/SSE 各一份，默认 127.0.0.1） |
 | W9 | **R5** ＋ **R2** | #19（F5,F8,F11）/ #16（F7） | R5：`restart`→`daemon restart`、新增 `daemon start`、`autoupdate status/restart/run`→`upgrade status/apply/run`（run 隐藏＋同 PR 改调度器 spawn argv）、`--source/--ref` help 隐藏、`upgrade` 附带解包 GUI；R2：`delivery status`/`trajectory`/`outbox`/`query`/`targets` → `message …`（B7/B9 同 PR） |
-| W10 | **R1** ＋ **R16** | #15（F3,F9）/ M0.3＋#1210 | R1（最大改名）：`start/down→agent start/stop`、`top→agent top`、transfer→`agent move`＋隐藏、`restore-policy/-threshold→agent restore`、`home-census/migrate→agent home …`、grant 动词化＋删 revoke/`grants <ACTOR>`/一级 `grants-check/-visibility`；**同 PR 改 `daemon/impl/transfer/orchestrator.py` 远端 argv 与冻结基线 epoch.json**。R16：`workflow progress <GRAPH> <NODE> --note`（daemon 侧 #1210 已核） |
+| W10 | **R1** ＋ **R16** | #15（F3,F9）/ M0.3＋#1210 | R1（最大改名）：`start/down→agent start/stop`、`top→agent top`、`restore-policy/-threshold→agent restore`、`home-census/migrate→agent home …`、grant 动词化＋删 revoke/`grants <ACTOR>`/一级 `grants-check/-visibility`。R16：`workflow progress <GRAPH> <NODE> --note`（daemon 侧 #1210 已核） |
 | W11 | **R7 收口** ＋ **F4** | #21（R1）/ #7（F1） | R7 收口：删一级 `ps`、`network expose/unexpose/exposures/peer-key`→`service …`；F4：squire setup/onboarding 改走 `agent.create`＋`adapter.pin` 同一实现（依赖 F1 落地） |
 | W12 | **F1** ＋ **R12**（最后） | #4（M0＋org-improver 解析器上线＋Allen）/ #26（R2,R3） | F1：删三条旧身份路径（⛔ 解析器上线前不得删；先做只读迁移清单与 union_id 发送两件可前置）；R12：`send/ack/reply`→`message …`＋`fs` 内部重组（同 PR 改 skill、squire 模板两份、desktop、`contract/cli-blackbox/run.py` 的 `send/ack` 字面量）——爆炸半径最大，按计划放最后 |
 | W13 | **R8** ＋ **R13** | #22（F1,F2,F4,R1）/ #27（F1＋Allen 裁定） | R8：`squire probe`→`agent tiers probe`、`user-proxy`→`user proxy`、`squire` 只留 setup、`onboarding plan/apply`→`init …`（同 PR 改 desktop `onboarding/cli.rs`）；R13：`user` 二级定形＋删 `adapter identities upsert`、`squire setup --owner-open-id` 独立入口（**daemon 侧身份 IPC 落地后**才可合；实现分支 `feat/cli-user-identity` 已有本地成果可续用） |
 
 **并行 2 的纪律**：同波两个 PR 不得触碰同一文件；若依赖表迫使同文件，按计划"同一文件上的 PR 串行"顺延到下一波。
 
-**每 PR 固定动作（计划 §4 摘要）**：实现侧（装饰器名 / `entry.py` add_typer / transfer 注册 / re-export 层）；
-测试 argv 字面量（`tests/shell/cli/**`、`tests/integration/transfer/**`）；冻结基线（仅 R1）；
+**每 PR 固定动作（计划 §4 摘要）**：实现侧（装饰器名 / `entry.py` add_typer / re-export 层）；
+测试 argv 字面量（`tests/shell/cli/**`）；
 概念守护三件（help_inventory / top_level_concepts / retired_surface）＋help_coverage；契约（R2 改 targets、R7 改 ps、R12 改 send/ack，其余写 `Contract-Impact:`）；
 模板与 skill（squire 模板两份、`.agents/skills/**`，PR 写 `Skill-Impact`）；desktop argv（R8 必改，其余 grep 确认）；文档与《目标》回填。
 
