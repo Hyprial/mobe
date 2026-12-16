@@ -1,14 +1,23 @@
 """IPC network methods bound to the existing forwarding operations."""
 
-from mobe.kernel import EXPOSURE_KINDS, UNREVOKED_CODES, MethodError, MethodSpec, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, UNREVOKED_CODES, HttpBinding, IdentityBinding, MethodError, MethodSpec, ipc_errors
 
 _JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
+_PRIVATE = {"x-mobe-http-forbidden": True}
+_PORT = {"type": "integer", "minimum": 1, "maximum": 65535}
+_OPTIONAL_PORT = {**_PORT, "type": ["integer", "null"]}
+_GATEWAY = {
+    "type": "object",
+    "properties": {"ready": {"type": "boolean"}, "port": _OPTIONAL_PORT, "exposurePort": _OPTIONAL_PORT},
+    "required": ["ready", "port", "exposurePort"],
+    "additionalProperties": False,
+}
 _KIND = {"enum": sorted(EXPOSURE_KINDS)}
 _EXPOSURE = {
     "type": "object",
     "properties": {
-        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
-        "target": {"type": "string"},
+        "port": _PORT,
+        "target": {"type": "string", **_PRIVATE},
         "proxyProtocol": {"enum": ["v2", "none"]},
         "kind": _KIND,
     },
@@ -20,7 +29,7 @@ _EXPOSURES = {
     "properties": {
         "exposures": {"type": "array", "items": _EXPOSURE},
         "rejected": {"type": "array", "items": {
-            "type": "object", "properties": {"exposure": _JSON, "reason": {"type": "string"}},
+            "type": "object", "properties": {"exposure": {**_JSON, **_PRIVATE}, "reason": {"type": "string", **_PRIVATE}},
             "required": ["exposure", "reason"], "additionalProperties": False,
         }},
     },
@@ -48,28 +57,33 @@ _PEER_RESULT = {"type": "object", "properties": {
 
 
 def _spec(name, result, properties, *, mutates):
+    http = name in {"network.expose", "network.exposures", "network.modelGateway"}
+    binding = HttpBinding(
+        IdentityBinding("none"), params_constraints={"type": "object", "required": ["port"]},
+    ) if name == "network.expose" else None
     return MethodSpec(
         name=name, owner="daemon.forwarding", params_schema={
-            "type": "object", "properties": properties, "additionalProperties": _JSON,
+            "type": "object", "properties": properties, "additionalProperties": False if http else _JSON,
         }, result_schema=result,
         errors=tuple(MethodError(code) for code in (
             ipc_errors.INVALID_ARGUMENT, ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_ERROR,
             *((ipc_errors.MODEL_GATEWAY_PROXY_UNSUPPORTED,) if name == "network.expose"
               else ("FORWARD_PROTOCOL",)),
             *(("FORWARDING_UNAVAILABLE", "SIDECAR_EXPOSE_UNSUPPORTED")
-              if name != "network.exposures" else ()),
+              if mutates else ()),
         )), mode="unary", mutates=mutates, retry="never" if mutates else "safe",
-        audience=("local-operator",), http_exposed=False, confirmation="none",
-        ipc_param_validation="handler",
+        audience=("local-operator",), http_exposed=http, http_binding=binding, confirmation="none",
+        ipc_param_validation="schema" if name == "network.modelGateway" else "handler",
     )
 
 
 EXPOSE = _spec("network.expose", _EXPOSE_RESULT, {
-    "port": {"type": "integer"}, "target": {"type": "string"},
-    "proxyProtocol": {"type": "string"}, "kind": _KIND,
+    "port": _PORT, "target": {"type": "string", **_PRIVATE},
+    "proxyProtocol": {"type": "string", **_PRIVATE}, "kind": {**_KIND, **_PRIVATE},
 }, mutates=True)
 UNEXPOSE = _spec("network.unexpose", _UNEXPOSE_RESULT, {"port": {"type": "integer"}}, mutates=True)
 EXPOSURES = _spec("network.exposures", _EXPOSURES, {}, mutates=False)
+MODEL_GATEWAY = _spec("network.modelGateway", _GATEWAY, {}, mutates=False)
 PEER_KEY = _spec("network.peerKey", _PEER_RESULT, {"addr": {"type": "string"}}, mutates=True)
 
 
@@ -85,8 +99,12 @@ def exposures(app, params, *, trusted_message_origin=None):
     return app._ipc_network_exposures()
 
 
+def model_gateway(app, params, *, trusted_message_origin=None):
+    return app._ipc_network_model_gateway()
+
+
 def peer_key(app, params, *, trusted_message_origin=None):
     return app._ipc_network_peer_key(params)
 
 
-NETWORK_BINDINGS = ((EXPOSE, expose), (UNEXPOSE, unexpose), (EXPOSURES, exposures), (PEER_KEY, peer_key))
+NETWORK_BINDINGS = ((EXPOSE, expose), (UNEXPOSE, unexpose), (EXPOSURES, exposures), (MODEL_GATEWAY, model_gateway), (PEER_KEY, peer_key))

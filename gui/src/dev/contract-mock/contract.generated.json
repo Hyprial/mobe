@@ -12955,6 +12955,206 @@
         }
       ]
     },
+    "network.expose": {
+      "path": "/daemon/request/network.expose",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "port": 8443
+          },
+          {
+            "port": 8443
+          }
+        ],
+        "properties": {
+          "port": {
+            "maximum": 65535,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "port"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "port"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "This operation returns a receipt or lookup result."
+      },
+      "examples": [
+        {
+          "description": "Existing forwarding operation result.",
+          "kind": "success",
+          "name": "result",
+          "params": {
+            "port": 8443
+          },
+          "result": {
+            "exposure": {
+              "kind": "model-gateway",
+              "port": 8443,
+              "proxyProtocol": "none"
+            }
+          }
+        },
+        {
+          "description": "IPC params must be an object.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "params must be an object"
+          },
+          "kind": "invalid-params",
+          "name": "non-object",
+          "params": []
+        },
+        {
+          "description": "Forwarding state is unavailable.",
+          "error": {
+            "code": "FORWARDING_UNAVAILABLE",
+            "message": "model gateway unavailable or port conflict"
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "port": 8443
+          }
+        }
+      ]
+    },
+    "network.exposures": {
+      "path": "/daemon/request/network.exposures",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Existing forwarding operation result.",
+          "kind": "success",
+          "name": "result",
+          "params": {},
+          "result": {
+            "exposures": [
+              {
+                "kind": "model-gateway",
+                "port": 8443,
+                "proxyProtocol": "none"
+              }
+            ],
+            "rejected": []
+          }
+        },
+        {
+          "description": "IPC params must be an object.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "params must be an object"
+          },
+          "kind": "invalid-params",
+          "name": "non-object",
+          "params": []
+        },
+        {
+          "description": "Forwarding state is unavailable.",
+          "error": {
+            "code": "FORWARD_PROTOCOL",
+            "message": "desired network exposures have an unsupported format"
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        },
+        {
+          "description": "No desired or rejected exposures.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "No desired or rejected exposures.",
+          "result": {
+            "exposures": [],
+            "rejected": []
+          }
+        }
+      ]
+    },
+    "network.modelGateway": {
+      "path": "/daemon/request/network.modelGateway",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {},
+          {},
+          {}
+        ],
+        "properties": {},
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Existing forwarding operation result.",
+          "kind": "success",
+          "name": "result",
+          "params": {},
+          "result": {
+            "exposurePort": 8443,
+            "port": 8443,
+            "ready": true
+          }
+        },
+        {
+          "description": "IPC params must be an object.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "params must be an object"
+          },
+          "kind": "invalid-params",
+          "name": "non-object",
+          "params": []
+        },
+        {
+          "description": "Forwarding state is unavailable.",
+          "error": {
+            "code": "FORWARD_PROTOCOL",
+            "message": "desired network exposures have an unsupported format"
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {}
+        },
+        {
+          "description": "No verified gateway.",
+          "kind": "empty",
+          "name": "empty",
+          "params": {},
+          "reason": "No verified gateway.",
+          "result": {
+            "exposurePort": null,
+            "port": null,
+            "ready": false
+          }
+        }
+      ]
+    },
     "notifications.list": {
       "path": "/daemon/request/notifications.list",
       "paramsSchema": {
