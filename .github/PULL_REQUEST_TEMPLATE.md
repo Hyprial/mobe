@@ -55,7 +55,8 @@ its PASS/FAIL/BLOCKED/NOT_RUN result, and exact pass/skip counts. -->
 - [ ] Windows portability: no new platform branch (`os.name`/`sys.platform`/`platform.system()`),
       Windows-only API (`msvcrt`/`winreg`/`subprocess.CREATE_*`/`ctypes.windll`), or explicit
       platform-refusal `raise` outside `kernel/impl/manysys/**` (`scripts/ci/check_windows_portability.py`
-      W015/W019/W021, AST); no handwritten local IPC (`AF_UNIX` in any spelling, asyncio/socketserver unix
+      W015/W019/W021, AST). Use writable handles for file synchronization (W022, AST).
+      No handwritten local IPC (`AF_UNIX` in any spelling, asyncio/socketserver unix
       endpoints, `connect_named_pipe`/`listen_named_pipe`, `win32pipe`) outside the seam — use
       `mobe.kernel.listen_local_ipc` / `connect_local_ipc` (W020, AST, no baseline); no file deleted
       or replaced (`unlink`/`os.replace`) while a child process may still have it open (W017, checklist);
