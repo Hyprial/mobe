@@ -49,11 +49,28 @@ def test_complete_invalid_record_fails_loud(tmp_path, line):
 def test_failed_append_cannot_be_acknowledged_by_subsequent_noop(tmp_path, monkeypatch):
     journal = CustodyJournal(tmp_path / "orphans.json", atomic_json_write)
     journal.commit({"p": {"orphan_id": "p"}})
-    monkeypatch.setattr(os, "fsync", lambda _: (_ for _ in ()).throw(OSError("disk failed")))
+    log_path = journal.log_path
+    assert log_path is not None
+    real_fsync = os.fsync
+
+    def fail_journal_fsync(fd):
+        try:
+            log_stat = log_path.stat()
+        except FileNotFoundError:
+            return real_fsync(fd)
+        if os.path.samestat(os.fstat(fd), log_stat):
+            raise OSError("disk failed")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_journal_fsync)
     with pytest.raises(OSError, match="disk failed"):
         journal.commit({"p": None})
     with pytest.raises(ProcessLivenessProbeError, match="reopen required"):
         journal.commit({"p": None})
+    with (tmp_path / "unrelated.jsonl").open("wb") as stream:
+        stream.write(b"{}\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def test_unchanged_and_changed_bytes_are_counted(tmp_path):

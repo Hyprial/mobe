@@ -116,17 +116,30 @@ def test_append_after_a_torn_trailing_line_starts_a_new_line(tmp_path: Path) -> 
 
 def test_failed_fsync_truncates_the_row_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     receipts.append_receipt(tmp_path, _row(at=10))
-    before = _log(tmp_path).read_bytes()
+    log = _log(tmp_path)
+    before = log.read_bytes()
+    log_stat = log.stat()
+    real_fsync = os.fsync
+    injected = False
 
-    def broken_fsync(fd: int) -> None:
-        raise OSError(5, "synthetic fsync failure")
+    def fail_receipt_fsync(fd: int) -> None:
+        nonlocal injected
+        if os.path.samestat(os.fstat(fd), log_stat):
+            injected = True
+            raise OSError(5, "synthetic fsync failure")
+        real_fsync(fd)
 
-    monkeypatch.setattr(private_access.os, "fsync", broken_fsync)
+    monkeypatch.setattr(private_access.os, "fsync", fail_receipt_fsync)
     with pytest.raises(receipts.ReceiptLogUnavailable) as caught:
         receipts.append_receipt(tmp_path, _row(at=20))
+    assert injected
     assert "synthetic" not in str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
-    assert _log(tmp_path).read_bytes() == before
+    assert log.read_bytes() == before
+    with (tmp_path / "unrelated.jsonl").open("wb") as stream:
+        stream.write(b"{}\n")
+        stream.flush()
+        os.fsync(stream.fileno())
 
 
 def test_short_write_failure_truncates_the_partial_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,6 +166,7 @@ def test_short_write_failure_truncates_the_partial_row(tmp_path: Path, monkeypat
 
 def test_rollback_never_cuts_a_concurrent_committed_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     receipts.append_receipt(tmp_path, _row(at=1))
+    log_stat = _log(tmp_path).stat()
     real_fsync = os.fsync
     failing_thread = threading.get_ident()
     outcome: list[BaseException | None] = []
@@ -168,7 +182,7 @@ def test_rollback_never_cuts_a_concurrent_committed_row(tmp_path: Path, monkeypa
     other = threading.Thread(target=concurrent_append)
 
     def failing_fsync(fd: int) -> None:
-        if threading.get_ident() != failing_thread:
+        if threading.get_ident() != failing_thread or not os.path.samestat(os.fstat(fd), log_stat):
             real_fsync(fd)
             return
         other.start()
