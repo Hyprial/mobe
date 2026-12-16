@@ -26,30 +26,16 @@ from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
 from mobe.core.app.identity.impl.identity_slug import identity_slug
 from mobe.kernel import (
     ProcessFileLock,
-    harden_private_path,
     inspect_private_file,
     ipc_errors,
     mkdir_private_directory,
+    prepare_private_lock_file,
     private_access_supported,
     read_private_file,
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
 from .models import Error, Record
-
-
-def _prepare_lock_file(path: Path) -> os.stat_result:
-    try:
-        return inspect_private_file(path)
-    except FileNotFoundError:
-        pass
-    try:
-        path.touch(mode=0o600, exist_ok=False)
-    except FileExistsError:
-        pass
-    else:
-        harden_private_path(path, mode=0o600)
-    return inspect_private_file(path)
 
 
 def _write_key_record(path: Path, document: dict) -> None:
@@ -134,7 +120,7 @@ class Store:
         lock = ProcessFileLock(path)
         try:
             try:
-                before = _prepare_lock_file(path)
+                before = prepare_private_lock_file(path)
                 lock.acquire(timeout=timeout)
                 if not os.path.samestat(before, inspect_private_file(path)):
                     raise Error(ipc_errors.USER_KEY_QUARANTINED)

@@ -69,6 +69,7 @@ from mobe.kernel.interface import (
     append_private_file as append_private_file,
     harden_private_path as harden_private_path,
     inspect_private_file as inspect_private_file,
+    prepare_private_lock_file as prepare_private_lock_file,
     mkdir_private_directory as mkdir_private_directory,
     open_private_file as open_private_file,
     path_is_reparse as path_is_reparse,

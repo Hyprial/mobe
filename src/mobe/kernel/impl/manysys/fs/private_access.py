@@ -97,6 +97,7 @@ __all__ = [
     "append_private_file",
     "harden_private_path",
     "inspect_private_file",
+    "prepare_private_lock_file",
     "mkdir_private_directory",
     "open_private_file",
     "path_is_reparse",
@@ -401,6 +402,32 @@ def inspect_private_file(path: Path, *, mode: int = 0o600) -> os.stat_result:
     if violation is not None:
         raise PrivateAccessUnsupported(violation)
     return metadata
+
+
+def prepare_private_lock_file(path: Path) -> os.stat_result:
+    """Prepare a dedicated empty lock in a validated home without changing an existing file."""
+    try:
+        return inspect_private_file(path)
+    except FileNotFoundError:
+        pass
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return inspect_private_file(path)
+    try:
+        created = os.fstat(fd)
+        if created.st_nlink != 1 or not os.path.samestat(created, path.lstat()):
+            raise PrivateAccessUnsupported("unsafe-file")
+        if posix_metadata_enforced():
+            os.fchmod(fd, 0o600)
+        else:
+            harden_private_path(path, mode=0o600)
+        verified = inspect_private_file(path)
+        if not os.path.samestat(created, verified):
+            raise PrivateAccessUnsupported("unsafe-file")
+        return verified
+    finally:
+        os.close(fd)
 
 
 @contextmanager

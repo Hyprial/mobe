@@ -40,6 +40,7 @@ from mobe.kernel.impl.manysys.interface import (
     hidden_subprocess_kwargs as hidden_subprocess_kwargs,
     host_machine_identifier as host_machine_identifier,
     inspect_private_file as inspect_private_file,
+    prepare_private_lock_file as prepare_private_lock_file,
     is_directory_link as is_directory_link,
     is_windows_owned_process_group as is_windows_owned_process_group,
     isolated_launch_search_path as isolated_launch_search_path,

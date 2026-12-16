@@ -25,6 +25,7 @@ from mobe.kernel import (
     secure_private_directory,
     write_private_file_atomic,
 )
+from mobe.kernel.impl.manysys.fs import private_access
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 
@@ -336,7 +337,7 @@ def test_two_creators_contend_on_one_private_lock(
     lock_path = home / ".daemon-proxy.lock"
     barrier = threading.Barrier(2)
     observed = []
-    inspect = store_module.inspect_private_file
+    inspect = private_access.inspect_private_file
 
     def race(path, **kwargs):
         try:
@@ -357,9 +358,54 @@ def test_two_creators_contend_on_one_private_lock(
         except RevisionConflict as exc:
             return "conflict", exc.current_revision
 
-    monkeypatch.setattr(store_module, "inspect_private_file", race)
+    monkeypatch.setattr(private_access, "inspect_private_file", race)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(write) for _ in range(2)]
         assert {future.result(timeout=10) for future in futures} == {("saved", 1), ("conflict", 1)}
-    assert len(observed) == 4
+    assert len(observed) == 2
     assert all(os.path.samestat(item, inspect(lock_path)) for item in observed)
+
+
+def test_first_lock_is_hardened_even_without_inherited_access(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    program = """
+import sys
+from pathlib import Path
+from mobe.core.app.configuration.daemon_proxy.store import ProxyStore
+from mobe.kernel import apply_private_umask, inspect_private_file
+home = Path(sys.argv[1])
+apply_private_umask(0o600)
+store = ProxyStore(home, normalize=lambda mode, endpoint, excludes: (mode, endpoint, list(excludes)))
+store.set(expected_revision=0, mode="auto", no_proxy=[])
+inspect_private_file(home / ".daemon-proxy.lock")
+"""
+    subprocess.run([sys.executable, "-c", program, str(home)], check=True, timeout=30)
+    assert not (home / "daemon-proxy.json").exists()
+
+
+def test_lock_creation_race_never_repairs_a_foreign_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = _home(tmp_path)
+    lock_path = home / ".daemon-proxy.lock"
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"preserve")
+    make_nonprivate(target)
+    inspect = private_access.inspect_private_file
+
+    def insert_link(path, **kwargs):
+        try:
+            return inspect(path, **kwargs)
+        except FileNotFoundError:
+            assert path == lock_path
+            os.link(target, path)
+            raise
+
+    monkeypatch.setattr(private_access, "inspect_private_file", insert_link)
+    with pytest.raises(StoreUnavailable):
+        ProxyStore(home, normalize=_normalize).set(expected_revision=0, mode="off", no_proxy=[])
+    lock_path.unlink()
+    assert target.read_bytes() == b"preserve"
+    with pytest.raises(private_access.PrivateAccessUnsupported):
+        inspect(target)
