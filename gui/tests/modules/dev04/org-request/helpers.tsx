@@ -38,7 +38,8 @@ export const LIST_OWNER_AND_MEMBER = {
   orgs: [
     {
       org: 'group-mobe-dev',
-      spaceId: SAMPLE_ORG_ID,
+        name: 'mobe-dev',
+        spaceId: SAMPLE_ORG_ID,
       role: 'owner',
       devices: 2,
       state: 'active',
@@ -46,7 +47,8 @@ export const LIST_OWNER_AND_MEMBER = {
     },
     {
       org: 'group-acme-lab',
-      spaceId: 'space-acme-lab',
+        name: 'acme-lab',
+        spaceId: 'space-acme-lab',
       role: 'member',
       devices: 1,
       state: 'active',
@@ -60,7 +62,8 @@ export const LIST_TWO_OWNED_ORGS = {
   orgs: [
     {
       org: 'group-mobe-dev',
-      spaceId: SAMPLE_ORG_ID,
+        name: 'mobe-dev',
+        spaceId: SAMPLE_ORG_ID,
       role: 'owner',
       devices: 2,
       state: 'active',
@@ -68,7 +71,8 @@ export const LIST_TWO_OWNED_ORGS = {
     },
     {
       org: 'group-acme-lab',
-      spaceId: 'space-acme-lab',
+        name: 'acme-lab',
+        spaceId: 'space-acme-lab',
       role: 'owner',
       devices: 1,
       state: 'active',

@@ -7,7 +7,7 @@
  *   organisation get nothing.
  */
 import { Avatar } from '../../../../components/avatar';
-import { Button } from '../../../../components/primitives';
+import { Button, TruncatedText } from '../../../../components/primitives';
 import type { ObjectPanelSubject } from '../../../../state/routes';
 import { useObjectOrgPill, type ObjectOrgPillController, type OrgEntryShell } from './use-org-entry-controller';
 import './org-entry.css';
@@ -26,7 +26,7 @@ export function ObjectOrgPillView({ controller }: { readonly controller: ObjectO
   return (
     <Button variant="ghost" size="sm" className="org-object-pill" aria-label={label} onClick={() => onOpen(model.orgId)}>
       <Avatar subject={{ kind: 'org', name: model.name }} size={18} decorative />
-      <span className="org-object-pill__name">{model.name}</span>
+      <TruncatedText className="org-object-pill__name">{model.name}</TruncatedText>
       {model.more > 0 ? <span className="org-object-pill__more" aria-hidden="true">+{model.more}</span> : null}
     </Button>
   );

@@ -58,7 +58,7 @@ def _find_space_by_org(fs: Any, org: str) -> Any | None:
         spaces = fs.spaces()
     except (OrgFsError, ValueError):
         return None
-    return next((space for space in spaces if space.name == target), None)
+    return next((space for space in spaces if org_from_space_name(space.name, space_id=space.space_id) == target), None)
 
 
 def _find_org_by_space_id(fs: Any, space_id: str) -> tuple[str | None, Any | None]:
@@ -70,7 +70,7 @@ def _find_org_by_space_id(fs: Any, space_id: str) -> tuple[str | None, Any | Non
         return None, None
     for space in spaces:
         if space.space_id == space_id:
-            return org_from_space_name(space.name), space
+            return org_from_space_name(space.name, space_id=space.space_id), space
     return None, None
 
 
@@ -656,7 +656,7 @@ def compute_sub_org_roster_status(
         seen.add(curr)
         matches = [
             space for space in spaces
-            if space.name == curr
+            if org_from_space_name(space.name, space_id=space.space_id) == curr
             and (expected_space_id is None or space.space_id == expected_space_id)
         ]
         if len(matches) != 1:

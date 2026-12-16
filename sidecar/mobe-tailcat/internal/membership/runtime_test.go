@@ -750,8 +750,8 @@ func TestOrgAdmissionFetchUsesPinnedAuthorityAndRegisteredPeer(t *testing.T) {
 	}
 	params := AdmissionFetchParams{TailnetID: "tn", SpaceID: "child"}
 	calls := make(chan Sender, 2)
-	server.SetAdmissionDescriptionProvider(func(_ context.Context, got AdmissionFetchParams, sender Sender) (json.RawMessage, error) {
-		if got != params {
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, got AdmissionRead, sender Sender) (json.RawMessage, error) {
+		if got.AdmissionFetchParams != params || got.Query != nil {
 			return nil, fail("BAD_REQUEST")
 		}
 		calls <- sender

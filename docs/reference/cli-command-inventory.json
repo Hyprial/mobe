@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 284,
-    "rootInclusiveNodes": 285,
-    "leaves": 224,
+    "nodes": 286,
+    "rootInclusiveNodes": 287,
+    "leaves": 226,
     "groups": 60,
     "groupsIncludingRoot": 61,
     "executableGroups": 4,
-    "entries": 228,
+    "entries": 230,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 224,
+    "visibleEntries": 226,
     "rootParams": 0
   },
   "commands": [
@@ -6363,7 +6363,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.daemon.top",
-      "help": "Show scoped cell run state, plus legacy turn and queue diagnostics.\n\nRUN STATE comes only from the daemon's shared runState projection, not\nlogs or process sampling. Missing runState is unsupported/unknown.\nThe reason, measured turn age, scope, certainty and permission capability\nremain explicit; suspected-stuck is not proof of deadlock or a kill policy.\nLEGACY is the prior log/contact heuristic (JSON state/stateDetail), not\na current run-state claim. Presence, queue and permission coverage differ.\n\nHeadless legacy turn fields come from the current worker-generation JSONL log and\nstay null when that generation boundary cannot be proven.\nInteractive Claude ``turnCount`` and ``lastTurnEndedAtMs`` come from fenced\nStop-hook receipts held by this daemon generation; ``turnCountSinceMs``\nmarks when that partial count began. The end timestamp is daemon receipt\ntime, so reconnect/poll delay can make table IDLE understate model idle.\n``recentTurnDurationsMs``, ``recentTurnOutcomes``, ``recentFailureRatio``,\nand ``openTurnStartedAtMs`` stay null for interactive Claude because no\ntrustworthy start or outcome signal exists.\nAfter a daemon restart or for a session launched before turn reporting,\ncounts stay null with ``turnStatsUnavailableReason`` until a reporting\nsession registers or its next Stop pulse arrives; relaunch for a known zero.\nQueue fields always come from the durable inbox and are independent of turn\nreporting.\n``W`` (``capacityW``), ``OUT`` (``outboundInFlight``) and ``INJQ``\n(``inboundAwaitingInjection``) are the send-link window readings supplied by\nthe daemon (WP2 provides the first two, WP4 the third); a field the daemon\ndoes not send renders as an em dash, never as a recomputed or zero value.",
+      "help": "Show scoped cell run state, plus legacy turn and queue diagnostics.\n\nRUN STATE comes only from the daemon's shared runState projection, not\nlogs or process sampling. Missing runState is unsupported/unknown.\nThe reason, measured turn age, scope, certainty and permission capability\nremain explicit; suspected-stuck is not proof of deadlock or a kill policy.\nLEGACY is the prior log/contact heuristic (JSON state/stateDetail), not\na current run-state claim. Presence, queue and permission coverage differ.\n\nHeadless legacy turn fields come from the current worker-generation JSONL log and\nstay null when that generation boundary cannot be proven.\nInteractive Claude ``turnCount`` and ``lastTurnEndedAtMs`` come from fenced\nStop-hook receipts held by this daemon generation; ``turnCountSinceMs``\nmarks when that partial count began. The end timestamp is daemon receipt\ntime, so reconnect/poll delay can make table IDLE understate model idle.\n``recentTurnDurationsMs``, ``recentTurnOutcomes``, ``recentFailureRatio``,\nand ``openTurnStartedAtMs`` stay null for interactive Claude because no\ntrustworthy start or outcome signal exists.\nAfter a daemon restart or for a session launched before turn reporting,\ncounts stay null with ``turnStatsUnavailableReason`` until a reporting\nsession registers or its next Stop pulse arrives; relaunch for a known zero.\nQueue fields always come from the durable inbox and are independent of turn\nreporting.",
       "params": [
         {
           "opts": [
@@ -9447,7 +9447,7 @@
       "params": [
         {
           "opts": [
-            "org"
+            "name"
           ],
           "secondaryOpts": [],
           "required": true,
@@ -9455,7 +9455,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name. `foo` and `group-foo` name the same organization.",
+          "help": "Display name for the new organization.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9473,7 +9473,139 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Optional parent organization name for creating a sub-org.",
+          "help": "Optional parent organization selector for creating a sub-org.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--space-id"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Stable UUID for this create intent; reuse it after an unknown outcome.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "org resolve",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.commands",
+      "help": "Resolve an organization selector without changing the current selection.",
+      "params": [
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Use a full UUID or group-UUID. For duplicate names, use id: followed by at least 8 UUID characters. Use name: to match a literal display name.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--json"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Emit JSON only.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        }
+      ]
+    },
+    {
+      "path": "org rename",
+      "family": "org",
+      "kind": "leaf",
+      "hidden": false,
+      "directHidden": false,
+      "executable": true,
+      "callbackModule": "mobe.cli.commands.org.commands",
+      "help": "Rename one resolved organization without changing its stable identity.",
+      "params": [
+        {
+          "opts": [
+            "org"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "Organization selector to rename.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "name"
+          ],
+          "secondaryOpts": [],
+          "required": true,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": false,
+          "type": "str",
+          "help": "New display name.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9521,7 +9653,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Optional organization name; omitted scans all incomplete creations.",
+          "help": "Optional canonical group-UUID; omitted scans all incomplete creations.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9587,7 +9719,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9683,7 +9815,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9779,7 +9911,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9845,7 +9977,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -9947,7 +10079,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10013,7 +10145,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Active organization to use by default.",
+          "help": "Active organization selector to use by default.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10109,7 +10241,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name; omit for every org this node belongs to.",
+          "help": "Organization selector; omit for every org this node belongs to.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10168,7 +10300,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name (group-NAME).",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10252,7 +10384,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name (group-NAME).",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10318,7 +10450,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name (group-NAME).",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10646,7 +10778,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10741,7 +10873,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Organization name.",
+          "help": "Organization selector to resolve through the daemon.",
           "nargs": 1,
           "metavar": null,
           "default": null,

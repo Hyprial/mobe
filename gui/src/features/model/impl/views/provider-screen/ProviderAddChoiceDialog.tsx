@@ -6,14 +6,19 @@
  *   subscriptions omit `new`. Respects capabilities and ports via `canChooseTarget`, notifying unavailable
  *   without collecting secrets when denied or when `catalog === null`.
  */
-import { useId, useRef, type KeyboardEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import type { UserProviderCatalogResult } from '../../../../../client/generated/types';
 import { Button, Dialog, Icon, IconButton, ListRow, type IconName } from '../../../../../components/primitives';
-import type { AddPreset } from '../../use-provider-keys-controller';
+import type { AddPreset, ProviderKeysActions } from '../../use-provider-keys-controller';
+import { CustomProvider } from './settings/CustomProvider';
 import { validProviderName, type AddMethod } from '../../provider-keys-view-model';
 import { canChooseTarget, filterCatalogChoices } from './provider-capabilities';
+import { ProviderIcon } from './ProviderDirectoryRow';
+import './provider-add.css';
 
 export interface ProviderAddChoiceDialogProps {
+  readonly onCreate?: ProviderKeysActions['onUpdate'];
+  readonly preferred?: AddMethod;
   readonly open: boolean;
   readonly query: string;
   readonly catalog: UserProviderCatalogResult | null | undefined;
@@ -25,6 +30,15 @@ export interface ProviderAddChoiceDialogProps {
   readonly onUnavailable: (subject: string, source: string) => void;
   readonly onClose: () => void;
 }
+
+const CATEGORIES = [
+  ['partner', '合作伙伴', '赞助 magpie 的服务'],
+  ['subscription', '订阅', '登录即可，无需密钥'],
+  ['vendor', '供应商', '模型厂商的 API'],
+  ['relay', '中转', '一个密钥，多家模型'],
+  ['local', '本机', ''],
+  ['remote', '另一台电脑上的 magpie', '在它的局域网上共享'],
+] as const;
 
 const SECTIONS: readonly {
   readonly kind: AddMethod;
@@ -53,6 +67,8 @@ const SECTIONS: readonly {
 ];
 
 export function ProviderAddChoiceDialog({
+  onCreate,
+  preferred,
   open,
   query,
   catalog,
@@ -65,12 +81,28 @@ export function ProviderAddChoiceDialog({
   onClose,
 }: ProviderAddChoiceDialogProps) {
   const searchId = useId();
+  const [custom, setCustom] = useState(false);
+  useEffect(() => {
+    if (!open || !onCreate) setCustom(false);
+  }, [open, onCreate]);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const trimmed = query.trim();
   const prefill = validProviderName(trimmed) ? trimmed : '';
   const catalogLoaded = catalog !== undefined && catalog !== null;
-  const filtered = catalogLoaded ? filterCatalogChoices(catalog.choices, query) : null;
+  const directory = catalog?.directory;
+  const presets = new Map(directory?.presets.map((item) => [item.provider, item]));
+  const choices = catalog?.choices.map((item) => {
+    const preset = item.kind === 'api-key' ? presets.get(item.provider) : undefined;
+    return preset ? { ...item, label: preset.name } : item;
+  });
+  const filtered = choices ? filterCatalogChoices(choices, query) : null;
+  const sheet = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!directory || !open) return;
+    sheet.current?.scrollIntoView?.({ block: 'start' });
+    searchRef.current?.focus({ preventScroll: true });
+  }, [directory, open]);
 
   const choiceButtons = () =>
     Array.from(scrollRef.current?.querySelectorAll<HTMLButtonElement>('button.model-choice-tile') ?? []);
@@ -133,18 +165,14 @@ export function ProviderAddChoiceDialog({
     return entry && !entry.canImportKey ? '已配置' : '已配置 · 追加 Key';
   };
 
-  return (
-    <Dialog
-      open={open}
-      title="选择模型服务商"
-      onClose={onClose}
-      closeOnBackdrop={false}
-      initialFocusRef={searchRef}
-      className="model-choice-dialog"
-      actions={[{ label: '取消', onClick: onClose, variant: 'secondary' }]}
-    >
+  if (!open) return null;
+  const sections = directory ? CATEGORIES.map(([category, label, hint]) => ({
+    ...SECTIONS[category === 'subscription' ? 0 : 1], label, hint, category,
+  })) : SECTIONS.map((section) => ({ ...section, category: section.kind, hint: '' }));
+  const content = (
       <div className="model-choice">
         <div className="model-choice__search-row">
+          {directory && <h2>添加供应商</h2>}
           <div className="model-choice__search-wrap">
             <label className="ui-visually-hidden" htmlFor={searchId}>搜索服务商</label>
             <input
@@ -153,7 +181,7 @@ export function ProviderAddChoiceDialog({
               type="search"
               className="ui-native-control model-choice__search"
               value={query}
-              placeholder={catalogLoaded ? '搜索服务商或预设名称' : '输入服务商名称'}
+              placeholder={catalogLoaded ? '查找供应商' : '输入服务商名称'}
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => onChangeQuery(event.target.value)}
@@ -168,6 +196,14 @@ export function ProviderAddChoiceDialog({
               />
             ) : null}
           </div>
+          {directory && <>
+            <Button size="compact" variant="ghost" onClick={() =>
+              onCreate ? setCustom(true) : onUnavailable('自定义供应商', 'user.provider.update')}>
+              <Icon name="plus" size="sm" />自定义供应商
+            </Button>
+            <Button size="compact" variant="ghost" onClick={() => onUnavailable('导入供应商', 'user.provider.login')}>导入…</Button>
+            <Button size="compact" variant="ghost" onClick={onClose}>关闭</Button>
+          </>}
           {!catalogLoaded ? (
             <Button
               variant="secondary"
@@ -191,44 +227,74 @@ export function ProviderAddChoiceDialog({
           </div>
         ) : null}
         <div ref={scrollRef} className="model-choice__scroll" onKeyDown={handleListKeyDown}>
-          {SECTIONS.map((section) => {
-            const items = filtered?.[section.kind] ?? [];
+          {sections.map((section) => {
+            const items = (filtered?.[section.kind] ?? []).filter((item) =>
+              !directory || section.kind === 'subscription' || (presets.get(item.provider)?.category ?? 'vendor') === section.category);
+            const manual = !directory || section.category === 'vendor' || section.kind === 'subscription';
+            if (!manual && !items.length) return null;
             return (
-              <section key={section.kind} className="model-choice__section" aria-label={section.label}>
+              <section key={section.category} className="model-choice__section" aria-label={section.label}>
                 <h3 className="model-choice__heading">{section.label}</h3>
+                {section.hint && <span className="model-choice__hint">{section.hint}</span>}
                 {items.length > 0 ? (
                   <div className="model-choice__grid">
                     {items.map((choice) => (
                       <ListRow
                         key={`${choice.kind}:${choice.provider}`}
                         title={choice.label}
-                        subtitle={choice.provider}
-                        meta={tileMeta(choice.kind, choice.provider)}
+                        subtitle={directory ? undefined : choice.provider}
+                        meta={directory ? (configuredProviders.has(choice.provider) || presets.get(choice.provider)?.added
+                          ? <span className="provider-add__mark" aria-label="已添加">●</span> : undefined)
+                          : tileMeta(choice.kind, choice.provider)}
                         leading={
-                          <span className="model-choice-tile__initial" aria-hidden="true">
-                            {(choice.label.trim() || choice.provider.trim()).charAt(0).toUpperCase() || '?'}
-                          </span>
+                          <ProviderIcon icon={choice.kind === 'api-key' ? presets.get(choice.provider)?.icon : undefined}
+                            initial={(choice.label.trim() || choice.provider.trim()).charAt(0).toUpperCase() || '?'} />
                         }
-                        trailing={<Icon name="arrow-right" size="sm" />}
+                        trailing={directory ? undefined : <Icon name="arrow-right" size="sm" />}
                         className="model-choice-tile"
                         onClick={() => selectTarget(choice.kind, choice.provider, true)}
                       />
                     ))}
                   </div>
                 ) : null}
-                <ListRow
-                  title="手动输入服务商名"
-                  subtitle={prefill ? section.prefillHint(prefill) : section.emptyHint}
+                {manual && <ListRow
+                  title={directory ? (section.kind === 'subscription' ? '登录订阅账号' : '输入供应商 ID') : '手动输入服务商名'}
+                  subtitle={directory ? undefined : prefill ? section.prefillHint(prefill) : section.emptyHint}
                   leading={<Icon name={section.icon} size="sm" />}
                   trailing={<Icon name="arrow-right" size="sm" />}
                   className="model-choice-tile"
                   onClick={() => selectTarget(section.kind, prefill, false)}
-                />
+                />}
               </section>
             );
           })}
         </div>
       </div>
+  );
+  return directory ? (
+    <section ref={sheet} aria-label="添加供应商" className="provider-add"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          onClose();
+        }
+      }}>
+      {preferred && <p role="status">{preferred === 'subscription'
+        ? '选择订阅或输入供应商 ID 开始登录。授权后请核对账号状态。'
+        : '选择供应商后输入 API 密钥。保存后请核对可用模型。'}</p>}
+      {content}
+      {custom && onCreate && (
+        <CustomProvider
+          configured={configuredProviders}
+          onClose={() => setCustom(false)}
+          onSubmit={(target) => { setCustom(false); onClose(); onCreate(target); }}
+        />
+      )}
+    </section>
+  ) : (
+    <Dialog open title="选择模型服务商" onClose={onClose} closeOnBackdrop={false} initialFocusRef={searchRef}
+      className="model-choice-dialog" actions={[{ label: '取消', onClick: onClose, variant: 'secondary' }]}>
+      {content}
     </Dialog>
   );
 }

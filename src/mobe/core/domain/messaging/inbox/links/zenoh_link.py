@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from uuid import uuid4
 
 from mobe.core.edge.adapters.transport.transport import KeySpace, PresenceView, Registration, TransportSession
-from mobe.kernel import PortAdmission, parse_agent_uri
+from mobe.kernel import PortAdmission, is_user_id_segment, parse_agent_uri, parse_user_uri
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.service  import InboxService
@@ -34,6 +35,8 @@ def publish_fetch_receipt(
 ) -> None:
     """Push one idempotent fetch receipt to the sender's daemon."""
 
+    if message.direct_user:
+        return
     space = keys or KeySpace()
     session.put(space.fetch_receipt(message.sender, message.message_id), b"ack")
 
@@ -135,8 +138,17 @@ class ZenohDeliveryTransport:
     def ack_received(self, message: InboxMessage) -> bool:
         """Return only a recipient-held durable ACK for this exact message."""
 
+        if message.direct_user:
+            return False
         parsed = parse_agent_uri(message.recipient)
-        if parsed is None:
+        if parsed is not None:
+            recipient_holder = parsed[1].casefold()
+        elif (
+            message.reply_device and message.intent == "reply"
+            and is_user_id_segment(parse_user_uri(message.recipient) or "")
+        ):
+            recipient_holder = message.reply_device.casefold()
+        else:
             return False
         try:
             report = query_delivery_status(
@@ -148,7 +160,6 @@ class ZenohDeliveryTransport:
             )
         except Exception:  # noqa: BLE001 - a missed hint must not replace retry
             return False
-        recipient_holder = parsed[1].casefold()
         return any(
             record.message_id == message.message_id
             and record.sender == message.sender
@@ -160,9 +171,11 @@ class ZenohDeliveryTransport:
         )
 
     def deliver(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         message = self._stamp_origin(message)
         self._session.put(
-            self._keys.inbox(message.recipient, message.message_id),
+            self._keys.inbox(message.delivery_target, message.message_id),
             encode_delivery_frame(message),
         )
         return self._await_receipt(
@@ -170,6 +183,8 @@ class ZenohDeliveryTransport:
         )
 
     def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         message = self._stamp_origin(message)
         self._session.put(
             self._keys.custody(mailbox, message.message_id),
@@ -183,6 +198,8 @@ class ZenohDeliveryTransport:
         """Publish once to the sender daemon, deliberately without a receipt."""
 
         if not self._presence.actor_online(node):
+            return False
+        if message.direct_user:
             return False
         message = self._stamp_origin(message)
         self._session.put(
@@ -201,6 +218,8 @@ class ZenohDeliveryTransport:
         """
 
         if not self._presence.actor_online(node):
+            return False
+        if message.direct_user:
             return False
         message = self._stamp_origin(message)
         self._session.put(
@@ -233,6 +252,7 @@ class ZenohInboxEndpoint:
         mailbox_node: str | None = None,
         notice_node: str | None = None,
         progress_node: str | None = None,
+        bound_uid: Callable[[], str | None] | None = None,
         declare_receipts: bool = True,
         consume_fetch_receipts: bool = False,
         keys: KeySpace | None = None,
@@ -240,6 +260,7 @@ class ZenohInboxEndpoint:
         self._session = session
         self._service = service
         self._actor = actor
+        self._bound_uid = bound_uid
         self._mailbox_node = mailbox_node
         self._keys = keys or KeySpace()
         self._registrations: list[Registration] = [
@@ -289,10 +310,20 @@ class ZenohInboxEndpoint:
     def _on_inbox(self, sample: object) -> None:
         payload = sample.payload
         message = decode_delivery_frame(payload)
-        if message.recipient != self._actor:
+        if message.direct_user:
             return
+        returning = message.recipient != self._actor
+        if returning:
+            uid = parse_user_uri(message.recipient)
+            if (
+                self._bound_uid is None or message.intent != "reply"
+                or not is_user_id_segment(uid or "") or self._bound_uid() != uid
+            ):
+                return
         if isinstance(self._service, DeliveryCustodyFacade):
-            self._admit(ReceiveMessageCommand(uuid4().hex, message))
+            self._admit(ReceiveMessageCommand(uuid4().hex, message, require_original=returning))
+        elif returning:
+            self._service.receive(message, require_original=True)
         else:
             self._service.receive(message)
 
@@ -300,6 +331,8 @@ class ZenohInboxEndpoint:
         assert self._mailbox_node is not None
         payload = sample.payload
         message = decode_delivery_frame(payload)
+        if message.direct_user:
+            return
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(AcceptCustodyCommand(uuid4().hex, message, self._mailbox_node))
         else:

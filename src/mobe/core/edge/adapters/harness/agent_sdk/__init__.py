@@ -41,11 +41,6 @@ from mobe.kernel import Logger
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost
-from mobe.core.engine.transfer.execution.container import (
-    CONTAINER_SDK_PYTHON,
-    CONTAINER_SDK_WORKER,
-    wrap_worker_launch,
-)
 
 from mobe.core.edge.adapters.harness.codex.process import PROCESS_FORCE_JOIN_SECONDS
 from mobe.core.edge.adapters.harness.claude.runtime  import (
@@ -367,13 +362,7 @@ class IsolatedAgentSdkClient:
         self.command = (
             tuple(worker_command)
             if worker_command
-            # The image carries a persistent SDK venv: no runtime uv
-            # resolve, no startup network (P0 lesson #3).
-            else (
-                (CONTAINER_SDK_PYTHON, CONTAINER_SDK_WORKER)
-                if spec.containerized
-                else sdk_worker_command(uv_executable=uv_executable)
-            )
+            else sdk_worker_command(uv_executable=uv_executable)
         )
         self._complete_launch = complete_launch
         runtime_context, base_environment, provider_environment = (
@@ -447,26 +436,6 @@ class IsolatedAgentSdkClient:
                 separators=(",", ":"),
             ),
         }
-        if spec.containerized:
-            if worker_channel is None:
-                raise ValueError(
-                    "containerized claude workers require a worker channel"
-                )
-            self.command = wrap_worker_launch(
-                spec,
-                inner_argv=self.command,
-                # The container receives ONLY this delta (plus the proxy
-                # whitelist) through -e flags; the docker run child itself
-                # keeps the daemon environment, which docker ignores.
-                env_delta={
-                    **(env or {}),
-                    **provider_environment,
-                    **identity_environment,
-                    **runtime_mode_environment,
-                    "MOBE_AGENT_SDK_OPTIONS": self._env["MOBE_AGENT_SDK_OPTIONS"],
-                },
-                state_dir=worker_channel.state_dir,
-            )
         self._startup_timeout_seconds = startup_timeout_seconds
         self._logger = logger
         self.last_ready: dict[str, object] | None = None

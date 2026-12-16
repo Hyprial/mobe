@@ -30,6 +30,7 @@ Decision record (S3 Windows packaging, 2026-12-09):
   so omitting `MOBE_HOME` would touch the real user profile
   `C:\\Users\\<user>\\.mobe` instead of `<root>\\u\\.mobe` (run 48323493922
   `smoke_kill` root cause; violates test isolation).
+- Starts without a seeded node identity and requires the shell to initialize it.
 - Verifies launch.url creation and consumption within the 60 s grant TTL,
   optional second-start single-instance check, single isolated daemon, graceful
   window close (`--stop close`) or hard process kill + Job Object cleanup +
@@ -141,6 +142,7 @@ def _resolve_binary(install_dir: Path) -> Path:
 
 def _build_app_env(root: Path, *, app_home: bool) -> tuple[dict[str, str], Path, Path]:
     env = verify.isolated_environment(root)
+    env.pop("MOBE_NODE_ID", None)
     if app_home:
         env.pop("MOBE_HOME", None)
         env.pop("HARNESS_STATE_DIR", None)
@@ -281,7 +283,8 @@ def _drive(
     evidence["launchUrlAppearedSeconds"] = round(appeared or 0.0, 2)
     evidence["launchUrlConsumedAfterSeconds"] = round(consumed or 0.0, 2)
     unused_empty = not app_home or (not any((root / "h").iterdir()) and not any((root / "s").iterdir()))
-    home_ok = len(cli) == 1 and unused_empty
+    evidence["identityCreated"] = (expected_home / "node-id").is_file()
+    home_ok = len(cli) == 1 and unused_empty and evidence["identityCreated"]
     if not home_ok:
         all_rows = _processes()
         evidence["appChildren"] = [

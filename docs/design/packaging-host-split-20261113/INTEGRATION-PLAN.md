@@ -1,5 +1,7 @@
 # 并行工作流合并计划（2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件协调 W1（setup 页）、W2（C1 后端）、W3（`--target`）与 A 主线的合并顺序、
 冲突点和验证门。主方案见 `docs/design/packaging-host-split-20261113.md`。
 

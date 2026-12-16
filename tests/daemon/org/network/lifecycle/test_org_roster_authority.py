@@ -48,6 +48,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     _OrgApp,
 )
 from tests.support.tailnet_membership import confirm_ipc_removal, key, member
+from tests.support.org_keys import create_params, org_key
 
 
 def _bob_write() -> OrgMemberWrite:
@@ -78,9 +79,9 @@ def test_roster_writes_follow_the_tailnet_authority(tmp_path: Path) -> None:
         device_uid=ALICE_DEVICE_UID,
     )
     try:
-        created = ipc_org_create(app, {"org": "group-acme"})
+        created = ipc_org_create(app, create_params(org_key("acme")))
         space_id = created["spaceId"]
-        actor = org_cell_actors(app).for_org("group-acme")
+        actor = org_cell_actors(app).for_org(org_key("acme"))
 
         assert actor.upsert_member(_bob_write()).has_member(f"u.{BOB_UID}")
 
@@ -89,7 +90,7 @@ def test_roster_writes_follow_the_tailnet_authority(tmp_path: Path) -> None:
             actor.upsert_member(_bob_write())
         assert refused.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert "'node-b'" in str(refused.value)
-        assert "'group-acme'" in str(refused.value)
+        assert repr(org_key("acme")) in str(refused.value)
         assert refused.value.details == {}
 
         _repin(app, space_id, "node-a")
@@ -109,7 +110,7 @@ def test_ipc_device_removal_preserves_the_member_until_explicit_removal(
         node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
-    org = "group-acme"
+    org = org_key("acme")
     user = f"user:{BOB_OWNER}"
     uid_ref = f"u.{BOB_UID}"
     sidecar = app._forwarding_supervisor
@@ -118,7 +119,7 @@ def test_ipc_device_removal_preserves_the_member_until_explicit_removal(
         device_uid=BOB_DEVICE_UID, sidecar=sidecar.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        created = ipc_org_create(app, {"org": org})
+        created = ipc_org_create(app, create_params(org))
         invite = ipc_org_invite(app, {"org": org})
         link_replicas(app, bob)
         ipc_org_join(bob, {"link": invite["link"]})
@@ -238,7 +239,7 @@ def test_ipc_device_removal_preserves_the_member_until_explicit_removal(
 def test_ipc_device_removal_recovers_the_cell_write_after_restart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retry: str,
 ) -> None:
-    org = "group-acme"
+    org = org_key("acme")
     user = f"user:{BOB_OWNER}"
     uid_ref = f"u.{BOB_UID}"
     owner = dict(owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a", device_uid=ALICE_DEVICE_UID)
@@ -252,7 +253,7 @@ def test_ipc_device_removal_recovers_the_cell_write_after_restart(
     )
     params = {"org": org, "user": user, "deviceIds": ["node-b"]}
     try:
-        created = ipc_org_create(app, {"org": org})
+        created = ipc_org_create(app, create_params(org))
         spaces = (created["spaceId"], created["aclSpaceId"])
         invite = ipc_org_invite(app, {"org": org})
         link_replicas(app, bob)
@@ -370,9 +371,9 @@ def test_ipc_device_removal_preserves_a_cell_device_without_matching_key_evidenc
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
     try:
-        org = "group-acme"
+        org = org_key("acme")
         user = f"user:{BOB_OWNER}"
-        created = ipc_org_create(app, {"org": org})
+        created = ipc_org_create(app, create_params(org))
         seat_orgfs_member(
             app._require_orgfs_runtime().facade,
             created["spaceId"],
@@ -418,10 +419,10 @@ def test_ipc_zero_target_confirmation_cannot_remove_a_new_seat(
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
     try:
-        org = "group-acme"
+        org = org_key("acme")
         user = f"user:{BOB_OWNER}"
         params = {"org": org, "user": user}
-        created = ipc_org_create(app, {"org": org})
+        created = ipc_org_create(app, create_params(org))
         fs = app._require_orgfs_runtime().facade
         spaces = {"directory": created["spaceId"], "acl": created["aclSpaceId"]}
         if replace_seat != "absent":
@@ -458,10 +459,10 @@ def test_ipc_whole_member_removal_does_not_reuse_receipt_for_a_new_zero_device_s
         node_id="node-a", device_uid=ALICE_DEVICE_UID,
     )
     try:
-        org = "group-acme"
+        org = org_key("acme")
         user = f"user:{BOB_OWNER}"
         params = {"org": org, "user": user}
-        created = ipc_org_create(app, {"org": org})
+        created = ipc_org_create(app, create_params(org))
         fs = app._require_orgfs_runtime().facade
         spaces = (created["spaceId"], created["aclSpaceId"])
         seat_orgfs_member(fs, spaces[0], spaces[1], user)
@@ -518,11 +519,11 @@ def test_roster_write_gate_tolerates_orgs_without_a_tailnet(tmp_path: Path) -> N
         device_uid=ALICE_DEVICE_UID,
     )
     try:
-        created = ipc_org_create(app, {"org": "group-acme"})
+        created = ipc_org_create(app, create_params(org_key("acme")))
         app._forwarding_supervisor.tailnets.clear()
 
         _build_service(app).require_roster_write_authority(
-            "group-acme", created["spaceId"]
+            org_key("acme"), created["spaceId"]
         )
     finally:
         app.close()
@@ -539,7 +540,7 @@ def test_ipc_unbound_org_is_reported_refused_and_safely_deletable(
         device_uid=ALICE_DEVICE_UID,
     )
     try:
-        created = ipc_org_create(app, {"org": "group-acme"})
+        created = ipc_org_create(app, create_params(org_key("acme")))
         space_id = created["spaceId"]
         runtime = cell_runtime(app)
         assert runtime is not None
@@ -550,24 +551,24 @@ def test_ipc_unbound_org_is_reported_refused_and_safely_deletable(
 
         view = ipc_org_network(app, {})
         assert {
-            "org": "group-acme",
+            "org": org_key("acme"),
             "path": "cells/org",
             "reason": "org-cell-unbound",
             "value": "docs/guides/migration-oc7-org-lifecycle.md",
         } in view["dataProblems"]
 
         with pytest.raises(DaemonRequestError) as refused:
-            ipc_org_invite(app, {"org": "group-acme"})
+            ipc_org_invite(app, {"org": org_key("acme")})
         assert refused.value.code == "ORG_CELL_UNBOUND"
         assert "migration-oc7-org-lifecycle.md" in str(refused.value)
         assert refused.value.data is None
 
-        preview = ipc_org_delete(app, {"org": "group-acme"})
+        preview = ipc_org_delete(app, {"org": org_key("acme")})
         assert preview["phase"] == "pending-confirmation"
         deleted = ipc_org_delete(
             app,
             {
-                "org": "group-acme",
+                "org": org_key("acme"),
                 "confirmed": True,
                 "operationId": preview["operationId"],
             },
@@ -585,12 +586,12 @@ def _sub_org_app(tmp_path: Path) -> tuple[_OrgApp, dict]:
         node_id="node-a",
         device_uid=ALICE_DEVICE_UID,
     )
-    root = ipc_org_create(app, {"org": "group-acme"})
+    root = ipc_org_create(app, create_params(org_key("acme")))
     app._require_orgfs_runtime().facade.invite(
         root["spaceId"], f"user:{BOB_OWNER}", mode="rw"
     )
-    org_cell_actors(app).for_org("group-acme").upsert_member(_bob_write())
-    return app, ipc_org_create(app, {"org": "group-dept", "parent": "group-acme"})
+    org_cell_actors(app).for_org(org_key("acme")).upsert_member(_bob_write())
+    return app, ipc_org_create(app, create_params(org_key("dept"), org_key("acme")))
 
 
 def test_sub_org_roster_writes_follow_the_inherited_tailnet_authority(
@@ -599,7 +600,7 @@ def test_sub_org_roster_writes_follow_the_inherited_tailnet_authority(
     app, created = _sub_org_app(tmp_path)
     try:
         tailnet_id = created["tailnetId"]
-        actor = org_cell_actors(app).for_org("group-dept")
+        actor = org_cell_actors(app).for_org(org_key("dept"))
         assert actor.upsert_member(_bob_write()).has_member(f"u.{BOB_UID}")
 
         _repin(app, tailnet_id, "node-b")
@@ -607,7 +608,7 @@ def test_sub_org_roster_writes_follow_the_inherited_tailnet_authority(
             actor.upsert_member(_bob_write())
         assert refused.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert "'node-b'" in str(refused.value)
-        assert "'group-dept'" in str(refused.value)
+        assert repr(org_key("dept")) in str(refused.value)
 
         _repin(app, tailnet_id, "node-a")
         assert actor.upsert_member(_bob_write()).has_member(f"u.{BOB_UID}")
@@ -621,7 +622,7 @@ def test_sub_org_member_removal_is_refused_off_the_inherited_authority(
     app, created = _sub_org_app(tmp_path)
     try:
         _repin(app, created["tailnetId"], "node-b")
-        params = {"org": "group-dept", "user": f"user:{BOB_OWNER}"}
+        params = {"org": org_key("dept"), "user": f"user:{BOB_OWNER}"}
 
         with pytest.raises(DaemonRequestError) as refused:
             ipc_org_remove(app, params)
@@ -645,7 +646,7 @@ def test_sub_org_zero_target_confirmation_cannot_remove_a_new_seat(tmp_path: Pat
     app, created = _sub_org_app(tmp_path)
     try:
         user = f"user:{BOB_OWNER}"
-        params = {"org": "group-dept", "user": user}
+        params = {"org": org_key("dept"), "user": user}
         preview = ipc_org_remove(app, params)
         assert preview["deviceIds"] == []
         fs = app._require_orgfs_runtime().facade
@@ -676,7 +677,7 @@ def test_sub_org_roster_write_gate_fails_closed_without_the_inherited_row(
 
         with pytest.raises(OrgNetworkError) as refused:
             _build_service(app).require_roster_write_authority(
-                "group-dept", created["spaceId"]
+                org_key("dept"), created["spaceId"]
             )
         assert refused.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     finally:

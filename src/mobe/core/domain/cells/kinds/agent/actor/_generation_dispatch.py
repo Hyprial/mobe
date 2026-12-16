@@ -32,7 +32,6 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import CleanupRevokedAgentHo
 from mobe.core.domain.cells.kinds.agent.actor.ports import ClearRestoreDispositionCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import ConfirmAgentLifecycleReceiptCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import CreateAgentCommand
-from mobe.core.domain.cells.kinds.agent.actor.ports import CreateTransferHostedAgentCommand
 from mobe.core.domain.cells.kinds.agent.actor.ports import DestroyAgentCommand
 from mobe.kernel import EffectCompleted
 from mobe.core.domain.cells.kinds.agent.actor.ports import GrantAgentCapabilityCommand
@@ -168,7 +167,6 @@ class _GenerationDispatchMixin:
             command,
             (
                 CreateAgentCommand,
-                CreateTransferHostedAgentCommand,
                 UpdateAgentCommand,
                 SetHarnessArgsCommand,
                 RenameAgentCommand,
@@ -204,7 +202,6 @@ class _GenerationDispatchMixin:
             command,
             (
                 CreateAgentCommand,
-                CreateTransferHostedAgentCommand,
                 DestroyAgentCommand,
                 SettleAgentDestroyCommand,
                 CleanupRevokedAgentHomeCommand,
@@ -215,16 +212,6 @@ class _GenerationDispatchMixin:
         try:
             if isinstance(command, CreateAgentCommand):
                 self._create(command)
-            elif isinstance(command, CreateTransferHostedAgentCommand):
-                agent = self.registry.create_transfer_hosted(
-                    command.name, pinned_owner=command.pinned_owner,
-                    cwd=command.cwd, harness_args=dict(command.harness_args),
-                    preferred_harness=command.preferred_harness,
-                )
-                self._completed(
-                    command, operation="create", changed=True,
-                    version=self.version.bump(), agent=agent,
-                )
             elif isinstance(command, BindAgentConfigCommand):
                 self._bind_agent_config(command)
             elif isinstance(command, UpdateAgentCommand):
@@ -545,13 +532,7 @@ class _GenerationDispatchMixin:
                         command, settled, operation, prior_agent=None
                     )
                     return
-            elif isinstance(
-                command,
-                (
-                    CreateAgentCommand,
-                    CreateTransferHostedAgentCommand,
-                ),
-            ):
+            elif isinstance(command, CreateAgentCommand):
                 reservation = self.registry.prepare_create_command(command)
             elif isinstance(command, DestroyAgentCommand):
                 changed, reservation = self.registry.prepare_destroy_record(
@@ -679,7 +660,6 @@ class _GenerationDispatchMixin:
                     harness=command.harness,
                     cwd=command.cwd,
                     tool_profile=command.tool_profile,
-                    containerized=command.containerized,
                     credential_preflight=command.credential_preflight,
                     expected_entity_token=command.expected_entity_token,
                     validate_home=False,

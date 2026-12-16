@@ -374,6 +374,8 @@ class InboxServiceCoreMixin:
             str(row["name"])
             for row in self._db.execute("PRAGMA table_info(outbox)").fetchall()
         }
+        if "reply_device" not in outbox_columns:
+            self._db.execute("ALTER TABLE outbox ADD COLUMN reply_device TEXT")
         if "retry_started_at_ms" not in outbox_columns:
             self._db.execute("ALTER TABLE outbox ADD COLUMN retry_started_at_ms INTEGER")
         if "confirmation_started_at_ms" not in outbox_columns:
@@ -499,6 +501,13 @@ class InboxServiceCoreMixin:
                 DROP TABLE harness_failure_attempts_legacy;
                 """
             )
+        if "delivery_id" not in attempt_columns or "cycle" not in attempt_columns:
+            self._db.execute("ALTER TABLE harness_failure_attempts ADD COLUMN delivery_id TEXT")
+        self._db.execute(
+            """CREATE UNIQUE INDEX IF NOT EXISTS harness_failure_delivery
+               ON harness_failure_attempts(message_id, delivery_id)
+               WHERE delivery_id IS NOT NULL"""
+        )
         # Created outside the executescript: on a legacy database the column
         # does not exist until the ALTER above runs, so the index has to come
         # after it.  ``IF NOT EXISTS`` keeps it a no-op on reopens.
@@ -652,7 +661,7 @@ class InboxServiceCoreMixin:
             live = getattr(self._transport, "is_online_only_live", None)
             if callable(live):
                 return bool(live(message.recipient))
-        return self._transport.is_online(message.recipient)
+        return message.direct_user or self._transport.is_online(message.delivery_target)
     def _insert_outbox(
         self,
         message: InboxMessage,
@@ -668,13 +677,13 @@ class InboxServiceCoreMixin:
                    rowid, message_id, conversation_id, sender, recipient, payload, intent,
                    lifecycle, idempotency_key, created_at_ms,
                    message_expires_at_ms, expires_at_ms, next_attempt_ms,
-                   retry_started_at_ms, summary, {ENVELOPE_COLUMN_LIST}
+                   retry_started_at_ms, summary, reply_device, {ENVELOPE_COLUMN_LIST}
                ) VALUES (
                    MAX(
                        COALESCE((SELECT MAX(rowid) FROM outbox), 0),
                        COALESCE((SELECT floor_position FROM history_cutover WHERE source = 'outbox'), 0)
                    ) + 1,
-                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
+                   ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, {ENVELOPE_PLACEHOLDERS})""",
             (
                 message.message_id,
                 message.conversation_id,
@@ -693,6 +702,7 @@ class InboxServiceCoreMixin:
                 now_ms,
                 now_ms,
                 message.summary,
+                message.reply_device,
                 *envelope_values(message),
             ),
         )
@@ -730,6 +740,8 @@ class InboxServiceCoreMixin:
         self._enforce_hold_capacity("outbox", now_ms)
 
     def _ack_received(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         confirm = getattr(self._transport, "ack_received", None)
         return bool(confirm(message)) if callable(confirm) else False
 
@@ -794,6 +806,8 @@ class InboxServiceCoreMixin:
             )
         return False
     def _attempt_custody(self, message: InboxMessage) -> str | None:
+        if message.direct_user or message.reply_device is not None:
+            return None
         for mailbox in self._transport.online_mailboxes():
             if self._transport.transfer_custody(mailbox, message):
                 return mailbox
@@ -864,7 +878,7 @@ class InboxServiceCoreMixin:
                     SubmissionResult(message.message_id, False, code="TTL_EXPIRED")
                 )
             else:
-                recipient_online = self._transport.is_online(message.recipient)
+                recipient_online = message.direct_user or self._transport.is_online(message.delivery_target)
                 if not recipient_online:
                     self._defer_outbox(message, now)
                     outcomes.append(
@@ -909,7 +923,7 @@ class InboxServiceCoreMixin:
             outbox = self._db.execute(
                 """UPDATE outbox
                       SET next_attempt_ms = ?
-                    WHERE recipient = ?
+                    WHERE COALESCE(reply_device, recipient) = ?
                       AND expires_at_ms > ?
                       AND next_attempt_ms > ?""",
                 (now, recipient, now, now),

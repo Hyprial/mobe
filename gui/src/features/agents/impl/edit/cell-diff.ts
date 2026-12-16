@@ -3,7 +3,7 @@
  * - The review page lists what publishing would change, grouped by tab in the order 基础信息 / 成员 / 消息流向 /
  *   运行; a group without lines is left out. The line wording follows the prototype: 「＋ 成员 x」「－ 成员 x」
  *   「成员 x」 with 「A → B」, 「入口成员」, 「＋ 连接」「－ 连接」, 「名字」「职责」「头像 mobé」「头像图片」.
- * - The entry line appears only when both sides have an entry, they differ and two or more harness members remain.
+ * - Show an explicit cell.entry selection even when another member is removed before publishing.
  * - Values the cell does not hold (name, avatar, working directory) come in as `extra`; the working directory is
  *   read-only after creation, so in the edit page it never appears.
  * - An unreadable connection is never listed; it is carried untouched by the draft.
@@ -15,7 +15,6 @@ import {
   adapterRoute,
   draftFromCell,
   edges,
-  effectiveEntry,
   harnessRefs,
   HARNESS_ROLE,
   type CellDocument,
@@ -106,9 +105,9 @@ function memberLines(base: CellDraft, draft: CellDraft, names: DiffNames): DiffL
       lines.push({ label: `－ 成员 ${before.ref}`, value: memberSummary(base, before, names) });
     }
   }
-  const from = effectiveEntry(base);
-  const to = effectiveEntry(draft);
-  if (from && to && from !== to && harnessRefs(draft).length > 1) lines.push({ label: '入口成员', value: `${from} → ${to}` });
+  if (base.entry !== draft.entry && (draft.entry !== null || harnessRefs(draft).length > 1)) {
+    lines.push({ label: '入口成员', value: `${text(base.entry)} → ${text(draft.entry)}` });
+  }
   return lines;
 }
 

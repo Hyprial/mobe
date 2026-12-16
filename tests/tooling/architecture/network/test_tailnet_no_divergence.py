@@ -145,7 +145,7 @@ EXPECTED_GO_WIRE_OPS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin",
     "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions",
-    "org-admission-fetch",
+    "org-admission-fetch", "dm-roster",
 })
 GO_LIFECYCLE_OPS = frozenset({
     "membership-init", "invite-create", "invite-redeem",
@@ -642,6 +642,8 @@ def _scan_go_file(path: Path, root: Path) -> list[Violation]:
             case_literals = set(re.findall(r'"([a-z0-9-]+)"', body))
             if "admissionFetchOp" in body:
                 case_literals.add("org-admission-fetch")
+            if "dmRosterOp" in body:
+                case_literals.add("dm-roster")
             unexpected = sorted(case_literals - EXPECTED_GO_WIRE_OPS)
             if unexpected:
                 violations.append(Violation(rel, start_line, "go-unexpected-wire-op", "IsOp", f"unexpected wire operations in Go membership IsOp: {unexpected}"))

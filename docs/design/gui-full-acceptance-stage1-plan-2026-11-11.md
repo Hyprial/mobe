@@ -28,7 +28,7 @@
 **接口：** 构建期执行 `verify_tailcat_sidecar(Path('/tmp/unused'))`；成功输出只记录非秘密的协议版本和 tailcat commit。二进制必须在 `mobe/_bin/mobe-tailcat`，与源码 resolver 相同。
 
 - [x] 旧 debug 镜像实测 `SIDECAR_MISSING`；新镜像构建期和运行容器内均通过 `verify_tailcat_sidecar()`，返回协议 v6 与固定引擎提交。
-- [x] Go 构建阶段复用 `Dockerfile.mobe-worker` 的 module pin 检查；二进制进入包的 `_bin/`，校验是构建硬门。
+- [x] Go 构建阶段检查固定的 Go 模块版本；二进制进入包的 `_bin/`，校验是构建硬门。
 - [ ] 最终候选提交后重建，核对新 SHA 的镜像 ID、标签与运行容器。
 
 ## Task 3：本地双节点与清理证据

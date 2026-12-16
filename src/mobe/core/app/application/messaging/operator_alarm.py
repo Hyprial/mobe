@@ -172,7 +172,7 @@ class OperatorAlarmDelivery:
         alarm = request.alarm
         if request.kind == "harness-failed":
             if request.harness is not None:
-                name = request.harness.name
+                name = _worker_label(request.harness)
                 action = _restart_action(request.harness)
             else:
                 name = request.key
@@ -254,6 +254,12 @@ class OperatorAlarmDelivery:
         return self._effects.close(timeout)
 
 
+def _worker_label(spec: HarnessLaunchSpec) -> str:
+    if spec.member and spec.member != spec.name:
+        return f"{spec.name} 的成员 {spec.member}"
+    return spec.name
+
+
 def _restart_action(spec: HarnessLaunchSpec) -> str:
     if spec.nickname is not None and spec.nickname.startswith("pac:"):
         return (
@@ -262,7 +268,7 @@ def _restart_action(spec: HarnessLaunchSpec) -> str:
         )
     command = _restart_command(spec)
     if command is None:
-        return f"运行 mobe daemon status 查看并按原隔离方式重启 {spec.name}"
+        return f"运行 mobe daemon status 查看并按原隔离方式重启 {_worker_label(spec)}"
     return f"确认原因后执行 {command}"
 
 
@@ -280,14 +286,14 @@ def _restart_command(spec: HarnessLaunchSpec) -> str | None:
     )
     if (
         spec.harness not in _RESTARTABLE_HARNESSES
-        or spec.containerized
-        or spec.container_image is not None
         or spec.pinned_owner is not None
         or route_in_command
     ):
         return None
 
     command = ["mobe", "agent", "start", spec.harness, "--name", spec.name]
+    if spec.member and spec.member != spec.name:
+        command.extend(("--member", spec.member))
     if spec.nickname is not None:
         command.extend(("--nickname", spec.nickname))
     if spec.cwd is not None:

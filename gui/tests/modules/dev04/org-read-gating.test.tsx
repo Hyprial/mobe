@@ -22,7 +22,9 @@ import { stubRadixPointerApis } from './org-render';
 beforeAll(stubRadixPointerApis);
 
 const ORG_LIST = {
-  orgs: [{ org: 'group-mobe-dev', spaceId: 'space-team', role: 'owner', devices: 1, state: 'active' }],
+  orgs: [{ org: 'group-mobe-dev',
+      name: 'mobe-dev',
+    spaceId: 'space-team', role: 'owner', devices: 1, state: 'active' }],
   leftOrgs: [],
 };
 

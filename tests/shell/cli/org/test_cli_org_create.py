@@ -87,27 +87,30 @@ def test_org_create_isolated_local_result_is_success(monkeypatch, tmp_path: Path
     }
 
 
-def test_org_create_accepts_a_bare_name_and_derives_the_space_id(
+def test_org_create_sends_display_name_and_explicit_space_id(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """`org create foo` must reach IPC as `group-foo` (one rule set, new spelling)."""
     seen: list[dict[str, object]] = []
+    space_id = "12345678-1234-4234-8234-123456789abc"
 
     def _record(_command: str, payload: dict[str, object]) -> dict[str, object]:
         seen.append(payload)
-        return {"org": payload["org"], "spaces": [], "acl": []}
+        return {
+            "name": payload["name"],
+            "org": f"group-{space_id}",
+            "spaceId": space_id,
+        }
 
     _org_ipc_env(monkeypatch, tmp_path)
     monkeypatch.setattr(_cli_support, "_daemon_request", _record)
 
-    result = CliRunner().invoke(_cli_root_app, ["org", "create", "foo", "--json"])
-    assert result.exit_code == 0, result.stdout
-    assert seen and seen[-1]["org"] == "group-foo"
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "create", "foo", "--space-id", space_id, "--json"],
+    )
 
-    # The prefixed spelling keeps working and is not doubled.
-    result = CliRunner().invoke(_cli_root_app, ["org", "create", "group-foo", "--json"])
     assert result.exit_code == 0, result.stdout
-    assert seen[-1]["org"] == "group-foo"
+    assert seen == [{"name": "foo", "spaceId": space_id}]
 
 
 def test_org_group_invite_aliases_org_invite() -> None:
@@ -184,53 +187,30 @@ def test_login_next_steps_silent_when_the_read_failed(
 
 
 def _create_name(monkeypatch, tmp_path: Path, name: str) -> str:
-    """Return the org value that reaches IPC for a given user-supplied name."""
     seen: list[str] = []
+    space_id = "12345678-1234-4234-8234-123456789abc"
 
     def _record(_command: str, payload: dict[str, object]) -> dict[str, object]:
-        seen.append(str(payload["org"]))
-        return {"org": payload["org"]}
+        seen.append(str(payload["name"]))
+        return {
+            "name": payload["name"],
+            "org": f"group-{space_id}",
+            "spaceId": space_id,
+        }
 
     _org_ipc_env(monkeypatch, tmp_path)
     monkeypatch.setattr(_cli_support, "_daemon_request", _record)
-    result = CliRunner().invoke(_cli_root_app, ["org", "create", name, "--json"])
+    result = CliRunner().invoke(
+        _cli_root_app,
+        ["org", "create", name, "--space-id", space_id, "--json"],
+    )
     assert result.exit_code == 0, result.stdout
     return seen[-1]
 
 
-def test_org_create_prefix_edges(monkeypatch, tmp_path: Path) -> None:
-    """The prefix is stripped once and re-added, so the mapping is idempotent.
-
-    Defined edges (they were previously left to chance):
-      foo            -> group-foo
-      group-foo      -> group-foo        (not group-group-foo)
-      group-group-x  -> group-group-x    (stripped once only)
-      GROUP-foo      -> rejected         (prefix match is case sensitive)
-      group-         -> rejected         (prefix with no name behind it)
-    """
-    assert _create_name(monkeypatch, tmp_path, "foo") == "group-foo"
-    assert _create_name(monkeypatch, tmp_path, "group-foo") == "group-foo"
-    assert _create_name(monkeypatch, tmp_path, "group-group-x") == "group-group-x"
-
-    for bad in ("GROUP-foo", "group-"):
-        _org_ipc_env(monkeypatch, tmp_path)
-        monkeypatch.setattr(
-            _cli_support,
-            "_daemon_request",
-            lambda *_a, **_k: (_ for _ in ()).throw(
-                AssertionError("an invalid name must not reach IPC")
-            ),
-        )
-        result = CliRunner().invoke(_cli_root_app, ["org", "create", bad, "--json"])
-        assert result.exit_code == 1, (bad, result.stdout)
-        payload = json.loads(result.stdout)
-        assert payload["code"] == "INVALID_ARGUMENT"
-        # The requirement is "no prefix GRAMMAR in the message", not "the literal
-        # never appears": the message echoes what the user typed, and for the
-        # input "group-" that echo necessarily contains it.  Assert the grammar
-        # phrasing is absent and the actionable sentence is present instead.
-        assert "must start with 'group-'" not in payload["error"], payload["error"]
-        assert "letters, digits and hyphens" in payload["error"], payload["error"]
+def test_org_create_preserves_display_name_edges(monkeypatch, tmp_path: Path) -> None:
+    for name in ("foo", "group-foo", "GROUP-foo", "group-", "Research / 根"):
+        assert _create_name(monkeypatch, tmp_path, name) == name
 
 
 def _delete_preview() -> dict:
@@ -251,6 +231,8 @@ def _delete_complete() -> dict:
 
 def _two_phase_request(calls: list[dict]):
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         calls.append(params)
         return _delete_complete() if params.get("confirmed") else _delete_preview()
 
@@ -310,15 +292,26 @@ def test_org_delete_on_a_tty_asks_and_honors_the_answer(
 
 
 def test_org_create_accepts_parent_flag(monkeypatch, tmp_path: Path) -> None:
-    """`mobe org create <child> --parent <parent>` normalizes and forwards parent."""
     seen: list[tuple[str, dict[str, object]]] = []
+    space_id = "12345678-1234-4234-8234-123456789abc"
+    parent_space_id = "87654321-4321-4231-8234-cba987654321"
+    parent_org = f"group-{parent_space_id}"
 
     def _record(command: str, payload: dict[str, object], **_kwargs) -> dict[str, object]:
         seen.append((command, dict(payload)))
+        if command == "org.resolve":
+            return {
+                "ok": True,
+                "org": parent_org,
+                "spaceId": parent_space_id,
+                "notices": [],
+            }
         return {
-            "org": payload["org"],
+            "name": payload["name"],
+            "org": f"group-{space_id}",
+            "spaceId": space_id,
             "parent": payload["parent"],
-            "tailnetId": "sp-root-1",
+            "tailnetId": parent_space_id,
             "published": True,
             "devicePublished": True,
         }
@@ -326,10 +319,26 @@ def test_org_create_accepts_parent_flag(monkeypatch, tmp_path: Path) -> None:
     _org_ipc_env(monkeypatch, tmp_path)
     monkeypatch.setattr(_cli_support, "_daemon_request", _record)
     result = CliRunner().invoke(
-        _cli_root_app, ["org", "create", "dept", "--parent", "root", "--json"]
+        _cli_root_app,
+        [
+            "org",
+            "create",
+            "dept",
+            "--parent",
+            "root",
+            "--space-id",
+            space_id,
+            "--json",
+        ],
     )
     assert result.exit_code == 0, result.stdout
-    assert seen == [("org.create", {"org": "group-dept", "parent": "group-root"})]
+    assert seen == [
+        ("org.resolve", {"org": "root"}),
+        (
+            "org.create",
+            {"name": "dept", "spaceId": space_id, "parent": parent_org},
+        ),
+    ]
     parsed = json.loads(result.stdout)
-    assert parsed["parent"] == "group-root"
-    assert parsed["tailnetId"] == "sp-root-1"
+    assert parsed["parent"] == parent_org
+    assert parsed["tailnetId"] == parent_space_id

@@ -89,6 +89,18 @@ describe('createGroupPostApiFromClient', () => {
     getItemSpy.mockRestore();
   });
 
+  it('keeps the feed anchor on nested replies and refuses invalid anchors before sending', async () => {
+    const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+    const base = { conversationId: GROUP_ID, message: 'continue', feedBlockId: 'root' };
+    const reply = { ...base, replyTo: 'nested' };
+    expect(await api.post(reply)).toMatchObject({ status: 'accepted' });
+    expect(calls[0].params).toMatchObject(reply);
+    for (const invalid of [base, { ...reply, feedBlockId: ' ' }, { ...reply, kind: 'recap' as const }]) {
+      expect(await api.post(invalid)).toMatchObject({ status: 'not-started', reason: 'invalid-intent' });
+    }
+    expect(calls).toHaveLength(1);
+  });
+
   it('returns unknown when operationId does not equal the sent key or response shape mismatches', async () => {
     const variants: Array<(params: Record<string, unknown>) => unknown> = [
       () => ({
@@ -128,6 +140,7 @@ describe('createGroupPostApiFromClient', () => {
   it.each([
     ['CONVERSATION_NOT_MEMBER', '你已不在这个群里，本次未发送。'],
     ['CONVERSATION_NOT_FOUND', '这个群已不存在，本次未发送。'],
+    ['BLOCK_NOT_FOUND', '动态已下架或不可见，未发送。'],
     ['SUMMARY_REQUIRED', '缺少消息摘要，本次未发送。'],
     ['INVALID_ARGUMENT', '发送参数无效，本次未发送。'],
   ] as const)('translates dispatched refusal %s to Chinese', async (code, expectedNotice) => {

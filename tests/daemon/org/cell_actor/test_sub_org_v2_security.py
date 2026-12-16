@@ -44,6 +44,7 @@ from tests.daemon.org.cell_actor.test_sub_org import (
 )
 from tests.daemon.org.cell_actor.replica_support import link_replicas
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
+from tests.support.org_keys import create_params, org_key
 
 ALICE_DEVICE_UID_2 = "d" * 12 + "4" + "d" * 3 + "8" + "d" * 15
 BOB_DEVICE_UID_2 = "e" * 12 + "4" + "e" * 3 + "8" + "e" * 15
@@ -72,26 +73,26 @@ def test_non_owner_member_cannot_create_or_repair_sub_org_or_forge_parent_bindin
     )
     link_replicas(app_a, app_b)
     try:
-        root = ipc_org_create(app_a, {"org": "group-root"})
+        root = ipc_org_create(app_a, create_params(org_key("root")))
         root_space = root["spaceId"]
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        root_inv = ipc_org_invite(app_a, {"org": org_key("root")})
         ipc_org_join(app_b, {"link": root_inv["link"]})
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("root"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         assert getattr(app_b, "_cell_runtime", None) is None
         with pytest.raises(DaemonRequestError) as create_err:
-            ipc_org_create(app_b, {"org": "group-bob-sub", "parent": "group-root"})
+            ipc_org_create(app_b, create_params(org_key("bob-sub"), org_key("root")))
         assert create_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
         bob_facade = app_b._require_orgfs_runtime().facade
-        assert not any(sp.name == "group-bob-sub" for sp in bob_facade.spaces())
-        assert org_state.org_create_intent(app_b.mobe_home, "group-bob-sub") is None
+        assert not any(sp.name == org_key("bob-sub") for sp in bob_facade.spaces())
+        assert org_state.org_create_intent(app_b.mobe_home, org_key("bob-sub")) is None
         assert getattr(app_b, "_cell_runtime", None) is None
 
         app_b.network_isolated = True
         with pytest.raises(DaemonRequestError) as iso_err:
-            ipc_org_create(app_b, {"org": "group-bob-sub-iso", "parent": "group-root"})
+            ipc_org_create(app_b, create_params(org_key("bob-sub-iso"), org_key("root")))
         assert iso_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
         runtime_b = cell_runtime(app_b)
@@ -101,34 +102,34 @@ def test_non_owner_member_cannot_create_or_repair_sub_org_or_forge_parent_bindin
             resolve_org_parent_param(
                 app_b,
                 runtime=runtime_b,
-                org="group-bob-sub",
+                org=org_key("bob-sub"),
                 space_id=str(uuid.uuid4()),
-                parent_org="group-root",
+                parent_org=org_key("root"),
             )
         assert param_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert runtime_b.index().of_kind("org") == ()
 
         app_b.network_isolated = False
-        repair_space = str(uuid.uuid4())
+        repair_space = org_key("bob-repair").removeprefix("group-")
         org_state.begin_org_create(
             app_b.mobe_home,
-            org="group-bob-repair",
+            org=org_key("bob-repair"),
             node_id="node-b",
             owner=f"user:{BOB_OWNER}",
             started_at="2026-11-23T00:00:00Z",
-            parent="group-root",
+            parent=org_key("root"),
             parent_space_id=root_space,
             tailnet_id=root_space,
         )
         org_state.update_org_create(
-            app_b.mobe_home, "group-bob-repair", directory_space_id=repair_space
+            app_b.mobe_home, org_key("bob-repair"), directory_space_id=repair_space
         )
-        bob_facade.create_space("group-bob-repair", space_id=repair_space)
+        bob_facade.create_space(org_key("bob-repair"), space_id=repair_space)
 
-        preview = ipc_org_repair(app_b, {"org": "group-bob-repair"})
+        preview = ipc_org_repair(app_b, {"org": org_key("bob-repair")})
         assert len(preview["candidates"]) == 1
         assert preview["candidates"][0]["repairable"] is False
-        assert ipc_org_repair(app_b, {"org": "group-bob-repair", "apply": True})["repaired"] == []
+        assert ipc_org_repair(app_b, {"org": org_key("bob-repair"), "apply": True})["repaired"] == []
         assert (
             runtime_b.lookup(keyed_cell_id("org", runtime_b.identity.authority, repair_space))
             is None
@@ -161,7 +162,7 @@ def test_non_authority_second_device_cannot_create_or_repair_sub_org(
     )
     link_replicas(app_a, app_a2)
     try:
-        root = ipc_org_create(app_a, {"org": "group-root"})
+        root = ipc_org_create(app_a, create_params(org_key("root")))
         root_space = root["spaceId"]
 
         facade_a2 = app_a2._require_orgfs_runtime().facade
@@ -175,12 +176,12 @@ def test_non_authority_second_device_cannot_create_or_repair_sub_org(
         assert status_a2["tailnets"][0]["authorityDeviceId"] == "node-a"
 
         with pytest.raises(DaemonRequestError) as create_err:
-            ipc_org_create(app_a2, {"org": "group-a2-sub", "parent": "group-root"})
+            ipc_org_create(app_a2, create_params(org_key("a2-sub"), org_key("root")))
         assert create_err.value.code == "AUTHORITY_REQUIRED"
 
         facade_a2 = app_a2._require_orgfs_runtime().facade
-        assert not any(sp.name == "group-a2-sub" for sp in facade_a2.spaces())
-        assert org_state.org_create_intent(app_a2.mobe_home, "group-a2-sub") is None
+        assert not any(sp.name == org_key("a2-sub") for sp in facade_a2.spaces())
+        assert org_state.org_create_intent(app_a2.mobe_home, org_key("a2-sub")) is None
 
         runtime_a2 = cell_runtime(app_a2)
         assert runtime_a2 is not None
@@ -188,39 +189,39 @@ def test_non_authority_second_device_cannot_create_or_repair_sub_org(
             resolve_org_parent_param(
                 app_a2,
                 runtime=runtime_a2,
-                org="group-a2-sub",
+                org=org_key("a2-sub"),
                 space_id=str(uuid.uuid4()),
-                parent_org="group-root",
+                parent_org=org_key("root"),
             )
         assert param_err.value.code == "AUTHORITY_REQUIRED"
 
-        repair_space = str(uuid.uuid4())
+        repair_space = org_key("a2-repair").removeprefix("group-")
         org_state.begin_org_create(
             app_a2.mobe_home,
-            org="group-a2-repair",
+            org=org_key("a2-repair"),
             node_id="node-a2",
             owner=f"user:{ALICE_OWNER}",
             started_at="2026-11-23T00:00:00Z",
-            parent="group-root",
+            parent=org_key("root"),
             parent_space_id=root_space,
             tailnet_id=root_space,
         )
         org_state.update_org_create(
-            app_a2.mobe_home, "group-a2-repair", directory_space_id=repair_space
+            app_a2.mobe_home, org_key("a2-repair"), directory_space_id=repair_space
         )
-        facade_a2.create_space("group-a2-repair", space_id=repair_space)
+        facade_a2.create_space(org_key("a2-repair"), space_id=repair_space)
 
-        preview = ipc_org_repair(app_a2, {"org": "group-a2-repair"})
+        preview = ipc_org_repair(app_a2, {"org": org_key("a2-repair")})
         assert len(preview["candidates"]) == 1
         assert preview["candidates"][0]["repairable"] is False
-        assert ipc_org_repair(app_a2, {"org": "group-a2-repair", "apply": True})["repaired"] == []
+        assert ipc_org_repair(app_a2, {"org": org_key("a2-repair"), "apply": True})["repaired"] == []
         assert (
             runtime_a2.lookup(keyed_cell_id("org", runtime_a2.identity.authority, repair_space))
             is None
         )
 
-        ok = ipc_org_create(app_a, {"org": "group-a1-sub", "parent": "group-root"})
-        assert ok["parent"] == "group-root"
+        ok = ipc_org_create(app_a, create_params(org_key("a1-sub"), org_key("root")))
+        assert ok["parent"] == org_key("root")
         assert ok["tailnetId"] == root_space
     finally:
         app_a2.close()
@@ -241,61 +242,61 @@ def test_incomplete_or_unmarked_top_level_space_cannot_be_reparented(
         sidecar=sidecar,
     )
     try:
-        root = ipc_org_create(app, {"org": "group-root"})
+        root = ipc_org_create(app, create_params(org_key("root")))
         root_space = root["spaceId"]
         facade = app._require_orgfs_runtime().facade
         store = OrgFsDirectoryStore(facade)
         runtime = cell_runtime(app)
         assert runtime is not None
 
-        creating_space = facade.create_space("group-creating-top")
-        store.put_org_meta("group-creating-top", {"state": "creating"})
+        creating_space = facade.create_space(org_key("creating-top"), space_id=org_key("creating-top").removeprefix("group-"))
+        store.put_org_meta(org_key("creating-top"), {"state": "creating"})
         with pytest.raises(DaemonRequestError) as creating_err:
-            ipc_org_create(app, {"org": "group-creating-top", "parent": "group-root"})
+            ipc_org_create(app, create_params(org_key("creating-top"), org_key("root")))
         assert creating_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         creating_meta = json.loads(facade.read_text(creating_space.space_id, ORG_META_DOC)[0])
         assert creating_meta == {"state": "creating"}
-        assert org_state.org_create_intent(app.mobe_home, "group-creating-top") is None
+        assert org_state.org_create_intent(app.mobe_home, org_key("creating-top")) is None
 
-        partial_space = facade.create_space("group-partial-top")
-        store.put_org_meta("group-partial-top", {"state": "partial"})
+        partial_space = facade.create_space(org_key("partial-top"), space_id=org_key("partial-top").removeprefix("group-"))
+        store.put_org_meta(org_key("partial-top"), {"state": "partial"})
         with pytest.raises(DaemonRequestError) as partial_err:
-            ipc_org_create(app, {"org": "group-partial-top", "parent": "group-root"})
+            ipc_org_create(app, create_params(org_key("partial-top"), org_key("root")))
         assert partial_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         partial_meta = json.loads(facade.read_text(partial_space.space_id, ORG_META_DOC)[0])
         assert partial_meta == {"state": "partial"}
-        assert org_state.org_create_intent(app.mobe_home, "group-partial-top") is None
+        assert org_state.org_create_intent(app.mobe_home, org_key("partial-top")) is None
 
-        legacy_space = facade.create_space("group-legacy-top").space_id
+        legacy_space = facade.create_space(org_key("legacy-top"), space_id=org_key("legacy-top").removeprefix("group-")).space_id
         sidecar.seed(legacy_space)
         with pytest.raises(DaemonRequestError) as legacy_err:
-            ipc_org_create(app, {"org": "group-legacy-top", "parent": "group-root"})
+            ipc_org_create(app, create_params(org_key("legacy-top"), org_key("root")))
         assert legacy_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-        assert org_state.org_create_intent(app.mobe_home, "group-legacy-top") is None
+        assert org_state.org_create_intent(app.mobe_home, org_key("legacy-top")) is None
 
-        self_tn_space = facade.create_space("group-self-tailnet").space_id
+        self_tn_space = facade.create_space(org_key("self-tailnet"), space_id=org_key("self-tailnet").removeprefix("group-")).space_id
         sidecar.seed(self_tn_space)
         store.put_org_meta(
-            "group-self-tailnet",
+            org_key("self-tailnet"),
             {
                 "state": "creating",
-                "parent": "group-root",
+                "parent": org_key("root"),
                 "parentSpaceId": root_space,
                 "tailnetId": root_space,
             },
         )
         with pytest.raises(DaemonRequestError) as self_tn_err:
-            ipc_org_create(app, {"org": "group-self-tailnet", "parent": "group-root"})
+            ipc_org_create(app, create_params(org_key("self-tailnet"), org_key("root")))
         assert self_tn_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-        repair_preview = ipc_org_repair(app, {"org": "group-self-tailnet"})
+        repair_preview = ipc_org_repair(app, {"org": org_key("self-tailnet")})
         assert repair_preview["candidates"][0]["repairable"] is False
         with pytest.raises(OrgNetworkError) as self_param_err:
             resolve_org_parent_param(
                 app,
                 runtime=runtime,
-                org="group-self-tailnet",
+                org=org_key("self-tailnet"),
                 space_id=self_tn_space,
-                parent_org="group-root",
+                parent_org=org_key("root"),
             )
         assert self_param_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
@@ -305,29 +306,29 @@ def test_incomplete_or_unmarked_top_level_space_cannot_be_reparented(
                 home=app.mobe_home,
                 node_id="node-a",
                 owner=ALICE_OWNER,
-                org="group-creating-top",
+                org=org_key("creating-top"),
                 existing=creating_space,
                 acl_space=None,
                 binding_reason="missing-acl-binding",
                 now=lambda: datetime.now(UTC),
                 log=lambda *_args, **_kwargs: None,
-                parent="group-root",
+                parent=org_key("root"),
                 parent_space_id=root_space,
                 tailnet_id=root_space,
             )
 
-        facade.create_space("group-sub-meta-only")
+        facade.create_space(org_key("sub-meta-only"), space_id=org_key("sub-meta-only").removeprefix("group-"))
         store.put_org_meta(
-            "group-sub-meta-only",
+            org_key("sub-meta-only"),
             {
                 "state": "creating",
-                "parent": "group-root",
+                "parent": org_key("root"),
                 "parentSpaceId": root_space,
                 "tailnetId": root_space,
             },
         )
-        resumed = ipc_org_create(app, {"org": "group-sub-meta-only", "parent": "group-root"})
-        assert resumed["parent"] == "group-root"
+        resumed = ipc_org_create(app, create_params(org_key("sub-meta-only"), org_key("root")))
+        assert resumed["parent"] == org_key("root")
         assert resumed["tailnetId"] == root_space
     finally:
         app.close()
@@ -355,31 +356,31 @@ def test_depth_two_sub_org_join_checks_all_orgfs_ancestors_before_redeeming(
     )
     link_replicas(app_a, app_b)
     try:
-        ipc_org_create(app_a, {"org": "group-root"})
-        ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
-        ipc_org_create(app_a, {"org": "group-team", "parent": "group-dept"})
+        ipc_org_create(app_a, create_params(org_key("root")))
+        ipc_org_create(app_a, create_params(org_key("dept"), org_key("root")))
+        ipc_org_create(app_a, create_params(org_key("team"), org_key("dept")))
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        root_inv = ipc_org_invite(app_a, {"org": org_key("root")})
         ipc_org_join(app_b, {"link": root_inv["link"]})
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("root"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(app_a, {"org": org_key("dept")})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
-        _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("dept"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        team_inv = ipc_org_invite(app_a, {"org": "group-team"})
+        team_inv = ipc_org_invite(app_a, {"org": org_key("team")})
 
         def redeem_count():
             return sum(op == "invite-redeem" for op, _ in app_b._forwarding_supervisor.calls)
 
         before = redeem_count()
-        org_state.add_left_org(app_b.mobe_home, "group-root")
+        org_state.add_left_org(app_b.mobe_home, org_key("root"))
         with pytest.raises(DaemonRequestError) as left:
             ipc_org_join(app_b, {"link": team_inv["link"]})
         assert left.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert redeem_count() == before
-        assert "group-team" not in _network_orgs(app_b)
-        org_state.clear_left_org(app_b.mobe_home, "group-root")
+        assert org_key("team") not in _network_orgs(app_b)
+        org_state.clear_left_org(app_b.mobe_home, org_key("root"))
 
         ticket = decode_invite(team_inv["link"])
         assert ticket.tailnet is not None
@@ -388,10 +389,10 @@ def test_depth_two_sub_org_join_checks_all_orgfs_ancestors_before_redeeming(
             ipc_org_join(app_b, {"link": mismatched})
         assert mismatch.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert redeem_count() == before
-        assert "group-team" not in _network_orgs(app_b)
+        assert org_key("team") not in _network_orgs(app_b)
 
         joined = ipc_org_join(app_b, {"link": team_inv["link"]})
-        assert joined["org"] == "group-team"
+        assert joined["org"] == org_key("team")
         assert redeem_count() == before + 1
     finally:
         app_b.close()
@@ -419,23 +420,23 @@ def test_sub_org_v3_parent_member_joins_with_original_device(tmp_path: Path) -> 
     )
     link_replicas(app_a, app_b)
     try:
-        root = ipc_org_create(app_a, {"org": "group-root"})
+        root = ipc_org_create(app_a, create_params(org_key("root")))
         root_space = root["spaceId"]
-        dept = ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+        dept = ipc_org_create(app_a, create_params(org_key("dept"), org_key("root")))
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        root_inv = ipc_org_invite(app_a, {"org": org_key("root")})
         ipc_org_join(app_b, {"link": root_inv["link"]})
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("root"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
         before_member = dict(sidecar.tailnets[root_space]["members"]["node-b"])
 
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(app_a, {"org": org_key("dept")})
         assert dept_inv["link"].startswith("mobe://join#v3.")
         assert "user" not in dept_inv
         assert "member" not in dept_inv
         assert "aclMember" not in dept_inv
 
         joined = ipc_org_join(app_b, {"link": dept_inv["link"]})
-        assert joined["org"] == "group-dept"
+        assert joined["org"] == org_key("dept")
         assert joined["spaceId"] == dept["spaceId"]
         owner_fs = app_a._require_orgfs_runtime().facade
         assert f"user:{BOB_OWNER}" in {row.user for row in owner_fs.members(dept["spaceId"])}
@@ -470,18 +471,18 @@ def test_sub_org_v3_join_rejects_existing_sub_org_uid(tmp_path: Path) -> None:
     )
     link_replicas(app_a, app_b)
     try:
-        ipc_org_create(app_a, {"org": "group-root"})
-        ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+        ipc_org_create(app_a, create_params(org_key("root")))
+        ipc_org_create(app_a, create_params(org_key("dept"), org_key("root")))
 
-        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        root_inv = ipc_org_invite(app_a, {"org": org_key("root")})
         ipc_org_join(app_b, {"link": root_inv["link"]})
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("root"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(app_a, {"org": org_key("dept")})
         ipc_org_join(app_b, {"link": dept_inv["link"]})
-        _confirm_in_org(app_a, "group-dept", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("dept"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
-        duplicate_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        duplicate_inv = ipc_org_invite(app_a, {"org": org_key("dept")})
         with pytest.raises(DaemonRequestError) as conflict:
             ipc_org_join(app_b, {"link": duplicate_inv["link"]})
         assert conflict.value.code == "MEMBER_CONFLICT"
@@ -518,21 +519,21 @@ def test_sub_org_v3_join_rejects_root_member_with_different_key(tmp_path: Path) 
         sidecar=sidecar.for_device(BOB_OWNER, "node-b-alt"),
     )
     try:
-        root = ipc_org_create(app_a, {"org": "group-root"})
+        root = ipc_org_create(app_a, create_params(org_key("root")))
         root_space = root["spaceId"]
-        dept = ipc_org_create(app_a, {"org": "group-dept", "parent": "group-root"})
+        dept = ipc_org_create(app_a, create_params(org_key("dept"), org_key("root")))
 
         link_replicas(app_a, app_b)
-        root_inv = ipc_org_invite(app_a, {"org": "group-root"})
+        root_inv = ipc_org_invite(app_a, {"org": org_key("root")})
         ipc_org_join(app_b, {"link": root_inv["link"]})
-        _confirm_in_org(app_a, "group-root", BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
+        _confirm_in_org(app_a, org_key("root"), BOB_OWNER, BOB_UID, BOB_DEVICE_UID)
 
         link_replicas(app_a, app_b_alt)
         alt_fs = app_b_alt._require_orgfs_runtime().facade
         alt_fs.mesh.join(root_space)
         alt_fs.mesh.join(root["aclSpaceId"])
 
-        dept_inv = ipc_org_invite(app_a, {"org": "group-dept"})
+        dept_inv = ipc_org_invite(app_a, {"org": org_key("dept")})
         with pytest.raises(DaemonRequestError) as conflict:
             ipc_org_join(app_b_alt, {"link": dept_inv["link"]})
         assert conflict.value.code == "MEMBER_CONFLICT"

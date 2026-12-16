@@ -23,6 +23,7 @@ import type { GeneratedClient } from '../../../client/generated';
 import type {
   UserProviderCatalogResult,
   UserProviderSetEnabledParams,
+  UserProviderUpdateParams,
 } from '../../../client/generated/types';
 
 export interface ProviderCredential {
@@ -32,6 +33,7 @@ export interface ProviderCredential {
 
 export interface ProviderEntry {
   readonly provider: string;
+  readonly icon?: string;
   readonly enabled: boolean;
   readonly accounts: readonly { readonly accountId: string; readonly enabled: boolean }[];
   readonly keys: readonly { readonly keyId: string; readonly enabled: boolean }[];
@@ -55,6 +57,7 @@ export type ProviderAction =
   | 'callback'
   | 'cancel'
   | 'remove'
+  | 'update'
   | 'set-enabled';
 export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
@@ -91,6 +94,7 @@ export interface ProviderAccountsApi {
   readonly cancelLogin?: (operationId: string) => Promise<void>;
   readonly removeCredential?: (provider: string, credential: ProviderCredential) => Promise<void>;
   readonly setEnabled?: (target: UserProviderSetEnabledParams) => Promise<void>;
+  readonly update?: (target: UserProviderUpdateParams) => Promise<void>;
 }
 
 export interface ProviderAccountsInput {
@@ -172,8 +176,41 @@ function toCapability(value: unknown): UserProviderCatalogResult['capabilities']
   };
 }
 
+type Directory = NonNullable<UserProviderCatalogResult['directory']>;
+
+function validDirectory(value: unknown): value is Directory {
+  if (!isRecord(value) || Object.keys(value).some((k) => !['providers', 'presets', 'groups'].includes(k))) return false;
+  const strings = (items: unknown) => Array.isArray(items) && items.every(boundedString);
+  const named = (row: unknown): row is Record<string, unknown> =>
+    isRecord(row) && boundedString(row.name) && boundedString(row.provider) && PROVIDER_NAME.test(row.provider);
+  const model = (row: unknown): row is Record<string, unknown> =>
+    isRecord(row) && boundedString(row.name) && boundedString(row.id)
+    && [row.context, row.output].every((n) => n === undefined || (typeof n === 'number' && Number.isSafeInteger(n) && n > 0));
+  if (value.groups !== undefined && (!Array.isArray(value.groups) || !value.groups.every(model))) return false;
+  if (!Array.isArray(value.presets) || !value.presets.every((row) =>
+    named(row) && optionalString(row.icon) && optionalString(row.category)
+    && (row.added === undefined || typeof row.added === 'boolean'))) return false;
+  return Array.isArray(value.providers) && value.providers.every((row) =>
+    named(row) && typeof row.subscription === 'boolean' && optionalString(row.host)
+    && (row.revision === undefined || typeof row.revision === 'string' && /^[0-9a-f]{64}$/.test(row.revision))
+    && (row.selected === undefined || strings(row.selected))
+    && (row.canEditModels === undefined || typeof row.canEditModels === 'boolean')
+    && (row.mode === undefined || ['all', 'selected', 'usage', 'best', 'free'].some((mode) => row.mode === mode))
+    && [row.ready, row.keyOptional, row.hasKey, row.listOff, row.unlisted].every((b) => b === undefined || typeof b === 'boolean')
+    && (row.fallback === undefined || strings(row.fallback)) && (row.protocols === undefined || strings(row.protocols))
+    && (row.models === undefined || (Array.isArray(row.models) && row.models.every((entry) =>
+      model(entry) && typeof entry.on === 'boolean' && (entry.efforts === undefined || strings(entry.efforts))
+      && optionalString(entry.defaultName)
+      && (entry.selectedEfforts === undefined || strings(entry.selectedEfforts))
+      && [entry.images, entry.noAPI, entry.imageOverride, entry.unknownEfforts]
+        .every((b) => b === undefined || typeof b === 'boolean')))));
+}
+
 function toCatalog(value: unknown): UserProviderCatalogResult | null {
-  if (!isRecord(value) || !hasExactKeys(value, ['choices', 'capabilities'])) return null;
+  if (!isRecord(value)) return null;
+  const directory = value.directory;
+  if (directory !== undefined && !validDirectory(directory)) return null;
+  if (!hasExactKeys(value, directory ? ['choices', 'capabilities', 'directory'] : ['choices', 'capabilities'])) return null;
   if (!Array.isArray(value.choices) || !Array.isArray(value.capabilities)) return null;
   const choices = value.choices.map(toChoice);
   const capabilities = value.capabilities.map(toCapability);
@@ -181,6 +218,7 @@ function toCatalog(value: unknown): UserProviderCatalogResult | null {
   return {
     choices: choices as UserProviderCatalogResult['choices'],
     capabilities: capabilities as UserProviderCatalogResult['capabilities'],
+    ...(directory ? { directory } : {}),
   };
 }
 
@@ -241,6 +279,7 @@ function toEntry(value: unknown): ProviderEntry | null {
   if (accounts.includes(null) || keys.includes(null)) return null;
   return {
     provider: value.provider,
+    ...(typeof value.icon === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value.icon) ? { icon: value.icon } : {}),
     enabled: value.enabled,
     accounts: accounts as ProviderEntry['accounts'][number][],
     keys: keys as ProviderEntry['keys'][number][],
@@ -296,7 +335,7 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
   if (can('user.provider.catalog', provider.catalog)) {
     const readCatalog = provider.catalog;
     api.catalog = (signal) => call('catalog', 'user.provider.catalog', async () => {
-      const parsed = toCatalog(await readCatalog({}, signal ? { signal } : undefined));
+      const parsed = toCatalog(await readCatalog({ includeDirectory: true }, signal ? { signal } : undefined));
       if (!parsed) throw invalid('catalog', 'user.provider.catalog', false);
       return parsed;
     });
@@ -337,6 +376,15 @@ export function createProviderAccountsApi(input: ProviderAccountsInput): Provide
       const target = credential.kind === 'account' ? { accountId: credential.id } : { keyId: credential.id };
       const result: unknown = await provider.logout({ provider: name, ...target });
       if (!isRecord(result) || result.state !== 'removed') throw invalid('remove', 'user.provider.logout', true);
+    });
+  }
+  if (can('user.provider.update', provider.update)) {
+    const update = provider.update;
+    api.update = (target) => call('update', 'user.provider.update', async () => {
+      const result: unknown = await update(target);
+      if (!isRecord(result) || result.provider !== target.provider || result.action !== target.action) {
+        throw invalid('update', 'user.provider.update', true);
+      }
     });
   }
   if (can('user.provider.setEnabled', provider.setEnabled)) {

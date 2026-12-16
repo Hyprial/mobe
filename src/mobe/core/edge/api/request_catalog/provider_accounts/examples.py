@@ -1,8 +1,11 @@
 """Synthetic examples shared by the published contract and its mock."""
 
+from hashlib import sha256
+
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
 
+_REVISION = sha256(b"example-not-a-credential").hexdigest()
 _REF = {"provider": "example", "keyId": "sample-key-id"}
 _TOGGLE_KEY = {**_REF, "scope": "key", "enabled": False}
 _TOGGLE_ENTRY = {"provider": "example", "scope": "provider", "enabled": False}
@@ -15,12 +18,26 @@ _WAITING = {
     "userCode": "AB-CD",
 }
 _EXAMPLES = {
+    "models": (
+        {"harness": "pi"},
+        {"models": [
+            {"kind": "group", "id": "group/work", "name": "Work"},
+            {"kind": "model", "id": "example/demo", "name": "Demo", "context": 8192,
+             "provider": "example", "label": "Example API", "icon": "deepseek-color"},
+        ]},
+    ),
+    "update": (
+        {"provider": "example", "action": "save", "expectedRevision": _REVISION,
+         "settings": {"mode": "selected", "models": ["demo"], "fallback": [], "unlisted": False}},
+        {"provider": "example", "action": "save"},
+    ),
     "list": (
         {},
         {
             "providers": [
                 {
                     "provider": "example",
+                    "icon": "deepseek-color",
                     "enabled": True,
                     "keys": [{"keyId": "sample-key-id", "enabled": True}],
                     "accounts": [],
@@ -118,6 +135,34 @@ def examples(action, params, result):
             ),
         )
     )
+    if action == "catalog":
+        cases.append(
+            MethodExample(
+                "directory", "success", "Read the local model directory for display.",
+                {"includeDirectory": True},
+                result={
+                    **result,
+                    "directory": {
+                        "providers": [{
+                            "provider": "example", "name": "Example API", "subscription": False,
+                            "ready": True, "hasKey": True, "mode": "selected", "unlisted": False,
+                            "revision": _REVISION, "selected": ["demo"], "canEditModels": True,
+                            "models": [{
+                                "id": "demo", "name": "Demo", "on": True, "context": 8192,
+                                "images": False, "imageOverride": False,
+                                "efforts": ["low", "high"], "selectedEfforts": ["low", "high"],
+                            }],
+                            "fallback": ["group/work"],
+                        }],
+                        "presets": [{
+                            "provider": "example", "name": "Example API", "category": "vendor",
+                            "added": True, "icon": "deepseek-color",
+                        }],
+                        "groups": [{"id": "group/work", "name": "Work"}],
+                    },
+                },
+            )
+        )
     if action == "login":
         cases.append(
             MethodExample(
@@ -126,7 +171,13 @@ def examples(action, params, result):
                 _SUBSCRIPTION, _WAITING,
             )
         )
-    if action in ("catalog", "login", "logout", "setEnabled"):
+    if action == "update":
+        cases.append(MethodExample(
+            "remove", "success", "Remove one confirmed entry.",
+            {"provider": "example", "action": "remove", "expectedRevision": _REVISION, "confirm": True},
+            result={"provider": "example", "action": "remove"},
+        ))
+    if action in ("catalog", "login", "logout", "setEnabled", "update"):
         cases.append(
             MethodExample(
                 "ledger-unavailable",
@@ -216,6 +267,13 @@ def examples(action, params, result):
                 reason="The catalog can be empty.",
             )
         )
+    elif action == "models":
+        cases.append(
+            MethodExample(
+                "empty", "empty", "No selectable models.", params, result={"models": []},
+                reason="The gateway may have no compatible models.",
+            )
+        )
     elif action == "catalog":
         cases.append(
             MethodExample(
@@ -231,7 +289,7 @@ def examples(action, params, result):
         "user.provider." + action,
         cases=tuple(cases),
         empty_not_applicable=None
-        if action in ("list", "catalog")
+        if action in ("list", "catalog", "models")
         else "A successful operation has a receipt.",
     )
 

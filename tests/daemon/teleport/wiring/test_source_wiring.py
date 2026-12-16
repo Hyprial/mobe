@@ -166,14 +166,6 @@ def test_describe_agent_without_a_running_worker_is_unsupported(tmp_path: Path) 
     assert caught.value.code == "TELEPORT_RUNTIME_UNSUPPORTED"
 
 
-def test_describe_refuses_a_containerized_worker(tmp_path: Path) -> None:
-    containerized = HarnessLaunchSpec("claude", NAME, True, containerized=True)
-    host = wiring.AppSourceHost(app_for(tmp_path, specs=(containerized,), home=tmp_path))
-    with pytest.raises(TeleportError) as caught:
-        host.describe(NAME)
-    assert caught.value.code == "TELEPORT_RUNTIME_UNSUPPORTED"
-
-
 def source_agent(home: Path) -> SourceAgent:
     return SourceAgent(
         name=NAME,

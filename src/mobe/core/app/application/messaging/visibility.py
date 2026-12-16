@@ -536,10 +536,51 @@ class _VisibilityMixin:
                 return (address, canonical_user_uri(uid))
         return (address,)
 
-    def _harness_consumer_read_keys(self, name: str) -> tuple[str, ...]:
-        """The consumer read keys of a supervised worker, by its local name."""
+    def _harness_inbox_address(self, name: str) -> str:
+        """Keep the supervised Agent inbox stable when its set of running members changes."""
 
-        return self._consumer_read_keys(self._canonical_harness_uri(name))
+        canonical = self._canonical_harness_uri(name)
+        parsed = parse_agent_uri(canonical)
+        if parsed is None or member_actor_parts(parsed[2]) is None:
+            return canonical
+        agent = self.agents.get(name)
+        if agent is not None and (agent.owner, agent.machine, agent.actor) == (*parsed[:2], name):
+            return agent.uri
+        return canonical
+
+    def _harness_entry_member(self, agent) -> str | None:
+        from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
+
+        registry = getattr(self, "_cell_actor_registry", None)
+        if registry is None or agent.cell_id is None:
+            return None
+        return admitted_entry_member(agent.cell_id, registry.snapshot(agent.cell_id))
+
+    def _harness_consumer_read_keys(self, name: str) -> tuple[str, ...]:
+        """Dispatch only the registered Agent and its active, explicitly addressed entry."""
+
+        from mobe.core.runtime.harness import is_streaming_spec
+
+        address = self._harness_inbox_address(name)
+        agent = self.agents.get(name)
+        if agent is None or agent.uri != address:
+            return (address,)
+        entry = self._harness_entry_member(agent)
+        if entry is None or entry == address:
+            return (address,)
+        worker = self._current_worker_snapshot()
+        desired = worker.desired if worker is not None else None
+        for spec in (desired or self.desired_state.load()).harnesses:
+            if (
+                spec.name == agent.actor
+                and spec.member == entry
+                and spec.member != spec.name
+                and (spec.pinned_owner or self.owner) == agent.owner
+                and spec.status == "running"
+                and is_streaming_spec(spec)
+            ):
+                return (address, self._canonical_harness_uri(name, spec))
+        return (address,)
 
     def _reply_path_unavailable(self, sender: str) -> bool:
         """Best-effort verdict: is a reply to this sender certain to fail?

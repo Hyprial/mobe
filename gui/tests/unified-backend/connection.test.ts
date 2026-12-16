@@ -89,7 +89,10 @@ describe('shared backend connection', () => {
     const failure = new TransportError('network', 'NETWORK_ERROR', 'response lost', diagnostics);
     const invoke = vi.fn().mockRejectedValue(failure);
     const connection = createBackendConnection({ invoke }, descriptor);
-    await expect(connection.client.org.create({ org: 'test-org' })).rejects.toBe(failure);
+    await expect(connection.client.org.create({
+        name: 'test-org',
+        spaceId: '11111111-1111-4111-8111-111111111111'
+    })).rejects.toBe(failure);
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(invoke.mock.calls[0]?.[2]).toMatchObject({ retry: 'never' });
     expect(failure.dispatch).toBe('unknown');
@@ -137,7 +140,10 @@ describe('shared backend connection', () => {
     let reject!: (error: unknown) => void;
     const invoke = vi.fn(() => new Promise<never>((_resolve, rejectRequest) => { reject = rejectRequest; }));
     const connection = createBackendConnection({ invoke }, descriptor);
-    const pending = connection.client.org.create({ org: 'test-org' });
+    const pending = connection.client.org.create({
+        name: 'test-org',
+        spaceId: '11111111-1111-4111-8111-111111111111'
+    });
     connection.retire();
     const failure = new TransportError('timeout', 'REQUEST_TIMEOUT', 'unknown outcome', diagnostics);
     const result = expect(pending).rejects.toBe(failure);

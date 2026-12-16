@@ -29,12 +29,14 @@ is the agent's cell document (an adapter member whose
 ## Assertions
 
 - Applying a cell to a nonexistent agent fails with `AGENT_NOT_FOUND`.
-- The apply advances the cell revision and the binding is visible in
+- The first apply advances the cell revision and the binding is visible in
   `mobe adapter list` immediately, as the canonical `agent:<owner>:<node>:a.<id>` URI.
-- The same adapter declared by two agent cells fails closed
+  Applying the same binding again preserves the cell ID, revision and routing.
+- The same adapter declared by two registered agents' cells fails closed
   (`agent: null`), and routing recovers when the conflict is removed.
 - The binding survives a daemon restart (cell documents outlive the process).
 - `mobe agent destroy` removes the binding with the agent's cell and
   reports it as `unboundAdapters`.
-- Reusing the destroyed name creates a new agent: it has a different stable ID.
+- Reusing the destroyed name creates an agent with a different stable ID.
+  The new agent starts unbound and can bind the adapter explicitly.
 - Removing the adapter member detaches the adapter and survives another restart.

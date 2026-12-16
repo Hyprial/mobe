@@ -40,6 +40,8 @@ def test_org_address_calls_daemon_and_renders_shareable_address(
 
     def request(method, params=None, **_kwargs):
         calls.append((method, params))
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {
             "org": "group-acme",
             "address": address,
@@ -60,9 +62,10 @@ def test_org_address_calls_daemon_and_renders_shareable_address(
         assert payload["issuer"] == "https://issuer.example.invalid"
         assert payload["mailboxId"] == "mailbox-example"
         assert payload["authorityServerPublic"] == "nodekey:" + "ab" * 32
-
     assert calls == [
+        ("org.resolve", {"org": "acme"}),
         ("org.address", {"org": "group-acme"}),
+        ("org.resolve", {"org": "group-acme"}),
         ("org.address", {"org": "group-acme"}),
     ]
 
@@ -81,6 +84,8 @@ def test_org_address_human_without_command_prints_only_address(
     address = "opaque-daemon-address-without-command"
 
     def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         assert method == "org.address"
         assert params == {"org": "group-acme"}
         return {"org": "group-acme", "address": address}
@@ -93,7 +98,7 @@ def test_org_address_human_without_command_prints_only_address(
     assert "私发，勿贴群" not in human.stdout
 
 
-def test_org_address_rejects_invalid_org_and_bad_daemon_response(
+def test_org_address_preserves_selector_errors_and_rejects_bad_daemon_response(
     monkeypatch, tmp_path: Path
 ) -> None:
     _isolated_env(monkeypatch, tmp_path)
@@ -101,23 +106,30 @@ def test_org_address_rejects_invalid_org_and_bad_daemon_response(
 
     def request(method, params=None, **_kwargs):
         calls.append(method)
+        if method == "org.resolve":
+            if params["org"] == "missing":
+                raise _cli_get_services().CliError(
+                    "INVALID_ARGUMENT", "organization selector did not match"
+                )
+            return {"org": "group-acme"}
         return {"org": "group-acme"}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     invalid = CliRunner().invoke(
-        _cli_root_app, ["org", "address", "group-acme-acl", "--json"]
+        _cli_root_app, ["org", "address", "missing", "--json"]
     )
     assert invalid.exit_code == 1
     assert json.loads(invalid.stdout)["code"] == "INVALID_ARGUMENT"
-    assert calls == []
+    assert calls == ["org.resolve"]
 
+    calls.clear()
     bad_response = CliRunner().invoke(
         _cli_root_app, ["org", "address", "acme", "--json"]
     )
     assert bad_response.exit_code == 1
     assert json.loads(bad_response.stdout)["code"] == "INVALID_RESPONSE"
-    assert calls == ["org.address"]
+    assert calls == ["org.resolve", "org.address"]
 
 
 def test_org_request_joins_in_one_step_and_reuses_org_join_result(
@@ -248,6 +260,8 @@ def test_org_request_policy_set_requires_explicit_mutually_exclusive_flag(
 
     def request(method, params=None, **_kwargs):
         calls.append((method, params))
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return {"org": params["org"], "accept": params["accept"]}
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -279,10 +293,12 @@ def test_org_request_policy_set_requires_explicit_mutually_exclusive_flag(
     assert human.exit_code == 0, human.output
     assert "group-acme" in human.stdout
     assert "true" in human.stdout
-
     assert calls == [
+        ("org.resolve", {"org": "acme"}),
         ("org.request_policy.set", {"org": "group-acme", "accept": True}),
+        ("org.resolve", {"org": "group-acme"}),
         ("org.request_policy.set", {"org": "group-acme", "accept": False}),
+        ("org.resolve", {"org": "acme"}),
         ("org.request_policy.set", {"org": "group-acme", "accept": True}),
     ]
 
@@ -290,7 +306,6 @@ def test_org_request_policy_set_requires_explicit_mutually_exclusive_flag(
     for bad_argv in (
         ["org", "request-policy", "set", "acme", "--json"],
         ["org", "request-policy", "set", "acme", "--accept", "--closed", "--json"],
-        ["org", "request-policy", "set", "group-acme-acl", "--accept", "--json"],
     ):
         rejected = CliRunner().invoke(_cli_root_app, bad_argv)
         assert rejected.exit_code == 1, (bad_argv, rejected.output)
@@ -306,7 +321,12 @@ def test_org_request_policy_set_rejects_non_object_daemon_response(
     monkeypatch, tmp_path: Path
 ) -> None:
     _isolated_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(_cli_support, "_daemon_request", lambda *_args, **_kwargs: "bad")
+    def request(method, params=None, **_kwargs):
+        if method == "org.resolve":
+            return {"org": "group-acme"}
+        return "bad"
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
         _cli_root_app, ["org", "request-policy", "set", "acme", "--closed", "--json"]

@@ -1,6 +1,6 @@
 # macOS 隔离 E2E：`macos-e2e` runner 运维手册
 
-状态：2026-12-12 随 Gap 2 建立。工作流是 `.github/workflows/e2e-macos-isolated.yml`；合入 dev 后才能在 dev 上手动派发。runner 注册与主机准备由运维者完成，真实验收派发另需负责人批准。
+状态：2026-12-12 随 Gap 2 建立。工作流是 `.github/workflows/e2e-macos-isolated.yml`。2026-12-15 起，`nightly-auto.yml` 在 dev 上为 nightly 新候选自动派发。运维者负责 runner 注册、主机准备和首次验收。
 
 本文用 `<org>`、`<repo>`、`<runner-host>`、`<runner-user>`、`<runner-name>`、`<dev SHA>`、`<run-id>` 作占位符。不要把真实主机名、IP、内网地址、用户名、人名或任何密钥写进仓库、工单或 PR。
 
@@ -61,7 +61,7 @@ contract/e2e/run-isolated-gate.py E2E-007 E2E-011
 
 ## c) 验收
 
-顺序是：先由运维者完成注册和前置条件，再把工作流合入 dev，最后在获得负责人当次批准后派发真实验收。不要把本地场景通过写成真实 runner PASS。
+首次手动验收前，运维者完成注册和前置条件，确认工作流已合入 dev 并取得负责人批准。不要把本地场景通过写成真实 runner PASS。
 
 1. **前置检查。** runner 在受限 group 中显示 Idle；账户不是签名账户；`git`、编译工具和 `rustup` 可用；没有为此作业配置任何 secret 或 environment。
 2. **在 dev 上派发。** Actions 页选择 “E2E macOS isolated” → Run workflow，分支 `dev`，填写当前完整 dev SHA；或：

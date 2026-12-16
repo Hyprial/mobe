@@ -7,7 +7,7 @@ and the track lives on the isolated local-only bare remote of
 credential or the public network.
 
 Policy (plan Gap 1, D4-D8/D13): four evidence items must PASS before nightly
-moves — nightly-full on the candidate, the latest completed dev-push gate,
+moves — nightly-full on the candidate, the latest covering dev-push verdict,
 E2E-004 and the macOS isolated E2E on the exact candidate.  The only write
 is one ``Tracks.nightly(candidate)``; publication dispatches the unchanged
 wheel-release twice at the read-back nightly SHA, never at the candidate.
@@ -154,6 +154,8 @@ def hub(repo, monkeypatch, tmp_path):
             fields = dict(arg.split("=", 1) for arg in argv if arg.startswith(("ref=", "inputs[")))
             assert "-F" in argv and argv[argv.index("-F") + 1] == "return_run_details=true"
             return json.dumps({"workflow_run_id": github.dispatch(fields)})
+        if endpoint.endswith("/jobs"):
+            return json.dumps({"total_count": 1, "jobs": [{"conclusion": "failure"}]})
         if endpoint.endswith("/artifacts"):
             run_id = int(endpoint.split("/runs/")[1].split("/")[0])
             run = github.runs[run_id]
@@ -308,7 +310,7 @@ def test_latest_completed_green_gate_not_covering_the_candidate_is_not_covered(h
     summary = summary_of(files)
     assert "ready=false" in output_of(files)
     assert "NOT-COVERED `gate.yml`" in summary
-    assert "latest completed green gate does not cover the candidate" in summary
+    assert "no dev-push gate verdict covers the candidate" in summary
     assert "- RED `gate.yml`" not in summary
 
 

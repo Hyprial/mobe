@@ -94,16 +94,20 @@ def _read(log: GroupLog, group_id: str) -> GroupRead:
         raise _unavailable() from None
 
 
-def _write_read(log: GroupLog, group_id: str, entries: list[GroupEntry]) -> GroupRead:
+def _write_read(
+    log: GroupLog, group_id: str, entries: list[GroupEntry], *, feed_block_id: str | None = None,
+) -> GroupRead:
     try:
-        log.append(group_id, entries)
+        log.append(group_id, entries, feed_block_id=feed_block_id)
         return log.read_status(group_id)
     except RecordUnavailable:
         raise _unavailable() from None
 
 
-def _write(log: GroupLog, group_id: str, entries: list[GroupEntry]) -> tuple[GroupEntry, ...]:
-    return _write_read(log, group_id, entries).entries
+def _write(
+    log: GroupLog, group_id: str, entries: list[GroupEntry], *, feed_block_id: str | None = None,
+) -> tuple[GroupEntry, ...]:
+    return _write_read(log, group_id, entries, feed_block_id=feed_block_id).entries
 
 
 def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]:

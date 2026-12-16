@@ -5,6 +5,7 @@ import json
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+from tests.support.org_keys import org_key
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org
 from mobe.kernel import DaemonRequestError
 from tests.daemon.org_membership.context.support import org_daemon as _org_daemon  # noqa: F401
@@ -15,18 +16,18 @@ def test_real_directory_current_invalidation(org_daemon, loss):
     app, space = org_daemon
     fs = app._require_orgfs_runtime().facade
     store = OrgFsDirectoryStore(fs)
-    fs.create_space("group-other")
-    store.put_org_meta("group-other", {"state": "active"})
+    fs.create_space(org_key("other"), space_id=org_key("other").removeprefix("group-"))
+    store.put_org_meta(org_key("other"), {"state": "active"})
     before = fs.read_text(space, "directory/org.json")
-    app.handle("org.use", {"org": "group-work"})
+    app.handle("org.use", {"org": org_key("work")})
     assert app.handle("org.resolve", {})["spaceId"] == space
     assert fs.read_text(space, "directory/org.json") == before
     if loss == "left":
-        add_left_org(app.mobe_home, "group-work")
+        add_left_org(app.mobe_home, org_key("work"))
     else:
-        store.put_org_meta("group-work", {"state": loss})
+        store.put_org_meta(org_key("work"), {"state": loss})
     resolved = app.handle("org.resolve", {})
-    assert resolved["org"] == "group-other"
+    assert resolved["org"] == org_key("other")
     assert resolved["notices"]
     saved = json.loads((app.mobe_home / "state/org/current.json").read_text())
     assert saved == {"current": None}
@@ -35,7 +36,7 @@ def test_real_directory_current_invalidation(org_daemon, loss):
 
 def test_corrupt_current_fails_closed_before_resolving_document_space(org_daemon):
     app, space = org_daemon
-    app.handle("org.use", {"org": "group-work"})
+    app.handle("org.use", {"org": org_key("work")})
     path = app.mobe_home / "state/org/current.json"
     path.write_text("{")
     with pytest.raises(DaemonRequestError) as error:

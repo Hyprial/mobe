@@ -215,6 +215,38 @@ describe('diffGroups', () => {
     expect(diffGroups(cell(), draftFromCell(cell()))).toEqual([]);
   });
 
+  it.each([false, true])('shows the first explicit entry alongside the exact changes being published (duty edit: %s)', (withDuty) => {
+    const base = cell();
+    delete base.params['cell.entry'];
+    const selected = setEntry(draftFromCell(base), 'helper');
+    const draft = withDuty ? setResponsibility(selected, '核对') : selected;
+    const groups = diffGroups(base, draft);
+    expect(groups.map((group) => group.section)).toEqual(withDuty ? ['basics', 'members'] : ['members']);
+    expect(groups.flatMap((group) => group.lines)).toEqual([
+      ...(withDuty ? [{ label: '职责', value: '整理周报 → 核对' }] : []),
+      { label: '入口成员', value: '— → helper' },
+    ]);
+    expect(cellUpdateParams('a.x', base, draft).params!['cell.entry']).toBe('helper');
+    expect(diffGroups(base, draftFromCell(base))).toEqual([]);
+  });
+
+  it('shows an explicit selection even when the same member used to be the implicit sole entry', () => {
+    const original = cell();
+    const base = { ...original, params: {}, members: original.members.slice(0, 1) };
+    const expanded = addMember(draftFromCell(base), { ref: 'peer', role: 'harness', data: null });
+    expect(diffGroups(base, expanded)[0]!.lines).toHaveLength(1);
+    const draft = setEntry(expanded, 'lead');
+    expect(diffGroups(base, draft)[0]!.lines).toContainEqual({ label: '入口成员', value: '— → lead' });
+  });
+
+  it('keeps an explicit selection visible after removing the other member', () => {
+    const base = cell();
+    delete base.params['cell.entry'];
+    const draft = removeMember(setEntry(draftFromCell(base), 'helper'), 'lead');
+    expect(cellUpdateParams('a.x', base, draft).params!['cell.entry']).toBe('helper');
+    expect(diffGroups(base, draft)[0]!.lines).toContainEqual({ label: '入口成员', value: '— → helper' });
+  });
+
   it('lists changes in prototype wording, grouped by tab', () => {
     const base = cell();
     let draft = draftFromCell(base);

@@ -36,6 +36,7 @@
  */
 
 import { ClientError, DomainError, accessRefusal, methodRefusal, type MethodAccess } from '../../../../client';
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 
 export const CHAT_SEND_OPERATION_KEY_NAME = 'mobe.gui.chat.send.operationKey';
 const CHAT_SEND_SESSION_NAME = 'mobe.gui.chat.send.session';
@@ -43,7 +44,7 @@ export const CHAT_SEND_ACCEPTED_NOTICE = '消息已提交。';
 export const CHAT_SEND_UNKNOWN_NOTICE = '发送结果未知；不会自动重发，可用该操作键手动查询。';
 export const CHAT_SEND_STORE_FAILED_NOTICE = '无法保存恢复键，发送未开始。';
 export const CHAT_SEND_PENDING_NOTICE = '本标签页还有一个未结算的发送操作键；请先查询或放弃该操作键。';
-export const CHAT_SEND_INVALID_TARGET_NOTICE = '只能向一个 canonical agent 目标发送；本次未派发。';
+export const CHAT_SEND_INVALID_TARGET_NOTICE = '请选择一位成员或一个 Agent，本次未发送。';
 export const CHAT_SEND_INVALID_INTENT_NOTICE = '发送内容或会话不完整；本次未派发。';
 export const CHAT_SEND_RECOVERY_ACCEPTED_NOTICE = '该操作键已有持久发送记录；不表示对方收到，也不能证明原文与丢失输入完全一致。';
 export const CHAT_SEND_RECOVERY_UNKNOWN_NOTICE = '无法确认该操作是否已持久接受；不会自动重发。';
@@ -173,7 +174,10 @@ function conversationIdOf(value: unknown): value is string {
   return nonEmpty(value) && !/\s/.test(value);
 }
 
-function refusalNotice(code: string, data: unknown): string {
+function refusalNotice(code: string, data: unknown, target: string): string {
+  if (isCanonicalUserUri(target) && (code === 'TARGET_UNRESOLVED' || code === 'TARGET_NOT_AUTHORIZED')) {
+    return '当前无法给这位成员发私信，本次未发送。';
+  }
   const base = DEFINITIVE_SEND_REFUSALS[code] ?? CHAT_SEND_REFUSED_NOTICE;
   const address = isObject(data) && nonEmpty(data.address) ? data.address : null;
   return address ? `${base}请改用新地址：${address}` : base;
@@ -185,6 +189,10 @@ export function isCanonicalAgentUri(uri: unknown): uri is string {
   const parts = uri.split(':');
   if (parts.length !== 4 || parts[0] !== 'agent') return false;
   return parts.slice(1).every(segment => /^(?:[^:\s]|[^:\s][^:]*[^:\s])$/.test(segment));
+}
+
+function validTarget(to: readonly string[]): boolean {
+  return Array.isArray(to) && to.length === 1 && (isCanonicalAgentUri(to[0]) || isCanonicalUserUri(to[0]));
 }
 
 function newOperationKey(randomBytes: (count: number) => Uint8Array): string {
@@ -263,8 +271,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
   }
 
   function normalise(intent: ChatSendIntent): ChatSendParams | null {
-    if (!Array.isArray(intent.to) || intent.to.length !== 1) return null;
-    if (!isCanonicalAgentUri(intent.to[0])) return null;
+    if (!validTarget(intent.to)) return null;
     const message = typeof intent.message === 'string' ? intent.message : '';
     if (message.trim().length === 0) return null;
     if (intent.conversationId !== undefined && !conversationIdOf(intent.conversationId)) return null;
@@ -318,8 +325,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
       }
       const params = normalise(intent);
       if (params === null) {
-        const targetValid = Array.isArray(intent.to) && intent.to.length === 1 && isCanonicalAgentUri(intent.to[0]);
-        return targetValid
+        return validTarget(intent.to)
           ? refusal('invalid-intent', CHAT_SEND_INVALID_INTENT_NOTICE)
           : refusal('target-not-canonical', CHAT_SEND_INVALID_TARGET_NOTICE);
       }
@@ -364,7 +370,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
           const data = error instanceof DomainError ? error.data : undefined;
           return {
             status: 'refused', operationKey, reason: 'dispatch-refused', code: error.code,
-            notice: refusalNotice(error.code, data),
+            notice: refusalNotice(error.code, data, target),
           };
         }
         return { status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: CHAT_SEND_UNKNOWN_NOTICE };
@@ -376,8 +382,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
       }
       const params = normalise(intent);
       if (params === null) {
-        const targetValid = Array.isArray(intent.to) && intent.to.length === 1 && isCanonicalAgentUri(intent.to[0]);
-        return targetValid
+        return validTarget(intent.to)
           ? refusal('invalid-intent', CHAT_SEND_INVALID_INTENT_NOTICE)
           : refusal('target-not-canonical', CHAT_SEND_INVALID_TARGET_NOTICE);
       }
@@ -407,7 +412,7 @@ export function createChatSendApi(port: ChatSendPort, options: ChatSendOptions =
           const data = error instanceof DomainError ? error.data : undefined;
           return {
             status: 'refused', operationKey, reason: 'dispatch-refused', code: error.code,
-            notice: refusalNotice(error.code, data),
+            notice: refusalNotice(error.code, data, target),
           };
         }
         return { status: 'unknown', operationKey, reason: 'dispatch-unknown', notice: CHAT_SEND_UNKNOWN_NOTICE };

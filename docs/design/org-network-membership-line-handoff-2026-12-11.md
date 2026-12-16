@@ -1,5 +1,7 @@
 # 网络成员线交接稿（2026-12-11）
 
+> **状态**　[个人专用邮箱和独立担保模型](../reference/decisions.md#d-personal)。个人专用网络和邮箱方案已被普通组织模型取代。
+
 本稿记录网络成员线在分片 0–5 合入 dev 之后的现场：dev 上已有什么、staging 验收的结果、相关已知问题的状态，以及个人 Tailnet（P0–P7）的顺序与前置项。设计与全部裁定在[网络成员设计](org-network-membership-2026-12-11.md)，staging 验收的场景与确认在[staging 验收交接稿](org-network-staging-handoff-2026-12-11.md)；三处不一致时以设计稿为准，并回来改本稿。
 
 ## 1. dev 上已有的内容

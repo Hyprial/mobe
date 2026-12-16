@@ -14,7 +14,8 @@ import pytest
 
 from mobe.core.edge.adapters.provider.provider_key_management.api import AgentRef, LaunchSecret
 from mobe.identity import AgentSecretStore, SecretResolver, SecretSource
-from mobe.core.domain.cells.kinds.agent import AgentRegistry
+from mobe.core.domain.cells.kinds.agent import Agent, AgentRegistry
+from tests.support.identity.incarnations import create_foreign_agent
 
 LEGACY_VALUE = "LEGACY-SENTINEL-0123456789"
 OWNER_VALUE = "OWNER-SENTINEL-9876543210"
@@ -121,8 +122,8 @@ class Harness:
     def grant_state(self, grant_id: str, env: str, *, state: str = "active") -> dict:
         return {"grantId": grant_id, "provider": grant_id, "state": state, "environmentNames": [env]}
 
-    def foreign_hosted(self, name: str = "guest") -> object:
-        return self.registry.create_transfer_hosted(name, pinned_owner="owner-b")
+    def foreign_agent(self) -> Agent:
+        return create_foreign_agent(self.registry, self.home)
 
     def close(self) -> None:
         self.registry.close()

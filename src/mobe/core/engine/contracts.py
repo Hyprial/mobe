@@ -217,7 +217,7 @@ def open_admission_trace() -> None:
 
 
 def close_admission_trace() -> Callable[[], bool] | None:
-    """Stop recording; return a probe that is True while that command is queued."""
+    """Return the last admission's probe for work still held by the engine."""
 
     probe = getattr(_ADMISSION_TRACE, "probe", None)
     _ADMISSION_TRACE.active = False

@@ -85,8 +85,13 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 
 ### 自动升级
 
+在 GUI 打开「设备」→「这台设备」的设置 →「服务更新与迁移记录」。
+脚本安装可以在「自动更新」中选择更新轨道或切换自动升级。每次只保存一项。
+轨道由同一安装的所有配置目录共享，下一次升级时使用。开关仅影响当前配置目录。
+如果提示保存结果未知，先点「刷新」核对当前值。开发者安装请按原安装方式手动更新。
+
 - `settings.json` 的 `autoUpgrade`：脚本安装未显式设置时缺省**开**；
-  `mobe config set autoUpgrade false` 关闭。开发者安装恒为关，显式 `true` 也不生效。
+  `mobe config set autoUpgrade false` 关闭。开发者安装恒为关，修改开关返回 `INVALID_CONFIGURATION`。
   安装脚本不写 mobe home。settings.json 读不出时按关处理。
 - daemon 调度器每日 03:17 / 15:17（本地时间）起子进程安装新 wheel，安装时不重启，
   写下 pending restart；随后读 `top.snapshot`，没有 agent 处于打开的 turn
@@ -201,7 +206,7 @@ registry 拒收**内容不同**的同名版本文件。同一版本、**字节�
 
 - `internal`：由 `internal-track.yml` 经 `scripts/ci/internal_track.py` 在 dev push gate 全绿后自动快进；对应的 wheel 由 `internal-publish.yml` 每日一次自动发布，Release 名称随之设为 `internal @ <构建 SHA 前 8 位>`。手工发布与 mover 赛跑的处置见 [KP-256](../reference/known-problems.md#kp-256-track-推进缺自动化internal-与-nightly-只能手工推进)。
 - `stable`：首次正式 v* 发布时自动建立（见 [发布规则](release-rules.md)）。
-- `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。自动晋升由 `release-nightly-promote.yml` 实现：维护者在 dev 上手动 dispatch（`dry_run` 默认 true），nightly-full、最近完成的 dev push gate、E2E-004、macOS isolated E2E 四项证据全 PASS 才移动 tag；证据不全时 nightly 停在原地，跟随 stable。
+- `nightly`：正式发布时由 stable 保底自动建立；也可由双闸同绿晋升建立。[每日自动晋升](release-rules.md#nightly-每日准入与恢复)由 `nightly-auto.yml` 为 dev 新候选收集证据。nightly-full、覆盖候选的最新 dev push gate 成败裁决、E2E-004、macOS isolated E2E 四项全 PASS 后由 `release-nightly-promote.yml` 推进标签并发布 wheel。缺证则停止。
   不需要等待首次双绿才能跟随已发布 stable。
 
 ## 历史记录：缺省翻转（三 tag 就位后的收尾小 PR，已被 2026-12-10 规则取代）

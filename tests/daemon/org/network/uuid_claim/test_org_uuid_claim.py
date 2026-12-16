@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 import threading
 import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -77,7 +79,15 @@ def _direct_service(
     )
 
 
-def test_pre_claim_unwired_create_allocates_locally_and_diverges_without_seam(
+def _claim_default(app, name, space_id, **kwargs):
+    with patch(
+        "mobe.core.domain.cells.kinds.org.network.create.handler.uuid",
+        SimpleNamespace(uuid4=lambda: space_id),
+    ):
+        return claim_and_create_default_org(app, name, **kwargs)
+
+
+def test_unwired_isolated_create_preserves_the_requested_uuid_on_each_home(
     tmp_path: Path,
 ) -> None:
     app_a = IsolatedOrgApp(
@@ -93,9 +103,9 @@ def test_pre_claim_unwired_create_allocates_locally_and_diverges_without_seam(
         isolated_unclaimed_fixture=True,
     )
     try:
-        created_a = ipc_org_create(app_a, {"org": "group-default"})
-        created_b = ipc_org_create(app_b, {"org": "group-default"})
-        assert created_a["spaceId"] != created_b["spaceId"]
+        created_a = ipc_org_create(app_a, {"name": "group-default", "spaceId": "a26d3f45-1620-4c94-8e33-234a48b5af2f"})
+        created_b = ipc_org_create(app_b, {"name": "group-default", "spaceId": "a26d3f45-1620-4c94-8e33-234a48b5af2f"})
+        assert created_a["spaceId"] == created_b["spaceId"]
         assert created_a["spaceId"] in app_a.tailnet_ids()
         assert created_b["spaceId"] in app_b.tailnet_ids()
     finally:
@@ -114,8 +124,8 @@ def test_simultaneous_default_claims_produce_one_winner_and_one_no_allocation_lo
     app_b = IsolatedOrgApp(tmp_path, node_id="node-b", registry_claim=registry)
     try:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            fut_a = pool.submit(claim_and_create_default_org, app_a, "group-personal")
-            fut_b = pool.submit(claim_and_create_default_org, app_b, "group-personal")
+            fut_a = pool.submit(claim_and_create_default_org, app_a, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
+            fut_b = pool.submit(claim_and_create_default_org, app_b, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
             outcome_a = fut_a.result(timeout=10.0)
             outcome_b = fut_b.result(timeout=10.0)
 
@@ -134,7 +144,7 @@ def test_simultaneous_default_claims_produce_one_winner_and_one_no_allocation_lo
         assert winner.created["spaceId"] == winner.org_id
         assert winner.org_id in winner_app.space_ids()
         assert winner.org_id in winner_app.tailnet_ids()
-        assert org_create_intent(winner_app.mobe_home, "group-personal") is None
+        assert org_create_intent(winner_app.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee") is None
 
         assert loser.created is None
         assert loser.winning_org is not None
@@ -143,7 +153,7 @@ def test_simultaneous_default_claims_produce_one_winner_and_one_no_allocation_lo
         assert loser_app.space_ids() == set()
         assert loser_app.tailnet_ids() == set()
         assert loser_app.owner_cell_calls == []
-        assert org_create_intent(loser_app.mobe_home, "group-personal") is None
+        assert org_create_intent(loser_app.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee") is None
         assert [c["org_type"] for c in registry.calls] == ["personal", "personal"]
     finally:
         app_a.close()
@@ -157,26 +167,26 @@ def test_same_intent_retry_resumes_exact_uuid_and_fresh_unexpected_existing_fail
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         with pytest.raises(DaemonRequestError) as first_fail:
-            ipc_org_create(app, {"org": "group-retry"})
+            ipc_org_create(app, {"name": "group-retry", "spaceId": "5c909e47-dda2-4aba-a954-7547511f23c0"})
         assert first_fail.value.code == "unavailable"
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
-        intent = org_create_intent(app.mobe_home, "group-retry")
+        intent = org_create_intent(app.mobe_home, "group-5c909e47-dda2-4aba-a954-7547511f23c0")
         assert intent is not None
         first_uuid = intent["directorySpaceId"]
         assert isinstance(first_uuid, str)
         assert uuid.UUID(first_uuid).version == 4
 
-        resumed = ipc_org_create(app, {"org": "group-retry"})
+        resumed = ipc_org_create(app, {"name": "group-retry", "spaceId": "5c909e47-dda2-4aba-a954-7547511f23c0"})
         assert resumed["spaceId"] == first_uuid
         assert first_uuid in app.space_ids()
         assert first_uuid in app.tailnet_ids()
-        assert org_create_intent(app.mobe_home, "group-retry") is None
+        assert org_create_intent(app.mobe_home, "group-5c909e47-dda2-4aba-a954-7547511f23c0") is None
         assert [c["org_id"] for c in registry.calls] == [first_uuid, first_uuid]
     finally:
         app.close()
 
-    preexisting_uuid = canonical_uuid4()
+    preexisting_uuid = "d6f6efab-ce7d-4ad5-9693-a3151a00143e"
     fresh_registry = FakeOrgRegistryBackend()
     fresh_registry.orgs[preexisting_uuid] = {
         "id": preexisting_uuid,
@@ -193,12 +203,12 @@ def test_same_intent_retry_resumes_exact_uuid_and_fresh_unexpected_existing_fail
             uuid_factory=lambda: preexisting_uuid,
         )
         with pytest.raises(OrgNetworkError) as unexpected:
-            svc.create("group-fresh")
+            svc.create("group-d6f6efab-ce7d-4ad5-9693-a3151a00143e")
         assert unexpected.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert app2.space_ids() == set()
         assert app2.tailnet_ids() == set()
         assert app2.owner_cell_calls == []
-        assert org_create_intent(app2.mobe_home, "group-fresh") is None
+        assert org_create_intent(app2.mobe_home, "group-d6f6efab-ce7d-4ad5-9693-a3151a00143e") is None
     finally:
         app2.close()
 
@@ -220,12 +230,12 @@ def test_unrelated_id_conflicts_and_mismatched_response_id_allocate_nothing(
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_create(app, {"org": "group-conflict"})
+            ipc_org_create(app, {"name": "group-conflict", "spaceId": "78673b00-fd48-4adc-bba8-a2d692a5c602"})
         assert raised.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
         assert app.owner_cell_calls == []
-        assert org_create_intent(app.mobe_home, "group-conflict") is None
+        assert org_create_intent(app.mobe_home, "group-78673b00-fd48-4adc-bba8-a2d692a5c602") is None
     finally:
         app.close()
 
@@ -246,7 +256,7 @@ def test_unrelated_id_conflicts_and_mismatched_response_id_allocate_nothing(
     app_mm = IsolatedOrgApp(tmp_path, node_id="node-mm", registry_claim=_MismatchPort())
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_create(app_mm, {"org": "group-mismatch"})
+            ipc_org_create(app_mm, {"name": "group-mismatch", "spaceId": "96c400c9-ed65-40e1-bd11-b656e4dacbe4"})
         assert raised.value.code == "unavailable"
         assert app_mm.space_ids() == set()
         assert app_mm.tailnet_ids() == set()
@@ -260,18 +270,18 @@ def test_root_and_child_topology_with_explicit_directory_uuid_persistence(
     registry = FakeOrgRegistryBackend()
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
-        root = ipc_org_create(app, {"org": "group-root"})
+        root = ipc_org_create(app, {"name": "group-root", "spaceId": "8ffeb58b-62a3-48f3-a786-ae85005ad149"})
         root_id = root["spaceId"]
         assert uuid.UUID(root_id).version == 4
         assert root_id in app.tailnet_ids()
         assert root_id in registry.orgs
         assert registry.orgs[root_id]["type"] == "group"
 
-        child = ipc_org_create(app, {"org": "group-child", "parent": "group-root"})
+        child = ipc_org_create(app, {"name": "group-child", "spaceId": "3f47332b-59d3-4079-8016-f8575dca2ef3", "parent": "group-8ffeb58b-62a3-48f3-a786-ae85005ad149"})
         child_id = child["spaceId"]
         assert uuid.UUID(child_id).version == 4
         assert child_id != root_id
-        assert child["parent"] == "group-root"
+        assert child["parent"] == "group-8ffeb58b-62a3-48f3-a786-ae85005ad149"
         assert child["parentSpaceId"] == root_id
         assert child["tailnetId"] == root_id
         assert app.tailnet_ids() == {root_id}
@@ -286,7 +296,7 @@ def test_root_and_child_topology_with_explicit_directory_uuid_persistence(
         assert child_meta["tailnetId"] == root_id
 
         with pytest.raises(OrgFsError) as bad_sid:
-            app._runtime.facade.create_space("group-bad", space_id="not-a-uuid")
+            app._runtime.facade.create_space("group-4799942e-1982-4027-826c-653dd1a2071b", space_id="not-a-uuid")
         assert bad_sid.value.code == "invalid-argument"
 
         state_dir = app.state_dir
@@ -317,8 +327,8 @@ def test_ordinary_group_claims_run_off_turn_and_keep_ordinary_topology(
     )
     caller_thread = threading.get_ident()
     try:
-        first = ipc_org_create(app, {"org": "group-alpha"})
-        second = ipc_org_create(app, {"org": "group-beta"})
+        first = ipc_org_create(app, {"name": "group-alpha", "spaceId": "19e2b10b-48ef-4d3d-bd37-890056fd3c2f"})
+        second = ipc_org_create(app, {"name": "group-beta", "spaceId": "faa28add-3bee-49c9-9931-5d7e2a88a1c3"})
         assert first["spaceId"] != second["spaceId"]
         assert len(registry.calls) == 2
         assert all(call["org_type"] == "group" for call in registry.calls)
@@ -338,7 +348,7 @@ def test_previously_completed_root_is_preserved_without_auto_registration(
         isolated_unclaimed_fixture=True,
     )
     try:
-        legacy = ipc_org_create(app, {"org": "group-legacy-root"})
+        legacy = ipc_org_create(app, {"name": "group-legacy-root", "spaceId": "f4f3a7e5-fefa-4452-8e24-5f7f88b8bc6f"})
         legacy_id = legacy["spaceId"]
 
         unavailable_registry = FakeOrgRegistryBackend(
@@ -346,19 +356,19 @@ def test_previously_completed_root_is_preserved_without_auto_registration(
         )
         app._org_registry_claim_port = unavailable_registry
 
-        repeated = ipc_org_create(app, {"org": "group-legacy-root"})
+        repeated = ipc_org_create(app, {"name": "group-legacy-root", "spaceId": "f4f3a7e5-fefa-4452-8e24-5f7f88b8bc6f"})
         assert repeated["spaceId"] == legacy_id
         assert repeated["existed"] is True
         assert unavailable_registry.calls == []
 
         with pytest.raises(DaemonRequestError) as unverified_collision:
-            claim_and_create_default_org(app, "group-legacy-root")
+            _claim_default(app, "group-legacy-root", "f4f3a7e5-fefa-4452-8e24-5f7f88b8bc6f")
         assert unverified_collision.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert unavailable_registry.calls == []
         assert legacy_id in app.space_ids()
 
-        verified_existing = claim_and_create_default_org(
-            app, "group-legacy-root", verified_default_org_id=legacy_id
+        verified_existing = _claim_default(
+            app, "group-legacy-root", "f4f3a7e5-fefa-4452-8e24-5f7f88b8bc6f", verified_default_org_id=legacy_id
         )
         assert verified_existing.status == "created"
         assert verified_existing.org_id == legacy_id
@@ -385,7 +395,7 @@ def test_claim_transport_auth_and_payload_failures_stop_before_allocation(
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_create(app, {"org": "group-failing"})
+            ipc_org_create(app, {"name": "group-failing", "spaceId": "e9778982-89fc-4cdf-8905-277826cddbbc"})
         assert raised.value.code == expected_code
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
@@ -401,22 +411,24 @@ def test_direct_service_default_seam_and_resume_after_directory_creation_without
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         svc = _direct_service(app, registry_claim=registry)
-        outcome = create_default_org(svc, "group-personal")
+        outcome = create_default_org(svc, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert outcome.status == "created"
+        assert outcome.created["name"] == "我的个人组织"
+        assert app._runtime.facade.space_meta(outcome.org_id)["orgName"] == outcome.created["name"]
         assert outcome.org_id in app.space_ids()
         assert outcome.org_id in app.tailnet_ids()
         assert len(registry.calls) == 1
 
-        existing_uuid = canonical_uuid4()
-        app._runtime.facade.create_space("group-partial", space_id=existing_uuid)
+        existing_uuid = "d1db1822-a596-417e-8770-be99f7fe33b3"
+        app._runtime.facade.create_space("group-d1db1822-a596-417e-8770-be99f7fe33b3", space_id=existing_uuid)
         begin_org_create(
             app.mobe_home,
-            org="group-partial",
+            org="group-d1db1822-a596-417e-8770-be99f7fe33b3",
             node_id=app.node_id,
             owner=f"user:{app.owner}",
             started_at="2026-12-14T00:00:00+00:00",
         )
-        resumed = svc.create("group-partial")
+        resumed = svc.create("group-d1db1822-a596-417e-8770-be99f7fe33b3")
         assert resumed["spaceId"] == existing_uuid
         assert len(registry.calls) == 1
     finally:
@@ -436,7 +448,7 @@ def test_network_isolated_oidc_app_fails_claim_before_allocation(
     )
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_create(app, {"org": "group-isolated"})
+            ipc_org_create(app, {"name": "group-isolated", "spaceId": "5395c275-c1fb-4da7-8101-86bab2a0e7aa"})
         assert raised.value.code == "unavailable"
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
@@ -499,19 +511,19 @@ def test_app_composition_seam_wires_real_http_registry_claim_for_group_and_defau
                     registry_claim_factory=org_registry_claim_factory,
                 )
 
-            winner = claim_and_create_default_org_for_app(app_a, "group-personal")
+            winner = claim_and_create_default_org_for_app(app_a, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
             assert winner.status == "created"
             assert winner.org_id in app_a.space_ids()
             assert winner.org_id in app_a.tailnet_ids()
 
-            loser = app_b.org_request_admission.claim_and_create_default_org("group-personal")
+            loser = app_b.org_request_admission.claim_and_create_default_org("group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
             assert loser.status == "existing_default"
             assert loser.org_id == winner.org_id
             assert loser.created is None
             assert app_b.space_ids() == set()
             assert app_b.tailnet_ids() == set()
 
-            group_org = ipc_org_create(app_a, {"org": "group-team"})
+            group_org = ipc_org_create(app_a, {"name": "group-team", "spaceId": "8c645216-e85f-4e8e-8d36-a4664c2db664"})
             assert group_org["spaceId"] in server.state.orgs_by_id
             assert server.state.orgs_by_id[group_org["spaceId"]]["type"] == "group"
         finally:
@@ -569,14 +581,14 @@ def test_production_daemon_application_refuses_fresh_root_and_child_on_missing_w
         assert app.user_issuer == ""
 
         with pytest.raises(DaemonRequestError) as root_denied:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-prod-root"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-prod-root", "spaceId": "fc302329-e75f-4d3e-876d-d7514d02fa8e"})
         assert root_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         group_spaces = [
             s for s in app._require_orgfs_runtime().facade.spaces() if s.name.startswith("group-")
         ]
         assert group_spaces == []
         assert set(app._forwarding_supervisor.tailnets) == set()
-        assert org_create_intent(home, "group-prod-root") is None
+        assert org_create_intent(home, "group-fc302329-e75f-4d3e-876d-d7514d02fa8e") is None
 
         app.org_request_admission = OrgRequestAdmission(
             app,
@@ -585,7 +597,7 @@ def test_production_daemon_application_refuses_fresh_root_and_child_on_missing_w
             registry_claim_factory=None,
         )
         with pytest.raises(DaemonRequestError) as missing_factory:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-prod-root"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-prod-root", "spaceId": "fc302329-e75f-4d3e-876d-d7514d02fa8e"})
         assert missing_factory.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert [
             s for s in app._require_orgfs_runtime().facade.spaces() if s.name.startswith("group-")
@@ -595,7 +607,7 @@ def test_production_daemon_application_refuses_fresh_root_and_child_on_missing_w
         registry = FakeOrgRegistryBackend()
         app._org_registry_claim_port = registry
         created_root = METHOD_REGISTRY.invoke(
-            app, "org.create", {"org": "group-prod-root"}
+            app, "org.create", {"name": "group-prod-root", "spaceId": "fc302329-e75f-4d3e-876d-d7514d02fa8e"}
         )
         root_id = created_root["spaceId"]
         assert root_id in registry.orgs
@@ -606,16 +618,16 @@ def test_production_daemon_application_refuses_fresh_root_and_child_on_missing_w
             METHOD_REGISTRY.invoke(
                 app,
                 "org.create",
-                {"org": "group-prod-child", "parent": "group-prod-root"},
+                {"name": "group-prod-child", "spaceId": "20f24b39-5acd-416f-b8eb-470986ce9657", "parent": "group-fc302329-e75f-4d3e-876d-d7514d02fa8e"},
             )
         assert child_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         space_names = {s.name for s in app._require_orgfs_runtime().facade.spaces()}
-        assert "group-prod-child" not in space_names
+        assert "group-20f24b39-5acd-416f-b8eb-470986ce9657" not in space_names
         assert set(app._forwarding_supervisor.tailnets) == {root_id}
-        assert org_create_intent(home, "group-prod-child") is None
+        assert org_create_intent(home, "group-20f24b39-5acd-416f-b8eb-470986ce9657") is None
 
         completed_again = METHOD_REGISTRY.invoke(
-            app, "org.create", {"org": "group-prod-root"}
+            app, "org.create", {"name": "group-prod-root", "spaceId": "fc302329-e75f-4d3e-876d-d7514d02fa8e"}
         )
         assert completed_again["spaceId"] == root_id
         assert completed_again["existed"] is True
@@ -647,7 +659,7 @@ def test_ordinary_group_create_rejects_default_winner_without_local_allocation(
     app = IsolatedOrgApp(tmp_path, node_id="node-gw", registry_claim=_DefaultWinnerPort())
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-unexpected-winner"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-unexpected-winner", "spaceId": "92bc0a73-7af2-4f52-9087-ed589fda4862"})
         assert raised.value.code == "unavailable"
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
@@ -665,9 +677,9 @@ def test_normal_org_create_and_default_seam_preserve_reserved_uuid_when_port_dis
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         with pytest.raises(DaemonRequestError) as ambiguous:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-ambiguous"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-ambiguous", "spaceId": "46cdb098-e566-40de-9b0f-e762709c96bb"})
         assert ambiguous.value.code == "unavailable"
-        reserved = org_create_intent(app.mobe_home, "group-ambiguous")
+        reserved = org_create_intent(app.mobe_home, "group-46cdb098-e566-40de-9b0f-e762709c96bb")
         assert reserved is not None
         reserved_uuid = reserved["directorySpaceId"]
         assert isinstance(reserved_uuid, str)
@@ -677,21 +689,21 @@ def test_normal_org_create_and_default_seam_preserve_reserved_uuid_when_port_dis
 
         app._org_registry_claim_port = None
         with pytest.raises(DaemonRequestError) as missing_port:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-ambiguous"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-ambiguous", "spaceId": "46cdb098-e566-40de-9b0f-e762709c96bb"})
         assert missing_port.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-        still_reserved = org_create_intent(app.mobe_home, "group-ambiguous")
+        still_reserved = org_create_intent(app.mobe_home, "group-46cdb098-e566-40de-9b0f-e762709c96bb")
         assert still_reserved is not None
         assert still_reserved["directorySpaceId"] == reserved_uuid
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
 
         app._org_registry_claim_port = registry
-        resumed = METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-ambiguous"})
+        resumed = METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-ambiguous", "spaceId": "46cdb098-e566-40de-9b0f-e762709c96bb"})
         assert resumed["spaceId"] == reserved_uuid
         assert len(registry.orgs) == 1
         assert list(registry.orgs) == [reserved_uuid]
         assert [c["org_id"] for c in registry.calls] == [reserved_uuid, reserved_uuid]
-        assert org_create_intent(app.mobe_home, "group-ambiguous") is None
+        assert org_create_intent(app.mobe_home, "group-46cdb098-e566-40de-9b0f-e762709c96bb") is None
     finally:
         app.close()
 
@@ -702,22 +714,22 @@ def test_normal_org_create_and_default_seam_preserve_reserved_uuid_when_port_dis
     try:
         svc = _direct_service(app_default, registry_claim=default_registry)
         with pytest.raises(OrgNetworkError) as ambiguous_def:
-            create_default_org(svc, "group-personal")
+            create_default_org(svc, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert ambiguous_def.value.code == "unavailable"
-        def_intent = org_create_intent(app_default.mobe_home, "group-personal")
+        def_intent = org_create_intent(app_default.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert def_intent is not None
         def_uuid = def_intent["directorySpaceId"]
         assert isinstance(def_uuid, str)
 
         svc_no_port = _direct_service(app_default, registry_claim=None)
         with pytest.raises(OrgNetworkError) as missing_def_port:
-            create_default_org(svc_no_port, "group-personal")
+            create_default_org(svc_no_port, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert missing_def_port.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-        still_def = org_create_intent(app_default.mobe_home, "group-personal")
+        still_def = org_create_intent(app_default.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert still_def is not None
         assert still_def["directorySpaceId"] == def_uuid
 
-        recovered = create_default_org(svc, "group-personal")
+        recovered = create_default_org(svc, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert recovered.status == "created"
         assert recovered.org_id == def_uuid
         assert len(default_registry.orgs) == 1
@@ -735,9 +747,9 @@ def test_mismatched_claim_operation_cannot_claim_or_clear_reserved_uuid_and_orig
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         with pytest.raises(DaemonRequestError) as timed_out:
-            claim_and_create_default_org(app, "group-personal")
+            _claim_default(app, "group-personal", "b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert timed_out.value.code == "ORG_REGISTRY_UNAVAILABLE"
-        intent = org_create_intent(app.mobe_home, "group-personal")
+        intent = org_create_intent(app.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert intent is not None
         reserved_uuid = intent["directorySpaceId"]
         assert isinstance(reserved_uuid, str)
@@ -752,23 +764,23 @@ def test_mismatched_claim_operation_cannot_claim_or_clear_reserved_uuid_and_orig
         assert app.tailnet_ids() == set()
 
         with pytest.raises(DaemonRequestError) as mismatched_ordinary:
-            METHOD_REGISTRY.invoke(app, "org.create", {"org": "group-personal"})
+            METHOD_REGISTRY.invoke(app, "org.create", {"name": "group-personal", "spaceId": "b67d8d16-21f9-4927-b5ae-12d4e77637ee"})
         assert mismatched_ordinary.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert len(registry.calls) == 1
-        still_intent = org_create_intent(app.mobe_home, "group-personal")
+        still_intent = org_create_intent(app.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert still_intent is not None
         assert still_intent["directorySpaceId"] == reserved_uuid
         assert app.space_ids() == set()
         assert app.tailnet_ids() == set()
 
-        resumed = claim_and_create_default_org(app, "group-personal")
+        resumed = _claim_default(app, "group-personal", "b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert resumed.status == "created"
         assert resumed.org_id == reserved_uuid
         assert resumed.created is not None
         assert resumed.created["spaceId"] == reserved_uuid
         assert reserved_uuid in app.space_ids()
         assert reserved_uuid in app.tailnet_ids()
-        assert org_create_intent(app.mobe_home, "group-personal") is None
+        assert org_create_intent(app.mobe_home, "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee") is None
         assert len(registry.orgs) == 1
         assert [c["org_id"] for c in registry.calls] == [reserved_uuid, reserved_uuid]
         assert [c["org_type"] for c in registry.calls] == ["personal", "personal"]
@@ -779,24 +791,24 @@ def test_mismatched_claim_operation_cannot_claim_or_clear_reserved_uuid_and_orig
     app_group = IsolatedOrgApp(tmp_path, node_id="node-g", registry_claim=group_registry)
     try:
         with pytest.raises(DaemonRequestError) as group_timeout:
-            METHOD_REGISTRY.invoke(app_group, "org.create", {"org": "group-shared"})
+            METHOD_REGISTRY.invoke(app_group, "org.create", {"name": "group-shared", "spaceId": "60477651-cc1e-4dba-a816-928017be03e5"})
         assert group_timeout.value.code == "unavailable"
-        group_intent = org_create_intent(app_group.mobe_home, "group-shared")
+        group_intent = org_create_intent(app_group.mobe_home, "group-60477651-cc1e-4dba-a816-928017be03e5")
         assert group_intent is not None
         group_uuid = group_intent["directorySpaceId"]
         assert isinstance(group_uuid, str)
         assert len(group_registry.calls) == 1
 
         with pytest.raises(DaemonRequestError) as mismatched_default:
-            claim_and_create_default_org(app_group, "group-shared")
+            _claim_default(app_group, "group-shared", "60477651-cc1e-4dba-a816-928017be03e5")
         assert mismatched_default.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert len(group_registry.calls) == 1
-        still_group = org_create_intent(app_group.mobe_home, "group-shared")
+        still_group = org_create_intent(app_group.mobe_home, "group-60477651-cc1e-4dba-a816-928017be03e5")
         assert still_group is not None
         assert still_group["directorySpaceId"] == group_uuid
 
         resumed_group = METHOD_REGISTRY.invoke(
-            app_group, "org.create", {"org": "group-shared"}
+            app_group, "org.create", {"name": "group-shared", "spaceId": "60477651-cc1e-4dba-a816-928017be03e5"}
         )
         assert resumed_group["spaceId"] == group_uuid
         assert len(group_registry.orgs) == 1
@@ -814,31 +826,31 @@ def test_default_seam_fails_closed_on_same_name_unrelated_dir_and_accepts_verifi
     app = IsolatedOrgApp(tmp_path, node_id="node-a", registry_claim=registry)
     try:
         group_created = METHOD_REGISTRY.invoke(
-            app, "org.create", {"org": "group-personal"}
+            app, "org.create", {"name": "group-personal", "spaceId": "b67d8d16-21f9-4927-b5ae-12d4e77637ee"}
         )
         group_id = group_created["spaceId"]
         assert len(registry.calls) == 1
         assert registry.orgs[group_id]["type"] == "group"
 
         with pytest.raises(DaemonRequestError) as name_collision:
-            claim_and_create_default_org(app, "group-personal")
+            _claim_default(app, "group-personal", "b67d8d16-21f9-4927-b5ae-12d4e77637ee")
         assert name_collision.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert len(registry.calls) == 1
 
         unrelated_winner = canonical_uuid4()
         with pytest.raises(DaemonRequestError) as uuid_mismatch:
-            claim_and_create_default_org(
+            _claim_default(
                 app,
                 "group-personal",
-                verified_default_org_id=unrelated_winner,
+                "b67d8d16-21f9-4927-b5ae-12d4e77637ee", verified_default_org_id=unrelated_winner,
             )
         assert uuid_mismatch.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert len(registry.calls) == 1
         assert group_id in app.space_ids()
-        assert "group-personal" in {s.name for s in app._runtime.facade.spaces()}
+        assert "group-b67d8d16-21f9-4927-b5ae-12d4e77637ee" in {s.name for s in app._runtime.facade.spaces()}
 
         replayed_ordinary = METHOD_REGISTRY.invoke(
-            app, "org.create", {"org": "group-personal"}
+            app, "org.create", {"name": "group-personal", "spaceId": "b67d8d16-21f9-4927-b5ae-12d4e77637ee"}
         )
         assert replayed_ordinary["spaceId"] == group_id
         assert replayed_ordinary["existed"] is True
@@ -848,20 +860,20 @@ def test_default_seam_fails_closed_on_same_name_unrelated_dir_and_accepts_verifi
 
     app_verified = IsolatedOrgApp(tmp_path, node_id="node-v", registry_claim=registry)
     try:
-        default_created = claim_and_create_default_org(app_verified, "group-home-default")
+        default_created = _claim_default(app_verified, "group-home-default", "04b8d87b-1363-4871-a2ed-af541fc6ac25")
         assert default_created.status == "created"
         default_id = default_created.org_id
         calls_after_create = len(registry.calls)
 
         with pytest.raises(DaemonRequestError) as unverified_again:
-            claim_and_create_default_org(app_verified, "group-home-default")
+            _claim_default(app_verified, "group-home-default", "04b8d87b-1363-4871-a2ed-af541fc6ac25")
         assert unverified_again.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert len(registry.calls) == calls_after_create
 
-        verified_same_name = claim_and_create_default_org(
+        verified_same_name = _claim_default(
             app_verified,
             "group-home-default",
-            verified_default_org_id=default_id,
+            "04b8d87b-1363-4871-a2ed-af541fc6ac25", verified_default_org_id=default_id,
         )
         assert verified_same_name.status == "created"
         assert verified_same_name.org_id == default_id
@@ -869,15 +881,15 @@ def test_default_seam_fails_closed_on_same_name_unrelated_dir_and_accepts_verifi
         assert verified_same_name.created["existed"] is True
         assert len(registry.calls) == calls_after_create
 
-        verified_different_requested_name = claim_and_create_default_org(
+        verified_different_requested_name = _claim_default(
             app_verified,
             "group-personal",
-            verified_default_org_id=default_id,
+            "b67d8d16-21f9-4927-b5ae-12d4e77637ee", verified_default_org_id=default_id,
         )
         assert verified_different_requested_name.status == "created"
         assert verified_different_requested_name.org_id == default_id
         assert verified_different_requested_name.created is not None
-        assert verified_different_requested_name.created["org"] == "group-home-default"
+        assert verified_different_requested_name.created["org"] == "group-04b8d87b-1363-4871-a2ed-af541fc6ac25"
         assert len(registry.calls) == calls_after_create
     finally:
         app_verified.close()
@@ -888,7 +900,6 @@ def test_default_claim_login_classifies_only_typed_registry_failure(tmp_path, mo
     from contextlib import contextmanager
 
     from mobe.core.app.application.onboarding.first_login.completion import FirstLoginRun
-    from mobe.core.domain.cells.kinds.org.network import ipc
     from tests.daemon.identity.org_registry.support import (
         FakeBetterAuthOrgRegistryServer,
         make_registry_claim_port,
@@ -908,12 +919,14 @@ def test_default_claim_login_classifies_only_typed_registry_failure(tmp_path, mo
                         raise OrgNetworkError("unavailable", "local lock failure", {"leg": "org-registry-claim"})
                     yield
 
-                monkeypatch.setattr(ipc, "create_operation_lock", fail_local_lock)
+                from mobe.core.domain.cells.kinds.org.network.create import handler as create_handler
+
+                monkeypatch.setattr(create_handler, "create_operation_lock", fail_local_lock)
             operation = {"operationId": "synthetic-login", "state": "authenticated"}
             run = FirstLoginRun(operation)
             run.freeze(operation)
             with pytest.raises(DaemonRequestError) as raised:
-                claim_and_create_default_org(app, "group-default")
+                _claim_default(app, "group-default", "a26d3f45-1620-4c94-8e33-234a48b5af2f")
             run.stop(raised.value.code)
             reply = run.answer()["operation"]
             assert reply["state"] == "authenticated"
@@ -923,7 +936,7 @@ def test_default_claim_login_classifies_only_typed_registry_failure(tmp_path, mo
             assert "no such table" not in str(raised.value)
             if failure == "registry-500":
                 assert len(server.state.claim_requests) == 1
-                assert org_create_intent(app.mobe_home, "group-default") is not None
+                assert org_create_intent(app.mobe_home, "group-a26d3f45-1620-4c94-8e33-234a48b5af2f") is not None
                 assert reply["completion"]["failure"] == {
                     "code": "ORG_REGISTRY_UNAVAILABLE",
                     "message": "organization discovery could not complete after sign-in",

@@ -369,6 +369,28 @@ def _log_entries(app: DaemonApplication) -> list[dict[str, Any]]:
     ]
 
 
+def test_named_members_settle_two_distinct_readiness_keys(own_daemon_application, tmp_path):
+    app = own_daemon_application(_app(tmp_path, []))
+    supervisor = ManagedHarnessRuntime(_Launcher(), failure_budget=3)
+    app._harnesses = supervisor
+    for member in ("author", "editor"):
+        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", True, member=member))
+    app._restore_harnesses()
+    _tick(app, _SupervisorRuntime(supervisor))
+    assert set(app._readiness_reports) == {"pi:author", "pi:editor"}
+    assert app._readiness_expected == frozenset(app._readiness_reports)
+    assert app.handle("ping", {})["phase"] == "reconciled"
+
+
+def test_failure_alarm_resolves_the_exact_named_launch(own_daemon_application, tmp_path):
+    app = own_daemon_application(_app(tmp_path, []))
+    for member in ("author", "editor"):
+        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "desk", True, member=member))
+    assert app._failed_harness_spec("pi:editor").member == "editor"
+    assert app._failed_harness_spec("pi:desk") is None
+    assert app._failed_harness_spec("codex:editor") is None
+
+
 def test_readiness_boundary_excludes_connector_internals(
     own_daemon_application, tmp_path: Path
 ) -> None:

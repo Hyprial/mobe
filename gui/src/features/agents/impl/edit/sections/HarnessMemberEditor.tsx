@@ -1,11 +1,12 @@
 /**
  * Decision record (GUI rework P2, 2026-12-09; P2-plan §1.2, §3.4, §4.1-2):
  * - One harness member in a dialog: harness, model, and a read-only runtime block (state and allow / deny counts).
- * - The binding ports enable the model ID input and the fixed harness and mode selections.
+ * - A selection changes only the member draft until the existing binding workflow publishes it.
  * - Permission rules are shown, never edited. The owner's user agent cannot remove or change its harness members.
  */
 import { useId } from 'react';
-import { Dialog, Field, Notice, Select, type DialogAction } from '../../../../../components/primitives';
+import { Dialog, Notice, Select, type DialogAction } from '../../../../../components/primitives';
+import { ModelPicker } from '../model/ModelPicker';
 import {
   HARNESS_KINDS,
   RUNTIME_LABEL,
@@ -22,7 +23,7 @@ type HarnessEditor = Extract<AgentEditEditor, { kind: 'harness' }>;
 export interface HarnessMemberEditorProps {
   readonly editor: HarnessEditor;
   readonly readOnlyStructure: boolean;
-  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor'>;
+  readonly actions: Pick<AgentEditActions, 'onSetHarnessKind' | 'onSetModel' | 'onSetModelMode' | 'onRemoveMember' | 'onCloseEditor' | 'readModelChoices' | 'onOpenDevice'>;
 }
 
 function ruleText(allow: number, deny: number): string {
@@ -78,17 +79,15 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
             />
           </>
         ) : null}
-        {setModel ? (
-          <Field label="模型 ID" htmlFor={`${id}-model`} required>
-            <input
-              id={`${id}-model`}
-              type="text"
-              value={editor.model ?? ''}
-              autoComplete="off"
-              disabled={harness === ''}
-              onChange={(event) => setModel(editor.ref, event.target.value)}
-            />
-          </Field>
+        {setModel && harness ? (
+          <ModelPicker
+            key={`${editor.ref}:${harness}`}
+            harness={harness}
+            current={editor.model ?? ''}
+            read={actions.readModelChoices}
+            onPick={(value) => setModel(editor.ref, value)}
+            onConfigure={actions.onOpenDevice}
+          />
         ) : (
           <>
             <label className="agent-edit__label" htmlFor={`${id}-model`}>模型</label>

@@ -69,6 +69,8 @@ import {
 
 旧 token（`--ink`、`--paper`、`--line`、`--green`、`--btn-*` 等）已退役。2026-11-11 起主题文件之外不再写颜色、阴影或字体族字面量，`tokens.css` 之外不写 z-index 字面量；前者由 `theme-contract` 测试强制，体系外的值由 [提示性检查](refactoring-ui-advisory.zh-CN.md) 提醒。
 
+[`tokens.css`](../src/styles/tokens.css) 让布局容器可收缩，正文默认允许连续字符串在任意位置换行。错误详情和需要复制的链接保留完整文本。固定为单行的槽位使用下方的 TruncatedText。
+
 ## 3. Primitives
 
 Primitive 样式主要在 [`src/styles/primitives.css`](../src/styles/primitives.css)。Button/Card 的基础样式由 [`src/styles/shadcn.css`](../src/styles/shadcn.css) 生成，复用现有 `--ui-*` token；图标、spinner、StatusCard 及其他组件样式仍在 primitives.css。组件行为测试在 [`tests/primitives.test.tsx`](../tests/primitives.test.tsx)，shadcn 适配回归见 [`tests/shadcn-example.test.tsx`](../tests/shadcn-example.test.tsx)。
@@ -412,6 +414,14 @@ if (view.status === 'error') {
 用途：承接可选的补充解释。`<Tooltip content>{trigger}</Tooltip>` 包裹任意触发元素；`<InfoTip content label />` 渲染 22px 信息按钮。hover 与 focus 显示，Escape、blur、mouseleave 隐藏，触屏点击 InfoTip 切换；内容常驻 DOM（`hidden` 切换），触发元素以 `aria-describedby` 关联。
 
 何时使用：只放可选的补充解释。错误、状态、操作结果以及完成操作所必需的信息必须直接显示在页面上，不放入 Tooltip。
+
+### 3.10c TruncatedText
+
+[`TruncatedText`](../src/components/primitives/Controls.tsx) 用于组织切换、对话标题、引用、列表行等单行槽位。传入完整文字或带高亮的文字片段。组件用 CSS 显示省略号，保留原文作为可访问内容和 `title`。按钮另有操作名称时，用 `aria-description` 或 `aria-describedby` 关联完整文字。
+
+`ListRow` 的标题和副标题已使用此组件。当前设备标记等固定内容放在 `titleSuffix`，操作放在 `trailing`。原生标题需要保留标签时可配合 `ui-truncate` 和完整 `title`。
+
+构建 GUI 后运行 `npm --prefix gui run test:long-text`。该检查通过会话 host 和 Contract Mock 在 Chrome 中检查页面、滚动容器、文字、弹层和操作按钮。
 
 ### 3.11 类型与工具
 

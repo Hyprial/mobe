@@ -56,6 +56,7 @@ from tests.support.tailnet_membership import (
     confirm_ipc_removal,
     key,
 )
+from tests.support.org_keys import create_params, org_key
 
 ALICE_OWNER = "alice@example.com"
 BOB_OWNER = "bob@example.com"
@@ -160,20 +161,20 @@ def test_owner_org_cell_actor_writes_and_updates_org_cell_roster(tmp_path: Path)
         device_uid=ALICE_DEVICE_UID,
     )
     try:
-        created = ipc_org_create(app, {"org": "group-acme"})
+        created = ipc_org_create(app, create_params(org_key("acme")))
         space_id = created["spaceId"]
 
         registry = org_cell_actors(app)
         assert isinstance(registry, OrgCellActorRegistry)
-        actor = registry.for_org("group-acme")
+        actor = registry.for_org(org_key("acme"))
         snapshot = actor.snapshot()
-        assert snapshot.org == "group-acme"
+        assert snapshot.org == org_key("acme")
         assert snapshot.role == "owner"
         assert snapshot.writable is True
         assert snapshot.retired is False
 
         engine_host = app._actor_hosts.host_for("org-cell")
-        assert engine_host.find("org-cell", "group-acme") is not None
+        assert engine_host.find("org-cell", org_key("acme")) is not None
 
         runtime = cell_runtime(app)
         assert runtime is not None
@@ -181,7 +182,7 @@ def test_owner_org_cell_actor_writes_and_updates_org_cell_roster(tmp_path: Path)
         cell = runtime.lookup(cell_id)
         assert cell is not None
         assert cell.kind == "org"
-        assert cell.scope.org == "group-acme"
+        assert cell.scope.org == org_key("acme")
         assert cell.param("org.members")[f"u.{ALICE_UID}"]["username"] == ALICE_OWNER
 
         updated = actor.upsert_member(
@@ -217,7 +218,7 @@ def test_owner_org_cell_actor_writes_and_updates_org_cell_roster(tmp_path: Path)
         removed = confirm_ipc_removal(
             ipc_org_remove,
             app,
-            {"org": "group-acme", "user": f"user:{BOB_OWNER}"},
+            {"org": org_key("acme"), "user": f"user:{BOB_OWNER}"},
         )
         assert removed["phase"] == "complete"
         after_remove = runtime.lookup(cell_id)
@@ -236,10 +237,10 @@ def test_owner_roster_keys_survive_reopen_and_n1_seed(tmp_path: Path) -> None:
         device_uid=ALICE_DEVICE_UID,
     )
     try:
-        created = ipc_org_create(app, {"org": "group-acme"})
+        created = ipc_org_create(app, create_params(org_key("acme")))
         master = key("master-bob")
         server = key("server-bob")
-        org_cell_actors(app).for_org("group-acme").upsert_member(
+        org_cell_actors(app).for_org(org_key("acme")).upsert_member(
             OrgMemberWrite(
                 uid_ref=f"u.{BOB_UID}",
                 username=BOB_OWNER,
@@ -296,13 +297,13 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
         sidecar=alice_app._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        space_id = ipc_org_create(alice_app, {"org": "group-acme"})["spaceId"]
-        invited = ipc_org_invite(alice_app, {"org": "group-acme"})
+        space_id = ipc_org_create(alice_app, create_params(org_key("acme")))["spaceId"]
+        invited = ipc_org_invite(alice_app, {"org": org_key("acme")})
 
         link_replicas(alice_app, bob_app)
 
         joined = ipc_org_join(bob_app, {"link": invited["link"]})
-        assert joined["org"] == "group-acme"
+        assert joined["org"] == org_key("acme")
         bob_device = f"directory/devices/{BOB_OWNER}/node-b.json"
         assert alice_app._runtime.facade.document_authors(space_id, bob_device) == (
             f"user:{BOB_OWNER}",
@@ -310,7 +311,7 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
 
         bob_actors = org_cell_actors(bob_app)
         assert bob_actors is not None
-        bob_actor = bob_actors.for_org("group-acme")
+        bob_actor = bob_actors.for_org(org_key("acme"))
         snapshot = bob_actor.snapshot()
         assert snapshot.role == "member"
         assert snapshot.writable is False
@@ -354,11 +355,11 @@ def test_member_machine_org_cell_actor_is_readonly_and_does_not_hold_cells_for_o
         leave_outcome = process_leave_requests_for_app(bob_app)
         assert leave_outcome == {"processed": [], "skipped": []}
 
-        left = confirm_ipc_removal(ipc_org_leave, bob_app, {"org": "group-acme"})
+        left = confirm_ipc_removal(ipc_org_leave, bob_app, {"org": org_key("acme")})
         assert left["phase"] == "complete"
-        assert discarded == ["group-acme"]
-        assert "group-acme" not in bob_actors.snapshots()
-        assert bob_app._actor_hosts.host_for("org-cell").find("org-cell", "group-acme") is None
+        assert discarded == [org_key("acme")]
+        assert org_key("acme") not in bob_actors.snapshots()
+        assert bob_app._actor_hosts.host_for("org-cell").find("org-cell", org_key("acme")) is None
         assert [row["org"] for row in ipc_org_list(bob_app, {})["orgs"]] == []
     finally:
         bob_app.close()
@@ -378,8 +379,8 @@ def joined_org(tmp_path: Path):
         sidecar=alice_app._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        org = "group-acme"
-        space_id = ipc_org_create(alice_app, {"org": org})["spaceId"]
+        org = org_key("acme")
+        space_id = ipc_org_create(alice_app, create_params(org))["spaceId"]
         link = ipc_org_invite(alice_app, {"org": org})["link"]
         link_replicas(alice_app, bob_app)
         ipc_org_join(bob_app, {"link": link})
@@ -548,10 +549,10 @@ def test_roster_uses_active_directory_members(joined_org, monkeypatch: pytest.Mo
 
 def test_roster_reads_bound_space_when_another_space_has_the_same_name() -> None:
     fs = LocalOrgFs(author=f"user:{ALICE_OWNER}")
-    org = "group-acme"
+    org = org_key("acme")
     other = fs.create_space(org)
     fs.invite(other.space_id, f"user:{BOB_OWNER}")
-    bound = fs.create_space(org)
+    bound = fs.create_space(org, space_id=org.removeprefix("group-"))
     carol_ref = f"u.{uid_for('user:carol@example.com')}"
     fs.invite(bound.space_id, f"user:{carol_ref}")
     app = SimpleNamespace(_require_orgfs_runtime=lambda: SimpleNamespace(facade=fs))
@@ -574,8 +575,8 @@ def test_roster_maps_only_the_committed_legacy_local_owner(tmp_path: Path) -> No
             "homeAccount": {"owner": ALICE_OWNER, "userId": ALICE_UID, "issuer": app.user_issuer},
             "username": BOB_OWNER,
         })
-        org = "group-acme"
-        space_id = ipc_org_create(app, {"org": org})["spaceId"]
+        org = org_key("acme")
+        space_id = ipc_org_create(app, create_params(org))["spaceId"]
         fs = app._runtime.facade
         fs.invite(space_id, f"user:u.{ALICE_UID}", "ro")
         fs.invite(space_id, f"user:{BOB_OWNER}", "ro")
@@ -660,18 +661,18 @@ def test_actor_registry_never_retains_unknown_or_foreign_orgs(tmp_path: Path) ->
     )
     try:
         with pytest.raises(DaemonRequestError) as raised:
-            ipc_org_network(app, {"org": "group-missing"})
+            ipc_org_network(app, {"org": org_key("missing")})
         assert raised.value.code == "unknown-space"
         actors = ensure_org_cell_actors(app)
         assert actors.snapshots() == {}
-        assert app._actor_hosts.host_for("org-cell").find("org-cell", "group-missing") is None
+        assert app._actor_hosts.host_for("org-cell").find("org-cell", org_key("missing")) is None
     finally:
         app.close()
 
 
 @pytest.mark.parametrize("concurrency", ["solo", "borrowed", "queued", "accepted-after-timeout", "budget-exhausted"])
 def test_unknown_network_retires_only_its_own_native_tail(tmp_path, monkeypatch, concurrency):
-    org = "group-missing"
+    org = org_key("missing")
     app = _OrgApp(tmp_path, owner=ALICE_OWNER, user_id=ALICE_UID, node_id="node-a", device_uid=ALICE_DEVICE_UID)
     registry = ensure_org_cell_actors(app)
     host = app._actor_hosts.host_for("org-cell")

@@ -32,7 +32,6 @@ from mobe.identity import (
     BlockAgentCommand,
     ClearRestoreDispositionCommand,
     CreateAgentCommand,
-    CreateTransferHostedAgentCommand,
     DestroyAgentCommand,
     SettleAgentDestroyCommand,
     SetHarnessArgsCommand,
@@ -81,9 +80,7 @@ def harness_launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjectio
         command=spec.command,
         turn_timeout_seconds=spec.turn_timeout_seconds,
         idle_timeout_seconds=spec.idle_timeout_seconds,
-        containerized=spec.containerized,
         pinned_owner=spec.pinned_owner,
-        container_image=spec.container_image,
         model_provider=spec.model_provider,
         model=spec.model,
         member=spec.member,
@@ -225,22 +222,6 @@ class AgentDirectoryFacade:
             preferred_harness=preferred_harness,
         )
         event = self._domains.call_agent(command, AgentMutationCompleted)
-        assert event.agent is not None
-        return _agent(event.agent)
-
-    def create_transfer_hosted(
-        self, actor: str, *, pinned_owner: str, cwd: str | None = None,
-        harness_args: object = None, preferred_harness: str | None = None,
-    ) -> Agent:
-        event = self._domains.call_agent(
-            CreateTransferHostedAgentCommand(
-                correlation_id=f"agent-command:transfer-hosted:{uuid.uuid4().hex}",
-                name=actor, pinned_owner=pinned_owner, cwd=cwd,
-                harness_args=_harness_pairs(harness_args),
-                preferred_harness=preferred_harness,
-            ),
-            AgentMutationCompleted,
-        )
         assert event.agent is not None
         return _agent(event.agent)
 
@@ -707,6 +688,17 @@ class AgentIdentityProjectionView(AgentIdentityProjectionPort):
 
     def binding_key(self, actor: str) -> tuple[int, str | None, str | None, str | None]:
         return self._agent.read_binding_key(actor)
+
+    def launch_cell_member(self, spec: HarnessLaunchSpec) -> tuple[str, str] | None:
+        from mobe.core.app.composition.cells.reconcile import launch_member_name
+
+        owner = self._agent.read_agent(spec.name)
+        if owner is None or owner.actor != spec.name:
+            return None
+        cell_id = owner.cell_id
+        if cell_id is None:
+            return None
+        return cell_id, launch_member_name(owner, spec)
 
     def actor_name(self, actor: str) -> str | None:
         projection = self._agent.read_agent(actor)

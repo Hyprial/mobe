@@ -21,6 +21,7 @@
  *   result is unknown until it is dismissed. A direct chat may send again after an unknown result; its old key is
  *   settled by lookup, never by a resend.
  */
+import type { RecapDraft } from '../../chat-channels';
 import type { AvatarSubject } from '../../../components/avatar';
 import type { ConversationMessage } from '../../../state/gui-view-model';
 import type { OperationStatus } from '../../../state/operation-lifecycle';
@@ -44,6 +45,7 @@ export type ChatMembership = 'member' | 'not-member' | 'removed' | null;
 export interface ChatComposerModel {
   readonly placeholder: string;
   readonly draft: string;
+  readonly recapDraft?: RecapDraft;
   readonly capability: 'ready' | 'readonly';
   readonly sending: boolean;
   readonly blocked: boolean;
@@ -83,6 +85,7 @@ export interface ChatActions extends RecapActions {
   readonly onCreateAssistant?: (task: 'todo' | 'packing') => void;
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onDraftChange: (draft: string) => void;
+  readonly onRecapDraftChange?: (draft: RecapDraft) => void;
   readonly onLoadOlder?: () => void;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
@@ -117,6 +120,7 @@ export interface ChatModelInput {
   readonly history?: ChatHistoryInput;
   readonly composer?: 'ready' | 'readonly';
   readonly draft?: string;
+  readonly recapDraft?: RecapDraft;
   readonly membership?: ChatMembership;
   readonly operation?: { readonly status: OperationStatus; readonly error?: string };
   readonly recovery?: { readonly notice: string } | null;
@@ -200,6 +204,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     composer: {
       placeholder: placeholderOf(subject),
       draft: input.draft ?? '',
+      recapDraft: input.recapDraft,
       capability,
       sending: outgoing?.status === 'pending',
       blocked: input.recovery != null || outgoing?.status === 'pending' || (subject?.kind === 'group' && outgoing?.status === 'unknown'),
@@ -211,7 +216,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     outgoing,
     recovery: input.recovery ?? null,
     focusMessageId: subject ? input.focusMessageId ?? null : null,
-    suggestions: capability === 'ready' && subject?.kind === 'direct' && history?.status === 'new'
+    suggestions: capability === 'ready' && subject?.kind === 'direct' && subject.avatar.kind === 'agent' && history?.status === 'new'
       ? DIRECT_STARTERS : [],
   };
 }

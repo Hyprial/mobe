@@ -55,7 +55,7 @@
 | KP-046 | B6 基线的本地 HTTP 夹具返回空响应 | 待核实 |
 | KP-047 | agent teleport 首版不做对端认证，依赖尚未实现的 Zenoh ACL | 不修（首版，Allen 2026-11-12）；后续由 Zenoh ACL 拦截；核实 2026-12-14 |
 | KP-048 | OrgFS 定时同步的 Zenoh 查询导致 pytest worker 原生崩溃 | 待核实 |
-| KP-049 | GUI 自动升级只有状态查询，暂无配置入口 | 登记，待确认升级旅程；核实 2026-12-14 |
+| KP-049 | GUI 自动升级只有状态查询，暂无配置入口 | 已修复（#935、#939，2026-12-15） |
 | KP-050 | macOS 上 Playwright 缓存脚本的 Linux 测试失败 | 保留 Linux CI 配置，待跨平台核验；核实 2026-12-14 |
 | KP-051 | adapter 旧 CLI 测试直接构造空 Typer 入口 | 已过时（绑定测试已退役，归档 #3119） |
 | KP-052 | GUI 创建页的 provider 范围不等于完整启动组合 | 已过时（旧创建页已删除，#569） |
@@ -163,7 +163,7 @@
 | KP-157 | 加入 OrgFS 空间时，供给方信任加入者自报的作者 | 待加入与身份负责人决定；核实 2026-12-14 |
 | KP-158 | GUI 回收站列表只显示默认上限内的条目 | 已过时（旧回收站入口已删除，#532） |
 | KP-159 | 一个对端被分区时，重启的节点连不上其他对端（不属于 OrgFS 改动） | 待核实 |
-| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 待核实 |
+| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 已修复侧车积压时的重启失败（dev 未发布，#903 GUI44） |
 | KP-161 | `org invite` 返回 `USER_DELIVERY_TIMEOUT` 但成员已经加入（不属于 OrgFS 改动） | 已过时（邀请改为签发链接，#527） |
 | KP-162 | 本机 IPC 请求超过 8 MiB 时直接断开，不回错误（不属于 OrgFS 改动） | 待查；核实 2026-12-14 |
 | KP-163 | 离开组织的请求在等待 owner 确认时没有日志（不属于 OrgFS 改动） | 已过时（离开确认流程已替换，#631） |
@@ -198,7 +198,7 @@
 | KP-196 | PAC 迁移测试读取活跃日志时可能读到半行 JSONL | 待修（重跑失败分片，core-restructure 跟进）；核实 2026-12-14 |
 | KP-197 | 显式加入已写目录但 ACL 加入失败时，同一邀请链接无法补齐 | 已修复（v0.5.5.5，#304） |
 | KP-198 | 状态 IPC 投影测试偶发超过 0.5 秒门限 | 待核实 |
-| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 待核实 |
+| KP-199 | tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`，断言期望 `UNKNOWN` | 已修复（测试，unreleased (dev)） |
 | KP-202 | 转发的 `workflow.complete` 拒绝结果缺少结构化诊断 | 延后（D8 的准入归位保留现有结果格式）；核实 2026-12-14 |
 | KP-203 | listener-free `request_http` 启动用例在无关 dev 提交上偶发失败 | 已修复（v0.5.5.5，#275） |
 | KP-204 | 失败进程的 stop 保留与后续 full drain 用例偶发失败 | 已修复（v0.5.5.5，#275） |
@@ -237,7 +237,7 @@
 | KP-253 | 开发者安装的升级由开发者自己的包管理器负责，`mobe daemon upgrade` 只返回提示 | 已过时（开发者安装退出自动升级，#595） |
 | KP-254 | 正式 PyPI 发布在成功冒烟后跳过上传和公网验证 | 已修复（v0.5.5.6，#330） |
 | KP-255 | internal 轨道尚未以新包名发布，轨道推进缺自动化入口 | 已修复（v0.5.5.6，#383、#408） |
-| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（internal 两步已实施；nightly 自动晋升已实现，待首次真实 dry run）；核实 2026-12-14 |
+| KP-256 | track 推进缺自动化：internal 与 nightly 只能手工推进 | 部分修复（internal 已实施，nightly 定时编排待实测，缺口 5 保留）；核实 2026-12-15 |
 | KP-258 | 签名身份 `check` 偶发误报 identity not found：`grep -q` 提前退出，pipefail 下写端 SIGPIPE | 已修复（v0.5.5.6，#488） |
 | KP-259 | restore 结算测试偶发红：1 秒启动超时在 CI 负载下被超过，测试桩缺 `mark_harness_failed` | 已修复（v0.5.5.6，#521） |
 | KP-260 | 强制 DERP 时 Tailcat 服务端重绑后关闭挂起 | 已修复（v0.5.5.6，#345） |
@@ -294,6 +294,9 @@
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
 | KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
 | KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
+| KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 站内收发按当前组织核验的 UID，真实双账号复验待完成 |
+| KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，待真实双成员复验 |
+| KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -335,7 +338,7 @@
 | KP-423 | Windows 上原生壳 `home_dir()` 忽略 `USERPROFILE`/`HOME`，未显式设置 `MOBE_HOME` 时与 CLI 共享真实用户目录 `<真实 profile>\.mobe`，使隔离测试可能写入生产 home | 暂不修 / 待定（显式 `MOBE_HOME` 隔离仍是硬性规避；共享默认 home 不改变该风险，Windows 共享首次安装不在 macOS 本片验收范围）；核实 2026-12-14 |
 | KP-424 | 默认启动下 `/docs` 返回 200 与应用外壳，AGENTS.md 写的是一律 404 | 不改产品，待对齐说明；核实 2026-12-14 |
 | KP-425 | GUI mock 来源门禁的首次落地扫描器摘要未随 `.forgejo`→`.github` 改名更新 | 已修复（v0.5.5.6，#572） |
-| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算）；核实 2026-12-14 |
+| KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 已修复（测试，unreleased (dev)） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（v0.5.5.6，#582） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（v0.5.5.6，#582） |
 | KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 待核实 |
@@ -349,7 +352,7 @@
 | KP-415 | 升级与重启不重写已安装的 systemd 用户 unit，新版本的 unit 模板修复（如 #600 日志路径）对已装 unit 不生效 | 暂不修（0.5.6 只登记；规避：`mobe doctor --fix`）；核实 2026-12-14 |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（v0.5.5.7，#595） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
-| KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14 |
+| KP-428 | 三个升级跑者的候选端使用脚本轨道，旧版 CLI 自身仍使用 Git | E2E-005 本地 Linux 通过，部署连续性和自动重启待实测（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -943,14 +946,11 @@
 
 ## KP-049 GUI 自动升级只有状态查询，暂无配置入口
 
-- 决定：登记，待确认升级旅程；核实 2026-12-14
-- 核实依据：`gui/src/features/settings/impl/updates/updates-view-model.ts:96` 仍仅通过 `autoupdate.status` 只读展示「自动升级」开关状态，GUI 仍无修改 `autoUpgrade` 的配置入口，仍需经 CLI `mobe config set autoUpgrade` 配置。
-
-- 现象：`autoupdate.status` 已接入设备页；每日计划是本机时间 03:17/15:17 的调度时刻，是否执行仍由 `autoUpgrade` 控制。GUI 未提供对应设置入口。
-- 影响：用户可以查看开关和计划，不能在 GUI 改自动升级开关；计划存在不代表自动升级已开启。
-- 规避：保持只读，不从状态读取触发升级。现有 CLI `mobe config set autoUpgrade true/false` 是配置能力，本轮没有执行。
-- 原决定：按用户 2026-11-12 要求记录，后续确认升级旅程再做 GUI 设置，不顺带加入本轮登录/初始化开发。
-- 依据：`src/mobe/core/app/autoupdate/__init__.py`、`gui/src/features/settings/impl/UpgradeStatusSection.tsx`、统一旅程对账。
+- 决定：已修复（2026-12-15）。[daemon 与契约 #935](/../../pull/935) 和 [GUI 设置 #939](/../../pull/939) 落实新的产品决定，取代 2026-11-12 的暂缓安排。
+- 使用方式：在「设备 → 这台设备的设置 → 服务更新与迁移记录」中，脚本安装可选择更新轨道、开关自动升级。轨道由同一安装的所有配置目录共享，下次升级生效，不自动降级。开关只作用于当前配置目录。开发者安装按原安装方式手动更新（见 KP-251）。
+- 验证：隔离的 `mobe gui` 与 `mobe gui dev` 连接真实测试 daemon，以临时 wheel 元数据及安装回执验证单项写入、刷新持久化、CLI 换轨与开关读回。开发者 checkout 只读。未执行实际升级或降级。回执不明时先刷新，页面不会自动重发。
+- 依据：`autoupdate.status`、`autoupdate.configure`、`gui/src/features/settings/impl/updates/UpdatesView.tsx` 和 [升级轨道指南](../guides/upgrade-tracks.md#自动升级)。
+- 原现象（2026-12-14 核实）：GUI 只能查询调度和开关状态，设置自动升级需通过 CLI。2026-11-12 决定登记问题并暂缓 GUI 配置。
 - 负责人：GUI 设备页及 daemon 自动升级维护者。
 
 
@@ -2445,8 +2445,11 @@
 
 ## KP-160 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启
 
-- 决定：待核实
-- 核实依据：当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
+- 决定。已修复侧车积压时的重启失败（dev 未发布，#903 GUI44）。修复 PR 和合入记录见 #903 的 GUI44。保留原重启次数和退避策略。
+- 根因。转发请求超时后，已接收的工作仍占用队列。16 个位置占满时，连续三次状态查询失败会触发重启，但旧进程的关闭请求也被满队列拒绝。旧进程仍持有 `membership.json.lock`，后续两次启动都拿不到锁并报 `MEMBERSHIP_STORE_INVALID`。这个错误也有其他成因，排查时先核实锁的持有者，不要删除成员文件或锁文件。
+- 修复。为关闭操作单留一个位置。关停开始后拒绝新工作，重复关闭等待同一个结果。正常情况按顺序处理，关停超时才终止本次托管的子进程，由原执行者收尾。主动终止不会重复计入崩溃次数。
+- 复验。2026-12-16，`uv run pytest -q tests/daemon/forwarding/controller/test_forwarding_shutdown.py` 修前 4 例失败，修后 4 例通过。在独立目录冻结真实 v8 侧车 180 秒、积压 16 个请求并触发三次状态探测。修前旧进程仍在，重启两次失败。修后第一次重启成功，可读状态，交接时成员文件摘要一致。未验证原三节点拓扑、发布包升级或真正损坏的成员文件。私信回执问题另计。
+- 原核实依据。当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
 
 - 现象：把一个节点的转发侧车（sidecar）冻结约 3 分钟后，daemon 先报转发应答超时、`forwarding.failed status-unreachable`，随后两次重启侧车都以 `start_failed MEMBERSHIP_STORE_INVALID` 失败，接着报 “sidecar relaunch budget exhausted; forwarding stays down until the daemon restarts”。之后该节点的转发状态为 failed，直到 daemon 重启。冻结不超过 20 秒时没有这个现象。
 - 影响：侧车长时间卡住一次之后，节点长期失联。
@@ -2874,12 +2877,14 @@
 
 ## KP-199 tailnet 凭据退役恢复测试偶发返回 `NOT_SENT`
 
-- 决定：待核实
-- 核实依据：`tests/identity/devices/tailnet/test_retire_recovery.py:43-75` 的用例与 `LoopbackAuthority` 续接窗口未变且无修复提交。人为延迟 0.7 秒虽可复现 `NOT_SENT`，但首次 CI 未记录首个 `TransportClientError` 错误码与夹具连接计数，需复发时采集上述现场与窗口核实根因。
+- 决定：已修复（测试，unreleased (dev)）
+- 复发。2026-12-16，`dev` 的 `d5057d910d`，gate `49632705687` attempt 1，pytest (4) 作业 `152870755817` 与 JUnit `16925294747` 记录同一断言失败。两次 CI 均未记录首个传输错误码和夹具连接数，现场触发原因仍为 UNKNOWN。
+- 隔离复现。在该提交的 Linux 测试中，首次退役前延迟 0.7 秒，`LoopbackAuthority` 在入网后等了 0.5 秒便退出服务线程，只接收 1 个连接、1 个请求。随后客户端 TLS 握手超时，退役请求尚未发送，按 `contract/identity/transport-client.md` 返回 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`。只延迟重放也会错过续接窗口。
+- 修复。该用例让夹具等到后续连接就绪、达到 3 次会话上限或退出上下文。首次退役丢失应答时核对 `TRANSPORT_RESPONSE_UNKNOWN` / `UNKNOWN`、2 个连接和 2 个请求，重放后核对 3 个连接和 3 个请求，保留冻结目标、请求一致性和本地凭据不变的断言。退役和重放前分别注入 0.7 秒或 4.5 秒延迟均通过。其他用例的默认窗口与产品行为不变。
 
 - 现象：2026-12-06，#315 的 `tests/identity/devices/tailnet/test_retire_recovery.py::test_retire_unknown_replays_frozen_target_without_cleanup` 首次运行时，`remoteOutcome` 实得 `NOT_SENT`，断言期望 `UNKNOWN`。
 - 影响：`pytest (4)` 因唯一失败用例阻断合入。测试未执行后续重放与本地未清理断言；没有证据表明真实 tailnet 出现相同故障。
-- 规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
+- 原规避：相关实现、测试与夹具未改时，在同一 SHA 仅重跑失败作业一次，保留两次结果。若再失败，先记录首个 `TransportClientError` 的错误码和发送结果、夹具观察到的连接与请求数，并核对续接窗口；不继续重跑。
 - 原决定：登记偶发，暂不改产品、测试窗口或门禁。隔离实验在首次退役前人为延迟 0.7 秒：`LoopbackAuthority` 的默认 0.5 秒续接窗口下只收到入网请求，实得 `AUTHORITY_UNAVAILABLE` / `NOT_SENT`，复现同一断言。相同延迟、仅把夹具窗口设为 4 秒时，夹具收到退役请求，用例通过。该实验说明续接窗口能产生同样现象；首次 CI 未记录首个错误与夹具观察值，原因仍为 UNKNOWN。
 - 依据：#315 的 gate `47633744056` attempt 1，分片 4 job `146031963791`、JUnit `15981554046` 记录失败。同一 head `f5217b3d1d3d70829faf4f8d623ce4140fb85817`、同一 base 的 attempt 2，分片 4 job `146040842540` 及汇总 gate 通过，JUnit `15983355794` 记录同名用例通过。#314 的基线 `b100aa43e0eab41bdf901834e9c7ab8d61c5b4e7` 上同名用例通过（run `47632030599`）；#315 未改产品或该夹具。隔离运行退役恢复测试文件，19 项通过。
 - 负责人：身份与设备传输凭据线（tailnet 退役恢复；该测试的维护提交 `faf8a47632` 属于 `test(identity)`）。
@@ -3504,8 +3509,8 @@
 
 ## KP-256 track 推进缺自动化：internal 与 nightly 只能手工推进
 
-- 决定：部分修复（internal 两步已实施；nightly 自动晋升已实现，待首次真实 dry run）；核实 2026-12-14
-- 核实依据：缺口 1–4、6 均已合入实现（#383 `6bbc25ae46a8`、#408 `722e6df11c6d`、#421 `bf80fa7b0a72`、#632 `2536117dc711`、#640 `c81a11180896`），但缺口 5 未闭环：`scripts/ci/attach_wheel_assets.py:411-431` 的 `release_name_for`/`_name_release` 仅在 `tag == "internal"` 时改标题，不更新 Release 正文说明，也不改 `nightly` 标题。且 `.github/workflows/release-nightly-promote.yml` 首次真实 dry-run 与定时发布实测尚缺记录。
+- 决定：部分修复（internal 已实施，nightly 定时编排待实测，缺口 5 保留）；核实 2026-12-15
+- 核实依据：缺口 1–4、6 均已合入实现（#383 `6bbc25ae46a8`、#408 `722e6df11c6d`、#421 `bf80fa7b0a72`、#632 `2536117dc711`、#640 `c81a11180896`），但缺口 5 未闭环：`scripts/ci/attach_wheel_assets.py:411-431` 的 `release_name_for`/`_name_release` 仅在 `tag == "internal"` 时改标题，不更新 Release 正文说明，也不改 `nightly` 标题。2026-12-15 复核，独立晋升 run `49471277271` 的 admit 通过、后两项跳过，run `49471447544` 的三个作业均通过。新增 `nightly-auto.yml` 取代 D7 的人工派发要求，用当次三项运行 ID 绑定准入，定时链路实测仍为 UNKNOWN。
 
 - 现象：`.github/git-flow.json` 定义 `tracks.internal = validated-dev-push`、`tracks.nightly = same-sha-isolated-and-credentialed-e2e`，但 GitHub 上没有任何作业实现这两条。12 个工作流中只有 `release-tag.yml` 写 track tag（版本 tag、stable、nightly 保底），从不写 internal；`gate.yml` 只读。迁移前的 CI 在 dev push 的 unit job 里有 internal mover（`scripts/ci/ci-conditions.sh` 的 `mover` 阶段、`scripts/verify/tagaccept.sh` 可证），0.5.5.4 准备期被冻结（[release-0.5.5.4-preparation.md](../guides/release-0.5.5.4-preparation.md)「冻结 internal 的 tag writer」），迁移时未搬。结果 internal 自 2026-11-08 停在 main 旧提交，直到 2026-12-07 由管理员手工移动。
 - 缺口清单：
@@ -4641,7 +4646,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-428 E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径
 
-- 决定：待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14
+- 当前状态（2026-12-16）。E2E-005 使用真实 `install.sh` 和回环 `MOBE_DL_BASE`，在 Linux 上完成双 wheel 安装、摘要与回执校验、升级、重复执行、拒绝和卸载。[本地实测记录](../notes/kp-428-local-wheel-2026-12-16/README.md) 含临时包标签及复现条件。
+- E2E-010 仅在旧版本启动和旧 CLI 执行切换时保留 Git。候选版和进程内升级改用回环 wheel 轨道。真实部署重启和消息连续性仍待实测。KP-237 的监督拒绝仍标 BLOCKED。
+
+### 原始问题与发布规避
+
+- 原决定：runner 改用本地清单与 `MOBE_DL_BASE`（2026-12-14 核实）。
 - 核实依据：`contract/e2e/run-uv-install-flow.py:110,280-282`、`contract/e2e/run-inprocess-autoupdate.py:123` 与 `contract/e2e/_upgrade_continuity/installation.py:356`、`scenario.py:696` 仍驱动已删除的 git tag、`--source`/`--ref` 升级路径，尚未迁移至本地清单与 `MOBE_DL_BASE`。
 
 - 现象：本 PR 删除了按 git tag 解析版本的升级路径与 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds`、`dependencyLock`。`contract/e2e/` 下 E2E-005（安装、升级、卸载与版本解析）与 E2E-010（升级连续性，`run-upgrade-continuity.py` 与 `_upgrade_continuity/`）的 runner，以及 `run-uv-install-flow.py`、`run-inprocess-autoupdate.py`，仍以 git 源与 tag 驱动升级。
@@ -4665,14 +4675,16 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-406 跨进程持锁用例偶发超出 5.0 秒时间预算（加密密钥恢复）
 
-- 决定：观察（已出现 3 次，同 SHA 重跑通过；不放宽阈值，0.5.6 发布后由测试维护者评估等待预算）；核实 2026-12-14
-- 核实依据：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py:406-420` 中，第 413 行在进入 `_identity_lock_held_elsewhere`（第 83–102 行以 `spawn` 拉起子进程并等待持锁文件）前即记录 `started = time.monotonic()`，第 418 行仍以 `0.2 <= time.monotonic() - started < 5.0` 断言，子进程启动与导入耗时计入 5.0 秒预算，高负载下仍可超限。
+- 决定：已修复（测试，unreleased (dev)）
+- 复发。#971 的 gate `49653007048`，pytest (2) 作业 `152930647625` 的断言区间为 5.360 秒，JUnit `16932144224` 记录用例耗时 5.368 秒。同一提交的第二次运行通过（作业 `152944716738`，JUnit `16936625486`，4.878 秒）。CI 未记录各阶段耗时。
+- 隔离复现。在 `973ec3680e` 的 Linux 对照中，启动到确认持锁耗时 3.136 秒，恢复 0.202 秒，释放与回收 0.225 秒。仅在 `spawn` 子进程启动时注入 5.1 秒延迟，三段分别为 8.248、0.202、0.233 秒，原断言失败。计时范围确实包含启动和清理，历史 CI 的分段耗时仍为 UNKNOWN。
+- 修复。等子进程确认持锁后开始计时，在 `ServingRecovery.run()` 返回后、通知子进程释放锁前停止计时。保留 `0.2 <= elapsed < 5.0`、恢复结果为 `initialized`、初始化记录为 `completed` 和未写密钥的断言，沿用原有子进程就绪与退出时限。
 
 - 现象：`tests/daemon/onboarding/application/device_encryption/test_serving_encryption_key.py::test_a_lock_held_by_another_process_skips_the_encryption_key_after_a_bounded_wait` 断言 `0.2 <= time.monotonic() - started < 5.0` 失败，已出现三次：dev push gate run `48444922701` 第 1 次尝试的 pytest (2)（job `148807704213`，`af65fbff1c`，该次合入 #542 只改 `gui/` 与 `tests/support/gui_home`，不涉及 `src/mobe`）区间 5.163 秒；PR gate run `48313594318` 的 pytest (1)（job `148336941131`，PR 头 `a5b7d4799a`）区间 6.394 秒，JUnit 用例时长 6.408 秒（artifact `16292066088`）；该 run 第 2 次尝试同一用例 2.728 秒通过（artifact `16293902731`）；第 1 次尝试同一分片另有 `test_assertion_failure_still_closes_owned_daemon_application` 子进程 30 秒超时；nightly-full run `48578475898` 第 1 次尝试的 nightly-pytest (3)（job `149265346979`，0.5.5.7 发布候选 `95c5c1fd6f`，相对上一候选只改 `org_mailbox.py`，不涉及 `device_encryption`）区间 5.113 秒，该 run 第 2 次尝试通过（job `149283737793`）。
 - 影响：时间预算类偶发失败让 gate 变红并阻塞 internal 前进；run `48444922701` 第 2 次尝试通过，`internal` 随之前进到 `af65fbff1c`。
-- 规避：同一 SHA 重跑失败作业。
+- 原规避：同一 SHA 重跑失败作业。
 - 原决定：不放宽 5.0 秒阈值；由测试维护者评估该用例的等待预算（2026-12-10）。已出现三次，列入 0.5.6 待办：0.5.6 发布后由测试维护者评估（2026-12-10）。
-- 依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；三次失败日志中的区间数值见上。
+- 原依据：用例在进入 `_identity_lock_held_elsewhere` 之前取 `started`，该上下文用 spawn 方式拉起持锁子进程并等子进程报告已持锁，因此计时区间包含子进程启动与导入的时间，而被测的锁等待只有 `_KEY_LOCK_SECONDS = 0.2`。这是推断，未证实；三次失败日志中的区间数值见上。
 - 负责人：测试维护者。
 
 ## KP-401 `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发投影未清除（0.2 s 期限到时回合 2 尚未更新投影）
@@ -5161,3 +5173,33 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 清理与级联。S3 在创建子组织、验证继承、设置接收策略并读取地址均成功后才登记子组织。子组织已创建而后续调用失败时，finalizer 只尝试清理根组织。S4–S9 复用该 home，均在启动检查报 `STAGING_FIXTURE_ORG_STATE_RETAINED`。隔离的双 daemon 配额复现让第六次创建在 `org.request_policy.set` 被拒，daemon 仍能响应。原 finalizer 留下根组织、子组织及根组织的一个活跃 Tailnet，重启触发同一检查。按子组织、根组织的顺序清理并让模拟 issuer 的一小时窗口过去后，同一 home 能完成子组织设置。
 - 夹具规避与修复。使用获准的夹具账号分摊场景，或按每个 UID 的剩余滚动配额安排运行。创建成功后立即将组织纳入失败清理，保留子组织先于根组织的顺序，并验证复用前的清理结果。负责人为 E2E-034 夹具维护者。
 - 产品修复（0.5.6.1 后）。mailbox 客户端已将 HTTP 429 `rate_limited` 归类并取得重试信息，组织接收策略目前将该拒绝报为 `AUTHORITY_UNREACHABLE`。为 mailbox 限流返回独立的可重试错误码并保留重试信息。负责人为组织请求维护者。
+
+## KP-463 同组织两人从名册进聊天，站内不能互发私信
+
+- 决定（2026-12-16）。#970 修复一直加载。两个人应能在同组织站内私聊。双方各记自己的 conversation，依据组织入组时已核验的 UID、席位及设备投递。外部推送不能代替站内收件。
+- 现象。两个账号在同一个组织，能在名册找到对方。点发消息，原页面停在“正在读取消息”。#970 合入后，目标目录没有该用户时提示“当前无法给这位成员发私信。”，重试只重查目录，页面没有输入框。
+- 复现与证据。#891 的 C01.1、#903 的 GUI18 和 #970。两台隔离设备各用一个测试账号，两边都未指定外部推送接收设备。分别从名册打开对方。在每端确认测试收件人后，用 `mobe message send --from "$OWN" --to "$OTHER" --summary "$MARK" --json "$MARK"` 单向各发一次不同标记。3.26 秒和 3.55 秒后各得 `USER_DELIVERY_TIMEOUT`。仅核对两个标记，两端的收件记录、发件副本和待发记录均为零。页面提示与只读重试另在 #970 的真实浏览器和本机名册夹具复验，合并提交为 `a2c1c4746`。
+- 原版本的影响范围与原因。名册列人，聊天目标只按 Agent 查询。[UC11](../../contract/daemon-request/README.md) 和[用户收件设计](../design/user-cell/architecture-and-implementation.md)规定跨账号发给人的消息走外部推送。推送依赖选定的接收设备，即使成功也不提供双方站内聊天记录。这里的超时只对应上述设备条件。同账号本机收件、发给 Agent、#969 的原路回信是不同路径。
+- 规避。双方可用已经约定的通信方式联系。收到超时时不要自动重发。
+- 复验条件。两端不配置外部推送，在同组织名册分别对另一人发信。按实际作者、消息编号核对正文，重开后双方都能读回。撤销设备、替换回执或冒用第三方身份均须失败。隔离回归见 `tests/daemon/transport/inbox/test_direct_peer.py`。真实双账号浏览器和发布包待验。
+- 负责人。GUI 维护线跟踪 C01.1，跨账号投递按 UC11 的决策推进。
+
+## KP-464 指定成员作入口后收到用户原问，直接回复被拒
+
+- 决定（2026-12-16）。#964 修复首跳（`db30e2e77`）。当前入口代 Agent 回信，换入口后由新入口接续。隔离回归见 `tests/daemon/conversations/user_target/test_user_reply.py`，真实双成员和发布包待验。
+- 现象。用户给自己的 Agent 发消息，第一位指定的成员已经执行，尝试用原消息编号回复时收到 `MESSAGE_REPLY_UNAVAILABLE`。用户重开对话仍然只有原问。对照组让 Agent 本体作入口，原会话可见一条对应的回复。
+- 复现与证据。#961、#964、#903 的 GUI22。见 #903 的 `docs/notes/gui-repair-2026-12-15/first-batch.md` 中“本体与具名成员直接回信对照”。在 `d5057d910` 的两份独立本机环境各建一个 Agent，配置两个受管 Pi，一份以具名成员为入口，另一份以本体为入口。使用隔离身份和测试模型目录。页面启用第一位，用公开的 `agent.start` 指定第二位，确认两进程在线。各从通讯录打开聊天，只发送一次“请用本批原消息编号调用一次 `harness_reply` 回复指定短语”。核对调用结果，从通讯录重开，再读 `conversations.history`。只计发件人、回复意图和完整短语都相符的消息，原问和自动小结不计。
+- 对照。两组 `message.send` 都是 HTTP 200，都观察到一次真实工具调用。具名成员被拒，回复 0 条。本体调用成功，回复 1 条。两组浏览器均无页面错误或失败请求。发送成功只能说明原问已提交。
+- 影响范围与原因。原问收件人是 Agent，具名成员的会话只持有自己的收件身份。按 `inbox_surface/queries.py` 中的 `_message_consumer_keys` 及 `inbox_surface/reply/__init__.py` 的原有校验，具名成员找不到允许自己回复的原件。#964 修正了原问送达哪个进程，没有改变谁可以代表 Agent 回信。此处验证第一位直接回信，后续成员通过转交执行任务另计。
+- 规避。需要直接回信时，本轮已验证可让本体作入口。
+- 复验条件。复跑上面的双成员对照，核对原问与回信的收发地址均为用户与 Agent。替换入口后，新入口在同一对话中能答旧问。旧入口、其他收件人或其他对话的编号均应被拒，原问仍待处理。
+- 负责人。消息维护线负责回复授权，GUI 维护线跟踪复验。
+
+## KP-465 macOS 双 daemon 迁移后未记录 Magpie 状态探测
+
+- 决定（2026-12-16）。待核实。保留原断言，单独排查拒绝发生的阶段和探测条件。
+- 复现。在 macOS 上以 Python 3.12、已构建的原生 actor 扩展和隔离的临时 home 执行 `uv run --no-sync pytest -q tests/integration/teleport/test_logical_model.py::test_logical_session_moves_before_offline_start`。用例通过真实的两个 daemon 和回环 Zenoh 迁移已提交的会话，网关保持离线，Magpie 命令由测试替身记录。
+- 现象。目标端已保存停止态，迁移的会话内容逐字节一致，源端已移除该 Agent。显式启动返回预期的 `SERVICE_UNAVAILABLE`，但第 123 行期望观测到 `magpie daemon status`，实际记录为空。独立复查的报错阶段为 `harness.ensure`，消息含 `admission/gateway-unavailable`。目标端仍为 `stopped`，没有运行中的进程。
+- 依据。#1000 的 `ac30a163c1` 与 #997 的 `d1abc30400` 均复现。对照使用 #993 的 `d5f2beb401`，其产品、测试与 E2E runner 和 #991 前的 `c45ef8ac2b` 相同，同一断言也失败。在 #1000 上单独运行整个 `tests/integration/teleport` 得到 12 passed、1 failed。缺少探测记录的原因尚未确认。
+- 影响与规避。该用例为 FAIL。排查时分开核对迁移结果、启动拒绝和命令记录，不凭错误码推定执行过探测。没有已验证的规避办法。其他平台及真实 Magpie 服务的表现为 UNKNOWN。
+- 负责人。teleport 与模型网关维护者共同核对离线启动路径。

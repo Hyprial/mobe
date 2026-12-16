@@ -29,6 +29,123 @@ from .enumeration import (
 )
 
 
+@pytest.mark.parametrize("members", [("author", "editor"), ("worker", "editor")])
+@pytest.mark.parametrize("prior_stop", [False, True])
+def test_destroy_retires_the_agents_members_only(
+    app, pinned_binary, lifecycle_host, tmp_path, members, prior_stop
+):
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    processes = {}
+
+    def launch(spec):
+        processes[spec.member] = _Process()
+        return processes[spec.member]
+
+    lifecycle_host(launch)
+    app._inbox.pending_messages = lambda actor: ()
+    worker = app.agents.create("worker")
+    sibling = app.agents.create("worker-extra")
+    addresses = {}
+    for agent, member in [(worker, member) for member in members] + [(sibling, "other")]:
+        directory = tmp_path / member
+        directory.mkdir()
+        response = _wire_af_unix(app, "agent.start", {
+            "name": agent.actor, "member": member, "harness": "pi",
+            "mode": "headless", "cwd": str(directory), "approve": True,
+        })
+        assert response.get("result", {}).get("running") is True, response
+        row = next(r for r in app.desired_state.load().harnesses if r.member == member)
+        actor = app._canonical_harness_uri(row.name, row)
+        addresses[member] = actor
+        assert app._routes.owners(actor)
+        assert app._agent_liveness.binding(actor) is not None
+
+    if prior_stop:
+        assert app.handle("agent.stop", {"name": worker.actor})["ok"]
+    preview = app.handle("agent.destroy.preview", {"name": worker.actor})
+    assert all(processes[member].running is not prior_stop for member in members)
+    assert processes["other"].running
+    result = app.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert result["destroyed"] and app.agents.get(worker.actor) is None
+    assert {k: p.stops for k, p in processes.items()} == {**dict.fromkeys(members, 1), "other": 0}
+    assert len(result["stopped"]) == (0 if prior_stop else len(members))
+    for member in members:
+        assert not app._routes.owners(addresses[member])
+        assert app._agent_liveness.binding(addresses[member]) is None
+    assert app._routes.owners(addresses["other"])
+    assert app._agent_liveness.binding(addresses["other"]) is not None
+    assert [(r.name, r.member) for r in app.desired_state.load().harnesses] == [(sibling.actor, "other")]
+
+
+def test_destroy_member_respects_owner_incarnation_and_runtime_replacement(app, monkeypatch):
+    from mobe.identity import RUNTIME_HEADLESS
+    from mobe.kernel import HarnessLaunchSpec
+
+    worker = app.agents.create("worker")
+    owned = HarnessLaunchSpec("pi", worker.actor, True, member="author")
+    foreign = HarnessLaunchSpec("pi", worker.actor, True, member="other", pinned_owner="elsewhere")
+    for spec in (owned, foreign):
+        app.desired_state.upsert_harness(spec)
+    operations = []
+    monkeypatch.setattr(app, "_run_lifecycle_operation", operations.append)
+    app._stop_agent_runtime(worker.uri, keep=("codex", RUNTIME_HEADLESS))
+    assert operations == []
+    app._stop_agent_runtime(worker.uri, keep=None)
+    operation, = operations
+    assert operation.target.actor == app._canonical_harness_uri(worker.actor, owned)
+    assert operation.target.expected_entity_token == worker.entity_token
+
+
+def test_member_stop_refusal_keeps_agent_and_requires_a_new_preview(
+    app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
+):
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    processes = {}
+
+    def launch(spec):
+        processes[spec.member] = _Process()
+        return processes[spec.member]
+
+    lifecycle_host(launch)
+    app._inbox.pending_messages = lambda actor: ()
+    worker = app.agents.create("worker")
+    for member in ("author", "editor"):
+        response = _wire_af_unix(app, "agent.start", {
+            "name": worker.actor, "member": member, "harness": "pi",
+            "mode": "headless", "cwd": str(tmp_path), "approve": True,
+        })
+        assert response.get("result", {}).get("running") is True, response
+
+    original = app._run_lifecycle_operation
+    calls = []
+
+    def refuse_second(operation):
+        calls.append(operation.target.actor)
+        if len(calls) == 2:
+            raise DaemonRequestError("SUBMIT_OUTCOME_UNKNOWN", "test refusal")
+        return original(operation)
+
+    monkeypatch.setattr(app, "_run_lifecycle_operation", refuse_second)
+    preview = app.handle("agent.destroy.preview", {"name": worker.actor})
+    for _ in range(2):
+        with pytest.raises(DaemonRequestError) as failure:
+            app.handle("agent.destroy", {"operationId": preview["operationId"]})
+        assert failure.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+    assert len(calls) == 2
+    assert sorted(process.stops for process in processes.values()) == [0, 1]
+    assert app.agents.require(worker.actor).entity_token == worker.entity_token
+    assert not app._routes.owners(calls[0])
+    assert app._routes.owners(calls[1])
+    renewed = app.handle("agent.destroy.preview", {"name": worker.actor})
+    assert app.handle("agent.destroy", {"operationId": renewed["operationId"]})["destroyed"]
+    assert len(calls) == 3 and calls[1] == calls[2]
+    assert all(process.stops == 1 for process in processes.values())
+    assert app.desired_state.load().harnesses == ()
+
+
 def test_inventory_covers_the_stop_declaration_exactly() -> None:
     declared = _declared_codes(_STOP_METHOD)
     reachable = _inventory_reachable() - _START_ONLY_CODES

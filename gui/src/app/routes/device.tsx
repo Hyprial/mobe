@@ -109,9 +109,9 @@ function deviceRoute(deviceId: string | null, section?: DeviceSection): GuiRoute
   return { page: 'device', ...(deviceId ? { deviceId } : {}), ...(section ? { section } : {}) };
 }
 
-function ProviderKeysSection({ api }: { readonly api: ProviderAccountsApi }) {
+function ProviderKeysSection({ api, setup }: { readonly api: ProviderAccountsApi; readonly setup?: DeviceRoute['providerSetup'] }) {
   const { model, actions } = useProviderKeysController(api);
-  return <ProviderKeysView model={model} actions={actions} />;
+  return <ProviderKeysView model={model} actions={actions} setup={setup} />;
 }
 
 function PlatformsSection({ api }: { readonly api: PlatformIntegrationsApi }) {
@@ -131,8 +131,8 @@ function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
     onReadHistory={apis.history ? undefined : () => unavailable('查看版本记录')} />;
 }
 
-function sectionBody(section: DeviceSectionLink, ports: DevicePorts): ReactNode {
-  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} /> : null;
+function sectionBody(section: DeviceSectionLink, ports: DevicePorts, setup?: DeviceRoute['providerSetup']): ReactNode {
+  if (section === 'provider-keys') return ports.providers ? <ProviderKeysSection api={ports.providers} setup={setup} /> : null;
   if (section === 'platforms') return <PlatformsSection api={ports.platforms} />;
   if (section === 'diagnostics') return <DiagnosticsSection apis={ports.device} />;
   return <UpdatesSection apis={ports.device} />;
@@ -171,7 +171,7 @@ function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: De
   if (!open) return <DeviceOverview key={route.deviceId ?? 'current'} ctx={ctx} ports={ports} route={route} />;
   return (
     <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页">
-      {sectionBody(open, ports)}
+      {sectionBody(open, ports, route.providerSetup)}
     </ShellPage>
   );
 }
@@ -213,7 +213,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       canOpenProviderKeys={canOpenProviderKeys}
       onInitializeDevice={() => void session.run('device', '准备当前设备')}
       onRefreshStatus={() => void session.run('read', '核对设备状态')}
-      onOpenProviderKeys={() => ctx.shell.navigate(deviceRoute(null, 'provider-keys'))}
+      onOpenProviderKeys={(providerSetup) => ctx.shell.navigate({ page: 'device', section: 'provider-keys', providerSetup })}
     />
   ) : undefined;
   return (

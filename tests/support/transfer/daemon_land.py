@@ -1,6 +1,6 @@
 """Land a bundle through a daemon application's own agent registry.
 
-Decision: the retired ``transfer.land`` handler is not reproduced.  This is the
+This is the
 call the teleport target makes (``land_bundle_into_registry`` with the daemon's
 registry, home and a fresh staging directory under the state dir), without its
 wire error mapping: a refusal is the landing code's own exception, one of

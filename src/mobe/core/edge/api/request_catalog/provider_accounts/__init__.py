@@ -36,10 +36,20 @@ SECRET = {
     "not": {"type": "string", "pattern": "[\\r\\n]"},
 }
 FLAG = {"type": "boolean"}
+REVISION = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+MODEL_MODE = {"enum": ["all", "selected", "usage", "best", "free"]}
+ICON = {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}
 KEY = obj({"keyId": TEXT, "enabled": FLAG})
 ACCOUNT = obj({"accountId": TEXT, "enabled": FLAG})
 PROVIDER = obj(
-    {"provider": NAME, "enabled": FLAG, "keys": items(KEY), "accounts": items(ACCOUNT)}
+    {
+        "provider": NAME,
+        "icon": ICON,
+        "enabled": FLAG,
+        "keys": items(KEY),
+        "accounts": items(ACCOUNT),
+    },
+    ["provider", "enabled", "keys", "accounts"],
 )
 CHOICE = obj(
     {
@@ -60,7 +70,71 @@ CAPABILITY = obj(
         "accounts": items(ACCOUNT_CAPABILITY),
     }
 )
-CATALOG = obj({"choices": items(CHOICE), "capabilities": items(CAPABILITY)})
+WINDOW = {"type": "integer", "minimum": 1, "maximum": 2**53 - 1}
+MODEL_FIELDS = {"id": TEXT, "name": TEXT, "context": WINDOW, "output": WINDOW}
+PICKER = obj({"harness": {"enum": ["claude", "codex", "pi", "jev"]}})
+MODEL_CHOICE = obj(
+    {
+        **MODEL_FIELDS,
+        "id": {"type": "string", "minLength": 1, "maxLength": 641},
+        "kind": {"enum": ["model", "group"]},
+        "provider": NAME,
+        "label": TEXT,
+        "icon": ICON,
+    },
+    ["id", "name", "kind"],
+)
+MODEL_CHOICES = obj({"models": items(MODEL_CHOICE)})
+DIRECTORY_MODEL = obj(
+    {
+        **MODEL_FIELDS, "on": FLAG, "images": FLAG, "noAPI": FLAG, "efforts": items(NAME),
+        "defaultName": TEXT, "imageOverride": FLAG, "selectedEfforts": items(NAME), "unknownEfforts": FLAG,
+    },
+    ["id", "name", "on"],
+)
+DIRECTORY_PROVIDER = obj(
+    {
+        "provider": NAME,
+        "name": TEXT,
+        "host": TEXT,
+        "subscription": FLAG,
+        "ready": FLAG,
+        "keyOptional": FLAG,
+        "hasKey": FLAG,
+        "mode": MODEL_MODE,
+        "revision": REVISION,
+        "canEditModels": FLAG,
+        "selected": items(TEXT),
+        "listOff": FLAG,
+        "unlisted": FLAG,
+        "protocols": items({"enum": ["chat", "responses", "anthropic", "gemini", "decide"]}),
+        "models": items(DIRECTORY_MODEL),
+        "fallback": items(TEXT),
+    },
+    ["provider", "name", "subscription"],
+)
+DIRECTORY_PRESET = obj(
+    {
+        "provider": NAME,
+        "name": TEXT,
+        "icon": ICON,
+        "category": {"enum": ["vendor", "relay", "local", "remote", "partner"]},
+        "added": FLAG,
+    },
+    ["provider", "name"],
+)
+DIRECTORY = obj(
+    {
+        "providers": items(DIRECTORY_PROVIDER),
+        "presets": items(DIRECTORY_PRESET),
+        "groups": items(obj(MODEL_FIELDS, ["id", "name"])),
+    },
+    ["providers", "presets"],
+)
+CATALOG = obj(
+    {"choices": items(CHOICE), "capabilities": items(CAPABILITY), "directory": DIRECTORY},
+    ["choices", "capabilities"],
+)
 OP = obj({"operationId": NAME})
 STATUS = obj(
     {
@@ -137,9 +211,53 @@ SET_ENABLED["oneOf"] = [
         "required": ["keyId"],
     },
 ]
+UPDATE_RESULT = obj({"provider": NAME, "action": {"enum": ["save", "remove", "create"]}})
+MODEL_PREFERENCE = obj(
+    {
+        "id": TEXT, "name": {"type": "string", "maxLength": 512},
+        "images": FLAG, "resetImages": {"const": True}, "efforts": items(NAME),
+        "output": {**WINDOW, "maximum": 2**31 - 1},
+    },
+    ["id"],
+)
+UPDATE = obj(
+    {
+        **UPDATE_RESULT["properties"],
+        "expectedRevision": REVISION,
+        "custom": obj({
+            "label": TEXT, "baseUrl": TEXT, "models": items(TEXT),
+            "protocol": {"enum": ["chat", "responses", "anthropic", "gemini", "decide"]},
+        }),
+        "secret": SECRET,
+        "settings": obj(
+            {
+                "mode": MODEL_MODE, "models": items(TEXT), "unlisted": FLAG, "fallback": items(TEXT),
+                "windows": items(obj({"id": TEXT, "tokens": {**WINDOW, "maximum": 2**31 - 1}})),
+                "preferences": items(MODEL_PREFERENCE),
+            },
+            ["mode", "models", "unlisted", "fallback"],
+        ),
+        "confirm": {"const": True},
+    },
+    ["provider", "action"],
+)
+UPDATE["oneOf"] = [
+    {
+        "type": "object", "properties": {"action": {"const": action}},
+        "required": required,
+        "not": {"type": "object", "anyOf": [{"type": "object", "required": [field]} for field in forbidden]},
+    }
+    for action, required, forbidden in (
+        ("remove", ["expectedRevision", "confirm"], ["settings", "custom", "secret"]),
+        ("save", ["expectedRevision", "settings"], ["confirm", "custom", "secret"]),
+        ("create", ["custom"], ["settings", "confirm", "expectedRevision"]),
+    )
+]
 METHODS = {
+    "user.provider.models": (PICKER, MODEL_CHOICES),
+    "user.provider.update": (UPDATE, UPDATE_RESULT),
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
-    "user.provider.catalog": (obj({}), CATALOG),
+    "user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),
     "user.provider.login": (
         LOGIN,
         {
@@ -189,7 +307,7 @@ _ERRORS = {
         "The model service refused the request.",
     ),
 }
-_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled"})
+_LEDGER_ACTIONS = frozenset({"catalog", "login", "logout", "setEnabled", "update"})
 _LEDGER_UNAVAILABLE = MethodError(
     ipc_errors.PROVIDER_STORE_UNAVAILABLE,
     data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
@@ -201,6 +319,12 @@ _SWITCH_ERRORS = {
         "This model gateway version does not support changing enabled state.",
     ),
 }
+_UPDATE_ERRORS = {
+    "edit_unavailable": (ipc_errors.UNSUPPORTED_CAPABILITY, "This entry cannot be edited safely."),
+    "stale_directory": (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "The directory changed. Read it again."),
+    "invalid_target": (ipc_errors.INVALID_ARGUMENT, "The supplied model selection is invalid."),
+}
+_ACTION_ERRORS = {"setEnabled": _SWITCH_ERRORS, "update": _UPDATE_ERRORS}
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
@@ -225,9 +349,15 @@ def handle(action, app, params, *, trusted_message_origin=None):
     accounts = app.provider_accounts
     data = None
     try:
+        if action == "models":
+            return accounts.model_choices(params["harness"])
+        if action == "update":
+            return accounts.update_entry(**params)
         if action == "list":
             return accounts.list_accounts(params.get("provider"))
         if action == "catalog":
+            if params.get("includeDirectory"):
+                return accounts.catalog(include_directory=True)
             return accounts.catalog()
         if action == "logout":
             return accounts.logout(**params)
@@ -249,7 +379,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
             message = _LEDGER_UNAVAILABLE.description
             data = {"reason": "grant-ledger-unreadable"}
         else:
-            mapping = {**_ERRORS, **_SWITCH_ERRORS} if action == "setEnabled" else _ERRORS
+            mapping = {**_ERRORS, **_ACTION_ERRORS.get(action, {})}
             code, message = mapping.get(error.reason, _UNAVAILABLE)
     except Exception:
         code, message = ipc_errors.DAEMON_ERROR, "Model account operation failed."
@@ -258,8 +388,8 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "catalog", "login.status")
-    mapped = (*_ERRORS.values(), *_SWITCH_ERRORS.values()) if action == "setEnabled" else _ERRORS.values()
+    read = action in ("list", "catalog", "models", "login.status")
+    mapped = (*_ERRORS.values(), *_ACTION_ERRORS.get(action, {}).values())
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR
     }

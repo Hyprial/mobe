@@ -15,7 +15,9 @@ from tests.daemon.ipc.contracts.declared_only.test_declared_only import EXPECTED
 
 PROVIDER_KEY_METHODS = (
     "user.provider.setEnabled",
+    "user.provider.update",
     "user.provider.catalog",
+    "user.provider.models",
     "user.provider.list", "user.provider.login", "user.provider.logout", "user.provider.login.status", "user.provider.login.cancel", "user.provider.login.callback",
 )
 
@@ -231,6 +233,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.request",
         "org.request_policy.set",
         "hosts",
+        "autoupdate.configure",
         "autoupdate.status",
         "daemon.proxy.get", "daemon.proxy.set", "daemon.proxy.test",
         "daemon.status",
@@ -243,7 +246,7 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "org.network",
         "org.publish",
         "org.remove",
-        "org.repair",
+        "org.rename","org.repair",
         "orgfs.checkout",
         "orgfs.create",
         "orgfs.export",

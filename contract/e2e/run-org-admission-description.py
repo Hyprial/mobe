@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mobe.core.app.application import DaemonApplication
+from uuid import uuid4
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
@@ -83,7 +84,7 @@ def _refused(expected, fn):
 
 
 def _exercise(owner_app, member_app, owner, member):
-    directory_id = ipc_org_create(owner_app, {"org": "group-description"})["spaceId"]
+    directory_id = ipc_org_create(owner_app, {"name": "Description", "spaceId": str(uuid4())})["spaceId"]
     acl_id = owner.fs.space_meta(directory_id)["aclSpaceId"]
     member_app._start_forwarding_supervisor()
     owner_request = owner_app._forwarding_supervisor.membership_request

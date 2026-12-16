@@ -18,6 +18,10 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Mapping
+from pathlib import Path
+from threading import Lock
+
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 from .channel import (  # noqa: F401
     CHANNEL_BASE_ENV,
@@ -141,3 +145,51 @@ def uv_install_failure_detail(
     if returncode is not None:
         return f"uv tool install failed (exit {returncode})"
     return "uv tool install failed"
+
+
+class UpdateSettings:
+    """Effective update policy for one home and the active installation."""
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self._lock = Lock()
+
+    def read(self) -> Json:
+        receipt = read_install_receipt()
+        kind = installation_kind(read_installation(), receipt)
+        script = kind == INSTALL_KIND_SCRIPT
+        return {
+            "installKind": kind,
+            "track": receipt.track if script and receipt else None,
+            "supportedTracks": list(TRACKS) if script else [],
+            "autoUpgradeEnabled": auto_upgrade_enabled(self.home, install_kind=kind),
+        }
+
+    def configure(self, params: Mapping[str, object]) -> Json:
+        if set(params) == {"track"} and isinstance(params["track"], str) and params["track"] in TRACKS:
+            field, value = "track", params["track"]
+        elif set(params) == {"enabled"} and isinstance(params["enabled"], bool):
+            field, value = "autoUpgradeEnabled", params["enabled"]
+        else:
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Specify one supported track or boolean enabled.")
+        with self._lock:
+            if self.read()["installKind"] != INSTALL_KIND_SCRIPT:
+                raise DaemonRequestError(
+                    ipc_errors.UNSUPPORTED_CAPABILITY,
+                    "Update settings require a script installation. Upgrade developer installs manually.",
+                )
+            try:
+                if isinstance(value, bool):
+                    write_auto_upgrade(value, self.home)
+                else:
+                    write_receipt_track(value)
+            except (OSError, ValueError, RecursionError) as error:
+                raise DaemonRequestError(
+                    ipc_errors.SERVICE_UNAVAILABLE, "Could not save update settings."
+                ) from error
+            saved = self.read()
+            if saved["installKind"] != INSTALL_KIND_SCRIPT or saved[field] != value:
+                raise DaemonRequestError(
+                    ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Refresh update settings to verify the change."
+                )
+            return saved

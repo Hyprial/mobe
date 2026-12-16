@@ -45,7 +45,7 @@ from types import MappingProxyType
 from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
-from mobe.identity import ORG_META_DOC, org_space_name
+from mobe.identity import ORG_META_DOC, org_from_space_name, org_space_name
 from mobe.kernel import ORGFS_CONTENT_PENDING
 
 
@@ -61,7 +61,7 @@ def resolve_org_directory_space(
     """Return the one directory space for ``org``, never a first match."""
 
     name = org_space_name(org)
-    matches = [space for space in fs.spaces() if space.name == name]
+    matches = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
     if not matches:
         return None, "missing-directory-space"
     if len(matches) != 1:
@@ -105,7 +105,7 @@ def store_org_invite(service: Any, org: str, token_id: str, record: dict[str, An
 
 
 def find_org_space(fs: OrgFs, name: str) -> Any | None:
-    matches = [space for space in fs.spaces() if space.name == name]
+    matches = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
     if len(matches) > 1:
         raise OrgFsError("ambiguous-space", {"space": name, "count": len(matches)})
     return matches[0] if matches else None

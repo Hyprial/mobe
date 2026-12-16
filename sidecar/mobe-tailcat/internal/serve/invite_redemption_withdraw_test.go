@@ -1,7 +1,11 @@
 package serve
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +16,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+	"tailscale.com/types/key"
 )
 
 func waitEvent(t *testing.T, s *session, predicate func(proto.Event) bool) proto.Event {
@@ -60,7 +65,7 @@ func TestApprovedDeviceRedemptionThroughServe(t *testing.T) {
 	}
 
 	auth, authAddr, authRunning := startNode("alice", "alice-dev")
-	joiner, _, _ := startNode("bob", "bob-dev")
+	joiner, _, joinerRunning := startNode("bob", "bob-dev")
 	sendMap(t, joiner, map[string]any{"v": proto.Version, "op": "derive-client-key", "requestId": "derive", "serverPublic": authRunning.ServerPublic})
 	derived := waitEvent(t, joiner, func(e proto.Event) bool { return e.RequestID == "derive" })
 	if derived.Event != "client-key-derived" || derived.ClientPublic == "" {
@@ -180,8 +185,94 @@ func TestApprovedDeviceRedemptionThroughServe(t *testing.T) {
 	if wd.Generation != "create-op-withdraw" || wd.State != membership.InviteStateWithdrawn || wd.TailnetID != "tn-root" || wd.SpaceID != "tn-other" {
 		t.Fatal("withdrawal was not committed in decision page")
 	}
+	t.Run("DM", func(t *testing.T) {
+		var roster membership.Roster
+		if err := json.Unmarshal(okRes.Data, &roster); err != nil {
+			t.Fatal(err)
+		}
+		testDMThroughServe(t, auth, joiner, authRunning, joinerRunning, roster.Revision)
+	})
 	sendMap(t, joiner, map[string]any{"v": proto.Version, "op": "down"})
 	waitEvent(t, joiner, func(e proto.Event) bool { return e.Event == "exited" })
 	sendMap(t, auth, map[string]any{"v": proto.Version, "op": "down"})
 	waitEvent(t, auth, func(e proto.Event) bool { return e.Event == "exited" })
+}
+
+func testDMThroughServe(t *testing.T, auth, joiner *session, a, b proto.Event, revision uint64) {
+	request := func(s *session, id, op string, params any, success bool) map[string]any {
+		t.Helper()
+		sendMap(t, s, map[string]any{"v": proto.Version, "requestId": id, "op": op, "params": params})
+		ev := waitEvent(t, s, func(e proto.Event) bool { return e.RequestID == id })
+		if ev.Op != op {
+			t.Fatalf("%s lost op correlation", id)
+		}
+		if !success {
+			if ev.Event != "error" || ev.Code == "" || len(ev.Data) != 0 || strings.Contains(ev.Message, "private") {
+				t.Fatalf("%s did not fail closed", id)
+			}
+			return nil
+		}
+		var out map[string]any
+		if ev.Event != "membership-result" || json.Unmarshal(ev.Data, &out) != nil {
+			t.Fatalf("%s failed with %s", id, ev.Code)
+		}
+		return out
+	}
+	scope := func(self, peer proto.Event, peerID, purpose string) map[string]any {
+		return map[string]any{"tailnetId": "tn-root", "spaceId": "tn-root", "revision": "snapshot-1", "tailnetRevision": revision,
+			"peerDeviceId": peerID, "purpose": purpose, "selfMasterPublic": self.ClientPublic, "selfServerPublic": self.ServerPublic,
+			"peerMasterPublic": peer.ClientPublic, "peerServerPublic": peer.ServerPublic}
+	}
+	body := []byte("private-test-body")
+	digest := sha256.Sum256(body)
+	binding := map[string]any{"senderUid": "u.uid-a", "recipientUid": "u.uid-bob", "senderDeviceId": "alice-dev", "recipientDeviceId": "bob-dev",
+		"messageId": "private-id", "conversationId": "private-conversation", "digest": hex.EncodeToString(digest[:])}
+	seal := scope(a, b, "bob-dev", "body")
+	seal["binding"], seal["payload"] = binding, base64.RawURLEncoding.EncodeToString(body)
+	out := request(auth, "body", "dm-seal", seal, true)
+	ct, ok := out["ciphertext"].(string)
+	if !ok || len(out) != 1 || ct == "" || strings.Contains(ct, "private") {
+		t.Fatal("expected opaque ciphertext only")
+	}
+	open := scope(b, a, "alice-dev", "body")
+	open["ciphertext"] = ct
+	opened := request(joiner, "read", "dm-open", open, true)
+	if len(opened) != 2 || !maps.Equal(opened["binding"].(map[string]any), binding) || opened["payload"] != seal["payload"] {
+		t.Fatal("body or binding changed")
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(ct)
+	if err != nil || len(raw) == 0 {
+		t.Fatal("invalid box")
+	}
+	raw[len(raw)-1] ^= 1
+	other := key.NewNode().Public().String()
+	for k, v := range map[string]any{"spaceId": "other", "revision": "old", "tailnetRevision": revision - 1, "purpose": "receipt", "peerDeviceId": "third",
+		"peerMasterPublic": other, "peerServerPublic": other, "selfMasterPublic": other, "selfServerPublic": other,
+		"ciphertext": base64.RawURLEncoding.EncodeToString(raw)} {
+		changed := maps.Clone(open)
+		changed[k] = v
+		request(joiner, "bad-"+k, "dm-open", changed, false)
+	}
+	wrong := maps.Clone(seal)
+	wrongBinding := maps.Clone(binding)
+	wrongBinding["recipientDeviceId"] = "third"
+	wrong["binding"] = wrongBinding
+	request(auth, "wrong-recipient", "dm-seal", wrong, false)
+	receipt := scope(b, a, "alice-dev", "receipt")
+	receipt["binding"], receipt["payload"] = binding, ""
+	ack := request(joiner, "ack", "dm-seal", receipt, true)
+	check := scope(a, b, "bob-dev", "receipt")
+	check["ciphertext"] = ack["ciphertext"]
+	verified := request(auth, "verify", "dm-open", check, true)
+	if verified["payload"] != "" || !maps.Equal(verified["binding"].(map[string]any), binding) {
+		t.Fatal("receipt changed")
+	}
+	check["purpose"] = "body"
+	request(auth, "wrong-purpose", "dm-open", check, false)
+	check["purpose"] = "receipt"
+	request(auth, "remove", "member-revoke", membership.RevokeParams{OperationID: "remove-peer", TailnetID: "tn-root", DeviceIDs: []string{"bob-dev"}, ExpectedRevision: revision, Confirmed: true, Reason: "revocation test"}, true)
+	request(auth, "stale", "dm-open", check, false)
+	check["tailnetRevision"], seal["tailnetRevision"] = revision+1, revision+1
+	request(auth, "revoked-ack", "dm-open", check, false)
+	request(auth, "revoked-body", "dm-seal", seal, false)
 }

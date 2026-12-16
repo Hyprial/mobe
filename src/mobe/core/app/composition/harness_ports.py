@@ -31,6 +31,7 @@ from mobe.core.app.lifecycle.lifecycle_receipts  import (
 )
 from mobe.core.runtime.harness import (
     ConfirmHarnessMemberObservationCommand,
+    HarnessFailureNotice,
     HarnessMemberObservationConfirmed,
 )
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
@@ -276,12 +277,18 @@ class HarnessPortClient:
         )
 
     def drain_failed_events(self) -> tuple[str, ...]:
+        return self._drain_failures().harness_ids
+
+    def drain_failure_notices(self) -> tuple[HarnessFailureNotice, ...]:
+        return self._drain_failures().notices
+
+    def _drain_failures(self) -> HarnessFailedDrained:
         return self.call(
             DrainHarnessFailedCommand(
                 f"harness:failed:{uuid.uuid4().hex}"
             ),
             HarnessFailedDrained,
-        ).harness_ids
+        )
 
     def drain_readiness_reports(self) -> tuple[ReadinessReport, ...]:
         return self.call(
@@ -568,6 +575,9 @@ class HarnessPortClient:
             ),
             HarnessResultSettled,
         ).settled
+
+    def active_delivery_ids(self, cell: str, member: str, session_ref: str) -> tuple[str, ...]:
+        return self.actor.projection.read_active_delivery_ids(cell, member, session_ref)
 
     def pending_result_delivery_ids(self) -> frozenset[str]:
         return self.actor.read_pending_result_delivery_ids()

@@ -31,7 +31,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { methodRefusal } from '../../../client';
-import type { UserProviderCatalogResult, UserProviderSetEnabledParams } from '../../../client/generated/types';
+import type { UserProviderCatalogResult, UserProviderSetEnabledParams, UserProviderUpdateParams } from '../../../client/generated/types';
 import { useNotify, useNotifyUnavailable } from '../../../components/notifications';
 import {
   ProviderRequestError,
@@ -74,6 +74,7 @@ export interface ProviderKeysActions {
   readonly onRefresh: () => void;
   readonly onToggle: (provider: string) => void;
   readonly onSetEnabled?: (target: UserProviderSetEnabledParams) => void;
+  readonly onUpdate?: (target: UserProviderUpdateParams) => void;
   readonly onOpenAdd?: (preset?: AddPreset) => void;
   readonly onChangeAdd: (patch: AddPatch) => void;
   readonly onSubmitKey?: (take: TakeSecret) => void;
@@ -229,7 +230,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
         setOutcomeUnknown(false);
         refreshingRef.current = false;
         setRefreshing(false);
-        if (reveal) setExpanded((current) => new Set(current).add(reveal));
+        if (reveal) setExpanded(new Set([reveal]));
         return next;
       },
       (error: unknown) => {
@@ -575,6 +576,54 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     );
   }, [api.setEnabled, currentCatalog, entries, gateway, latchUnknown, notify, notifyUnavailable, outcomeUnknown, refresh, setSwitchBusyFor]);
 
+  const updateProvider = useCallback(async (target: UserProviderUpdateParams) => {
+    if (switchBusyRef.current || refreshingRef.current || outcomeUnknown || gateway !== 'running') return;
+    const row = currentCatalog?.directory?.providers.find((item) => item.provider === target.provider);
+    const exists = entries.some((item) => item.provider === target.provider);
+    const allowed = target.action === 'create'
+      ? currentCatalog?.directory && !row && !exists && target.custom && validProviderName(target.provider)
+      : exists && row?.revision && row.revision === target.expectedRevision
+        && currentCatalog?.capabilities.some((item) => item.provider === target.provider && item.canSetEnabled)
+        && (target.action === 'save' ? row.canEditModels && target.settings : target.confirm === true);
+    if (!api.update || !allowed) {
+      notify({ tone: 'warning', text: PAGE_COPY.actionDisallowed });
+      return;
+    }
+    const mine = epoch.current;
+    setSwitchBusyFor(true);
+    try {
+      await api.update(target);
+      if (mine !== epoch.current) return;
+      setExpanded(new Set());
+      const updated = await refresh();
+      if (mine !== epoch.current) return;
+      if (!updated || updated.some((item) => item.provider === target.provider) !== (target.action !== 'remove')) {
+        latchUnknown();
+        return;
+      }
+      const messages = { save: '已保存模型设置。', remove: '已移除供应商。', create: '已添加供应商。' };
+      notify({ tone: 'success', text: messages[target.action], autoDismiss: true });
+    } catch (error) {
+      if (mine !== epoch.current) return;
+      const failure = asFailure(error, 'update');
+      const copy = failureCopy(failure);
+      if (copy.kind === 'unknown' || failure.code === 'RESULT_INVALID') {
+        setExpanded(new Set());
+        latchUnknown();
+      } else if (copy.kind === 'refresh') {
+        setExpanded(new Set());
+        notify({ tone: 'warning', text: copy.text });
+        await refresh();
+      } else if (methodRefusal(failure) || failure.code === 'UNSUPPORTED_CAPABILITY') {
+        refused(failure);
+      } else {
+        notify({ tone: 'error', text: copy.text });
+      }
+    } finally {
+      if (mine === epoch.current) setSwitchBusyFor(false);
+    }
+  }, [api.update, currentCatalog, entries, gateway, latchUnknown, notify, outcomeUnknown, refresh, refused, setSwitchBusyFor]);
+
   const copyCode = useCallback(() => {
     const code = subscription.login?.userCode;
     if (!code) return;
@@ -626,7 +675,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
       gateway,
       refreshing,
       outcomeUnknown,
-      providers: gateway === 'running' ? toProviderRows(entries, expanded) : [],
+      providers: gateway === 'running' ? toProviderRows(entries, expanded, currentCatalog?.directory) : [],
       ...(currentCatalog !== undefined ? { catalog: currentCatalog } : {}),
       switchBusy: isSwitchBusy,
       dialog: dialogModel,
@@ -641,12 +690,10 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
   const actions = useMemo<ProviderKeysActions>(() => ({
     onRefresh: () => { void refresh(); },
     onToggle: (provider) => setExpanded((current) => {
-      const next = new Set(current);
-      if (next.has(provider)) next.delete(provider);
-      else next.add(provider);
-      return next;
+      return current.has(provider) ? new Set() : new Set([provider]);
     }),
     ...(api.setEnabled ? { onSetEnabled: setEnabled } : {}),
+    ...(api.update ? { onUpdate: updateProvider } : {}),
     ...(api.importKey || api.beginLogin ? { onOpenAdd: openAdd } : {}),
     onChangeAdd: changeAdd,
     ...(api.importKey ? { onSubmitKey: submitKey } : {}),
@@ -658,7 +705,7 @@ export function useProviderKeysController(api: ProviderAccountsApi): {
     onCopyCode: copyCode,
     ...(api.removeCredential ? { onAskRemove: askRemove, onConfirmRemove: confirmRemove } : {}),
     onCloseDialog: closeDialog,
-  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, refresh, retryLogin, setEnabled, submitKey, subscription]);
+  }), [api, askRemove, beginLogin, changeAdd, closeDialog, confirmRemove, copyCode, openAdd, refresh, retryLogin, setEnabled, submitKey, subscription, updateProvider]);
 
   return { model, actions };
 }

@@ -59,6 +59,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     BOB_UID,
     _OrgApp,
 )
+from tests.support.org_keys import create_params, org_key
 
 
 def _seed_receipt(home: Path, tailnet_id: str) -> Path:
@@ -568,9 +569,9 @@ def test_org_leave_no_duplicate_cleanup_and_last_sub_org_clears_once(
 ) -> None:
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        root_created = ipc_org_create(owner, {"org": "group-root"})
+        root_created = ipc_org_create(owner, create_params(org_key("root")))
         root_space = root_created["spaceId"]
-        root_inv = ipc_org_invite(owner, {"org": "group-root"})
+        root_inv = ipc_org_invite(owner, {"org": org_key("root")})
         link_replicas(owner, bob)
         ipc_org_join(bob, {"link": root_inv["link"]})
 
@@ -584,11 +585,11 @@ def test_org_leave_no_duplicate_cleanup_and_last_sub_org_clears_once(
         monkeypatch.setattr(bob._tailnet_service, "clear_local_redemption", spy_clear)
         monkeypatch.setattr(bob, "_detach_zenoh_tailnet", lambda _tid: None, raising=False)
 
-        preview = ipc_org_leave(bob, {"org": "group-root"})
+        preview = ipc_org_leave(bob, {"org": org_key("root")})
         done = ipc_org_leave(
             bob,
             {
-                "org": "group-root",
+                "org": org_key("root"),
                 "confirmed": True,
                 "operationId": preview["operationId"],
                 "deviceIds": preview["deviceIds"],
@@ -605,14 +606,14 @@ def test_org_leave_no_duplicate_cleanup_and_last_sub_org_clears_once(
 
     owner2, bob2, runtime2 = _make_pair(tmp_path / "sub-last")
     try:
-        root_created = ipc_org_create(owner2, {"org": "group-root"})
+        root_created = ipc_org_create(owner2, create_params(org_key("root")))
         root_space = root_created["spaceId"]
-        root_inv = ipc_org_invite(owner2, {"org": "group-root"})
+        root_inv = ipc_org_invite(owner2, {"org": org_key("root")})
         link_replicas(owner2, bob2)
         ipc_org_join(bob2, {"link": root_inv["link"]})
 
-        ipc_org_create(owner2, {"org": "group-dept", "parent": "group-root"})
-        dept_inv = ipc_org_invite(owner2, {"org": "group-dept"})
+        ipc_org_create(owner2, create_params(org_key("dept"), org_key("root")))
+        dept_inv = ipc_org_invite(owner2, {"org": org_key("dept")})
         ipc_org_join(bob2, {"link": dept_inv["link"]})
 
         clear_calls2: list[tuple[str, tuple[str, ...]]] = []
@@ -625,12 +626,12 @@ def test_org_leave_no_duplicate_cleanup_and_last_sub_org_clears_once(
         monkeypatch.setattr(bob2._tailnet_service, "clear_local_redemption", spy_clear2)
         monkeypatch.setattr(bob2, "_detach_zenoh_tailnet", lambda _tid: None, raising=False)
 
-        root_preview = ipc_org_leave(bob2, {"org": "group-root"})
+        root_preview = ipc_org_leave(bob2, {"org": org_key("root")})
         assert root_preview["tailnetUnchanged"] is True
         root_done = ipc_org_leave(
             bob2,
             {
-                "org": "group-root",
+                "org": org_key("root"),
                 "confirmed": True,
                 "operationId": root_preview["operationId"],
                 "deviceIds": root_preview["deviceIds"],
@@ -640,12 +641,12 @@ def test_org_leave_no_duplicate_cleanup_and_last_sub_org_clears_once(
         assert receipt_path(bob2.mobe_home, root_space).exists()
         assert clear_calls2 == [(root_space, (root_space,))]
 
-        dept_preview = ipc_org_leave(bob2, {"org": "group-dept"})
+        dept_preview = ipc_org_leave(bob2, {"org": org_key("dept")})
         assert dept_preview["tailnetUnchanged"] is True
         dept_done = ipc_org_leave(
             bob2,
             {
-                "org": "group-dept",
+                "org": org_key("dept"),
                 "confirmed": True,
                 "operationId": dept_preview["operationId"],
                 "deviceIds": dept_preview["deviceIds"],
@@ -669,8 +670,8 @@ def test_org_leave_status_read_failure_preserves_authority_refusal_and_runs_forg
 ) -> None:
     owner, bob, runtime = _make_pair(tmp_path)
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         space_id = created["spaceId"]
         invite = ipc_org_invite(owner, {"org": org})
         link_replicas(owner, bob)

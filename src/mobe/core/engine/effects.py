@@ -11,15 +11,15 @@
 #   retry interval regardless of the admission result would pile duplicate
 #   completions into the kept mailbox (about 200 per completion at a 2 s
 #   backoff) until other callers saw OVERLOADED. The lane now re-sends only
-#   after a non-ACCEPTED admission, or once the accepted copy has left the
-#   owner's mailbox without an acknowledgement (consumed by a handler that
+#   after a non-ACCEPTED admission, or once the accepted copy has finished
+#   its turn without an acknowledgement (consumed by a handler that
 #   did not ack, lost with a generation that crashed, or dead-lettered). The
 #   admission trace in contracts.py supplies that probe for owners whose
 #   engine records one; an owner whose complete() makes no traced admission
 #   keeps the shipped retry-every-interval behaviour.
-#   Reading "re-send on a generation change" as "re-send once the copy left
-#   the mailbox" is 待 HQ 追认: it covers the generation change and keeps the
-#   shipped retry-until-ack liveness for owners that consume without acking.
+#   ABI v1 moves a dequeued command into in_flight before calling its
+#   handler. Recheck the receipt after probing since the handler can
+#   acknowledge and return while the worker is taking the snapshot.
 # - Terminal delivery rows (ABI v1 9.4, EFF-07/08): a complete() callback may
 #   return OwnerGone(reason) instead of an AdmissionResult when the owner has
 #   reached stopped or quarantined. The lane then hands the completion ONCE
@@ -291,10 +291,12 @@ class EffectLane(Generic[RequestT, ResultT]):
     ) -> None:
         """Hand one completion to its owner until it is acknowledged or the owner is gone."""
 
-        queued: Callable[[], bool] | None = None
+        pending: Callable[[], bool] | None = None
         while not receipt.is_set():
-            if queued is None or not queued():
-                admission, queued = self._offer(event)
+            if pending is None or not pending():
+                if receipt.is_set():
+                    return
+                admission, pending = self._offer(event)
                 if isinstance(admission, OwnerGone):
                     self._settle_undeliverable(event, token, admission.reason)
                     return

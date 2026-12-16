@@ -52,6 +52,13 @@ def _hook_module():
 module = _hook_module()
 
 
+def test_the_hook_stages_the_installed_gui_but_not_the_retired_tree() -> None:
+    source = HOOK_PATH.read_text(encoding="utf-8")
+    assert "WHEEL_GUI_DIR" in source
+    assert "build_gui_manifest" in source
+    assert "src/gui" not in source
+
+
 def _git(repo: Path, *args: str) -> str:
     completed = subprocess.run(
         ["git", "-C", str(repo), *args],

@@ -1,5 +1,7 @@
 # WP2-B1 / WP2-B2 第一次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 分支：`wp2b/send-links`，worktree `/private/tmp/hf-wp2b-send-links`，HEAD `8d03238eb`
 - 基线：`0e552780d`（wp2 规格 v2 §9.5）；B2 的规格提交为 `a75cccec0`（§9.6）
 - 验收人：opus 验收角色，2026-10-15

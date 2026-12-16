@@ -9,6 +9,7 @@ with the full text.  These tests observe that request at the log seam
 from __future__ import annotations
 
 import inspect
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -98,7 +99,7 @@ def _owner_message_for_spec(tmp_path: Path, spec: HarnessLaunchSpec) -> str:
         load=lambda: SimpleNamespace(harnesses=(spec,))
     )
     try:
-        application._raise_harness_failed_alarm(f"{spec.harness}:{spec.name}")
+        application._raise_harness_failed_alarm(f"{spec.harness}:{spec.member or spec.name}")
         delivery.wait_for(1)
         [request] = delivery.requests
         return request.message
@@ -398,6 +399,214 @@ def test_operator_alarm_lane_overflow_is_counted_and_logged_without_blocking(act
     assert leaked == []
 
 
+@pytest.mark.parametrize("change", [
+    "none", "removed", "parent", "parent-after-drain", "standalone", "directory",
+    "session", "stopped", "restarted", "replaced-failed", "owner",
+])
+def test_failure_alarm_keeps_the_identity_of_the_failed_launch(
+    tmp_path: Path, actor_host, change: str,
+) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app import DaemonEventBridge, ManagedHarnessRuntime
+    from tests.daemon.application.composition.runtime.test_daemon_runtime import FakeInbox, FakeTransport
+    from tests.daemon.lifecycle.lifecycle.ports.support import _Launcher
+    from tests.support.runtime.cell_delivery import AdmittingCellDelivery
+
+    app = _application(tmp_path)
+    delivery = _Delivery()
+    app._inbox = _Inbox(_Emitter())
+    app._log_operator_alarm = delivery.deliver
+    store = app.desired_state
+    (tmp_path / "old").mkdir()
+    (tmp_path / "new").mkdir()
+    spec = HarnessLaunchSpec(
+        "pi", "desk", True, member="editor", cwd=str(tmp_path / "old"), session_ref="prior",
+    )
+    store.upsert_harness(spec)
+    launcher = _Launcher(start_failures=1)
+    supervisor = ManagedHarnessRuntime(launcher, desired_state=store)
+    runtime = DaemonEventBridge(
+        state_dir=tmp_path, node_id="node-failure", desired_state=store, transport=FakeTransport(),
+        inbox=FakeInbox(), harnesses=supervisor, cell_delivery=AdmittingCellDelivery(), actor_host=actor_host,
+    )
+
+    def change_launch():
+        store.remove_harness("pi", "desk", "editor")
+        if change == "removed":
+            return
+        replacement = {
+            "parent": replace(spec, name="fresh"),
+            "parent-after-drain": replace(spec, name="fresh"),
+            "standalone": replace(spec, name="editor"),
+            "directory": replace(spec, cwd=str(tmp_path / "new")),
+            "session": replace(spec, session_ref="replacement"),
+            "owner": replace(spec, pinned_owner="other", status="failed"),
+            "restarted": spec,
+            "stopped": replace(spec, status="stopped"),
+            "replaced-failed": replace(spec, name="fresh", status="failed"),
+        }[change]
+        store.upsert_harness(replacement, require_absent=True)
+        assert store.load().harnesses == (replacement,)
+
+    try:
+        summary = supervisor.restore((spec,))
+        assert launcher.start_calls == 1
+        assert (summary.attempted, summary.restored, summary.failed) == (1, 0, 1)
+        assert store.load().harnesses[0].status == "failed"
+        runtime.start()
+        if change not in ("none", "parent-after-drain"):
+            change_launch()
+        outcome = runtime.on_timer()
+        if change == "parent-after-drain":
+            change_launch()
+        app._record_maintenance_outcome(time.monotonic(), outcome, (), 0, ())
+        delivery.wait_for(1)
+        [request] = delivery.requests
+        assert runtime.on_timer().harness_failed == ()
+        if change == "none":
+            assert "desk 的成员 editor" in request.message
+            assert "--name desk --member editor" in request.message
+            assert "--resume prior" in request.message
+        else:
+            assert "mobe daemon status" in request.message
+            assert "mobe agent start" not in request.message
+            assert "fresh" not in request.message
+            assert "replacement" not in request.message
+            assert str(tmp_path) not in request.message
+    finally:
+        runtime.stop()
+        _close(app)
+
+
+@pytest.mark.parametrize("replacement", [None, "parent", "session"])
+def test_budget_alarm_after_learning_a_session_through_runtime_port(
+    tmp_path: Path, actor_host, replacement: str | None,
+) -> None:
+    from dataclasses import replace
+
+    from mobe.core.app import DaemonEventBridge
+    from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
+    from mobe.core.runtime.harness.actor import HarnessRuntimeActor
+    from tests.daemon.application.composition.runtime.test_daemon_runtime import FakeInbox, FakeTransport
+    from tests.daemon.lifecycle.lifecycle.ports.support import _Launcher
+    from tests.support.runtime.cell_delivery import AdmittingCellDelivery
+
+    app = _application(tmp_path)
+    store = app.desired_state
+    delivery = _Delivery()
+    app._inbox = _Inbox(_Emitter())
+    app._log_operator_alarm = delivery.deliver
+    spec = HarnessLaunchSpec("pi", "desk", True, member="editor")
+    store.upsert_harness(spec)
+    launcher = _Launcher()
+    events = CorrelatedDomainEvents()
+    actor = HarnessRuntimeActor(
+        launcher, desired_state=store, failure_budget=1, event_sink=events.publish, actor_host=actor_host,
+    )
+    client = HarnessPortClient(actor, events, timeout=5, actor_host=actor_host)
+    runtime = DaemonEventBridge(
+        state_dir=tmp_path, node_id="node-failure", desired_state=store, transport=FakeTransport(),
+        inbox=FakeInbox(), harnesses=client, cell_delivery=AdmittingCellDelivery(), actor_host=actor_host,
+    )
+    try:
+        summary = client.restore((spec,))
+        assert summary.restored == 1
+        assert launcher.processes[0].running
+        launcher.processes[0].session_ref = "learned"
+        client.reconcile_session_refs()
+        assert store.load().harnesses[0].session_ref == "learned"
+        launcher.processes[0].running = False
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            client.reconcile()
+            if store.load().harnesses[0].status == "failed":
+                break
+            time.sleep(0.01)
+        assert store.load().harnesses[0].status == "failed"
+        runtime.start()
+        outcome = runtime.on_timer()
+        if replacement is not None:
+            store.remove_harness("pi", "desk", "editor")
+            new_spec = replace(
+                spec, name="fresh" if replacement == "parent" else "desk",
+                session_ref="replacement", status="failed",
+            )
+            store.upsert_harness(new_spec, require_absent=True)
+        app._record_maintenance_outcome(time.monotonic(), outcome, (), 0, ())
+        delivery.wait_for(1)
+        [request] = delivery.requests
+        assert client.drain_failed_events() == ()
+        if replacement is not None:
+            assert "mobe daemon status" in request.message
+            assert "mobe agent start" not in request.message
+            assert "fresh" not in request.message
+            assert "replacement" not in request.message
+        else:
+            assert "--name desk --member editor" in request.message
+            assert "--resume learned" in request.message
+    finally:
+        runtime.stop()
+        _close(app)
+
+
+@pytest.mark.parametrize("reused_error", [None, "Pi P2 cwd now belongs to fresh"])
+def test_delayed_key_alone_cannot_borrow_new_restart_advice(tmp_path: Path, reused_error) -> None:
+    from types import SimpleNamespace
+
+    from mobe.core.app.runtime import ReconcileSummary
+
+    app = _application(tmp_path)
+    delivery = _Delivery()
+    app._inbox = _Inbox(_Emitter())
+    app._log_operator_alarm = delivery.deliver
+    original = app._harnesses
+    app._harnesses = SimpleNamespace(status=lambda: ({"id": "pi:editor", "error": reused_error},))
+    try:
+        app.desired_state.upsert_harness(HarnessLaunchSpec(
+            "pi", "fresh", True, member="editor", status="failed",
+        ))
+        outcome = ReconcileSummary(harness_restarts=0, inbox_results=0, harness_failed=("pi:editor",))
+        app._record_maintenance_outcome(time.monotonic(), outcome, (), 0, ())
+        delivery.wait_for(1)
+        [request] = delivery.requests
+        assert "mobe daemon status" in request.message
+        assert "fresh" not in request.message
+        assert "mobe agent start" not in request.message
+    finally:
+        app._harnesses = original
+        _close(app)
+
+
+def test_restart_command_selects_the_named_member(tmp_path: Path) -> None:
+    spec = HarnessLaunchSpec(
+        harness="pi", name="desk", member="copy editor", headless=True,
+        cwd=str(tmp_path / "original directory"), session_ref="original",
+    )
+    message = _owner_message_for_spec(tmp_path, spec)
+    command = message.split("确认原因后执行 ", 1)[1].removesuffix("。")
+    assert shlex.split(command) == [
+        "mobe", "agent", "start", "pi", "--name", "desk", "--member", "copy editor",
+        "--cwd", spec.cwd, "--headless", "--resume", "original",
+    ]
+    assert "desk 的成员 copy editor 已失败" in message
+
+
+@pytest.mark.parametrize("pac", [False, True])
+def test_named_member_keeps_restricted_restart_guidance(tmp_path: Path, pac: bool) -> None:
+    spec = HarnessLaunchSpec(
+        harness="pi", name="desk", member="editor", headless=True,
+        pinned_owner=None if pac else "owner-node", nickname="pac:graph:node:1:effect" if pac else None,
+    )
+    message = _owner_message_for_spec(tmp_path, spec)
+    assert "desk 的成员 editor 已失败" in message
+    assert "mobe agent start" not in message
+    if pac:
+        assert "mobe workflow inspect" in message
+    else:
+        assert message.endswith("按原隔离方式重启 desk 的成员 editor。")
+
+
 def test_a_known_harness_failure_names_its_restart_command(tmp_path: Path) -> None:
     spec = HarnessLaunchSpec(
         harness="codex",
@@ -424,15 +633,6 @@ def test_a_known_harness_failure_names_its_restart_command(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "spec",
     [
-        pytest.param(
-            HarnessLaunchSpec(
-                harness="codex",
-                name="worker",
-                headless=True,
-                containerized=True,
-            ),
-            id="containerized",
-        ),
         pytest.param(
             HarnessLaunchSpec(
                 harness="codex",

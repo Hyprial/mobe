@@ -110,7 +110,7 @@ def _index_org_spaces(
     spaces = {space.space_id: space for space in all_spaces}
     directories: dict[str, list[str]] = {}
     for space in all_spaces:
-        if org := org_from_space_name(space.name):
+        if org := org_from_space_name(space.name, space_id=space.space_id):
             directories.setdefault(org, []).append(space.space_id)
     return spaces, directories
 
@@ -153,7 +153,7 @@ def _walk_active_org_chain(
     while True:
         is_target = not chain
         bad_code = "INVITE_INVALID" if is_target else "ORG_ACTION_NOT_AUTHORIZED"
-        org = org_from_space_name(directory.name)
+        org = org_from_space_name(directory.name, space_id=directory.space_id)
         if (
             org is None
             or directory.space_id in seen_spaces
@@ -205,7 +205,7 @@ def _walk_active_org_chain(
         if (
             parent_org is None
             or next_space is None
-            or next_space.name != parent_space_name
+            or org_from_space_name(next_space.name, space_id=next_space.space_id) != parent_space_name
             or directories.get(parent_org) != [parent_space_id]
         ):
             raise _AdmitFailure("ORG_ACTION_NOT_AUTHORIZED")
@@ -223,7 +223,7 @@ def _admission_scope(fs: Any, space_id: str) -> tuple[str, str, str]:
     matches = [
         space.space_id
         for space in all_spaces
-        if org_from_space_name(space.name)
+        if org_from_space_name(space.name, space_id=space.space_id)
         and space.owner == target.owner
         and (
             space.space_id == space_id
@@ -689,7 +689,7 @@ def _verify_scope_and_parent_chain(
         raise _AdmitFailure("AUTHORITY_UNREACHABLE") from error
     spaces, directories = _index_org_spaces(all_spaces)
     target = spaces.get(space_id)
-    if target is None or org_from_space_name(target.name) is None:
+    if target is None or org_from_space_name(target.name, space_id=target.space_id) is None:
         raise _AdmitFailure("INVITE_INVALID")
 
     local_owners = _local_owner_uris(app)

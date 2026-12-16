@@ -17,7 +17,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Literal
@@ -145,11 +145,15 @@ def agent_adapter_bindings(cell: Cell | None) -> tuple[str, ...]:
     )
 
 
-def build_adapter_routing_index(cell_index: CellIndex) -> AdapterRoutingIndex:
-    """Build a pure read-only ``AdapterRoutingIndex`` from an immutable ``CellIndex``."""
+def build_adapter_routing_index(
+    cell_index: CellIndex, *, eligible_cell_ids: Set[str] | None = None
+) -> AdapterRoutingIndex:
+    """Restrict candidates to eligible cells, when supplied, before resolving conflicts."""
 
     buckets: dict[str, list[AdapterRoutingTarget]] = {}
     for cell in cell_index.of_kind("agent", include_retired=False):
+        if eligible_cell_ids is not None and cell.cell_id not in eligible_cell_ids:
+            continue
         if cell.param("agent.template") == USER_AGENT_TEMPLATE:
             continue
         structure = parse_structure(cell)

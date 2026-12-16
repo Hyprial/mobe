@@ -250,16 +250,3 @@ reading or writing either real repository.
 Execution reports must classify each scenario `PASS`, `FAIL`, or `BLOCKED`.
 Missing dedicated hosts, App credentials, scopes, accounts, or chats are
 `BLOCKED`; they are not evidence of behavioral equivalence.
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-硬切后 agent→agent 首发要求发送方在同一可写组织空间内，否则以
-`LINK_SELF_FULL`/`org-unavailable` 永久 hold。跑者前置：单节点在发送前
-`mobe org create group-<场景>-<nonce> --json` 并轮询 `link list` 的
-`orgAvailable`；跨节点由一方 `fs invite <space> user:<owner> --no-notify`
-后另一方 `fs join <space>`，双方都等 `orgAvailable=true`；首发后轮询
-`outbox list` 直到 held 行消失（上限写死）。若干跑者（01 Docker A/B、
-resident、codex-worker、hosted-start、hosted-upgrade）已补该前置；未改造
-的跑者按 UNKNOWN 记录，不报通过。hosted suite 还执行 AT02 capability-ledger 与 AT03 hosted-start。
-逐项证据见
-`docs/evidence/org-structure-constrain-2026-10-14/wp8/r2/`。

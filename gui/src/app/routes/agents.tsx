@@ -42,6 +42,7 @@
  * - `AgentPanel` and `AvatarPage` wire `useNotifyUnavailable()` into their controllers.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ConfirmDialog } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import {
   AgentEditView,
@@ -199,7 +200,7 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   };
   const route = ctx.shell.route;
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
-  const { model, actions, deleteDialog } = useAgentPanelController({
+  const { model, actions, deleteDialog, directoryDialog } = useAgentPanelController({
     agentId,
     ports: ctx.ports?.agents.panel,
     shell,
@@ -217,7 +218,12 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
       if (current.page === 'agent-edit' && current.agentId === agentId) ref.current.navigate({ page: 'chat' });
     },
   });
-  return <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} />;
+  return (
+    <>
+      <AgentPanelView agentId={agentId} model={model} actions={actions} deleteDialog={deleteDialog} />
+      {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
+    </>
+  );
 }
 
 function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
@@ -244,7 +250,7 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
       return `头像没有保存：${avatarFailureMessage(error).text}`;
     }
   };
-  const { model, actions } = useAgentEditController({
+  const { model, actions, directoryDialog } = useAgentEditController({
     ...shared,
     mode: { kind: 'create' },
     shell: facade,
@@ -260,7 +266,12 @@ function AgentCreatePage({ ctx }: { readonly ctx: Ctx }) {
     ref.current.avatarDraft.clear(NEW_AGENT_AVATAR);
     discard();
   });
-  return <AgentEditView model={model} actions={{ ...actions, onDiscard }} />;
+  return (
+    <>
+      <AgentEditView model={model} actions={{ ...actions, onDiscard }} />
+      {directoryDialog ? <ConfirmDialog {...directoryDialog} /> : null}
+    </>
+  );
 }
 
 function avatarPageKey(subject: AvatarPageSubject): string {

@@ -346,7 +346,7 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
         orgs = [
             org
             for org in (
-                org_from_space_name(space.name) for space in self._fs.spaces()
+                org_from_space_name(space.name, space_id=space.space_id) for space in self._fs.spaces()
             )
             if org is not None
         ]
@@ -574,7 +574,7 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
 
     def _space_id(self, org: str) -> str:
         name = org_space_name(org)
-        matches = [space for space in self._fs.spaces() if space.name == name]
+        matches = [space for space in self._fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
         if len(matches) == 1:
             return matches[0].space_id
         if len(matches) > 1:

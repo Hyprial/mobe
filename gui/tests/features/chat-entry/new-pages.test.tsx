@@ -191,6 +191,59 @@ describe('new-view-model validation and projections', () => {
 });
 
 describe('chat-new controller and view', () => {
+  it('reloads only eligible targets on returning to the picker without recreating the session', async () => {
+    let created = false;
+    const read = makeReadApi();
+    const conversations = vi.spyOn(read, 'conversations');
+    const query = vi.spyOn(read, 'query');
+    const navigate = vi.fn();
+    const targets = vi.fn(async () => created ? [
+      { targetKind: 'agent' as const, targetUri: RESEARCH_URI, actor: RESEARCH_URI, deliverable: true, displayName: 'New member' },
+      { targetKind: 'agent' as const, targetUri: WORKER_URI, actor: WORKER_URI, deliverable: false, displayName: 'Worker' },
+      { targetKind: 'agent' as const, targetUri: 'invalid', actor: 'invalid', deliverable: true, displayName: 'Malformed' },
+    ] : [{ targetKind: 'agent' as const, targetUri: WORKER_URI, actor: WORKER_URI, deliverable: true, displayName: 'Worker' }]);
+    const capabilities: GuiCapabilities = {
+      ...createWebGuiCapabilities(), messageRead: read, chatTargets: targets, chatSend: fakeChatSend(),
+      chatSession: { actor: OWNER, generation: 'picker' },
+    };
+    const first = render(<ChatNewHarness capabilities={capabilities} navigate={navigate} />);
+    await screen.findByRole('button', { name: /Worker/ });
+    first.unmount();
+    created = true;
+    render(<ChatNewHarness capabilities={capabilities} navigate={navigate} />);
+    const target = await screen.findByRole('button', { name: /New member/ });
+    expect(screen.queryByRole('button', { name: /Worker|Malformed/ })).toBeNull();
+    expect(targets.mock.calls).toEqual([['agent'], ['user'], ['agent'], ['user']]);
+    expect(query).toHaveBeenCalledTimes(2);
+    expect(conversations).toHaveBeenCalledTimes(1);
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(target);
+    expect(navigate).toHaveBeenCalledWith({ page: 'chat', targetUri: RESEARCH_URI });
+  });
+
+  it('blocks stale picks on a refresh error and retries only the target read', async () => {
+    const read = makeReadApi();
+    const conversations = vi.spyOn(read, 'conversations');
+    const targets = vi.fn(async () => [
+      { targetKind: 'agent' as const, targetUri: WORKER_URI, actor: WORKER_URI, deliverable: true, displayName: 'Worker' },
+    ]);
+    const capabilities: GuiCapabilities = {
+      ...createWebGuiCapabilities(), messageRead: read, chatTargets: targets, chatSend: fakeChatSend(),
+      chatSession: { actor: OWNER, generation: 'error' },
+    };
+    const first = render(<ChatNewHarness capabilities={capabilities} navigate={vi.fn()} />);
+    await screen.findByRole('button', { name: /Worker/ });
+    first.unmount();
+    targets.mockRejectedValueOnce(new Error('目录已失效'));
+    render(<ChatNewHarness capabilities={capabilities} navigate={vi.fn()} />);
+    expect(await screen.findByText(/目录已失效/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Worker/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /重试/ }));
+    await screen.findByRole('button', { name: /Worker/ });
+    expect(targets.mock.calls).toEqual([['agent'], ['user'], ['agent'], ['user'], ['agent'], ['user']]);
+    expect(conversations).toHaveBeenCalledTimes(1);
+  });
+
   it('lists deliverable targets without a composer or chips and navigates to targetUri on pick', async () => {
     const navigate = vi.fn();
     const capabilities: GuiCapabilities = {

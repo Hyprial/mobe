@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .observation import RuntimeFactsGrant
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from collections.abc import Mapping
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.ports import AdapterSpec
@@ -34,9 +34,7 @@ class HarnessLaunchProjection:
     command: tuple[str, ...] = ()
     turn_timeout_seconds: float | None = None
     idle_timeout_seconds: float | None = None
-    containerized: bool = False
     pinned_owner: str | None = None
-    container_image: str | None = None
     model_provider: str | None = None
     model: str | None = None
     member: str | None = None
@@ -76,15 +74,9 @@ class HarnessLaunchProjection:
                 if self.idle_timeout_seconds is not None
                 else {}
             ),
-            **({"containerized": True} if self.containerized else {}),
             **(
                 {"pinnedOwner": self.pinned_owner}
                 if self.pinned_owner is not None
-                else {}
-            ),
-            **(
-                {"containerImage": self.container_image}
-                if self.container_image is not None
                 else {}
             ),
             **(
@@ -304,6 +296,10 @@ class AgentIdentityProjectionPort(Protocol):
         self, actor: str
     ) -> tuple[int, str | None, str | None, str | None]: ...
 
+    def launch_cell_member(self, spec: HarnessLaunchSpec) -> tuple[str, str] | None:
+        """Return the published cell and local member of this launch."""
+        ...
+
     def actor_name(self, actor: str) -> str | None:
         """The local agent name behind ``actor`` (name, URI or ``a.`` id)."""
         ...
@@ -469,11 +465,37 @@ class HarnessTimerCompleted:
 
 
 @dataclass(frozen=True, slots=True)
+class HarnessFailureNotice:
+    """Match an alarm to the launch that failed, without carrying restart arguments."""
+
+    harness_id: str
+    failed_generation: str | None = None
+    error: str | None = field(default=None, repr=False)
+
+    @classmethod
+    def capture(
+        cls, key: str, spec: HarnessLaunchSpec, error: str | None,
+    ) -> HarnessFailureNotice:
+        return cls(key, harness_desired_generation(replace(spec, status="failed")), error)
+
+    def matches(self, spec: HarnessLaunchSpec) -> bool:
+        return (
+            self.failed_generation is not None
+            and spec.status == "failed"
+            and harness_desired_generation(spec) == self.failed_generation
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessFailedDrained:
     correlation_id: str
     generation: int
     version: int
-    harness_ids: tuple[str, ...]
+    notices: tuple[HarnessFailureNotice, ...]
+
+    @property
+    def harness_ids(self) -> tuple[str, ...]:
+        return tuple(notice.harness_id for notice in self.notices)
 
 
 @dataclass(frozen=True, slots=True)

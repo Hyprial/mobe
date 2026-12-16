@@ -1,5 +1,7 @@
 # v4 动作表（N2 / N7）
 
+> **状态**　[改用新版原型完整替换旧界面](../../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 按 [原型交付规范](../../guides/gui-prototype-handoff/prototype-contract.md) N2 登记 v4 及 v4.1 细化稿里的用户动作。
 「原件标识」是设计师原件里的 `data-a` 或按钮文案，只用于对照，不是接入依据；接入只认左列的稳定动作 ID。
 「方法」列以 `dev` 63cf1732 的 `contract/daemon-request/openapi.json` 为准；写「无」表示契约里没有对应方法，界面在 live 模式下必须显示不可用，不能模拟成功。

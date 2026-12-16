@@ -65,11 +65,9 @@ from mobe.core.domain.cells.kinds.org.network.device_key import (
     EncryptionKeyCache,
     encryption_key_reader,
 )
-from mobe.core.domain.cells.kinds.org.network.create import (
-    CreateClaimFailed,
-    DefaultOrgClaimOutcome,
-    create_operation_lock,
-    execute_create_claim,
+from mobe.core.domain.cells.kinds.org.network.create.handler import (
+    claim_and_create_default_org,
+    ipc_org_create,
 )
 from mobe.core.domain.cells.kinds.org.network.service import (
     OrgNetworkError,
@@ -81,12 +79,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     remove_org_acl_grant,
 )
 from mobe.identity import address_path
-from mobe.identity import (
-    InviteError,
-    bind_default_claim,
-    bind_group_claim,
-    decode_invite,
-)
+from mobe.identity import InviteError, decode_invite
 from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import (
     NETWORK_STATUS_PROBE_SECONDS,
@@ -222,18 +215,15 @@ def _build_service(
         cell = ensure_owner_org_cell(app, org=org, space_id=space_id)
         return cell.params if cell is not None else None
 
-    def _canonical_org_lookup_name(org: str) -> str:
-        return org if org.startswith("group-") else f"group-{org}"
-
     def owner_cell_roster(org: str):
-        cell = lookup_owner_org_cell(app, org=_canonical_org_lookup_name(org))
+        cell = lookup_owner_org_cell(app, org=org)
         if cell is None:
             return None
         params = cell.params.get("org.members")
         return params if isinstance(params, dict) else None
 
     def owner_cell_binding(org: str):
-        cell = lookup_owner_org_cell(app, org=_canonical_org_lookup_name(org))
+        cell = lookup_owner_org_cell(app, org=org)
         if cell is None:
             return None
         return {
@@ -341,171 +331,6 @@ def _translate(
     if isinstance(error, ValueError):
         return DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error))
     return DaemonRequestError("ORG_NETWORK_ERROR", str(error))
-
-
-def _is_isolated_unclaimed_fixture(app: Any) -> bool:
-    if getattr(app, "_org_registry_claim_required", False) is True:
-        return False
-    if getattr(app, "_org_registry_claim_port", None) is not None:
-        return False
-    if type(app).__name__ == "DaemonApplication":
-        return False
-    if hasattr(app, "org_request_admission"):
-        return False
-    return True
-
-
-def _resolve_registry_claim_port(app: Any, explicit: Any | None = None) -> Any | None:
-    if explicit is not None:
-        return explicit
-    injected = getattr(app, "_org_registry_claim_port", None)
-    if injected is not None:
-        return injected
-    if not getattr(app, "user_issuer", ""):
-        return None
-    admission = getattr(app, "org_request_admission", None)
-    if admission is None or not callable(getattr(admission, "org_registry_claim", None)):
-        return None
-    try:
-        return admission.org_registry_claim()
-    except DaemonRequestError as error:
-        raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from None
-
-
-def _run_off_turn_create_claim(
-    app: Any,
-    actors: Any,
-    org: str,
-    *,
-    parent: str | None,
-    allow_existing_default: bool,
-    explicit_port: Any | None = None,
-    timeout: float | None = None,
-    verified_default_org_id: str | None = None,
-) -> tuple[Any, Any | None]:
-    claim_op = "default" if allow_existing_default else "ordinary"
-    with create_operation_lock(Path(app.mobe_home), org):
-        with actors.use_org(org) as actor:
-            plan = actor.org_create_prepare(
-                parent=parent,
-                reserve_uuid=True,
-                claim_op=claim_op,
-                verified_default_org_id=verified_default_org_id,
-            )
-        if not plan.needs_claim:
-            target_org = plan.resolved_org or org
-            try:
-                with actors.use_org(target_org) as actor:
-                    return actor.org_create(parent=parent), None
-            finally:
-                if target_org != org:
-                    actors.prune_if_unowned(target_org)
-        isolated = bool(getattr(app, "network_isolated", False))
-        try:
-            port = None if isolated else _resolve_registry_claim_port(app, explicit_port)
-        except OrgNetworkError:
-            if not plan.resumed_intent:
-                with actors.use_org(org) as actor:
-                    actor.org_create_abort_unallocated(plan.candidate_space_id)
-            raise
-        if port is None and not isolated:
-            if not plan.resumed_intent:
-                with actors.use_org(org) as actor:
-                    actor.org_create_abort_unallocated(plan.candidate_space_id)
-            raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", "organization registry claim port is required")
-        claim_fn = None if port is None else (
-            bind_default_claim(port, timeout=timeout)
-            if allow_existing_default
-            else bind_group_claim(port, timeout=timeout)
-        )
-        try:
-            claim_result = execute_create_claim(
-                claim_fn, plan, allow_existing_default=allow_existing_default, network_isolated=isolated,
-                default_discovery=allow_existing_default,
-            )
-        except CreateClaimFailed as failure:
-            if failure.clear_intent:
-                with actors.use_org(org) as actor:
-                    actor.org_create_abort_unallocated(plan.candidate_space_id)
-            raise failure.error from None
-        if claim_result.outcome == "default_exists":
-            with actors.use_org(org) as actor:
-                actor.org_create_abort_unallocated(plan.candidate_space_id)
-            return None, claim_result
-        with actors.use_org(org) as actor:
-            return actor.org_create(parent=parent, claimed_space_id=plan.candidate_space_id), claim_result
-
-
-def ipc_org_create(app: Any, params: JsonObject) -> dict:
-    org = _required_string(params.get("org"), "org")
-    parent_value = params.get("parent")
-    parent = None if parent_value is None else _required_string(parent_value, "parent")
-    actors = _org_actors(app)
-    try:
-        claim = None
-        if _is_isolated_unclaimed_fixture(app):
-            with actors.use_org(org) as actor:
-                result = actor.org_create(parent=parent)
-        else:
-            result, claim = _run_off_turn_create_claim(
-                app, actors, org, parent=parent, allow_existing_default=False
-            )
-        settled = _access_changed(app, "org-create", result, org=org)
-        if claim is not None:
-            org_registry_changed(app, "create", result)
-        return settled
-    except OrgFsError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-    finally:
-        actors.prune_if_unowned(org)
-
-
-def claim_and_create_default_org(
-    app: Any,
-    org: str,
-    *,
-    registry_claim: Any | None = None,
-    timeout: float | None = None,
-    verified_default_org_id: str | None = None,
-) -> DefaultOrgClaimOutcome:
-    """Narrow E2 seam claiming the account default UUID off-turn before any allocation."""
-
-    org_name = _required_string(org, "org")
-    actors = _org_actors(app)
-    try:
-        result, claim_result = _run_off_turn_create_claim(
-            app,
-            actors,
-            org_name,
-            parent=None,
-            allow_existing_default=True,
-            explicit_port=registry_claim,
-            timeout=timeout,
-            verified_default_org_id=verified_default_org_id,
-        )
-        if result is None:
-            assert claim_result is not None
-            return DefaultOrgClaimOutcome(
-                status="existing_default",
-                org_id=claim_result.org.org_id,
-                created=None,
-                winning_org=claim_result.org,
-            )
-        settled = _access_changed(app, "org-create", result, org=str(result.get("org") or org_name))
-        return DefaultOrgClaimOutcome(
-            status="created",
-            org_id=str(settled["spaceId"]),
-            created=settled,
-            winning_org=None if claim_result is None else claim_result.org,
-        )
-    except OrgFsError as error:
-        raise _translate(error) from error
-    except (InviteError, OrgNetworkError, ValueError) as error:
-        raise _translate(error) from error
-    finally:
-        actors.prune_if_unowned(org_name)
 
 
 def ipc_org_repair(app: Any, params: JsonObject) -> dict:
@@ -980,6 +805,7 @@ def _access_changed(app: Any, reason: str, result: Any, **fields: Any) -> Any:
 
 
 __all__ = [
+    "claim_and_create_default_org",
     "directory_peers_for_app",
     "invalid_device_diagnostics",
     "ipc_org_acl_grant",

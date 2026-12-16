@@ -21,6 +21,7 @@ import { useMemo } from 'react';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import type { OperationStatus } from '../../../../state/operation-lifecycle';
+import { clearAcceptedDraft, type ComposerDrafts, type RecapDraft } from '../composer-draft';
 import { isGroupPostMethodRefused, type GroupPostApi } from '../daemon-api/group-post';
 
 export interface GroupReplyTarget {
@@ -44,8 +45,7 @@ export interface GroupSendOperation {
   readonly error?: string;
 }
 
-export interface GroupSendSnapshot {
-  readonly drafts: Readonly<Record<string, string>>;
+export interface GroupSendSnapshot extends ComposerDrafts {
   readonly replyTargets: Readonly<Record<string, GroupReplyTarget | undefined>>;
   readonly mentions: Readonly<Record<string, readonly string[]>>;
   readonly operations: Readonly<Record<string, GroupSendOperation | undefined>>;
@@ -53,7 +53,7 @@ export interface GroupSendSnapshot {
 }
 
 export const EMPTY_GROUP_SEND_SNAPSHOT: GroupSendSnapshot = {
-  drafts: {},
+  drafts: {}, recapDrafts: {},
   replyTargets: {},
   mentions: {},
   operations: {},
@@ -94,6 +94,10 @@ export class GroupSendController {
     this.snapshot = { ...this.snapshot, ...change };
     this.listeners.forEach(listener => listener());
   }
+
+  setRecapDraft = (groupId: string, value: RecapDraft): void => {
+    this.update({ recapDrafts: { ...this.snapshot.recapDrafts, [groupId]: value } });
+  };
 
   setDraft = (groupId: string, value: string): void => {
     const currentOp = this.snapshot.operations[groupId];
@@ -195,6 +199,7 @@ export class GroupSendController {
     if (current?.status === 'in-flight' || current?.status === 'unknown') return;
     const replyTarget = this.snapshot.replyTargets[groupId];
     const mentions = this.snapshot.mentions[groupId] ?? [];
+    const submitted = this.snapshot;
     const kind = options?.kind;
     const tags = options?.tags && options.tags.length > 0 ? [...options.tags] : undefined;
     this.update({
@@ -237,7 +242,7 @@ export class GroupSendController {
       const existing = this.snapshot.sentMessages[groupId] ?? [];
       const nextSent = [...existing.filter(item => item.id !== outcome.messageId), localMessage];
       this.update({
-        drafts: { ...this.snapshot.drafts, [groupId]: '' },
+        ...clearAcceptedDraft(this.snapshot, submitted, groupId),
         replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },
         mentions: { ...this.snapshot.mentions, [groupId]: [] },
         operations: {

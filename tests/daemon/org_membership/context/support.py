@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from tests.support.org_keys import org_key
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.runtime.environment import UNIT_USER_ID
@@ -25,9 +26,9 @@ def org_daemon(tmp_path, own_daemon_application):
     )
     app._presence = SimpleNamespace(online_actors=lambda: ())
     app._restore_done.set()
-    space = app.handle("orgfs.create", {"name": "group-work"})["space_id"]
+    space = app._require_orgfs_runtime().facade.create_space(org_key("work"), space_id=org_key("work").removeprefix("group-")).space_id
     OrgFsDirectoryStore(app._require_orgfs_runtime().facade).put_org_meta(
-        "group-work", {"state": "active"}
+        org_key("work"), {"state": "active"}
     )
     app.handle("orgfs.mkdir", {"spaceId": space, "path": "work"})
     return app, space

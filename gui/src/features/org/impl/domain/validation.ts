@@ -1,43 +1,15 @@
 /**
- * 组织名就地校验（B1）：只用小写字母、数字和连字符，最长 57 个字符，
- * 不能以 `-acl` 结尾。新建与改名共用同一规则。
+ * 组织名是公开的人读文本：去掉首尾空白，拒绝空值与控制字符，不参与组织 ID 或路径生成。
+ * 新建与所有者改名共用同一规则。
  *
  * 组织地址 v2（2026-12-14）：严格校验四个字段、规范 UUID4、带显式 `//` authority 的
  * HTTPS issuer、非零 authority key、规范 JSON 与 base64url。只有操作者输入边界接受首尾空白
  * 和成对引号，去掉装饰后仍须逐字节匹配规范地址。
  */
-export const ORG_NAME_MAX = 57;
-
-/** 组织 id 的固定前缀；用户输入的名称不需要带它。 */
-export const ORG_ID_PREFIX = 'group-';
-
-/**
- * 把用户输入的组织名转成 daemon 的组织 id：先剥一次 `group-` 再补回，
- * 与 CLI 的 `org create` 同一规则（`foo` 与 `group-foo` 是同一个组织）。
- * 只做这一件事；名称语法仍由 `validateOrgName` 与 daemon 校验。
- */
-export function orgIdFromName(raw: string): string {
-  const name = raw.trim();
-  const remainder = name.startsWith(ORG_ID_PREFIX)
-    ? name.slice(ORG_ID_PREFIX.length)
-    : name;
-  return `${ORG_ID_PREFIX}${remainder}`;
-}
-
 export function validateOrgName(raw: string): string | null {
   const name = raw.trim();
-  if (!name) {
-    return '请填写组织名称';
-  }
-  if (!/^[a-z0-9-]+$/.test(name)) {
-    return '只能使用小写字母、数字和连字符';
-  }
-  if (name.length > ORG_NAME_MAX) {
-    return `最长 ${ORG_NAME_MAX} 个字符`;
-  }
-  if (name.endsWith('-acl')) {
-    return '不能以 -acl 结尾';
-  }
+  if (!name) return '请填写组织名称';
+  if (/\p{Cc}/u.test(name)) return '不能包含控制字符';
   return null;
 }
 
@@ -54,6 +26,11 @@ export interface OrgAddressV2Fields {
 
 const ORG_ADDRESS_V2_PATTERN = /^mobe-org:v2:([A-Za-z0-9_-]+)$/;
 const ORG_ID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export function isOrgSpaceId(value: unknown): value is string {
+  return typeof value === 'string' && ORG_ID_V4_PATTERN.test(value);
+}
+
 const MAILBOX_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const NODEKEY_PATTERN = /^nodekey:[0-9a-f]{64}$/;
 const HTTPS_AUTHORITY_PATTERN = /^https:\/\//i;

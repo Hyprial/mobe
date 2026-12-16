@@ -1,5 +1,7 @@
 # UUID 寻址迁移路径（draft v0.1，2026-10-15）
 
+> **状态**　[UUID 寻址初稿的迁移安排](../reference/decisions.md#d-uuid)。初稿已被后续迁移路径取代。
+
 > ⚠️ **已被取代（supersede，非 overwrite）**：决策与裁定以 `uuid-addressing-migration-path.md` 为准。
 > 本文件保留作**出处**（当时的三阶段划分与未决项 U1–U3）；原文 sha16 `0a0a4fa30b3ce65c`（4,330 B）。
 > 其中 U1（兼容窗）已被 Allen 2026-10-23 裁定为 **0，不留窗**，见 path 文档 §9。

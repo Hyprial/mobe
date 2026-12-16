@@ -25,6 +25,7 @@ export const GROUP_POST_KEY_FAILED_NOTICE = '无法生成发送操作键，发�
 
 const DEFINITIVE_GROUP_POST_REFUSALS: Readonly<Record<string, string>> = {
   CONVERSATION_NOT_MEMBER: '你已不在这个群里，本次未发送。',
+  BLOCK_NOT_FOUND: '动态已下架或不可见，未发送。',
   CONVERSATION_NOT_FOUND: '这个群已不存在，本次未发送。',
   SUMMARY_REQUIRED: '缺少消息摘要，本次未发送。',
   INVALID_ARGUMENT: '发送参数无效，本次未发送。',
@@ -37,6 +38,7 @@ export interface GroupPostIntent {
   readonly message: string;
   readonly summary?: string;
   readonly replyTo?: string;
+  readonly feedBlockId?: string;
   readonly mentions?: readonly string[];
   readonly kind?: 'message' | 'recap';
   readonly tags?: readonly string[];
@@ -99,7 +101,7 @@ function nonEmpty(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
-function conversationIdOf(value: unknown): value is string {
+function validId(value: unknown): value is string {
   return nonEmpty(value) && !/\s/.test(value);
 }
 
@@ -123,18 +125,22 @@ interface NormalisedGroupPost {
   readonly message: string;
   readonly summary: string;
   readonly replyTo?: string;
+  readonly feedBlockId?: string;
   readonly mentions?: string[];
   readonly kind?: 'message' | 'recap';
   readonly tags?: string[];
 }
 
 function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
-  if (!conversationIdOf(intent.conversationId)) return null;
+  if (!validId(intent.conversationId)) return null;
   const message = typeof intent.message === 'string' ? intent.message : '';
   if (message.trim().length === 0) return null;
   const summary = (intent.summary ?? summaryOf(message)).trim();
   if (summary.length === 0) return null;
   if (intent.replyTo !== undefined && !nonEmpty(intent.replyTo)) return null;
+  if (intent.feedBlockId !== undefined && (
+    !validId(intent.feedBlockId) || !validId(intent.replyTo) || intent.kind === 'recap'
+  )) return null;
   if (intent.mentions !== undefined && (!Array.isArray(intent.mentions) || !intent.mentions.every(nonEmpty))) {
     return null;
   }
@@ -147,6 +153,7 @@ function normalise(intent: GroupPostIntent): NormalisedGroupPost | null {
     message,
     summary,
     ...(intent.replyTo === undefined ? {} : { replyTo: intent.replyTo }),
+    ...(intent.feedBlockId === undefined ? {} : { feedBlockId: intent.feedBlockId }),
     ...(mentions === undefined ? {} : { mentions }),
     ...(intent.kind === undefined ? {} : { kind: intent.kind }),
     ...(tags === undefined ? {} : { tags }),

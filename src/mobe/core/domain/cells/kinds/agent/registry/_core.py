@@ -200,8 +200,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
         parsed = _uri().parse_agent_uri(value)
         if parsed is not None and (parsed[0] != self.owner or parsed[1] != self.machine):
             raise InvalidAgentNameError(
-                f"cannot create foreign agent {value!r} on {self.owner}@{self.machine}; "
-                "hosting requires transfer receive"
+                f"cannot create foreign agent {value!r} on {self.owner}@{self.machine}"
             )
         raw_name = parsed[2] if parsed is not None else value
         if raw_name in RESERVED_AGENT_ACTOR_NAMES:
@@ -307,7 +306,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
             return tuple(
                 self._row_agent(row)
                 for row in self._db.execute(
-                    "SELECT * FROM agents ORDER BY actor"
+                    "SELECT * FROM agents WHERE hosted_by IS NULL ORDER BY actor"
                 )
             )
     def now_ms(self) -> int:

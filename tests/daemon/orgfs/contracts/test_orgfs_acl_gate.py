@@ -39,6 +39,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
+from tests.support.org_keys import create_params, org_key
 
 OWNER = "owner@example.com"
 OPERATOR = {"from": f"user:{OWNER}"}
@@ -92,7 +93,7 @@ def application(tmp_path, monkeypatch):
 
 
 def _acl_space_id(application) -> str:
-    return ipc_org_create(application, {"org": "group-acme"})["aclSpaceId"]
+    return ipc_org_create(application, create_params(org_key("acme")))["aclSpaceId"]
 
 
 def _prime_agent_dependencies(application) -> None:
@@ -147,7 +148,7 @@ def test_every_orgfs_router_method_is_classified() -> None:
 
 
 def test_org_ipc_create_is_the_internal_acl_creation_path(application) -> None:
-    created = ipc_org_create(application, {"org": "group-acme"})
+    created = ipc_org_create(application, create_params(org_key("acme")))
     assert created["aclSpaceId"]
     assert application._handle_orgfs(
         "orgfs.read",
@@ -179,7 +180,7 @@ def test_acl_lifecycle_mutations_stay_internal_even_for_the_operator(
 def test_external_acl_space_creation_is_rejected(application) -> None:
     with pytest.raises(DaemonRequestError) as raised:
         application._handle_orgfs(
-            "orgfs.create", {"name": "group-acme-acl", **OPERATOR}
+            "orgfs.create", {"name": org_key("acme") + "-acl", **OPERATOR}
         )
     assert raised.value.code == ipc_errors.ORGFS_ACL_SPACE_EXTERNAL_MUTATION
 
@@ -218,13 +219,13 @@ def test_granted_agent_writes_until_revoked(application) -> None:
     caller = {"from": AGENT_NAME, "sessionRef": AGENT_SESSION}
 
     granted = ipc_org_acl_grant(
-        application, {**OPERATOR, "org": "group-acme", "agent": AGENT_NAME}
+        application, {**OPERATOR, "org": org_key("acme"), "agent": AGENT_NAME}
     )
     assert granted["agent"] == _actor_uri(application, AGENT_NAME)
     assert _write(application, acl_space_id, caller)["path"]
 
     revoked = ipc_org_acl_revoke(
-        application, {**OPERATOR, "org": "group-acme", "agent": AGENT_NAME}
+        application, {**OPERATOR, "org": org_key("acme"), "agent": AGENT_NAME}
     )
     assert revoked["revoked"] is True
     with pytest.raises(DaemonRequestError) as raised:
@@ -237,7 +238,7 @@ def test_expired_grant_no_longer_admits(application) -> None:
     _register_agent_session(application, AGENT_NAME, AGENT_SESSION)
     add_org_acl_grant(
         application.mobe_home,
-        "group-acme",
+        org_key("acme"),
         _actor_uri(application, AGENT_NAME),
         granted_at_ms=1,
         until_ms=2,  # long past
@@ -265,14 +266,14 @@ def test_member_replica_keeps_the_flat_external_mutation_refusal(
         author="user:someone-else@example.com",
     )
     application._orgfs_runtime = foreign  # type: ignore[assignment]
-    space = foreign.facade.create_space("group-acme-acl")
+    space = foreign.facade.create_space(org_key("acme") + "-acl")
     with pytest.raises(DaemonRequestError) as raised:
         _write(application, space.space_id, OPERATOR)
     assert raised.value.code == ipc_errors.ORGFS_ACL_SPACE_EXTERNAL_MUTATION
 
 
 def test_directory_org_document_is_not_treated_as_the_acl_binding(application) -> None:
-    created = ipc_org_create(application, {"org": "group-acme"})
+    created = ipc_org_create(application, create_params(org_key("acme")))
     written = application._handle_orgfs(
         "orgfs.write",
         {
@@ -296,7 +297,7 @@ def test_grant_requires_the_owner_terminal(application) -> None:
             {
                 "from": AGENT_NAME,
                 "sessionRef": AGENT_SESSION,
-                "org": "group-acme",
+                "org": org_key("acme"),
                 "agent": AGENT_NAME,
             },
         )
@@ -307,7 +308,7 @@ def test_grant_refuses_an_agent_nobody_registered(application) -> None:
     _acl_space_id(application)
     with pytest.raises(DaemonRequestError) as raised:
         ipc_org_acl_grant(
-            application, {**OPERATOR, "org": "group-acme", "agent": "stranger"}
+            application, {**OPERATOR, "org": org_key("acme"), "agent": "stranger"}
         )
     assert raised.value.code == ipc_errors.ORG_ACL_GRANT_NOT_OWNED
 
@@ -319,7 +320,7 @@ def test_grant_refuses_a_foreign_agent_uri(application) -> None:
             application,
             {
                 **OPERATOR,
-                "org": "group-acme",
+                "org": org_key("acme"),
                 "agent": "agent:someone-else@example.com:node-b:worker",
             },
         )
@@ -329,7 +330,7 @@ def test_grant_refuses_a_foreign_agent_uri(application) -> None:
 def test_grant_refuses_an_unknown_org(application) -> None:
     with pytest.raises(DaemonRequestError) as raised:
         ipc_org_acl_grant(
-            application, {**OPERATOR, "org": "group-nowhere", "agent": AGENT_NAME}
+            application, {**OPERATOR, "org": org_key("nowhere"), "agent": AGENT_NAME}
         )
     assert raised.value.code == "unknown-space"
 
@@ -341,7 +342,7 @@ def test_grant_until_must_be_in_the_future(application) -> None:
     with pytest.raises(DaemonRequestError) as raised:
         ipc_org_acl_grant(
             application,
-            {**OPERATOR, "org": "group-acme", "agent": AGENT_NAME, "untilMs": 2},
+            {**OPERATOR, "org": org_key("acme"), "agent": AGENT_NAME, "untilMs": 2},
         )
     assert raised.value.code == ipc_errors.INVALID_ARGUMENT
 
@@ -351,10 +352,10 @@ def test_revoke_without_a_grant_reports_revoked_false(application) -> None:
     _prime_agent_dependencies(application)
     application.handle("agent.create", {"name": AGENT_NAME})
     result = ipc_org_acl_revoke(
-        application, {**OPERATOR, "org": "group-acme", "agent": AGENT_NAME}
+        application, {**OPERATOR, "org": org_key("acme"), "agent": AGENT_NAME}
     )
     assert result == {
-        "org": "group-acme",
+        "org": org_key("acme"),
         "agent": _actor_uri(application, AGENT_NAME),
         "revoked": False,
     }
@@ -370,17 +371,17 @@ def _org_directory_space_id(application, org: str, parent: str | None = None) ->
     params: dict[str, object] = {"org": org}
     if parent is not None:
         params["parent"] = parent
-    return ipc_org_create(application, params)["spaceId"]
+    return ipc_org_create(application, create_params(org, parent))["spaceId"]
 
 
 @pytest.mark.parametrize("method,params,replacement", _ORG_MEMBERSHIP_PRIMITIVES)
-@pytest.mark.parametrize("parent", [None, "group-acme"])
+@pytest.mark.parametrize("parent", [None, org_key("acme")])
 def test_org_directory_membership_goes_through_the_org_layer(
     application, method: str, params: dict[str, object], replacement: str, parent
 ) -> None:
     if parent is not None:
         _org_directory_space_id(application, parent)
-    org = "group-acme" if parent is None else "group-acme-dev"
+    org = org_key("acme") if parent is None else org_key("acme-dev")
     space_id = _org_directory_space_id(application, org, parent)
     before = application._handle_orgfs(
         "orgfs.members", {"spaceId": space_id, **OPERATOR}
@@ -417,11 +418,11 @@ def _member_users(application, space_id: str) -> set[str]:
 
 
 def test_org_layer_still_changes_org_directory_members(application) -> None:
-    space_id = _org_directory_space_id(application, "group-acme")
+    space_id = _org_directory_space_id(application, org_key("acme"))
     bob = "user:bob@example.com"
     authority = application._forwarding_supervisor
     authority.grant_spaces_on_redeem(application._require_orgfs_runtime().facade)
-    issued = ipc_org_invite(application, {"org": "group-acme"})
+    issued = ipc_org_invite(application, {"org": org_key("acme")})
     assert bob not in _member_users(application, space_id)
     peer = authority.for_device(bob.removeprefix("user:"), "node-b")
     peer.membership_request("invite-redeem", {
@@ -435,7 +436,40 @@ def test_org_layer_still_changes_org_directory_members(application) -> None:
     assert raised.value.code == ipc_errors.ORGFS_ORG_SPACE_MEMBERSHIP_VIA_ORG
     assert bob in _member_users(application, space_id)
     removed = confirm_ipc_removal(
-        ipc_org_remove, application, {"org": "group-acme", "user": bob, **OPERATOR}
+        ipc_org_remove, application, {"org": org_key("acme"), "user": bob, **OPERATOR}
     )
     assert removed["phase"] == "complete"
     assert bob not in _member_users(application, space_id)
+
+
+@pytest.mark.parametrize("case", ["verified", "absent", "other-org", "stale", "revoked", "collision", "invalid"])
+def test_org_member_uid_only_for_one_verified_current_seat(application, monkeypatch, case):
+    space = _org_directory_space_id(application, org_key("seat"))
+    params = {"spaceId": space, **OPERATOR}
+    before = application._handle_orgfs("orgfs.members", params)["members"]
+    row, = before
+    assert "uidRef" not in row
+    uid = "u.ou_" + "b" * 32
+    revision = "a" * 64
+    device = {
+        "uid": "bad" if case == "invalid" else uid, "deviceId": "d." + "a" * 32,
+        "addedAt": "previous" if case == "stale" else row["added_at"],
+        "state": "revoked" if case == "revoked" else "active",
+        "owner": "display-only", "revision": revision,
+    }
+    members = [] if case == "absent" else [device]
+    if case == "collision":
+        members.append({**device, "uid": "u.ou_" + "c" * 32, "deviceId": "d." + "c" * 32})
+
+    def roster(network, requested):
+        assert (network, requested) == (space, space)
+        return {
+            "spaceId": "other" if case == "other-org" else space,
+            "tailnetId": network, "tailnetRevision": 12, "revision": revision,
+            "members": members,
+        }
+
+    monkeypatch.setattr(application, "_dm_roster", roster, raising=False)
+    result = application._handle_orgfs("orgfs.members", params)["members"]
+    assert result == ([{**row, "uidRef": uid}] if case == "verified" else before)
+    assert application._orgfs_json(application._require_orgfs_runtime().facade.members(space)) == before

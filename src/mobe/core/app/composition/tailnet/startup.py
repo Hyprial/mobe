@@ -30,7 +30,7 @@ def prepare_startup_spaces(
     fs = app._require_orgfs_runtime().facade
     prepared = []
     for space in fs.spaces():
-        org = org_from_space_name(space.name)
+        org = org_from_space_name(space.name, space_id=space.space_id)
         if org is None or space.space_id in excluded:
             continue
         reason = space_skip_reason(fs, space, app.mobe_home, local_owner=local_owner)

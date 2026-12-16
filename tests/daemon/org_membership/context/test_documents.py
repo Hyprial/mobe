@@ -12,7 +12,7 @@ from tests.daemon.org_membership.context.support import org_daemon as _org_daemo
 def organizations(org_daemon, monkeypatch):
     app, first = org_daemon
     second = app.handle("orgfs.create", {"name": "second"})["space_id"]
-    rows = [{"org": name, "spaceId": space, "state": "active", "role": "owner", "devices": 0}
+    rows = [{"org": f"group-{space}", "name": name, "spaceId": space, "state": "active", "role": "owner", "devices": 0}
             for name, space in (("group-a", first), ("group-b", second))]
     monkeypatch.setattr(ipc, "_request_service", lambda app: SimpleNamespace(
         list=lambda: {"orgs": rows, "leftOrgs": []}

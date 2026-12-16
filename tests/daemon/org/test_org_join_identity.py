@@ -41,11 +41,12 @@ from tests.support.tailnet_daemon import bind_runtime
 
 from ..orgfs.presence.test_orgfs_rebuild_catchup import _Bus
 from ..orgfs.runtime_state.support import eventually
+from tests.support.org_keys import create_params, org_key
 
 OWNER = "owner@example"
 INVITEE = "x@example"
 OTHER = "y@example"
-ORG = "group-acme"
+ORG = org_key("acme")
 # Dynamic clock: a hardcoded past NOW made the invite's +24h expiry land
 # inside the test run once wall-clock passed it (intg red 2026-10-09T12:00Z).
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -259,7 +260,7 @@ def _assert_first_join(
     inviter_runtime = inviter._require_orgfs_runtime()
     invitee_fs = invitee._require_orgfs_runtime().facade
     assert not invitee_fs.spaces()
-    created = METHOD_REGISTRY.invoke(inviter, "org.create", {"org": ORG})
+    created = METHOD_REGISTRY.invoke(inviter, "org.create", create_params(ORG))
     link = METHOD_REGISTRY.invoke(inviter, "org.invite", {"org": ORG})["link"]
     for mesh in inviter_runtime._meshes.values():
         mesh.announce()

@@ -16,13 +16,14 @@
  */
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { openOrganisation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
 import { delay, driverEnabled, recordNotRun, waitFor } from '../support/home.mjs';
 import { mainArea, manageTabs, openOrgDialog, shellPage, sidebarPill, withOrgApp } from './org-page.mjs';
 
-const UNKNOWN_CREATE = '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。';
+const UNKNOWN_CREATE = '创建回执结果未知，未自动重试。组织已出现在列表中，无需再次创建。';
 const dropCreate = { throughProxy: true, dropMethod: 'org.create' };
 
 function daemonEnabled(name) {
@@ -49,7 +50,12 @@ test('O-U1: a dropped org.create keeps the dialog with an unknown result and no 
     assert.equal(posted(daemon, 'org.create').length, 1, 'the daemon saw org.create once');
     assert.deepEqual(daemon.proxy.dropped.map((entry) => entry.method), ['org.create']);
     const listed = await ipcCall(daemon.upstreamPath, 'org.list', {});
-    assert.equal(listed.orgs.some((org) => org.org === `group-${unique}`), true, 'the dropped create took effect');
+    const { spaceId } = app.sent('org.create')[0].params;
+    assert.equal(listed.orgs.some((org) => org.spaceId === spaceId && org.name === unique), true, 'the dropped create took effect');
+    assert.equal(app.answered('org.list').at(-1).body.result.orgs.some((org) => org.spaceId === spaceId), true);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    assert.match(await sidebarPill(page).innerText(), new RegExp(unique));
     assert.deepEqual(app.errors, []);
     process.stdout.write('PASS org-unknown O-U1 daemon: dropped org.create is unknown, not retried, applied on the daemon\n');
   });
@@ -87,7 +93,7 @@ test('O-U3: a dropped sub-organisation org.create is unknown and not retried', {
   if (!daemonEnabled('org-unknown O-U3 daemon')) return;
   const unique = `ou3-${process.pid}-${Date.now()}`;
   const sub = `${unique}-team`;
-  const seed = (daemon) => ipcCall(daemon.upstreamPath, 'org.create', { org: `group-${unique}` });
+  const seed = (daemon) => ipcCall(daemon.upstreamPath, 'org.create', { name: unique, spaceId: randomUUID() });
   await withOrgApp({ prefix: 'mobe-gui-org-unknown-sub-', daemonOptions: dropCreate, seed }, async ({ daemon, app }) => {
     const { page } = app;
     const main = mainArea(page);
@@ -106,9 +112,26 @@ test('O-U3: a dropped sub-organisation org.create is unknown and not retried', {
     assert.equal(app.sent('org.create').length, 1, 'the page sent org.create once');
     assert.equal(posted(daemon, 'org.create').length, 1, 'the daemon saw the sub-organisation create once');
     const listed = await ipcCall(daemon.upstreamPath, 'org.list', {});
-    assert.equal(listed.orgs.some((org) => org.org === `group-${sub}`), true, 'the dropped create took effect');
+    const { spaceId } = app.sent('org.create')[0].params;
+    assert.equal(listed.orgs.some((org) => org.spaceId === spaceId && org.name === sub), true, 'the dropped create took effect');
     assert.deepEqual(app.errors, []);
     process.stdout.write(`EVIDENCE org-unknown O-U3 ${JSON.stringify({ alert })}\n`);
     process.stdout.write('PASS org-unknown O-U3 daemon: dropped sub-organisation create is unknown and not retried\n');
+  });
+});
+
+test('O-U4: the empty chooser observes a later membership without a reload or a browser write', { timeout: 150_000 }, async () => {
+  if (!daemonEnabled('org-unknown O-U4 daemon')) return;
+  await withOrgApp({ prefix: 'late-org-' }, async ({ daemon, app }) => {
+    const { page } = app;
+    const unique = `late-${Date.now()}`;
+    const spaceId = randomUUID();
+    await sidebarPill(page).waitFor();
+    await waitFor(async () => app.answered('org.list').at(-1)?.body.result?.orgs.length === 0, 'original list is empty', 10_000);
+    await ipcCall(daemon.upstreamPath, 'org.create', { name: unique, spaceId });
+    await waitFor(async () => (await sidebarPill(page).innerText()).includes(unique), 'new membership visible', 15_000);
+    assert.equal(app.answered('org.list').at(-1).body.result.orgs.some((row) => row.spaceId === spaceId), true);
+    assert.equal(app.sent('org.create').length + app.sent('org.join').length, 0);
+    assert.deepEqual(app.errors, []);
   });
 });

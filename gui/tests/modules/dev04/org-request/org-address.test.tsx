@@ -72,7 +72,7 @@ describe('org request mailbox: API validation', () => {
     );
     expect(await api.address('group-mobe-dev')).toEqual(V2_ADDRESS_RESULT);
     await expect(api.requestJoin(V2_ADDRESS)).resolves.toMatchObject({
-      org: { id: 'group-renamed', name: 'renamed' },
+      org: { id: 'group-renamed', name: '名称同步中' },
       steps: ['connect', 'join', 'register', 'peers'],
     });
     expect(port.calls).toEqual([

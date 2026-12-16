@@ -74,7 +74,9 @@ function fakePort(
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   const base: Record<string, unknown> = {
     'org.list': {
-      orgs: [{ org: ORG, spaceId: SPACE, role: 'owner', devices: 1, state: 'active' }],
+      orgs: [{ org: ORG,
+          name: String(ORG).replace(/^group-/, ''),
+        spaceId: SPACE, role: 'owner', devices: 1, state: 'active' }],
       leftOrgs: [],
     },
     'org.network': {
@@ -340,8 +342,12 @@ describe('org all-method gateway', () => {
     const port = fakePort({
       'org.list': {
         orgs: [
-          { org: ORG, spaceId: SPACE, role: 'owner', devices: 1, state: 'active' },
-          { org: BETA, spaceId: 'space-beta', role: 'member', devices: 2, state: 'active' },
+          { org: ORG,
+              name: String(ORG).replace(/^group-/, ''),
+            spaceId: SPACE, role: 'owner', devices: 1, state: 'active' },
+          { org: BETA,
+              name: String(BETA).replace(/^group-/, ''),
+            spaceId: 'space-beta', role: 'member', devices: 2, state: 'active' },
         ],
         leftOrgs: [],
       },
@@ -394,8 +400,12 @@ describe('org all-method gateway', () => {
     const port = fakePort({
       'org.list': {
         orgs: [
-          { org: ORG, spaceId: SPACE, role: 'owner', devices: 1, state: 'active' },
-          { org: BETA, spaceId: 'space-beta', role: 'member', devices: 1, state: 'active' },
+          { org: ORG,
+              name: String(ORG).replace(/^group-/, ''),
+            spaceId: SPACE, role: 'owner', devices: 1, state: 'active' },
+          { org: BETA,
+              name: String(BETA).replace(/^group-/, ''),
+            spaceId: 'space-beta', role: 'member', devices: 1, state: 'active' },
         ],
         leftOrgs: [],
       },

@@ -75,13 +75,19 @@ export function waitNotice(elapsed: number): string | null {
 
 function validityLabel(progress: AccountProgress, elapsed: number): string {
   if (Number.isFinite(progress.expiresIn) && (progress.expiresIn ?? 0) > 0) {
-    const remaining = Math.max(0, Math.ceil((progress.expiresIn ?? 0) - elapsed));
+    const remaining = remainingSeconds(progress, elapsed);
     if (remaining === 0) {
       return '授权码已到期，请刷新账号状态。';
     }
     return `授权剩余约 ${Math.floor(remaining / 60)} 分 ${remaining % 60} 秒。`;
   }
   return '请在授权页完成确认。';
+}
+
+function remainingSeconds(progress: AccountProgress, elapsed: number): number {
+  return Math.max(0, Math.ceil(progress.expiresAt !== undefined
+    ? (progress.expiresAt - Date.now()) / 1000
+    : (progress.expiresIn ?? 0) - elapsed));
 }
 
 interface AccountProgressPanelProps {
@@ -122,12 +128,14 @@ export function AccountProgressPanel({
         authorization.event,
         authorization.userCode ?? '',
         authorization.verificationUri ?? '',
-        authorization.expiresIn ?? '',
+        authorization.expiresAt ?? authorization.expiresIn ?? '',
         authorization.interval ?? '',
         authorization.restarted ?? '',
       ].join('|')
     : '';
-  const authorizationUrl = safeAuthorizationUrl(authorization?.verificationUri);
+  const expired = authorization && authorization.expiresIn !== undefined
+    && remainingSeconds(authorization, authorizationElapsed) === 0;
+  const authorizationUrl = expired ? undefined : safeAuthorizationUrl(authorization?.verificationUri);
   const nativeOpen = onOpenAuthorization !== undefined;
   const settledOpen =
     openAttempt.kind === 'settled' ? openAttempt.result : null;
@@ -209,8 +217,8 @@ export function AccountProgressPanel({
     }
   }
 
-  const copy = accountProgressCopy(progress, authorizing);
-  const waited = waitNotice(elapsed);
+  const copy = accountProgressCopy(progress, authorizing || !!authorization);
+  const waited = authorizing ? waitNotice(elapsed) : null;
   const timedOut = elapsed >= WAIT_TIMEOUT_SECONDS;
 
   return (
@@ -224,8 +232,13 @@ export function AccountProgressPanel({
           {progress?.event === 'unknown'
             ? <p className="account-progress__detail">{copy.detail}</p> : null}
           {waited && <p className="account-progress__detail">{waited}</p>}
-          {authorization?.userCode && <p>授权码：{authorization.userCode}</p>}
+          {authorization?.userCode && !expired && <p>授权码：{authorization.userCode}</p>}
           {authorization && <p className="account-progress__meta">{validityLabel(authorization, authorizationElapsed)}</p>}
+          {authorization && !expired && (
+            <p className="account-progress__detail">
+              切换账号或授权被拒时，请先点“{cancelLabel}”，在浏览器切换账号后重新登录 mobe，使用新链接授权。
+            </p>
+          )}
           {nativeOpenFailed && (
             <p role="alert" className="account-progress__detail">
               {settledOpen?.retryable === false

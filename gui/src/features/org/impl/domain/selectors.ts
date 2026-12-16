@@ -1,3 +1,4 @@
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { ORG_COPY } from './copy';
 import type {
   OrgDetail,
@@ -23,14 +24,6 @@ export function pendingInvites(snapshot: OrgDomainSnapshot): readonly ReceivedIn
 
 export function orgDisplayName(org: OrgSummary): string {
   return org.name;
-}
-
-/**
- * 组织 id 的展示名：只剥一次 `group-` 前缀，与 CLI 的同一规则一致。
- * id 本身保留完整组织名；这里只用于显示，不改变任何请求参数。
- */
-export function orgNameFromId(org: string): string {
-  return org.startsWith('group-') ? org.slice('group-'.length) : org;
 }
 
 export function findOrg(
@@ -193,7 +186,7 @@ function displayUser(value: string): string {
  * 因此整份成员列表保持 UnknownBlock。已知 Agent 归属按 owner 关联到成员。
  */
 export function peopleFromMembers(input: {
-  readonly members: readonly { readonly user: string }[] | null;
+  readonly members: readonly { readonly user: string; readonly uidRef?: string }[] | null;
   readonly spaceOwner: string | null;
   readonly devices: readonly { readonly deviceId: string; readonly owner: string }[];
   readonly selfOwner: string | null | undefined;
@@ -209,6 +202,7 @@ export function peopleFromMembers(input: {
   }
   return input.members.map((member) => ({
     id: member.user,
+    ...(isCanonicalUserUri(`user:${member.uidRef}`) ? { chatTargetId: `user:${member.uidRef}` } : {}),
     displayName: displayUser(member.user),
     account: displayUser(member.user),
     role: sameUser(member.user, input.spaceOwner) ? 'owner' : 'member',

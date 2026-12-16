@@ -108,7 +108,7 @@ class TailnetLifecycle:
             seed = AuthoritySeed()
         else:
             binding = port.bind(Scope(local_scope_id=space.space_id))
-            roster = self._owner_cell_roster(space.name.removeprefix("group-"))
+            roster = self._owner_cell_roster(f"group-{space.space_id}")
             seed = AuthoritySeed(roster=roster)
         op = Op(
             operation_id="create-" + space.space_id,

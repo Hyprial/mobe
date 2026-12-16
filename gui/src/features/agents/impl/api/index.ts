@@ -205,7 +205,6 @@ export interface AgentHomeCensusRow {
   readonly configInsideHome: boolean;
   readonly cwdInsideHome: boolean;
   readonly residentOrDsh: boolean;
-  readonly transferReceived: boolean;
   readonly mode: 'p2' | 'legacy' | null;
   readonly legacyReason: string | null;
   readonly harness: string | null;
@@ -577,7 +576,6 @@ function censusRowOf(raw: unknown): AgentHomeCensusRow {
     configInsideHome: row.configInsideHome === true,
     cwdInsideHome: row.cwdInsideHome === true,
     residentOrDsh: row.residentOrDsh === true,
-    transferReceived: row.transferReceived === true,
     mode,
     legacyReason: asNullableString(row.legacyReason),
     harness: asNullableString(row.harness),
@@ -699,6 +697,8 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
       try {
         const result = await callAgentMethod('agent.start', client?.agent?.start, {
           name,
+          ...(options?.member ? { member: options.member } : {}),
+          ...(options?.mode ? { mode: options.mode } : {}),
           ...(options?.harness ? { harness: options.harness } : {}),
           ...(options?.provider ? { provider: options.provider } : {}),
           ...(options?.model ? { model: options.model } : {}),

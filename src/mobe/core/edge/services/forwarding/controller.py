@@ -81,6 +81,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         timeout: float = _DEFAULT_TIMEOUT,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -107,6 +108,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._timeout = timeout
         self._on_exit = on_exit
         self._admission_source: Callable[[str, str, str], dict[str, object] | None] | None = admission_source
+        self._dm_roster_source = dm_roster_source
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -132,6 +134,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self.connection_telemetry: dict[str, Any] | None = None
         self._lock = threading.Lock()
         self._closing = False
+        self._interrupted = threading.Event()
         self._startup_complete = False
         self._events: queue.Queue[bytes | None] = queue.Queue()
         self._stderr_tail: deque[str] = deque(maxlen=_STDERR_TAIL_LINES)
@@ -173,6 +176,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         *,
         on_exit: Callable[[int], None] | None = None,
         admission_source: Callable[[str, str, str], dict[str, object] | None] | None = None,
+        dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -199,6 +203,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             environ=environ,
             on_exit=on_exit,
             admission_source=admission_source,
+            dm_roster_source=dm_roster_source,
         )
 
     @property
@@ -247,7 +252,9 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
 
     def _monitor_exit(self) -> None:
         code = self._process.wait()
-        if self._startup_complete and not self._closing and self._on_exit is not None:
+        if self._closing or self._interrupted.is_set():
+            return
+        if self._startup_complete and self._on_exit is not None:
             self._on_exit(code)
 
     def _send(self, payload: Mapping[str, object]) -> None:
@@ -767,6 +774,12 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         result = self._service_request(payload, operation="service-status", name=None)
         assert isinstance(result, dict)
         return result
+
+    def interrupt_for_close(self) -> None:
+        """Wake a blocked wire owner without taking its request lock."""
+        self._interrupted.set()
+        if self._process.poll() is None:
+            self._process.kill()
 
     def close(self) -> None:
         with self._lock:

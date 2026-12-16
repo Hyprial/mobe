@@ -78,13 +78,34 @@ def prepare_create(
     reserve_uuid: bool = False,
     claim_op: str | None = None,
     uuid_factory: Callable[[], str] | None = None,
+    initial_name: str | None = None,
+    requested_space_id: str | None = None,
 ) -> dict[str, str | None]:
     """Create or validate the local intent and bind its directory ID."""
 
+    if requested_space_id is not None and not is_canonical_uuid4(requested_space_id):
+        raise OrgCreateResumeDenied("requested directory space ID must be a canonical lowercase UUID4")
+    if existing is not None and requested_space_id is not None and existing.space_id != requested_space_id:
+        raise OrgCreateResumeDenied(
+            f"existing directory space for org {org!r} does not match the requested UUID"
+        )
     principal = canonical_user_uri(owner)
     intent = org_create_intent(home, org)
     if intent is not None:
-        _require_matching_intent(org, intent, node_id=node_id, owner=principal)
+        _require_matching_intent(
+            org,
+            intent,
+            node_id=node_id,
+            owner=principal,
+            initial_name=initial_name,
+        )
+        if requested_space_id is not None and intent.get("directorySpaceId") not in (
+            None,
+            requested_space_id,
+        ):
+            raise OrgCreateResumeDenied(
+                f"interrupted creation of org {org!r} names another space"
+            )
         if claim_op is not None:
             recorded_op = intent.get("claimOp")
             if recorded_op is not None and recorded_op != claim_op:
@@ -161,10 +182,11 @@ def prepare_create(
             parent=parent,
             parent_space_id=parent_space_id,
             tailnet_id=tailnet_id,
+            initial_name=initial_name,
         )
     else:
-        picked_id: str | None = None
-        if reserve_uuid:
+        picked_id: str | None = requested_space_id
+        if reserve_uuid and picked_id is None:
             picked_id = _pick_uuid4(uuid_factory)
         intent = _new_intent(
             home,
@@ -173,10 +195,11 @@ def prepare_create(
             principal,
             now,
             directory_space_id=picked_id,
-            claim_op=claim_op if reserve_uuid else None,
+            claim_op=claim_op if reserve_uuid or requested_space_id is not None else None,
             parent=parent,
             parent_space_id=parent_space_id,
             tailnet_id=tailnet_id,
+            initial_name=initial_name,
         )
     if acl_space is not None and intent.get("aclSpaceId") not in (
         None,
@@ -186,13 +209,14 @@ def prepare_create(
             f"interrupted creation of org {org!r} names another ACL space"
         )
     if existing is None:
-        if reserve_uuid:
+        if reserve_uuid or requested_space_id is not None:
             intended = intent.get("directorySpaceId")
             if intended is None:
+                picked_id = requested_space_id or _pick_uuid4(uuid_factory)
                 return update_org_create(
                     home,
                     org,
-                    directory_space_id=_pick_uuid4(uuid_factory),
+                    directory_space_id=picked_id,
                     claim_op=claim_op,
                 )
             if not is_canonical_uuid4(intended):
@@ -302,7 +326,7 @@ def repair_candidates(
 
     names: dict[str, list[Any]] = {}
     for space in fs.spaces():
-        candidate_org = org_from_space_name(space.name)
+        candidate_org = org_from_space_name(space.name, space_id=space.space_id)
         if candidate_org is not None:
             names.setdefault(candidate_org, []).append(space)
     candidates: list[dict[str, Any]] = []
@@ -381,6 +405,7 @@ def _new_intent(
     parent: str | None = None,
     parent_space_id: str | None = None,
     tailnet_id: str | None = None,
+    initial_name: str | None = None,
 ) -> dict[str, str | None]:
     return begin_org_create(
         home,
@@ -388,6 +413,7 @@ def _new_intent(
         node_id=node_id,
         owner=owner,
         started_at=now().isoformat(),
+        initial_name=initial_name,
         directory_space_id=directory_space_id,
         claim_op=claim_op,
         parent=parent,
@@ -402,8 +428,13 @@ def _require_matching_intent(
     *,
     node_id: str,
     owner: str,
+    initial_name: str | None,
 ) -> None:
     if intent.get("nodeId") != node_id or intent.get("owner") != owner:
         raise OrgCreateResumeDenied(
             f"interrupted creation of org {org!r} belongs to another creator"
+        )
+    if initial_name is not None and intent.get("initialName") != initial_name:
+        raise OrgCreateResumeDenied(
+            f"interrupted creation of org {org!r} belongs to another initial name"
         )

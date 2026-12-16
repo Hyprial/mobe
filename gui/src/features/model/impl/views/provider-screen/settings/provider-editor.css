@@ -1,0 +1,70 @@
+.provider-editor__field {
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.provider-editor__field legend {
+  margin-block: var(--ui-space-3);
+  color: var(--ui-ink-1);
+  font-weight: var(--ui-weight-medium);
+}
+
+.provider-editor__field label,
+.provider-editor__add,
+.provider-editor__suggestions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.provider-editor__add {
+  flex-wrap: wrap;
+  margin-block: var(--ui-space-2);
+}
+
+.provider-editor__add input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.provider-editor__preference {
+  padding-block: var(--ui-space-2);
+  border-bottom: 1px solid var(--ui-border);
+}
+
+.provider-editor__levels {
+  display: flex;
+  gap: var(--ui-space-2);
+  flex-wrap: wrap;
+}
+
+.provider-editor__suggestions {
+  flex-wrap: wrap;
+  margin-top: var(--ui-space-2);
+  max-height: var(--ui-popover-max-height);
+  overflow-y: auto;
+}
+
+.provider-editor__order li {
+  padding-block: var(--ui-space-2);
+}
+
+.provider-editor__order button {
+  margin-inline-start: var(--ui-space-3);
+}
+
+.provider-editor__field .model-provider__panel {
+  margin-bottom: var(--ui-space-3);
+}
+
+.provider-editor .model-provider__group {
+  gap: var(--ui-space-2);
+}
+
+.provider-editor .ui-dialog__actions > .ui-button--danger {
+  margin-inline-end: auto;
+}

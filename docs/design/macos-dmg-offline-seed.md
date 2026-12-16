@@ -1,5 +1,7 @@
 # macOS DMG offline first install
 
+> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。
+
 The arm64 DMG supplies a local source for the shared script installer on first launch (KP-433).
 The app checks the user installation receipt before looking at its resources. It follows a valid
 receipt, reports repair for an unusable one, and rechecks absence under the existing first-install

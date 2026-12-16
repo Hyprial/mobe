@@ -214,7 +214,25 @@ describe('replies and unified read', () => {
       conversationId: GROUP_ID,
       message: '继续推进',
       replyTo: RELEASE_BLOCK.blockId,
+      feedBlockId: RELEASE_BLOCK.blockId,
     });
+  });
+
+  it('keeps the feed root distinct from the nested message being quoted', async () => {
+    const view = await renderFeed({ withReply: true });
+    await view.settled();
+    act(() => view.current().actions.onToggleReplies?.(RELEASE_KEY));
+    const replies = () => view.current().model.cards.find((card) => card.blockKey === RELEASE_KEY)?.replies;
+    await waitFor(() => expect(replies()?.status).toBe('ready'));
+    const item = replies()!.items[0];
+    act(() => view.current().actions.onReplyTo?.(RELEASE_KEY, { messageId: item.messageId, author: item.author }));
+    act(() => view.current().actions.onDraftChange?.(RELEASE_KEY, '继续'));
+    act(() => view.current().actions.onSubmitReply?.(RELEASE_KEY));
+    await waitFor(() => expect(view.calls.find(call => call.method === 'conversations.post')?.params).toMatchObject({
+      replyTo: item.messageId,
+      feedBlockId: RELEASE_BLOCK.blockId,
+    }));
+    expect(item.messageId).not.toBe(RELEASE_BLOCK.blockId);
   });
 
   it('shows no composer for a direct source and not-member message when canReply is false', async () => {

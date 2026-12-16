@@ -10,7 +10,7 @@
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, EmptyState, ErrorState, ListRow, LoadingState, Notice, Tabs } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, Field, ListRow, LoadingState, Notice, Tabs } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarPorts } from '../../../avatar';
 import { DeleteOrgDialog } from '../dialogs/DeleteOrgDialog';
@@ -52,11 +52,47 @@ function Basics({ controller }: { readonly controller: OrgManageController }) {
           <dt>所有者</dt>
           <dd>{model.ownerLabel}</dd>
         </div>
-        <div>
-          <dt>OrgFS 空间</dt>
-          <dd>{model.org.path}</dd>
-        </div>
       </dl>
+      {(controller.onRenameStart || controller.onCopySpaceId) && !controller.rename.editing ? (
+        <div className="org-manage__actions">
+          {controller.onRenameStart ? <Button variant="secondary" size="sm" onClick={controller.onRenameStart}>编辑名称</Button> : null}
+          {controller.onCopySpaceId ? <Button variant="secondary" size="sm" onClick={controller.onCopySpaceId}>复制空间 ID</Button> : null}
+        </div>
+      ) : null}
+      {controller.rename.editing ? (
+        <div className="org-manage__rename">
+          <Field
+            label="组织名称"
+            htmlFor={`org-name-${model.org.id}`}
+            hint="名称仅用于显示，不改变组织 ID。可使用中文、空格和标点。"
+            error={controller.rename.fieldError ?? undefined}
+            required
+          >
+            <input
+              id={`org-name-${model.org.id}`}
+              className="org-manage__name-input"
+              value={controller.rename.draft}
+              autoComplete="off"
+              disabled={controller.rename.busy}
+              onChange={(event) => controller.onRenameDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  controller.onRenameSave?.();
+                }
+              }}
+            />
+          </Field>
+          <div className="org-manage__actions">
+            <Button variant="primary" size="sm" loading={controller.rename.busy} disabled={controller.rename.busy} onClick={controller.onRenameSave}>保存名称</Button>
+            <Button variant="secondary" size="sm" disabled={controller.rename.busy} onClick={controller.onRenameCancel}>取消编辑</Button>
+          </div>
+          {controller.rename.outcome ? (
+            <Notice tone={controller.rename.outcome.tone} role="alert">{controller.rename.outcome.text}</Notice>
+          ) : null}
+        </div>
+      ) : null}
       {perms.invite ? (
         <div key={model.org.id}>
           <OrgAddressPanel api={api} />

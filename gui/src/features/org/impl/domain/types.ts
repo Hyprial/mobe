@@ -20,6 +20,8 @@ export type OrgLifecycle = 'active' | 'creating' | 'partial' | 'sync-problem' | 
 export interface OrgSummary {
   readonly id: string;
   readonly name: string;
+  readonly namePending?: boolean;
+  readonly spaceId?: string | null;
   readonly kind: OrgKind;
   readonly role: OrgRole | null;
   readonly lifecycle: OrgLifecycle;
@@ -46,7 +48,6 @@ export interface OrgPerson {
   readonly isMe: boolean;
   readonly machineIds: readonly string[];
   readonly agentIds: readonly string[];
-  /** 聊天页中对应的会话对象；没有时“发消息”只切换到聊天页。 */
   readonly chatTargetId?: string;
 }
 
@@ -483,7 +484,8 @@ export interface OrgRepairApplied {
  */
 export interface OrgGateway {
   /** `parent` 为上级组织 id 时新建子组织（org.create 的 parent）。 */
-  createOrg(name: string, parent?: string): Promise<OrgResult<OrgSummary>>;
+  createOrg(name: string, parent?: string, spaceId?: string): Promise<OrgResult<OrgSummary>>;
+  renameOrg?(orgId: string, name: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
   createInvite(orgId: string): Promise<OrgResult<InviteResult>>;
@@ -497,7 +499,7 @@ export interface OrgGateway {
     onStep: (step: JoinStep) => void,
   ): Promise<OrgResult<OrgSummary>>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
-  refresh(orgId: string | null): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。

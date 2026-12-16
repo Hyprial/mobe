@@ -208,6 +208,16 @@ teardown、freshness/Git 环境依赖、isolated contracts、原生引擎及 3.1
 
 ---
 
+## G5 · 每夜验证 dev 并晋升 nightly
+
+**持续执行，自 2026-12-15 起。** 每天上海时间 00:37，`nightly-auto.yml` 取触发时 dev 的完整 SHA。等于 nightly 时记录 `no new candidate`。有新候选时按[发布规则](docs/guides/release-rules.md#nightly-每日准入与恢复)核对本轮全量测试、E2E-004、macOS 隔离 E2E 和覆盖候选的最新 dev push gate 成败裁决，全部通过才自动晋升并发布 wheel。跳过已取消的 push gate，无裁决时最多等待 45 个一分钟间隔，失败即停止。保留 G1 发版后实测义务。
+
+- 查最近一轮用 `gh run list --workflow nightly-auto.yml --branch dev --limit 5`，再用 `gh run view <RUN_ID>` 核对摘要、候选 SHA 和各子运行 ID。若定时入口已停用，确认原因后恢复该入口，保持单一定时器。
+- 演练用 `gh workflow run nightly-auto.yml --ref dev -f dry_run=true`。演练会用专用测试环境实际执行 E2E-004。正式执行传 `dry_run=false`。禁止接入生产凭据或额外 staging 场景。
+- 缺证或红灯即停止，记录失败项和运行 ID。标签已移动而发包失败时按发布规则补发，禁止回滚。核验标签、wheel 发布和公网清单后再记 PASS。首次演练见[实测记录](docs/notes/roadmap/nightly-auto-2026-12-15.md)。
+
+---
+
 ## 维护规则
 
 - **每次发版必须过一遍本文件**(发版是天然的触发点,不设"定期维护" —— 定期维护的东西一定会烂);

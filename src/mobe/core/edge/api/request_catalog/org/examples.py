@@ -18,7 +18,7 @@ Decision record (org lifecycle batch 2, 2026-11-02)
   primary domain failures: a malformed link, an expired link, and an offline
   holder (``no-holder-online`` with the space it could not reach).
 - Error messages are the ones the handlers really produce; no example invents
-  a success for reject/rename/update, which have no daemon method.
+  a success for reject/update, which have no daemon method.
 Decision record (multi-org preview, 2026-12-09)
 - One story spans ``org.list``, ``org.create``, ``org.network``,
   ``orgfs.members`` and ``targets``: alice owns the root ``group-mobe-dev``
@@ -52,8 +52,8 @@ __all__ = ["ORG_REQUEST_EXAMPLES"]
 
 _SYNTHETIC_PENDING_PATH = "/tmp/mobe-example/org-context/pending.json"
 _SYNTHETIC_RECEIVED_AT = "2026-11-02T09:30:00Z"
-_SYNTHETIC_SPACE_ID = "space-mobe-dev"
-_SUB_ORG = "group-mobe-design"
+_SYNTHETIC_SPACE_ID = '12345678-1234-4234-8234-123456789abc'
+_SUB_ORG = 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 _SUB_ORG_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
 _SUB_ORG_ACL_SPACE_ID = "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
 _SUB_ORG_CREATED_AT = "2026-11-03T09:05:00Z"
@@ -71,8 +71,8 @@ _ORG_LIST = MethodExampleSet(
                 "notices": [],
                 "orgs": [
                     {
-                        "org": "group-mobe-dev",
-                        "spaceId": "space-mobe-dev",
+                        "org": 'group-12345678-1234-4234-8234-123456789abc',
+                        "name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc',
                         "role": "owner",
                         "devices": 3,
                         "state": "active",
@@ -97,8 +97,17 @@ _ORG_LIST = MethodExampleSet(
                 "notices": [],
                 "orgs": [
                     {
-                        "org": "group-acme-lab",
-                        "spaceId": "space-acme-lab",
+                        "org": 'group-12345678-1234-4234-8234-123456789abc',
+                        "name": 'mobe dev', "spaceId": _SYNTHETIC_SPACE_ID,
+                        "role": "owner",
+                        "devices": 2,
+                        "state": "active",
+                        "authorityDevice": True,
+                        "kind": "work",
+                        "current": True,
+                    },{
+                        "org": 'group-33345678-1234-4234-8234-123456789abc',
+                        "name": 'acme lab', "spaceId": '33345678-1234-4234-8234-123456789abc',
                         "role": "member",
                         "devices": 2,
                         "state": "active",
@@ -108,26 +117,17 @@ _ORG_LIST = MethodExampleSet(
                     },
                     {
                         "org": _SUB_ORG,
-                        "spaceId": _SUB_ORG_SPACE_ID,
+                        "name": 'mobe design', "spaceId": _SUB_ORG_SPACE_ID,
                         "role": "owner",
                         "devices": 2,
                         "state": "active",
                         "authorityDevice": True,
-                        "parent": "group-mobe-dev",
+                        "parent": 'group-12345678-1234-4234-8234-123456789abc',
                         "tailnetId": _SYNTHETIC_SPACE_ID,
                         "kind": "work",
                         "current": False,
                     },
-                    {
-                        "org": "group-mobe-dev",
-                        "spaceId": _SYNTHETIC_SPACE_ID,
-                        "role": "owner",
-                        "devices": 2,
-                        "state": "active",
-                        "authorityDevice": True,
-                        "kind": "work",
-                        "current": True,
-                    },
+
                 ],
                 "leftOrgs": [],
             },
@@ -137,7 +137,7 @@ _ORG_LIST = MethodExampleSet(
             kind="empty",
             description="this node has no joined organization yet",
             params={},
-            result={"ok": True, "notices": [], "orgs": [], "leftOrgs": ["group-acme-lab"]},
+            result={"ok": True, "notices": [], "orgs": [], "leftOrgs": ['group-33345678-1234-4234-8234-123456789abc']},
             reason="a node that left its only organization has a legal empty list",
         ),
         MethodExample(
@@ -167,7 +167,7 @@ _ORG_LIST = MethodExampleSet(
             error=MethodExampleError(
                 "ambiguous-space",
                 "more than one space carries the org directory name",
-                {"space": "group-mobe-dev", "count": 2},
+                {"space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2},
             ),
         ),
     ),
@@ -277,13 +277,13 @@ _ORG_FETCH = MethodExampleSet(
             error=MethodExampleError(
                 "ambiguous-space",
                 "more than one space carries the org directory name",
-                {"org": "group-mobe-dev", "space": "group-mobe-dev", "count": 2},
+                {"org": 'group-12345678-1234-4234-8234-123456789abc', "space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2},
             ),
         ),
     ),
 )
 
-_SYNTHETIC_ACL_SPACE_ID = "space-mobe-dev-acl"
+_SYNTHETIC_ACL_SPACE_ID = '22345678-1234-4234-8234-123456789abc'
 _SYNTHETIC_CREATED_AT = "2026-11-02T09:30:00Z"
 _SYNTHETIC_EXPIRES_AT = "2026-11-02T10:30:00Z"
 
@@ -295,20 +295,20 @@ _ORG_CREATE = MethodExampleSet(
             name="created-and-published",
             kind="success",
             description="a first create with a current device row",
-            params={"org": "group-mobe-dev"},
+            params={'name': 'mobe dev', 'spaceId': '12345678-1234-4234-8234-123456789abc'},
             result={
-                "org": "group-mobe-dev",
-                "spaceId": _SYNTHETIC_SPACE_ID,
+                "org": 'group-12345678-1234-4234-8234-123456789abc',
+                "name": 'mobe dev', "spaceId": _SYNTHETIC_SPACE_ID,
                 "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
                 "space": {
                     "spaceId": _SYNTHETIC_SPACE_ID,
-                    "name": "group-mobe-dev",
+                    "name": 'group-12345678-1234-4234-8234-123456789abc',
                     "owner": "user:lin",
                     "createdAt": _SYNTHETIC_CREATED_AT,
                 },
                 "aclSpace": {
                     "spaceId": _SYNTHETIC_ACL_SPACE_ID,
-                    "name": "group-mobe-dev-acl",
+                    "name": 'group-12345678-1234-4234-8234-123456789abc-acl',
                     "owner": "user:lin",
                     "createdAt": _SYNTHETIC_CREATED_AT,
                 },
@@ -326,20 +326,20 @@ _ORG_CREATE = MethodExampleSet(
                 "a resumed create whose device row was already current, so both "
                 "publish flags confirm the requested state without another write"
             ),
-            params={"org": "group-mobe-dev"},
+            params={'name': 'mobe dev', 'spaceId': '12345678-1234-4234-8234-123456789abc'},
             result={
-                "org": "group-mobe-dev",
-                "spaceId": _SYNTHETIC_SPACE_ID,
+                "org": 'group-12345678-1234-4234-8234-123456789abc',
+                "name": 'mobe dev', "spaceId": _SYNTHETIC_SPACE_ID,
                 "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
                 "space": {
                     "spaceId": _SYNTHETIC_SPACE_ID,
-                    "name": "group-mobe-dev",
+                    "name": 'group-12345678-1234-4234-8234-123456789abc',
                     "owner": "user:lin",
                     "createdAt": _SYNTHETIC_CREATED_AT,
                 },
                 "aclSpace": {
                     "spaceId": _SYNTHETIC_ACL_SPACE_ID,
-                    "name": "group-mobe-dev-acl",
+                    "name": 'group-12345678-1234-4234-8234-123456789abc-acl',
                     "owner": "user:lin",
                     "createdAt": _SYNTHETIC_CREATED_AT,
                 },
@@ -357,10 +357,10 @@ _ORG_CREATE = MethodExampleSet(
                 "a sub-org created under a parent: its own directory and ACL "
                 "spaces, and the parent's tailnet"
             ),
-            params={"org": _SUB_ORG, "parent": "group-mobe-dev"},
+            params={'name': 'mobe design', 'spaceId': '6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b', 'parent': 'group-12345678-1234-4234-8234-123456789abc'},
             result={
                 "org": _SUB_ORG,
-                "spaceId": _SUB_ORG_SPACE_ID,
+                "name": 'mobe design', "spaceId": _SUB_ORG_SPACE_ID,
                 "aclSpaceId": _SUB_ORG_ACL_SPACE_ID,
                 "space": {
                     "spaceId": _SUB_ORG_SPACE_ID,
@@ -379,7 +379,7 @@ _ORG_CREATE = MethodExampleSet(
                 "tailnetInitialized": True,
                 "published": True,
                 "devicePublished": True,
-                "parent": "group-mobe-dev",
+                "parent": 'group-12345678-1234-4234-8234-123456789abc',
                 "parentSpaceId": _SYNTHETIC_SPACE_ID,
                 "tailnetId": _SYNTHETIC_SPACE_ID,
             },
@@ -387,39 +387,38 @@ _ORG_CREATE = MethodExampleSet(
         MethodExample(
             name="org-missing",
             kind="invalid-params",
-            description="org is required",
+            description="name and spaceId are required",
             params={},
             error=MethodExampleError(
-                ipc_errors.INVALID_ARGUMENT, "org must be a non-empty string"
+                ipc_errors.INVALID_ARGUMENT, "missing required fields"
             ),
         ),
         MethodExample(
-            name="org-name-rejected",
+            name="space-id-rejected",
             kind="semantic-param-error",
-            description="the org name must be a group-<slug> name",
-            params={"org": "Not A Name"},
+            description="spaceId must be a canonical UUID4",
+            params={'name': 'Not A Name', 'spaceId': 'not-a-uuid'},
             error=MethodExampleError(
                 ipc_errors.INVALID_ARGUMENT,
-                "org name must start with 'group-', match [a-z0-9][a-z0-9-]{0,62}, "
-                "and not end with reserved '-acl': 'Not A Name'",
+                "spaceId must be a canonical UUID4",
             ),
         ),
         MethodExample(
             name="ambiguous-directory-space",
             kind="domain-error",
             description="two spaces carry the same org directory name",
-            params={"org": "group-mobe-dev"},
+            params={'name': 'mobe dev', 'spaceId': '12345678-1234-4234-8234-123456789abc'},
             error=MethodExampleError(
                 "ambiguous-space",
                 "ambiguous-space: ambiguous-space",
-                {"space": "group-mobe-dev", "count": 2},
+                {"space": 'group-12345678-1234-4234-8234-123456789abc', "count": 2},
             ),
         ),
         MethodExample(
             name="device-record-missing",
             kind="domain-error",
             description="the node has no device key to seed the new tailnet with",
-            params={"org": "group-mobe-dev"},
+            params={'name': 'mobe dev', 'spaceId': '12345678-1234-4234-8234-123456789abc'},
             error=MethodExampleError(
                 "DEVICE_RECORD_MISSING",
                 "no device record under the mobe home; run login to provision "
@@ -437,9 +436,9 @@ _ORG_INVITE = MethodExampleSet(
             name="invite-created",
             kind="success",
             description="one recipient-free invitation with its join command",
-            params={"org": "group-mobe-dev"},
+            params={"org": 'group-12345678-1234-4234-8234-123456789abc'},
             result={
-                "org": "group-mobe-dev",
+                "org": 'group-12345678-1234-4234-8234-123456789abc',
                 "spaceId": _SYNTHETIC_SPACE_ID,
                 "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
                 "link": "mobe://join#v3.example-payload",
@@ -453,7 +452,7 @@ _ORG_INVITE = MethodExampleSet(
             name="recipient-field-rejected",
             kind="invalid-params",
             description="only the organization is accepted when issuing a link",
-            params={"org": "group-mobe-dev", "user": "user:bob@example"},
+            params={"org": 'group-12345678-1234-4234-8234-123456789abc', "user": "user:bob@example"},
             error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "unexpected parameter: user"),
         ),
         MethodExample(
@@ -473,7 +472,7 @@ _ORG_INVITE = MethodExampleSet(
             name="address-not-written",
             kind="domain-error",
             description="the forwarding sidecar has not written this device's address",
-            params={"org": "group-mobe-dev"},
+            params={"org": 'group-12345678-1234-4234-8234-123456789abc'},
             error=MethodExampleError(
                 "DEVICE_ADDRESS_UNAVAILABLE",
                 "the forwarding sidecar has not written this device's Tailcat "
@@ -493,7 +492,7 @@ _ORG_JOIN = MethodExampleSet(
             description="the standard four-step bootstrap ran in order",
             params={"link": "mobe://join#v3.example-payload"},
             result={
-                "org": "group-mobe-dev",
+                "org": 'group-12345678-1234-4234-8234-123456789abc',
                 "spaceId": _SYNTHETIC_SPACE_ID,
                 "steps": [
                     {
@@ -563,7 +562,7 @@ _ORG_JOIN = MethodExampleSet(
 )
 
 def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
-    organization = {"org": "group-mobe-dev"}
+    organization = {"org": 'group-12345678-1234-4234-8234-123456789abc'}
     org_id = "12345678-1234-4234-8234-123456789abc"
     public = {"issuer": "https://issuer.example.invalid", "mailboxId": "abcdefghijklmnopqrstuv",
               "authorityServerPublic": "nodekey:" + "01" * 32}
@@ -589,7 +588,7 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
         ), empty_not_applicable="setting the policy returns its state"),
         MethodExampleSet("org.request", (
             MethodExample("joined", "success", "the approved device joined the same directory under its current name",
-                          address, result={**_ORG_JOIN.cases[0].result, "org": "group-renamed", "spaceId": org_id}),
+                          address, result={**_ORG_JOIN.cases[0].result, "org": 'group-12345678-1234-4234-8234-123456789abc', "spaceId": org_id}),
             invalid, MethodExample("pending", "domain-error", "use the same address to resume", address,
                                    error=MethodExampleError(ipc_errors.REQUEST_PENDING, "awaiting authority reply",
                                                             {"requestId": "AgICAgICAgICAgICAgICAg", "retryAfterMs": 5000})),
@@ -601,8 +600,45 @@ def _mailbox_examples() -> tuple[MethodExampleSet, ...]:
     )
 
 
+_ORG_RENAME = MethodExampleSet(
+    method="org.rename",
+    empty_not_applicable="a rename returns the committed display name or a typed error",
+    cases=(
+        MethodExample(
+            name="owner-renamed",
+            kind="success",
+            description="the directory metadata readback contains the trimmed Unicode name",
+            params={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "  新名称 / group-acl  "},
+            result={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "新名称 / group-acl"},
+        ),
+        MethodExample(
+            name="extra-field-rejected",
+            kind="invalid-params",
+            description="the target is a space UUID, not a second org field",
+            params={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "Name", "org": "group-old"},
+            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "unexpected parameter: org"),
+        ),
+        MethodExample(
+            name="blank-name-rejected",
+            kind="semantic-param-error",
+            description="schema-valid whitespace is empty after trimming",
+            params={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "  "},
+            error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "name must not be empty"),
+        ),
+        MethodExample(
+            name="member-cannot-rename",
+            kind="domain-error",
+            description="only the active bound directory owner may write orgName",
+            params={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "Name"},
+            error=MethodExampleError("ORG_ACTION_NOT_AUTHORIZED", "only the current owner of an active, bound organization may rename it"),
+        ),
+    ),
+)
+
+
 ORG_REQUEST_EXAMPLES: tuple[MethodExampleSet, ...] = (
     _ORG_CREATE,
+    _ORG_RENAME,
     _ORG_LIST,
     _ORG_FETCH,
     _ORG_INVITE,

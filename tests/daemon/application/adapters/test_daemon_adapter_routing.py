@@ -121,6 +121,25 @@ def test_a_cross_cell_conflict_fails_closed(tmp_path: Path, actor_host) -> None:
     assert agents == {"lark-1": None}
 
 
+def test_destroyed_agent_cell_neither_routes_nor_blocks_a_fresh_binding(
+    tmp_path: Path, actor_host,
+) -> None:
+    app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
+    app.handle("agent.create", {"name": "worker"})
+    old = app.agents.require("worker")
+    cached = bound_cell(old, ("lark-1",))
+    assert app.agents.destroy("worker", expected_entity_token=old.entity_token)
+    app.handle("agent.create", {"name": "worker"})
+    fresh = app.agents.require("worker")
+    assert fresh.cell_id != old.cell_id
+
+    app._cell_runtime = cell_runtime_stub((cached, bound_cell(fresh, ())))
+    assert app.handle("adapter.list", {})["adapters"][0]["agent"] is None
+
+    app._cell_runtime = cell_runtime_stub((cached, bound_cell(fresh, ("lark-1",))))
+    assert app.handle("adapter.list", {})["adapters"][0]["agent"] == fresh.uri
+
+
 def test_an_unavailable_cell_runtime_is_refused_not_reported_unbound(tmp_path: Path, actor_host) -> None:
     app = _application(tmp_path, ("lark-1",), actor_host=actor_host)
     app.handle("agent.create", {"name": "worker"})

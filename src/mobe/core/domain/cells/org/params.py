@@ -8,8 +8,9 @@ Decision notes (cell model OC1b, contract OC0 §2.2, §2.3, §4.2):
   from OrgFS/cache and every write via ``CellCache.put``.
 - Top-level ``mobe-cell/v1`` shape is unchanged: ``kind == "org"``,
   ``authority`` is the owner's ``user:u.<sub>``, ``binding`` is ``keyed`` by
-  the org's directory space id, ``scope`` is ``org`` naming the same org as
-  ``org.name``, ``permissions`` is empty, and ``members`` are unique
+  the org's directory space id. The cell's ``org.name`` and scope refer to
+  the immutable directory key. The user-facing name is directory metadata.
+  ``permissions`` is empty, and ``members`` are unique
   ``u.<sub>`` entries with role in ``{owner, admin, member}`` and exactly
   one ``owner`` matching ``authority``.
 - ``params`` accepts only the closed set of ``org.*`` keys and rejects any
@@ -28,7 +29,7 @@ from typing import Any
 
 from mobe.core.domain.cells.model import Cell, CellError
 from mobe.core.domain.cells.kinds.org.document import is_person_name
-from mobe.identity import org_from_space_name, org_space_name
+from mobe.identity import org_from_space_name
 from mobe.kernel import is_cell_id_segment, is_device_id_segment, is_user_id_segment
 
 ORG_MEMBER_ROLES: frozenset[str] = frozenset({"owner", "admin", "member"})
@@ -80,17 +81,6 @@ def _exact_keys(mapping: object, expected: frozenset[str], label: str) -> Mappin
             f"{label} keys mismatch (missing={missing}, unexpected={extra})"
         )
     return mapping
-
-
-def _validate_org_name(value: object) -> str:
-    name = _trimmed_str(value, "org.name")
-    try:
-        space_name = org_space_name(name)
-    except ValueError as error:
-        raise _invalid(f"invalid org.name {name!r}: {error}") from error
-    if org_from_space_name(space_name) != name:
-        raise _invalid(f"org.name {name!r} is not reversible via org_space_name")
-    return name
 
 
 def _validate_parent(value: object, *, self_cell_id: str, directory_space: str) -> Mapping[str, Any] | None:
@@ -218,13 +208,13 @@ def validate_org_cell(cell: Cell) -> None:
         raise _invalid("org cell must have exactly one owner matching authority")
 
     params = _exact_keys(cell.params, ORG_PARAM_KEYS, "org params")
-    org_name = _validate_org_name(params["org.name"])
-    if cell.scope.org != org_name:
-        raise _invalid("org cell scope.org must match params['org.name']")
     _trimmed_str(params["org.issuer"], "org.issuer")
     directory_space = _trimmed_str(params["org.directorySpace"], "org.directorySpace")
     if directory_space != cell.binding.value:
         raise _invalid("org.directorySpace must equal binding.value")
+    directory_key = _trimmed_str(params["org.name"], "org.name")
+    if org_from_space_name(directory_key, space_id=directory_space) != cell.scope.org:
+        raise _invalid("org cell scope must match the bound directory key")
     tailnet = _trimmed_str(params["org.tailnet"], "org.tailnet")
     parent = _validate_parent(
         params["org.parent"], self_cell_id=cell.cell_id, directory_space=directory_space

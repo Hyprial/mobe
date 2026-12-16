@@ -39,8 +39,10 @@ class LocalFirstDeliveryTransport:
         local_node_id: str | None = None,
         local_owner: str | None = None,
         recipient_claimed: Callable[[str], bool] | None = None,
+        direct_user: Callable[[InboxMessage], bool] | None = None,
     ) -> None:
         self._inner = inner
+        self._direct_user = direct_user
         self._recipient_claimed = recipient_claimed
         self._origin_node = origin_node
         self._local_node_id = local_node_id
@@ -132,10 +134,14 @@ class LocalFirstDeliveryTransport:
         return self._inner.is_online(recipient)
 
     def ack_received(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         confirm = getattr(self._inner, "ack_received", None)
         return bool(confirm(message)) if callable(confirm) else False
 
     def deliver(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return self._direct_user is not None and self._direct_user(message)
         receiver = self._local_receiver(message.recipient)
         if receiver is None:
             return self._inner.deliver(message)
@@ -156,6 +162,8 @@ class LocalFirstDeliveryTransport:
         addressing §2.3); a mailbox copy would only park until its TTL.
         """
 
+        if message.direct_user:
+            return False
         claimed = self._recipient_claimed
         if (
             claimed is not None

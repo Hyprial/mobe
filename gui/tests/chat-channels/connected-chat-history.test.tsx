@@ -123,6 +123,41 @@ it('opens a directory Agent only via an explicit target route without listing un
   expect(read.history).not.toHaveBeenCalled();
 });
 
+it('settles an unlisted organization member without reusing the previous Agent or reading its history', async () => {
+  const read: MessageReadApi = {
+    query: async () => [],
+    conversations: async () => ({ entries: [], nextCursor: null }),
+    history: vi.fn(async () => ({ entries: [], nextCursor: null })),
+    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  };
+  const caps = capabilities(read);
+  const view = render(<ChatHarness capabilities={caps} route={{ targetUri: TARGET }} />);
+  expect(await screen.findByRole('heading', { name: TARGET })).toBeInTheDocument();
+  view.rerender(<ChatHarness capabilities={caps} route={{ targetUri: 'user:teammate' }} />);
+  expect(await screen.findByText('当前无法给这位成员发私信。')).toBeInTheDocument();
+  expect(screen.queryByText('正在读取消息')).toBeNull();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByRole('heading', { name: TARGET })).toBeNull();
+  expect(read.history).not.toHaveBeenCalled();
+});
+
+it('lets a user reload a missing target and opens only that address once available', async () => {
+  const targets = [TARGET];
+  const read: MessageReadApi = {
+    query: async () => [],
+    conversations: async () => ({ entries: [], nextCursor: null }),
+    history: vi.fn(async () => ({ entries: [], nextCursor: null })),
+    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
+  };
+  render(<ChatHarness capabilities={capabilities(read, targets)} route={{ targetUri: TARGET_TWO }} />);
+  expect(await screen.findByText('没有找到可对话的对象。')).toBeInTheDocument();
+  targets.push(TARGET_TWO);
+  fireEvent.click(screen.getByRole('button', { name: '重试' }));
+  expect(await screen.findByRole('heading', { name: TARGET_TWO })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: TARGET })).toBeNull();
+  expect(read.history).not.toHaveBeenCalled();
+});
+
 it('reads the conversation discovered for the selected agent and keeps it across a poll refresh', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   try {

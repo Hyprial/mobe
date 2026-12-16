@@ -1,6 +1,6 @@
 """``mobe org acl``: owner-node ACL-space entry authorizations.
 
-The ACL space (``group-NAME-acl``) admits writes only through the owner
+The ACL space (``group-UUID-acl``) admits writes only through the owner
 node's entry gate: the owner's terminal and agents the owner explicitly
 granted here.  Grants are local owner-node state —
 they never enter orgfs and never synchronize.
@@ -16,7 +16,6 @@ from typing import Any
 import typer
 from mobe.cli.commands.common.groups import group
 
-from mobe.identity import org_space_name
 from mobe.error import codes
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import (
@@ -44,12 +43,9 @@ def _acl_caller() -> JsonObject:
 
 
 def _validated_org(value: str) -> str:
-    services = get_services()
-    try:
-        org_space_name(value)
-    except ValueError as error:
-        raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
-    return value
+    from mobe.cli.commands.org import commands as org_commands
+
+    return org_commands._validated_org(value)
 
 
 def _until_ms(value: str) -> int:
@@ -81,7 +77,7 @@ def _grant_line(entry: Mapping[str, Any]) -> list[str]:
 
 @acl_app.command("grant")
 def acl_grant(
-    org: str = typer.Argument(..., help="Organization name (group-NAME)."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     agent: str = typer.Argument(
         ..., help="Agent to admit: a local short name or this node's canonical agent URI."
     ),
@@ -113,7 +109,7 @@ def acl_grant(
 
 @acl_app.command("revoke")
 def acl_revoke(
-    org: str = typer.Argument(..., help="Organization name (group-NAME)."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     agent: str = typer.Argument(..., help="Agent whose grant to withdraw."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
@@ -136,7 +132,7 @@ def acl_revoke(
 
 @acl_app.command("ls")
 def acl_ls(
-    org: str = typer.Argument(..., help="Organization name (group-NAME)."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """List the org's live ACL-space entry grants on this owner node."""

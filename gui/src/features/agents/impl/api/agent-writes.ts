@@ -67,6 +67,8 @@ import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
 
 export interface AgentStartOptions {
+  readonly member?: string;
+  readonly mode?: 'headless' | 'interactive';
   readonly harness?: string | null;
   readonly provider?: string | null;
   readonly model?: string | null;

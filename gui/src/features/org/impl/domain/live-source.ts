@@ -5,7 +5,7 @@
  * - 第一批只有 org.list / org.fetch 已准入；后续批次已补齐下列方法。
  * - org.list 发布 authorityDevice（boolean|null；缺失按 null 处理，不推断）；ownerLabel 仍不发布。
  *   kind 优先使用 org.list 的个人/工作分类，ownerLabel 为 null（界面显示“状态未确认”），authorityDevice 只用后端值。
- *   `group-` 前缀按 CLI 的同一规则剥一次，只用于显示名；id 保留完整组织名。
+ *   `org` 保留为稳定 ID，`name` 只来自回执或列表；名称未到显示“名称同步中”，不从 ID 推导。
  * - org.list 的 current 只用于首次本地选择。保留仍在列表里的旧选择，否则取 daemon 当前行或第一行；
  *   这不代表后端已设置当前组织；设置动作只更改 GUI 本地选择。
  * - org.fetch 是写：只在用户点“同步组织配置”时调用；超时或中断返回“结果未知”，
@@ -19,7 +19,7 @@
  *   （`OrgResultShapeError`）同样带稳定 code 与 unknown，不能降级成普通失败。
  *
  * 决策（org 生命周期第二批，2026-11-02）
- * - createOrg 按 CLI 的同一规则把用户输入补成 `group-<name>` 后调用 org.create；成功
+ * - createOrg 由调用方的一次创建意图提供 spaceId，以 `{name, spaceId, parent?}` 调用 org.create；成功
  *   后先 refresh() 再读 org.list 的同一行作为返回值（role/state/机器数由列表补齐）。
  *   `published`/`devicePublished` 任一为 false 都按失败返回：组织空间可能已建，但设备
  *   记录没有发布，界面不得显示“创建成功”。dispatch=unknown 只报结果未知，不自动重试。
@@ -53,8 +53,9 @@
  *   AUTHORITY_REQUIRED 不断言删除结果：竞争或续删时组织可能已经删除，只提示列表已刷新、仍在列表中再删。
  * - 文件页只读空间和目录元数据；不读取正文、原始编辑版本或回收站。
  * - 2026-11-22（G1）：移除 link.*（link.add/link.drop/link.list）调用及 addLink/revokeLink 网关成员。
- * - claimInvite / renameOrg / 模板 / 配置采信 / 迁移 / Agent-org 等
- *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染。
+ * - claimInvite / 模板 / 配置采信 / 迁移 / Agent-org 等
+ *   没有 daemon 方法的动作不在网关里定义，对应控件不渲染。renameOrg 只经 org.rename 写入，
+ *   回执后按同一稳定 ID 重读；列表未确认回执名称时返回已提交但未确认，不伪造成功。
  * - 首次自动读取在发出前被拒绝时状态回到 unwired，导航入口与页面随之消失；用户发起的刷新保留原数据。
  *
  * 决策（Agent 目录与“我的”，owner 2026-11-21）
@@ -73,9 +74,9 @@
  * 决策（组织与通讯录重做，2026-12-09）
  * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
  *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
- * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同。
+ * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同，spaceId 由各自对话框意图持有。
  * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
- * - 明细重读与列表刷新共享每个组织的读取代次，过期结果与过期失败都不再生效。
+ * - 明细重读共享每个组织的读取代次，列表刷新另有全局代次；过期结果与过期失败都不再生效。
  *
  * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
  * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
@@ -86,6 +87,7 @@
  * - `setRequestPolicy` 以返回的 `accept` 更新策略；在途明细仍发布，策略字段保留更新后的值。
  */
 import {
+  accessRefusal,
   ClientError,
   DomainError,
   methodRefusal,
@@ -98,8 +100,7 @@ import type { OrgStore, OrgDomainSource } from '../domain/context';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
 import { ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS } from '../domain/copy';
-import { orgNameFromId, peopleFromMembers, sameUser } from '../domain/selectors';
-import { orgIdFromName } from '../domain/validation';
+import { peopleFromMembers, sameUser } from '../domain/selectors';
 import type {
   OrgDetail,
   OrgAgentRecord,
@@ -377,6 +378,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       const agentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
       const detailLoadGeneration = new Map<string, symbol>();
       const confirmedPolicyByOrg = new Map<string, { accept: boolean; write: symbol | undefined }>();
+      let listReadGeneration: symbol | undefined;
       type DetailRead = { detail: OrgDetail; policyWrite: symbol | undefined };
 
       function beginDetailRead(orgId: string): symbol {
@@ -395,9 +397,13 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
-      async function loadDetail(org: string, agents: readonly OrgAgentRecord[] | null): Promise<DetailRead> {
+      async function loadDetail(
+        org: string,
+        agents: readonly OrgAgentRecord[] | null,
+        knownSpaceId?: string | null,
+      ): Promise<DetailRead> {
         const policyWrite = confirmedPolicyByOrg.get(org)?.write;
-        const spaceId = spaceByOrg.get(org) ?? null;
+        const spaceId = knownSpaceId === undefined ? spaceByOrg.get(org) ?? null : knownSpaceId;
         const [networkR, hostsR, spacesR, membersR, statusR, nodesR] =
           await Promise.allSettled([
             api.network(org),
@@ -426,23 +432,34 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return { detail, policyWrite };
       }
 
-      async function refresh(orgId: string | null): Promise<OrgResult> {
+      async function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
-        store.update((state) => ({ ...state, status: 'loading', readError: null }));
+        const checkEmpty = options?.checkEmpty;
+        if (checkEmpty && (before.status !== 'ready' || before.orgs?.length !== 0)) {
+          return { kind: 'ok', value: undefined };
+        }
+        const generation = Symbol();
+        listReadGeneration = generation;
+        if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
         try {
           const { orgs: rows } = await api.listOrgs();
+          if (listReadGeneration !== generation || (checkEmpty && rows.length === 0)) {
+            return { kind: 'ok', value: undefined };
+          }
           if (rows.some((row) => row.kind !== undefined && row.kind !== 'work')) {
             throw new OrgResultShapeError('kind');
           }
-          spaceByOrg.clear();
+          const nextSpaceByOrg = new Map<string, string>();
           for (const row of rows) {
-            if (row.spaceId !== null) spaceByOrg.set(row.org, row.spaceId);
+            if (row.spaceId !== null) nextSpaceByOrg.set(row.org, row.spaceId);
           }
           const orgs: OrgSummary[] = rows.map((row) => ({
             id: row.org,
-            name: orgNameFromId(row.org),
+            name: row.name ?? ORG_COPY.nameSyncing,
+            ...(row.name === null ? { namePending: true } : {}),
+            spaceId: row.spaceId,
             kind: 'work',
             role: roleOf(row.role),
             lifecycle: lifecycleOf(row.state),
@@ -455,14 +472,14 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const networkTargets = await client.targets({ kind: 'agent' }).catch(() => null);
           const sharedTargets = networkTargets?.targets ?? [];
           const agentOrgs: Record<string, string[]> = {};
-          agentsByOrg.clear();
+          const nextAgentsByOrg = new Map<string, readonly OrgAgentRecord[] | null>();
           const directoryStatus: Record<string, 'ok' | 'partial' | 'unavailable'> = {};
           for (const row of sharedTargets) {
             if (row.agentId) agentOrgs[row.agentId] = [...(row.orgs ?? [])];
           }
           for (const org of orgs) {
             if (networkTargets !== null) {
-              agentsByOrg.set(org.id, sharedTargets.filter((row) => row.orgs?.includes(org.id) && row.agentId).map((row) => {
+              nextAgentsByOrg.set(org.id, sharedTargets.filter((row) => row.orgs?.includes(org.id) && row.agentId).map((row) => {
                 const parts = row.targetUri.split(':');
                 return {
                   id: row.agentId!,
@@ -476,24 +493,33 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               }));
               directoryStatus[org.id] = networkTargets.orgDirectoryStatus?.[org.id] ?? 'partial';
             } else {
-              agentsByOrg.set(org.id, null);
+              nextAgentsByOrg.set(org.id, null);
               directoryStatus[org.id] = 'unavailable';
             }
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
           const target = orgId !== null && listed.has(orgId) ? orgId : currentOrgId;
+          let accepted: DetailRead | null = null;
+          if (listReadGeneration === generation && target !== null) {
+            const detailGeneration = beginDetailRead(target);
+            const read = await loadDetail(
+              target,
+              nextAgentsByOrg.get(target) ?? null,
+              target === null ? null : nextSpaceByOrg.get(target) ?? null,
+            );
+            if (detailLoadGeneration.get(target) === detailGeneration) accepted = read;
+          }
+          if (listReadGeneration !== generation) return { kind: 'ok', value: undefined };
+          spaceByOrg.clear();
+          for (const [id, spaceId] of nextSpaceByOrg) spaceByOrg.set(id, spaceId);
+          agentsByOrg.clear();
+          for (const [id, agents] of nextAgentsByOrg) agentsByOrg.set(id, agents);
           for (const id of detailLoadGeneration.keys()) {
             if (!listed.has(id)) detailLoadGeneration.delete(id);
           }
           for (const id of confirmedPolicyByOrg.keys()) {
             if (!listed.has(id)) confirmedPolicyByOrg.delete(id);
-          }
-          let accepted: DetailRead | null = null;
-          if (target !== null) {
-            const generation = beginDetailRead(target);
-            const read = await loadDetail(target, agentsByOrg.get(target) ?? null);
-            if (detailLoadGeneration.get(target) === generation) accepted = read;
           }
           store.update((state) => {
             const details = { ...state.details };
@@ -515,6 +541,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           });
           return { kind: 'ok', value: undefined };
         } catch (error) {
+          if (listReadGeneration !== generation) return { kind: 'ok', value: undefined };
+          if (checkEmpty) return failed(error);
           const refused = methodRefusal(error);
           if (refused !== null) {
             const initialLoad = before.status === 'loading';
@@ -562,6 +590,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
 
       const requestActions = createOrgRequestActions({
         api,
+        policyVersion: (orgId) => confirmedPolicyByOrg.get(orgId)?.write,
+        canReadNetwork: (orgId) => accessRefusal(access, 'org.network', { org: orgId }) === null,
         commitPolicy(orgId, accept) {
           confirmedPolicyByOrg.set(orgId, { accept, write: Symbol() });
           store.update((state) => {
@@ -600,12 +630,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return withMessage(failed(error), ORG_COPY.refreshFailed(reasonFor(error)));
           }
         },
-        async createOrg(name, parent) {
+        async createOrg(name, parent, requestedSpaceId) {
+          const spaceId = requestedSpaceId ?? globalThis.crypto.randomUUID();
           let outcome: OrgCreateOutcome;
           try {
-            outcome = await api.createOrg(orgIdFromName(name), parent);
+            outcome = await api.createOrg(name, spaceId, parent);
           } catch (error) {
-            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.createUnknown);
+            if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
+              const read = await refresh(null);
+              const listed = read.kind === 'ok' && store.get().orgs?.some((row) => row.spaceId === spaceId);
+              return unknownFailure(error, listed ? ORG_COPY.createListed : ORG_COPY.createUnknown);
+            }
             return failed(error);
           }
           await refresh(null);
@@ -616,6 +651,22 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             return { kind: 'failed', message: ORG_COPY.createNotPublished };
           }
           return { kind: 'ok', value: org };
+        },
+        async renameOrg(orgId, name) {
+          try {
+            const spaceId = spaceByOrg.get(orgId);
+            if (spaceId === undefined) return { kind: 'failed', message: ORG_COPY.spaceUnknownReason, unknown: false };
+            const renamed = await api.renameOrg(spaceId, name);
+            const reread = await refresh(orgId);
+            const org = store.get().orgs?.find((row) => row.id === orgId);
+            if (reread.kind !== 'ok' || !org || org.name !== renamed.name) {
+              return { kind: 'failed', message: ORG_COPY.renameRefreshUnknown, unknown: true };
+            }
+            return { kind: 'ok', value: org };
+          } catch (error) {
+            if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.renameUnknown);
+            return failed(error);
+          }
         },
         async previewDelete(orgId) {
           try {

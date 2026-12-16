@@ -1500,7 +1500,6 @@
        "mode": "p2",
        "preferredHarness": "claude",
        "residentOrDsh": false,
-       "transferReceived": false,
        "uri": "agent:acme:node-1:worker"
       }
      ],
@@ -1544,7 +1543,6 @@
        "mode": "p2",
        "preferredHarness": "claude",
        "residentOrDsh": false,
-       "transferReceived": false,
        "uri": "agent:acme:node-1:worker"
       }
      ],
@@ -3459,6 +3457,69 @@
     }
    }
   ],
+  "autoupdate.configure": [
+   {
+    "description": "Disable scheduled upgrades for this home.",
+    "kind": "success",
+    "name": "disabled",
+    "params": {
+     "enabled": false
+    },
+    "result": {
+     "autoUpgradeEnabled": false,
+     "installKind": "script",
+     "supportedTracks": [
+      "stable",
+      "nightly",
+      "internal"
+     ],
+     "track": "nightly"
+    }
+   },
+   {
+    "description": "Use stable on the next upgrade.",
+    "kind": "success",
+    "name": "stable",
+    "params": {
+     "track": "stable"
+    },
+    "result": {
+     "autoUpgradeEnabled": true,
+     "installKind": "script",
+     "supportedTracks": [
+      "stable",
+      "nightly",
+      "internal"
+     ],
+     "track": "stable"
+    }
+   },
+   {
+    "description": "Only one setting per request.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Specify one setting."
+    },
+    "kind": "invalid-params",
+    "name": "combined",
+    "params": {
+     "enabled": true,
+     "track": "stable"
+    }
+   },
+   {
+    "description": "Developer installs are managed manually.",
+    "error": {
+     "code": "UNSUPPORTED_CAPABILITY",
+     "message": "Script install required."
+    },
+    "kind": "domain-error",
+    "name": "developer",
+    "params": {
+     "enabled": true
+    }
+   }
+  ],
   "autoupdate.history": [
    {
     "description": "newest first, twenty a page",
@@ -3541,6 +3602,7 @@
      "active": false,
      "autoUpgradeEnabled": true,
      "environmentPathDigest": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "installKind": "script",
      "lastExitCode": null,
      "lastRun": null,
      "lastSkipReason": null,
@@ -3556,6 +3618,12 @@
        "minute": 0
       }
      ],
+     "supportedTracks": [
+      "stable",
+      "nightly",
+      "internal"
+     ],
+     "track": "nightly",
      "trigger": "daemon"
     }
    },
@@ -5295,6 +5363,30 @@
      "messageId": "177b169b-10bc-5b64-b466-385489614053",
      "ok": true,
      "operationId": "example-post-release-tag-01"
+    }
+   },
+   {
+    "description": "a feed continuation cannot add a group message after its source was withdrawn",
+    "error": {
+     "code": "BLOCK_NOT_FOUND",
+     "data": {
+      "blockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+     },
+     "message": "this group has no matching published recap"
+    },
+    "kind": "domain-error",
+    "name": "withdrawn-feed-source",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "feedBlockId": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+     "idempotencyKey": "example-post-release-tag-01",
+     "mentions": [
+      "a.workeraaaaaaaaaaaaaaaaaaaa"
+     ],
+     "message": "please tag the release",
+     "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+     "summary": "please tag the release"
     }
    },
    {
@@ -8199,14 +8291,14 @@
     "kind": "success",
     "name": "public-address",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ",
      "authorityServerPublic": "nodekey:0101010101010101010101010101010101010101010101010101010101010101",
      "issuer": "https://issuer.example.invalid",
      "mailboxId": "abcdefghijklmnopqrstuv",
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    },
    {
@@ -8228,7 +8320,7 @@
     "kind": "domain-error",
     "name": "closed",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    }
   ],
@@ -8238,28 +8330,30 @@
     "kind": "success",
     "name": "created-and-published",
     "params": {
-     "org": "group-mobe-dev"
+     "name": "mobe dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "aclExisted": false,
      "aclSpace": {
       "createdAt": "2026-11-02T09:30:00Z",
-      "name": "group-mobe-dev-acl",
+      "name": "group-12345678-1234-4234-8234-123456789abc-acl",
       "owner": "user:lin",
-      "spaceId": "space-mobe-dev-acl"
+      "spaceId": "22345678-1234-4234-8234-123456789abc"
      },
-     "aclSpaceId": "space-mobe-dev-acl",
+     "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
      "devicePublished": true,
      "existed": false,
-     "org": "group-mobe-dev",
+     "name": "mobe dev",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
      "published": true,
      "space": {
       "createdAt": "2026-11-02T09:30:00Z",
-      "name": "group-mobe-dev",
+      "name": "group-12345678-1234-4234-8234-123456789abc",
       "owner": "user:lin",
-      "spaceId": "space-mobe-dev"
+      "spaceId": "12345678-1234-4234-8234-123456789abc"
      },
-     "spaceId": "space-mobe-dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc",
      "tailnetInitialized": true
     }
    },
@@ -8268,28 +8362,30 @@
     "kind": "success",
     "name": "resumed-without-republishing",
     "params": {
-     "org": "group-mobe-dev"
+     "name": "mobe dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "aclExisted": true,
      "aclSpace": {
       "createdAt": "2026-11-02T09:30:00Z",
-      "name": "group-mobe-dev-acl",
+      "name": "group-12345678-1234-4234-8234-123456789abc-acl",
       "owner": "user:lin",
-      "spaceId": "space-mobe-dev-acl"
+      "spaceId": "22345678-1234-4234-8234-123456789abc"
      },
-     "aclSpaceId": "space-mobe-dev-acl",
+     "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
      "devicePublished": true,
      "existed": true,
-     "org": "group-mobe-dev",
+     "name": "mobe dev",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
      "published": true,
      "space": {
       "createdAt": "2026-11-02T09:30:00Z",
-      "name": "group-mobe-dev",
+      "name": "group-12345678-1234-4234-8234-123456789abc",
       "owner": "user:lin",
-      "spaceId": "space-mobe-dev"
+      "spaceId": "12345678-1234-4234-8234-123456789abc"
      },
-     "spaceId": "space-mobe-dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc",
      "tailnetInitialized": true
     }
    },
@@ -8298,55 +8394,58 @@
     "kind": "success",
     "name": "sub-org-created",
     "params": {
-     "org": "group-mobe-design",
-     "parent": "group-mobe-dev"
+     "name": "mobe design",
+     "parent": "group-12345678-1234-4234-8234-123456789abc",
+     "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
     },
     "result": {
      "aclExisted": false,
      "aclSpace": {
       "createdAt": "2026-11-03T09:05:00Z",
-      "name": "group-mobe-design-acl",
+      "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-acl",
       "owner": "user:alice",
       "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c"
      },
      "aclSpaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c",
      "devicePublished": true,
      "existed": false,
-     "org": "group-mobe-design",
-     "parent": "group-mobe-dev",
-     "parentSpaceId": "space-mobe-dev",
+     "name": "mobe design",
+     "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+     "parent": "group-12345678-1234-4234-8234-123456789abc",
+     "parentSpaceId": "12345678-1234-4234-8234-123456789abc",
      "published": true,
      "space": {
       "createdAt": "2026-11-03T09:05:00Z",
-      "name": "group-mobe-design",
+      "name": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
       "owner": "user:alice",
       "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
      },
      "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-     "tailnetId": "space-mobe-dev",
+     "tailnetId": "12345678-1234-4234-8234-123456789abc",
      "tailnetInitialized": true
     }
    },
    {
-    "description": "org is required",
+    "description": "name and spaceId are required",
     "error": {
      "code": "INVALID_ARGUMENT",
-     "message": "org must be a non-empty string"
+     "message": "missing required fields"
     },
     "kind": "invalid-params",
     "name": "org-missing",
     "params": {}
    },
    {
-    "description": "the org name must be a group-<slug> name",
+    "description": "spaceId must be a canonical UUID4",
     "error": {
      "code": "INVALID_ARGUMENT",
-     "message": "org name must start with 'group-', match [a-z0-9][a-z0-9-]{0,62}, and not end with reserved '-acl': 'Not A Name'"
+     "message": "spaceId must be a canonical UUID4"
     },
     "kind": "semantic-param-error",
-    "name": "org-name-rejected",
+    "name": "space-id-rejected",
     "params": {
-     "org": "Not A Name"
+     "name": "Not A Name",
+     "spaceId": "not-a-uuid"
     }
    },
    {
@@ -8355,14 +8454,15 @@
      "code": "ambiguous-space",
      "data": {
       "count": 2,
-      "space": "group-mobe-dev"
+      "space": "group-12345678-1234-4234-8234-123456789abc"
      },
      "message": "ambiguous-space: ambiguous-space"
     },
     "kind": "domain-error",
     "name": "ambiguous-directory-space",
     "params": {
-     "org": "group-mobe-dev"
+     "name": "mobe dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     }
    },
    {
@@ -8374,7 +8474,8 @@
     "kind": "domain-error",
     "name": "device-record-missing",
     "params": {
-     "org": "group-mobe-dev"
+     "name": "mobe dev",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     }
    }
   ],
@@ -8601,8 +8702,8 @@
      "code": "ambiguous-space",
      "data": {
       "count": 2,
-      "org": "group-mobe-dev",
-      "space": "group-mobe-dev"
+      "org": "group-12345678-1234-4234-8234-123456789abc",
+      "space": "group-12345678-1234-4234-8234-123456789abc"
      },
      "message": "more than one space carries the org directory name"
     },
@@ -8620,17 +8721,17 @@
     "kind": "success",
     "name": "invite-created",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
-     "aclSpaceId": "space-mobe-dev-acl",
+     "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
      "command": "mobe org join 'mobe://join#v3.example-payload'",
      "deepLink": "mobe://join#v3.example-payload",
      "expiresAt": "2026-11-02T10:30:00Z",
      "invite": "mobe-invite:v3:example-payload",
      "link": "mobe://join#v3.example-payload",
-     "org": "group-mobe-dev",
-     "spaceId": "space-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     }
    },
    {
@@ -8642,7 +8743,7 @@
     "kind": "invalid-params",
     "name": "recipient-field-rejected",
     "params": {
-     "org": "group-mobe-dev",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
      "user": "user:bob@example"
     }
    },
@@ -8667,7 +8768,7 @@
     "kind": "domain-error",
     "name": "address-not-written",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    }
   ],
@@ -8680,8 +8781,8 @@
      "link": "mobe://join#v3.example-payload"
     },
     "result": {
-     "org": "group-mobe-dev",
-     "spaceId": "space-mobe-dev",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "spaceId": "12345678-1234-4234-8234-123456789abc",
      "steps": [
       {
        "detail": "tailnet redeemed; selected roster candidates mapped",
@@ -8745,7 +8846,7 @@
     "error": {
      "code": "no-holder-online",
      "data": {
-      "spaceId": "space-mobe-dev"
+      "spaceId": "12345678-1234-4234-8234-123456789abc"
      },
      "message": "no-holder-online: sync timed out waiting for a holder"
     },
@@ -8820,9 +8921,10 @@
        "current": false,
        "devices": 3,
        "kind": "work",
-       "org": "group-mobe-dev",
+       "name": "mobe dev",
+       "org": "group-12345678-1234-4234-8234-123456789abc",
        "role": "owner",
-       "spaceId": "space-mobe-dev",
+       "spaceId": "12345678-1234-4234-8234-123456789abc",
        "state": "active"
       }
      ]
@@ -8839,36 +8941,39 @@
      "ok": true,
      "orgs": [
       {
-       "authorityDevice": false,
-       "current": false,
-       "devices": 2,
-       "kind": "work",
-       "org": "group-acme-lab",
-       "role": "member",
-       "spaceId": "space-acme-lab",
-       "state": "active"
-      },
-      {
-       "authorityDevice": true,
-       "current": false,
-       "devices": 2,
-       "kind": "work",
-       "org": "group-mobe-design",
-       "parent": "group-mobe-dev",
-       "role": "owner",
-       "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
-       "state": "active",
-       "tailnetId": "space-mobe-dev"
-      },
-      {
        "authorityDevice": true,
        "current": true,
        "devices": 2,
        "kind": "work",
-       "org": "group-mobe-dev",
+       "name": "mobe dev",
+       "org": "group-12345678-1234-4234-8234-123456789abc",
        "role": "owner",
-       "spaceId": "space-mobe-dev",
+       "spaceId": "12345678-1234-4234-8234-123456789abc",
        "state": "active"
+      },
+      {
+       "authorityDevice": false,
+       "current": false,
+       "devices": 2,
+       "kind": "work",
+       "name": "acme lab",
+       "org": "group-33345678-1234-4234-8234-123456789abc",
+       "role": "member",
+       "spaceId": "33345678-1234-4234-8234-123456789abc",
+       "state": "active"
+      },
+      {
+       "authorityDevice": true,
+       "current": false,
+       "devices": 2,
+       "kind": "work",
+       "name": "mobe design",
+       "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+       "parent": "group-12345678-1234-4234-8234-123456789abc",
+       "role": "owner",
+       "spaceId": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+       "state": "active",
+       "tailnetId": "12345678-1234-4234-8234-123456789abc"
       }
      ]
     }
@@ -8881,7 +8986,7 @@
     "reason": "a node that left its only organization has a legal empty list",
     "result": {
      "leftOrgs": [
-      "group-acme-lab"
+      "group-33345678-1234-4234-8234-123456789abc"
      ],
      "notices": [],
      "ok": true,
@@ -8914,7 +9019,7 @@
      "code": "ambiguous-space",
      "data": {
       "count": 2,
-      "space": "group-mobe-dev"
+      "space": "group-12345678-1234-4234-8234-123456789abc"
      },
      "message": "more than one space carries the org directory name"
     },
@@ -8929,15 +9034,15 @@
     "kind": "success",
     "name": "configured-network",
     "params": {
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "acceptRequests": {
-      "group-mobe-dev": true
+      "group-12345678-1234-4234-8234-123456789abc": true
      },
      "dataProblems": [],
      "directory": {
-      "group-mobe-dev": [
+      "group-12345678-1234-4234-8234-123456789abc": [
        {
         "addressPresent": true,
         "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -8952,7 +9057,7 @@
       ]
      },
      "directoryPending": {
-      "group-mobe-dev": {
+      "group-12345678-1234-4234-8234-123456789abc": {
        "contentPending": []
       }
      },
@@ -8964,7 +9069,7 @@
       }
      ],
      "orgs": [
-      "group-mobe-dev"
+      "group-12345678-1234-4234-8234-123456789abc"
      ],
      "paneStatus": {
       "directory": {
@@ -9024,41 +9129,17 @@
     "kind": "success",
     "name": "sub-org-network",
     "params": {
-     "org": "group-mobe-design"
+     "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
     },
     "result": {
      "acceptRequests": {
-      "group-acme-lab": false,
-      "group-mobe-design": false,
-      "group-mobe-dev": true
+      "group-12345678-1234-4234-8234-123456789abc": true,
+      "group-33345678-1234-4234-8234-123456789abc": false,
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": false
      },
      "dataProblems": [],
      "directory": {
-      "group-acme-lab": [
-       {
-        "addressPresent": true,
-        "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
-        "clientPublicByServer": {},
-        "deviceId": "node-1",
-        "keyGeneration": 1,
-        "owner": "alice",
-        "presence": "unknown",
-        "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
-        "updatedAt": "2026-11-03T00:00:00+00:00"
-       },
-       {
-        "addressPresent": true,
-        "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
-        "clientPublicByServer": {},
-        "deviceId": "node-3",
-        "keyGeneration": 1,
-        "owner": "carol",
-        "presence": "unknown",
-        "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
-        "updatedAt": "2026-11-03T00:00:00+00:00"
-       }
-      ],
-      "group-mobe-design": [
+      "group-12345678-1234-4234-8234-123456789abc": [
        {
         "addressPresent": true,
         "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -9082,7 +9163,31 @@
         "updatedAt": "2026-11-03T00:00:00+00:00"
        }
       ],
-      "group-mobe-dev": [
+      "group-33345678-1234-4234-8234-123456789abc": [
+       {
+        "addressPresent": true,
+        "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+        "clientPublicByServer": {},
+        "deviceId": "node-1",
+        "keyGeneration": 1,
+        "owner": "alice",
+        "presence": "unknown",
+        "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+        "updatedAt": "2026-11-03T00:00:00+00:00"
+       },
+       {
+        "addressPresent": true,
+        "clientPublic": "nodekey:6666666666666666666666666666666666666666666666666666666666666666",
+        "clientPublicByServer": {},
+        "deviceId": "node-3",
+        "keyGeneration": 1,
+        "owner": "carol",
+        "presence": "unknown",
+        "serverPublic": "nodekey:5555555555555555555555555555555555555555555555555555555555555555",
+        "updatedAt": "2026-11-03T00:00:00+00:00"
+       }
+      ],
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": [
        {
         "addressPresent": true,
         "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -9108,13 +9213,13 @@
       ]
      },
      "directoryPending": {
-      "group-acme-lab": {
+      "group-12345678-1234-4234-8234-123456789abc": {
        "contentPending": []
       },
-      "group-mobe-design": {
+      "group-33345678-1234-4234-8234-123456789abc": {
        "contentPending": []
       },
-      "group-mobe-dev": {
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": {
        "contentPending": []
       }
      },
@@ -9131,9 +9236,9 @@
       }
      ],
      "orgs": [
-      "group-acme-lab",
-      "group-mobe-design",
-      "group-mobe-dev"
+      "group-12345678-1234-4234-8234-123456789abc",
+      "group-33345678-1234-4234-8234-123456789abc",
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
      ],
      "paneStatus": {
       "directory": {
@@ -9369,6 +9474,61 @@
     }
    }
   ],
+  "org.rename": [
+   {
+    "description": "the directory metadata readback contains the trimmed Unicode name",
+    "kind": "success",
+    "name": "owner-renamed",
+    "params": {
+     "name": "  新名称 / group-acl  ",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    },
+    "result": {
+     "name": "新名称 / group-acl",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
+    "description": "the target is a space UUID, not a second org field",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "unexpected parameter: org"
+    },
+    "kind": "invalid-params",
+    "name": "extra-field-rejected",
+    "params": {
+     "name": "Name",
+     "org": "group-old",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
+    "description": "schema-valid whitespace is empty after trimming",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "name must not be empty"
+    },
+    "kind": "semantic-param-error",
+    "name": "blank-name-rejected",
+    "params": {
+     "name": "  ",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
+    "description": "only the active bound directory owner may write orgName",
+    "error": {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "message": "only the current owner of an active, bound organization may rename it"
+    },
+    "kind": "domain-error",
+    "name": "member-cannot-rename",
+    "params": {
+     "name": "Name",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   }
+  ],
   "org.repair": [
    {
     "description": "the repair producer previews and applies one creator-owned incomplete org",
@@ -9399,6 +9559,7 @@
        "aclSpaceId": "space-mobe-dev-acl",
        "devicePublished": false,
        "existed": true,
+       "name": null,
        "org": "group-mobe-dev",
        "published": false,
        "space": {
@@ -9462,7 +9623,7 @@
      "address": "mobe-org:v2:eyJhdXRob3JpdHlTZXJ2ZXJQdWJsaWMiOiJub2Rla2V5OjAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEwMTAxMDEiLCJpc3N1ZXIiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmludmFsaWQiLCJtYWlsYm94SWQiOiJhYmNkZWZnaGlqa2xtbm9wcXJzdHV2Iiwib3JnSWQiOiIxMjM0NTY3OC0xMjM0LTQyMzQtODIzNC0xMjM0NTY3ODlhYmMifQ"
     },
     "result": {
-     "org": "group-renamed",
+     "org": "group-12345678-1234-4234-8234-123456789abc",
      "spaceId": "12345678-1234-4234-8234-123456789abc",
      "steps": [
       {
@@ -9546,11 +9707,11 @@
     "name": "enabled",
     "params": {
      "accept": true,
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "accept": true,
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    },
    {
@@ -9559,11 +9720,11 @@
     "name": "disabled",
     "params": {
      "accept": false,
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "accept": false,
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    },
    {
@@ -9586,7 +9747,7 @@
     "name": "denied",
     "params": {
      "accept": true,
-     "org": "group-mobe-dev"
+     "org": "group-12345678-1234-4234-8234-123456789abc"
     }
    }
   ],
@@ -10102,7 +10263,7 @@
     "kind": "success",
     "name": "mobe-dev-members",
     "params": {
-     "spaceId": "space-mobe-dev"
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
     },
     "result": {
      "members": [
@@ -10110,7 +10271,7 @@
        "added_at": "2026-11-03T09:04:00Z",
        "added_by": "user:alice",
        "mode": "rw",
-       "space_id": "space-mobe-dev",
+       "space_id": "12345678-1234-4234-8234-123456789abc",
        "user": "user:alice"
       }
      ]
@@ -10779,9 +10940,9 @@
       },
       {
        "created_at": "2026-11-03T09:04:00Z",
-       "name": "group-mobe-dev",
+       "name": "group-12345678-1234-4234-8234-123456789abc",
        "owner": "user:alice",
-       "space_id": "space-mobe-dev"
+       "space_id": "12345678-1234-4234-8234-123456789abc"
       }
      ]
     }
@@ -11572,9 +11733,9 @@
     },
     "result": {
      "orgDirectoryStatus": {
-      "group-acme-lab": "ok",
-      "group-mobe-design": "ok",
-      "group-mobe-dev": "ok"
+      "group-12345678-1234-4234-8234-123456789abc": "ok",
+      "group-33345678-1234-4234-8234-123456789abc": "ok",
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": "ok"
      },
      "targets": [
       {
@@ -11585,8 +11746,8 @@
        "hosted": false,
        "hostedBy": null,
        "orgs": [
-        "group-mobe-design",
-        "group-mobe-dev"
+        "group-12345678-1234-4234-8234-123456789abc",
+        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
        ],
        "status": "online",
        "targetKind": "agent",
@@ -11600,9 +11761,9 @@
        "hosted": false,
        "hostedBy": null,
        "orgs": [
-        "group-acme-lab",
-        "group-mobe-design",
-        "group-mobe-dev"
+        "group-12345678-1234-4234-8234-123456789abc",
+        "group-33345678-1234-4234-8234-123456789abc",
+        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
        ],
        "status": "online",
        "targetKind": "agent",
@@ -11614,8 +11775,8 @@
        "deliverable": true,
        "displayName": "designer",
        "orgs": [
-        "group-mobe-design",
-        "group-mobe-dev"
+        "group-12345678-1234-4234-8234-123456789abc",
+        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
        ],
        "status": "unknown",
        "targetKind": "agent",
@@ -11627,7 +11788,7 @@
        "deliverable": true,
        "displayName": "lab-assistant",
        "orgs": [
-        "group-acme-lab"
+        "group-33345678-1234-4234-8234-123456789abc"
        ],
        "status": "unknown",
        "targetKind": "agent",
@@ -12034,6 +12195,112 @@
     "params": {}
    },
    {
+    "description": "Read the local model directory for display.",
+    "kind": "success",
+    "name": "directory",
+    "params": {
+     "includeDirectory": true
+    },
+    "result": {
+     "capabilities": [
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": true,
+       "canSetEnabled": true,
+       "keys": [
+        {
+         "canRemove": true,
+         "canSetEnabled": true,
+         "keyId": "sample-key-id"
+        }
+       ],
+       "provider": "example"
+      },
+      {
+       "accounts": [],
+       "canAddAccount": false,
+       "canImportKey": false,
+       "canSetEnabled": false,
+       "keys": [
+        {
+         "canRemove": false,
+         "canSetEnabled": false,
+         "keyId": "managed-key-id"
+        }
+       ],
+       "provider": "example-managed"
+      }
+     ],
+     "choices": [
+      {
+       "kind": "api-key",
+       "label": "Example API",
+       "provider": "example"
+      },
+      {
+       "kind": "subscription",
+       "label": "Example Subscription",
+       "provider": "example-sub"
+      }
+     ],
+     "directory": {
+      "groups": [
+       {
+        "id": "group/work",
+        "name": "Work"
+       }
+      ],
+      "presets": [
+       {
+        "added": true,
+        "category": "vendor",
+        "icon": "deepseek-color",
+        "name": "Example API",
+        "provider": "example"
+       }
+      ],
+      "providers": [
+       {
+        "canEditModels": true,
+        "fallback": [
+         "group/work"
+        ],
+        "hasKey": true,
+        "mode": "selected",
+        "models": [
+         {
+          "context": 8192,
+          "efforts": [
+           "low",
+           "high"
+          ],
+          "id": "demo",
+          "imageOverride": false,
+          "images": false,
+          "name": "Demo",
+          "on": true,
+          "selectedEfforts": [
+           "low",
+           "high"
+          ]
+         }
+        ],
+        "name": "Example API",
+        "provider": "example",
+        "ready": true,
+        "revision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+        "selected": [
+         "demo"
+        ],
+        "subscription": false,
+        "unlisted": false
+       }
+      ]
+     }
+    }
+   },
+   {
     "description": "Local grant ownership cannot be determined.",
     "error": {
      "code": "PROVIDER_STORE_UNAVAILABLE",
@@ -12069,6 +12336,7 @@
       {
        "accounts": [],
        "enabled": true,
+       "icon": "deepseek-color",
        "keys": [
         {
          "enabled": true,
@@ -12460,6 +12728,82 @@
     }
    }
   ],
+  "user.provider.models": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "harness": "pi"
+    },
+    "result": {
+     "models": [
+      {
+       "id": "group/work",
+       "kind": "group",
+       "name": "Work"
+      },
+      {
+       "context": 8192,
+       "icon": "deepseek-color",
+       "id": "example/demo",
+       "kind": "model",
+       "label": "Example API",
+       "name": "Demo",
+       "provider": "example"
+      }
+     ]
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "harness": "pi"
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "harness": "pi"
+    }
+   },
+   {
+    "description": "No selectable models.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "harness": "pi"
+    },
+    "reason": "The gateway may have no compatible models.",
+    "result": {
+     "models": []
+    }
+   }
+  ],
   "user.provider.setEnabled": [
    {
     "description": "Local operator request.",
@@ -12621,6 +12965,126 @@
      "keyId": "sample-key-id",
      "provider": "example",
      "scope": "key"
+    }
+   }
+  ],
+  "user.provider.update": [
+   {
+    "description": "Local operator request.",
+    "kind": "success",
+    "name": "accepted",
+    "params": {
+     "action": "save",
+     "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "provider": "example",
+     "settings": {
+      "fallback": [],
+      "mode": "selected",
+      "models": [
+       "demo"
+      ],
+      "unlisted": false
+     }
+    },
+    "result": {
+     "action": "save",
+     "provider": "example"
+    }
+   },
+   {
+    "description": "Unexpected parameter.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "Unexpected parameter."
+    },
+    "kind": "invalid-params",
+    "name": "invalid",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "Account service unavailable.",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "Model account service unavailable."
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "action": "save",
+     "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "provider": "example",
+     "settings": {
+      "fallback": [],
+      "mode": "selected",
+      "models": [
+       "demo"
+      ],
+      "unlisted": false
+     }
+    }
+   },
+   {
+    "description": "Only an admitted local operator may access accounts.",
+    "error": {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "message": "Operator required."
+    },
+    "kind": "domain-error",
+    "name": "denied",
+    "params": {
+     "action": "save",
+     "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "provider": "example",
+     "settings": {
+      "fallback": [],
+      "mode": "selected",
+      "models": [
+       "demo"
+      ],
+      "unlisted": false
+     }
+    }
+   },
+   {
+    "description": "Remove one confirmed entry.",
+    "kind": "success",
+    "name": "remove",
+    "params": {
+     "action": "remove",
+     "confirm": true,
+     "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "provider": "example"
+    },
+    "result": {
+     "action": "remove",
+     "provider": "example"
+    }
+   },
+   {
+    "description": "Local grant ownership cannot be determined.",
+    "error": {
+     "code": "PROVIDER_STORE_UNAVAILABLE",
+     "data": {
+      "reason": "grant-ledger-unreadable"
+     },
+     "message": "The local grant ledger could not be read."
+    },
+    "kind": "domain-error",
+    "name": "ledger-unavailable",
+    "params": {
+     "action": "save",
+     "expectedRevision": "05b927ed78eb58e00f0d7f7e0200723d1bae15a6250e0ad4276332a0a89e1fa1",
+     "provider": "example",
+     "settings": {
+      "fallback": [],
+      "mode": "selected",
+      "models": [
+       "demo"
+      ],
+      "unlisted": false
+     }
     }
    }
   ],
@@ -17700,9 +18164,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -18422,9 +18884,7 @@
          },
          "hostedBy": {
           "enum": [
-           null,
-           "transfer-receive",
-           "host-invite"
+           null
           ],
           "type": [
            "string",
@@ -18602,9 +19062,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -19513,9 +19971,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -20996,9 +21452,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -21701,9 +22155,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -22639,9 +23091,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -23424,9 +23874,6 @@
         "residentOrDsh": {
          "type": "boolean"
         },
-        "transferReceived": {
-         "type": "boolean"
-        },
         "uri": {
          "minLength": 1,
          "type": "string"
@@ -23443,7 +23890,6 @@
         "configInsideHome",
         "cwdInsideHome",
         "residentOrDsh",
-        "transferReceived",
         "mode",
         "legacyReason"
        ],
@@ -23913,9 +24359,7 @@
         },
         "hostedBy": {
          "enum": [
-          null,
-          "transfer-receive",
-          "host-invite"
+          null
          ],
          "type": [
           "string",
@@ -27717,9 +28161,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "transfer-receive",
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -34657,6 +35099,145 @@
    "errors": [
     {
      "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "UNSUPPORTED_CAPABILITY",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_NOT_READY",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "autoupdate.configure",
+   "owner": "daemon.autoupdate",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "oneOf": [
+     {
+      "required": [
+       "enabled"
+      ],
+      "type": "object"
+     },
+     {
+      "required": [
+       "track"
+      ],
+      "type": "object"
+     }
+    ],
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "track": {
+      "enum": [
+       "stable",
+       "nightly",
+       "internal"
+      ],
+      "type": "string"
+     }
+    },
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "autoUpgradeEnabled": {
+      "type": "boolean"
+     },
+     "installKind": {
+      "enum": [
+       "script",
+       "developer-local",
+       "developer-index",
+       "developer-vcs"
+      ],
+      "type": "string"
+     },
+     "supportedTracks": {
+      "items": {
+       "enum": [
+        "stable",
+        "nightly",
+        "internal"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "track": {
+      "enum": [
+       "stable",
+       "nightly",
+       "internal",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "installKind",
+     "track",
+     "supportedTracks",
+     "autoUpgradeEnabled"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
@@ -34879,6 +35460,15 @@
       "pattern": "^[a-f0-9]{64}$",
       "type": "string"
      },
+     "installKind": {
+      "enum": [
+       "script",
+       "developer-local",
+       "developer-index",
+       "developer-vcs"
+      ],
+      "type": "string"
+     },
      "lastError": {
       "type": [
        "string",
@@ -34965,6 +35555,29 @@
       },
       "type": "array"
      },
+     "supportedTracks": {
+      "items": {
+       "enum": [
+        "stable",
+        "nightly",
+        "internal"
+       ],
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "track": {
+      "enum": [
+       "stable",
+       "nightly",
+       "internal",
+       null
+      ],
+      "type": [
+       "string",
+       "null"
+      ]
+     },
      "trigger": {
       "const": "daemon"
      }
@@ -34983,7 +35596,10 @@
      "lastExitCode",
      "autoUpgradeEnabled",
      "lastSkipReason",
-     "lastRun"
+     "lastRun",
+     "installKind",
+     "track",
+     "supportedTracks"
     ],
     "type": "object"
    },
@@ -39431,6 +40047,28 @@
      "description": "the caller is not a current member of this group"
     },
     {
+     "code": "BLOCK_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "blockId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "blockId",
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "this conversation has no block with this id"
+    },
+    {
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the group document cannot be read or written now; retry the same call"
@@ -39459,6 +40097,11 @@
      "conversationId": {
       "description": "The group conversation: its g. id, also the id message.send takes.",
       "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "feedBlockId": {
+      "description": "For feed replies, require a still-published recap in this group. replyTo must name that recap or a message in its reply thread.",
+      "minLength": 1,
       "type": "string"
      },
      "from": {
@@ -49782,9 +50425,18 @@
       },
       "to": {
        "items": {
-        "minLength": 1,
-        "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
-        "type": "string"
+        "anyOf": [
+         {
+          "minLength": 1,
+          "pattern": "^agent:(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s]):(?:[^:\\s]|[^:\\s][^:]*[^:\\s])$",
+          "type": "string"
+         },
+         {
+          "minLength": 1,
+          "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+          "type": "string"
+         }
+        ]
        },
        "maxItems": 1,
        "minItems": 1,
@@ -54850,17 +55502,22 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
-     "org": {
+     "name": {
       "minLength": 1,
       "type": "string"
      },
      "parent": {
       "minLength": 1,
       "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
      }
     },
     "required": [
-     "org"
+     "name",
+     "spaceId"
     ],
     "type": "object"
    },
@@ -54910,6 +55567,10 @@
      },
      "existed": {
       "type": "boolean"
+     },
+     "name": {
+      "minLength": 1,
+      "type": "string"
      },
      "org": {
       "minLength": 1,
@@ -54973,6 +55634,7 @@
     },
     "required": [
      "org",
+     "name",
      "spaceId",
      "aclSpaceId",
      "space",
@@ -56969,6 +57631,12 @@
           "work"
          ]
         },
+        "name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
         "org": {
          "type": "string"
         },
@@ -56998,6 +57666,7 @@
        },
        "required": [
         "org",
+        "name",
         "spaceId",
         "role",
         "devices",
@@ -58393,6 +59062,156 @@
     {
      "code": "INVALID_ARGUMENT",
      "dataSchema": null,
+     "description": "the target identity or display name is invalid"
+    },
+    {
+     "code": "ORG_ACTION_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "the current principal is not the active bound org owner"
+    },
+    {
+     "code": "unknown-space",
+     "dataSchema": {
+      "additionalProperties": false,
+      "anyOf": [
+       {
+        "required": [
+         "spaceId"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "space"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "org",
+         "reason"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "org": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "space": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the canonical directory UUID is not joined here"
+    },
+    {
+     "code": "unavailable",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "budgetSeconds": {
+        "type": "number"
+       },
+       "leg": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "spaceId": {
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": "the binding or committed metadata could not be read"
+    },
+    {
+     "code": "ORG_ACTOR_TIMEOUT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "timeoutSeconds": {
+        "exclusiveMinimum": 0,
+        "type": "number"
+       }
+      },
+      "required": [
+       "timeoutSeconds"
+      ],
+      "type": "object"
+     },
+     "description": "The organization actor did not finish within the wait budget. The operation outcome is unknown."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "org.rename",
+   "owner": "daemon.org",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "spaceId",
+     "name"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "name": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "spaceId": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "spaceId",
+     "name"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
      "description": "no data"
     },
     {
@@ -58694,6 +59513,12 @@
         "existed": {
          "type": "boolean"
         },
+        "name": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
         "org": {
          "minLength": 1,
          "type": "string"
@@ -58753,6 +59578,7 @@
        },
        "required": [
         "org",
+        "name",
         "spaceId",
         "aclSpaceId",
         "space",
@@ -64533,6 +65359,10 @@
          "type": "string"
         },
         "space_id": {
+         "type": "string"
+        },
+        "uidRef": {
+         "pattern": "^u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
          "type": "string"
         },
         "user": {
@@ -86749,7 +87579,11 @@
    "owner": "daemon.provider-accounts",
    "paramsSchema": {
     "additionalProperties": false,
-    "properties": {},
+    "properties": {
+     "includeDirectory": {
+      "type": "boolean"
+     }
+    },
     "required": [],
     "type": "object"
    },
@@ -86864,6 +87698,245 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "directory": {
+      "additionalProperties": false,
+      "properties": {
+       "groups": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "context": {
+           "maximum": 9007199254740991,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "id": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "output": {
+           "maximum": 9007199254740991,
+           "minimum": 1,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "id",
+          "name"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "presets": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "added": {
+           "type": "boolean"
+          },
+          "category": {
+           "enum": [
+            "vendor",
+            "relay",
+            "local",
+            "remote",
+            "partner"
+           ]
+          },
+          "icon": {
+           "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+           "type": "string"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "provider": {
+           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+           "type": "string"
+          }
+         },
+         "required": [
+          "provider",
+          "name"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "providers": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "canEditModels": {
+           "type": "boolean"
+          },
+          "fallback": {
+           "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "hasKey": {
+           "type": "boolean"
+          },
+          "host": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "keyOptional": {
+           "type": "boolean"
+          },
+          "listOff": {
+           "type": "boolean"
+          },
+          "mode": {
+           "enum": [
+            "all",
+            "selected",
+            "usage",
+            "best",
+            "free"
+           ]
+          },
+          "models": {
+           "items": {
+            "additionalProperties": false,
+            "properties": {
+             "context": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+             },
+             "defaultName": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+             },
+             "efforts": {
+              "items": {
+               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "id": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+             },
+             "imageOverride": {
+              "type": "boolean"
+             },
+             "images": {
+              "type": "boolean"
+             },
+             "name": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+             },
+             "noAPI": {
+              "type": "boolean"
+             },
+             "on": {
+              "type": "boolean"
+             },
+             "output": {
+              "maximum": 9007199254740991,
+              "minimum": 1,
+              "type": "integer"
+             },
+             "selectedEfforts": {
+              "items": {
+               "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+               "type": "string"
+              },
+              "type": "array"
+             },
+             "unknownEfforts": {
+              "type": "boolean"
+             }
+            },
+            "required": [
+             "id",
+             "name",
+             "on"
+            ],
+            "type": "object"
+           },
+           "type": "array"
+          },
+          "name": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "protocols": {
+           "items": {
+            "enum": [
+             "chat",
+             "responses",
+             "anthropic",
+             "gemini",
+             "decide"
+            ]
+           },
+           "type": "array"
+          },
+          "provider": {
+           "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+           "type": "string"
+          },
+          "ready": {
+           "type": "boolean"
+          },
+          "revision": {
+           "pattern": "^[0-9a-f]{64}$",
+           "type": "string"
+          },
+          "selected": {
+           "items": {
+            "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "subscription": {
+           "type": "boolean"
+          },
+          "unlisted": {
+           "type": "boolean"
+          }
+         },
+         "required": [
+          "provider",
+          "name",
+          "subscription"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "providers",
+       "presets"
+      ],
+      "type": "object"
      }
     },
     "required": [
@@ -86979,6 +88052,10 @@
         },
         "enabled": {
          "type": "boolean"
+        },
+        "icon": {
+         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+         "type": "string"
         },
         "keys": {
          "items": {
@@ -87801,6 +88878,151 @@
      "code": "TARGET_NOT_FOUND",
      "dataSchema": null,
      "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "user.provider.models",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "harness": {
+      "enum": [
+       "claude",
+       "codex",
+       "pi",
+       "jev"
+      ]
+     }
+    },
+    "required": [
+     "harness"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "models": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "context": {
+         "maximum": 9007199254740991,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "icon": {
+         "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+         "type": "string"
+        },
+        "id": {
+         "maxLength": 641,
+         "minLength": 1,
+         "type": "string"
+        },
+        "kind": {
+         "enum": [
+          "model",
+          "group"
+         ]
+        },
+        "label": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "name": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "output": {
+         "maximum": 9007199254740991,
+         "minimum": 1,
+         "type": "integer"
+        },
+        "provider": {
+         "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "kind"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     }
+    },
+    "required": [
+     "models"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
     },
     {
      "code": "UNSUPPORTED_CAPABILITY",
@@ -87946,6 +89168,400 @@
      "provider",
      "scope",
      "enabled"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_AUTH_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_CONFIGURATION_CONFLICT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "MODEL_UPSTREAM_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "UNSUPPORTED_CAPABILITY",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PROVIDER_STORE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "const": "grant-ledger-unreadable",
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "The local grant ledger could not be read."
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "user.provider.update",
+   "owner": "daemon.provider-accounts",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "oneOf": [
+     {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "settings"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "custom"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "secret"
+         ],
+         "type": "object"
+        }
+       ],
+       "type": "object"
+      },
+      "properties": {
+       "action": {
+        "const": "remove"
+       }
+      },
+      "required": [
+       "expectedRevision",
+       "confirm"
+      ],
+      "type": "object"
+     },
+     {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "confirm"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "custom"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "secret"
+         ],
+         "type": "object"
+        }
+       ],
+       "type": "object"
+      },
+      "properties": {
+       "action": {
+        "const": "save"
+       }
+      },
+      "required": [
+       "expectedRevision",
+       "settings"
+      ],
+      "type": "object"
+     },
+     {
+      "not": {
+       "anyOf": [
+        {
+         "required": [
+          "settings"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "confirm"
+         ],
+         "type": "object"
+        },
+        {
+         "required": [
+          "expectedRevision"
+         ],
+         "type": "object"
+        }
+       ],
+       "type": "object"
+      },
+      "properties": {
+       "action": {
+        "const": "create"
+       }
+      },
+      "required": [
+       "custom"
+      ],
+      "type": "object"
+     }
+    ],
+    "properties": {
+     "action": {
+      "enum": [
+       "save",
+       "remove",
+       "create"
+      ]
+     },
+     "confirm": {
+      "const": true
+     },
+     "custom": {
+      "additionalProperties": false,
+      "properties": {
+       "baseUrl": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+       },
+       "label": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+       },
+       "models": {
+        "items": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "protocol": {
+        "enum": [
+         "chat",
+         "responses",
+         "anthropic",
+         "gemini",
+         "decide"
+        ]
+       }
+      },
+      "required": [
+       "label",
+       "baseUrl",
+       "models",
+       "protocol"
+      ],
+      "type": "object"
+     },
+     "expectedRevision": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "provider": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     },
+     "secret": {
+      "maxLength": 16384,
+      "minLength": 1,
+      "not": {
+       "pattern": "[\\r\\n]",
+       "type": "string"
+      },
+      "type": "string",
+      "writeOnly": true
+     },
+     "settings": {
+      "additionalProperties": false,
+      "properties": {
+       "fallback": {
+        "items": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "mode": {
+        "enum": [
+         "all",
+         "selected",
+         "usage",
+         "best",
+         "free"
+        ]
+       },
+       "models": {
+        "items": {
+         "maxLength": 512,
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "preferences": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "efforts": {
+           "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+           },
+           "type": "array"
+          },
+          "id": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "images": {
+           "type": "boolean"
+          },
+          "name": {
+           "maxLength": 512,
+           "type": "string"
+          },
+          "output": {
+           "maximum": 2147483647,
+           "minimum": 1,
+           "type": "integer"
+          },
+          "resetImages": {
+           "const": true
+          }
+         },
+         "required": [
+          "id"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "unlisted": {
+        "type": "boolean"
+       },
+       "windows": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "id": {
+           "maxLength": 512,
+           "minLength": 1,
+           "type": "string"
+          },
+          "tokens": {
+           "maximum": 2147483647,
+           "minimum": 1,
+           "type": "integer"
+          }
+         },
+         "required": [
+          "id",
+          "tokens"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       }
+      },
+      "required": [
+       "mode",
+       "models",
+       "unlisted",
+       "fallback"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "provider",
+     "action"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "action": {
+      "enum": [
+       "save",
+       "remove",
+       "create"
+      ]
+     },
+     "provider": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "provider",
+     "action"
     ],
     "type": "object"
    },

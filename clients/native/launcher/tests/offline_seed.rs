@@ -161,6 +161,47 @@ fn full_args(request: &ProcessRequest) -> Vec<String> {
 }
 
 #[test]
+fn only_an_explicit_autostart_failure_allows_retry_without_registration() {
+    let fixture = SeedFixture::new();
+    write_receipt(&fixture.receipt, &fixture.tool_dir, "0.5.6.1");
+    let mut config = fixture.config();
+    let record = r#"{"ok":true,"service":{"ok":false,"reason":"service-install-failed"}}"#;
+    let failed = RecordingRunner::new(move |request| {
+        assert_eq!(request.args, ["init", "--service", "--json"]);
+        Ok(output(0, record))
+    });
+    assert!(matches!(
+        prepare_gui(&config, &failed),
+        Err(BootstrapError::ServiceInstallFailed)
+    ));
+    assert_eq!(failed.calls().len(), 1);
+    for failure in [
+        output(1, record),
+        output(
+            0,
+            r#"{"ok":false,"service":{"ok":false,"reason":"service-install-failed"}}"#,
+        ),
+        output(
+            0,
+            r#"{"ok":true,"service":{"ok":false,"reason":"unknown"}}"#,
+        ),
+    ] {
+        let rejected = RecordingRunner::new(move |_| Ok(failure.clone()));
+        assert!(matches!(
+            prepare_gui(&config, &rejected),
+            Err(BootstrapError::RetryInit)
+        ));
+    }
+    config.install_service = false;
+    let once = RecordingRunner::new(|request| {
+        assert_eq!(request.args, ["init", "--no-service", "--json"]);
+        Ok(output(0, r#"{"ok":true}"#))
+    });
+    prepare_gui(&config, &once).unwrap();
+    assert_eq!(once.calls().len(), 1);
+}
+
+#[test]
 fn isolated_bootstrap_initializes_the_home_without_registering_a_service() {
     let fixture = SeedFixture::new();
     write_receipt(&fixture.receipt, &fixture.tool_dir, "0.5.6");

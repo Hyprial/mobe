@@ -61,6 +61,7 @@ _IPC_STATS_METHODS = frozenset(
         "agent.secret.list",
         "agent.secret.revoke",
         "agent.unblock",
+        "autoupdate.configure",
         "autoupdate.status",
         "autoupdate.trigger",
         "daemon.catalog",
@@ -98,6 +99,7 @@ _IPC_STATS_METHODS = frozenset(
         "org.network",
         "org.publish",
         "org.remove",
+        "org.rename",
         "org.repair",
         "orgfs.create",
         "orgfs.checkout",
@@ -182,7 +184,7 @@ class _IpcDispatchMixin:
         del peer_pid
         return False
 
-    def _is_local_operator(self, params, origin):
+    def _is_local_operator(self, params, origin, *, desktop_shell_pid=None):
         """Admit local operator IPC, not a relay, session or descendant of a managed process.
 
         The origin and actor/sessionRef/onBehalfOf gate matches the worker
@@ -195,7 +197,9 @@ class _IpcDispatchMixin:
         device approval share it; their refusals carry CALLER_NOT_AUTHORIZED,
         see KP-308.  The private-core rule is the ``_private_core_hosts_peer``
         port the daemon application binds; an unbound port refuses.  The
-        rule and its threat model are in
+        Windows bootstrap proxy admission may supply the OS desktop shell
+        as an additional verified root.  All intervening hops must still be
+        readable and unmanaged.  The rule and its threat model are in
         ``docs/design/owner-device-approval-process-topology-2026-12-09.md``.
         """
         if origin != "ipc" or any(key in params for key in ("actor", "sessionRef", "onBehalfOf")):
@@ -216,6 +220,8 @@ class _IpcDispatchMixin:
         for _ in range(64):
             if pid in visited or pid == os.getpid():
                 return False
+            if type(desktop_shell_pid) is int and desktop_shell_pid > 1 and pid == desktop_shell_pid:
+                return True
             visited.add(pid)
             pid = process_parent_pid(pid)
             if pid is None:
@@ -594,6 +600,7 @@ class _IpcDispatchMixin:
             ).hexdigest(),
             "schedule": [{"hour": hour, "minute": minute} for hour, minute in SCHEDULE],
             **self._autoupdate.status(),
+            **self._autoupdate.settings.read(),
         }
 
     def _ipc_autoupdate_trigger(self) -> Any:

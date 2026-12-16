@@ -24,6 +24,7 @@ from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransp
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.golden.app import golden_daemon as golden_daemon
 from tests.support.identity.cell_runtime import owner_authority
+from tests.support.members import bring_member_online
 from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from ..support import (
@@ -332,7 +333,6 @@ def test_display_sender_cannot_fake_message_structure(sender: str, shown: str) -
     "sender",
     [
         pytest.param("inbox-watchdog", id="bare-service"),
-        pytest.param("user:bob", id="user"),
         pytest.param("agent:carol:other-mac:helper", id="remote-agent"),
         pytest.param("channel:lark:ops-bot", id="channel"),
         pytest.param(
@@ -358,6 +358,18 @@ def test_selected_device_attributes_a_remote_message(selected_peer, monkeypatch,
     request = replace(peer.request("attributed"), owner=peer.app._bound_inbox_uid(), sender=sender)
     assert push_owner_copy(peer.app, request).accepted
     assert messages == [("fixture-private", f"转述自 {display_sender(sender)}：\n\n{request.message}")]
+
+
+@pytest.mark.parametrize("sender", ["user:bob", BOB_TARGET, BOB_TARGET.removeprefix("user:")])
+def test_selected_device_rejects_legacy_user_push_and_receipt(selected_peer, monkeypatch, sender):
+    from mobe.core.app.application.messaging.inbox_surface.send_targets.user import original_owner_copy, push_owner_copy
+
+    app = selected_peer.app
+    request = replace(selected_peer.request("from-user"), owner=app._bound_inbox_uid(), sender=sender)
+    monkeypatch.setattr(app, "_original_owner_device_copy", lambda *_: pytest.fail("queried user receipt"))
+    assert original_owner_copy(app, request) is None
+    assert push_owner_copy(app, request) is None
+    assert selected_peer.gateway.count() == 0
 
 
 def test_daemon_generated_user_alert_defaults_to_the_verified_owner(
@@ -405,21 +417,26 @@ def test_daemon_routes_user_target_outside_agent_inbox(tmp_path: Path) -> None:
     assert delivery.requests[0].idempotency_key == f"operation-1:{BOB_TARGET}"
 
 
+@pytest.mark.parametrize("operator", [False, True], ids=["agent-session", "operator-on-behalf"])
 def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
-    tmp_path: Path,
+    tmp_path: Path, operator: bool,
 ) -> None:
     delivery = FakeUserDelivery(
         UserDeliveryResult(message_id="msg-user-1", accepted=True)
     )
     app, _inbox = _application(tmp_path, delivery)
+    worker = bring_member_online(app, "worker", "worker-session", cwd=tmp_path)
+    identity = (
+        {"from": "user:alice", "onBehalfOf": worker}
+        if operator else {"from": worker, "sessionRef": "worker-session"}
+    )
     frame = json.dumps(
         {
             "version": 1,
             "id": "mcp-mutation-request-1",
             "method": "message.send",
             "params": {
-                "from": "user:alice",
-                "onBehalfOf": app.agents.require("worker").uri,
+                **identity,
                 "to": [BOB_TARGET],
                 "summary": "hello",
                 "message": "hello",
@@ -430,7 +447,12 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
     first = app._response(frame)
     repeated = app._response(frame)
 
+    if operator:
+        assert first["error"]["code"] == repeated["error"]["code"] == "TARGET_UNRESOLVED"
+        assert not delivery.requests
+        return
     assert "error" not in first and "error" not in repeated
+    assert all(request.sender == worker for request in delivery.requests)
     assert [request.idempotency_key for request in delivery.requests] == [
         f"mcp-mutation-request-1:{BOB_TARGET}",
         f"mcp-mutation-request-1:{BOB_TARGET}",

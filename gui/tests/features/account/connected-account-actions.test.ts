@@ -8,7 +8,7 @@
  * every layer.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DomainError, TransportError, type MethodAccess } from '../../../src/client';
+import { CatalogDriftError, DomainError, HttpError, TransportError, type MethodAccess } from '../../../src/client';
 import {
   createConnectedAccountPort,
   projectAccountStatus,
@@ -129,6 +129,286 @@ describe('connected account port', () => {
     await expect(first).resolves.toMatchObject({ status: 'authenticated', owner: OWNER });
     expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
     expect(port.busy()).toBe(false);
+  });
+
+  function transient(method = 'auth.operation.get', code = 'DAEMON_UNAVAILABLE') {
+    return new DomainError(code, 'moving', null, { ...diagnostics(method, 'not-dispatched'), status: 503 });
+  }
+
+  function waitingLogin() {
+    const client = fakeClient();
+    client.auth.login.begin.mockResolvedValue({
+      ok: true, operationId: 'op-1', intent: 'login', owner: null, state: 'pending', verification: null,
+    });
+    const onReconnect = vi.fn();
+    const { actions } = createConnectedAccountPort(asClient(client), allowAll(), onReconnect);
+    const start = (signal?: AbortSignal) => actions.authenticateAccount!({ account: '', token: '' }, 'login', { signal });
+    return { client, actions, start, onReconnect };
+  }
+
+  function staleView(method: string, code = 'SESSION_REQUIRED') {
+    return new HttpError(code, 'view', 401, { ...diagnostics(method, 'not-dispatched'), status: 401 });
+  }
+
+  it('does not ask a retired view to retry the approved operation or inspect the new principal', async () => {
+    const { client, start, actions, onReconnect } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(staleView('auth.operation.get'));
+    const login = start();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(login).resolves.toMatchObject({ status: 'unknown', message: expect.stringContaining('重新连接') });
+    expect((await actions.getAccountState!()).account.status).toBe('unknown');
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.onboarding.status).not.toHaveBeenCalled();
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    await expect(actions.cancelAccount!()).resolves.toMatchObject({ cancelled: false });
+    expect(client.auth.operation.cancel).not.toHaveBeenCalled();
+  });
+
+  it.each(['before', 'during'] as const)('ignores an older signed-out status read started %s login', async timing => {
+    const { client, actions, start, onReconnect } = waitingLogin();
+    let finish!: (result: unknown) => void;
+    client.onboarding.status.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(rotated('auth.operation.get'));
+    const before = timing === 'before' ? actions.getAccountState!() : null;
+    const login = start();
+    await vi.advanceTimersByTimeAsync(5);
+    const reading = before ?? actions.getAccountState!();
+    finish(signedOut);
+    await reading;
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(login).resolves.toMatchObject({ status: 'unknown' });
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['denied', '授权未获允许'], ['expired', '授权已过期']])('explains a %s receipt without a second status request', async (state, label) => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce({ operation: { kind: 'login', operationId: 'op-1', state } });
+    await expect(start()).resolves.toMatchObject({ status: 'failed', message: expect.stringContaining(label) });
+    expect(client.onboarding.status).not.toHaveBeenCalled();
+  });
+
+  it('does not attribute a later lost session to a previously completed login', async () => {
+    const { client, start, actions, onReconnect } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('authenticated'));
+    await start();
+    client.onboarding.status.mockResolvedValueOnce({ ...signedOut, authenticated: true, owner: OWNER })
+      .mockRejectedValueOnce(staleView('onboarding.status'));
+    await actions.getAccountState!();
+    expect((await actions.getAccountState!()).account.status).toBe('unavailable');
+    expect(onReconnect).not.toHaveBeenCalled();
+  });
+
+  it.each(['SESSION_EXPIRED', 'UNAUTHORIZED'])('keeps a genuine %s visible during status refresh', async code => {
+    const { client, start, actions } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('authenticated'));
+    await start();
+    client.onboarding.status.mockRejectedValueOnce(staleView('onboarding.status', code));
+    expect((await actions.getAccountState!()).account).toMatchObject({
+      status: 'unavailable', message: '界面会话已失效，请重新打开 mobe。',
+    });
+    expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+  });
+
+  function rotated(method: string) {
+    return new CatalogDriftError('bootstrap', 'serving', { ...diagnostics(method, 'not-dispatched'), status: 409 });
+  }
+
+  it('leaves a rotated catalog to the host watcher without retrying the old connection or login', async () => {
+    const { client, start, actions } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(rotated('auth.operation.get'));
+    const login = start();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(login).resolves.toMatchObject({ status: 'unknown', message: expect.stringContaining('重新连接') });
+    expect((await actions.getAccountState!()).account.status).toBe('unknown');
+    await expect(actions.readLoginOperation!('op-1')).resolves.toMatchObject({ status: 'unknown' });
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    expect(client.onboarding.status).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse a stale signed-in status when status rotates after a login', async () => {
+    const { client, start, actions } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('authenticated'));
+    await expect(start()).resolves.toMatchObject({ status: 'authenticated' });
+    client.onboarding.status.mockRejectedValueOnce(rotated('onboarding.status'));
+    expect((await actions.getAccountState!()).account.status).toBe('unknown');
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows an unassociated catalog failure and never infers a successful login', async () => {
+    const { client, actions } = waitingLogin();
+    client.onboarding.status.mockRejectedValueOnce(rotated('onboarding.status'));
+    expect((await actions.getAccountState!()).account.status).toBe('unavailable');
+    expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([['starting', 'unknown'], ['stopped', 'failed']] as const)('does not restore a %s login as ready', async (stage, expected) => {
+    const { client, actions } = waitingLogin();
+    client.onboarding.status.mockResolvedValueOnce({
+      ...signedOut, operations: [{ kind: 'login', state: 'pending', operationId: 'op-1' }],
+    });
+    await actions.getAccountState!();
+    const { operation } = loginReceipt('authenticated');
+    client.auth.operation.get.mockResolvedValueOnce({ operation: { ...operation, completion: { stage } } });
+    await expect(actions.readLoginOperation!('op-1')).resolves.toMatchObject({ status: expected });
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+  });
+
+  it('keeps the same login while the daemon changes phase and the status read recovers', async () => {
+    const { client, start, actions } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockRejectedValueOnce(transient('auth.operation.get', 'HTTP_NOT_READY'))
+      .mockResolvedValueOnce(loginReceipt('authenticated'));
+    client.onboarding.status.mockRejectedValueOnce(transient('onboarding.status'))
+      .mockResolvedValueOnce({ ...signedOut, authenticated: true, owner: OWNER });
+    const result = start();
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(result).resolves.toMatchObject({ status: 'authenticated', owner: OWNER });
+    const status = actions.getAccountState!();
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect((await status).account).toEqual({ status: 'authenticated', owner: OWNER });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get.mock.calls.map(([params]) => params)).toEqual(Array(3).fill({ operationId: 'op-1' }));
+    expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+  });
+
+  it('shares a restored receipt across a transient read and keeps an explicit refusal', async () => {
+    const { client, actions } = waitingLogin();
+    client.onboarding.status.mockResolvedValueOnce({
+      ...signedOut, operations: [{ kind: 'login', state: 'pending', operationId: 'op-1' }],
+    });
+    client.auth.operation.get.mockRejectedValueOnce(transient())
+      .mockResolvedValueOnce({ operation: { kind: 'login', operationId: 'op-1', state: 'denied' } });
+    await actions.getAccountState!();
+    const first = actions.readLoginOperation!('op-1');
+    const second = actions.readLoginOperation!('op-1');
+    await vi.advanceTimersByTimeAsync(4_000);
+    for (const p of [first, second]) await expect(p).resolves.toMatchObject({ status: 'failed', message: '授权未获允许，请重新登录。' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+  });
+
+  it('does not claim a failed login or create another operation when the read grace period runs out', async () => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockRejectedValue(transient());
+    const result = start();
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(result).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(5);
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  });
+
+  it('never reads beyond the verification expiry reported with the login', async () => {
+    const { client, start } = waitingLogin();
+    const verification = { ...loginReceipt('pending').operation.verification, expiresAt: new Date(Date.now() + 90).toISOString() };
+    client.auth.login.begin.mockResolvedValueOnce({ operationId: 'op-1', state: 'pending', verification });
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockResolvedValueOnce(loginReceipt('authenticated'));
+    const result = start();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await expect(result).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts a fresh login immediately after confirmed cancellation during the poll interval', async () => {
+    const { client, actions, start } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('pending'))
+      .mockResolvedValueOnce(loginReceipt('cancelled')).mockResolvedValueOnce(loginReceipt('authenticated', 'op-2'));
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    const first = start();
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(actions.cancelAccount!()).resolves.toEqual({ ok: true, cancelled: true });
+    client.auth.login.begin.mockResolvedValueOnce({ operationId: 'op-2', state: 'pending' });
+    const second = start();
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(2);
+    await expect(second).resolves.toMatchObject({ status: 'authenticated' });
+    await vi.advanceTimersByTimeAsync(6_000);
+    await expect(first).resolves.toMatchObject({ status: 'failed', retryable: false });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(3);
+  });
+
+  it('ignores late progress for a cancelled code after switching accounts', async () => {
+    const { client, actions, start } = waitingLogin();
+    const progress = vi.fn();
+    actions.subscribeAccountProgress!(progress);
+    let resolveOld!: (value: ReturnType<typeof loginReceipt>) => void;
+    client.auth.operation.get.mockReturnValueOnce(new Promise(resolve => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(loginReceipt('cancelled')).mockResolvedValueOnce(loginReceipt('authenticated', 'op-2'));
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    const first = start();
+    await vi.advanceTimersByTimeAsync(10);
+    await actions.cancelAccount!();
+    client.auth.login.begin.mockResolvedValueOnce({ operationId: 'op-2', state: 'pending' });
+    const second = start();
+    resolveOld(loginReceipt('pending'));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(progress).not.toHaveBeenCalledWith(expect.objectContaining({ event: 'device' }));
+    await expect(first).resolves.toMatchObject({ status: 'failed' });
+    await expect(second).resolves.toMatchObject({ status: 'authenticated' });
+  });
+
+  it('stops a scheduled read after an explicit cancellation is confirmed', async () => {
+    const { client, start, actions } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(transient()).mockResolvedValue(loginReceipt('cancelled'));
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    const login = start();
+    await vi.advanceTimersByTimeAsync(10);
+    await expect(actions.cancelAccount!()).resolves.toEqual({ ok: true, cancelled: true });
+    await vi.advanceTimersByTimeAsync(4_000);
+    await expect(login).resolves.toMatchObject({ status: 'failed', retryable: false });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    expect(client.auth.operation.cancel).toHaveBeenCalledTimes(1);
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops status observations on the old connection if the receipt rotates the view first', async () => {
+    const { client, start, actions, onReconnect } = waitingLogin();
+    client.onboarding.status.mockRejectedValueOnce(transient('onboarding.status')).mockResolvedValue(signedOut);
+    client.auth.operation.get.mockRejectedValueOnce(rotated('auth.operation.get'));
+    const reading = actions.getAccountState!();
+    await vi.advanceTimersByTimeAsync(15);
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    await vi.advanceTimersByTimeAsync(500);
+    expect((await reading).account.status).toBe('unknown');
+    expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels a scheduled receipt observation without another read', async () => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(transient());
+    const controller = new AbortController();
+    const result = start(controller.signal);
+    await vi.advanceTimersByTimeAsync(50);
+    controller.abort();
+    await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('never accepts a different operation after reconnecting', async () => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('authenticated', 'other'));
+    await expect(start()).resolves.toMatchObject({ status: 'unknown' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['unknown', 'dispatched'] as const)('does not retry a %s response or any login write', async (dispatch) => {
+    const { client, start } = waitingLogin();
+    client.auth.operation.get.mockRejectedValueOnce(new DomainError('DAEMON_UNAVAILABLE', 'lost', null,
+      { ...diagnostics('auth.operation.get', dispatch), status: 503 }));
+    await expect(start()).resolves.toMatchObject({ status: dispatch === 'unknown' ? 'unknown' : 'failed' });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+    const other = waitingLogin();
+    other.client.auth.login.begin.mockRejectedValueOnce(transient('auth.login.begin'));
+    await expect(other.start()).resolves.toMatchObject({ status: 'failed' });
+    expect(other.client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(other.client.auth.operation.get).not.toHaveBeenCalled();
   });
 
   it('stops at one absolute expiry instead of accumulating intervals', async () => {

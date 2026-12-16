@@ -246,6 +246,8 @@ class OrgNetworkService(TailnetLifecycle):
         reserve_uuid: bool = True,
         claim_op: Any = "ordinary",
         verified_default_org_id: str | None = None,
+        initial_name: str | None = None,
+        requested_space_id: str | None = None,
     ) -> CreateClaimPlan:
         """Local pre-check and intent UUID4 reservation for off-turn registry claim."""
 
@@ -256,6 +258,8 @@ class OrgNetworkService(TailnetLifecycle):
             reserve_uuid=reserve_uuid,
             claim_op=claim_op,
             verified_default_org_id=verified_default_org_id,
+            initial_name=initial_name,
+            requested_space_id=requested_space_id,
         )
 
     @serialized_create
@@ -273,6 +277,7 @@ class OrgNetworkService(TailnetLifecycle):
         *,
         parent: str | None = None,
         claimed_space_id: str | None = None,
+        initial_name: str | None = None,
     ) -> dict[str, Any]:
         """Create or resume the creator's org directory and ACL spaces."""
 
@@ -281,6 +286,7 @@ class OrgNetworkService(TailnetLifecycle):
             org,
             parent=parent,
             claimed_space_id=claimed_space_id,
+            initial_name=initial_name,
             update_create=update_org_create,
         )
 

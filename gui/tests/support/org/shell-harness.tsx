@@ -60,6 +60,8 @@ export const notServed = (method: string): never => {
 
 export interface OrgRow {
   readonly org: string;
+  readonly name?: string | null;
+  readonly spaceId?: string;
   readonly role?: 'owner' | 'member' | null;
   readonly parent?: string;
   readonly current?: boolean;
@@ -72,7 +74,8 @@ export function orgList(rows: readonly OrgRow[]) {
     notices: [],
     orgs: rows.map((row) => ({
       org: row.org,
-      spaceId: `space-${row.org}`,
+      name: row.name === undefined ? row.org.replace(/^group-/, '') : row.name,
+      spaceId: row.spaceId ?? `space-${row.org}`,
       role: row.role === undefined ? 'member' : row.role,
       devices: 1,
       state: 'active',
@@ -88,14 +91,20 @@ function space(spaceId: string, name: string) {
   return { spaceId, name, owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' };
 }
 
+export const CREATE_SPACE_ID = '11111111-1111-4111-8111-111111111111';
+export const CREATE_ACL_SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+export const JOIN_SPACE_ID = '22222222-2222-4222-8222-222222222222';
+
 /** A well-formed org.create result; `overrides` replaces the publish flags and the like. */
 export function createResult(org: string, overrides: Record<string, unknown> = {}) {
+  const spaceId = typeof overrides.spaceId === 'string' ? overrides.spaceId : CREATE_SPACE_ID;
   return {
     org,
-    spaceId: `space-${org}`,
-    aclSpaceId: `space-${org}-acl`,
-    space: space(`space-${org}`, org),
-    aclSpace: space(`space-${org}-acl`, `${org}-acl`),
+    name: org.replace(/^group-/, ''),
+    spaceId,
+    aclSpaceId: CREATE_ACL_SPACE_ID,
+    space: space(spaceId, org),
+    aclSpace: space(CREATE_ACL_SPACE_ID, `${org}-acl`),
     existed: false,
     aclExisted: false,
     tailnetInitialized: true,
@@ -109,7 +118,7 @@ export function createResult(org: string, overrides: Record<string, unknown> = {
 export function joinResult(org: string) {
   return {
     org,
-    spaceId: `space-${org}`,
+    spaceId: JOIN_SPACE_ID,
     steps: [
       { kind: 'connect-inviter', ok: true, detail: 'tailnet redeemed' },
       { kind: 'join-org', ok: true, detail: 'joined both spaces' },

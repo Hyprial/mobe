@@ -11,7 +11,7 @@ def removal_receipt(user: str | None) -> dict[str, object]:
     device = "node-1" if user is None else "node-alex"
     return {
         "operationId": "00000000000000000000000000000001",
-        "tailnetId": "space-mobe-dev",
+        "tailnetId": 'space-mobe-dev',
         "owner": owner,
         "deviceIds": [device],
         "expectedRevision": 3,
@@ -27,8 +27,8 @@ def removal_receipt(user: str | None) -> dict[str, object]:
 
 def delete_preview() -> dict[str, object]:
     return {
-        "org": "group-mobe-dev",
-        "spaceId": "space-mobe-dev",
+        "org": 'group-mobe-dev',
+        "spaceId": 'space-mobe-dev',
         "operationId": "00000000000000000000000000000002",
         "phase": "pending-confirmation",
         "deviceIds": ["node-1"],
@@ -46,8 +46,8 @@ def delete_preview() -> dict[str, object]:
 
 def delete_complete() -> dict[str, object]:
     return {
-        "org": "group-mobe-dev",
-        "spaceId": "space-mobe-dev",
+        "org": 'group-mobe-dev',
+        "spaceId": 'space-mobe-dev',
         "operationId": "00000000000000000000000000000002",
         "phase": "complete",
         "deviceIds": ["node-1"],

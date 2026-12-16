@@ -3,6 +3,7 @@
  * The stream runs edge to edge; the composer floats on `--ui-glass` at the bottom.
  */
 .chat-view {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -42,14 +43,6 @@
   color: var(--ui-ink-1);
   font: inherit;
   font-weight: var(--ui-weight-medium);
-}
-
-.chat-view__subject-name {
-  display: block;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .chat-view__subject .ui-button__label {
@@ -202,13 +195,6 @@
   display: flex;
   gap: var(--ui-space-2);
   align-items: baseline;
-}
-
-.chat-message__quote-author,
-.chat-message__quote-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chat-message__mentions {
@@ -392,12 +378,6 @@
   flex-direction: column;
 }
 
-.chat-quote-chip__excerpt {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 .chat-mention {
   position: absolute;
   bottom: calc(100% + var(--ui-space-1));
@@ -492,5 +472,28 @@
 
   .chat-composer-float {
     margin-bottom: calc(var(--ui-space-2) + env(safe-area-inset-bottom));
+  }
+}
+
+@container (width < 320px) {
+  .chat-view__head:not(:has(.ui-shell-back)) {
+    display: flex;
+    justify-content: center;
+  }
+
+  .chat-composer-float {
+    width: calc(100% - var(--ui-space-4));
+  }
+
+  .chat-composer-float__row {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--ui-space-1);
+    padding: var(--ui-space-2);
+    border-radius: var(--ui-radius-md);
+  }
+
+  .chat-composer-float__input {
+    flex-basis: 100%;
   }
 }

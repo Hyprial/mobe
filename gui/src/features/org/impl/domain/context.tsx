@@ -134,6 +134,36 @@ export function OrgDomainProvider({
     autoloaded.current = gateway;
     void gateway.refresh(null);
   }, [source, gateway]);
+  const waitingForMembership = source.autoload && snapshot.status === 'ready' && snapshot.orgs?.length === 0;
+  useEffect(() => {
+    if (!waitingForMembership) return;
+    const delays = [2_000, 5_000, 10_000, 20_000, 40_000];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    let reading = false;
+    function schedule() {
+      const delay = delays.shift();
+      if (active && delay !== undefined) timer = setTimeout(check, delay);
+    }
+    function check() {
+      if (!active || reading || document.visibilityState === 'hidden') return;
+      clearTimeout(timer);
+      reading = true;
+      void gateway.refresh(null, { checkEmpty: true }).finally(() => {
+        reading = false;
+        schedule();
+      });
+    }
+    schedule();
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [gateway, waitingForMembership]);
   const [orgIntent, setOrgIntent] = useState<OrgViewIntent | null>(null);
   const [agentIntent, setAgentIntent] = useState<AgentViewIntent | null>(null);
 

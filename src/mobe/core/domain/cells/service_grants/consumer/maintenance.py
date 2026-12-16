@@ -107,7 +107,7 @@ from mobe.core.domain.cells.service_grants.queries import (
     can_open_grant_credential,
     scan_org_service_grants,
 )
-from mobe.identity import DIRECTORY_DIR, ORG_META_DOC, org_space_name
+from mobe.identity import DIRECTORY_DIR, ORG_META_DOC, org_from_space_name, org_space_name
 from mobe.kernel import MODEL_GATEWAY_KIND, canonical_user_uri
 
 from .derive import (
@@ -654,7 +654,7 @@ def _earliest(
 
 def _fingerprint(fs: OrgFs, org: str) -> tuple[object, ...]:
     name = org_space_name(org)
-    matches = [space for space in fs.spaces() if space.name == name]
+    matches = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
     if len(matches) != 1:
         raise OrgFsError("unknown-space", {"org": org, "space": name})
     space_id = matches[0].space_id

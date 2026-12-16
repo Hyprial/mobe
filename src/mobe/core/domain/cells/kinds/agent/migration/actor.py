@@ -412,7 +412,6 @@ def run_migration_effect(effect: MigrationEffect, owner: MigrationOwnerPort) -> 
                 harnesses=tuple(dict.fromkeys(key.harness for key in keys)),
                 tool_profile=None,
                 base_environment=os.environ,
-                containerized=False,
                 runtime_preparers=dict(effect.runtime_preparers),
                 notice_reporter=effect.notice_reporter,
             )
@@ -437,7 +436,6 @@ def run_migration_effect(effect: MigrationEffect, owner: MigrationOwnerPort) -> 
             harnesses=tuple(dict.fromkeys(key.harness for key in plan.support)),
             tool_profile=None,
             base_environment=os.environ,
-            containerized=False,
             runtime_preparers=dict(effect.runtime_preparers),
             notice_reporter=effect.notice_reporter,
         )

@@ -1,8 +1,8 @@
 """``mobe org`` organization document commands.
 
 The command bodies for the ``context`` and ``member`` subfamilies live in
-their own subpackages; this module owns the two groups, the org-name grammar,
-the helpers the subpackages reach back for, and registers every subcommand
+their own subpackages; this module owns the two groups, daemon-backed org
+selector resolution, the helpers the subpackages reach back for, and registers every subcommand
 callable once -- in the historical order, so the generated command inventory
 changes only the attributed module.
 """
@@ -12,11 +12,12 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import typer
 
-from mobe.identity import ORG_SPACE_PREFIX, org_space_name
 from mobe.error import codes
+from mobe.identity import ORG_SPACE_PREFIX
 from mobe.kernel import ipc_errors
 from mobe.cli.commands.common.groups import group
 from mobe.cli.commands.common.services import get_services
@@ -68,59 +69,67 @@ group_app = group(help="Alias group for organization subcommands.")
 # -- org network lifecycle (tailnet cutover §4.4; IPC org.*, W-D §4.3) -------
 
 
-_ORG_NAME_HELP = (
-    "letters, digits and hyphens only (lowercase, at most "
-    f"{63 - len(ORG_SPACE_PREFIX)} characters), and the name must not end "
-    "with '-acl'"
-)
+def _request_resolved_org(value: str) -> JsonObject:
+    services = get_services()
+    result = services.runtime.request("org.resolve", {"org": value})
+    if (
+        not isinstance(result, dict)
+        or not isinstance(result.get("org"), str)
+        or not result["org"]
+    ):
+        raise services.CliError(
+            "INVALID_RESPONSE", "org.resolve must return a canonical org"
+        )
+    return result
+
+
+def _resolve_org(value: str) -> JsonObject:
+    services = get_services()
+    result = _request_resolved_org(value)
+    if not isinstance(result.get("spaceId"), str) or not result["spaceId"]:
+        raise services.CliError(
+            "INVALID_RESPONSE", "org.resolve must return a spaceId"
+        )
+    return result
 
 
 def _validated_org(value: str) -> str:
-    """Return the directory space id for a user-supplied organization name.
+    """Resolve one selector through the daemon and return its canonical org ID."""
+    return _request_resolved_org(value)["org"]
 
-    The user names the organization; the ``group-`` prefix is an internal
-    space-id detail.  ``foo`` and ``group-foo`` therefore name the same
-    organization, and the prefix is added here rather than asked for.  The
-    grammar itself is still ``org_space_name``'s: there is one rule set.
-    """
+
+def _repair_org(value: str) -> str:
     services = get_services()
-    # Strip a leading prefix ONCE, then re-add it.  This makes the mapping
-    # idempotent (group-foo -> group-foo, foo -> group-foo) and defines the two
-    # edges instead of leaving them to chance:
-    #   "group-"        -> empty remainder -> rejected with a message about the NAME,
-    #                      not about a missing prefix the user never typed;
-    #   "group-group-x" -> remainder "group-x" -> "group-group-x" (stripped once only,
-    #                      so a real name that starts with "group-" keeps working).
-    # The prefix comparison is case sensitive: "GROUP-foo" is not the prefix, so it
-    # becomes "group-GROUP-foo" and the grammar rejects it.  We never silently
-    # lower-case what the user typed.
-    remainder = value
-    if remainder.startswith(ORG_SPACE_PREFIX):
-        remainder = remainder[len(ORG_SPACE_PREFIX) :]
-    candidate = ORG_SPACE_PREFIX + remainder
+    prefix = ORG_SPACE_PREFIX
     try:
-        org_space_name(candidate)
-    except ValueError as error:
+        space_id = UUID(value[len(prefix) :]) if value.startswith(prefix) else None
+    except ValueError:
+        space_id = None
+    if (
+        space_id is None
+        or space_id.version != 4
+        or value != f"{prefix}{space_id}"
+    ):
         raise services.CliError(
             codes.INVALID_ARGUMENT,
-            f"invalid organization name {value!r}: {_ORG_NAME_HELP}",
-        ) from error
-    return candidate
+            "org repair requires a canonical group-UUID organization ID; "
+            "run mobe org repair without an ID to list incomplete creations",
+        )
+    return value
 
 
 @org_app.command("create")
 def org_create(
-    org: str = typer.Argument(
-        ...,
-        help=(
-            "Organization name. `foo` and `group-foo` name the same "
-            "organization."
-        ),
-    ),
+    name: str = typer.Argument(..., help="Display name for the new organization."),
     parent: str | None = typer.Option(
         None,
         "--parent",
-        help="Optional parent organization name for creating a sub-org.",
+        help="Optional parent organization selector for creating a sub-org.",
+    ),
+    space_id: str | None = typer.Option(
+        None,
+        "--space-id",
+        help="Stable UUID for this create intent; reuse it after an unknown outcome.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
@@ -129,10 +138,35 @@ def org_create(
 
     def operation() -> JsonObject:
         services = get_services()
-        payload: JsonObject = {"org": _validated_org(org)}
+        retry_space_id = space_id or str(services.uuid4())
+        payload: JsonObject = {"name": name, "spaceId": retry_space_id}
         if parent is not None:
             payload["parent"] = _validated_org(parent)
-        result = services.runtime.request("org.create", payload)
+        try:
+            result = services.runtime.request("org.create", payload)
+        except services.CliError as error:
+            code = error.code
+            data = error.data
+            pending_claim = (
+                code == "unavailable" and isinstance(data, dict)
+                and data.get("leg") == "org-registry-claim"
+            )
+            if not pending_claim and code not in (
+                codes.DAEMON_DISCONNECTED,
+                codes.IPC_TIMEOUT,
+                codes.SUBMIT_OUTCOME_UNKNOWN,
+                codes.MEMBERSHIP_SIDECAR_TIMEOUT,
+                ipc_errors.ORG_ACTOR_TIMEOUT,
+            ):
+                raise
+            retry_data = dict(data) if isinstance(data, dict) else {}
+            retry_data["spaceId"] = retry_space_id
+            raise services.CliError(
+                code if pending_claim else codes.SUBMIT_OUTCOME_UNKNOWN,
+                "org.create outcome is unknown; retry the same intent with "
+                f"--space-id {retry_space_id}",
+                retry_data,
+            ) from error
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.create must return an object")
         published = result.get("published", result.get("devicePublished"))
@@ -142,11 +176,55 @@ def org_create(
     services.runtime.execute(operation, json_output=json_output)
 
 
+@org_app.command("resolve")
+def org_resolve(
+    org: str = typer.Argument(
+        ...,
+        help=(
+            "Use a full UUID or group-UUID. For duplicate names, use id: followed by "
+            "at least 8 UUID characters. Use name: to match a literal display name."
+        ),
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Resolve an organization selector without changing the current selection."""
+    services = get_services()
+
+    def operation() -> CliResult:
+        result = services.runtime.request("org.resolve", {"org": org})
+        if not isinstance(result, dict):
+            raise services.CliError("INVALID_RESPONSE", "org.resolve must return an object")
+        return CliResult(result, render=render_generic)
+
+    services.runtime.execute(operation, json_output=json_output)
+
+
+@org_app.command("rename")
+def org_rename(
+    org: str = typer.Argument(..., help="Organization selector to rename."),
+    name: str = typer.Argument(..., help="New display name."),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
+) -> None:
+    """Rename one resolved organization without changing its stable identity."""
+    services = get_services()
+
+    def operation() -> JsonObject:
+        resolved = _resolve_org(org)
+        result = services.runtime.request(
+            "org.rename", {"spaceId": resolved["spaceId"], "name": name}
+        )
+        if not isinstance(result, dict):
+            raise services.CliError("INVALID_RESPONSE", "org.rename must return an object")
+        return {"ok": True, **result}
+
+    services.runtime.execute(operation, json_output=json_output)
+
+
 @org_app.command("repair")
 def org_repair(
     org: str | None = typer.Argument(
         None,
-        help="Optional organization name; omitted scans all incomplete creations.",
+        help="Optional canonical group-UUID; omitted scans all incomplete creations.",
     ),
     apply: bool = typer.Option(
         False,
@@ -161,7 +239,7 @@ def org_repair(
     def operation() -> JsonObject:
         params: JsonObject = {"apply": apply}
         if org is not None:
-            params["org"] = _validated_org(org)
+            params["org"] = _repair_org(org)
         result = services.runtime.request("org.repair", params)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.repair must return an object")
@@ -218,7 +296,7 @@ def _read_address_argument(address: str) -> str:
 
 @org_app.command("delete")
 def org_delete(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     yes: bool = typer.Option(
         False, "--yes", help="Confirm the deletion without an interactive prompt."
     ),
@@ -274,7 +352,7 @@ def org_delete(
 
 @org_app.command("use")
 def org_use(
-    org: str | None = typer.Argument(None, help="Active organization to use by default."),
+    org: str | None = typer.Argument(None, help='Active organization selector to use by default.'),
     clear: bool = typer.Option(False, "--clear", help="Clear this home's current organization."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
@@ -311,7 +389,7 @@ def org_list(
 @org_app.command("network")
 def org_network(
     org: str | None = typer.Argument(
-        None, help="Organization name; omit for every org this node belongs to."
+        None, help='Organization selector; omit for every org this node belongs to.'
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:

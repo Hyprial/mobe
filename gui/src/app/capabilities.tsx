@@ -45,6 +45,7 @@ import {
   createGroupChatReadApiFromClient,
   createGroupPostApiFromClient,
   type ChatSendApi,
+  type ConnectedChatPort,
   type GroupAdminApi,
   type GroupChatReadApi,
   type GroupPostApi,
@@ -69,11 +70,7 @@ export interface GuiCapabilities {
   readonly groupPost?: GroupPostApi;
   readonly chatSend?: ChatSendApi;
   readonly chatSession?: { readonly actor: string; readonly generation: string };
-  readonly chatTargets?: (kind: 'agent') => Promise<readonly {
-    readonly targetUri: string; readonly targetKind: string;
-    readonly deliverable: boolean; readonly actor: string | null;
-    readonly agentId?: string | null;
-  }[]>;
+  readonly chatTargets?: ConnectedChatPort['targets'];
   readonly orgSource?: OrgDomainSource;
   /** Distinguishes an authoritative host source from an isolated fixture source. */
   readonly orgSourceKind?: 'host' | 'isolated';
@@ -94,7 +91,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
   const client = connection.client;
   const methodAccess: MethodAccess = connection.methodAccess;
   const chat = createChatChannelsDaemonApi(client, methodAccess);
-  const accountPort = createConnectedAccountPort(client, methodAccess);
+  const accountPort = createConnectedAccountPort(client, methodAccess, () => connection.beginTransition?.('reconnect'));
   const served = (method: string) => accessRefusal(methodAccess, method) === null;
   const targetsReadable = accessRefusal(methodAccess, 'targets', { kind: 'agent' }) === null;
   const messagesReadable = ['message.query', 'conversations.list']
@@ -155,7 +152,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     ...(groupPostable ? { groupPost: createGroupPostApiFromClient(client, { access: methodAccess }) } : {}),
     ...(chatSend === undefined ? {} : { chatSend }),
     ...(targetsReadable
-      ? { chatTargets: async (kind: 'agent') => (await client.targets({ kind })).targets } : {}),
+      ? { chatTargets: async (kind: 'agent' | 'user') => (await client.targets({ kind })).targets } : {}),
     ...(connection.beginTransition && served('daemon.restart')
       ? { beginTransition: () => connection.beginTransition?.('reconnect') } : {}),
     ...(chatSession ? { chatSession } : {}),

@@ -1,0 +1,46 @@
+# Owner 2026-12-15 supersedes D7. One timer at 00:37 Asia/Shanghai.
+# GITHUB_SHA stays fixed across queueing and later dev pushes. The job uses
+# the Actions token for dispatch and polling only. App and E2E credentials
+# remain with the dev-only workflows that already own them.
+name: nightly-auto
+
+on:
+  schedule:
+    - cron: "37 16 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Run real evidence and admission without moving nightly or publishing wheels
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-auto
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  orchestrate:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - name: Collect exact dev evidence and wait for nightly admission or publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: uv run --no-project --python 3.12 python scripts/ci/nightly_auto.py

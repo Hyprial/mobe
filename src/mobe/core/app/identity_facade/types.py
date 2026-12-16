@@ -144,7 +144,6 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.config import ConfigProjectionReceipt as ConfigProjectionReceipt
     from mobe.core.domain.cells.kinds.agent.actor.ports import (
         ConfirmAgentLifecycleReceiptCommand as ConfirmAgentLifecycleReceiptCommand, CreateAgentCommand as CreateAgentCommand,
-        CreateTransferHostedAgentCommand as CreateTransferHostedAgentCommand,
     )
     from mobe.core.domain.cells.kinds.user.device import (
         DEVICE_KEY_RELPATH as DEVICE_KEY_RELPATH, DEVICE_RECORD_RELPATH as DEVICE_RECORD_RELPATH,
@@ -447,7 +446,7 @@ __all__ = [
     'BOOTSTRAP_STEP_KINDS', 'BindAgentCommand', 'BindAgentConfigCommand', 'BlockAgentCommand', 'BlockingFailureAuthority', 'BootstrapStep',
     'CAPABILITY_ENTRY_POINTS', 'CREDENTIAL_ARTIFACT_LABEL', 'CREDENTIAL_VERSION', 'CallerIdentity', 'CapabilityRecord', 'CasbinOrgPolicy', 'ChildEnvironmentLaunch', 'CleanupRevokedAgentHomeCommand',
     'ClearRestoreDispositionCommand', 'CommitPermit', 'ConfigProjectionReceipt', 'ConfirmAgentLifecycleReceiptCommand', 'CreateAgentCommand',
-    'CreateTransferHostedAgentCommand', 'DEVICE_KEY_RELPATH', 'DEVICE_RECORD_RELPATH', 'DIFFERENT_ACCOUNT_REASON', 'DIRECTORY_DIR', 'DefaultClaudeCredentialCommand', 'DefaultClaudeCredentialCompleted', 'DestroyAgentCommand',
+    'DEVICE_KEY_RELPATH', 'DEVICE_RECORD_RELPATH', 'DIFFERENT_ACCOUNT_REASON', 'DIRECTORY_DIR', 'DefaultClaudeCredentialCommand', 'DefaultClaudeCredentialCompleted', 'DestroyAgentCommand',
     'DeviceRecord', 'DirectoryDevice', 'DirectoryStore', 'EXPECTED_IDENTITY_GENERATION_ENV', 'EnforcementError', 'FingerprintUnavailable', 'GRANTABLE_CAPABILITIES', 'GitAuthorUnresolvedError',
     'GrantAgentCapabilityCommand', 'GrantAgentSecretCommand', 'GrantRecord', 'HOME_ACCOUNT_MIGRATION_GUIDE', 'HOSTED_BY_VALUES', 'HandoverNotice', 'HomeBinding', 'HomeOperationConflict', 'HomeOperationUnknown', 'HomePayloadFile',
     'HomeRuntimePreparer', 'HttpTransport', 'IDENTITY_RESIDUE_FIELDS', 'INVITES_DIR', 'INVITE_SCHEME', 'IdentityAdmission', 'IdentityBegin', 'IdentityCredential', 'IdentityCredentialPort',

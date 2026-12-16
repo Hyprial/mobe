@@ -29,17 +29,15 @@ Decision notes (plan slice S1, rulings R4, R6, R7, D5):
 
 - Every row between two addressed actors is attributed to a conversation.
   ``conversation_attribution`` is the one rule the recorder and the read
-  side share: the row's send-link thread (stored stamp, else the thread
-  its ends infer) when it has one, else ``conversation_pair_key`` of its
-  two ends.  A row that has a thread keeps the exact cell it had before
-  this rule existed.
-- The pair key covers what has no send-link thread: reserved actors
-  (``dispatch-coordinator``, ``_turn-hooks``), link-exempt internal agents,
+  side share. Use the stored attribution stamp or derive a key from the
+  two endpoints. Fall back to ``conversation_pair_key`` when neither
+  supplies a direct key.
+- The pair key covers reserved actors
+  (``dispatch-coordinator``, ``_turn-hooks``), internal agents,
   the three-segment adapter sender ``adapter:<platform>:<name>``
   and two ends of one kind (user and user).  It is a ``p.``
   digest of the two canonical ends, unordered, so both directions share
   it; it never looks like a ``t.`` id, so the two key spaces cannot meet.
-  It is not a send-link: admission and the threads package are unchanged.
 - An address that is none of agent, user or adapter (a retired
   ``route:`` peer since I4a, 2026-11-24, a
   ``system:mobe:<node>`` notice, a bare name) has no pair key, so a

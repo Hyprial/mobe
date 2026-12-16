@@ -170,8 +170,7 @@
 }
 
 .app-sidebar__account:focus-visible,
-.app-sidebar__feed:focus-visible,
-.app-account-menu__settings:focus-visible {
+.app-sidebar__feed:focus-visible {
   outline: var(--ui-focus-width) solid var(--ui-focus);
   outline-offset: 2px;
 }
@@ -198,48 +197,57 @@
 }
 
 .app-anchored {
+  max-width: 100%;
   position: relative;
   display: inline-flex;
 }
 
 .app-anchored__layer {
   position: absolute;
-  z-index: var(--ui-z-popover);
+  z-index: var(--ui-popover-z);
 }
 
 .app-anchored__layer--below-start {
-  top: calc(100% + var(--ui-space-2));
+  top: calc(100% + var(--ui-popover-gap));
   left: 0;
 }
 
 .app-anchored__layer--below-end {
-  top: calc(100% + var(--ui-space-2));
+  top: calc(100% + var(--ui-popover-gap));
   right: 0;
 }
 
 .app-anchored__layer--above-start {
-  bottom: calc(100% + var(--ui-space-2));
+  bottom: calc(100% + var(--ui-popover-gap));
   left: 0;
 }
 
-.app-popover,
-.mobile-shell .app-account-menu,
-.app-anchored__layer > .ui-popover-frame {
-  min-width: 260px;
-  max-width: min(360px, calc(100vw - 2 * var(--ui-space-4)));
-  max-height: min(560px, 70dvh);
+.app-popover {
+  min-width: var(--ui-popover-min-width);
+  max-width: min(var(--ui-popover-max-width), calc(100vw - 2 * var(--ui-popover-gutter)));
+  min-height: calc(4 * var(--ui-popover-radius));
+  max-height: var(--ui-popover-max-height);
   overflow: auto;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-xl);
-  background: var(--ui-surface);
-  box-shadow: var(--ui-shadow-popover);
+  border: var(--ui-popover-border);
+  border-radius: var(--ui-popover-radius);
+  background: var(--ui-popover-surface);
+  box-shadow: var(--ui-popover-shadow);
+}
+
+.app-popover > .ui-menu {
+  padding: var(--ui-popover-padding);
+}
+
+.app-popover .ui-menu__item {
+  padding-inline: calc(var(--ui-menu-item-inset) - var(--ui-popover-padding));
+  border-radius: var(--ui-menu-item-radius);
 }
 
 .app-account-menu__head {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-3);
-  padding: var(--ui-space-3);
+  gap: var(--ui-popover-padding);
+  padding: var(--ui-popover-title-padding);
 }
 
 .app-account-menu__who {
@@ -247,29 +255,25 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .app-account-menu__name {
-  font-weight: var(--ui-weight-semibold);
+  font-weight: var(--ui-popover-title-weight);
 }
 
 .app-account-menu__line {
-  color: var(--ui-ink-3);
-  font-size: var(--ui-text-xs);
+  color: var(--ui-menu-subtle);
+  font-size: var(--ui-menu-caption);
 }
 
 .app-account-menu__settings {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ui-space-1);
-  border: 0;
-  border-radius: var(--ui-radius-pill);
-  padding: var(--ui-space-1) var(--ui-space-3);
-  background: var(--ui-surface-muted);
-  color: var(--ui-ink-1);
-  font: inherit;
-  font-size: var(--ui-text-sm);
-  cursor: pointer;
+  flex: none;
+}
+
+.app-account-menu__settings:focus-visible {
+  outline: var(--ui-menu-focus-width) solid var(--ui-menu-focus);
+  outline-offset: var(--ui-menu-focus-width);
 }
 
 .app-appearance {
@@ -337,16 +341,15 @@
     left: 0;
   }
 
-  .app-popover,
-  .mobile-shell .app-account-menu,
-  .app-anchored__layer > .ui-popover-frame {
+  .app-popover {
+    min-width: 0;
     max-width: none;
-    border-radius: var(--ui-radius-xl) var(--ui-radius-xl) 0 0;
+    border-radius: var(--ui-popover-radius) var(--ui-popover-radius) 0 0;
   }
 
   .mobile-shell .app-anchored__layer {
-    right: env(safe-area-inset-right, 0px);
-    bottom: env(safe-area-inset-bottom, 0px);
-    left: env(safe-area-inset-left, 0px);
+    right: env(safe-area-inset-right, 0);
+    bottom: env(safe-area-inset-bottom, 0);
+    left: env(safe-area-inset-left, 0);
   }
 }

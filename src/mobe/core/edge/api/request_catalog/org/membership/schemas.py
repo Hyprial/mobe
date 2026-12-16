@@ -37,7 +37,8 @@ LIST_RESULT = {
         "orgs": {"type": "array", "items": {
             "type": "object",
             "properties": {
-                "org": {"type": "string"}, "spaceId": {"type": ["string", "null"]},
+                "org": {"type": "string"}, "name": {"type": ["string", "null"]},
+                "spaceId": {"type": ["string", "null"]},
                 "role": {"type": ["string", "null"]}, "devices": {"type": "integer"},
                 "state": {"type": "string"}, "kind": {"enum": ["work"]},
                 "current": {"type": "boolean"},
@@ -45,7 +46,7 @@ LIST_RESULT = {
                 "parent": {"type": "string", "minLength": 1},
                 "tailnetId": {"type": "string", "minLength": 1},
             },
-            "required": ["org", "spaceId", "role", "devices", "state", "kind", "current", "authorityDevice"],
+            "required": ["org", "name", "spaceId", "role", "devices", "state", "kind", "current", "authorityDevice"],
             "additionalProperties": False,
         }},
     },

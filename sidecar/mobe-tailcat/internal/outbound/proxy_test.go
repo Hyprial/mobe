@@ -110,3 +110,20 @@ func TestManagedLaunchRejectsInconsistentRoute(t *testing.T) {
 		t.Fatal("direct launch did not stay direct")
 	}
 }
+
+func TestManagedDesktopExceptions(t *testing.T) {
+	const endpoint = "http://proxy.invalid:8080"
+	env := map[string]string{"MOBE_PROXY": endpoint, "HTTP_PROXY": endpoint, "HTTPS_PROXY": endpoint, "NO_PROXY": "<local>,192.0.2.0/24"}
+	p := newPolicy(func(key string) string { return env[key] })
+	for host, via := range map[string]bool{"printer": false, "printer.lan": true, "192.0.2.7": false, "198.51.100.7": true, "2001:db8::1": true} {
+		dest := &url.URL{Scheme: "https", Host: net.JoinHostPort(host, "443")}
+		proxy, err := p.proxy(&http.Request{URL: dest})
+		if err != nil || (proxy != nil) != via || p.proxiesNode(&tailcfg.DERPNode{HostName: host}) != via {
+			t.Errorf("unexpected managed proxy for %s", host)
+		}
+	}
+	delete(env, "NO_PROXY")
+	if !newPolicy(func(key string) string { return env[key] }).proxiesNode(&tailcfg.DERPNode{HostName: "printer"}) {
+		t.Fatal("a simple hostname still needs a proxy without the exception")
+	}
+}

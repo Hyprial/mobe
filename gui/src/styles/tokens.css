@@ -11,7 +11,12 @@ body,
   overflow: hidden;
 }
 
+:where(div, section, article, main, aside, header, footer, nav, form, fieldset, ul, ol, li, dl, dd) {
+  min-width: 0;
+}
+
 body {
+  overflow-wrap: anywhere;
   margin: 0;
   min-width: 0;
   color: var(--ui-ink-1);
@@ -212,6 +217,42 @@ input:focus-visible {
   --ui-measure-content: 720px;
   --ui-measure-wide: 1080px;
   --ui-measure-form: 480px;
+  --ui-popover-surface: var(--ui-surface);
+  --ui-popover-border: thin solid var(--ui-border);
+  --ui-popover-shadow: var(--ui-shadow-popover);
+  --ui-popover-z: var(--ui-z-popover);
+  --ui-popover-gap: var(--ui-space-2);
+  --ui-popover-radius: var(--ui-radius-md);
+  --ui-popover-padding: var(--ui-space-3);
+  --ui-popover-heading-gap: var(--ui-space-1);
+  --ui-popover-title-ink: var(--ui-ink-1);
+  --ui-popover-title-weight: var(--ui-weight-semibold);
+  --ui-popover-title-size: var(--ui-text-md);
+  --ui-popover-title-leading: var(--ui-leading-tight);
+  --ui-popover-title-inset: var(--ui-space-5);
+  --ui-popover-title-padding: calc(var(--ui-popover-title-inset) - var(--ui-popover-padding));
+  --ui-popover-min-width: calc(13 * var(--ui-space-5));
+  --ui-popover-max-width: calc(var(--ui-measure-content) / 2);
+  --ui-popover-gutter: var(--ui-space-4);
+  --ui-popover-max-height: min(var(--ui-width-dialog), 70dvh);
+
+  --ui-menu-min-width: calc(10 * var(--ui-space-5));
+  --ui-menu-padding: var(--ui-space-1);
+  --ui-menu-gap: var(--ui-space-2);
+  --ui-menu-item-inset: var(--ui-space-4);
+  --ui-menu-item-radius: var(--ui-radius-xs);
+  --ui-menu-standalone-radius: var(--ui-radius-sm);
+  --ui-menu-divider: var(--ui-border);
+  --ui-menu-divider-size: calc(var(--ui-space-1) / 4);
+  --ui-menu-ink: var(--ui-ink-1);
+  --ui-menu-subtle: var(--ui-ink-3);
+  --ui-menu-danger: var(--ui-danger-ink);
+  --ui-menu-hover: var(--ui-surface-hover);
+  --ui-menu-text: var(--ui-text-sm);
+  --ui-menu-caption: var(--ui-text-xs);
+  --ui-menu-focus: var(--ui-focus);
+  --ui-menu-focus-width: var(--ui-focus-width);
+
   --ui-step-current: var(--step-current);
   --ui-step-track: var(--step-track);
 }

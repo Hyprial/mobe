@@ -109,7 +109,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   平滑重启 daemon（操作员显式动作，不受 autoUpgrade 开关约束）。包索引、git、本地/可编辑安装是开发者
   安装，返回 `skipped:true` 与 `skipReason` 提示自行升级（退出码 0）。清单 wheel 比已装版本旧时返回
   `declinedDowngrade` 并跳过；确需回退用 `--allow-downgrade`。`--no-restart` 只安装。
-  换轨用 `mobe config set updateTrack stable|nightly|internal`（写回执）。
+  换轨用 `mobe config set updateTrack stable|nightly|internal`，同一安装的所有 home 下次升级生效。
   重启成功只由新 daemon 的 ping 事实裁定：结果中的 `restart.before/after` 都带
   `{pid, epoch, version}`，PID 与 epoch 必须同时变化，after.version 必须等于已安装版本。
   直接启动或 supervisor 托管的替代进程都使用同一 120s 硬上限，不把 30s 无阶段进展
@@ -118,7 +118,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `developer-vcs` / `developer-local`）、`track`、`persistentUpdateSource`（脚本安装为轨道 URL）与
   `installOrigin`（PEP 610 当前安装来源）。
 - `mobe config set autoUpgrade true|false` — 自动升级开关（2026-12-10 owner 裁定：脚本安装未设置时
-  **缺省 = 开**，开发者安装恒为关）。daemon 调度器每日 03:17 / 15:17 安装新 wheel 但不立即重启，
+  **缺省 = 开**，开发者安装恒为关且拒绝修改开关或轨道）。两个设置每次只改一项，回执不明先查状态。daemon 调度器每日 03:17 / 15:17 安装新 wheel 但不立即重启，
   随后按 `top.snapshot` 判断：没有 agent 打开的 turn、没有排队消息时才自动 `daemon upgrade apply`
   重启，否则留到下一次调度。隐藏的 `daemon upgrade run` 只供 daemon 调度器使用，不能用它做本地升级。
   旧 launchd/systemd 单元由 `daemon upgrade` 或 `doctor --fix` 的升级步骤移除，daemon 启动只报告
@@ -578,7 +578,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   agent 之后照样收到。MCP 的 `harness_read` 和 daemon 的 `message.pending.list` 会记录投递已读，
   运维排查使用上面的只读 inbox 命令。会话内处理投递参见 [mobe-agent](../mobe-agent/SKILL.md)。
 - **发消息:summary、回复**(2026-10-15 硬切后;2026-11-21 起发送不再经 link 闸门):
-  0. 给飞书里的人发文字或文件:发 `--to user:<owner>`,由你所在 cell 的 `on: "user"` 连接选 chat。
+  0. 给本机用户发消息时，运行 `mobe message targets --kind user --json`，使用 `local-inbox` 返回的
+     `user:u.<sub>` 完整地址。不要拼接显示名。入队与飞书副本分别核对。
      `route:<adapter>:<route>` 地址已退役,发给它报 `UNSUPPORTED_TARGET`(见
      `docs/guides/migration-route-uri-retired.md`)。
   1. 发送不经 link 闸门:向其它 agent、`user:` 目标的发送都直接投递(对方不在线时照常
@@ -624,13 +625,11 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   8. 载体审批(裁定 77):interactive codex 以 `on-request` 审批策略启动(有人在场,工具审批交给 TUI
      用户);`-a never` 只用于 headless,该策略下 codex 拒绝全部 MCP 调用。agent 在 interactive
      codex 里调用 `harness_reply`/`harness_read_body` 时出现审批提示是正常流程,由 TUI 前的人批准。
-- **发文件/图片到飞书**:`mobe message send --from <URI> --to user:<owner> --summary "<≤512 字节>" --file <路径> "说明文字"`
-  (图片用 `--image`,可重复多个)。文字和附件推到与文字副本相同的 chat(你所在 cell 的 `on: "user"`
-  连接;没有 adapter 成员时是本机 user agent cell),返回里 `pushed: true` 且
-  `resourceDeliveries[].kind` 为 `file`/`image`。限制:只支持本机 owner 的 `user:<owner>` 目标
-  (agent 或别的 owner 报 `UNSUPPORTED_TARGET`),不能挂在 replyTo 上(`INVALID_ARGUMENT`);
-  推送只尝试一次,`pushed: false` 时文字和附件都没有发出;`pushed: true` 带 `pushCode` 时文字已到,
-  `resourceDeliveries` 只列已发出的附件,其余没发(CLI 重发一次会换新 key,文字会再到一次,只补附件就只发附件);文件 ≤30MB、图片 ≤10MB、不能是空文件、要有扩展名。
+- **向本机用户发送文件或图片**　`mobe message send --from <URI> --to user:u.<sub> --summary "<≤512 字节>" --file <路径> "说明文字"`
+  将收件地址换成上面查到的绑定 UID。图片用 `--image`，可重复。附件不能用于 `replyTo`。
+  平台副本检查发送方 cell 的 `user` 连接。操作员直接发送时检查选定的本机接收设备和路由。
+  按 `pushed`、`pushCode` 和 `resourceDeliveries` 分别核对文字和每份附件的结果。
+  结果未知时不要换新操作标识重发。文件 ≤30MB、图片 ≤10MB，不能为空且应有扩展名。
   **路径规则**(daemon 强制,报 `ATTACHMENT_PATH_REFUSED`):agent 只能发自己 workspace
   (`<mobe home>/agents/<名>/workspace`)或自己会话工作目录下的文件。mobe home 里的
   其它文件(secrets、配置、别的 agent 的 home)和 daemon 状态目录一律不能发;指向那里的

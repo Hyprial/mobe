@@ -340,6 +340,8 @@ names or state directories.
 - Evidence contains sanitized JSON receipts and correlation-only log rows; it
   contains no credentials or unrelated message bodies.
 
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
+## Organization scope
 
-硬切后 agent→agent 首发需要同一可写组织空间；E2E-001 的 Docker A/B（以及 phase6/7 的 C/D）在发送前由 A `org create group-e2e001-<ts>`、邀请对方 owner 并 `fs join`，等待 `link list` 的 `orgAvailable=true` 后才进 phase1。实现见 _two_machine/phases.py 的 create_org_space/invite_org_owner/join_org_space 与 image.py 的 run_docker；--local 回退同样先建/加入空间。实测：phase0 orgAvailable=true、phase1 roundtrip PASS；phase2 起为另一失败前沿（离线投递），不属 org 前置。
+The Docker scenario joins the managed organization for its Tailcat
+network. The local diagnostic uses explicit loopback endpoints. Neither
+path polls a send-link gate before sending.

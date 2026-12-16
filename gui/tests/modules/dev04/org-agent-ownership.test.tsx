@@ -17,8 +17,12 @@ const NO_ORG = 'a.' + 'd'.repeat(26);
 
 const LIST_RESULT = {
   orgs: [
-    { org: ORG, spaceId: 'space-team', role: 'owner', devices: 2, state: 'active' },
-    { org: OTHER_ORG, spaceId: null, role: null, devices: 0, state: 'legacy-active' },
+    { org: ORG,
+        name: String(ORG).replace(/^group-/, ''),
+        spaceId: 'space-team', role: 'owner', devices: 2, state: 'active' },
+    { org: OTHER_ORG,
+        name: String(OTHER_ORG).replace(/^group-/, ''),
+        spaceId: null, role: null, devices: 0, state: 'legacy-active' },
   ],
   leftOrgs: [],
 };
@@ -36,7 +40,7 @@ const TARGETS = {
     },
     {
       targetKind: 'agent', targetUri: `agent:bob:node-a:${GUEST}`, actor: `agent:bob:node-a:${GUEST}`,
-      status: 'offline', deliverable: true, hosted: true, hostedBy: 'transfer-receive', agentId: GUEST,
+      status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: GUEST,
       displayName: 'guest', orgs: [ORG],
     },
     {
@@ -97,7 +101,7 @@ describe('org Agent ownership under the owner rule', () => {
     expect(agent).toMatchObject({ mine: true, machineLabel: 'node-b', ownerLabel: 'user:alice' });
   });
 
-  it("(iii) another user's Agent hosted on this device is not mine", async () => {
+  it("(iii) the same device label does not make another user's Agent mine", async () => {
     const { state } = await refreshed(SELF_ALICE_NODE_A);
     const agents = state.details[ORG]?.agents ?? [];
     expect(agents.find((row) => row.id === GUEST)).toMatchObject({

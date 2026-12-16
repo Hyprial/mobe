@@ -18,12 +18,15 @@ from contextlib import closing
 from pathlib import Path
 import pytest
 from mobe.core.app.application import DaemonRequestError
+from mobe.core.domain.cells.kinds.agent.registry._base import RetiredHostingError
 from mobe.kernel.impl.contracts.ports import PortAdmission
 from mobe.core.app.daemon_wiring.routine_coordinator import RoutineCoordinatorAdapter
 
 from mobe.kernel import HarnessLaunchSpec
 
+from .legacy_hosted.test_squire_container_removed import OLD_TABLE
 from .support import (
+    NODE,
     URI,
     _close_test_applications as _close_test_applications,
     _scheduled_routine,
@@ -65,19 +68,29 @@ def test_default_routine_renderer_preserves_name_substitution():
     assert spec.actor == URI
 
 
+@pytest.mark.parametrize("hosted_by", ["host-invite", None], ids=["retired-hosted", "foreign-local"])
 @pytest.mark.parametrize("method", ["funnel", "agent.start"])
 def test_foreign_owner_legacy_hosted_agent_cannot_start(
-    tmp_path: Path, method: str
+    tmp_path: Path, method: str, hosted_by: str | None
 ) -> None:
-    app = application(tmp_path)
-    app.agents.create_transfer_hosted("legacy", pinned_owner="visitor")
-    with app._agent_registry._lock, app._agent_registry._db:  # noqa: SLF001
-        app._agent_registry._db.execute(  # noqa: SLF001
-            "UPDATE agents SET hosted_by = 'host-invite' WHERE actor = 'legacy'"
+    database = tmp_path / "agents.sqlite3"
+    legacy_uri = f"agent:visitor:{NODE}:legacy"
+    with closing(sqlite3.connect(database)) as db, db:
+        db.execute(OLD_TABLE)
+        db.execute(
+            "INSERT INTO agents(actor, owner, machine, uri, entity_token, created_at_ms, hosted_by) "
+            "VALUES(?, ?, ?, ?, ?, 1, ?)",
+            ("legacy", "visitor", NODE, legacy_uri, "a" * 32, hosted_by),
         )
+    app = application(tmp_path)
     params = {"name": "legacy", "harness": "pi"}
 
-    with pytest.raises(DaemonRequestError) as failure:
+    expected_error = (
+        RetiredHostingError
+        if method == "funnel" and hosted_by is not None
+        else DaemonRequestError
+    )
+    with pytest.raises(expected_error) as failure:
         if method == "funnel":
             app._ipc_lifecycle_start(  # noqa: SLF001
                 "lifecycle.start", {**params, "provider": "pi", "headless": True, "cwd": "/work"},
@@ -88,19 +101,11 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
     assert failure.value.code == "INVALID_ARGUMENT"
     assert app.desired_state.load().harnesses == ()
     assert app._harnesses.running == {}
-
-
-def test_local_owner_transfer_received_agent_still_starts(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    app.agents.create_transfer_hosted("local", pinned_owner=app.owner)
-
-    result = app._ipc_lifecycle_start(  # noqa: SLF001
-        "lifecycle.start",
-        {"name": "local", "provider": "pi", "headless": True, "cwd": "/work"},
-    )
-
-    assert result["ok"] is True
-    assert app._harnesses.running == {("pi", "local"): True}
+    if hosted_by is not None:
+        with closing(sqlite3.connect(database)) as db:
+            assert db.execute(
+                "SELECT hosted_by, uri FROM agents WHERE actor = 'legacy'"
+            ).fetchone() == (hosted_by, legacy_uri)
 
 
 def test_default_routine_renderer_rejects_unknown_template_with_name_substitution():

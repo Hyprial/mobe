@@ -1,5 +1,7 @@
 # link：mobe 发送通道的授权、窗口与摘要（设计）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-14
 - 作者：emergent-org-structure-refactor（Allen 直接授权的独立 agent）
 - 状态：已裁定方向，待实现；本文件是实现的唯一依据

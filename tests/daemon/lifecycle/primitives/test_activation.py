@@ -1,13 +1,4 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3: ``RuntimeContextActivation`` moves out of
-#   ``transfer/p2/`` to ``mobe.core.app.lifecycle.primitives.activation``
-#   together with the types its interface names (``ActivationError``,
-#   ``ActivationReceipt``, ``ActivationPort``).  Teleport binds a landed home
-#   through it without dragging in the P2 ledger, admission store, SSH runner
-#   or orchestrator.
-# - The old P2 module path is gone with the P2 package (slice 7), so the
-#   re-export check was retired; the fence below keeps the activation free
-#   of the retired ledger, store, runner and orchestrator names.
 # - The import fence is checked twice: on the module's own import statements
 #   (AST, the literal criterion) and on the modules a fresh interpreter loads
 #   when importing it (so a re-export through another module cannot hide the

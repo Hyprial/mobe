@@ -398,7 +398,8 @@ class _AdapterAdminMixin:
         of being reported as "unbound": missing authority is not proof of no
         binding, so the Lark worker keeps its last binding or preserves the
         message rather than dead-lettering it as ``no-target``.  A cross-cell
-        conflict fails closed.
+        conflict between registered agents fails closed. A destroyed agent's
+        cell can remain in the cache after its registry entry is gone.
         """
 
         runtime = getattr(self, "_cell_runtime", None)
@@ -410,12 +411,11 @@ class _AdapterAdminMixin:
             build_adapter_routing_index,
         )
 
-        index = build_adapter_routing_index(runtime.index())
-        if not index.adapters:
-            return {}
+        cells = runtime.index()
         by_cell: dict[str, Agent] = {}
         for agent in self.agents.list():
             by_cell.setdefault(agent.cell_id, agent)
+        index = build_adapter_routing_index(cells, eligible_cell_ids=by_cell.keys())
         routed: dict[str, str] = {}
         for adapter in index.adapters:
             target = index.lookup(adapter)

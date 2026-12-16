@@ -87,7 +87,7 @@ class Management:
         return {}
 
 
-def test_list_projects_only_account_references_and_enabled_state():
+def test_list_without_an_icon_keeps_the_original_shape():
     accounts = MagpieAccounts(Management(), policy=FakePolicy())
     assert accounts.list_accounts() == {
         "providers": [
@@ -101,6 +101,41 @@ def test_list_projects_only_account_references_and_enabled_state():
             }
         ]
     }
+
+
+def test_list_preserves_the_gateway_icon_name_without_other_metadata():
+    management = Management()
+    management.row.update(icon="deepseek-color", iconFrom="private", preset="private")
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    result = accounts.list_accounts("vendor")
+    assert result["providers"][0]["icon"] == "deepseek-color"
+    assert "private" not in json.dumps(result)
+    assert management.calls == [("providers", None)]
+
+
+@pytest.mark.parametrize(
+    "icon",
+    [
+        None,
+        42,
+        {},
+        "",
+        "generic",
+        "../icon",
+        "file:abcdef0123456789.png",
+        "https://",
+        "data:image/svg+xml,bad",
+        "kimi\n",
+        "a" * 65,
+    ],
+)
+def test_list_discards_non_builtin_icon_values_without_losing_the_row(icon):
+    management = Management()
+    management.row["icon"] = icon
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    (row,) = accounts.list_accounts()["providers"]
+    assert row["provider"] == "vendor"
+    assert "icon" not in row
 
 
 @pytest.mark.parametrize(
@@ -210,6 +245,125 @@ def test_operation_reference_cannot_change_management_route(operation):
     with pytest.raises(ModelProviderError, match="invalid_operation"):
         MagpieAccounts(management, policy=FakePolicy()).status(operation)
     assert management.calls == []
+
+
+def test_directory_is_opt_in_and_projects_only_the_current_management_read():
+    management = Management()
+    management.row.update(
+        name="Fixture 3", host="vendor", ready=True, chosen=["demo"],
+        models=[
+            {"id": "demo", "name": "Demo", "on": True, "context": 8192, "headers": "private"},
+            {"id": "alt", "on": False, "context": 0, "output": 512},
+        ],
+        fallback=["group/work", "partner/fallback"], unlisted=True, listOff=True,
+        speaks=["chat"], proxy="private", chat="private",
+        key={"set": True, "masked": "private", "optional": False},
+    )
+    state = {
+        "providers": [management.row],
+        "gateway": {"groups": [
+            {"id": "group/work", "name": "Work", "context": 4096, "members": ["private"]},
+            {"id": "auto/demo", "name": "Demo"},
+        ]},
+        "presets": [
+            {"id": "vendor", "name": "Vendor API", "kind": "vendor", "icon": "kimi", "added": True, "chat": "private"},
+            {"id": "blocked", "name": "private", "kind": "vendor"},
+        ],
+    }
+
+    def read(path):
+        management.calls.append(path)
+        return state
+
+    management.request = read
+    port = MagpieAccounts(management, policy=FakePolicy({"blocked"}))
+    original = port.catalog()
+    assert "directory" not in original
+    full = port.catalog(include_directory=True)
+    assert management.calls == ["providers", "providers"]
+    assert "private" not in json.dumps(full)
+    directory = full.pop("directory")
+    assert full == original
+    assert directory["groups"] == [
+        {"id": "group/work", "name": "Work", "context": 4096},
+        {"id": "auto/demo", "name": "Demo"},
+    ]
+    assert directory["presets"] == [
+        {"provider": "vendor", "name": "Vendor API", "category": "vendor", "icon": "kimi", "added": True}
+    ]
+    (row,) = directory["providers"]
+    assert row == {
+        "provider": "vendor", "name": "Fixture 3", "host": "vendor", "ready": True,
+        "subscription": True, "keyOptional": False, "hasKey": True, "mode": "selected",
+        "unlisted": True, "listOff": True, "protocols": ["chat"],
+        "models": [
+            {"id": "demo", "name": "Demo", "on": True, "context": 8192},
+            {"id": "alt", "name": "alt", "on": False, "output": 512},
+        ],
+        "fallback": ["group/work", "partner/fallback"],
+    }
+    management.row["ready"] = False
+    assert port.catalog(include_directory=True)["directory"]["providers"][0]["ready"] is False
+
+
+@pytest.mark.parametrize("bad", [None, 3, [{"id": "demo"}], [{"id": "demo", "on": "false"}]])
+def test_directory_never_fabricates_empty_models_or_discloses_urls(bad):
+    management = Management()
+    management.row.update(
+        host="user:private@vendor", name="https://private", models=bad,
+        fallback=["group/work", "https://private"], iconFrom="private",
+    )
+    port = MagpieAccounts(management, policy=FakePolicy())
+    directory = port.catalog(include_directory=True)["directory"]
+    assert "private" not in json.dumps(directory)
+    (row,) = directory["providers"]
+    assert row == {"provider": "vendor", "name": "vendor", "subscription": True}
+    assert "groups" not in directory
+
+
+def test_member_choices_use_exact_visible_ids_and_exclude_configuration():
+    management = Management()
+    management.visible_models = (
+        "auto/demo", "group/team", "one/demo", "two/demo", "two/hidden",
+        "disabled/demo", "unlisted/demo", "offline/demo", "missing/demo", "two/no-api",
+    )
+    row = {
+        **management.row, "id": "one", "off": False, "name": "One", "ready": True,
+        "icon": "kimi", "models": [
+            {
+                "id": "demo", "name": "Demo", "on": True, "context": 8192,
+                "default": "private", "images": True, "imageSet": True,
+                "efforts": ["low", "high"], "kept": ["high"],
+            },
+            {"id": "hidden", "on": False}, {"id": "absent", "on": True},
+            {"id": "no-api", "on": True, "noAPI": True},
+        ],
+        "host": "private", "fallback": ["private"],
+    }
+    management.request = lambda path: {
+        "providers": [
+            row, {**row, "id": "two", "name": "Two"},
+            {**row, "id": "disabled", "off": True}, {**row, "id": "unlisted", "unlisted": True},
+            {**row, "id": "offline", "ready": False},
+        ],
+        "gateway": {"groups": [{"id": "group/team"}, {"id": "auto/demo"}, {"id": "group/gone"}]},
+        "deciders": [{"id": "two/judge", "provider": "two", "name": "Judge", "proxy": "private"}],
+    }
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    for harness in ("pi", "claude", "codex"):
+        reply = accounts.model_choices(harness)
+        assert [x["id"] for x in reply["models"]] == ["auto/demo", "group/team", "one/demo", "two/demo"]
+        assert reply["models"][0]["kind"] == "group"
+        assert reply["models"][2] == {
+            "id": "one/demo", "name": "Demo", "kind": "model", "provider": "one",
+            "label": "One", "icon": "kimi", "context": 8192,
+        }
+        assert "private" not in json.dumps(reply)
+        assert "alice" not in json.dumps(reply)
+    management.visible_models = ()
+    assert [x["id"] for x in accounts.model_choices("jev")["models"]] == ["two/judge"]
+    with pytest.raises(ModelProviderError):
+        accounts.model_choices("agy")
 
 
 def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities():

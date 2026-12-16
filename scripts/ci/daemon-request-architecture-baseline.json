@@ -592,12 +592,6 @@
     },
     {
       "kind": "backend-import",
-      "path": "src/mobe/cli/commands/org/acl.py",
-      "subject": "mobe.identity:org_space_name",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
       "path": "src/mobe/cli/commands/org/authority.py",
       "subject": "mobe.daemon:OfflineMembership",
       "count": 1
@@ -642,12 +636,6 @@
       "kind": "backend-import",
       "path": "src/mobe/cli/commands/org/commands.py",
       "subject": "mobe.identity:ORG_SPACE_PREFIX",
-      "count": 1
-    },
-    {
-      "kind": "backend-import",
-      "path": "src/mobe/cli/commands/org/commands.py",
-      "subject": "mobe.identity:org_space_name",
       "count": 1
     },
     {
@@ -990,12 +978,6 @@
       "kind": "command-without-request",
       "path": "src/mobe/cli/commands/adapter/data.py",
       "subject": "data.py",
-      "count": 1
-    },
-    {
-      "kind": "command-without-request",
-      "path": "src/mobe/cli/commands/config/settings.py",
-      "subject": "settings.py",
       "count": 1
     },
     {

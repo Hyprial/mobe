@@ -1,5 +1,7 @@
 REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 send-links 生产热修合并验收，2026-10-16。
 
 1. 结论

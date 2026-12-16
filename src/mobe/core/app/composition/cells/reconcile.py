@@ -75,7 +75,7 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   not a reduced copy of the digest fields: the row is read at execution
   time, its args are normalised, and only the document-driven fields and
   the digest fields of the spec are replaced, so ``session_ref``,
-  ``containerized``, ``nickname`` and every other row field survive.
+  ``nickname`` and every other row field survive.
   ``to_launch_spec`` is used only when no row exists.  After a fresh start
   that settles on the desired digest, a document-driven model change is
   written back to the row (re-read right before the write, only ``model``

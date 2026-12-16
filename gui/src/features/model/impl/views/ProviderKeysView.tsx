@@ -9,7 +9,7 @@
  * - Denied access (forbidden) immediately clears any prior directory snapshot; stale refresh failures retain
  *   the last directory snapshot with all writes disabled.
  */
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
 import {
   Button,
@@ -33,6 +33,7 @@ import { filterProviders, maskCredentialLabel, type ProviderFilter } from './pro
 import './model-providers.css';
 
 export interface ProviderKeysViewProps {
+  readonly setup?: 'api-key' | 'subscription';
   readonly model: ProviderKeysViewModel;
   readonly actions: ProviderKeysActions;
 }
@@ -54,7 +55,7 @@ function removeDisplayLabel(
   return maskCredentialLabel(credential.id, credential.kind, index >= 0 ? index : 0).label;
 }
 
-export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
+export function ProviderKeysView({ model, actions, setup }: ProviderKeysViewProps) {
   const notifyUnavailable = useNotifyUnavailable();
   const searchId = useId();
   const disabledFoldId = useId();
@@ -62,12 +63,18 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const [stateFilter, setStateFilter] = useState<ProviderFilter>('all');
   const [disabledExpanded, setDisabledExpanded] = useState(false);
   const [choiceOpen, setChoiceOpen] = useState(false);
+  const setupPending = useRef(Boolean(setup));
+  const addTrigger = useRef<HTMLButtonElement>(null);
+  const [preferred, setPreferred] = useState(setup);
+  const [masked, setMasked] = useState(false);
+  const [selection, setSelection] = useState<ReadonlySet<string> | null>(null);
   const [choiceQuery, setChoiceQuery] = useState('');
   const [openedFromChoice, setOpenedFromChoice] = useState(false);
   const [lastGoodProviders, setLastGoodProviders] = useState<readonly ProviderRowModel[] | null>(null);
   const [staleExpanded, setStaleExpanded] = useState<ReadonlySet<string>>(() => new Set());
 
   const catalog = model.catalog;
+  const directory = catalog?.directory;
   const switchBusy = Boolean(model.switchBusy);
   const onSetEnabled = actions.onSetEnabled;
   const legacyNoCatalog = catalog === undefined;
@@ -81,6 +88,10 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
       setStaleExpanded(new Set());
     }
   }, [model.gateway, model.providers]);
+
+  useLayoutEffect(() => {
+    setSelection(null);
+  }, [directory, model.gateway]);
 
   const handleUnavailable = useCallback((subject: string, source: string) => {
     notifyUnavailable(subject, { source });
@@ -120,6 +131,13 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   const dialog = model.dialog;
 
   useEffect(() => {
+    if (!setupPending.current || !setup || writeBlocked || catalog === null || model.refreshing) return;
+    setupPending.current = false;
+    if (catalog) setChoiceOpen(true);
+    else actions.onOpenAdd?.({ provider: '', method: setup });
+  }, [actions, catalog, model.refreshing, setup, writeBlocked]);
+
+  useEffect(() => {
     if (writeBlocked || catalog === null) {
       setChoiceOpen(false);
       setOpenedFromChoice(false);
@@ -133,6 +151,7 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   }, [dialog]);
 
   const handleOpenAdd = () => {
+    setPreferred(undefined);
     if (writeBlocked) return;
     if (catalog === null) {
       handleUnavailable('添加模型服务商', 'user.provider.catalog');
@@ -190,6 +209,13 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
       switchBusy={switchBusy}
       onSetEnabled={onSetEnabled}
       writeBlocked={writeBlocked}
+      masked={masked}
+      selected={selection?.has(row.provider)}
+      onSelect={() => setSelection((current) => {
+        const next = new Set(current);
+        if (!next.delete(row.provider)) next.add(row.provider);
+        return next;
+      })}
       onUnavailable={handleUnavailable}
     />
   );
@@ -269,9 +295,9 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
   };
 
   return (
-    <section className="model-providers" aria-busy={model.refreshing || model.gateway === 'loading' || switchBusy}>
-      {model.gateway === 'running' ? <p className="model-providers__intro">{PAGE_COPY.running}</p> : null}
-      <div className="model-providers__toolbar">
+    <section className="model-providers" data-directory={directory ? 'true' : undefined} aria-busy={model.refreshing || model.gateway === 'loading' || switchBusy}>
+      {model.gateway === 'running' && !directory ? <p className="model-providers__intro">{PAGE_COPY.running}</p> : null}
+      {!directory && <div className="model-providers__toolbar">
         <div className="model-providers__actions">
           <Button variant="primary" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
             添加
@@ -285,8 +311,8 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
             刷新
           </Button>
         </div>
-      </div>
-      {showFilterBar ? (
+      </div>}
+      {showFilterBar || directory ? (
         <div className="model-providers__controls">
           <div className="model-providers__search-wrap">
             <label className="ui-visually-hidden" htmlFor={searchId}>搜索已配置的服务商</label>
@@ -295,7 +321,7 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
               type="search"
               className="ui-native-control model-providers__search-input"
               value={searchQuery}
-              placeholder="搜索服务商名称"
+              placeholder="查找供应商"
               autoComplete="off"
               spellCheck={false}
               onChange={(event) => setSearchQuery(event.target.value)}
@@ -304,7 +330,17 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
               <IconButton icon="x" label="清空搜索" className="model-providers__search-clear" onClick={() => setSearchQuery('')} />
             ) : null}
           </div>
-          <div className="model-providers__filters" role="group" aria-label="按状态筛选">
+          {directory ? (
+            <div className="provider-directory__tools">
+              {!selection && displayProviders.length > 1 && (
+                <Button size="compact" variant="ghost" onClick={() => setSelection(new Set())}>选择</Button>
+              )}
+              <Button size="compact" variant="ghost" aria-pressed={masked} onClick={() => setMasked(!masked)}>
+                <Icon name={masked ? 'eye-slash' : 'eye'} size="sm" />账号打码
+              </Button>
+              <IconButton icon="arrow-clockwise" label="刷新" disabled={model.refreshing} onClick={actions.onRefresh} />
+            </div>
+          ) : <div className="model-providers__filters" role="group" aria-label="按状态筛选">
             {FILTER_OPTIONS.map((option) => (
               <button
                 key={option.id}
@@ -316,16 +352,40 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
                 {option.label}
               </button>
             ))}
-          </div>
+          </div>}
         </div>
       ) : null}
+      {directory && selection && (
+        <div className="provider-directory__selection">
+          <label>
+            <input
+              type="checkbox"
+              checked={filtered.totalMatches > 0 && [...filtered.active, ...filtered.disabled].every((r) => selection.has(r.provider))}
+              onChange={(e) => setSelection(new Set(e.target.checked ? [...filtered.active, ...filtered.disabled].map((r) => r.provider) : []))}
+            />
+            {selection.size ? `已选择 ${selection.size} 个供应商` : '勾选要移动或移除的供应商'}
+          </label>
+          {['移到分组', '移除'].map((label) => (
+            <Button key={label} size="compact" variant="ghost" disabled={!selection.size}
+              onClick={() => handleUnavailable(label, 'user.provider.catalog')}>{label}</Button>
+          ))}
+          <Button size="compact" variant="ghost" onClick={() => setSelection(null)}>完成</Button>
+        </div>
+      )}
       {model.outcomeUnknown ? (
         <Notice tone="warning" role="alert" action={{ label: '刷新列表', onClick: actions.onRefresh }}>
           {PAGE_COPY.unknown}
         </Notice>
       ) : null}
       {renderBody()}
+      {directory && !selection && !choiceOpen && (
+        <Button ref={addTrigger} variant="ghost" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>
+          <Icon name="plus" size="sm" />添加供应商
+        </Button>
+      )}
       <ProviderAddChoiceDialog
+        onCreate={writeBlocked || switchBusy || model.refreshing ? undefined : actions.onUpdate}
+        preferred={preferred}
         open={choiceOpen && dialog === null && catalog !== null}
         query={choiceQuery}
         catalog={catalog}
@@ -335,10 +395,15 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
         onChangeQuery={setChoiceQuery}
         onChoose={handleChoose}
         onUnavailable={handleUnavailable}
-        onClose={() => setChoiceOpen(false)}
+        onClose={() => {
+          setChoiceOpen(false);
+          if (directory) requestAnimationFrame(() => addTrigger.current?.focus());
+        }}
       />
       {dialog?.kind === 'add' ? (
         <AddProviderDialog
+          directory={Boolean(directory)}
+          preset={directory?.presets.find((item) => item.provider === dialog.provider)}
           model={dialog}
           actions={actions}
           onBack={openedFromChoice ? handleBackFromAdd : undefined}
@@ -349,7 +414,8 @@ export function ProviderKeysView({ model, actions }: ProviderKeysViewProps) {
         <RemoveCredentialDialog
           model={dialog}
           actions={actions}
-          displayLabel={removeDisplayLabel(displayProviders, dialog.provider, dialog.credential)}
+          displayLabel={masked ? (dialog.credential.kind === 'account' ? '所选订阅账号' : '所选 Key')
+            : removeDisplayLabel(displayProviders, dialog.provider, dialog.credential)}
         />
       ) : null}
     </section>

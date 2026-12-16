@@ -6,15 +6,11 @@ member-keyed dispatch/steer gate lives in the sibling ``gate`` module
 process lifecycle.  The split is the sanctioned same-name-package move for
 the thousand-line budget — ``behaviors/delivery.py`` became
 ``behaviors/delivery/`` with no behaviour change.
-member-keyed by the cell dispatch envelope.  The commands carry no worker
-name; the record is selected by resolving the stamp's member through the
-agent identity projection, and a member that resolves nowhere is used
-as-is only when it is already a bare local name form — a URI-shaped member
-the projection cannot name is an explicit ``accepted=False`` refusal.
+The delivery gate matches the stamped cell and member to the launch's
+published identity. It takes no worker name from the caller.
 Second review round (2026-11-20): the dispatch entry refuses steer
 envelopes and the steer entry refuses turn envelopes; both refuse a stamp
-whose source is not headless.  Epoch, revision and cell id stay diagnostic
-and are never read here.  The origin reservation is taken over the stamp's
+whose source is not headless.  Epoch and revision stay diagnostic.  The origin reservation is taken over the stamp's
 origin message ids before the process enqueue.  The steered delivery id is
 read from the stamp; the process itself still receives the immutable
 input, never the envelope.
@@ -676,7 +672,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
                 event.correlation_id, self._handler_generation, self._version))
             return
         refs = tuple(
-            HarnessSessionRefProjection(item.harness, item.name, item.session_ref)
+            HarnessSessionRefProjection(item.harness, item.name, item.session_ref, item.member)
             for item in observed
             if item.session_ref is not None
         )

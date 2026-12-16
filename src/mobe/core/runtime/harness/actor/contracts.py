@@ -295,6 +295,7 @@ class _Record:
     restart_after: float | None = None
     last_error: str | None = None
     liveness_binding: object | None = None
+    delivery_member: tuple[str, str] | None = None
     observation_entity_token: str | None = None
     observation_binding_revision: int | None = None
     completed_start: HarnessProcessStarted | None = None
@@ -354,6 +355,7 @@ class HarnessProjection:
         self._observation_sources: dict[str, str] = {}
         self._observation_fences: dict[str, tuple[str | None, int | None, str]] = {}
         self._run_epochs: dict[str, str] = {}
+        self._delivery_sessions: dict[str, tuple[str, str, str]] = {}
         self._run_instances: dict[str, tuple[object, str]] = {}
         self._launch_specs: dict[str, HarnessLaunchSpec] = {}
 
@@ -397,6 +399,7 @@ class HarnessProjection:
         refs: dict[tuple[str, str, str], str] = {}
         worker_refs: dict[tuple[str, str, str], str] = {}
         processes: dict[str, ManagedHarnessProcess] = {}
+        delivery_sessions: dict[str, tuple[str, str, str]] = {}
         for key, record in sorted(records.items()):
             process = record.process
             if process is not None:
@@ -448,6 +451,8 @@ class HarnessProjection:
             worker_ref = getattr(worker_channel, "session_ref", None)
             if isinstance(worker_ref, str) and worker_ref:
                 worker_refs[(record.spec.harness, record.spec.name, record.spec.member or record.spec.name)] = worker_ref
+                if running and record.delivery_member is not None:
+                    delivery_sessions[key] = (*record.delivery_member, worker_ref)
         rows_by_key = {row.harness_id: row for row in rows}
         with self._lock:
             for key, record in records.items():
@@ -491,6 +496,7 @@ class HarnessProjection:
             self._streaming_generations = tuple(streaming_generations)
             self._session_refs = refs
             self._worker_session_refs = worker_refs
+            self._delivery_sessions = delivery_sessions
             self._run_instances = {
                 key: self._run_instances[key] if key in self._run_instances
                 and self._run_instances[key][0] is process else (process, uuid.uuid4().hex)
@@ -498,6 +504,26 @@ class HarnessProjection:
             }
             self._processes = processes
             self._launch_specs = {key: record.spec for key, record in records.items()}
+
+    def read_active_delivery_ids(self, cell: str, member: str, session_ref: str) -> tuple[str, ...]:
+        """Fence the turn projection to one live launch and its worker session."""
+        target = (cell, member, session_ref)
+        with self._lock:
+            matches = [key for key, value in self._delivery_sessions.items() if value == target]
+            if len(matches) != 1:
+                return ()
+            key, = matches
+            process = self._processes[key]
+            epoch = self._run_epochs[key]
+        read = getattr(process, "active_delivery_ids", None)
+        ids = read() if callable(read) else ()
+        with self._lock:
+            if (
+                self._processes.get(key) is not process or self._run_epochs.get(key) != epoch
+                or self._delivery_sessions.get(key) != target
+            ):
+                return ()
+        return ids
 
     def read_launch_spec(self, harness_id: str) -> HarnessLaunchSpec | None:
         """Read the immutable last published launch spec for *harness_id*."""
@@ -680,9 +706,7 @@ def _launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjection:
         command=spec.command,
         turn_timeout_seconds=spec.turn_timeout_seconds,
         idle_timeout_seconds=spec.idle_timeout_seconds,
-        containerized=spec.containerized,
         pinned_owner=spec.pinned_owner,
-        container_image=spec.container_image,
         model_provider=spec.model_provider,
         model=spec.model,
         member=spec.member,
@@ -704,9 +728,7 @@ def _launch_spec(spec: HarnessLaunchProjection) -> HarnessLaunchSpec:
         command=spec.command,
         turn_timeout_seconds=spec.turn_timeout_seconds,
         idle_timeout_seconds=spec.idle_timeout_seconds,
-        containerized=spec.containerized,
         pinned_owner=spec.pinned_owner,
-        container_image=spec.container_image,
         model_provider=spec.model_provider,
         model=spec.model,
         member=spec.member,

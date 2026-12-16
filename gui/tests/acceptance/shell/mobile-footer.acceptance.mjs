@@ -57,13 +57,14 @@ test('connected mobile shell keeps footer and Back reachable without scrolling',
       for (const available of [height, height - 260]) {
         await page.setViewportSize({ width, height: available });
         await tap(page, '我的账号');
-        const menu = page.locator('.app-account-menu');
+        const menu = page.locator('.app-anchored__layer').filter({ has: page.getByRole('menu', { name: '账号' }) });
         await menu.waitFor();
         const bounds = await menu.boundingBox();
         assert.ok(bounds.y + bounds.height <= available - insets.bottom);
         assert.equal(await menu.evaluate(el => {
           const style = getComputedStyle(el);
-          return style.backgroundColor === getComputedStyle(document.querySelector('.mobile-shell__bar')).backgroundColor;
+          return style.opacity === '1' && style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+            && style.backgroundColor === getComputedStyle(document.querySelector('.mobile-shell__bar')).backgroundColor;
         }), true, 'account menu must cover the footer with the shell surface');
         await tap(page, '用户设置');
         await page.locator('[data-shell-page="settings"]').waitFor();

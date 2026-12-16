@@ -196,6 +196,7 @@ class InboxServiceRetryMixin:
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement:
         """Append failure evidence and, when due, mint a terminal tombstone.
 
@@ -218,6 +219,15 @@ class InboxServiceRetryMixin:
                 "SELECT * FROM harness_failure_settlements WHERE message_id = ?",
                 (message_id,),
             ).fetchone()
+            if delivery_id is not None:
+                recorded = self._db.execute(
+                    "SELECT cycle FROM harness_failure_attempts WHERE message_id = ? AND delivery_id = ?",
+                    (message_id, delivery_id),
+                ).fetchone()
+                if recorded is not None:
+                    if prior is None or prior["cycle"] != recorded["cycle"] or prior["recipient"] != recipient:
+                        raise KeyError(message_id)
+                    return self._harness_failure_row(prior)
             if prior is not None and bool(prior["terminal"]):
                 return self._harness_failure_row(prior)
             inbox_row = self._db.execute(
@@ -261,9 +271,9 @@ class InboxServiceRetryMixin:
             self._db.execute(
                 """INSERT INTO harness_failure_attempts (
                        message_id, cycle, attempt, failure_code, permanent,
-                       failed_at_ms
-                   ) VALUES (?, ?, ?, ?, ?, ?)""",
-                (message_id, cycle, attempts, failure_code, int(permanent), now),
+                       failed_at_ms, delivery_id
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (message_id, cycle, attempts, failure_code, int(permanent), now, delivery_id),
             )
             self._db.execute(
                 """INSERT INTO harness_failure_settlements (
@@ -703,6 +713,8 @@ class InboxServiceRetryMixin:
         if row is None:
             return False
         message = self._row_message(row)
+        if message.direct_user:
+            return False
         confirmed_at_ms = self._now_ms() if now_ms is None else now_ms
         with self._db:
             self._record_terminal(

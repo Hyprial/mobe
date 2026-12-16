@@ -95,8 +95,36 @@ afterEach(() => {
 });
 
 describe('catalog reads, fail-closed null state, legacy fallback and generation fencing', () => {
+  it('refuses stale editing, sends a confirmed removal once, and latches an uncertain outcome', async () => {
+    const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+    const pending = deferred<void>();
+    const update = vi.fn(() => pending.promise);
+    const api = makeApi({ catalog: async () => catalog, update });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(catalog));
+    const target = {
+      action: 'remove' as const, provider: 'example', confirm: true as const,
+      expectedRevision: catalog.directory!.providers[0].revision,
+    };
+    act(() => {
+      get().actions.onUpdate?.({ ...target, expectedRevision: 'old' });
+      get().actions.onUpdate?.({ ...target, confirm: undefined });
+      get().actions.onUpdate?.({ ...target, provider: 'example-managed' });
+    });
+    expect(update).not.toHaveBeenCalled();
+    act(() => {
+      get().actions.onUpdate?.(target);
+      get().actions.onUpdate?.(target);
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    await act(async () => pending.reject(new ProviderRequestError('SUBMIT_OUTCOME_UNKNOWN', 'update', 'unknown')));
+    expect(get().model.outcomeUnknown).toBe(true);
+    act(() => { get().actions.onUpdate?.(target); });
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
-    const bootstrap = await connectContractMock({ scenario: 'success' });
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({
       client: bootstrap.connection.client,
       methodAccess: bootstrap.connection.methodAccess,

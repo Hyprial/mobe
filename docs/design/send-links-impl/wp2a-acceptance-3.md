@@ -1,5 +1,7 @@
 # WP2-A 第三次验收：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 分支：`wp2a3/send-links`，worktree `/private/tmp/hf-wp2a3-send-links`，HEAD `8b6d61bde`（返工 3：`3b9dc8665` 测试、`cd3dd02cd` 修复、`8b6d61bde` 证据）。
 - 上次验收：`d7a863c5a`（wp2a-acceptance-2.md，REJECTED，§6 三条返工）。集成分支 `refactor/org-structure-constrain` 在 `700c95a3c`（含 `75d29f6ad`）；`wp2b/send-links` 在 `c0260a5f6`；`wp2b3/send-links` 在 `a7454a635`。
 - 验收者：opus 角色。所有命令由验收者用 worktree 自带 `.venv`（`uv run`）亲自执行。开工时 `git status` 干净。探针、scratch worktree 都在 scratchpad，已删除或未提交。

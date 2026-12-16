@@ -176,6 +176,9 @@ def test_mismatched_author_edit_overlay_is_ignored_on_group_and_direct_projectio
     assert projected_group["message"] == "authentic group recap"
     assert projected_group["tags"] == ["orig"]
     assert "editedAtMs" not in projected_group
+    reply = send(booted, group, "answer", key="auth-grp-2", replyTo=alpha_recap["messageId"])
+    quoted = next(e for e in messages(booted, group) if e["messageId"] == reply["messageId"])
+    assert quoted["replyTo"]["excerpt"] == "authentic group recap"
 
     direct = record_daemon(golden_daemon, monkeypatch)
     sent = direct.app.handle("message.send", {

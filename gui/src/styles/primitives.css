@@ -110,6 +110,7 @@
 
 [data-slot="button"],
 .ui-button {
+  max-width: 100%;
   border: 0;
   border-radius: var(--ui-radius-pill);
   box-shadow: none;
@@ -180,6 +181,26 @@
 .ui-button__label {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.ui-button__label:has(> .ui-truncate) {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+}
+
+.ui-truncate,
+.ui-select [data-slot="select-value"] {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="select-content"] {
+  max-width: calc(100vw - 2 * var(--ui-space-3));
 }
 
 .ui-button__spinner,
@@ -858,7 +879,7 @@ textarea.ui-native-control {
   place-items: center;
   width: var(--ui-control-height-sm);
   height: var(--ui-control-height-sm);
-  margin: calc(-1 * var(--ui-space-2)) calc(-1 * var(--ui-space-2)) 0 0;
+  margin-top: calc(-1 * var(--ui-space-2));
   padding: 0;
   border: 0;
   border-radius: var(--ui-radius-pill);
@@ -1099,8 +1120,7 @@ textarea.ui-native-control {
 .ui-switch:focus-visible,
 .ui-tabs__tab:focus-visible,
 .ui-chip button:focus-visible,
-.ui-list-row:focus-visible,
-.ui-menu__item:focus-visible {
+.ui-list-row:focus-visible {
   outline: var(--ui-focus-width) solid var(--ui-focus);
   outline-offset: 2px;
 }
@@ -1180,6 +1200,7 @@ textarea.ui-native-control {
 
 .ui-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ui-space-1);
   border-bottom: 1px solid var(--ui-border);
   overflow-x: auto;
@@ -1230,12 +1251,11 @@ textarea.ui-native-control {
 }
 
 .ui-chip__label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .ui-chip__remove {
+  flex: none;
   color: var(--ui-ink-3);
 }
 
@@ -1278,11 +1298,14 @@ button.ui-list-row:hover {
   min-width: 0;
 }
 
-.ui-list-row__title,
-.ui-list-row__subtitle {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.ui-list-row__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+.ui-list-row__heading > :last-child {
+  flex: none;
 }
 
 .ui-list-row__title {
@@ -1296,6 +1319,7 @@ button.ui-list-row:hover {
 }
 
 .ui-list-row__end {
+  max-width: 50%;
   display: flex;
   flex: none;
   flex-direction: column;
@@ -1304,52 +1328,58 @@ button.ui-list-row:hover {
 }
 
 .ui-list-row__meta {
+  max-width: 100%;
   color: var(--ui-ink-3);
   font-size: var(--ui-text-xs);
   font-variant-numeric: tabular-nums;
 }
 
+.ui-menu__item:focus-visible {
+  outline: var(--ui-menu-focus-width) solid var(--ui-menu-focus);
+  outline-offset: var(--ui-menu-focus-width);
+}
+
 .ui-menu {
   display: flex;
   flex-direction: column;
-  min-width: 200px;
-  padding: var(--ui-space-1);
+  min-width: var(--ui-menu-min-width);
+  padding: var(--ui-menu-padding);
 }
 
 .ui-menu__header {
-  padding: var(--ui-space-2);
-  border-bottom: 1px solid var(--ui-border);
-  margin-bottom: var(--ui-space-1);
+  padding: var(--ui-menu-gap);
+  border-bottom: var(--ui-menu-divider-size) solid var(--ui-menu-divider);
+  margin-bottom: var(--ui-menu-padding);
 }
 
 .ui-menu__item {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-2);
+  gap: var(--ui-menu-gap);
   width: 100%;
   border: 0;
-  border-radius: var(--ui-radius-sm);
-  padding: var(--ui-space-2);
+  border-radius: var(--ui-menu-standalone-radius);
+  padding: var(--ui-menu-gap);
   background: transparent;
-  color: var(--ui-ink-1);
+  color: var(--ui-menu-ink);
   font: inherit;
-  font-size: var(--ui-text-sm);
+  font-size: var(--ui-menu-text);
   text-align: left;
   cursor: pointer;
 }
 
 .ui-menu__item:hover {
-  background: var(--ui-surface-hover);
+  background: var(--ui-menu-hover);
 }
 
 .ui-menu__separator {
-  height: 1px;
-  margin: var(--ui-space-1) var(--ui-space-2);
-  background: var(--ui-border);
+  height: var(--ui-menu-divider-size);
+  margin: var(--ui-menu-padding) var(--ui-menu-gap);
+  background: var(--ui-menu-divider);
 }
 
 .ui-menu__item.is-danger {
-  color: var(--ui-danger-ink);
+  color: var(--ui-menu-danger);
 }
 
 .ui-menu__label {
@@ -1357,6 +1387,6 @@ button.ui-list-row:hover {
 }
 
 .ui-menu__detail {
-  color: var(--ui-ink-3);
-  font-size: var(--ui-text-xs);
+  color: var(--ui-menu-subtle);
+  font-size: var(--ui-menu-caption);
 }

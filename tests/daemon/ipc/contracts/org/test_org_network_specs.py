@@ -37,7 +37,7 @@ _EXPECTED = (
     "org.network",
     "org.publish",
     "org.remove",
-    "org.repair",
+    "org.rename","org.repair",
     "org.request",
     "org.request_policy.set",
     "org.resolve",

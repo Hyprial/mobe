@@ -35,7 +35,7 @@ def local_organizations(app: Any) -> dict[str, LocalOrganization]:
     left = set(read_left_orgs(service._home))
     result = {}
     for space in fs.spaces():
-        name = org_from_space_name(space.name)
+        name = org_from_space_name(space.name, space_id=space.space_id)
         if name is None:
             continue
         try:

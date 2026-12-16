@@ -1,0 +1,100 @@
+.provider-add {
+  min-width: 0;
+  margin-block-start: var(--ui-space-4);
+  padding-block-end: max(var(--ui-space-6), env(safe-area-inset-bottom));
+  scroll-margin-block-start: var(--ui-space-4);
+}
+
+.provider-add h2 {
+  margin: 0 auto 0 0;
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  font-weight: var(--ui-weight-medium);
+}
+
+.provider-add .model-choice__search-wrap {
+  max-width: calc(var(--ui-measure-form) / 2);
+}
+
+.provider-add .model-choice__search {
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-sm);
+}
+
+.provider-add .model-choice__scroll {
+  overflow: visible;
+  gap: var(--ui-space-5);
+}
+
+.provider-add .model-choice__section {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+}
+
+.provider-add .model-choice__heading {
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+
+.provider-add .model-choice__hint {
+  font-size: var(--ui-text-xs);
+}
+
+.provider-add .model-choice__grid {
+  width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(var(--ui-space-20) * 2 + var(--ui-space-8))), 1fr));
+  gap: var(--ui-space-1) var(--ui-space-2);
+}
+
+.provider-add .model-choice-tile {
+  min-height: var(--ui-space-8);
+  padding: var(--ui-space-1);
+  gap: var(--ui-space-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ui-radius-xs);
+  font-size: var(--ui-text-sm);
+}
+
+.provider-add .model-choice__section > .model-choice-tile {
+  width: auto;
+  color: var(--ui-accent);
+}
+
+.provider-add .model-choice-tile .model-provider__initial,
+.provider-add .model-choice-tile .model-provider__logo {
+  width: var(--ui-space-6);
+  height: var(--ui-space-6);
+  padding: 0;
+  border-radius: var(--ui-radius-xs);
+}
+
+.provider-add__mark {
+  color: var(--ui-positive-ink);
+}
+
+@media (max-width: 640px) {
+  .provider-add .model-choice__search-row {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--ui-space-1);
+  }
+
+  .provider-add .model-choice__search-row > button {
+    width: auto;
+  }
+
+  .provider-add .model-choice__search-wrap {
+    max-width: none;
+  }
+
+  .provider-add .model-choice__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .provider-add .model-choice-tile {
+    min-height: var(--ui-control-height-md);
+  }
+}

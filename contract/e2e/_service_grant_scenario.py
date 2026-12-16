@@ -1,6 +1,7 @@
 """Ordered, independently evidenced phases for the real service-grant E2E."""
 
 from __future__ import annotations
+from uuid import uuid4
 
 import json
 import re
@@ -53,7 +54,7 @@ from _service_grant_fixture import (  # noqa: E402
 )
 
 SCENARIO = "E2E-033"
-ORG = "group-demo"
+ORG = f"group-{uuid4()}"
 OVERALL_TIMEOUT_SECONDS = 1500
 WAIT_SECONDS = 75
 TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
@@ -233,7 +234,7 @@ class Scenario:
                 lambda value: isinstance(value, str),
                 timeout=TAILCAT["ADDRESS_WAIT_SECONDS"],
             )
-        created = self.a.command("org", "create", ORG, "--json")
+        created = self.a.command("org", "create", "Test organization", "--space-id", ORG.removeprefix("group-"), "--json")
         if created.get("ok") is not True or created.get("devicePublished") is not True:
             raise ScenarioFailure("org create did not publish Alice's device")
         space_id = created.get("spaceId")

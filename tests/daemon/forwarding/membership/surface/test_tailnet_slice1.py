@@ -22,6 +22,7 @@ import pytest
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.identity import DeviceRecord, ORG_META_DOC, write_device_record
 from tests.support.tailnet_membership import FakeMembershipSidecar
+from tests.support.org_keys import create_params, org_key
 
 
 def _seed_device(home: Path, sidecar: FakeMembershipSidecar) -> DeviceRecord:
@@ -522,41 +523,41 @@ def test_normal_org_create_repair_and_network_bounded_probe_via_tailnet_port(
             _log=lambda *_args, **_fields: None,
         )
 
-        created = ipc_org_create(app, {"org": "group-root"})
+        created = ipc_org_create(app, create_params(org_key("root")))
         root_space_id = created["spaceId"]
         assert created["tailnetInitialized"] is True
         assert root_space_id in sidecar.tailnets
         assert json.loads(receipt_path(tmp_path, root_space_id).read_text())["state"] == "complete"
 
-        sub = ipc_org_create(app, {"org": "group-dept", "parent": "group-root"})
+        sub = ipc_org_create(app, create_params(org_key("dept"), org_key("root")))
         assert sub["tailnetId"] == root_space_id
         assert sub["spaceId"] not in sidecar.tailnets
         assert not receipt_path(tmp_path, sub["spaceId"]).exists()
 
-        grandchild = ipc_org_create(app, {"org": "group-team", "parent": "group-dept"})
+        grandchild = ipc_org_create(app, create_params(org_key("team"), org_key("dept")))
         assert grandchild["tailnetId"] == root_space_id
         assert grandchild["spaceId"] not in sidecar.tailnets
 
         listing = {row["org"]: row for row in ipc_org_list(app, {})["orgs"]}
-        assert listing["group-root"]["authorityDevice"] is True
-        assert listing["group-dept"]["tailnetId"] == root_space_id
-        assert listing["group-team"]["tailnetId"] == root_space_id
+        assert listing[org_key("root")]["authorityDevice"] is True
+        assert listing[org_key("dept")]["tailnetId"] == root_space_id
+        assert listing[org_key("team")]["tailnetId"] == root_space_id
 
         runtime.facade.remove(root_space_id, ORG_META_DOC)
-        preview = ipc_org_repair(app, {"org": "group-root", "apply": False})
+        preview = ipc_org_repair(app, {"org": org_key("root"), "apply": False})
         assert len(preview["candidates"]) == 1
         assert preview["candidates"][0]["repairable"] is True
         init_before = len([op for op, _ in sidecar.calls if op == "membership-init"])
-        repaired = ipc_org_repair(app, {"org": "group-root", "apply": True})
+        repaired = ipc_org_repair(app, {"org": org_key("root"), "apply": True})
         assert len(repaired["repaired"]) == 1
         assert len([op for op, _ in sidecar.calls if op == "membership-init"]) == init_before
 
         sidecar.timeouts.clear()
         sidecar.failures["membership-status"] = "MEMBERSHIP_SIDECAR_TIMEOUT"
-        view = ipc_org_network(app, {"org": "group-root"})
+        view = ipc_org_network(app, {"org": org_key("root")})
         assert sidecar.timeouts == [("membership-status", NETWORK_STATUS_PROBE_SECONDS)]
         assert any(
-            item["org"] == "group-root" and item["reason"] == TAILNET_STATUS_UNAVAILABLE
+            item["org"] == org_key("root") and item["reason"] == TAILNET_STATUS_UNAVAILABLE
             for item in view["dataProblems"]
         )
     finally:

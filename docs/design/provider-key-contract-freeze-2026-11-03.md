@@ -1,5 +1,7 @@
 # Provider key：接口与数据契约冻结（第 1 步）
 
+> **状态**　[旧 provider-key 写入、授权、撤销、状态与登出](../reference/decisions.md#d-provider-key)。旧 provider-key 入口清单已变更，不能据此恢复请求。
+
 状态：**FROZEN r3**（2026-11-03，HQ 裁定见 §11）。r2 处理了 settings 线（#2328 @`e81a2db47`）提出的 4 项差异，
 以及 Allen 关于 squire 普通化的约束（#2313 S10）；r3 记录 HQ 对 F-1～F-10 的裁定，见 §13。改动本文 §3–§8 需要 HQ 重新评审。
 作者：cloud-claude（provider key 后端线，经 Allen 向 HQ 研发负责人汇报）。PR：#2195（`feat/provider-keys-0553` → `release/v0.5.5.4`）。

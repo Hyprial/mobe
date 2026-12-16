@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import socket
+import subprocess
 import sys
 import textwrap
 
-from mobe.core.edge.adapters.platform.worker.process import AdapterWorkerLauncher, WorkerLaunchSpec
+from mobe.core.edge.adapters.platform.worker.process import (
+    ERROR,
+    AdapterWorkerLauncher,
+    AdapterWorkerProcess,
+    WorkerLaunchSpec,
+)
+from mobe.core.edge.adapters.platform.worker.wire import WORKER_TOKEN_BYTES
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -17,6 +25,7 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> N
         """
         from mobe.core.app.actor_custody import ActorHostCustody
         from mobe.core.edge.adapters.platform.worker.entry import run
+        from mobe.kernel import create_actor_host
 
         class Driver:
             def start(self):
@@ -31,11 +40,15 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> N
             def close(self):
                 pass
 
-        run(
-            None,
-            factory=lambda context: Driver(),
-            hosts=ActorHostCustody(None, owner="adapter-worker-entry"),
-        )
+        host = create_actor_host()
+        try:
+            run(
+                None,
+                factory=lambda context: Driver(),
+                hosts=ActorHostCustody(host, owner="adapter-worker-entry"),
+            )
+        finally:
+            assert host.shutdown()
         """
     )
     launcher = AdapterWorkerLauncher(
@@ -53,3 +66,28 @@ def test_worker_launch_invoke_and_drained_close(tmp_path: Path, actor_host) -> N
     assert outcome.outcome == "closed"
     assert outcome.drained is True
     assert outcome.returncode == 0
+
+
+def test_ready_timeout_releases_unclaimed_control_socket_and_preserves_cause(actor_host):
+    ready, ready_peer = socket.socketpair()
+    control, control_peer = socket.socketpair()
+    with ready, ready_peer, control, control_peer, subprocess.Popen(
+        [sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
+    ) as child:
+        worker = AdapterWorkerProcess(
+            child,
+            WorkerLaunchSpec("instance", "fake", 1),
+            ready_fd=ready,
+            control_socket=control,
+            token=os.urandom(WORKER_TOKEN_BYTES),
+            startup_timeout=0.0,
+            actor_host=actor_host,
+        )
+        try:
+            assert worker.wait_exit(5.0)
+            state = worker.wait_ready(5.0)
+            assert ready.fileno() == control.fileno() == -1
+            assert state == ERROR
+            assert worker.error == "WorkerWireError: worker frame read timed out"
+        finally:
+            worker.close()

@@ -1,7 +1,8 @@
 /**
  * Decision record (S3/S4 browser acceptance, 2026-11-21..2026-11-22)
- * - Starts an isolated `mobe daemon run` (or `tests.support.tailnet_daemon`
- *   when `membershipDouble` is requested) under `MOBE_NETWORK_ISOLATED=1`.
+ * - Starts an isolated `mobe daemon run` under `MOBE_NETWORK_ISOLATED=1`.
+ *   The membership fixture supplies a local tailnet. The narrower registry
+ *   fixture uses the bound account and supplies only the external claim port.
  * - Waits until `ping` reports `serving`/`reconciled` with `restorePending !== true`
  *   and an `epoch` matching `daemon.catalog`.
  * - 2026-12-10: `onboarding.firstRun.skip` was removed from the daemon and the
@@ -109,6 +110,7 @@ export async function waitForDaemonServing(child, socketPath, capture, timeoutMs
 export async function startRealDaemon(root, {
   throughProxy = false,
   membershipDouble = false,
+  registryDouble = false,
   prepareHome = true,
   dropMethod = 'agent.create',
   armAfterMethod = null,
@@ -122,9 +124,12 @@ export async function startRealDaemon(root, {
   for (const [key, value] of Object.entries(envOverrides)) {
     if (value === undefined) delete env[key];
   }
+  if (registryDouble) delete env.MOBE_USER_ID;
   const argv = membershipDouble
     ? [PYTHON, '-m', 'tests.support.tailnet_daemon', 'daemon', 'run']
-    : [MOBE, 'daemon', 'run'];
+    : registryDouble
+      ? [PYTHON, '-m', 'tests.support.org_registry_claim', 'daemon', 'run']
+      : [MOBE, 'daemon', 'run'];
   const child = launch(argv[0], argv.slice(1), {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

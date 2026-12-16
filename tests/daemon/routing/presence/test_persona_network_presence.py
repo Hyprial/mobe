@@ -19,6 +19,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.correlation.correlation import CorrelationEventRouter
 from mobe.core.app.route_registration import (
@@ -230,6 +232,190 @@ def test_restart_sweep_reddeclares_every_registered_agent(tmp_path: Path) -> Non
         assert transport2.liveliness_keys == []
     finally:
         _close_application(app2, inbox2)
+
+
+def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Path) -> None:
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        app.handle("agent.create", {"name": "persona"})
+        parent = _official(app, "persona")
+        for member, status in (
+            ("author", "running"), ("copy editor", "running"),
+            ("retired", "stopped"), ("failed", "failed"),
+        ):
+            app.desired_state.upsert_harness(HarnessLaunchSpec(
+                "pi", "persona", True, member=member, status=status,
+            ))
+    finally:
+        _close_application(app, inbox)
+
+    fresh, transport, reopened = _application(tmp_path)
+    try:
+        fresh._restore_persona_routes()
+        fresh._seed_agent_bindings()
+        author = f"{URI}@author"
+        editor = f"{URI}@copy%20editor"
+        assert set(fresh._routes.registered()) == {parent, author, editor}
+        assert fresh._routes.owners(parent) == (f"persona:{parent}",)
+        assert len(transport.liveliness_keys) == 3
+        assert [row.uri for row in fresh.agents.list()] == [parent]
+        spec = fresh._actor_route_spec(editor)
+        message = InboxMessage(
+            message_id="m-member-restart",
+            conversation_id="c-member",
+            sender="agent:op:node-2:sender",
+            recipient=editor,
+            payload=json.dumps({"message": "hi"}).encode(),
+            intent="request",
+            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+            created_at_ms=1,
+        )
+
+        class Sample:
+            payload = encode_delivery_frame(message)
+
+        transport.subscriptions[spec.inbox_key](Sample())
+        assert [row.message_id for row in reopened.pending_messages(editor)] == [message.message_id]
+        assert not reopened.pending_messages(parent)
+        assert not reopened.pending_messages(author)
+        fresh._routes.drop(editor, owner_lease=f"managed:{editor}")
+        assert set(fresh._routes.registered()) == {parent, author}
+    finally:
+        _close_application(fresh, reopened)
+
+
+@pytest.mark.parametrize("case", [
+    "failed", "write-refused", "claimed-by-other", "replacement", "retrying",
+    "still-starting", "different-parent", "absent", "unchanged", "preexisting",
+    "status-unavailable", "drop-refused", "wrong-runtime",
+])
+def test_restore_withdraws_only_the_failed_members_own_route(
+    tmp_path: Path, case: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, transport, inbox = _application(tmp_path)
+    author = f"{URI}@author"
+    editor = f"{URI}@copy%20editor"
+    lease = f"managed:{editor}"
+
+    class Failure:
+        attempts = 0
+
+        def restore(self, specs):
+            self.attempts += 1
+            assert {s.member for s in specs} == {"author", "copy editor"}
+            if case == "replacement":
+                app._routes.drop(editor, owner_lease=lease)
+                app._routes.ensure(app._actor_route_spec(editor), owner_lease=lease)
+            if case == "write-refused":
+                raise RuntimeError("restore persistence was not acknowledged")
+            return SimpleNamespace(attempted=2, restored=1, failed=1, deferred=0)
+
+        def status(self):
+            if case == "status-unavailable":
+                raise TimeoutError("read failed")
+            if case == "absent":
+                return ()
+            return (
+                {"id": "pi:author", "runtime": "pi", "name": "persona", "running": True},
+                {
+                    "id": "pi:copy editor", "runtime": "codex" if case == "wrong-runtime" else "pi",
+                    "name": "another" if case == "different-parent" else "persona",
+                    "state": "retrying" if case == "retrying" else "failed",
+                    "running": case == "unchanged", "starting": case == "still-starting",
+                },
+            )
+
+    try:
+        app.handle("agent.create", {"name": "persona"})
+        parent = _official(app, "persona")
+        for member in ("author", "copy editor"):
+            app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "persona", True, member=member))
+        if case == "preexisting":
+            app._routes.ensure(app._actor_route_spec(editor), owner_lease=lease)
+        app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {parent, author, editor}
+        if case == "claimed-by-other":
+            app._routes.ensure(app._actor_route_spec(editor), owner_lease="other")
+        events = []
+        monkeypatch.setattr(app, "_log", lambda *args, **kwargs: events.append(args[2]))
+        if case == "drop-refused":
+            def reject(*args, **kwargs):
+                raise TimeoutError("not acknowledged")
+
+            monkeypatch.setattr(app._routes, "drop", reject)
+        supervisor = Failure()
+        app._harnesses = supervisor
+        app._restore_harnesses()
+        assert supervisor.attempts == 1
+        if case in ("status-unavailable", "drop-refused"):
+            assert "harness.recovery.completed" in events
+            assert "harness.recovery.failed" not in events
+        if case == "write-refused":
+            assert "harness.recovery.failed" in events
+            assert "harness.recovery.completed" not in events
+        if case == "drop-refused":
+            assert "harness.recovery.route_drop_failed" in events
+        if case == "status-unavailable":
+            assert "harness.recovery.status_unavailable" in events
+        assert app._routes.owners(parent) == (f"persona:{parent}",)
+        assert app._routes.owners(author) == (f"managed:{author}",)
+        if case in ("failed", "write-refused"):
+            assert editor not in app._routes.registered()
+            assert sum(reg.closed for reg in transport.registrations) == 2
+        elif case == "claimed-by-other":
+            assert app._routes.owners(editor) == ("other",)
+        else:
+            assert app._routes.owners(editor) == (lease,)
+    finally:
+        _close_application(app, inbox)
+
+
+def test_restart_does_not_advertise_a_member_of_another_owner_or_external_agent(tmp_path: Path) -> None:
+    from mobe.core.app.composition.events import DomainCommandError
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        parent = app.agents.create("persona")
+        external = app.agents.create("external", capabilities={"custody": "external"})
+        for spec in (
+            HarnessLaunchSpec("pi", "external", True, member="attached"),
+            HarnessLaunchSpec("pi", "persona", True),
+        ):
+            app.desired_state.upsert_harness(spec)
+        app._restore_persona_routes()
+        app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {parent.uri, external.uri}
+        assert app._routes.owners(parent.uri) == (f"persona:{parent.uri}",)
+        app.desired_state.upsert_harness(
+            HarnessLaunchSpec("pi", "persona", True, member="other", pinned_owner="different")
+        )
+        with pytest.raises(DomainCommandError, match="no local member binding target"):
+            app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {parent.uri, external.uri}
+    finally:
+        _close_application(app, inbox)
+
+
+def test_rebuilding_an_absent_parent_does_not_publish_an_unverified_sibling(tmp_path: Path) -> None:
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, _, inbox = _application(tmp_path)
+    try:
+        for member in ("writer", "editor"):
+            app.desired_state.upsert_harness(
+                HarnessLaunchSpec("pi", "persona", True, member=member)
+            )
+        app._restore_persona_routes()
+        app._seed_agent_bindings()
+        assert set(app._routes.registered()) == {_official(app, "persona")}
+    finally:
+        _close_application(app, inbox)
 
 
 def test_create_without_transport_is_a_noop_not_a_crash(tmp_path: Path) -> None:

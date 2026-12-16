@@ -39,6 +39,41 @@ def _http_validator():
     return SchemaValidator(projected, format_checker=FormatChecker())
 
 
+def test_directory_update_has_closed_confirmed_write_shapes():
+    method = "user.provider.update"
+    spec = METHOD_REGISTRY.get(method).spec
+    assert spec.http_exposed and spec.mutates and spec.retry == "never"
+    validator = SchemaValidator(spec.params_schema, format_checker=FormatChecker())
+    target = {"provider": "example", "expectedRevision": "a" * 64}
+    settings = {"mode": "selected", "models": ["demo"], "unlisted": False, "fallback": []}
+    create = {"provider": "sample", "action": "create", "custom": {
+        "label": "Sample", "baseUrl": "synthetic", "protocol": "chat", "models": ["demo"],
+    }}
+    assert validator.is_valid(create)
+    assert not validator.is_valid({**create, "confirm": True})
+    assert not validator.is_valid({**create, "expectedRevision": "a" * 64})
+    assert spec.params_schema["properties"]["secret"]["writeOnly"]
+    assert validator.is_valid({**target, "action": "save", "settings": settings})
+    preference = {"id": "demo", "name": "Short", "images": True, "output": 256, "efforts": ["medium"]}
+    for change, valid in [(preference, True), ({**preference, "output": 0}, False), ({"id": "demo", "headers": {}}, False)]:
+        assert validator.is_valid({**target, "action": "save", "settings": {**settings, "preferences": [change]}}) is valid
+    assert validator.is_valid({**target, "action": "remove", "confirm": True})
+    for extra in [
+        {"action": "remove"}, {"action": "remove", "confirm": False},
+        {"action": "remove", "confirm": True, "settings": settings},
+        {"action": "save"}, {"action": "save", "settings": {**settings, "secret": "private"}},
+        {"action": "save", "settings": settings, "secret": "private"},
+        {"action": "remove", "confirm": True, "secret": "private"},
+    ]:
+        assert not validator.is_valid({**target, **extra})
+    calls = []
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(update_entry=lambda **kw: calls.append(kw)))
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, create, trusted_message_origin="agent")
+    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert not calls
+
+
 def test_set_enabled_spec_migration_examples_and_preserved_schemas():
     assert METHOD in METHOD_REGISTRY and METHOD in MIGRATED_METHODS
     METHOD_REGISTRY.verify()
@@ -57,7 +92,7 @@ def test_set_enabled_spec_migration_examples_and_preserved_schemas():
         assert ipc_errors.UNSUPPORTED_CAPABILITY not in {err.code for err in existing_spec.errors}
     assert METHOD_REGISTRY.get("user.provider.login").spec.params_schema["properties"]["secret"]["writeOnly"] is True
     assert METHOD_REGISTRY.get("user.provider.login.callback").spec.params_schema["properties"]["callbackUrl"]["writeOnly"] is True
-    assert dict(METHOD_REGISTRY.get("user.provider.catalog").spec.params_schema["properties"]) == {}
+    assert set(METHOD_REGISTRY.get("user.provider.catalog").spec.params_schema["properties"]) == {"includeDirectory"}
     by_method = {
         item.method: item
         for item in validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)

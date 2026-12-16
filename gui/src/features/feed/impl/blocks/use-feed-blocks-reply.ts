@@ -19,6 +19,7 @@ import type { FeedComposerViewModel, FeedItem, FeedReply, FeedRepliesViewModel }
 export interface FeedReplyIntent {
   readonly conversationId: string;
   readonly message: string;
+  readonly feedBlockId: string;
   readonly replyTo?: string;
 }
 
@@ -208,7 +209,12 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
     const replyToId = thread.composer.replyTo?.messageId ?? target.blockId;
     update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: true, notice: null } }));
     drafts.save(blockKey, { ...thread.composer, notice: FEED_COPY.replyUnknown });
-    void port.post({ conversationId: target.conversationId, message, replyTo: replyToId }).then((outcome) => {
+    void port.post({
+      conversationId: target.conversationId,
+      message,
+      replyTo: replyToId,
+      feedBlockId: target.blockId,
+    }).then((outcome) => {
       if (drafts.load(blockKey).draft === message) {
         drafts.save(blockKey, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
           ...thread.composer, notice: outcome.status === 'unknown' ? FEED_COPY.replyUnknown : null,

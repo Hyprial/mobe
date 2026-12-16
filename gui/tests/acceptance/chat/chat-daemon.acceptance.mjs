@@ -30,7 +30,7 @@ import { randomBytes } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { launchBrowser, openChatPage, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
+import { launchBrowser, openChatPage, openFromPlus, chatPage, openTargetChat, recentConversation } from '../support/browser.mjs';
 import {
   startActualGui,
   stopChild,
@@ -133,6 +133,66 @@ async function documentIdOf(socketPath, agentAddress, conversationId) {
   );
   return head?.conversationId ?? null;
 }
+
+test('real-daemon new chat discovers a just-created Agent in the same page without a send', { timeout: 180_000 }, async () => {
+  if (!driverEnabled('daemon')) {
+    recordNotRun('actual-cli new chat after create', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    return;
+  }
+  await withRoot('chat-create-', async (root) => {
+    let daemon = null;
+    let gui = null;
+    let browser = null;
+    try {
+      await prepareRoot(root);
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV });
+      gui = await startActualGui({ root, driver: 'daemon', ttlMs: 300_000 });
+      browser = await launchBrowser();
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      page.setDefaultTimeout(10_000);
+      const net = attachRecorder(page, gui.origin);
+      await openChatApp(page, gui.handoffPath, gui.launchUrl);
+      await waitFor(async () => net.receipts.some(row => row.method === 'targets' && row.status === 200),
+        'initial target read', 10_000);
+      const document = await page.locator('body').elementHandle();
+      for (const width of [390, 1440]) {
+        const name = `newchat${width}`;
+        await page.setViewportSize({ width, height: 900 });
+        await openFromPlus(page, '创建 Agent', 'agent-create');
+        await page.getByRole('textbox', { name: '名字', exact: true }).fill(name);
+        const before = net.receipts.length;
+        await page.getByRole('button', { name: '创建', exact: true }).click();
+        await waitFor(async () => net.receipts.slice(before).some(row =>
+          row.method === 'agent.create' && row.status === 200 && row.body?.result?.created === true),
+        'successful agent creation', 10_000);
+        const { agents } = await ipcCall(daemon.socketPath, 'agent.list', {});
+        const agent = agents.find(row => row.actor === name);
+        assert.ok(agent?.agentId);
+        const { targets } = await ipcCall(daemon.socketPath, 'targets', { kind: 'agent' });
+        const target = targets.find(row => row.agentId === agent.agentId);
+        assert.equal(target?.deliverable, true);
+        const uri = target.targetUri;
+        if (width === 390) await page.getByRole('button', { name: '返回', exact: true }).click();
+        const start = net.receipts.length;
+        await openFromPlus(page, '新对话', 'chat-new');
+        await page.locator('[data-page="chat-new"]').getByRole('button', { name: new RegExp(name) }).click();
+        await chatPage(page).getByRole('heading', { name, exact: true }).waitFor();
+        assert.ok(net.receipts.slice(start).some(row => row.method === 'targets' && row.status === 200 &&
+          row.body?.result?.targets?.some(target => target.targetUri === uri && target.deliverable === true)));
+        assert.equal(await document.evaluate(node => node.isConnected), true);
+        assert.equal(net.posts.some(row => ['message.send', 'conversations.create'].includes(row.method)), false);
+      }
+      assert.deepEqual(net.pageErrors, []);
+      await browser.close();
+      browser = null;
+      await terminateGuiAndCheck(gui, { daemon });
+    } finally {
+      if (browser !== null) await browser.close().catch(() => undefined);
+      if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);
+      if (daemon !== null) await stopChild(daemon.child);
+    }
+  });
+});
 
 async function sendMessage(page, text) {
   await chatPage(page).getByRole('textbox', { name: '发消息', exact: true }).fill(text);

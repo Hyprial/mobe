@@ -136,6 +136,97 @@ describe('settings account real chain (port + hook)', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps a pre-verification failure actionable until the user requests another login', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    const rejected = statusReceipt({
+      operations: [{ kind: 'login', operationId: 'old', receiptId: null, state: 'failed' }],
+    });
+    client.onboarding.status
+      .mockResolvedValueOnce(signedOut)
+      .mockResolvedValueOnce(rejected)
+      .mockResolvedValueOnce(rejected)
+      .mockResolvedValue(statusReceipt({ authenticated: true, owner: OWNER }));
+    client.auth.login.begin
+      .mockRejectedValueOnce(new DomainError(
+        'IDENTITY_SOURCE_UNAVAILABLE', 'controlled issuer offline', {}, dispatchDiagnostics('auth.login.begin'),
+      ))
+      .mockResolvedValueOnce(beginPending('new'));
+    client.auth.operation.get.mockResolvedValue(loginReceipt('authenticated', 'new', OWNER));
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    expect(result.current.snapshot.account).toMatchObject({
+      status: 'failed', retryable: true, message: '未能获取授权页，请检查网络或登录服务后重试。',
+    });
+    await act(async () => { await result.current.run('read'); });
+    expect(result.current.snapshot.account).not.toMatchObject({ message: expect.stringContaining('账号冲突') });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.operation.get).not.toHaveBeenCalled();
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(2);
+    const [first, second] = client.auth.login.begin.mock.calls;
+    expect(second[0].operationKey).not.toEqual(first[0].operationKey);
+    expect(client.auth.operation.get).toHaveBeenCalledWith({ operationId: 'new' }, expect.anything());
+    expect(result.current.snapshot.account).toMatchObject({ status: 'authenticated', owner: OWNER });
+  });
+
+  it.each([false, true])('blocks another begin until status resolves an unavailable issuer, relogin=%s', async (relogin) => {
+    const { client, actions } = chainActions(fakeClient());
+    const status = relogin ? statusReceipt({ authenticated: true, owner: OWNER }) : signedOut;
+    client.onboarding.status.mockResolvedValueOnce(status).mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(statusReceipt({
+        operations: [{ kind: 'login', operationId: 'pending-after-error', state: 'unknown', receiptId: null }],
+      }));
+    const begin = relogin ? client.auth.relogin : client.auth.login.begin;
+    begin.mockRejectedValue(new DomainError(
+      'IDENTITY_SOURCE_UNAVAILABLE', 'uncertain', {}, dispatchDiagnostics(relogin ? 'auth.relogin' : 'auth.login.begin'),
+    ));
+    const run = () => actions.authenticateAccount!({ account: '', token: '' }, 'login');
+    await actions.getAccountState!();
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect((await actions.getAccountState!()).account.status).toBe('unavailable');
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect((await actions.getAccountState!()).pendingLogin?.operationId).toBe('pending-after-error');
+    expect(await run()).toMatchObject({ status: 'unknown' });
+    expect(client.auth.login.begin.mock.calls.length + client.auth.relogin.mock.calls.length).toBe(1);
+  });
+
+  it('keeps an uncertain begin on its receipt even if the issuer was unavailable', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status.mockResolvedValueOnce(signedOut).mockResolvedValue(statusReceipt({
+      operations: [{ kind: 'login', operationId: 'unknown', receiptId: null, state: 'unknown' }],
+    }));
+    client.auth.login.begin.mockRejectedValue(new DomainError(
+      'IDENTITY_SOURCE_UNAVAILABLE', 'uncertain', {}, dispatchDiagnostics('auth.login.begin'),
+    ));
+    client.auth.operation.get.mockResolvedValue({
+      ok: true, operation: { ...loginReceipt('pending', 'unknown').operation, state: 'unknown', verification: null },
+    });
+    const result = await mountedHook(actions);
+    await act(async () => { await result.current.run('login'); });
+    expect(result.current.snapshot.account.status).toBe('unknown');
+    expect(result.current.snapshot.pendingLogin?.operationId).toBe('unknown');
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(result.current.snapshot.account.status).toBe('unknown');
+  });
+
+  it('does not direct the user to an absent verification page or start over from a pending receipt', async () => {
+    const { client, actions } = chainActions(fakeClient());
+    client.onboarding.status.mockResolvedValue(pendingLoginStatus);
+    client.auth.operation.get.mockResolvedValue({
+      ok: true, operation: { ...loginReceipt('pending').operation, verification: null },
+    });
+    const result = await mountedHook(actions);
+    expect(result.current.snapshot.account).toMatchObject({
+      status: 'unknown', message: '尚未取得授权页，请刷新账号状态。',
+    });
+    await act(async () => { await result.current.retry(); });
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+    expect(result.current.snapshot.pendingLogin?.operationId).toBe('op-1');
+  });
+
   it('refreshes the account snapshot from the status receipt after a confirmed logout', async () => {
     const { client, actions } = chainActions(fakeClient());
     client.onboarding.status
@@ -340,6 +431,28 @@ it.each([
   expect(client.onboarding.status).toHaveBeenCalledTimes(1);
   expect(client.auth.login.begin).not.toHaveBeenCalled();
   expect(client.auth.relogin).not.toHaveBeenCalled();
+});
+
+it('follows the restored verification interval until the receipt is confirmed', async () => {
+  vi.useFakeTimers();
+  try {
+    const client = fakeClient();
+    client.onboarding.status.mockResolvedValue(pendingLoginStatus);
+    client.auth.operation.get.mockResolvedValueOnce(loginReceipt('pending'))
+      .mockResolvedValueOnce(loginReceipt('authenticated', 'op-1', OWNER));
+    const { actions } = createConnectedAccountPort(asClient(client), allowAll);
+    const { result } = renderHook(() => useAccountSettings(actions));
+    await act(async () => {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+    expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(result.current.snapshot.account).toEqual({ status: 'authenticated', owner: OWNER });
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it.each(['refresh', 'remount'])('keeps the authenticated receipt when %s overlaps reconciliation', async overlap => {

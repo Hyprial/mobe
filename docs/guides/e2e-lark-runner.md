@@ -16,7 +16,7 @@ E2E-004（`contract/e2e/run-feishu-roundtrip.py`，契约见
 adapter 往返。测试用户的登录是交互式设备授权，托管 runner 上做不了，所以这条场景跑在
 一台由运维者维护登录状态的自托管 Linux ARM64 主机上。
 
-工作流只能从 `dev` 手动派发，派发后无需环境审批，按 runner 可用性和并发组排队执行。
+工作流只接受 `dev` 上的派发。`nightly-auto.yml` 每晚为新候选派发，维护者也可单独派发。无需环境审批，按 runner 可用性和并发组排队执行。
 2026-12-09 起，`lark-e2e` 环境只保留 Deployment branches 策略（仅 `dev`），不再配置
 Required reviewers；变更前为 `required_reviewers=allenwoods`。测试凭据仍不暴露给 PR 或
 fork 工作流。

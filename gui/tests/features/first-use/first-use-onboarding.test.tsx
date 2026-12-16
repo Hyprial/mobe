@@ -206,8 +206,8 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(screen.queryByLabelText(/API 密钥|登录文件/)).toBeNull();
     expect(screen.queryByRole('button', { name: /示例/ })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: '去配置模型服务商 Key' }));
-    expect(navigate).toHaveBeenCalledWith({ page: 'device', section: 'provider-keys' });
+    await user.click(screen.getByRole('button', { name: '选择供应商登录' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'device', section: 'provider-keys', providerSetup: 'subscription' });
 
     await user.click(screen.getByRole('button', { name: '开始与 mobe 对话' }));
     expectUnavailableToast('启动内置 mobe 助手暂不可用。');
@@ -226,7 +226,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
       },
     });
 
-    await user.click(await screen.findByRole('button', { name: '去配置模型服务商 Key' }));
+    await user.click(await screen.findByRole('button', { name: '选择供应商并添加密钥' }));
     expect(navigate).not.toHaveBeenCalled();
     expectUnavailableToast('配置模型服务商 Key暂不可用。');
   });

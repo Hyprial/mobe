@@ -28,6 +28,7 @@ Test seams are environment-selected and default to doing nothing:
   uses for a daemon-driven first login (default ``ok``); ``fail`` raises a
   definite provisioning failure, so the login ends serving with the device not
   ready.
+* ``Z5_FAIL_FIRST_BEGIN=1`` rejects the first begin before issuing a device code.
 * ``Z5_BOOTSTRAP_HOLD=1`` makes the controlled identity worker never commit, so
   a test can cancel a login that is still waiting for authorisation.
 * every failing device attempt records ``device-ensure-failed``, so a test can
@@ -58,6 +59,7 @@ from mobe.identity import (  # noqa: E402
     AuthProfile,
     DeviceRecord,
     IdentityBegin,
+    IdentityWorkerError,
     IdentityPublicState,
     write_device_record,
 )
@@ -88,6 +90,8 @@ class CommittingIdentity:
     def begin(self, *, profile, home, permit, lock_fd=None, transport=None):
         del profile, lock_fd, transport
         self.home = home
+        if os.environ.pop("Z5_FAIL_FIRST_BEGIN", None) == "1":
+            raise IdentityWorkerError("ISSUER_UNREACHABLE", "controlled issuer offline")
         self.owner = _next_owner()
         return IdentityBegin(permit.operation_id, ISSUER + "/device", "Z2-CODE", 600, 1)
 

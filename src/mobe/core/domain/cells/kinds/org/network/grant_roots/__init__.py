@@ -38,7 +38,7 @@ def ensure_owner_roots_for_app(app: Any, orgs: Iterable[str]) -> dict[str, list[
         fs = app._require_orgfs_runtime().facade
         caller = directory_owner_principal(app.owner)
         owned = {
-            org_from_space_name(space.name)
+            org_from_space_name(space.name, space_id=space.space_id)
             for space in fs.spaces()
             if directory_owner_principal(space.owner) == caller
         }

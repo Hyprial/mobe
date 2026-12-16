@@ -2,6 +2,7 @@ from __future__ import annotations
 import json
 from uuid import NAMESPACE_URL, uuid5
 from mobe.kernel import ipc_errors, parse_user_uri
+from mobe.core.domain.messaging.inbox.correlation import matches_original_send
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     InboxMessage,
@@ -29,10 +30,14 @@ from mobe.core.domain.messaging.inbox.envelope.payload import adopt_payload_enve
 class InboxServiceReceiveMixin:
     @_synchronized
     def receive(
-        self, message: InboxMessage, *, now_ms: int | None = None
+        self, message: InboxMessage, *, now_ms: int | None = None, require_original: bool = False,
     ) -> ReceiveResult:
         now = self._now_ms() if now_ms is None else now_ms
         message = adopt_payload_envelope(message)
+        if require_original and not matches_original_send(self._db, message):
+            return ReceiveResult(
+                message.message_id, accepted=False, acknowledged=False, code="DELIVERY_REJECTED",
+            )
         if _bare_sender(message.sender):
             # Ingress admission gate (Allen B): after the daemon send
             # boundary canonicalizes every sender, a bare (node-shaped)
@@ -52,6 +57,19 @@ class InboxServiceReceiveMixin:
             duplicate = self._db.execute(
                 f"SELECT 1 FROM dedup WHERE dedup_key IN ({placeholders}) LIMIT 1", keys
             ).fetchone()
+            if message.direct_user:
+                original = self._db.execute(
+                    "SELECT * FROM inbox WHERE message_id = ?", (message.message_id,),
+                ).fetchone()
+                if original is not None or duplicate is not None:
+                    match = original is not None and all(
+                        original[key] == getattr(message, key)
+                        for key in ("sender", "recipient", "origin_node", "conversation_id", "idempotency_key")
+                    )
+                    return ReceiveResult(
+                        message.message_id, accepted=False, acknowledged=match, duplicate=match,
+                        code=None if match else "DELIVERY_REJECTED",
+                    )
             if duplicate is not None:
                 # Persist an alias tombstone so a distinct msgid carrying an
                 # already-seen idempotency key can still receive a durable ACK.

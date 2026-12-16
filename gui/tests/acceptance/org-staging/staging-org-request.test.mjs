@@ -33,7 +33,7 @@ function config(mode = 'build') {
     mode,
     authorityLaunchUrl: `http://127.0.0.1:43101/#grant=${GRANT_A}`,
     joinerLaunchUrl: `http://localhost:43102/#grant=${GRANT_B}`,
-    orgName: 'group-run-owned',
+    orgName: 'Research Display / group-run-owned-acl',
     orgId: ORG_ID,
     orgAddress: ORG_ADDRESS,
   };
@@ -44,7 +44,7 @@ function expectedV1() {
     authorityServerPublic: ADDRESS_FIELDS.authorityServerPublic,
     issuer: ADDRESS_FIELDS.issuer,
     mailboxId: ADDRESS_FIELDS.mailboxId,
-    org: 'group-run-owned',
+    org: 'Research Display / group-run-owned-acl',
   });
   return `mobe-org:v1:${Buffer.from(payload, 'utf8').toString('base64url')}`;
 }
@@ -69,7 +69,8 @@ test('bridge input accepts only the exact six-field bounded contract and derives
     { ...config(), authorityLaunchUrl: 'http://127.0.0.1:43101/' },
     { ...config(), authorityLaunchUrl: `http://user:pass@127.0.0.1:43101/#grant=${GRANT_A}` },
     { ...config(), joinerLaunchUrl: `http://localhost:43102/?x=1#grant=${GRANT_B}` },
-    { ...config(), orgName: 'run-owned' },
+    { ...config(), orgName: '' },
+    { ...config(), orgName: 'bad\nname' },
     { ...config(), orgId: ORG_ID.toUpperCase() },
     { ...config(), orgAddress: `${ORG_ADDRESS}=` },
     { ...config(), orgAddress: `mobe-org:v2:${Buffer.from(JSON.stringify({ ...ADDRESS_FIELDS, orgId: '12345678-1234-1234-8234-123456789abc' })).toString('base64url')}` },
@@ -108,12 +109,12 @@ test('registry classification requires exact public evidence', () => {
 
 test('join success requires the exact committed group and UUID', () => {
   assert.equal(joinedResultMatches(config(), {
-    org: 'group-run-owned',
+    org: `group-${ORG_ID}`,
     spaceId: ORG_ID,
     steps: [],
   }), true);
-  assert.equal(joinedResultMatches(config(), { org: 'group-other', spaceId: ORG_ID }), false);
-  assert.equal(joinedResultMatches(config(), { org: 'group-run-owned', spaceId: '12345678-1234-4234-8234-123456789abd' }), false);
+  assert.equal(joinedResultMatches(config(), { org: 'group-run-owned', spaceId: ORG_ID }), false);
+  assert.equal(joinedResultMatches(config(), { org: `group-${ORG_ID}`, spaceId: '12345678-1234-4234-8234-123456789abd' }), false);
   assert.equal(joinedResultMatches(config(), null), false);
 });
 

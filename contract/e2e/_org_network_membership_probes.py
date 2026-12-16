@@ -832,8 +832,8 @@ def create_accepting_root_org(
     if not isinstance(space_id, str) or not space_id:
         raise ScenarioFailure("org create returned no spaceId", step=step, item="org.create", code="ORG_CREATE_FAILED")
     protected.add(space_id)
-    daemon_request(authority, "org.request_policy.set", {"org": org_name, "accept": True}, timeout=30.0)
-    addr_resp = daemon_request(authority, "org.address", {"org": org_name}, timeout=20.0)
+    daemon_request(authority, "org.request_policy.set", {"org": f"group-{space_id}", "accept": True}, timeout=30.0)
+    addr_resp = daemon_request(authority, "org.address", {"org": f"group-{space_id}"}, timeout=20.0)
     address = addr_resp.get("address")
     if not isinstance(address, str) or not address:
         raise ScenarioFailure("org.address returned no address", step=step, item="org.address", code="ORG_ADDRESS_FAILED")

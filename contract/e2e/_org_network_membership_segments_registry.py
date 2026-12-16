@@ -426,9 +426,8 @@ def run_s3(
         _start_node(daemon_a1, id_a1, a1_listen, config, derp, protected)
         _start_node(daemon_b1, id_b1, b1_listen, config, derp, protected)
 
-        group_space_id, group_addr = create_accepting_root_org(
-            daemon_a1, group_org, protected=protected, step="step1-setup",
-        )
+        group_space_id, group_addr = create_accepting_root_org(daemon_a1, group_org, protected=protected, step="step1-setup")
+        group_org = f"group-{group_space_id}"
         root_created = True
         assert_v2_address_matches(
             group_addr,
@@ -441,6 +440,7 @@ def run_s3(
             daemon_a1, child_org, group_org, group_space_id,
             expected_issuer=config.staging_issuer, protected=protected, step="step1-setup",
         )
+        child_org = f"group-{child_space_id}"
         child_created = True
 
         joined_b1, _, err_b1 = join_via_org_request(daemon_b1, group_addr)
@@ -692,6 +692,7 @@ def run_s6(
         space_id, address = create_accepting_root_org(
             daemon_a, org_name, protected=protected, step="step2-join",
         )
+        org_name = f"group-{space_id}"
         org_created = True
         assert_v2_address_matches(
             address,

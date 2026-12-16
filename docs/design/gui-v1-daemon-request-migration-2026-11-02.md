@@ -1,5 +1,7 @@
 # GUI v1：daemon request 改造的分工与口径（Allen 2026-11-02）
 
+> **状态**　[Node GUI host 和 npm start](../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 > 适用于 `intg/gui-v1` 四条业务线（`gui/docs/business-lines/README.zh-CN.md`）。开工包 README 第 2 节第 3 步
 > “先做改造”按本文执行。本文暂放在 `docs/design/`：只改 `gui/docs/**` 的 PR 目前在 CI 拿不到测试计划
 > （CI_ROUTE 缺口，已记入工作项 M-emergent-org-structure-refactor-0051），缺口修好后并入开工包 README。

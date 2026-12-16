@@ -1,18 +1,19 @@
 # Decisions (gate-scope step 2, owner ruling 2026-11-27):
-# - This workflow is an independent scheduled and manually dispatched full-suite
-#   backstop, so it has no required-check job and never cancels an active run.
-# - Every nightly shard verifies full mode, independently counts tracked tests,
-#   checks the four-shard formula, and runs the same N3 pytest command contract as gate.
-# - A nightly failure is triaged from the workflow run and its JUnit artifacts. The
-#   workflow may be disabled temporarily during maintenance, then enabled again
-#   with its schedule and workflow-dispatch trigger intact. The 60-day inactive
-#   workflow check and restoration procedure belong in the branch-rules addendum.
+# - Owner 2026-12-15 moves the timer to nightly-auto. Standalone dispatch
+#   still tests the selected ref. Dispatch on dev may pin an earlier dev
+#   commit, so the run name records the tested checkout, even across pushes.
+# - Both static and all four shards must check out the same tested commit.
+#   Keep the full-suite checks and independent non-cancelling queue.
 name: nightly-full
+run-name: nightly-full ${{ inputs.sha || github.sha }}
 
 on:
-  schedule:
-    - cron: "17 19 * * *"
   workflow_dispatch:
+    inputs:
+      sha:
+        description: Optional full dev SHA to test from dev, defaults to the selected ref
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -33,6 +34,23 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tested commit
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REQUESTED_SHA" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/dev || ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::a pinned full run requires dev and a full SHA"
+              exit 1
+            fi
+            git merge-base --is-ancestor "$REQUESTED_SHA" origin/dev
+            git checkout --detach "$REQUESTED_SHA"
+          fi
+          test "$(git rev-parse HEAD)" = "${REQUESTED_SHA:-$GITHUB_SHA}"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ env.UV_VERSION }}
@@ -61,13 +79,27 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Fetch the fixed selector replay history
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the tested commit
+        env:
+          REQUESTED_SHA: ${{ inputs.sha }}
         run: |
           set -euo pipefail
-          if test "$(git rev-parse --is-shallow-repository)" = true; then
-            git fetch --no-tags --unshallow origin
+          if [[ -n "$REQUESTED_SHA" ]]; then
+            if [[ "$GITHUB_REF" != refs/heads/dev || ! "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::a pinned full run requires dev and a full SHA"
+              exit 1
+            fi
+            git merge-base --is-ancestor "$REQUESTED_SHA" origin/dev
+            git checkout --detach "$REQUESTED_SHA"
           fi
-          git cat-file -e 22eb4003760a4af0cac43db5030c7dc8cb748921^{commit}
+          test "$(git rev-parse HEAD)" = "${REQUESTED_SHA:-$GITHUB_SHA}"
+      - name: Check the fixed selector replay history
+        run: |
+          set -euo pipefail
+          git cat-file -e '22eb4003760a4af0cac43db5030c7dc8cb748921^{commit}'
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ env.UV_VERSION }}

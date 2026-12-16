@@ -31,7 +31,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from mobe.kernel import MessageClass, is_cell_id_segment, is_thread_id_segment
+from mobe.kernel import MessageClass, is_cell_id_segment, is_thread_id_segment, is_user_id_segment, parse_user_uri
 
 
 class DeliveryLifecycle(StrEnum):
@@ -71,6 +71,20 @@ class InboxMessage:
     thread_id: str | None = None
     conversation_cell_id: str | None = None
     message_class: MessageClass | None = None
+    reply_device: str | None = None
+
+    @property
+    def direct_user(self) -> bool:
+        return (
+            self.sender != self.recipient
+            and is_user_id_segment(parse_user_uri(self.sender) or "")
+            and is_user_id_segment(parse_user_uri(self.recipient) or "")
+        )
+
+    @property
+    def delivery_target(self) -> str:
+        """The pinned device for a user delivery, never a participant identity."""
+        return self.reply_device or self.recipient
 
     def with_payload(self, payload: bytes) -> InboxMessage:
         return replace(self, payload=payload)
@@ -282,6 +296,7 @@ class InboxPort(Protocol):
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement: ...
 
     def harness_failure_settlement(

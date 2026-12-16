@@ -261,7 +261,7 @@
       <b>本页口径：未来完整 intg。</b> Contract Mock 覆盖按“当前 <code>intg/gui-v1</code> +
       <code>intg/daemon-request-examples</code>（PR #2297）merge-forward 后”的预期状态展示，即
       <b>60/60 路径、org 线 48/48</b>。功能状态仍按当前 daemon 实现：mock 覆盖完整
-      <b>不等于</b> 17 个无 daemon 方法动作、<code>org.delete</code>、OrgFS 永久删除的界面入口、
+      <b>不等于</b> 10 个无 daemon 方法动作、<code>org.delete</code>、OrgFS 永久删除的界面入口、
       live people/agents/config/routes/stats 已经可用。
       2026-11-25 之后 OrgFS 删除了 <code>orgfs.history</code>、<code>read_at</code>、<code>stat_at</code>、<code>serve</code>、
       <code>purge</code>、<code>purge_plan</code>、<code>purge_status</code>、<code>unban</code> 八个方法；下面的方法表已去掉它们，
@@ -344,13 +344,13 @@
           <li><b>PR #2297</b>（<code>intg/daemon-request-examples</code>，目标 <code>intg/gui-v1</code>）在固定源 <code>952d80c3</code> 独立评审 PASS：41 个新增 + 2 个 link 复用，53 个 HTTP 方法、162 个 case；真实 loopback HTTP 验证 221 个 case 请求。</li>
           <li>#2297 目前仍是 WIP：目标已从 <code>d67c7436a8</code> 前进到 <code>a785b6b00</code>（agents 线），merge-tree 有 4 个生成物/测试冲突；必须 merge-forward 并重跑 merged-tree 校验后，才能把“未来 60/60”当作已合并事实。</li>
           <li>例子是 examples-only：不新增业务方法、handler、schema 或权限；ACL 仍是 IPC-only。真实 <code>org.delete</code> 仍固定 <code>LAST_AUTHORITY_REFUSED</code>，成功场景是显式 gap，Contract Mock 返回 409 <code>MOCK_SCENARIO_MISSING</code>，不会伪造成功。</li>
-          <li><b>mock 覆盖 ≠ 功能完成：</b> 17 个 GUI 动作仍没有 daemon 方法（附录 A），所以未来 intg 的 Contract Mock 也覆盖不到它们；这些要补 daemon 方法/产品语义，不是再补 mock。</li>
+          <li><b>mock 覆盖 ≠ 功能完成：</b> 10 个 GUI 动作仍没有 daemon 方法（附录 A），所以未来 intg 的 Contract Mock 也覆盖不到它们；这些要补 daemon 方法/产品语义，不是再补 mock。</li>
         </ul>
       </div>
       <div class="panel list-panel">
         <h3>GUI fixture / 浏览器 / 真实 E2E</h3>
         <ul>
-          <li><b>GUI fixture</b>：<code>OrgGateway</code> 40 个动作都有内存实现，覆盖 17 个“无 daemon 方法”动作；刷新即重置，不持久化。</li>
+          <li><b>GUI fixture</b>：<code>OrgGateway</code> 40 个动作都有内存实现，覆盖 10 个“无 daemon 方法”动作；刷新即重置，不持久化。</li>
           <li><b>Browser route mock</b>（历史）：<code>org-rework</code> 与 <code>org-lifecycle</code> 两个脚本已随 PR 1e-4 删除，其八类场景保留为 Stage F 验收清单（<code>docs/design/gui-single-launch-plans-2026-11-15/1e-4-stage-f-acceptance.md</code>）；<code>org-request</code> 已迁到 Contract Mock（org.fetch/list）。下文标注 “org-rework” 的 mock 来源是这些已删除脚本留下的记录。</li>
           <li><b>真实 E2E</b>：隔离 daemon，不是 mock；E2E-025（invite/join/directory/orgfs roundtrip/org.fetch）与 E2E-028（remote drop 不重建）在本线验证中 PASS。</li>
         </ul>
@@ -374,7 +374,7 @@
       <div class="panel list-panel">
         <h3>需要补 daemon 方法</h3>
         <ul>
-          <li><b>17 个 GUI 动作</b>：<code>claimInvite</code>、<code>renameOrg</code>、模板/导入/校验/候选/采信、<code>joinAgentOrg</code>/<code>leaveAgentOrg</code>、迁移全流程。</li>
+          <li><b>10 个 GUI 动作</b>：<code>claimInvite</code>、<code>renameOrg</code>、模板/导入/校验/候选/采信、<code>joinAgentOrg</code>/<code>leaveAgentOrg</code>。</li>
           <li><code>setCurrentOrg</code> 可能只需本地状态，不一定需要 daemon 方法；但当前 live 仍 unavailable。</li>
           <li>GUI 页面/fixture 已有，live-source 故意保持 <code>unavailable</code>；补 MethodSpec + daemon handler 后，再做 GUI 接线与测试。</li>
         </ul>
@@ -403,7 +403,7 @@
       <div class="panel list-panel">
         <h3>明确受限 / 仍需后端</h3>
         <ul>
-          <li><b>17 个 GUI 动作</b>没有 daemon 方法：待处理邀请、切换当前组织、改名、模板/导入/配置候选/采信、Agent-org、迁移全流程。</li>
+          <li><b>10 个 GUI 动作</b>没有 daemon 方法：待处理邀请、切换当前组织、改名、模板/导入/配置候选/采信、Agent-org。</li>
           <li><b>org.delete</b> 有 MethodSpec/HTTP/GUI，但 daemon 固定 <code>LAST_AUTHORITY_REFUSED</code>，需要独立的确认关停维护流程。</li>
           <li><b>人员/Agent 目录、组织配置、统计</b>在 live detail 中为 <code>null</code>，目前只有 fixture 数据；成员移除因此有 API 但入口不可达。</li>
           <li><b>OrgFS 条目级彻底清除</b>未实现；GUI 返回 <code>ORG_PURGE_UNSUPPORTED</code>。目录恢复 = 一次只传节点的 <code>orgfs.restore</code>，带回同批删除的后代。</li>
@@ -1343,8 +1343,8 @@ const JOURNEYS = [
     ],
   },
   {
-    id: 'j8', kicker: 'Journey 08', title: '模板、配置与迁移',
-    intro: '组织配置的完整生命周期（模板 → 导入 → 校验 → 发布候选 → 采信）和 Agent 迁移全流程目前只有 GUI fixture；没有 daemon request。org.fetch 能同步上下文，但不能替代配置读取/写入方法。',
+    id: 'j8', kicker: 'Journey 08', title: '模板与配置',
+    intro: '组织配置的完整生命周期（模板 → 导入 → 校验 → 发布候选 → 采信）目前只有 GUI fixture；没有 daemon request。org.fetch 能同步上下文，但不能替代配置读取/写入方法。',
     flowTitle: '模板/导入 → 校验 → 候选 → 采信',
     flow: [
       { type: 'start', title: '打开设置 / 配置' },
@@ -1363,7 +1363,6 @@ const JOURNEYS = [
         ]},
       ]},
       { type: 'method', title: '同步组织上下文', method: 'org.fetch（唯一已接通的配置读取路径）' },
-      { type: 'step', title: '迁移分支', note: 'check → plan → submit → decide → start → cancel/rollback；全部无 daemon 方法' },
     ],
     features: [
       {
@@ -1439,48 +1438,6 @@ const JOURNEYS = [
         }},
         note: 'org.fetch 是写，不是自动轮询；候选不会自动变成已采信配置。',
       },
-      {
-        id: 'f-migration-plan', title: '迁移预检与计划', status: 'unavailable',
-        kicker: 'checkMigration / planMigration',
-        desc: '检查目标机器归属/在线/harness/磁盘，再生成迁移单；两个动作都没有 daemon request。',
-        gui: 'Agent 迁移向导；fixture 有检查项和迁移单。',
-        spec: null, api: null, daemonRequest: null, daemonMethod: null,
-        mock: { layers: ['fixture'], source: 'GUI fixture · checkMigration / planMigration', sample: {
-          checks: [
-            { label: '目标机器属于你', ok: true, detail: '主人 姚' },
-            { label: '目标机器在线', ok: true, detail: '在线' },
-            { label: 'harness 已安装', ok: true, detail: 'codex · 与源机器版本一致' },
-            { label: '磁盘空间', ok: true, detail: '可用 212 GB，需要约 1.3 GB' }
-          ],
-          ticket: { id: 'mig-plan-agent-researcher', ticketNo: 'MT-2026-1030-11', status: 'awaiting-target', sourceMachine: 'yao-mbp', targetMachine: 'yao-mini' }
-        }},
-        note: '迁移涉及 Agent home、密钥、授权、会话、link、harness；不能只搬目录。',
-      },
-      {
-        id: 'f-migration-run', title: '迁移提交、执行、取消与回滚', status: 'unavailable',
-        kicker: 'submitMigration / startMigration / cancelMigration / rollbackMigration',
-        desc: '提交迁移单、目标接受后开始复制、运行中取消、失败/取消后回滚；四个动作都没有 daemon request。',
-        gui: '迁移单详情；fixture 演示 running/completed/cancelled。',
-        spec: null, api: null, daemonRequest: null, daemonMethod: null,
-        mock: { layers: ['fixture'], source: 'GUI fixture · inboundRunningTicket / outboundTicket', sample: {
-          status: 'running',
-          progress: { phase: '复制 Agent home', bytes: '0.5 / 1.2 GB', files: '1,380 / 3,412 个文件', rate: '24 MB/s', lastProgress: '16:02', retryReason: '网络短暂中断，已自动续传' },
-          rollbackAllowed: true
-        }},
-        note: '需要后端定义迁移状态机、幂等、取消/回滚边界；fixture 的进度条不是真实传输。',
-      },
-      {
-        id: 'f-migration-decide', title: '迁入接受 / 拒绝', status: 'unavailable',
-        kicker: 'decideMigration',
-        desc: '目标端接受或拒绝迁入请求；没有 daemon request。',
-        gui: '迁入请求卡片；fixture 把 awaiting-target → verifying/rejected。',
-        spec: null, api: null, daemonRequest: null, daemonMethod: null,
-        mock: { layers: ['fixture'], source: 'GUI fixture · inboundTicket', sample: {
-          ticketNo: 'MT-2026-1029-07', agentName: '评审助手', sourceMachine: 'lin-mbp', targetMachine: 'yao-mbp',
-          status: 'awaiting-target', rollbackAllowed: false
-        }},
-        note: '接受迁入需要后端校验目标身份、资源与安全边界；不能只改 UI 状态。',
-      },
     ],
   },
 ];
@@ -1496,13 +1453,6 @@ const MISSING = [
   ['adoptCandidate', '采信候选配置', '版本并发检查 + 正式配置写入'],
   ['joinAgentOrg', 'Agent 加入组织', '权限、目录、link 影响'],
   ['leaveAgentOrg', 'Agent 移出组织', '消息/link/会话处置'],
-  ['checkMigration', '迁移预检', '目标机器归属/在线/harness/磁盘'],
-  ['planMigration', '生成迁移计划', '迁移单与物料清单'],
-  ['submitMigration', '提交迁移', '目标端接受流程'],
-  ['startMigration', '开始迁移', '状态机与复制执行'],
-  ['cancelMigration', '取消迁移', '中断与清理'],
-  ['rollbackMigration', '回滚迁移', '回滚边界与幂等'],
-  ['decideMigration', '接受/拒绝迁入', '目标端身份与资源校验'],
 ];
 
 const HTTP_ONLY = [

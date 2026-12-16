@@ -23,6 +23,7 @@ from typing import Any
 import uuid
 
 from ..state import read_left_orgs
+from .metadata import read_org_name
 from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_directory_space
 from mobe.core.domain.cells.kinds.org.network.lifecycle.authority import authority_devices
 from mobe.core.domain.cells.kinds.org.network.policy import roles_from_space
@@ -951,6 +952,7 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
             "role": roles.get(service._owner),
             "devices": devices,
             "state": service._org_state(org),
+            "name": read_org_name(service._fs, space.space_id),
             "authorityDevice": authority.get(tailnet_id),
         }
         if parent_org is not None:

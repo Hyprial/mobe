@@ -51,6 +51,7 @@ export type ChatRoute = {
   readonly page: 'chat';
   readonly conversationId?: string;
   readonly targetUri?: string;
+  readonly orgId?: string;
   readonly focusMessageId?: string;
 };
 
@@ -64,7 +65,7 @@ export type GuiRoute =
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
   | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string }
   | { readonly page: 'notifications' }
-  | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection }
+  | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection; readonly providerSetup?: 'api-key' | 'subscription' }
   | { readonly page: 'settings'; readonly section?: SettingsSection }
   | { readonly page: 'org'; readonly orgId?: string; readonly tab?: OrgTab }
   | { readonly page: 'org-manage'; readonly orgId?: string; readonly tab?: OrgManageTab };

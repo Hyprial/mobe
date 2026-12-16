@@ -1,5 +1,7 @@
 # mobe CLI 重构实施计划（cli refactor plan）
 
+> **状态**　[任务专用写入、图审计与自动关联](../../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **R17 work plan superseded (#2214, 2026-11-08).** Keep only `org work
 > ls/show` as ordinary OrgFS read shortcuts; do not implement or restore the
 > specialized writes, filters, repair or collect/finish plan below. Current
@@ -24,8 +26,7 @@
 
 ## 1. Phase M0：拆包（前置条件，纯代码移动，行为零变化）
 
-所有 R PR 落在 M0 之后的新结构上。`entry.py` 的 re-export 别名层与冻结基线不动
-（`test_transfer_cli_structure.py` 冻结 `cli.<name>` 属性）。模块边界门对 `shell/impl/cli/**` 内部嵌套无限制。
+所有 R PR 落在 M0 之后的新结构上。`entry.py` 的 re-export 别名层与冻结基线不动。模块边界门对 `shell/impl/cli/**` 内部嵌套无限制。
 
 ### 1.1 现状（`74c86b5f` 实测）
 
@@ -35,7 +36,7 @@
 `lifecycle/`（`autoupdate.py`、`daemon.py`、`down.py`、`install.py`、`restart.py`、`upgrade.py`）、
 `observe/`（`doctor.py`、`logs.py`、`meta.py`、`overview.py`、`status.py`、`worktrees.py`）、`orgfs/`、
 `routines/`（`dispatch.py`、`routine.py`、`workflow.py`）、`setup/`（`first_run.py`、`gui.py`、`login.py`、
-`login_flow.py`、`squire.py`）、`transfer/`。结构门：每目录 ≤7 个直接文件、每文件 ≤1000 行。
+`login_flow.py`、`squire.py`）。结构门：每目录 ≤7 个直接文件、每文件 ≤1000 行。
 
 `daemon_process.py` 977 行距门 23 行，M0.1 必须把它拆开（停/启/证明分文件），否则 F5/F11 一改就破门。
 
@@ -44,12 +45,11 @@
 | PR | 内容 |
 |---|---|
 | M0.1 下沉公共层 | 新建 `cli/common/`，收 `root.py`、`services.py`、`support.py`、`daemon_process.py`（拆为启动 / 停止与证明 / pending-restart 三个文件）；下沉下表 7 组私有函数；`config_app` 从 `lifecycle/autoupdate.py` 抽出 |
-| M0.2 组转 package | 按《目标》的 23 个一级建包：`agent/ message/ host/ daemon/ upgrade/ user/ adapter/ org/ fs/ workflow/ routine/ squire/ socialware/ init/ service/ config/ profile/ gui/ meta/` 等；现 `config/` 目录里的 `lark_auth.py`、`network.py`、`profile.py` 分别迁到 `adapter/`、`host/`、`profile/`，腾出 `config/` 给 `config set/get/list`。顺序：`transfer`（已是包）→ `adapter` → `agent` → `org`+`orgfs` → `workflow` → 其余小组。`add_typer` 名字不动（改名是 R 的事） |
+| M0.2 组转 package | 按《目标》的 23 个一级建包：`agent/ message/ host/ daemon/ upgrade/ user/ adapter/ org/ fs/ workflow/ routine/ squire/ socialware/ init/ service/ config/ profile/ gui/ meta/` 等；现 `config/` 目录里的 `lark_auth.py`、`network.py`、`profile.py` 分别迁到 `adapter/`、`host/`、`profile/`，腾出 `config/` 给 `config set/get/list`。顺序：`adapter` → `agent` → `org`+`orgfs` → `workflow` → 其余小组。`add_typer` 名字不动（改名是 R 的事） |
 | M0.3 叶子拆文件 | `messaging.py` → send/ack/reply/log；`observe/status.py` → ps/top；`observe/overview.py` → targets/hosts；`observe/logs.py` → log/query/trajectory；`setup/first_run.py` → init/onboarding；`setup/squire.py` → squire/user-proxy；`lifecycle/autoupdate.py` → upgrade/config |
 
 大组拆分要点：`agent/` 由 `admin.py` + `grants.py` 拆为 create / grant / admin / secret / home / restore 各一个 module；
-`workflow.py`（902 行）拆为 run / inspect / control + overview / missions / misc；`adapter/` 满 7 后新增命令一律走子包；
-`transfer/` 的 `session.py` 拆为 move（可见）与 internal（隐藏协议）。
+`workflow.py`（902 行）拆为 run / inspect / control + overview / missions / misc；`adapter/` 满 7 后新增命令一律走子包。
 
 ### 1.3 拆包前必须下沉的 7 组共享函数
 
@@ -169,7 +169,7 @@ F 系列可在 M0 之后任意并行，但同一文件上的 PR 按表内依赖�
 
 | PR | 领域 | 命令变化 | 删除的 B 类入口 | 依赖 |
 |---|---|---|---|---|
-| R1 | agent | `start`/`down` → `agent start/stop`；`top` → `agent top`；`agent list` 加运行状态列；transfer 家族 → `agent move` + 隐藏 `agent transfer …`（同 PR 改 `daemon/impl/transfer/orchestrator.py` 生成的远端 argv、冻结基线 `tests/fixtures/transfer_cli/command-graph-declarations-epoch.json`）；`restore-policy/-threshold` → `agent restore`；`home-census`/`migrate` → `agent home …`；`grant` 动词化，删 `revoke`、`grants <ACTOR>`、一级 `grants-check/-visibility` | B1 `ps`/`agent list`/`top`/`targets` 共用 `_agent_status_json` 与 `_actor_status_snapshot`：`agent list`、`agent top` 成为唯一两个读者（`ps` 本身在 R7 删）；B3 `down lark`（`agent stop` 不再接受适配器） | M0、F3、F9 |
+| R1 | agent | `start`/`down` → `agent start/stop`；`top` → `agent top`；`agent list` 加运行状态列；`restore-policy/-threshold` → `agent restore`；`home-census`/`migrate` → `agent home …`；`grant` 动词化，删 `revoke`、`grants <ACTOR>`、一级 `grants-check/-visibility` | B1 `ps`/`agent list`/`top`/`targets` 共用 `_agent_status_json` 与 `_actor_status_snapshot`：`agent list`、`agent top` 成为唯一两个读者（`ps` 本身在 R7 删）；B3 `down lark`（`agent stop` 不再接受适配器） | M0、F3、F9 |
 | R2 | message（观察面） | `delivery status`、`trajectory`、`outbox`、`query`、`targets` → `message status/trajectory/outbox/inbox/targets` | B7 `delivery status`/`trajectory`/`log` 改为同一读取实现；B9 `targets --kind channel_route` 删除（路由看 `adapter route list`） | M0、F7 |
 | R3 | org | **已落地**：`org execute` 删除；`org show/status/fetch/import` → `org context …`（squire 模板两份已同步）；`org join` 保留（B4 另一半另见 R12/后续） | B4 `org join` 与 `org execute` | M0 |
 | R4 | host | 一级 `network` → `host`；`hosts` → `host list`；`host status`/`host create` 注册为 `COMING_SOON`，使规划中的入口与拼写错误可区分，且在实现前不会静默成功 | — | M0、F6 |
@@ -192,9 +192,8 @@ R12 的调用面：skill、squire 模板两份、desktop、e2e 契约与 `contra
 
 ## 4. 固定同步清单（每个 R PR 必做）
 
-1. 实现侧：装饰器名、`shell/impl/cli/runtime/entry.py` 的 `add_typer` 名、transfer 包的 `register_transfer_commands`、`entry.py` re-export 别名层。
-2. 测试 argv 字面量：`tests/shell/cli/**`、`tests/integration/transfer/**`。
-3. 冻结基线：`tests/fixtures/transfer_cli/command-graph-declarations-epoch.json`（仅 R1）。
+1. 实现侧：装饰器名、`shell/impl/cli/runtime/entry.py` 的 `add_typer` 名、`entry.py` re-export 别名层。
+2. 测试 argv 字面量：`tests/shell/cli/**`。
 4. 概念守护：`tests/shell/cli/presentation/test_cli_help_inventory.py`（钉一级名）、`.../presentation/test_cli_top_level_concepts.py`、`tests/shell/compatibility/test_retired_surface.py`（加旧拼写守护）、`.../presentation/test_cli_help_coverage.py`（参数预算）。
 5. 契约：`contract/cli-blackbox/run.py:160-164` 钉 `version ps doctor send ack log targets` 与 sealed `mobe service`、`mobe adapter pin`。分到 PR：R2 改 `targets`；R7 改 `ps`，`mobe service` 重钉或删（视 R7 是否注册 `service` 占位叶而定）；R12 改 `send`、`ack`。其余 e2e runner 按《盘点》§7 表逐项改；否则 PR 正文写 `Contract-Impact:`。
 6. 模板与 skill：squire 模板两份（`docs/domains/squire/SKILL-template.md`、`src/mobe/core/app/squire/SKILL-template.md`）、`.agents/skills/*/SKILL.md`；PR 正文写 `Skill-Impact`。
@@ -252,10 +251,9 @@ M0.1 → M0.2 → M0.3
 ## 6. 不做
 
 - 不加别名、不设弃用期；旧拼写一律报错（回退守护测试）。
-- transfer 协议级命令只隐藏不删除（`agent transfer …`，两端 daemon 与脚本仍在用）。
 - `host create`、`host status`、`service connect/…` 只预留入口，本计划不实现其功能。
 - 不给 `grant … check/visibility` 加 `--live`（D7，另议）。
-- 不改持久化数据值：`hosted_by='transfer-receive'`、`via="mobe restart"`。
+- 不改持久化数据值：`via="mobe restart"`。
 - `fs` 内部分层（`purge …`、`space …`）不在本轮。
 - 已核对为确实不同、不动：`worktrees` 与 doctor、`adapter scopes check` 与一级 `doctor`、`agent home-census`、`grants-check` 与 `grants-visibility`、`fs` 与 `org` 的 join/invite、`network exposures` 与 `org network`、`adapter add --route` 与 `adapter route add`。
 

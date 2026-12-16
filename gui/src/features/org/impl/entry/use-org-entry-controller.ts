@@ -97,10 +97,14 @@ export interface OrgSwitcherController {
 }
 
 export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean): OrgSwitcherController {
-  const { snapshot } = useOrgDomain();
+  const { gateway, snapshot } = useOrgDomain();
+  const rows = orgSwitcherRows(snapshot, shell.currentOrgId);
   return {
-    rows: orgSwitcherRows(snapshot, shell.currentOrgId),
+    rows,
     onSelect: (orgId) => {
+      if (snapshot.status === 'ready' && rows.some((row) => row.current && row.id === orgId)) {
+        void gateway.refresh(orgId);
+      }
       shell.setCurrentOrgId(selectionFor(orgId, snapshot));
       shell.closePopover();
     },
@@ -191,6 +195,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
   const pendingRemaining = useCountdown(pending?.until ?? null);
   const cooldown = useCountdown(rateLimitUntil);
   const inFlight = useRef(false);
+  const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -209,6 +214,7 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
 
   const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null): void => {
     if (result.kind === 'ok') {
+      createIntent.current = null;
       finish(result.value, verb);
       return;
     }
@@ -326,7 +332,11 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     if (invalid) return;
     const value = draft.trim();
     if (mode === 'create') {
-      void run('已创建组织', () => domain.labelled('创建组织').createOrg(value), false);
+      const intent = createIntent.current?.name === value
+        ? createIntent.current
+        : { name: value, spaceId: globalThis.crypto.randomUUID() };
+      createIntent.current = intent;
+      void run('已创建组织', () => domain.labelled('创建组织').createOrg(value, undefined, intent.spaceId), false);
     } else {
       void run('已加入组织', (onStep) => domain.labelled('加入组织').joinByLink(value, onStep), true);
     }
@@ -347,12 +357,14 @@ export function useOrgDialog(shell: OrgEntryShell, initialMode: OrgDialogMode = 
     onMode: (next) => {
       if (busy || joined || next === mode) return;
       setChosen(next);
+      createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
       setFieldError(null);
       setOutcome(null);
       setProgress(null);
     },
     onDraft: (text) => {
+      if (mode === 'create' && createIntent.current?.name !== text.trim()) createIntent.current = null;
       setDraft(text);
       setFieldError(null);
       if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {

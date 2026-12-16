@@ -33,7 +33,7 @@ def _read_address_argument(address: str) -> str:
 
 
 def org_invite(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Create a recipient-free org invite link and print it (§5.1).
@@ -112,7 +112,7 @@ def org_join(
 
 
 def org_address(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Show the shareable organization address for one-step join requests."""
@@ -161,7 +161,7 @@ def org_request(
 
 
 def org_request_policy_set(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     accept: bool = typer.Option(
         False,
         "--accept",
@@ -198,7 +198,7 @@ def org_request_policy_set(
     services.runtime.execute(operation, json_output=json_output)
 
 def org_leave(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     yes: bool = typer.Option(False, "--yes", help="Confirm local departure."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
@@ -227,7 +227,7 @@ def org_leave(
     services.runtime.execute(operation, json_output=json_output)
 
 def org_remove(
-    org: str = typer.Argument(..., help="Organization name."),
+    org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     user: str = typer.Argument(..., help="Username to remove from the org."),
     device: list[str] | None = typer.Option(None, '--device', help='Only revoke these active device IDs (repeatable); retain user memberships. Requires --yes. Selecting the last active device also retains membership. Without this option, remove the user and all their devices.'),
     yes: bool = typer.Option(False, '--yes', help='Confirm device cutoff.'),

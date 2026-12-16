@@ -65,8 +65,12 @@ const DETAIL_METHODS = [
 
 const LIST_RESULT = {
   orgs: [
-    { org: 'group-mobe-dev', spaceId: 'space-team', role: 'owner', devices: 3, state: 'active' },
-    { org: 'group-acme-lab', spaceId: null, role: null, devices: 0, state: 'legacy-active' },
+    { org: 'group-mobe-dev',
+        name: 'mobe-dev',
+        spaceId: 'space-team', role: 'owner', devices: 3, state: 'active' },
+    { org: 'group-acme-lab',
+        name: 'acme-lab',
+        spaceId: null, role: null, devices: 0, state: 'legacy-active' },
   ],
   leftOrgs: ['group-old'],
 };
@@ -417,7 +421,9 @@ describe('org live source', () => {
   it('rejects retired kind="personal" rows from org.list', async () => {
     const rows = {
       orgs: [
-        { org: 'personal-max', spaceId: 'space-max', role: 'owner', devices: 1, state: 'active', kind: 'personal', current: true },
+        { org: 'personal-max',
+            name: 'personal-max',
+            spaceId: 'space-max', role: 'owner', devices: 1, state: 'active', kind: 'personal', current: true },
       ],
       leftOrgs: [],
     };
@@ -440,8 +446,12 @@ describe('org live source', () => {
   it('keeps daemon current when refreshing a different viewed org', async () => {
     const rows = {
       orgs: [
-        { org: 'group-team', spaceId: 'space-team', role: 'member', devices: 2, state: 'active', kind: 'work', current: false },
-        { org: 'group-acme', spaceId: 'space-acme', role: 'owner', devices: 1, state: 'active', kind: 'work', current: true },
+        { org: 'group-team',
+            name: 'team',
+            spaceId: 'space-team', role: 'member', devices: 2, state: 'active', kind: 'work', current: false },
+        { org: 'group-acme',
+            name: 'acme',
+            spaceId: 'space-acme', role: 'owner', devices: 1, state: 'active', kind: 'work', current: true },
       ],
       leftOrgs: [],
     };

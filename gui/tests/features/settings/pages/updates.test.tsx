@@ -3,7 +3,7 @@
  * controller and view together. A history entry tied to a recorded step links to that step's row, and the row
  * says which version recorded it; an entry whose step is not listed has no link.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError, type RequestDiagnostics } from '../../../../src/client';
@@ -26,6 +26,9 @@ function status(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStat
   return {
     active: false,
     autoUpgradeEnabled: true,
+    installKind: 'script',
+    track: 'nightly',
+    supportedTracks: ['stable', 'nightly', 'internal'],
     environmentPathDigest: 'digest',
     lastExitCode: 0,
     lastRun: null,
@@ -122,4 +125,115 @@ describe('updates section', () => {
     expect(await screen.findByText('迁移记录读取失败')).toBeInTheDocument();
     expect(await screen.findByText('还没有版本记录。')).toBeInTheDocument();
   });
+});
+
+describe('update preferences', () => {
+  it('uses supported tracks and reloads each single-setting write before displaying it', async () => {
+    window.Element.prototype.hasPointerCapture ??= () => false;
+    window.Element.prototype.releasePointerCapture ??= () => {};
+    window.Element.prototype.setPointerCapture ??= () => {};
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+    const original = status({ supportedTracks: ['nightly', 'stable'] });
+    const disabled = { ...original, autoUpgradeEnabled: false };
+    const switched = { ...disabled, track: 'stable' };
+    const autoupdate = vi.fn().mockResolvedValueOnce(original).mockResolvedValueOnce(disabled).mockResolvedValueOnce(switched);
+    const configureUpdate = vi.fn().mockResolvedValueOnce(disabled).mockResolvedValueOnce(switched);
+    render(<Updates apis={{ autoupdate, configureUpdate }} />);
+    const toggle = await screen.findByRole('switch', { name: '自动升级' });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(screen.getByRole('switch')).not.toBeChecked());
+    await userEvent.click(screen.getByRole('combobox', { name: '更新轨道' }));
+    expect(screen.queryByRole('option', { name: /internal/i })).toBeNull();
+    await userEvent.click(screen.getByRole('option', { name: /stable/i }));
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent(/stable/i));
+    expect(autoupdate).toHaveBeenCalledTimes(3);
+    expect(configureUpdate.mock.calls).toEqual([[{ enabled: false }], [{ track: 'stable' }]]);
+    expect(screen.getByText(/不会自动降级/)).toBeInTheDocument();
+  });
+
+  it('keeps developer installs and read-only catalogs read-only', async () => {
+    const configureUpdate = vi.fn();
+    const view = render(<Updates apis={{
+      autoupdate: async () => status({ installKind: 'developer-index', track: null, supportedTracks: [], autoUpgradeEnabled: false }),
+      configureUpdate,
+    }} />);
+    expect(await screen.findByText(/开发者安装/)).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    view.rerender(<Updates apis={{ autoupdate: async () => status() }} />);
+    expect(await screen.findByText(/nightly/i)).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(configureUpdate).not.toHaveBeenCalled();
+  });
+
+  it('locks both controls until an uncertain outcome is checked, without retrying', async () => {
+    let rejectWrite!: (error: Error) => void;
+    const configureUpdate = vi.fn(() => new Promise<never>((_, reject) => { rejectWrite = reject; }));
+    const autoupdate = vi.fn(async () => status());
+    render(<Updates apis={{ autoupdate, configureUpdate }} />);
+    const toggle = await screen.findByRole('switch');
+    await userEvent.click(toggle);
+    expect(toggle).toBeDisabled();
+    expect(toggle).toBeChecked();
+    expect(screen.getByRole('combobox')).toBeDisabled();
+    expect(screen.getByRole('button', { name: '刷新自动更新' })).toBeDisabled();
+    rejectWrite(new DomainError('SUBMIT_OUTCOME_UNKNOWN', 'x', null, diagnostics('autoupdate.configure', 'dispatched')));
+    expect(await screen.findByText('保存结果未知')).toBeInTheDocument();
+    expect(toggle).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: '刷新自动更新' }));
+    await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled());
+    expect(configureUpdate).toHaveBeenCalledTimes(1);
+    expect(autoupdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a refusal without changing the switch and detects a stale readback', async () => {
+    const configureUpdate = vi.fn()
+      .mockRejectedValueOnce(new DomainError('CALLER_NOT_AUTHORIZED', 'private', null, diagnostics('autoupdate.configure', 'dispatched')))
+      .mockResolvedValueOnce(status({ autoUpgradeEnabled: false }));
+    render(<Updates apis={{ autoupdate: async () => status(), configureUpdate }} />);
+    await userEvent.click(await screen.findByRole('switch'));
+    expect(await screen.findByText('更新设置保存失败')).toBeInTheDocument();
+    expect(screen.getByRole('switch')).toBeChecked();
+    await userEvent.click(screen.getByRole('switch'));
+    expect(await screen.findByText('保存结果未知')).toBeInTheDocument();
+    expect(screen.getByRole('switch')).toBeChecked();
+    expect(configureUpdate).toHaveBeenCalledTimes(2);
+  });
+});
+
+it('requires refresh after the daemon acknowledges a change but the status read fails', async () => {
+  const autoupdate = vi.fn().mockResolvedValueOnce(status()).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(status({ autoUpgradeEnabled: false }));
+  const configureUpdate = vi.fn().mockResolvedValue(status({ autoUpgradeEnabled: false }));
+  render(<Updates apis={{ autoupdate, configureUpdate }} />);
+  await userEvent.click(await screen.findByRole('switch'));
+  expect(await screen.findByText('保存结果未知')).toBeInTheDocument();
+  expect(screen.getByRole('switch')).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: '刷新自动更新' }));
+  expect(await screen.findByRole('switch')).not.toBeChecked();
+  expect(configureUpdate).toHaveBeenCalledTimes(1);
+});
+
+it('does not refresh an old connection when its write finishes after a rebind', async () => {
+  let finish!: () => void;
+  const configureUpdate = vi.fn(() => new Promise<never>((_, reject) => { finish = () => reject(new Error('late')); }));
+  const autoupdate = vi.fn(async () => status());
+  const view = render(<Updates apis={{ autoupdate, configureUpdate }} />);
+  await userEvent.click(await screen.findByRole('switch'));
+  view.rerender(<Updates apis={{ autoupdate: async () => status({ track: 'stable' }), configureUpdate: vi.fn() }} />);
+  expect(await screen.findByRole('combobox')).toHaveTextContent('stable');
+  finish();
+  await waitFor(() => expect(screen.getByRole('switch')).toBeEnabled());
+  expect(screen.queryByText('保存结果未知')).toBeNull();
+  expect(autoupdate).toHaveBeenCalledTimes(1);
+});
+
+it('withholds the configure action when updates cannot be read back', () => {
+  const configureUpdate = vi.fn();
+  const { result } = renderHook(() => useUpdatesController({ configureUpdate }));
+  expect(result.current.model.autoupdate).toBeNull();
+  expect(result.current.actions.onConfigure).toBeUndefined();
+  expect(configureUpdate).not.toHaveBeenCalled();
 });

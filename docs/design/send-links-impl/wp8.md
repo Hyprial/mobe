@@ -1,5 +1,7 @@
 # WP8：收尾包——skill、contract/ 同步、隔离 E2E、合 dev 就绪（规格）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 版本：v2，2026-10-15。并入 wp8-review 的阻断 B1–B4 与建议 A1–A8（逐项对照见 §0.1），并入 README 裁定 77（interactive codex 以 `on-request` 启动：§2.1 第 8 条、§0 表 C49）；§5.3 与 §5.2 的基线数字按本分支 HEAD 重新实测。评审原文保留在文末「评审」节。
 
 - 设计依据：[design-send-links-2026-10-14.md](../design-send-links-2026-10-14.md) §7、§8、§9、§11；README 工作包表第 8 行与「收尾」节；裁定 1–75；各 `wp*-acceptance-*.md` 的 Contract-Impact 与「集成者合并时要做」。

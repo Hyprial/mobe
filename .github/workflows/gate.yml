@@ -53,8 +53,8 @@
 #   the one job a branch rule requires, and a relaxed job or step here would be
 #   a green run that proved nothing. Reporting steps use `if: always()`.
 # - Pull requests use the conservative selector and four shards. Pushes to dev
-#   and main remain the full-suite backstop, and nightly-full.yml is an independent
-#   scheduled full-suite backstop. Each shard runs every file given to it, and
+#   and main remain the full-suite backstop, and nightly-auto.yml dispatches
+#   nightly-full.yml for new candidates. Each shard runs every file given to it, and
 #   collection errors do not hide the remaining tests. No job here is conditioned
 #   on changed paths, and the triggers carry no path filter.
 # - Code-only pytest scope (2026-12-03, ci/pytest-code-only-scope): the selector
@@ -427,6 +427,10 @@ jobs:
         run: npm --prefix gui run build
       - name: Run the GUI unit suite
         run: npm --prefix gui run test:unit
+      - name: Check long text and action reachability in Chrome
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text
+      - name: Check sidebar popovers in Chrome
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
 
   actor-turn-audit:
     runs-on: ubuntu-latest

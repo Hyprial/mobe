@@ -50,3 +50,110 @@ def test_daemon_domains_publish_real_native_home(tmp_path, harness, filename, co
             assert not (context.roots.native_root / filename).exists()
     finally:
         assert domains.close()
+
+
+def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monkeypatch):
+    import shutil
+
+    from mobe.core.runtime.harness.runtime import launcher
+    from mobe.kernel import canonical_agent_uri, member_actor_uri
+    from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
+        _close_application,
+        _isolated_application,
+    )
+    from tests.daemon.harnesses.actors.authority.support import _Process
+    from tests.daemon.ipc.contracts.agent.inventory.enumeration import _wire_af_unix
+
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    app = _isolated_application(
+        state_dir=tmp_path / "state", socket_path=tmp_path / "daemon.sock",
+        node_id="node-1", owner="owner", network_isolated=True, mobe_home=home,
+    )
+    workers = {}
+
+    class Process(_Process):
+        def __init__(self, spec, *, worker_channel, **kwargs):
+            super().__init__()
+            workers[spec.member] = worker_channel
+
+    monkeypatch.setattr(launcher, "PiRpcProcess", Process)
+    monkeypatch.setattr(shutil, "which", lambda name: str(tmp_path / name))
+    try:
+        app._start_runtime()
+        source = tmp_path / "source"
+        source.mkdir()
+        agent = app.agents.create(
+            "worker", config={"sources": [{"path": str(source), "required": True}], "discovery": "explicit-only"},
+        )
+        cwd = tmp_path / "work"
+        cwd.mkdir()
+        start = {"name": agent.actor, "harness": "pi", "mode": "headless", "cwd": str(cwd)}
+        refused = _wire_af_unix(app, "agent.start", {**start, "member": "harness", "approve": False})
+        assert refused["error"]["code"] == "HARNESS_LAUNCH_UNTRUSTED"
+        invalid = _wire_af_unix(app, "agent.start", {**start, "member": ["harness"], "approve": True})
+        assert invalid["error"]["code"] == "INVALID_ARGUMENT"
+        assert not workers
+        for member in ("harness", "harness-2"):
+            response = _wire_af_unix(app, "agent.start", {**start, "member": member, "approve": True})
+            assert response.get("result", {}).get("running") is True, response
+            channel = workers[member]
+            assert channel.actor == canonical_agent_uri(app.owner, app.node_id, member_actor_uri(agent.actor, member))
+            assert channel.runtime_context.entity_token == agent.entity_token
+            assert channel.runtime_context.roots.native_root.is_relative_to(home)
+        assert workers["harness"].session_ref != workers["harness-2"].session_ref
+    finally:
+        _close_application(app)
+
+
+@pytest.mark.parametrize("harness,headless,member", [
+    ("pi", True, "worker"),
+    ("pi", True, "second"),
+    ("claude", False, "second"),
+    ("codex", False, "second"),
+    ("pi", False, "second"),
+    ("codex", True, "second"),
+])
+def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness, headless, member):
+    from mobe.core.runtime import harness as runtime
+    from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
+    from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
+        _close_application,
+        _isolated_application,
+    )
+
+    factories = []
+    original = runtime.HarnessLauncher
+
+    def capture(*args, **kwargs):
+        factories.append(kwargs["worker_channel_factory"])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(runtime, "HarnessLauncher", capture)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    app = _isolated_application(
+        state_dir=tmp_path / "state", socket_path=tmp_path / "daemon.sock",
+        node_id="node-1", owner="owner", network_isolated=True, mobe_home=home,
+    )
+    try:
+        app._start_runtime()
+        agent = app.agents.create("worker")
+        domains = app._agent_session_domains.agent
+        calls = []
+        original_prepare = domains.prepare_runtime_context
+
+        def observe(address, *args, **kwargs):
+            calls.append(address)
+            return original_prepare(address, *args, **kwargs)
+
+        monkeypatch.setattr(domains, "prepare_runtime_context", observe)
+        spec = HarnessLaunchSpec(harness, "worker", headless, member=member)
+        channel = factories[0](spec)
+        assert calls == [agent.uri]
+        expected = agent.uri if member == "worker" else canonical_agent_uri(
+            app.owner, app.node_id, member_actor_uri(agent.actor, member)
+        )
+        assert channel.actor == expected
+    finally:
+        _close_application(app)

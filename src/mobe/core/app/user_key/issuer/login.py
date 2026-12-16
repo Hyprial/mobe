@@ -47,13 +47,14 @@ def ensure_login_binding(
     issue_binding: Callable[..., Mapping[str, Any]],
     keys: Callable[[], Mapping[str, Any]],
     subject: str,
-    now: float,
+    now: float | Callable[[], float],
 ) -> dict[str, str | None]:
     """Fetch and verify a binding after the local user key exists.
 
     Never raises for a missing prerequisite or issuer failure; login continues
     with ``unbound`` and the next login retries. A verified binding is recorded
-    before the local record is marked bound.
+    before the local record is marked bound. A caller-supplied clock is read
+    once after the issuer response and key snapshot are available.
     """
     device_uid = getattr(device, "device_uid", None)
     if (not isinstance(device_uid, str) or not device_uid
@@ -85,8 +86,9 @@ def ensure_login_binding(
         if not isinstance(revocation_token, str):
             return _unbound()
         key_snapshot = keys()
+        verified_at = now() if callable(now) else now
         revoked = UserKey.verify_revocations(
-            revocation_token, issuer=issuer, keys=key_snapshot, now=now
+            revocation_token, issuer=issuer, keys=key_snapshot, now=verified_at
         )
         if revoked.sub != subject:
             return _unbound()
@@ -100,7 +102,7 @@ def ensure_login_binding(
         if not isinstance(binding_token, str):
             return _unbound()
         binding = UserKey.verify_binding(
-            binding_token, issuer=issuer, keys=key_snapshot, now=now
+            binding_token, issuer=issuer, keys=key_snapshot, now=verified_at
         )
         if (binding.owner != owner or binding.sub != subject
                 or binding.device_uid != record.device_uid
@@ -131,7 +133,7 @@ def ensure_login_user_key_and_binding(
     issuer: str,
     issue_binding: Callable[..., Mapping[str, Any]],
     keys: Callable[[], Mapping[str, Any]],
-    now: float,
+    now: float | Callable[[], float],
 ) -> dict[str, str | None]:
     """Local key creation followed by the optional online binding step."""
     from ..login_key import ensure_login_user_key

@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.protocol.common import HarnessStartError as HarnessStartError
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher as HarnessLauncher
     from mobe.core.runtime.harness.runtime.ports import ConfirmHarnessMemberObservationCommand as ConfirmHarnessMemberObservationCommand
+    from mobe.core.runtime.harness.runtime.ports import HarnessFailureNotice as HarnessFailureNotice
     from mobe.core.runtime.harness.runtime.ports import HarnessMemberObservationConfirmed as HarnessMemberObservationConfirmed
     from mobe.core.runtime.harness.runtime.launcher import is_streaming_spec as is_streaming_spec
     from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient as PiRpcClient
@@ -44,6 +45,7 @@ _EXPORTS = {
     'HarnessStartError': ('mobe.core.runtime.harness.protocol.common', 'HarnessStartError'),
     'HarnessLauncher': ('mobe.core.runtime.harness.runtime.launcher', 'HarnessLauncher'),
     'ConfirmHarnessMemberObservationCommand': ('mobe.core.runtime.harness.runtime.ports', 'ConfirmHarnessMemberObservationCommand'),
+    'HarnessFailureNotice': ('mobe.core.runtime.harness.runtime.ports', 'HarnessFailureNotice'),
     'HarnessMemberObservationConfirmed': ('mobe.core.runtime.harness.runtime.ports', 'HarnessMemberObservationConfirmed'),
     'is_streaming_spec': ('mobe.core.runtime.harness.runtime.launcher', 'is_streaming_spec'),
     'PiRpcClient': ('mobe.core.edge.adapters.harness.pi.rpc_client', 'PiRpcClient'),
@@ -68,6 +70,7 @@ __all__ = [
     "CodexInteractiveCarrier",
     "ConcurrentTurnProcess",
     "ConfirmHarnessMemberObservationCommand",
+    "HarnessFailureNotice",
     "HarnessLauncher",
     "HarnessMemberObservationConfirmed",
     "HarnessStartError",

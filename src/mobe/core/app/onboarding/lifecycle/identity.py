@@ -34,6 +34,7 @@ from mobe.identity import (
     DIFFERENT_ACCOUNT_REASON,
     HOME_ACCOUNT_MIGRATION_GUIDE,
     HomeBinding,
+    IdentityError,
     IdentityPublicState,
     IdentityRecordError,
     IdentitySnapshot,
@@ -94,6 +95,52 @@ AUTH_FAILURE_MESSAGES = MappingProxyType(
         ),
     }
 )
+
+
+_BEFORE_VERIFICATION = frozenset({
+    ipc_errors.IDENTITY_SOURCE_UNAVAILABLE,
+    "ISSUER_UNREACHABLE",
+    "DISCOVERY_UNAVAILABLE",
+    "DISCOVERY_INVALID",
+    "ISSUER_MISMATCH",
+    "PROFILE_ISSUER_INVALID",
+    "ENDPOINT_ORIGIN_MISMATCH",
+    "TOKEN_ENDPOINT_ERROR",
+    "DEVICE_AUTH_INVALID",
+})
+
+
+def classify_begin_failure(
+    admission: BootstrapAdmission, error: BaseException
+) -> tuple[str, OperationError | None] | None:
+    """Close only a confirmed pre-verification failure in the same identity snapshot."""
+    data = getattr(error, "data", None)
+    details = data if isinstance(data, dict) else {}
+    if (
+        getattr(error, "dispatched", False) is True
+        or details.get("outcome") not in (None, "not_executed")
+        or details.get("dispatched")
+        or details.get("owner") is not None
+        or details.get("identityCommitted")
+        or details.get("credentialCommitted")
+        or details.get("settingsCommitted")
+    ):
+        return "unknown", None
+    if not isinstance(error, IdentityError):
+        return None
+    if error.code not in _BEFORE_VERIFICATION:
+        return "unknown", None
+    admission.locks.require_active()
+    try:
+        observed = read_identity_snapshot(admission.home)
+    except (IdentityRecordError, OSError, ValueError):
+        return "unknown", None
+    if observed != admission.identity.snapshot:
+        return "unknown", None
+    return "failed", OperationError(
+        code=ipc_errors.IDENTITY_SOURCE_UNAVAILABLE,
+        message="Could not start device authorization. Check the identity service and retry.",
+    )
 
 
 def classify_auth_failure(state: IdentityPublicState) -> tuple[str, OperationError | None]:

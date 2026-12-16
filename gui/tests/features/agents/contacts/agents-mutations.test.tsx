@@ -168,6 +168,13 @@ describe('contract mutation gateway (create wired; no update or delete)', () => 
 });
 
 describe('runtime action handler (start dispatch honesty, stop honesty)', () => {
+  it('dispatches the selected member, mode and explicit Pi directory approval in the same start', async () => {
+    const { api, calls } = fixtureApiWithWrites({ startResult: { ok: true, accepted: true, running: true } });
+    const options = { member: 'review', mode: 'headless', harness: 'pi', cwd: '/work/team', approve: true } as const;
+    await createRuntimeActionHandler(api)('start', EXAMPLE_AGENT_NAME, options);
+    expect(calls).toEqual([{ method: 'agent.start', params: { name: EXAMPLE_AGENT_NAME, ...options } }]);
+  });
+
   it('start dispatches agent.start once and reports the accepted outcome', async () => {
     const { api, calls } = fixtureApiWithWrites({
       startResult: { ok: true, accepted: true, running: false },

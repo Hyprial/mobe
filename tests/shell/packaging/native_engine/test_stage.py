@@ -32,7 +32,6 @@ from mobe.cli.packaging.tailcat_wheel import TARGET_ENV, host_target
 REPO = Path(__file__).resolve().parents[4]
 HOOK_PATH = REPO / "src/mobe/gui_build_hook.py"
 SKIP_ENV = "MOBE_BUILD_SKIP_NATIVE"
-WORKER_ENV = "MOBE_BUILD_WORKER_WHEEL"
 
 
 def _hook_module():
@@ -66,6 +65,12 @@ def _hook(module, root: Path, *, target_name: str = "wheel"):
             self.root = str(root)
             self.metadata = types.SimpleNamespace(version="9.9.9")
             self.target_name = target_name
+
+        def _stage_tailcat(self, root, build_data):
+            pass
+
+        def _stage_gui(self, root, build_data):
+            pass
 
     return _Hook()
 
@@ -117,10 +122,9 @@ def _fake_cargo(tmp_path: Path, *, library: str = "libactors.so", exit_code: int
 
 @pytest.fixture()
 def native_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A build environment with no opt-out, no worker switch and no cargo."""
+    """A build environment with no opt-out and no cargo."""
 
     monkeypatch.delenv(SKIP_ENV, raising=False)
-    monkeypatch.delenv(WORKER_ENV, raising=False)
     monkeypatch.delenv(TARGET_ENV, raising=False)
     monkeypatch.delenv("RUSTUP_TOOLCHAIN", raising=False)
     monkeypatch.setenv(native_engine.CARGO_ENV, "")
@@ -453,7 +457,6 @@ def test_hook_without_cargo_fails_closed(
 ) -> None:
     module = _hook_module()
     root = _crates_root(tmp_path)
-    monkeypatch.setenv(WORKER_ENV, "1")
     hook = _hook(module, root)
 
     with pytest.raises(module.NativeEngineError, match=SKIP_ENV):
@@ -464,28 +467,9 @@ def test_a_typo_in_the_opt_out_still_fails_closed(
     tmp_path: Path, native_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _hook_module()
-    monkeypatch.setenv(WORKER_ENV, "1")
     monkeypatch.setenv(SKIP_ENV, "true")
     with pytest.raises(module.NativeEngineError):
         _hook(module, _crates_root(tmp_path)).initialize("standard", {"force_include": {}})
-
-
-def test_the_worker_wheel_keeps_the_native_stage(
-    tmp_path: Path, native_env: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    module = _hook_module()
-    root = _crates_root(tmp_path)
-    monkeypatch.setenv(WORKER_ENV, "1")
-    monkeypatch.setenv(native_engine.CARGO_ENV, str(_fake_cargo(tmp_path)))
-    _probe_ok(module, monkeypatch)
-    build_data: dict = {"force_include": {}}
-
-    _hook(module, root).initialize("standard", build_data)
-
-    destinations = sorted(build_data["force_include"].values())
-    assert len(destinations) == 1 and destinations[0].startswith("mobe/_core/actors.")
-    assert not any(d.startswith(("mobe/_bin/", "mobe/_gui/")) for d in destinations)
-    assert build_data["tag"].startswith("cp312-abi3-")
 
 
 def test_the_explicit_opt_out_skips_the_stage_and_says_so(
@@ -495,7 +479,6 @@ def test_the_explicit_opt_out_skips_the_stage_and_says_so(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     module = _hook_module()
-    monkeypatch.setenv(WORKER_ENV, "1")
     monkeypatch.setenv(SKIP_ENV, "1")
     build_data: dict = {}
 
@@ -510,7 +493,6 @@ def test_the_tailcat_escape_hatch_is_not_a_native_opt_out(
     tmp_path: Path, native_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _hook_module()
-    monkeypatch.setenv(WORKER_ENV, "1")
     monkeypatch.setenv("MOBE_TAILCAT_ALLOW_MISSING", "1")
     with pytest.raises(module.NativeEngineError):
         _hook(module, _crates_root(tmp_path)).initialize("standard", {"force_include": {}})
@@ -520,7 +502,6 @@ def test_the_sdist_requires_the_crates_sources(
     tmp_path: Path, native_env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = _hook_module()
-    monkeypatch.setenv(WORKER_ENV, "1")
     build_data: dict = {"force_include": {}}
     _hook(module, _crates_root(tmp_path), target_name="sdist").initialize("standard", build_data)
     assert build_data == {"force_include": {}}
@@ -636,7 +617,6 @@ def test_prebuilt_stage_copies_a_host_module_without_cargo(
     target = host_target()
     directory, source = _write_prebuilt(tmp_path, root, target)
     monkeypatch.setenv(native_engine.PREBUILT_ENV, str(directory))
-    monkeypatch.setenv(WORKER_ENV, "1")
     build_data: dict = {"force_include": {}}
 
     hook = _hook(module, root)
@@ -663,7 +643,6 @@ def test_prebuilt_cross_target_skips_the_host_only_preflight(
     directory, source = _write_prebuilt(tmp_path, root, target)
     monkeypatch.setenv(native_engine.PREBUILT_ENV, str(directory))
     monkeypatch.setenv(TARGET_ENV, target)
-    monkeypatch.setenv(WORKER_ENV, "1")
     build_data: dict = {"force_include": {}}
 
     _hook(module, root).initialize("standard", build_data)
@@ -796,7 +775,6 @@ def test_prebuilt_with_a_newer_glibc_fails_the_stage_unless_explicitly_allowed(
     directory, _ = _write_prebuilt(tmp_path, root, target, data=bytes(body))
     monkeypatch.setenv(native_engine.PREBUILT_ENV, str(directory))
     monkeypatch.setenv(TARGET_ENV, target)
-    monkeypatch.setenv(WORKER_ENV, "1")
     hook = _hook(module, root)
     hook._stages = []
 

@@ -47,6 +47,8 @@ def _recorder(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]) -> dict[s
 
     def request(method: str, params: dict[str, Any] | None = None, **_kwargs: Any):
         observed.update(method=method, params=params)
+        if method == "org.resolve":
+            return {"ok": True, "org": "group-acme", "spaceId": "space-1", "notices": []}
         return answer
 
     monkeypatch.setattr(_cli_support, "_daemon_request", request)
@@ -123,19 +125,24 @@ def test_acl_ls_maps_to_daemon_ipc_and_emits_one_json_object(
     assert observed["params"]["org"] == "group-acme"
 
 
-def test_acl_commands_reject_a_non_group_org_name_before_ipc(
+def test_acl_commands_preserve_daemon_selector_errors(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Every org command validates the group-NAME spelling before IPC; the
-    acl family inherits the same rule (an ``org-acme`` org is not a group).
-    """
-
     _env(monkeypatch, tmp_path)
+    calls: list[str] = []
 
-    def unreachable(*_args: Any, **_kwargs: Any):
-        raise AssertionError("invalid org names must not reach IPC")
+    def request(method: str, params: dict[str, Any] | None = None, **_kwargs: Any):
+        calls.append(method)
+        raise _cli_support.CliError(
+            "INVALID_ARGUMENT",
+            "organization selector is ambiguous",
+            {"candidates": [
+                "group-12345678-1234-4234-8234-123456789abc",
+                "group-87654321-4321-4231-8234-cba987654321",
+            ]},
+        )
 
-    monkeypatch.setattr(_cli_support, "_daemon_request", unreachable)
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
 
     result = CliRunner().invoke(
         _cli_root_app, ["org", "acl", "grant", "org-acme", AGENT, "--json"]
@@ -144,3 +151,8 @@ def test_acl_commands_reject_a_non_group_org_name_before_ipc(
     assert result.exit_code == 1
     payload = json.loads(result.stdout)
     assert payload["code"] == "INVALID_ARGUMENT"
+    assert payload["data"]["candidates"] == [
+                "group-12345678-1234-4234-8234-123456789abc",
+                "group-87654321-4321-4231-8234-cba987654321",
+            ]
+    assert calls == ["org.resolve"]

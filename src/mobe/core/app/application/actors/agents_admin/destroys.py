@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from collections.abc import Callable
@@ -49,6 +50,8 @@ from mobe.kernel import (
     PortAdmission,
     canonical_agent_uri,
     ipc_errors,
+    member_actor_parts,
+    parse_agent_uri,
 )
 from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
@@ -226,25 +229,25 @@ class _AgentDestroyMixin:
         *,
         keep: tuple[str, str] | None,
     ) -> list[str]:
-        """Stop every headless connector speaking for ``actor`` except ``keep``.
-
-        ``keep`` is the ``(harness, runtime)`` about to take over, so a plain
-        restart of the same connector is left alone. ``None`` keeps nothing,
-        which is what destroy wants.
-        """
+        """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
         state = self.desired_state.load()
+        destroying = self.agents.require(actor) if keep is None else None
         stopped: list[str] = []
         for spec in state.harnesses_to_stop():
-            if self._canonical_harness_uri(spec.name, spec) != actor:
+            if destroying is not None:
+                if (spec.name, spec.pinned_owner or self.owner) != (destroying.actor, destroying.owner):
+                    continue
+            elif (
+                self._canonical_harness_uri(spec.name, spec) != actor
+                or keep == (spec.harness, RUNTIME_HEADLESS)
+            ):
                 continue
-            if keep == (spec.harness, RUNTIME_HEADLESS):
-                continue
+            target = self._lifecycle_spec(spec)
+            if destroying is not None and target.actor != actor:
+                target = replace(target, expected_entity_token=destroying.entity_token)
             self._run_lifecycle_operation(
-                LifecycleOperation.deactivate(
-                    f"agent-stop-runtime:{uuid4().hex}",
-                    self._lifecycle_spec(spec),
-                )
+                LifecycleOperation.deactivate(f"agent-stop-runtime:{uuid4().hex}", target)
             )
             stopped.append(f"{spec.harness}:{spec.name}")
         return stopped
@@ -386,8 +389,6 @@ class _AgentDestroyMixin:
         else:
             workspace_payload = {
                 **workspace.to_json(),
-                # An existing workspace whose directory is gone was deleted as
-                # part of the completed transfer-out this destroy is finishing.
                 "deleted": workspace.exists and not Path(workspace.path).exists(),
             }
         self._log(
@@ -414,14 +415,7 @@ class _AgentDestroyMixin:
         }
 
     def _read_workspace_summary_for_destroy(self, name: str) -> Any | None:
-        """Inventory the workspace, tolerating a home a transfer-out removed.
-
-        AT11 (``transfer-bundle-complete``) deletes the source home by identity
-        fence and leaves the registry row for this operation to clear.  Reading
-        the summary *before* deleting the row is what broke that handover: the
-        home was already gone, the fence raised, and the row -- plus its routes,
-        bindings and undelivered messages -- could never be removed, so the
-        source kept advertising a delivery target nobody could answer.
+        """Inventory the workspace when the home still exists.
 
         Only the two "there is no home to inventory" shapes are tolerated, and
         only for this read: no home was ever provisioned, or the home root is
@@ -527,17 +521,25 @@ class _AgentDestroyMixin:
 
         Rows queued before the id-form flip under its actor-name URI are
         drained too: no agent reads that key any more, and an agent created
-        later with the same name must not find them.
+        later with the same name must not find them. Named launch addresses
+        use that same reusable name, including members no longer configured.
         """
 
         if self._inbox is None:
             return 0
         discarded = 0
-        spellings = (
+        spellings = [
             agent.uri,
             canonical_agent_uri(agent.owner, agent.machine, agent.actor),
             agent.actor,
-        )
+        ]
+        for recipient in self._pending_recipient_stats():
+            address = parse_agent_uri(recipient)
+            if address is None or address[:2] != (agent.owner, agent.machine):
+                continue
+            member = member_actor_parts(address[2])
+            if member is not None and member[0] == agent.actor:
+                spellings.append(recipient)
         for spelling in dict.fromkeys(spellings):
             for message in self._inbox.pending_messages(spelling):
                 if self._inbox.ack(spelling, message.message_id).acknowledged:

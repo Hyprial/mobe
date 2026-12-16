@@ -47,6 +47,17 @@ describe('Button', () => {
   });
 });
 
+describe('TruncatedText', () => {
+  it('keeps the full accessible label and hover text when a search match changes', () => {
+    const { rerender } = render(<primitives.ListRow title="查询" onClick={vi.fn()} />);
+    const name = '组合' + '🧑🏽‍💻עברית'.repeat(20);
+    rerender(<primitives.ListRow title={<><strong>组合</strong>{name.slice(2)}</>} onClick={vi.fn()} />);
+    const row = screen.getByRole('button');
+    expect(row).toHaveAccessibleName(/组合.*עברית/u);
+    expect(within(row).getByTitle(name)).toHaveTextContent(name);
+  });
+});
+
 describe('Field', () => {
   it('associates label, hint, error and required metadata', () => {
     render(
@@ -237,18 +248,19 @@ describe('States', () => {
     expect('UnsupportedState' in primitives).toBe(false);
   });
 
-  it('uses alert semantics for an error and only retries when allowed', async () => {
+  it('keeps a long diagnostic readable and retries only when allowed', async () => {
     const onRetry = vi.fn();
+    const message = '网络请求失败 ' + 'X'.repeat(300);
     render(
       <ErrorState
-        message="网络请求失败"
+        message={message}
         retryable
         code="E_NETWORK"
         onRetry={onRetry}
       />,
     );
 
-    expect(screen.getByRole('alert')).toHaveTextContent('网络请求失败');
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
     await userEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });

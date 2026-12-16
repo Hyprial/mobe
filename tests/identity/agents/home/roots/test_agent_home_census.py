@@ -103,7 +103,6 @@ def _runtime_projection(
         harness,
         cwd,
         None,
-        containerized=False,
         legacy_reporter=app._report_legacy_agent_home,
     )
     if context is None:
@@ -138,9 +137,6 @@ def test_home_census_reports_every_agent_without_mutating_state(
         },
         preferred_harness="jev",
     )
-    app.agents.create_transfer_hosted(
-        "received", pinned_owner="remote-owner", preferred_harness="codex"
-    )
 
     before = _tree_snapshot(home, tmp_path / "state")
     result = app.handle("agent.home-census", {})
@@ -154,7 +150,7 @@ def test_home_census_reports_every_agent_without_mutating_state(
     }
     assert isinstance(result["readAtMs"], int)
     rows = {row["actor"]: row for row in result["agents"]}
-    assert set(rows) == {"legacy", "p2", "received", "resident"}
+    assert set(rows) == {"legacy", "p2", "resident"}
     assert rows["p2"] == {
         "actor": "p2",
         "uri": app.agents.require("p2").uri,
@@ -166,7 +162,6 @@ def test_home_census_reports_every_agent_without_mutating_state(
         "configInsideHome": True,
         "cwdInsideHome": True,
         "residentOrDsh": False,
-        "transferReceived": False,
         "mode": "p2",
         "legacyReason": None,
     }
@@ -175,12 +170,9 @@ def test_home_census_reports_every_agent_without_mutating_state(
     assert rows["legacy"]["cwdInsideHome"] is False
     assert rows["resident"]["residentOrDsh"] is False
     assert rows["resident"]["legacyReason"] == "harness_not_p2"
-    assert rows["received"]["transferReceived"] is True
-    assert rows["received"]["harness"] == "codex"
     assert result["totals"] == {
-        "agents": 4,
+        "agents": 3,
         "byModeHarness": [
-            {"mode": "legacy", "harness": "codex", "count": 1},
             {"mode": "legacy", "harness": "jev", "count": 1},
             {"mode": "legacy", "harness": "pi", "count": 1},
             {"mode": "p2", "harness": "claude", "count": 1},

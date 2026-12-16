@@ -16,8 +16,8 @@
  */
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { Button, IconButton } from '../../../../components/primitives';
-import type { ChatComposerModel, ComposerSendOptions } from '../chat-view-model';
+import { Button, IconButton, TruncatedText } from '../../../../components/primitives';
+import type { ChatActions, ChatComposerModel, ComposerSendOptions } from '../chat-view-model';
 import { parseRecapTags } from '../message/recap-model';
 import { MentionPopover } from './MentionPopover';
 import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandidate } from './mention-model';
@@ -25,6 +25,7 @@ import { filterMentionCandidates, insertMention, mentionQuery, type MentionCandi
 export interface ComposerProps {
   readonly model: ChatComposerModel;
   readonly onDraftChange: (draft: string) => void;
+  readonly onRecapDraftChange?: ChatActions['onRecapDraftChange'];
   readonly onSend?: (draft: string, options?: ComposerSendOptions) => void;
   readonly onMentionsNeeded?: () => void;
   readonly onMention?: (memberId: string) => void;
@@ -32,7 +33,7 @@ export interface ComposerProps {
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
 }
 
-export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
+export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
   const unavailable = useNotifyUnavailable();
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
@@ -42,8 +43,8 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
   const [caret, setCaret] = useState(model.draft.length);
   const [dismissed, setDismissed] = useState<number | null>(null);
   const [active, setActive] = useState(0);
-  const [recapMode, setRecapMode] = useState(false);
-  const [recapTags, setRecapTags] = useState('');
+  const recapMode = model.recapDraft?.enabled ?? false;
+  const recapTags = model.recapDraft?.tags ?? '';
   const canSend = onSend !== undefined && !model.blocked && model.draft.trim().length > 0;
 
   const candidates = model.mentionCandidates;
@@ -83,8 +84,6 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
     if (recapMode) {
       const tags = parseRecapTags(recapTags);
       onSend(model.draft, { kind: 'recap', ...(tags.length > 0 ? { tags } : {}) });
-      setRecapMode(false);
-      setRecapTags('');
       return;
     }
     onSend(model.draft);
@@ -112,7 +111,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
         <div className="chat-quote-chip" role="group" aria-label={`回复 ${model.quote.authorName}`}>
           <div className="chat-quote-chip__text">
             <span className="chat-quote-chip__author">回复 {model.quote.authorName}</span>
-            <span className="chat-quote-chip__excerpt">{model.quote.excerpt}</span>
+            <TruncatedText className="chat-quote-chip__excerpt">{model.quote.excerpt}</TruncatedText>
           </div>
           {onCancelQuote && <IconButton icon="x" label="取消引用" className="chat-quote-chip__cancel" onClick={onCancelQuote} />}
         </div>
@@ -137,7 +136,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
             aria-label="小结标签"
             placeholder="小结标签（逗号或空格分隔，可选）"
             value={recapTags}
-            onChange={(event) => setRecapTags(event.currentTarget.value)}
+            onChange={(event) => onRecapDraftChange?.({ enabled: true, tags: event.currentTarget.value })}
           />
         </div>
       )}
@@ -150,7 +149,7 @@ export function Composer({ model, onDraftChange, onSend, onMentionsNeeded, onMen
             className={recapMode ? 'chat-composer-float__mode chat-composer-float__mode--active' : 'chat-composer-float__mode'}
             aria-label="发小结"
             aria-pressed={recapMode}
-            onClick={() => setRecapMode((current) => !current)}
+            onClick={() => onRecapDraftChange?.({ enabled: !recapMode, tags: recapTags })}
           >
             小结
           </Button>

@@ -108,18 +108,6 @@
         "removal": "0.5.5.4"
       }
     },
-    "src/mobe/core/engine/transfer/execution/container.py": {
-      "W002": {
-        "count": 1,
-        "reason": "debt-0.5.5.4: getattr(os, 'O_X', 0); kernel private_access / OwnedProcessGroup",
-        "removal": "0.5.5.4"
-      },
-      "W012": {
-        "count": 2,
-        "reason": "debt-0.5.5.4: kernel harden_private_path / private_metadata_violation; keyring",
-        "removal": "0.5.5.4"
-      }
-    },
     "src/mobe/core/domain/cells/kinds/agent/migration/entry.py": {
       "W021": {
         "count": 1,

@@ -109,6 +109,25 @@ def _sentence(entry: GroupEntry, event: SystemEvent, names: dict[str, str]) -> s
     }.get(event.event, "")
 
 
+def interaction_content(entry: GroupEntry, overlays: BlockOverlays | None) -> dict[str, Any]:
+    """Project the text and block fields visible in this group read."""
+
+    document: dict[str, Any] = {"kind": "message", "message": ""}
+    if entry.kind == "recap":
+        document.update(recap_fields(entry.entry_id, entry.sender, entry.tags))
+    if entry.body_omitted is not None:
+        document["bodyOmitted"] = entry.body_omitted
+    else:
+        document["message"] = entry.body.decode("utf-8", errors="replace")
+    return apply_block_overlay(
+        document,
+        block_id=entry.entry_id,
+        kind=document["kind"],
+        overlays=overlays,
+        author=entry.sender,
+    )
+
+
 def _entry_json(
     row: _Row, *, names: dict[str, str], overlays: BlockOverlays | None = None
 ) -> dict[str, Any]:
@@ -129,23 +148,12 @@ def _entry_json(
         document["message"] = _sentence(entry, entry.system, names)
         document["system"] = {"event": entry.system.event, "memberId": entry.system.member_id}
         return document
-    if entry.kind == "recap":
-        document.update(recap_fields(entry.entry_id, entry.sender, entry.tags))
-    if entry.body_omitted is not None:
-        document["bodyOmitted"] = entry.body_omitted
-    else:
-        document["message"] = entry.body.decode("utf-8", errors="replace")
+    document.update(interaction_content(entry, overlays))
     if entry.reply_to is not None:
         document["replyTo"] = entry.reply_to.to_json()
     if entry.mentions:
         document["mentions"] = list(entry.mentions)
-    return apply_block_overlay(
-        document,
-        block_id=entry.entry_id,
-        kind=document["kind"],
-        overlays=overlays,
-        author=entry.sender,
-    )
+    return document
 
 
 def group_history(app: Any, method: str, params: dict[str, Any],

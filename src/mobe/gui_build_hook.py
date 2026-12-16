@@ -9,8 +9,6 @@
 #   same tailcat target table (one target description for both payloads).
 #   That declared platform tag also reaches cargo (macOS deployment target),
 #   and the stage prints the SHA-256 of the module it force-includes.
-# - The worker wheel (MOBE_BUILD_WORKER_WHEEL=1) omits only the GUI and
-#   the image-supplied sidecar; it keeps the native stage.
 # - Editable builds verify an already staged src/mobe/_core/actors.abi3.so
 #   against its stamp and ABI version.  With MOBE_BUILD_NATIVE=1 they first
 #   rebuild a missing or stale module using the current build interpreter,
@@ -46,9 +44,7 @@ package/GUI versions, and a SHA-256 for every served file.  Build failure is
 fatal: an installed ``mobe gui`` must never silently serve an empty or
 fabricated asset directory.  The GUI build requires a tracked
 ``gui/package-lock.json`` and always runs a fresh ``npm ci --ignore-scripts``
-(never reusing an existing ``node_modules``) before ``npm run build``.  The thin
-worker wheel intentionally carries neither the GUI nor the sidecar, but it
-does carry the native engine.
+(never reusing an existing ``node_modules``) before ``npm run build``.
 
 Decisions (2026-11-03, infra-ops/release-0.5.5.3.2, brief ``publish-gui``):
 
@@ -145,7 +141,6 @@ GuiAssetError = _GUI_TOOLS["GuiAssetError"]
 WHEEL_BIN_DIR = "mobe/_bin"
 WHEEL_GUI_DIR = "mobe/_gui"
 ALLOW_MISSING_ENV = "MOBE_TAILCAT_ALLOW_MISSING"
-WORKER_WHEEL_ENV = "MOBE_BUILD_WORKER_WHEEL"
 SKIP_NATIVE_ENV = _NATIVE_TOOLS["SKIP_ENV"]
 BUILD_NATIVE_ENV = "MOBE_BUILD_NATIVE"
 _NATIVE_EPOCH = "scripts/build/native-engine.epoch"
@@ -245,10 +240,9 @@ class CustomBuildHook(BuildHookInterface):
             return
         self._stages: list[tempfile.TemporaryDirectory] = []
         self._preflight_native(root)
-        if os.environ.get(WORKER_WHEEL_ENV) != "1":
-            self._stage_tailcat(root, build_data)
-            if self.target_name == "wheel":
-                self._stage_gui(root, build_data)
+        self._stage_tailcat(root, build_data)
+        if self.target_name == "wheel":
+            self._stage_gui(root, build_data)
         self._stage_native(root, build_data)
 
     def _validate_native_switches(self) -> None:

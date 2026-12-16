@@ -281,13 +281,13 @@ class _OrgFsBridgeMixin:
         )
         if info is None:
             return None
-        org = org_from_space_name(info.name)
+        org = org_from_space_name(info.name, space_id=info.space_id)
         if org is None and is_org_acl_space(info.name):
             org = info.name.removesuffix("-acl")
         if org is None:
             return None
         directory = next(
-            (item for item in runtime.facade.spaces() if item.name == org),
+            (item for item in runtime.facade.spaces() if org_from_space_name(item.name, space_id=item.space_id) == org),
             None,
         )
         if directory is None:
@@ -670,7 +670,9 @@ class _OrgFsBridgeMixin:
                 fs.remove_member(required("spaceId"), required("user"))
                 return {"ok": True}
             if method == "orgfs.members":
-                return {"members": self._orgfs_json(fs.members(required("spaceId")))}
+                from .direct_users import member_rows
+
+                return {"members": member_rows(self, fs, required("spaceId"))}
             if method == "orgfs.join":
                 info = fs.join(required("spaceId"))
                 from mobe.core.domain.cells.kinds.org.orgfs_migration import ORG_CONTEXT_SPACE_NAME

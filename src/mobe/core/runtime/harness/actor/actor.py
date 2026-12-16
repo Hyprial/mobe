@@ -34,6 +34,7 @@ from mobe.core.app.state_persistence  import StateCommandCompleted
 from mobe.core.app.processes.orphan_processes  import OrphanProcessRegistry, OrphanProcessAuthority
 from mobe.core.runtime.harness.runtime.observation import RuntimeFactsAuthority
 from mobe.core.runtime.harness.runtime.ports  import (
+    HarnessFailureNotice,
     BindHarnessLivenessCommand,
     DispatchHarnessDeliveryCommand,
     DrainHarnessFailedCommand,
@@ -174,7 +175,7 @@ class HarnessRuntimeActor(
         self._retire_after_claim_scan: set[tuple[str, int]] = set()
         self._claim_waiters: list[tuple[str, int]] = []
         self._timers: dict[tuple[str, int], threading.Timer] = {}
-        self._failed_events: list[str] = []
+        self._failed_events: list[HarnessFailureNotice] = []
         # Readiness reports (phase ③): one per disposition that happened --
         # a settled start attempt, an already-running ensure, a deferred
         # restore target.  Deliberately the same drain shape as

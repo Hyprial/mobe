@@ -51,11 +51,11 @@ _DOC = "daemon/impl/orgfs/document/"
 _BRIDGE = "daemon/impl/application/messaging/orgfs_bridge.py:_handle_orgfs/_orgfs_json"
 _UNKNOWN = MethodExampleError("unknown-space", "unknown-space", {"spaceId": "missing-space"})
 _INVALID = MethodExampleError(ipc_errors.INVALID_ARGUMENT, "body must be a JSON object")
-_MOBE_DEV_SPACE_ID = "space-mobe-dev"
+_MOBE_DEV_SPACE_ID = '12345678-1234-4234-8234-123456789abc'
 _MOBE_DEV_OWNER = "user:alice"
 _MOBE_DEV_AT = "2026-11-03T09:04:00Z"
 _MOBE_DEV_SPACE = {
-    "space_id": _MOBE_DEV_SPACE_ID, "name": "group-mobe-dev", "owner": _MOBE_DEV_OWNER,
+    "space_id": _MOBE_DEV_SPACE_ID, "name": f"group-{_MOBE_DEV_SPACE_ID}", "owner": _MOBE_DEV_OWNER,
     "created_at": _MOBE_DEV_AT,
 }
 _MOBE_DEV_MEMBERS = MethodExample(

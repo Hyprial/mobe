@@ -71,7 +71,7 @@ def test_job_permissions_are_the_registered_grants(flow):
     assert jobs(flow)["admit"]["permissions"] == {"contents": "read", "actions": "read"}
     assert "permissions" not in jobs(flow)["promote"]
     assert jobs(flow)["publish"]["permissions"] == {
-        "contents": "read", "actions": "write",
+        "contents": "read", "actions": "write", "checks": "read",
     }
     assert job_permission_offenders(flow, "release-nightly-promote.yml") == []
 
@@ -107,6 +107,8 @@ def _mutate_admit_if_extra(flow):
     _mutate_promote_contents_write,
     _mutate_admit_actions_write,
     _mutate_admit_if_extra,
+    lambda flow: jobs(flow)["publish"]["permissions"].update(checks="write"),
+    lambda flow: jobs(flow)["admit"]["permissions"].update(checks="read"),
 ])
 def test_permission_grant_mutations_are_reported(flow, mutator):
     mutated = copy.deepcopy(flow)

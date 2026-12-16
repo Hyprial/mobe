@@ -107,6 +107,75 @@ describe('createGroupAdminApiFromClient', () => {
 });
 
 describe('GroupAdminController', () => {
+  it.each(['add', 'remove', 'publish'] as const)('keeps %s when the first uncached get finishes later', async action => {
+    let finish!: (detail: GroupDetail) => void;
+    const slow = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn(() => slow);
+    const both = makeDetail().members;
+    const owner = both.slice(0, 1);
+    const controller = new GroupAdminController({
+      api: {
+        getGroup,
+        createGroup: vi.fn(),
+        addMember: async () => ({ conversationId: GROUP_ID, entryId: 'added', members: both }),
+        removeMember: async () => ({ conversationId: GROUP_ID, entryId: 'removed', members: owner }),
+        setMemberPublish: async input => ({ ...input }),
+      },
+    });
+    const read = controller.loadMembers(GROUP_ID);
+    if (action === 'add') await controller.addMember(GROUP_ID, WORKER_ID);
+    if (action === 'remove') await controller.removeMember(GROUP_ID, WORKER_ID);
+    if (action === 'publish') await controller.setMemberPublish(GROUP_ID, WORKER_ID, true);
+    finish(makeDetail({ members: action === 'add' ? owner : both, canManageMembers: false }));
+    const detail = await read;
+    const state = controller.getSnapshot();
+    expect(state.groups[GROUP_ID]).toEqual({ status: 'ready', detail });
+    expect(detail?.canManageMembers).toBe(false);
+    expect(detail?.members.map(item => item.memberId)).toEqual(action === 'remove' ? [OWNER] : [OWNER, WORKER_ID]);
+    if (action === 'publish') expect(detail?.members[1]?.canPublish).toBe(true);
+    expect(state.memberCountOverrides[GROUP_ID]).toBe(detail?.members.length);
+    expect(getGroup).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps stale members out of mention candidates while loading and after a failed refresh', async () => {
+    const getGroup = vi.fn(async () => makeDetail()).mockResolvedValueOnce(makeDetail()).mockRejectedValueOnce(new Error('offline'));
+    const controller = new GroupAdminController({
+      api: { getGroup, createGroup: vi.fn(), addMember: vi.fn(), removeMember: vi.fn() },
+    });
+    await controller.loadMembers(GROUP_ID);
+    const read = controller.loadMembers(GROUP_ID);
+    const loading = controller.getSnapshot().groups[GROUP_ID];
+    await read;
+    expect(loading).toEqual({ status: 'loading' });
+    expect(controller.getSnapshot().groups[GROUP_ID]?.status).toBe('error');
+    expect(controller.getSnapshot().groups[GROUP_ID]?.detail).toBeUndefined();
+  });
+
+  it('does not roll a newer member change back when an earlier get finishes late', async () => {
+    let finish!: (detail: GroupDetail) => void;
+    const slow = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn(async () => makeDetail()).mockResolvedValueOnce(makeDetail()).mockReturnValueOnce(slow);
+    const controller = new GroupAdminController({
+      api: {
+        getGroup,
+        createGroup: vi.fn(),
+        addMember: vi.fn(),
+        removeMember: async () => ({
+          conversationId: GROUP_ID, entryId: 'removal', members: makeDetail().members.slice(0, 1),
+        }),
+      },
+    });
+    await controller.loadMembers(GROUP_ID);
+    const refresh = controller.loadMembers(GROUP_ID);
+    await controller.removeMember(GROUP_ID, WORKER_ID);
+    finish(makeDetail());
+    await refresh;
+    const state = controller.getSnapshot();
+    expect(state.groups[GROUP_ID]?.detail?.members.map(row => row.memberId)).toEqual([OWNER]);
+    expect(state.memberCountOverrides[GROUP_ID]).toBe(1);
+    expect(getGroup).toHaveBeenCalledTimes(2);
+  });
+
   it('issues exactly one port call per action and updates members from mutation response without re-reading getGroup', async () => {
     const counts = { create: 0, get: 0, add: 0, remove: 0 };
     const memberCallbacks: Array<[string, number]> = [];

@@ -36,9 +36,9 @@ def create_org_space(ports, node: str, *, prefix: str, actor: str) -> str:
         raise AssertionError(f"{node} org create returned no space id: {created}")
     if created.get("tailnetInitialized") is not True or created.get("devicePublished") is not True:
         raise AssertionError(f"{node} org creation did not initialize and publish its real device: {created}")
-    ports.exec_json(node, "org", "acl", "grant", name, actor)
+    ports.exec_json(node, "org", "acl", "grant", created["org"], actor)
     _ORG_SPACES[node] = space_id
-    ports._ORG_NAMES[space_id] = name
+    ports._ORG_NAMES[space_id] = created["org"]
     return space_id
 
 def invite_org_owner(ports, node: str, space_id: str, owner: str) -> None:

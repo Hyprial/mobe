@@ -230,3 +230,207 @@ def test_a_message_from_the_owner_to_the_owner_is_recorded_and_acked(
         ("inbox", recipient, recipient), ("sender_copies", recipient, recipient),
     }
     assert app._inbox.pending_messages(recipient) == ()
+
+
+REMOTE_USER = "user:u.ou_" + "c" * 32
+REMOTE_DEVICE = "d." + "d" * 32
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_remote_user_reply_returns_to_question_device(golden_daemon, monkeypatch, late):
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch, user_agent=True)
+    app = booted.app
+    network = booted.daemon.transport
+    network.set_online(REMOTE_DEVICE, not late)
+    question = InboxMessage(
+        message_id="from-another-user", conversation_id="remote-question",
+        sender=REMOTE_USER, recipient=ALPHA, payload=b'{"message":"ready?"}',
+        intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+        created_at_ms=time.time_ns() // 1_000_000, origin_node=REMOTE_DEVICE,
+    )
+    app._inbox.receive(question)
+    expected = reply_message_id(question.message_id)
+    network.confirm_direct(expected)
+    answer = _reply(app, question.message_id)
+    assert answer["acknowledged"] is True
+    assert answer["queued"] is late
+    assert not app._inbox.pending_messages(ALPHA)
+    assert not app._inbox.pending_messages(REMOTE_USER)
+    assert not booted.daemon.user_delivery.requests
+    if late:
+        pending, = app._inbox.outbox_items()
+        assert pending.message.recipient == REMOTE_USER
+        assert pending.message.conversation_id == question.conversation_id
+        assert json.loads(pending.message.payload)["replyTo"] == question.message_id
+        network.set_online(REMOTE_DEVICE, True)
+        app._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    assert expected not in _outbox_ids(app)
+    assert network.delivered.count(expected) == 1
+
+@pytest.mark.parametrize("replacement", [False, True])
+def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
+    golden_daemon, monkeypatch, replacement,
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from mobe.core.domain.cells.actor.contracts import CellActorState
+    from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
+    from tests.support.golden.app import BETA
+    from tests.support.members import bring_member_online
+
+    booted = boot_with_bound_owner(golden_daemon, monkeypatch)
+    app = booted.app
+    agent = app.agents.require("alpha")
+    current = CellActorSnapshot(
+        cell_id=agent.cell_id, epoch="current", revision=1, effective_revision=1,
+        state=CellActorState.ACTIVE, entry_member="first",
+    )
+    registry = SimpleNamespace(detach=lambda: None, snapshot=lambda cell: current if cell == agent.cell_id else None)
+    monkeypatch.setattr(app, "_cell_actor_registry", registry, raising=False)
+    members = {
+        name: bring_member_online(
+            app, "alpha", f"ref-{name}", harness="pi", member=name, headless=True, create=False,
+        )
+        for name in ("first", "second")
+    }
+
+    def reply(name, message_id):
+        return app.handle("message.reply", {
+            "from": members[name], "sessionRef": f"ref-{name}",
+            "messageId": message_id, "message": "entry answer", "summary": "answer",
+        })
+
+    def refuse(name, message_id):
+        with pytest.raises(DaemonRequestError) as exc:
+            reply(name, message_id)
+        assert exc.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+
+    question = operator_send(app, ALPHA, "question", sender=BOUND_TARGET)
+    question_id = question["messageId"]
+    original, = app._inbox.pending_messages(ALPHA)
+    for item in (
+        replace(original, message_id="different", conversation_id="another", idempotency_key="other"),
+        replace(original, message_id="foreign", recipient=BETA, idempotency_key="foreign"),
+        replace(original, message_id="peer", sender=REMOTE_USER, idempotency_key="peer"),
+    ):
+        assert app._inbox.receive(item).accepted
+
+    active = {"first": (question_id,), "second": ()}
+
+    def deliveries(cell, member, ref):
+        assert (cell, ref) == (agent.cell_id, f"ref-{member}")
+        return active[member]
+
+    monkeypatch.setattr(app._harnesses, "active_delivery_ids", deliveries, raising=False)
+    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({question_id}), raising=False)
+    entry = "first"
+    refuse("second", question_id)
+    with pytest.raises(DaemonRequestError) as superseded:
+        _reply(app, question_id)
+    assert superseded.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    if replacement:
+        def switch_entry(*args):
+            nonlocal current
+            current = replace(current, entry_member="second", revision=2, effective_revision=2)
+            return deliveries(*args)
+
+        with monkeypatch.context() as scope:
+            scope.setattr(app._harnesses, "active_delivery_ids", switch_entry)
+            refuse("first", question_id)
+        entry = "second"
+        refuse("second", question_id)
+        followup = operator_send(app, ALPHA, "followup", sender=BOUND_TARGET)["messageId"]
+        active["second"] = (followup,)
+        refuse("first", question_id)
+        assert reply("second", followup)["acknowledged"]
+        assert followup not in {item.message_id for item in app._inbox.pending_messages(ALPHA)}
+
+    later = operator_send(app, ALPHA, "later", sender=BOUND_TARGET)["messageId"]
+    for other in ("different", "foreign", "peer", later):
+        refuse(entry, other)
+    assert app._consumer_read_keys(members[entry]) == (members[entry],)
+    assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {question_id, "different", "peer"}
+    answer = reply(entry, question_id)
+    assert answer["replied"] and answer["acknowledged"]
+    active[entry] = ()
+    assert reply(entry, question_id)["replyMessageId"] == answer["replyMessageId"]
+    conflict = app.handle("message.reply", {
+        "from": members[entry], "sessionRef": f"ref-{entry}",
+        "messageId": question_id, "message": "changed", "summary": "answer",
+    })
+    assert conflict["code"] == "REPLY_ALREADY_SUBMITTED"
+    sent, = (item for item in app._inbox.pending_messages(BOUND_TARGET)
+             if item.message_id == answer["replyMessageId"])
+    assert (sent.sender, sent.recipient, sent.conversation_id) == (ALPHA, BOUND_TARGET, original.conversation_id)
+    assert json.loads(sent.payload)["replyTo"] == question_id
+    assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {"different", "peer"}
+    assert [m.message_id for m in app._inbox.pending_messages(BETA)] == [booted.control, "foreign"]
+    personal = replace(original, recipient=members["first"], message_id="personal", idempotency_key="private")
+    assert app._inbox.receive(personal).accepted
+    active[entry] = ("personal",)
+    if replacement:
+        refuse(entry, "personal")
+    else:
+        assert reply(entry, "personal")["acknowledged"]
+    settle(booted)
+    assert record_ends(app, sent.message_id) == {
+        ("inbox", ALPHA, BOUND_TARGET), ("sender_copies", ALPHA, BOUND_TARGET),
+    }
+
+
+@pytest.mark.parametrize("entry", ["alpha", "reviewer"])
+def test_registered_cell_reply_preserves_device_return_and_refuses_another_conversation(
+    golden_daemon, monkeypatch, entry,
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from mobe.core.domain.cells.actor.contracts import CellActorState
+    from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
+    from tests.support.members import bring_member_online
+
+    daemon = golden_daemon(bound_owner=True, id_form=True)
+    app = daemon.app
+    agent = app.agents.require("alpha")
+    assert agent.uri.endswith(agent.agent_id)
+    actor = bring_member_online(
+        app, "alpha", "ref", harness="claude", member=entry, headless=True, create=False,
+    )
+    current = CellActorSnapshot(
+        cell_id=agent.cell_id, epoch="current", revision=1, effective_revision=1,
+        state=CellActorState.ACTIVE, entry_member=agent.uri if entry == "alpha" else entry,
+    )
+    registry = SimpleNamespace(detach=lambda: None, snapshot=lambda cell: current)
+    monkeypatch.setattr(app, "_cell_actor_registry", registry, raising=False)
+    original = InboxMessage(
+        message_id="remote", conversation_id="remote-question", sender=REMOTE_USER,
+        recipient=agent.uri, payload=b'{"message":"ready?"}', intent="request",
+        lifecycle=DeliveryLifecycle.DURABLE_SERVICE, created_at_ms=time.time_ns() // 1_000_000,
+        origin_node=REMOTE_DEVICE,
+    )
+    assert app._inbox.receive(original).accepted
+    assert app._inbox.receive(replace(original, message_id="other", conversation_id="another")).accepted
+    active = ("remote",)
+    monkeypatch.setattr(app._harnesses, "active_delivery_ids", lambda *args: active, raising=False)
+    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({"remote", "other"}), raising=False)
+
+    def reply(message_id):
+        return app.handle("message.reply", {
+            "from": actor, "sessionRef": "ref", "messageId": message_id,
+            "message": "answer", "summary": "answer",
+        })
+
+    with pytest.raises(DaemonRequestError) as exc:
+        reply("other")
+    assert exc.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    daemon.transport.set_online(REMOTE_DEVICE, False)
+    result = reply("remote")
+    assert result["acknowledged"] and result["queued"]
+    active = ()
+    assert reply("remote") == result
+    pending, = app._inbox.outbox_items()
+    assert pending.message.sender == agent.uri
+    assert pending.message.recipient == REMOTE_USER
+    assert pending.message.reply_device == REMOTE_DEVICE
+    assert [item.message_id for item in app._inbox.pending_messages(agent.uri)] == ["other"]

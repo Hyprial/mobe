@@ -117,7 +117,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
 function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null): RawSession {
   const [snapshot, setSnapshot] = useState(unknown);
   const source = useRef(actions);
-  const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>(null);
+  const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>('read');
   const [statusLoaded, setStatusLoaded] = useState(false);
   const [logoutState, setLogoutState] = useState<AccountLogoutResult | null>(null);
   const [progress, setProgress] = useState<AccountProgress | null>(null);
@@ -170,14 +170,25 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     let disposed = false;
     const id = generation.current;
     const pending = snapshot.pendingLogin;
-    void actions.readLoginOperation(pending.operationId).then(account => {
+    const read = actions.readLoginOperation;
+    let timer: number | undefined;
+    const refresh = async () => {
+      if (disposed || id !== generation.current) return;
+      const account = await read(pending.operationId).catch(() => null);
+      if (!account) return;
       if (disposed || id !== generation.current) return;
       setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
         account, device: previous.device,
         ...(['unknown', 'unavailable'].includes(account.status) ? { pendingLogin: pending } : {}),
       });
-    }).catch(() => undefined);
-    return () => { disposed = true; };
+      const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
+      if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {
+        const delay = Math.min(authorization.interval * 1000, authorization.expiresAt - Date.now());
+        if (delay > 0) timer = window.setTimeout(refresh, delay);
+      }
+    };
+    void refresh();
+    return () => { disposed = true; window.clearTimeout(timer); };
   }, [actions, shared !== null, snapshot.pendingLogin]);
 
   async function run(kind: 'login' | 'device' | 'read'): Promise<Refusal | null> {
@@ -285,7 +296,9 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     let refusal: Refusal | null = null;
     try {
       if (!actions.cancelAccount) throw new Error('CANCEL_UNAVAILABLE');
-      const result = await actions.cancelAccount();
+      const result = snapshot.pendingLogin
+        ? await actions.cancelAccount(snapshot.pendingLogin.operationId)
+        : await actions.cancelAccount();
       if (result.refusal) refusal = { subject: '取消授权', detail: result.refusal };
       let next: AccountSnapshot | undefined;
       try { next = await actions.getAccountState?.(); }

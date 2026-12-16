@@ -142,7 +142,7 @@ def _find_org_space(fs: Any, org: str) -> Any | None:
     except ValueError:
         return None
     try:
-        spaces = [space for space in fs.spaces() if space.name == target]
+        spaces = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == target]
     except (OrgFsError, ValueError):
         return None
     return spaces[0] if len(spaces) == 1 else None
@@ -208,7 +208,7 @@ def list_live_org_names(app: Any) -> list[str]:
     for space in spaces:
         if not _is_org_space_name(space.name):
             continue
-        org = org_from_space_name(space.name)
+        org = org_from_space_name(space.name, space_id=space.space_id)
         if org is None or org in left or _org_meta_deleted(fs, space.space_id):
             continue
         orgs.append(org)
@@ -816,7 +816,7 @@ def read_org_roster(
         if fs is None:
             raise OrgFsError("unknown-space")
         name = org_space_name(org)
-        named = [space for space in fs.spaces() if space.name == name]
+        named = [space for space in fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
         if space_id is None and (
             not named or (len(named) == 1 and _org_meta_deleted(fs, named[0].space_id))
         ):

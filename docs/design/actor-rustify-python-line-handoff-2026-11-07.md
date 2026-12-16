@@ -1,5 +1,7 @@
 # actor-rustify Python 替换线 handoff
 
+> **状态**　[早期 actor 替换线的 release 搬运安排](../reference/decisions.md#d-actor-plan)。原 release 分支搬运安排已失效。
+
 状态：2026-11-08 已核对并同步，可交给独立 session 施工。WIP PR #2541 的 base 为 `dev`，保持 WIP，不作为一次全量合并的实施 PR。
 
 **新 session 从 [actor-rustify-p2-session-prompt-2026-11-08.md](actor-rustify-p2-session-prompt-2026-11-08.md) 开始。** 本文记录当前基线、完整范围和批次依赖；早期 release 分支与搬运方案已被现状取代。

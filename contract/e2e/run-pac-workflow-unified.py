@@ -160,9 +160,9 @@ def main():
         )
         daemon.command("agent", "create", "--name", "org-anchor", "--json")
         org = f"group-pac-unified-{uuid4().hex[:8]}"
-        daemon.command(
+        org = daemon.command(
             "org", "create", org, "--json", exits=(0, 1)
-        )
+        )["org"]
         daemon.command("org", "acl", "grant", org, "org-anchor", "--json")
         path = root / "workflow.yaml"
         path.write_text("""version: 2

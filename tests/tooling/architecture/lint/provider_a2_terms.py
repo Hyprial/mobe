@@ -52,7 +52,9 @@ _ACCOUNT_TERMS = {
     ),
     f"{_CATALOG}/migration.py": (
         "'user.provider.catalog',",
+        "'user.provider.models',",
         "'user.provider.setEnabled',",
+        "'user.provider.update',",
         *(f"'user.provider.login.{action}'," for action in ("status", "callback", "cancel")),
     ),
     f"{_CATALOG}/registry.py": (
@@ -60,8 +62,10 @@ _ACCOUNT_TERMS = {
         'from .provider_accounts.examples import EXAMPLES as ACCOUNT_EXAMPLES',
     ),
     _ACCOUNT_REQUESTS: (
-        '"user.provider.catalog": (obj({}), CATALOG),',
+        '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),',
+        '"user.provider.models": (PICKER, MODEL_CHOICES),',
         '"user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),',
+        '"user.provider.update": (UPDATE, UPDATE_RESULT),',
         '"managed_provider": (',
         '"user.provider.login": (',
         '"user.provider.logout": (TARGET, REMOVED),',
@@ -87,8 +91,8 @@ A2_PROVIDER_CASES = (
     (_BINDING_SERVICE, "gateway = GatewayModels(app.model_provider, supports)", True),
     (_BINDING_SERVICE, "gateway = GatewayModels(app.model_provider, supports); provider = harness", False),
     (APP_APPLICATION, "gateway = GatewayModels(app.model_provider, supports)", False),
-    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({}), CATALOG),', True),
-    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({}), CATALOG), provider', False),
+    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),', True),
+    (_ACCOUNT_REQUESTS, '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG), provider', False),
     (_ACCOUNT_REQUESTS, 'accounts = app.provider_accounts', True),
     (_ACCOUNT_REQUESTS, 'accounts = app.provider_accounts; provider = harness', False),
     (_ACCOUNT_EXAMPLES, 'accounts = app.provider_accounts', False),

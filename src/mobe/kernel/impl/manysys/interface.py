@@ -50,7 +50,6 @@ from mobe.kernel.impl.manysys.ipc import (
     peer_process_id,
 )
 from mobe.kernel.impl.manysys.process import (
-    GUEST_WORKER_STATE,
     ManagedHarnessProcess,
     OwnedProcessGroup,
     PROCESS_FORCE_KILL_SECONDS,
@@ -63,6 +62,7 @@ from mobe.kernel.impl.manysys.process import (
     create_owned_process_group,
     darwin_group_has_live_members,
     darwin_process_start_time,
+    desktop_shell_pid,
     executable_filename,
     file_modes_are_significant,
     user_service_manager,
@@ -92,6 +92,7 @@ from mobe.kernel.impl.manysys.process import (
     terminate_process_tree,
     unregister_macos_app_bundle,
     windows_process_identity,
+    windows_process_image_path,
 )
 from mobe.kernel.impl.manysys.signals import (
     STDIN_SHUTDOWN_LINE,
@@ -104,7 +105,6 @@ local_ipc_peer_pid = peer_process_id
 
 __all__ = [
     "FileLockBusy",
-    "GUEST_WORKER_STATE",
     "LocalIpcBackend",
     "LocalIpcListener",
     "LocalIpcPeer",
@@ -131,6 +131,7 @@ __all__ = [
     "current_uid",
     "darwin_group_has_live_members",
     "darwin_process_start_time",
+    "desktop_shell_pid",
     "deliver_main_termination",
     "executable_filename",
     "file_modes_are_significant",
@@ -188,5 +189,6 @@ __all__ = [
     "unlink_directory_link",
     "unlock",
     "windows_process_identity",
+    "windows_process_image_path",
     "write_private_file_atomic",
 ]

@@ -89,7 +89,7 @@ def harness() -> Iterator[IsolatedHarness]:
         value.start_daemon()
         # The real link gate needs an org directory. The explicit membership
         # double lets org.create initialize its authority before creating links.
-        value.ipc("org.create", {"org": "group-links-pi-headless"})
+        value.ipc("org.create", {"name": "Headless links", "spaceId": "8c909cf2-bccb-4380-9901-10d0e659b393"})
         yield value
     finally:
         try:

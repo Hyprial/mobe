@@ -1,5 +1,7 @@
 # C00 command-to-daemon mapping
 
+> **状态**　[跨用户的 agent host-invite 创建与写入](../../reference/decisions.md#d-host-invite)。旧邀请命令已退役，方法和命令表是当期快照。
+
 This document records the C00 inventory at the revision cited below. For the active CLI, use the [generated command inventory](../../reference/cli-command-inventory.json). The machine-readable mapping is [c00-command-mapping.json](c00-command-mapping.json), generated from the committed `docs/reference/cli-command-inventory.json` and the registered Typer command tree.
 
 The C00 snapshot contains 218 executable entries, with 214 visible entries, 4 hidden entries, 214 leaves, and 4 executable groups. It has 23 source families. Its SHA-256 is `e1ab379debd02ac9baae22b07cad19fd031d9d9e9e92446ec784aeb19fee9d41`.

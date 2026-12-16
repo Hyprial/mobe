@@ -18,7 +18,9 @@ import json
 import sqlite3
 from dataclasses import dataclass
 
-from mobe.kernel import reply_message_id
+from mobe.kernel import is_device_id_segment, is_group_id_segment, parse_agent_uri, reply_message_id
+
+from .contracts.api import DeliveryLifecycle, InboxMessage
 
 from .send_lookup import key_lookup_send
 
@@ -89,6 +91,34 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
             raise ValueError("duplicate message field")
         result[key] = value
     return result
+
+
+def matches_original_send(connection: sqlite3.Connection, message: InboxMessage) -> bool:
+    """Only a durable, exact reverse of a local send may return via the device endpoint."""
+    sender = parse_agent_uri(message.sender)
+    if (
+        message.intent != "reply" or message.lifecycle != DeliveryLifecycle.DURABLE_SERVICE
+        or is_group_id_segment(message.conversation_id) or sender is None
+        or not is_device_id_segment(sender[1]) or message.origin_node != sender[1]
+    ):
+        return False
+    try:
+        body = json.loads(message.payload, object_pairs_hook=_unique_object)
+    except (ValueError, RecursionError):
+        return False
+    original = body.get("replyTo") if isinstance(body, dict) else None
+    if (
+        not isinstance(original, str) or not original.strip()
+        or message.idempotency_key != f"reply:{original}"
+        or message.message_id != reply_message_id(original)
+    ):
+        return False
+    return connection.execute(
+        """SELECT 1 FROM sender_copies WHERE message_id=? AND sender=? AND recipient=?
+           AND conversation_id=? AND lifecycle=?""",
+        (original, message.recipient, message.sender, message.conversation_id,
+         DeliveryLifecycle.DURABLE_SERVICE.value),
+    ).fetchone() is not None
 
 
 def correlated_reply(

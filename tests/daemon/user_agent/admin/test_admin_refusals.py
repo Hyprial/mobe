@@ -156,7 +156,8 @@ OTHER_NOT_A_TARGET = frozenset({
     "identity.whoami", "management.adapter.remove.preview",
     "message.member_delivery.retry", "message.pending.batch", "message.query",
     "message.send", "message.send.key_lookup", "message.send.lookup", "message.status",
-    "network.expose", "org.acl.ls", "org.acl.revoke", "orgfs.checkout", "orgfs.create", "orgfs.export",
+    "network.expose", "org.acl.ls", "org.acl.revoke", "org.create", "org.rename",
+    "orgfs.checkout", "orgfs.create", "orgfs.export",
     "orgfs.import", "orgfs.invite", "orgfs.join", "orgfs.ls",
     "orgfs.members", "orgfs.mkdir", "orgfs.move", "orgfs.read", "orgfs.remove",
     "orgfs.remove_member", "orgfs.resolve", "orgfs.restore",
@@ -164,7 +165,7 @@ OTHER_NOT_A_TARGET = frozenset({
     "orgfs.trash", "orgfs.watch", "orgfs.write", "progress.list",
     "routine.audit", "routine.list", "routine.pause", "routine.plan", "routine.resume",
     "routine.status", "service.connect", "service.disconnect", "service.grant", "service.guide",
-    "targets", "userKey.sign", "workflow.history.list",
+    "targets", "user.provider.update", "userKey.sign", "workflow.history.list",
     "workflow.list", "workflow.node.context",
     "down",
     "message.ack", "message.pending.list",
@@ -183,7 +184,9 @@ ALLOWED_TARGETS = {
 """``OTHER_NOT_A_TARGET`` methods that do name an agent and are allowed on purpose."""
 _TARGET_KEYS = frozenset({"agent", "actor", "name", "target", "owner", "to", "recipient"})
 _TARGET_SUFFIX = re.compile(r"(?:Agent|Actor|Uri|URI)$")
-DEEP_PARAMS: dict[tuple[str, str], str] = {}
+DEEP_PARAMS: dict[tuple[str, str], str] = {
+    ("user.provider.update", "settings.preferences[].name"): "Display name of a model identified by provider and model ID.",
+}
 """Params the depth/name widening matched beyond the top-level six, and why each is fine."""
 
 

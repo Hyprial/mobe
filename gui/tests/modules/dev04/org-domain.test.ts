@@ -47,11 +47,12 @@ function fixture(initial = ownerSnapshot()): { store: OrgStore; gateway: OrgGate
 }
 
 describe('组织领域：校验与选择器', () => {
-  it('组织名按 B1 就地校验', () => {
+  it('组织名按人读文本就地校验', () => {
     expect(validateOrgName('')).toBe('请填写组织名称');
-    expect(validateOrgName('Team A')).toBe('只能使用小写字母、数字和连字符');
-    expect(validateOrgName('a'.repeat(58))).toBe('最长 57 个字符');
-    expect(validateOrgName('team-acl')).toBe('不能以 -acl 结尾');
+    expect(validateOrgName('bad\nname')).toBe('不能包含控制字符');
+    expect(validateOrgName('Team A')).toBeNull();
+    expect(validateOrgName('研发 / group-team-acl')).toBeNull();
+    expect(validateOrgName('a'.repeat(80))).toBeNull();
     expect(validateOrgName('  team-1 ')).toBeNull();
   });
 

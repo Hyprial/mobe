@@ -460,3 +460,13 @@ def test_sub_org_rejects_own_directory_space_as_tailnet() -> None:
     with pytest.raises(CellError) as raised:
         encode(cell)
     assert raised.value.code == "invalid-cell"
+
+
+def test_uuid_directory_scope_must_match_the_cell_binding() -> None:
+    other = "group-11111111-1111-4111-8111-111111111111"
+    cell = _valid_org_cell(
+        scope=CellScope.of_org(other),
+        params=_valid_org_params(**{"org.name": other}),
+    )
+    with pytest.raises(CellError):
+        to_document(cell)

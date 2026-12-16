@@ -11,8 +11,8 @@ pub(crate) mod receipt;
 mod seed;
 
 pub use process::{
-    prepare_gui, BootstrapConfig, BootstrapError, ChildProcessRunner, ProcessError, ProcessOutput,
-    ProcessRequest, ProcessRunner,
+    initialize_bundled_home, prepare_gui, BootstrapConfig, BootstrapError, ChildProcessRunner,
+    ProcessError, ProcessOutput, ProcessRequest, ProcessRunner,
 };
 
 #[cfg(target_os = "macos")]

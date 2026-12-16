@@ -13,11 +13,13 @@
  * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNotifyUnavailable } from '../../../../components/notifications';
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
 import { resolveViewedOrgId } from '../domain/selectors';
 import { useJoinOrCreate, type OrgEntryShell } from '../entry/use-org-entry-controller';
-import type { OrgTab } from '../../../../state/routes';
+import type { OrgManageTab, OrgTab } from '../../../../state/routes';
 import { orgOverviewModel, type OrgOverviewModel } from './org-overview-view-model';
 
 export interface OrgOverviewRoute {
@@ -39,7 +41,7 @@ export interface OrgOverviewController {
   readonly onGenerateInvite?: () => void;
   readonly onCloseInvite: () => void;
   readonly onManage?: () => void;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRequestJoin?: () => void;
@@ -60,19 +62,33 @@ export interface ViewedOrgDetail {
   readonly retry: () => void;
 }
 
-/** Resolves the viewed organisation and reads its detail once; shared by the overview and manage pages. */
-export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, routeOrgId: string | undefined): ViewedOrgDetail {
+export function useViewedOrgDetail(
+  shell: Pick<OrgEntryShell, 'currentOrgId'>,
+  routeOrgId: string | undefined,
+  tab?: OrgTab | OrgManageTab,
+): ViewedOrgDetail {
   const { snapshot, gateway } = useOrgDomain();
   const viewedId = routeOrgId ?? resolveViewedOrgId(shell.currentOrgId, snapshot);
   const listed = viewedId !== null && snapshot.orgs?.some((org) => org.id === viewedId) === true;
   const loaded = viewedId !== null && snapshot.details[viewedId] !== undefined;
   const scope = useMemo(() => ({ gateway, viewedId, listed }), [gateway, viewedId, listed]);
   const request = useRef<{ readonly scope: typeof scope } | null>(null);
+  const visit = useRef<{ scope: typeof scope; tab: typeof tab } | null>(null);
   const [failure, setFailure] = useState<{ readonly scope: typeof scope; readonly message: string } | null>(null);
 
   useEffect(() => () => {
     request.current = null;
   }, [scope]);
+
+  useEffect(() => {
+    if (visit.current?.scope === scope && visit.current.tab === tab) return;
+    if (listed && loaded && snapshot.status === 'loading') return;
+    visit.current = { scope, tab };
+    if (!listed || !loaded || viewedId === null || snapshot.status !== 'ready') return;
+    if (tab === 'overview' || tab === 'members' || tab === 'machines' || tab === 'roster') {
+      void gateway.refresh(viewedId);
+    }
+  }, [gateway, listed, loaded, scope, snapshot.status, tab, viewedId]);
 
   const load = (orgId: string) => {
     const attempt = { scope };
@@ -102,6 +118,19 @@ export function useViewedOrgDetail(shell: Pick<OrgEntryShell, 'currentOrgId'>, r
   };
 }
 
+export function useMemberChat(shell: OrgEntryShell, { viewedId, retry, detailError }: ViewedOrgDetail) {
+  const { snapshot } = useOrgDomain();
+  const unavailable = useNotifyUnavailable();
+  return (targetUri: string | undefined) => {
+    if (!viewedId || snapshot.status !== 'ready' || detailError || !isCanonicalUserUri(targetUri)) {
+      unavailable('成员私聊');
+      retry();
+      return;
+    }
+    shell.navigate({ page: 'chat', targetUri, orgId: viewedId });
+  };
+}
+
 export function useOrgOverview(
   shell: OrgEntryShell,
   route: OrgOverviewRoute,
@@ -110,7 +139,9 @@ export function useOrgOverview(
 ): OrgOverviewController {
   const domain = useOrgDomain();
   const { snapshot } = domain;
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
+  const { viewedId, detailError, retry } = viewed;
+  const openMemberChat = useMemberChat(shell, viewed);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const model = orgOverviewModel({
@@ -143,7 +174,10 @@ export function useOrgOverview(
     onManage: owner && access.manage && model.org
       ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
       : undefined,
-    onMessage: access.chat ? (targetUri) => shell.navigate({ page: 'chat', targetUri }) : undefined,
+    onMessage: access.chat ? (targetUri) => {
+      if (targetUri?.startsWith('agent:')) shell.navigate({ page: 'chat', targetUri });
+      else openMemberChat(targetUri);
+    } : undefined,
     onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
     onJoinOrCreate: joinOrCreate,
     onRequestJoin: domain.gateway.requestJoin && domain.refusal('requestJoin') === null

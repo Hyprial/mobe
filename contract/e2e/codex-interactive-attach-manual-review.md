@@ -148,7 +148,7 @@ uv run python contract/e2e/run-tui-attach-manual.py \
 
 The Claude leg is real: it starts the branch's mobe through `uv run`, uses a
 short `/tmp` mobe home with ambient daemon/socket/Zenoh variables removed,
-asserts `channelConfirmed`, sends one marked message, and prints a
+checks the interactive member’s turn-boundary coverage, sends one marked message, and prints a
 `MANUAL_ACTION` for the TUI observation. For self-testing its isolated trust
 and Channel prompts can be approved with:
 

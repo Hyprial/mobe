@@ -133,16 +133,12 @@ def test_service_group_and_daemon_status_have_distinct_root_semantics(
     assert "daemon" not in retired.stdout
 
 
-def test_agent_runtime_tools_stay_hidden_and_the_old_move_commands_are_gone():
+def test_agent_runtime_tools_stay_hidden_and_teleport_is_public():
     from typer.main import get_command
 
     from mobe.cli.runtime import entry
 
     root = get_command(entry.app)
-    assert "transfer" not in root.commands
-    assert "transfer-runtime" not in root.commands
     agent = root.commands["agent"]
-    assert "move" not in agent.commands
-    assert "transfer" not in agent.commands
     assert "runtime" not in agent.commands
     assert agent.commands["teleport"].hidden is not True

@@ -5,8 +5,8 @@
  *   `data-org-section="<tab>"` for the browser helpers.
  * - With no organisation the page shows its own empty state with 加入或创建组织 (S#22 lands here, not on a toast).
  *   A route organisation that is not in the list says so instead of showing another one.
- * - The title is the organisation's square avatar, its name and 「OrgFS 空间 · /<path>」; 邀请成员 sits in the
- *   header for an owner who may invite.
+ * - The title is the organisation's square avatar and display name, without the internal org path; 邀请成员 sits
+ *   in the header for an owner who may invite.
  */
 import type { ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
@@ -31,8 +31,7 @@ function Title({ org }: { readonly org: OverviewOrg }) {
     <div className="org-overview__title">
       <Avatar subject={{ kind: 'org', name: org.name }} size={40} decorative />
       <div className="org-overview__title-text">
-        <h1 className="org-overview__name">{org.name}</h1>
-        <p className="org-overview__path">{`OrgFS 空间 · ${org.path}`}</p>
+        <h1 className="org-overview__name ui-truncate" title={org.name}>{org.name}</h1>
       </div>
     </div>
   );

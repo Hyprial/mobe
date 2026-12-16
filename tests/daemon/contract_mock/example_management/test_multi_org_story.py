@@ -53,8 +53,8 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
 )
 from tests.support.tailnet_membership import FakeMembershipSidecar
 
-ROOT = "group-mobe-dev"
-SUB_ORG = "group-mobe-design"
+ROOT = 'group-12345678-1234-4234-8234-123456789abc'
+SUB_ORG = 'group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b'
 STORY = {
     "org.list": "multi-org-with-sub-org",
     "org.create": "sub-org-created",
@@ -115,10 +115,10 @@ def test_the_identifiers_agree_across_the_story() -> None:
     assert rows[SUB_ORG]["tailnetId"] == rows[ROOT]["spaceId"] == created["result"]["tailnetId"]
     assert created["result"]["parentSpaceId"] == rows[ROOT]["spaceId"]
     assert rows[SUB_ORG]["authorityDevice"] == rows[ROOT]["authorityDevice"]
-    assert "parent" not in rows[ROOT] and "parent" not in rows["group-acme-lab"]
+    assert "parent" not in rows[ROOT] and "parent" not in rows['group-33345678-1234-4234-8234-123456789abc']
     assert [row["role"] for row in rows.values()].count("member") == 1
     assert rows[SUB_ORG]["spaceId"] == created["result"]["spaceId"] == members["params"]["spaceId"]
-    assert created["params"]["org"] == SUB_ORG == network["params"]["org"]
+    assert created["params"]["spaceId"] == rows[SUB_ORG]["spaceId"] and created["result"]["org"] == SUB_ORG == network["params"]["org"]
     assert network["result"]["orgs"] == list(rows)
     assert {name: len(devices) for name, devices in network["result"]["directory"].items()} == {
         name: row["devices"] for name, row in rows.items()
@@ -145,7 +145,7 @@ def test_the_parented_create_and_the_listed_rows_are_real_producer_output(tmp_pa
         device_uid=ALICE_DEVICE_UID, sidecar=sidecar,
     )
     try:
-        root = ipc_org_create(app, {"org": ROOT})
+        root = ipc_org_create(app, {"name": 'mobe dev', "spaceId": '12345678-1234-4234-8234-123456789abc'})
         created = ipc_org_create(app, created_case["params"])
         for_app(app).use(org=ROOT, clear=False)
         listed = for_app(app).listing()
@@ -190,7 +190,7 @@ def test_the_sub_org_network_example_is_the_real_projection(tmp_path) -> None:
     spaces = {
         row["org"]: row["spaceId"] for row in _story("org.list")["result"]["orgs"]
     }
-    devices = {"group-acme-lab": [alice, carol], SUB_ORG: [alice, bob], ROOT: [alice, bob]}
+    devices = {'group-33345678-1234-4234-8234-123456789abc': [alice, carol], SUB_ORG: [alice, bob], ROOT: [alice, bob]}
     fs = SimpleNamespace(
         spaces=lambda: tuple(SimpleNamespace(name=name, space_id=space) for name, space in spaces.items()),
         read_text=lambda space_id, path: json.dumps({"acceptRequests": space_id == spaces[ROOT]}),

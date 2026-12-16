@@ -197,7 +197,7 @@ import factory from "./pi_mobe.ts";
 
 const tools = {};
 const pi = { registerTool(def) { tools[def.name] = def; } };
-factory(pi);
+factory(pi, process.env.TEST_PI_ATTACHED ? { result() {}, rejection() {} } : undefined);
 
 const [toolName, argsJson] = process.argv.slice(2);
 const tool = tools[toolName];
@@ -272,10 +272,44 @@ def test_extension_registers_the_harness_toolset(rig) -> None:  # type: ignore[n
         "harness_read",
         "harness_read_body",
         "harness_reply",
+        "harness_route",
         "harness_send",
         "harness_targets",
         "harness_whoami",
     }
+
+
+@pytest.mark.parametrize("env", [
+    {"TEST_PI_ATTACHED": "1"},
+    {"MOBE_WORKER_ACTOR": "", "MOBE_WORKER_SESSION_REF": ""},
+])
+def test_route_is_absent_outside_managed_headless_pi(rig, env):
+    daemon, invoke = rig
+    probe = invoke("__missing__", {}, env=env)
+    assert "harness_reply" in probe["have"]
+    assert "harness_route" not in probe["have"]
+    assert not daemon.frames
+
+
+@pytest.mark.parametrize("label", ["done", "ask"])
+def test_route_returns_a_typed_choice_without_sending_or_acknowledging(rig, label):
+    daemon, invoke = rig
+    args = {"label": label, "messageId": "one", "message": "next step"}
+    result = invoke("harness_route", args)
+    assert result["details"]["route"] == args
+    assert "isError" not in result
+    assert not daemon.frames
+
+
+@pytest.mark.parametrize("change", [
+    {"label": "user"}, {"messageId": ""}, {"message": " "},
+])
+def test_invalid_route_stays_local(rig, change):
+    daemon, invoke = rig
+    args = {"label": "ask", "messageId": "one", "message": "check"}
+    result = invoke("harness_route", {**args, **change})
+    assert result["isError"] is True
+    assert not daemon.frames
 
 
 def test_whoami_reports_the_worker_canonical_actor(rig) -> None:  # type: ignore[no-untyped-def]

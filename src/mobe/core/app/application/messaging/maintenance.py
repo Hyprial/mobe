@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from functools import partial
-from typing import Any, TYPE_CHECKING
+from typing import Any
 from mobe.kernel import AdmissionResult, HarnessLaunchSpec, runtime_cpu_counters
 from mobe.core.edge.api.ipc.ipc_stats import owner_budget_rows
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
@@ -24,9 +24,8 @@ from mobe.core.domain.messaging.inbox.contracts.api import InboxPruneItem
 from mobe.kernel import (
     parse_agent_uri,
 )
-from mobe.core.app.runtime  import ReconcileSummary
-if TYPE_CHECKING:
-    pass
+from mobe.core.app.runtime import ReconcileSummary
+from mobe.core.runtime.harness import HarnessFailureNotice
 
 from mobe.core.app.application.messaging.operator_alarm import harness_failure_report
 from mobe.core.app.application.messaging.delivery.wake import observe_user_request
@@ -405,13 +404,14 @@ class _MaintenanceMixin:
                 item=item,
                 items=[{"item": name, "ms": ms} for name, ms in top],
             )
-        report = getattr(self._harnesses, "status", None)
-        status = {row.get("id"): row for row in report()} if callable(report) else {}
-        for failed in getattr(outcome, "harness_failed", ()):
-            report = harness_failure_report(failed, status.get(failed, {}).get("error"))
-            self._log("error", "daemon", report.event, harness=failed, detail=report.detail)
+        for failure in getattr(outcome, "harness_failed", ()):
+            notice = failure if isinstance(failure, HarnessFailureNotice) else HarnessFailureNotice(failure)
+            key = notice.harness_id
+            report = harness_failure_report(key, notice.error)
+            self._log("error", "daemon", report.event, harness=key, detail=report.detail)
             self._raise_harness_failed_alarm(
-                failed,
+                key,
+                notice=notice,
                 kind=report.alarm_kind,
                 reason=report.reason,
                 text=report.text,
@@ -698,6 +698,7 @@ class _MaintenanceMixin:
         key: str,
         *,
         kind: str = "harness-failed",
+        notice: HarnessFailureNotice | None = None,
         reason: str | None = None,
         text: str | None = None,
     ) -> None:
@@ -748,6 +749,8 @@ class _MaintenanceMixin:
         if kind == "harness-failed":
             try:
                 harness = self._failed_harness_spec(key)
+                if notice is not None and harness is not None and not notice.matches(harness):
+                    harness = None
             except Exception:  # noqa: BLE001 - lookup failure must not cost the DM
                 harness = None
         try:
@@ -775,7 +778,7 @@ class _MaintenanceMixin:
         if store is None:
             return None
         for spec in store.load().harnesses:
-            if f"{spec.harness}:{spec.name}" == key:
+            if f"{spec.harness}:{spec.member or spec.name}" == key:
                 return spec
         return None
 

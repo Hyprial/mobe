@@ -1,5 +1,7 @@
 # LLM Agent 组织星型化与发送/确认风暴：问题定位报告（第一版）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-14
 - 作者：emergent-org-structure-refactor（Allen 直接授权的独立 agent）
 - 状态：问题定位与假设，供设计裁定；不是实施方案

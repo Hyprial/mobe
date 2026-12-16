@@ -23,7 +23,7 @@
 #   daemon env: the daemon env strips GEMINI_API_KEY so the OAuth legs cannot
 #   silently switch to the API-key auth path. Without a key the google leg is
 #   BLOCKED, never PASS.
-# - Evidence reuse: IsolatedDaemon, _runner_shared org bootstrapping, and the
+# - Evidence reuse: IsolatedDaemon and the
 #   uuid5("mobe:reply:<id>") native-reply discriminator come from
 #   run-resident-providers.py; ACP resume and permission evidence combine a
 #   transparent stdio wire-tap recording session/request_permission pairs with
@@ -98,7 +98,6 @@ from _mobe_resolution import (
     record_resolution,
     resolve_mobe,
 )
-from _runner_shared import org as _org
 
 
 def validate_core(
@@ -601,7 +600,6 @@ def main() -> int:
         nonce_b = f"AGYACP_NONCE_B_{uuid4().hex[:12]}"
         nonce_g = f"AGYACP_NONCE_G_{uuid4().hex[:12]}"
         daemon = IsolatedDaemon(resolution.path, root, "agyacp-agy-node")
-        daemon.use_test_org_registry()
         wiretap_bin, _audit_dir = install_acp_permission_wiretap(root, real_agy)
         daemon.env["PATH"] = os.pathsep.join([str(wiretap_bin), daemon.env.get("PATH", "")])
         (root / "tmp").mkdir(mode=0o700, exist_ok=True)
@@ -640,9 +638,8 @@ def main() -> int:
         ):
             try:
                 daemon.command("agent", "create", "--name", DRIVER, "--json")
-                _org.ensure_local_org(daemon, DRIVER, prefix="agy032")
             except (AssertionError, OSError, KeyError, subprocess.SubprocessError) as error:
-                report.add("FAIL", "preflight.isolated-daemon", f"driver/org setup failed: {error}")
+                report.add("FAIL", "preflight.isolated-daemon", f"driver setup failed: {error}")
                 report.block(ALL_PHASE_CHECKS, "isolated daemon setup failed")
             else:
                 report.add(

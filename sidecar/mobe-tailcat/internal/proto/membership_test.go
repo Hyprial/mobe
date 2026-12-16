@@ -2,7 +2,10 @@ package proto
 
 import (
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 )
 
 func TestDecisionCapabilities(t *testing.T) {
@@ -150,6 +153,53 @@ func TestV8BoundInviteAndMailboxContract(t *testing.T) {
 	for _, line := range invalidEvents {
 		if _, err := ParseEvent([]byte(line)); err == nil {
 			t.Fatalf("accepted invalid event %s", line)
+		}
+	}
+}
+
+func TestDMStdioOnly(t *testing.T) {
+	key := func(s string) string { return "nodekey:" + strings.Repeat(s, 32) }
+	scope := `"tailnetId":"tn","spaceId":"org","revision":"r1","tailnetRevision":1,"purpose":"body","peerDeviceId":"b","selfMasterPublic":"` + key("11") + `","selfServerPublic":"` + key("22") + `","peerMasterPublic":"` + key("33") + `","peerServerPublic":"` + key("44") + `"`
+	message := `"binding":{"senderUid":"u.a","recipientUid":"u.b","senderDeviceId":"a","recipientDeviceId":"b","messageId":"m","conversationId":"c","digest":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},"payload":"YWJj"`
+	box := `"ciphertext":"` + strings.Repeat("A", 256) + `"`
+	seal := vFrame(`"op":"dm-seal","requestId":"s","params":{` + scope + "," + message + "}")
+	open := vFrame(`"op":"dm-open","requestId":"o","params":{` + scope + "," + box + "}")
+	for _, line := range []string{seal, open} {
+		if _, err := ParseCommand([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := membership.Parse([]byte(strings.Replace(line, `"v":8`, `"v":2`, 1)), true); err == nil {
+			t.Fatal("peer control accepted local crypto operation")
+		}
+	}
+	for _, edit := range [][2]string{
+		{`"v":8`, `"v":7`}, {`"requestId":"s"`, `"requestId":""`},
+		{`"params":`, `"sender":null,"params":`}, {`"purpose":"body"`, `"purpose":"other"`},
+		{`"revision":"r1"`, `"revision":""`}, {`"tailnetRevision":1`, `"tailnetRevision":0`},
+		{`"tailnetRevision":1`, `"tailnetRevision":9007199254740992`},
+		{`"spaceId":"org"`, `"spaceId":"org","owner":"a"`}, {`"spaceId":"org"`, `"spaceId":"org","SpaceId":"org"`},
+		{`"senderUid":`, `"senderUid":"u.other","senderUid":`}, {`"senderUid":`, `"SenderUid":`},
+		{`"senderUid":`, `"owner":"a","senderUid":`}, {`"payload":"YWJj"`, `"payload":null`},
+		{`"payload":"YWJj"`, `"payload":"YWJj",` + box}, {`"payload":"YWJj"`, `"payload":"YWJj="`},
+		{`"selfMasterPublic":"` + key("11") + `",`, ""}, {key("44"), "invalid"},
+	} {
+		bad := strings.Replace(seal, edit[0], edit[1], 1)
+		if _, err := ParseCommand([]byte(bad)); err == nil || bad == seal {
+			t.Errorf("failed to reject edit %q", edit[0])
+		}
+	}
+	if _, err := ParseCommand([]byte(strings.Replace(open, box, box+","+message, 1))); err == nil {
+		t.Error("open accepted unauthenticated binding")
+	}
+	for op, data := range map[string]string{"dm-seal": box, "dm-open": message} {
+		line := vFrame(`"event":"membership-result","requestId":"r","op":"` + op + `","data":{` + data + "}")
+		if _, err := ParseEvent([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+		for _, extra := range []string{`"owner":"a"`, `"Payload":""`} {
+			if _, err := ParseEvent([]byte(strings.Replace(line, data, data+","+extra, 1))); err == nil {
+				t.Error("result accepted extra data")
+			}
 		}
 	}
 }

@@ -1,5 +1,7 @@
 # WP7 第二次验收（opus，2026-10-14）：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp7/send-links @ 04d892f35，base ef2fb79ac，返工自 7b27a7044。清单为 wp7-acceptance-1.md。
 测试在 worktree 自带 .venv 下以 uv run 执行。新增运行记录见 docs/evidence/org-structure-constrain-2026-10-14/wp7/acceptance-2-runs.txt。
 

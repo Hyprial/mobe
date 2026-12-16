@@ -84,10 +84,13 @@ func newPolicy(getenv func(string) string) *policy {
 
 func managedLookup(cfg *httpproxy.Config) func(*url.URL) (*url.URL, error) {
 	exact := make(map[string]bool)
+	simple := false
 	ranges := []string{"localhost", ".localhost"}
 	for _, rule := range strings.Split(cfg.NoProxy, ",") {
 		rule = strings.ToLower(strings.TrimSpace(rule))
-		if strings.HasPrefix(rule, ".") || rule == "*" || strings.Contains(rule, "/") || net.ParseIP(rule) != nil {
+		if rule == "<local>" {
+			simple = true
+		} else if strings.HasPrefix(rule, ".") || rule == "*" || strings.Contains(rule, "/") || net.ParseIP(rule) != nil {
 			ranges = append(ranges, rule)
 		} else if rule != "" {
 			exact[rule] = true
@@ -97,7 +100,7 @@ func managedLookup(cfg *httpproxy.Config) func(*url.URL) (*url.URL, error) {
 	lookup := cfg.ProxyFunc()
 	return func(target *url.URL) (*url.URL, error) {
 		host := strings.TrimSuffix(strings.ToLower(target.Hostname()), ".")
-		if exact[host] {
+		if exact[host] || (simple && host != "" && !strings.ContainsAny(host, ".:")) {
 			return nil, nil
 		}
 		normalized := *target

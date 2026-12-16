@@ -48,6 +48,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
 )
 from tests.support.turn_guard import TurnGuard
 from tests.support.turn_guard.plugin import ACTIVE as ACTIVE_TURN_GUARDS
+from tests.support.org_keys import create_params, org_key
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -224,9 +225,9 @@ def test_in_turn_org_join_rollback_moves_drain_and_effect_close_off_turn(
     with _active_turn_guard() as (guard, baseline):
         try:
             with _redemption_pair(tmp_path) as (owner, bob):
-                created = ipc_org_create(owner, {"org": "group-acme"})
+                created = ipc_org_create(owner, create_params(org_key("acme")))
                 acl_space_id = created["aclSpaceId"]
-                invite = ipc_org_invite(owner, {"org": "group-acme"})
+                invite = ipc_org_invite(owner, {"org": org_key("acme")})
                 owner_fs = owner._runtime.facade
                 bob_fs = bob._runtime.facade
                 real_invite = owner_fs.invite_if_member_row
@@ -641,7 +642,7 @@ def test_in_turn_join_retry_respects_pending_abandon_fence_without_deleting_stor
     owner_rt = OrgFsRuntime(tmp_path / "owner-state", node_id="node-a", author=f"user:{OWNER}")
     member_rt = OrgFsRuntime(tmp_path / "member-state", node_id="node-b", author=f"user:{BOB}")
     facade = member_rt.facade
-    created = owner_rt.facade.create_space("group-retry")
+    created = owner_rt.facade.create_space(org_key("retry"))
     space_id = created.space_id
     owner_rt.facade.invite(space_id, f"user:{BOB}", "rw")
     owner_rt.facade.write_text(space_id, "ready.md", "joined-after-release")

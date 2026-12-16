@@ -5,6 +5,7 @@
  * later configuration step fails. Only an explicitly selected harness can start after creation.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { keepCreatedEntry, prepareLaunch, useDirectoryApproval, type LaunchIdentity } from '../launch/prepare';
 import { writeNavigationValue } from '../../../../lib/navigation-state';
 import type { MobeLook } from '../../../../components/avatar';
 import type { NotifyInput } from '../../../../components/notifications';
@@ -26,6 +27,7 @@ import {
   startFailureMessage,
   toAgentRequestError,
   type AgentRequestError,
+  type AgentStartOptions,
   type AgentStartOutcome,
 } from '../api/agent-writes';
 import {
@@ -86,9 +88,8 @@ import {
   type EditorTarget,
 } from './agent-edit-view-model';
 
-export interface CreatedAgent {
+export interface CreatedAgent extends LaunchIdentity {
   readonly agentId: string;
-  readonly actor: string;
 }
 
 export interface AgentEditPorts {
@@ -96,7 +97,7 @@ export interface AgentEditPorts {
   readonly cellUpdate?: (params: AgentCellUpdateParams) => Promise<AgentCellUpdateResult>;
   readonly create?: (input: { readonly name: string; readonly cwd: string | null }) => Promise<CreatedAgent>;
   readonly rename?: (name: string, displayName: string) => Promise<void>;
-  readonly start?: (name: string) => Promise<AgentStartOutcome>;
+  readonly start?: (name: string, options?: AgentStartOptions) => Promise<AgentStartOutcome>;
   readonly list?: () => Promise<readonly AgentDirectoryRow[]>;
   readonly adapters?: () => Promise<readonly AdapterInfo[]>;
   readonly routes?: (adapterId: string) => Promise<readonly string[]>;
@@ -130,6 +131,7 @@ export interface AgentEditControllerInput {
 }
 
 export interface AgentEditController {
+  readonly directoryDialog: ReturnType<typeof useDirectoryApproval>['dialog'];
   readonly model: AgentEditViewModel;
   readonly actions: AgentEditActions;
 }
@@ -306,6 +308,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
   const modeTab = mode.kind === 'edit' ? mode.tab : undefined;
   const creating = mode.kind === 'create';
   const key = draftKey(agentId);
+  const { dialog: directoryDialog, approve } = useDirectoryApproval(key);
   const [state, setState] = useState<EditState>(() => initialState(mode, drafts, Boolean(ports?.create)));
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -661,7 +664,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     patch({ publish: { state: 'busy' } });
     try {
       const outcome = await configurePendingModel(request, s.base, s.modelEdits, configure, write.cellGet,
-        live, (refused) => clearPendingModel(store, key, refused));
+        live, (refused) => clearPendingModel(store, key, refused), modelPorts?.readMember);
       if (!live()) return;
       const { draft, overlaps } = rebaseDraft(s.base, s.draft, outcome.cell);
       const progress = { base: outcome.cell, draft, overlaps, modelEdits: outcome.edits, pendingModel: outcome.pending ?? null };
@@ -742,7 +745,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
             const got = await write.cellGet(created.agentId);
             if (!live()) return;
             base = got.cell;
-            draft = rebaseDraft(EMPTY_CELL, draft, base).draft;
+            draft = keepCreatedEntry(draft, rebaseDraft(EMPTY_CELL, draft, base).draft, created.uri);
             const params = cellUpdateParams(created.agentId, base, draft);
             const { revision } = await write.cellUpdate(params);
             base = { cellId: base.cellId, revision, members: params.members, params: params.params };
@@ -771,12 +774,17 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!live()) return;
       if (avatarFailure !== null) failures.push(avatarFailure);
       let started = false;
-      if (failures.length === 0 && s.startAfterCreate && harnessRefs(draft).length > 0 && write.start) {
+      if (failures.length === 0 && s.startAfterCreate && harnessRefs(s.draft).length > 0 && write.start && base) {
         try {
-          const result = await write.start(created.agentId);
+          const launch = await prepareLaunch({ agent: created, name: created.agentId, cell: base,
+            readMember: current.modelPorts?.readMember, readCell: write.cellGet, approve, active: live });
           if (!live()) return;
-          started = result.accepted;
-          if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
+          if ('reason' in launch) failures.push(launch.reason);
+          else {
+            started = (await write.start(created.agentId, launch.options)).accepted;
+            if (!live()) return;
+            if (!started) current.shell.notify({ tone: 'warning', text: '启动未受理。' });
+          }
         } catch (error) {
           if (!live()) return;
           const failure = startFailureMessage(toAgentRequestError(error));
@@ -792,7 +800,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     } finally {
       publishing.current = false;
     }
-  }, [creating, modelInputsValid, patch, rejectTooLong]);
+  }, [approve, creating, modelInputsValid, patch, rejectTooLong]);
 
   const discard = useCallback(() => {
     const s = stateRef.current;
@@ -915,10 +923,11 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         });
       },
       ...(canEditSelectedModel ? {
+        readModelChoices: input.modelPorts?.readModelChoices,
         onSetHarnessKind: (ref: string, harness: string) => {
           if (!isModelHarness(harness)) return;
           updateModel(ref, (selection) => {
-            const model = selection?.model ?? '';
+            const model = selection?.harness === harness ? selection.model : '';
             return harness === 'jev' ? { harness, model, mode: 'headless' } : { harness, model, mode: selection?.mode ?? 'headless' };
           });
         },
@@ -986,5 +995,5 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     onRetry: () => { void load(); },
   };
 
-  return { model: buildAgentEditViewModel(source), actions };
+  return { model: buildAgentEditViewModel(source), actions, directoryDialog };
 }

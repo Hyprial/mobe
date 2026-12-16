@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from tests.support.runtime.cell_delivery import AdmittingCellDelivery
 
+from dataclasses import replace
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -261,6 +262,108 @@ def _pre_flip_request(message_id: str, recipient: str, created_at_ms: int) -> In
 
 
 HEADLESS_ID_URI = f"agent:{OWNER}:{NODE}:a.bl5ksbh3pghtmvnfo5peihbyke"
+
+
+@pytest.mark.parametrize("sibling", [False, True])
+def test_headless_keys_cover_the_registered_agent_and_only_the_current_entry(
+    flipped, monkeypatch, sibling,
+):
+    from mobe.core.domain.cells.actor.contracts import CellActorState
+    from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
+    from mobe.kernel import HarnessLaunchSpec, member_actor_uri
+
+    app, owner_uri = flipped
+    agent = app.agents.require("worker")
+    entry = canonical_agent_uri(OWNER, NODE, member_actor_uri("worker", "first"))
+    other = canonical_agent_uri(OWNER, NODE, member_actor_uri("worker", "second"))
+    current = CellActorSnapshot(
+        cell_id=agent.cell_id, epoch="epoch", revision=1, effective_revision=1,
+        state=CellActorState.ACTIVE, entry_member="first",
+    )
+    with monkeypatch.context() as scope:
+        scope.setattr(
+            app, "_cell_actor_registry", SimpleNamespace(snapshot=lambda cid: current if cid == agent.cell_id else None),
+            raising=False,
+        )
+        app.desired_state.upsert_harness(HarnessLaunchSpec(
+            harness="pi", name="worker", member="first", headless=True,
+        ))
+        if sibling:
+            app.desired_state.upsert_harness(HarnessLaunchSpec(
+                harness="pi", name="worker", member="second", headless=True,
+            ))
+        assert app._harness_consumer_read_keys("worker") == (owner_uri, entry)
+        assert app._consumer_read_keys(entry) == (entry,)
+        assert app._consumer_read_keys(owner_uri) == (owner_uri,)
+        assert app._canonical_harness_uri("worker", app.desired_state.load().harnesses[0]) == entry
+        current = replace(current, entry_member="second")
+        expected = (owner_uri, other) if sibling else (owner_uri,)
+        assert app._harness_consumer_read_keys("worker") == expected
+        current = replace(current, entry_member=owner_uri)
+        assert app._harness_consumer_read_keys("worker") == (owner_uri,)
+        current = replace(current, entry_member="first", cell_id="c.stale")
+        assert app._harness_consumer_read_keys("worker") == (owner_uri,)
+        current = replace(current, cell_id=agent.cell_id, state=CellActorState.EMPTY)
+        assert app._harness_consumer_read_keys("worker") == (owner_uri,)
+        current = replace(current, state=CellActorState.ACTIVE)
+        assert app.desired_state.mark_harness_failed("pi", "worker", "first")
+        assert app._harness_consumer_read_keys("worker") == (owner_uri,)
+        app.desired_state.remove_harness("pi", "worker", "first")
+        assert app._harness_consumer_read_keys("worker") == (owner_uri,)
+
+
+def test_supervised_inbox_keeps_the_pinned_owner_for_a_transferred_spec(flipped):
+    from mobe.kernel import HarnessLaunchSpec
+
+    app, local_uri = flipped
+    spec = HarnessLaunchSpec(harness="pi", name="worker", pinned_owner="another", headless=True)
+    app.desired_state.upsert_harness(spec)
+    original = app._canonical_harness_uri("worker", spec)
+    assert original != local_uri
+    assert app._harness_inbox_address("worker") == original
+    assert app._harness_consumer_read_keys("worker") == (original,)
+
+
+def test_member_and_agent_messages_never_share_one_model_batch(headless, monkeypatch):
+    from mobe.kernel import member_actor_uri
+
+    inbox, _harnesses, runtime, deliveries = headless
+    entry = canonical_agent_uri(OWNER, NODE, member_actor_uri("worker", "first"))
+    monkeypatch.setattr(runtime, "_harness_read_keys", lambda _: (HEADLESS_ID_URI, entry))
+    monkeypatch.setattr(runtime, "_recipient_harness_kind", lambda _: "pi")
+    assert inbox.receive(_pre_flip_request("parent", HEADLESS_ID_URI, 1)).accepted
+    assert inbox.receive(_pre_flip_request("member", entry, 2)).accepted
+    assert runtime.on_timer().harness_deliveries
+    parent = next(item for item in deliveries if item.recipient == HEADLESS_ID_URI)
+    assert parent.message_ids == ("parent",)
+    assert "member" not in runtime._batch_claims["worker"]
+
+
+def test_headless_member_recipient_is_not_delivered_to_a_different_entry():
+    from mobe.core.app.api import HarnessDelivery
+    from mobe.core.app.composition.cell_delivery.headless import HeadlessCellDelivery
+    from mobe.core.domain.cells.actor.contracts import CellActorState
+    from mobe.core.domain.cells.actor.snapshot import CellActorSnapshot
+    from mobe.kernel import member_actor_uri
+
+    current = CellActorSnapshot(
+        cell_id="c.route", epoch="epoch", revision=1, effective_revision=1,
+        state=CellActorState.ACTIVE, entry_member="a/b",
+    )
+    entry = canonical_agent_uri(OWNER, NODE, member_actor_uri("worker", "a/b"))
+    port = HeadlessCellDelivery(lambda _: "c.route", lambda _: current)
+    delivery = HarnessDelivery(
+        delivery_id="m-one", conversation_id="dc.first", sender="user:alice",
+        recipient=entry, message="first",
+    )
+    assert port.headless_envelope("worker", delivery).stamp.member == "a/b"
+    assert port.headless_envelope("other", delivery) is None
+    current = replace(current, entry_member="second")
+    assert port.headless_envelope("worker", delivery) is None
+    ordinary = replace(delivery, recipient=HEADLESS_ID_URI)
+    assert port.headless_envelope("worker", ordinary).stamp.member == "second"
+    current = replace(current, cell_id="c.replaced", entry_member="a/b")
+    assert port.headless_envelope("worker", delivery) is None
 
 
 @pytest.fixture

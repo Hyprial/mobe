@@ -35,6 +35,9 @@ import {
   methodFailureMessage,
   toAgentRequestError,
 } from '../api/agent-writes';
+import { onlineEntry, type ReadTargets } from '../launch/online-entry';
+import { prepareLaunch, useDirectoryApproval } from '../launch/prepare';
+import type { HarnessModelPorts } from '../api/model-binding';
 import type { RuntimeActionHandler } from '../api/contract-gateway';
 import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
 import type { LibraryPort } from './library-api';
@@ -47,10 +50,11 @@ import {
   type LibraryState,
 } from './agent-panel-view-model';
 
-export interface AgentPanelPorts {
+export interface AgentPanelPorts extends Pick<HarnessModelPorts, 'readMember'> {
   readonly list?: () => Promise<readonly AgentDirectoryRow[]>;
   readonly cellGet?: (name: string) => Promise<AgentCellGetResult>;
   readonly runtime?: RuntimeActionHandler;
+  readonly targets?: ReadTargets;
   readonly rename?: (name: string, displayName: string) => Promise<void>;
   readonly previewDestroy?: (name: string) => Promise<AgentDestroyPreviewResult>;
   readonly destroy?: (operationId: string) => Promise<unknown>;
@@ -78,6 +82,7 @@ export interface AgentPanelControllerInput {
 }
 
 export interface AgentPanelController {
+  readonly directoryDialog: ReturnType<typeof useDirectoryApproval>['dialog'];
   readonly model: AgentPanelViewModel;
   readonly actions: AgentPanelActions;
   readonly deleteDialog: DeleteAgentDialogProps | null;
@@ -90,6 +95,7 @@ interface Loaded {
   readonly status: AgentPanelStatus;
   readonly error: string | null;
   readonly row: AgentDirectoryRow | null;
+  readonly onlineEntry?: string | null;
   readonly cell: AgentCellGetResult['cell'] | null;
 }
 
@@ -115,6 +121,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const [rename, setRename] = useState<{ value: string; busy: boolean } | null>(null);
   const [deleting, setDeleting] = useState(false);
   const lifecycle = useRef(0);
+  const { dialog: directoryDialog, approve } = useDirectoryApproval(agentId);
   const readSeq = useRef(0);
   const togglePending = useRef(false);
   const renamePending = useRef(false);
@@ -140,7 +147,9 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     }
     const row = rows.value.find((candidate) => matches(candidate, agentId)) ?? null;
     if (!row) return { ...LOADING, status: 'gone' };
-    return { status: 'ready', error: null, row, cell: cell.status === 'fulfilled' && cell.value ? cell.value.cell : null };
+    const document = cell.status === 'fulfilled' && cell.value ? cell.value.cell : null;
+    return { status: 'ready', error: null, row, cell: document,
+      onlineEntry: document ? await onlineEntry(row, document, ports.targets) : null };
   }, [ports, agentId]);
 
   const reload = useCallback(async () => {
@@ -210,6 +219,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     agentId,
     row: loaded.row,
     cell: loaded.cell,
+    onlineEntry: loaded.onlineEntry ?? null,
     avatar: input.avatar,
     tab,
     library,
@@ -226,7 +236,22 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     togglePending.current = true;
     setToggling(on);
     try {
-      const outcome = await runtime(on ? 'start' : 'stop', agentId);
+      let launch;
+      if (on) {
+        if (!ports?.cellGet || !loaded.row || !loaded.cell) {
+          shellRef.current.notify({ tone: 'warning', text: '未能读取成员信息，请刷新后再启用。' });
+          return;
+        }
+        launch = await prepareLaunch({ agent: loaded.row, name: agentId, cell: loaded.cell,
+          readMember: ports.readMember, readCell: ports.cellGet, approve, active: () => current === lifecycle.current });
+        if (current !== lifecycle.current) return;
+        if ('reason' in launch) {
+          shellRef.current.notify({ tone: 'warning', text: launch.reason });
+          await reload();
+          return;
+        }
+      }
+      const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
       if (current !== lifecycle.current) return;
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
@@ -239,7 +264,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         setToggling(null);
       }
     }
-  }, [runtime, agentId, reload]);
+  }, [runtime, agentId, approve, loaded, ports, reload]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {
@@ -315,5 +340,5 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
     onClose: () => shellRef.current.close(),
   };
 
-  return { model, actions, deleteDialog };
+  return { model, actions, deleteDialog, directoryDialog };
 }

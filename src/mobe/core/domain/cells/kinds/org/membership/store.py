@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs
-from mobe.identity import org_space_name
+from mobe.identity import org_from_space_name, org_space_name
 
 __all__ = ["OrgMembershipError", "OrgMembershipStore"]
 
@@ -36,7 +36,7 @@ class OrgMembershipStore:
         """The one directory space named ``org``; ``None`` when absent."""
 
         name = org_space_name(org)
-        matches = [space for space in self._fs.spaces() if space.name == name]
+        matches = [space for space in self._fs.spaces() if org_from_space_name(space.name, space_id=space.space_id) == name]
         if len(matches) > 1:
             raise OrgMembershipError(
                 "ORG_MEMBERSHIP_CONFLICT",

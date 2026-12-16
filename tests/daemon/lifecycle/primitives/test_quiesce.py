@@ -1,10 +1,5 @@
 # Decision record (file header; no inline comments by repository rule):
-# - Agent teleport slice 3 (docs/design/agent-teleport-acceptance.md): quiesce
-#   becomes a unit callable without a ``transfer.*`` params dict.  Every
-#   collaborator is a plain callable so teleport can drive it from its own
-#   service and ``transfer.quiesce`` can keep driving it from the daemon app.
-# - The order is the one ``_transfer_quiesce`` already owns: resolve once to
-#   refuse an unknown worker before any node-wide write-back, force-sync the
+# - Resolve once to refuse an unknown worker before any node-wide write-back, force-sync the
 #   session refs, resolve again so the snapshot carries the freshest ref, stop
 #   that spec, then read the quiescence proof.
 # - The proof is produced by an injected port and returned untouched.  A proof

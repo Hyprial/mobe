@@ -11,7 +11,7 @@
  *   text and 刷新, because an empty list there would claim the space is empty.
  * - Invitations: an owner gets the generate entry when the method is offered; anyone else reads that only owners
  *   can invite (§1.6). The pending/accepted lists wait for the daemon (owner #20) and are not drawn.
- * - A person's chat target is their `user:<owner>` id; an agent's is its directory target when the source gives it.
+ * - A person's chat target comes only from the verified roster UID. An unverified seat can retry the roster read.
  * - A failed list re-read keeps the old rows (§1). When those rows lack the viewed organisation, the page is the read
  *   failure with 重新读取, not 未加入组织: a create whose follow-up list read failed must not look like nothing.
  */
@@ -31,7 +31,7 @@ export type OrgOverviewStatus = 'loading' | 'error' | 'empty' | 'missing' | 'rea
 export interface OverviewOrg {
   readonly id: string;
   readonly name: string;
-  readonly path: string;
+  readonly spaceId: string | null;
   readonly owner: boolean;
 }
 
@@ -48,7 +48,7 @@ export interface PersonRow {
   readonly name: string;
   readonly subtitle: string;
   readonly isMe: boolean;
-  readonly target: string | null;
+  readonly target: string | null | undefined;
 }
 
 export interface AgentRow {
@@ -145,7 +145,7 @@ export function personRow(person: OrgPerson): PersonRow {
     name: person.displayName,
     subtitle: person.role === 'owner' ? '所有者' : '成员',
     isMe: person.isMe,
-    target: person.isMe ? null : (person.chatTargetId ?? person.id),
+    target: person.isMe ? null : person.chatTargetId,
   };
 }
 
@@ -191,16 +191,16 @@ function machineRows(detail: OrgDetail, agents: readonly OrgAgentRecord[] | null
   });
 }
 
-function spaceRows(detail: OrgDetail): readonly SpaceRow[] | null {
+function spaceRows(detail: OrgDetail, orgName: string): readonly SpaceRow[] | null {
   if (detail.spaces === null || detail.filesStatus === 'error') return null;
   const rows: SpaceRow[] = [];
   for (const space of detail.spaces) {
     const entries = (detail.files[space.id] ?? []).map((entry) => ({ ...entry, path: entry.path.replace(/^\/+/, '') }));
     const documents = entries.filter((entry) => entry.kind === 'file');
-    rows.push({ path: `/${space.name}`, count: `${documents.length} 份文档` });
+    rows.push({ path: `/${orgName}`, count: `${documents.length} 份文档` });
     for (const folder of entries.filter((entry) => entry.kind === 'folder' && !entry.path.includes('/'))) {
       const inside = documents.filter((entry) => entry.path.startsWith(`${folder.path}/`)).length;
-      rows.push({ path: `/${space.name}/${folder.path}`, count: `${inside} 份文档` });
+      rows.push({ path: `/${orgName}/${folder.path}`, count: `${inside} 份文档` });
     }
   }
   return rows;
@@ -237,7 +237,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
-    path: `/${detail?.spaces?.[0]?.name ?? summary.id}`,
+    spaceId: summary.spaceId ?? null,
     owner: summary.role === 'owner',
   };
   if (detail === undefined) {
@@ -268,7 +268,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
     card('sub-orgs', children.length, '子组织'),
   ];
   const filesRefused = input.filesRefused === true;
-  const spaces = filesRefused ? null : spaceRows(detail);
+  const spaces = filesRefused ? null : spaceRows(detail, summary.name);
   const filesFailed = !filesRefused && detail.spaces !== null && detail.filesStatus === 'error';
   const invite: InviteModel | null = org.owner ? (input.inviteOffered ? 'owner' : null) : 'owner-only';
   const tabs: OrgTab[] = ['overview'];

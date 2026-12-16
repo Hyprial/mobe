@@ -48,6 +48,7 @@ from tests.integration.request_http.conftest import (
     running_http,
     write_config,
 )
+from tests.support.org_keys import create_params, org_key
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -143,7 +144,7 @@ def _invite_marker(value: str) -> str:
 
 def _create_org(http: HttpProcess, org: str) -> dict[str, Any]:
     status, _, payload = http.request(
-        "POST", "/daemon/request/org.create", body={"org": org}
+        "POST", "/daemon/request/org.create", body=create_params(org)
     )
     assert status == 200, payload
     assert payload["dispatch"] == "dispatched"
@@ -178,6 +179,7 @@ def test_org_list_success_is_authenticated_and_reads_isolated_orgfs(
     assert len(rows) == 1
     assert rows[0] == {
         "org": "group-acme",
+        "name": None,
         "spaceId": space_id,
         "role": "owner",
         "devices": 0,
@@ -487,7 +489,7 @@ def test_org_create_success_and_resume_keep_the_real_publish_flags(
     org_http_server: HttpProcess,
 ) -> None:
     status, headers, payload = org_http_server.request(
-        "POST", "/daemon/request/org.create", body={"org": "group-http-org"}
+        "POST", "/daemon/request/org.create", body=create_params(org_key("http-org"))
     )
     assert status == 200, payload
     assert payload["ok"] is True
@@ -496,27 +498,27 @@ def test_org_create_success_and_resume_keep_the_real_publish_flags(
     assert headers["X-Mobe-Request-Id"].startswith("http-")
 
     result = payload["result"]
-    assert result["org"] == "group-http-org"
+    assert result["org"] == org_key("http-org")
     assert result["existed"] is False
     assert result["aclExisted"] is False
     assert "casdoorGroup" not in result
     assert (result["published"], result["devicePublished"]) == (True, True)
     assert result["space"] == {
         "spaceId": result["spaceId"],
-        "name": "group-http-org",
+        "name": org_key("http-org"),
         "owner": "user:h01-owner",
         "createdAt": result["space"]["createdAt"],
     }
     assert result["aclSpace"] == {
         "spaceId": result["aclSpaceId"],
-        "name": "group-http-org-acl",
+        "name": org_key("http-org") + "-acl",
         "owner": "user:h01-owner",
         "createdAt": result["aclSpace"]["createdAt"],
     }
     assert result["spaceId"] != result["aclSpaceId"]
 
     status, _, again = org_http_server.request(
-        "POST", "/daemon/request/org.create", body={"org": "group-http-org"}
+        "POST", "/daemon/request/org.create", body=create_params(org_key("http-org"))
     )
     assert status == 200, again
     resumed = again["result"]
@@ -528,13 +530,13 @@ def test_org_create_success_and_resume_keep_the_real_publish_flags(
         "POST", "/daemon/request/org.list", body={}
     )
     assert status == 200, listed
-    assert [row["org"] for row in listed["result"]["orgs"]] == ["group-http-org"]
+    assert [row["org"] for row in listed["result"]["orgs"]] == [org_key("http-org")]
 
 
 def test_orgfs_ls_recursive_returns_nested_paths_over_authenticated_http(
     org_http_server: HttpProcess,
 ) -> None:
-    created = _create_org(org_http_server, "group-http-nested-files")
+    created = _create_org(org_http_server, org_key("http-nested-files"))
     space_id = created["spaceId"]
 
     for path in ("nested-test", "nested-test/child"):
@@ -583,7 +585,7 @@ def test_org_create_requires_the_bearer_token_and_rejects_before_dispatch(
     status, _, payload = org_http_server.request(
         "POST",
         "/daemon/request/org.create",
-        body={"org": "group-http-org"},
+        body=create_params(org_key("http-org")),
         token="wrong",
     )
     assert (status, payload["code"], payload["dispatch"]) == (
@@ -604,7 +606,7 @@ def test_org_create_requires_the_bearer_token_and_rejects_before_dispatch(
         status, _, payload = org_http_server.request(
             "POST",
             "/daemon/request/org.create",
-            body={"org": "group-http-org", field: ACTOR},
+            body={"org": org_key("http-org"), field: ACTOR},
         )
         assert (status, payload["code"], payload["dispatch"]) == (
             400,
@@ -616,30 +618,27 @@ def test_org_create_requires_the_bearer_token_and_rejects_before_dispatch(
 def test_org_create_domain_error_keeps_code_and_data_through_http(
     org_http_server: HttpProcess, isolation: Isolation
 ) -> None:
-    _create_space(isolation, "group-dup")
-    _create_space(isolation, "group-dup")
-
+    space_id = _create_space(isolation, "unrelated-space")
     status, _, payload = org_http_server.request(
-        "POST", "/daemon/request/org.create", body={"org": "group-dup"}
+        "POST", "/daemon/request/org.create", body={"name": "Duplicate", "spaceId": space_id}
     )
-
     assert status == 500, payload
     assert payload["ok"] is False
     assert payload["method"] == "org.create"
     assert payload["dispatch"] == "dispatched"
-    assert payload["code"] == "ambiguous-space"
-    assert payload["data"] == {"space": "group-dup", "count": 2}
+    assert payload["code"] == "ORG_ACTION_NOT_AUTHORIZED"
+    assert payload.get("data") is None
 
 
 def test_org_invite_success_returns_the_three_real_link_forms(
     org_http_server: HttpProcess,
 ) -> None:
-    created = _create_org(org_http_server, "group-http-invite")
+    created = _create_org(org_http_server, org_key("http-invite"))
 
     status, _, payload = org_http_server.request(
         "POST",
         "/daemon/request/org.invite",
-        body={"org": "group-http-invite"},
+        body={"org": org_key("http-invite")},
     )
 
     assert status == 200, {
@@ -648,7 +647,7 @@ def test_org_invite_success_returns_the_three_real_link_forms(
     }
     assert payload["dispatch"] == "dispatched"
     result = payload["result"]
-    assert result["org"] == "group-http-invite"
+    assert result["org"] == org_key("http-invite")
     assert result["spaceId"] == created["spaceId"]
     assert result["aclSpaceId"] == created["aclSpaceId"]
     assert "user" not in result
@@ -686,9 +685,9 @@ def test_org_invite_success_returns_the_three_real_link_forms(
 def test_org_invite_parameter_rejection_and_fail_closed_policy(
     org_http_server: HttpProcess,
 ) -> None:
-    _create_org(org_http_server, "group-http-invite")
+    _create_org(org_http_server, org_key("http-invite"))
 
-    for body in ({}, {"org": "group-http-invite", "user": "bob"}, {"org": "group-http-invite", "user": ""}):
+    for body in ({}, {"org": org_key("http-invite"), "user": "bob"}, {"org": org_key("http-invite"), "user": ""}):
         status, _, payload = org_http_server.request(
             "POST", "/daemon/request/org.invite", body=body
         )
@@ -776,11 +775,11 @@ def test_org_invite_post_dispatch_timeout_is_unknown_and_never_retried(
 ) -> None:
     created = daemon_request_once(
         "org.create",
-        {"org": "group-http-timeout"},
+        create_params(org_key("http-timeout")),
         socket_path=isolation.socket_path,
         timeout=30,
     )
-    assert created["org"] == "group-http-timeout"
+    assert created["org"] == org_key("http-timeout")
 
     calls: list[dict[str, Any]] = []
     real_request = daemon_request_once
@@ -802,7 +801,7 @@ def test_org_invite_post_dispatch_timeout_is_unknown_and_never_retried(
         status, _, payload = http.request(
             "POST",
             "/daemon/request/org.invite",
-            body={"org": "group-http-timeout"},
+            body={"org": org_key("http-timeout")},
             timeout=20,
         )
         assert status == 504, payload
@@ -840,7 +839,7 @@ def test_batch_one_member_lifecycle_methods_are_http_routed(
 ) -> None:
     """Leave, remove and delete have real HTTP routes and real outcomes."""
 
-    org = "group-removal-http"
+    org = org_key("removal-http")
     created = _create_org(org_http_server, org)
 
     status, _, payload = org_http_server.request(
@@ -939,7 +938,7 @@ def test_batch_two_network_repair_and_publish_are_http_routed(
     assert isinstance(publish["published"], bool)
     assert isinstance(publish["orgfsPublished"], bool)
 
-    org = "group-network-http"
+    org = org_key("network-http")
     _create_org(org_http_server, org)
     status, _, payload = org_http_server.request(
         "POST", "/daemon/request/org.network", body={"org": org}
@@ -972,3 +971,27 @@ def test_batch_two_openapi_profiles(org_http_server: HttpProcess) -> None:
             ]["schema"]["oneOf"]
         }
         assert code in codes, name
+
+
+def test_org_rename_rejects_invalid_identity_and_extra_fields_over_http(http_server) -> None:
+    status, _, payload = http_server.request(
+        "POST",
+        "/daemon/request/org.rename",
+        body={"spaceId": "not-a-uuid", "name": "Name"},
+    )
+    assert (status, payload["code"], payload["dispatch"]) == (
+        400,
+        "INVALID_ARGUMENT",
+        "dispatched",
+    )
+
+    status, _, payload = http_server.request(
+        "POST",
+        "/daemon/request/org.rename",
+        body={"spaceId": "12345678-1234-4234-8234-123456789abc", "name": "Name", "org": "group-old"},
+    )
+    assert (status, payload["code"], payload["dispatch"]) == (
+        400,
+        "INVALID_ARGUMENT",
+        "not-dispatched",
+    )

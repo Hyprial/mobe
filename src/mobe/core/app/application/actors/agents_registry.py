@@ -369,22 +369,43 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
 
         state = self.desired_state.load()
+        routes = self._routes
+        self._seeded_member_routes: dict[tuple[str, str, str], tuple[str, str]] = {}
+        registered = {
+            agent.uri: agent.entity_token for agent in self.agents.list()
+            if agent_custody(agent) != CUSTODY_EXTERNAL
+        } if routes is not None and any(
+            row.headless and row.member != row.name and row.status == "running"
+            for row in state.harnesses
+        ) else {}
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
             running = spec.status == "running"
+            agent = None
             if running or self.agents.get(owner_uri) is None:
-                self._ensure_agent(
+                agent = self._ensure_agent(
                     owner_uri, harness=spec.harness, interactive=not spec.headless,
                     cwd=spec.cwd, args=spec.args, provider=spec.model_provider, model=spec.model,
                 )
             if not running:
                 continue
+            actor = self._canonical_harness_uri(spec.name, spec)
             binding = self._agent_liveness.bind(
-                self._canonical_harness_uri(spec.name, spec),
+                actor,
                 harness=spec.harness,
                 runtime=RUNTIME_HEADLESS if spec.headless else RUNTIME_INTERACTIVE,
                 session_id=spec.session_ref,
             )
+            if (
+                routes is not None and spec.headless and spec.member != spec.name
+                and agent is not None and agent.uri == owner_uri
+                and registered.get(owner_uri) == agent.entity_token
+                and agent_custody(agent) != CUSTODY_EXTERNAL
+            ):
+                claim = routes.ensure(self._actor_route_spec(actor), owner_lease=f"managed:{actor}")
+                if claim.changed:
+                    key = (spec.harness, spec.name, f"{spec.harness}:{spec.member}")
+                    self._seeded_member_routes[key] = (actor, claim.provenance.resource_token)
             if not spec.headless and spec.harness in {'claude', 'pi', 'codex'}:
                 remember_member_binding(self, spec, launch_resource_token(state, spec), binding)
 

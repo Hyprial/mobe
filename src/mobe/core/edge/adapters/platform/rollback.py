@@ -44,9 +44,9 @@ def _semantic_intent(state):
     """
     defaults = {
         "args": [], "ownership": "managed", "headless": True, "command": [],
-        "containerized": False, "nickname": None, "cwd": None, "endpoint": None,
+        "nickname": None, "cwd": None, "endpoint": None,
         "sessionRef": None, "turnTimeoutSeconds": None, "idleTimeoutSeconds": None,
-        "pinnedOwner": None, "containerImage": None, "executionRuntime": None,
+        "pinnedOwner": None, "executionRuntime": None,
         "modelProvider": None, "model": None,
     }
     adapters = []

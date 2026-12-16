@@ -51,7 +51,8 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
         registered_at_ms = int(self._clock())
         with self._lock, self._db:
             row = self._db.execute(
-                "SELECT uri, entity_token FROM agents WHERE actor = ?", (name,)
+                "SELECT uri, entity_token FROM agents WHERE actor = ? AND hosted_by IS NULL",
+                (name,),
             ).fetchone()
             if row is None or str(row["entity_token"]) != entity_token:
                 raise AgentEntityConflict(
@@ -150,8 +151,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 )
                 if stored_identity != identity:
                     raise AgentError(
-                        "save cannot authorize or change hosted identity; "
-                        "hosting requires transfer receive"
+                        "save cannot authorize or change hosted identity"
                     )
             if existing is not None and str(existing["entity_token"]) != agent.entity_token:
                 raise AgentError(
@@ -258,14 +258,15 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
                 return False
             with self._db:
                 updated = self._db.execute(
-                    "UPDATE agents SET last_active_at_ms = ? WHERE actor = ? "
+                    "UPDATE agents SET last_active_at_ms = ? WHERE actor = ? AND hosted_by IS NULL "
                     "AND (? IS NULL OR entity_token = ?) "
                     "AND (last_active_at_ms IS NULL OR last_active_at_ms <= ?) RETURNING entity_token",
                     (now_ms, name, expected_entity_token, expected_entity_token, now_ms - AGENT_ACTIVITY_WRITE_INTERVAL_MS),
                 ).fetchone()
             if updated is None:
                 row = self._db.execute(
-                    "SELECT entity_token, last_active_at_ms FROM agents WHERE actor = ?", (name,)
+                    "SELECT entity_token, last_active_at_ms FROM agents WHERE actor = ? AND hosted_by IS NULL",
+                    (name,),
                 ).fetchone()
                 if row is not None and row["last_active_at_ms"] is not None:
                     self._last_activity_write[name] = (row["entity_token"], int(row["last_active_at_ms"]))
@@ -654,7 +655,7 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             rows = self._db.execute(
                 "SELECT g.* FROM agent_capability_grants g JOIN agents a "
                 "ON a.actor=g.actor AND a.entity_token=g.entity_token "
-                "WHERE (? IS NULL OR g.actor=?) ORDER BY g.actor,g.grant_id", (name, name),
+                "WHERE a.hosted_by IS NULL AND (? IS NULL OR g.actor=?) ORDER BY g.actor,g.grant_id", (name, name),
             ).fetchall()
             return tuple(
                 CapabilityGrant(**dict(row)) for row in rows
@@ -711,8 +712,8 @@ class _RegistryRecordsMixin(_RegistrySecretGrantMixin):
             return None
         with self._lock:
             row = self._db.execute(
-                "SELECT * FROM agent_secret_grants "
-                "WHERE agent = ? AND grant_id = ?",
+                "SELECT g.* FROM agent_secret_grants g WHERE g.agent=? AND g.grant_id=? "
+                "AND NOT EXISTS (SELECT 1 FROM agents a WHERE a.actor=g.agent AND a.hosted_by IS NOT NULL)",
                 (name, grant_id),
             ).fetchone()
         if row is None:

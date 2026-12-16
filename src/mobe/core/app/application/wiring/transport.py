@@ -9,7 +9,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
-from mobe.core.engine.transfer.execution.container import CONTAINER_PYTHON as _CONTAINER_PYTHON
 from mobe.core.app.application.wiring.quota_hooks import wire_quota_hooks
 from mobe.core.app.application.wiring import reply_reminder_hooks
 from mobe.core.edge.adapters.platform.lark.runtime.runtime import AdapterRuntime
@@ -519,12 +518,16 @@ class _WiringTransportMixin:
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_ORGFS_TRANSPORT,
         )
+        from mobe.core.app.application.messaging.direct_users.peer import DirectMessages
+
+        self._direct_messages = DirectMessages(self, transport, KeySpace())
         network_delivery = stamped_network_transport(
             transport, presence, origin_node=self.node_id
         )
         # Local delivery retains the network path's terminal-state semantics.
         local_delivery = LocalFirstDeliveryTransport(
             network_delivery,
+            direct_user=self._direct_messages.deliver,
             origin_node=self.node_id,
             local_node_id=self.node_id,
             local_owner=self.owner,
@@ -667,15 +670,12 @@ class _WiringTransportMixin:
             actor = self._canonical_harness_uri(spec.name, spec)
             session_ref = (spec.session_ref or str(uuid4())) if not spec.headless else uuid4().hex
 
-            home_actor = actor
-            if spec.harness in {"pi", "codex"} and not spec.headless and spec.member != spec.name:
-                home_actor = self._agent_address(spec.name, spec.pinned_owner)
+            home_actor = actor if spec.member == spec.name else self._agent_address(spec.name, spec.pinned_owner)
             runtime_context = self._agent_session_domains.agent.prepare_runtime_context(
                 home_actor,
                 spec.harness,
                 spec.cwd,
                 None,
-                containerized=spec.containerized,
                 legacy_reporter=self._report_legacy_agent_home,
             )
             self._report_agent_runtime_notices(runtime_context)
@@ -687,12 +687,6 @@ class _WiringTransportMixin:
                 owner=self.owner,
                 mobe_home=self.mobe_home,
                 state_dir=self.state_dir,
-                # A containerized worker spawns its MCP channel INSIDE the
-                # container: the interpreter must be the image's python,
-                # not this daemon's host path.
-                python_executable=(
-                    _CONTAINER_PYTHON if spec.containerized else None
-                ),
                 runtime_context=runtime_context,
                 authority=None if launch is None else WorkerAuthorityPolicy(dict(launch.launch_options), launch.version, launch.digest),
             )
@@ -796,6 +790,7 @@ class _WiringTransportMixin:
             # subscriber.  The actor endpoints below (and interactive-route
             # endpoints) deliberately do not pass progress_node.
             progress_node=self.node_id,
+            bound_uid=self._bound_inbox_uid,
             consume_fetch_receipts=True,
         )
         # One status queryable serves the whole node: terminal records are
@@ -856,7 +851,7 @@ class _WiringTransportMixin:
             # owner of harness routes.  Keeping the legacy runtime registrar
             # here would recreate a second route/liveliness authority.
             harness_actor_registrar=None,
-            harness_actor_uri=self._canonical_harness_uri,
+            harness_actor_uri=self._harness_inbox_address,
             harness_read_keys=self._harness_consumer_read_keys,
             recipient_read_keys=self._consumer_read_keys,
             official_actor_uri=self._canonical_interactive_actor,
@@ -983,6 +978,10 @@ class _WiringTransportMixin:
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
         self._start_owner_device_endpoint(graph.transport, user_keys)
+        if callable(getattr(graph.transport, "declare_query_handler", None)):
+            self._direct_messages.start()
+        else:
+            self._direct_messages = None
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,

@@ -358,6 +358,7 @@ class DeliveryCustodyFacade:
         max_attempts: int,
         backoff_ms: tuple[int, ...],
         now_ms: int | None = None,
+        delivery_id: str | None = None,
     ) -> HarnessFailureSettlement:
         event = self._call(
             SettleHarnessFailureCommand(
@@ -369,6 +370,7 @@ class DeliveryCustodyFacade:
                 max_attempts,
                 backoff_ms,
                 now_ms,
+                delivery_id,
             ),
             HarnessFailureSettled,
         )
@@ -380,10 +382,11 @@ class DeliveryCustodyFacade:
     ) -> HarnessFailureSettlement | None:
         return self._reads.harness_failure_settlement(message_id)
 
-    def harness_failure_attempts(
-        self, message_id: str
-    ) -> tuple[HarnessFailureAttempt, ...]:
+    def harness_failure_attempts(self, message_id: str) -> tuple[HarnessFailureAttempt, ...]:
         return self._reads.harness_failure_attempts(message_id)
+
+    def earlier_in_conversation(self, message_id: str, active: tuple[str, ...]) -> bool:
+        return self._reads.earlier_in_conversation(message_id, active)
 
     def harness_failure_original(self, message_id: str) -> InboxMessage | None:
         return self._reads.harness_failure_original(message_id)
@@ -945,13 +948,6 @@ class DeliveryCustodyFacade:
 
     def pending_count(self, recipient: str) -> int:
         return self._reads.pending_count(recipient)
-
-    def inbound_awaiting_injection(
-        self, recipient: str, candidate_ids: frozenset[str]
-    ) -> int:
-        """Read-only: alive inbox rows still held out of the context (B6)."""
-
-        return self._reads.held_unfetched_count(recipient, candidate_ids)
 
     def has_pending_work(self, recipient: str) -> bool:
         """Cache-only actor projection; never opens SQLite on its caller."""

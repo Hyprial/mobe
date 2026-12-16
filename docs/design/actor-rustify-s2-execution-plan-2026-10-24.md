@@ -101,7 +101,7 @@ S2.3与S2.4在底层能力稳定后可独立实施，但受各自写入范围和
    - PAC 的跨进程写者、等待图上满池/超时/shutdown 不死锁；
    - SDK 线程死亡后操作为 in-doubt；
    - 满载、等待者消失、取消、部分提交、worker 和 daemon 重启、PID 复用、关闭期限。
-7. **分发。** 附录 G 本 goal 段的每一格，按裁定的构建方式和运行证据 PASS：wheel 的 tag、ABI、版本和 API schema 一致，能 import 并完成一次公共调用；editable 安装（含 uv cache-keys 重建）、worker 镜像、公网快照 `uv build` 都 PASS；Go 和 GUI 原有检查继续有效。
+7. **分发。** 附录 G 本 goal 段的每一格，按裁定的构建方式和运行证据 PASS：wheel 的 tag、ABI、版本和 API schema 一致，能 import 并完成一次公共调用；editable 安装（含 uv cache-keys 重建）、公网快照 `uv build` 都 PASS；Go 和 GUI 原有检查继续有效。
 8. **回归。**
    - 结构门（crates/ 是 PRODUCT_ROOT，`crates/target` 排除）、模块边界、ruff、cargo fmt/clippy/test、完整 tests/、isolated contract 全部 PASS；
    - 失败的 nodeid 集合是附录 H 例外清单的子集，skip 集合是基线集合的子集，diff 中没有新增 skip/xfail/importorskip；

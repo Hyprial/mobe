@@ -1,7 +1,3 @@
-# Decision record (W2B-1, 2026-11-21):
-# - Imports GUEST_WORKER_STATE from mobe.kernel.impl.manysys.interface so the
-#   in-container POSIX runtime mount constant lives in the platform seam while
-#   preserving its exact protocol value.
 """Narrow IPC surface for one managed worker; no host administration paths."""
 
 from __future__ import annotations
@@ -12,10 +8,8 @@ from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid5
 
 from mobe.kernel.impl.contracts.daemon import ipc_errors
-from mobe.kernel.impl.manysys.interface import GUEST_WORKER_STATE
 from mobe.kernel.impl.primitives.uri import parse_agent_uri
 
-GUEST_WORKER_SOCKET = GUEST_WORKER_STATE + "/daemon.sock"
 MAX_FRAME_BYTES = 8 * 1024 * 1024
 SUMMARY_MAX_BYTES = 512
 SUMMARY_REQUIRED_DATA_KEYS = ("summaryBytes", "maxBytes")

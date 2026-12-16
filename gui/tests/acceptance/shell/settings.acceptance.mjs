@@ -60,7 +60,7 @@ async function runSettingsBrowser(handoffPath, launchUrl, origin, secrets = []) 
     await page.getByRole('menu', { name: '账号' }).getByRole('button', { name: '用户设置' }).click();
     await page.getByRole('heading', { level: 1, name: '用户设置' }).waitFor();
 
-    await page.locator('section[aria-label="账号登录"], section[aria-label="账号"]').first().waitFor();
+    await page.getByRole('region', { name: /^(账号登录|账号)$/ }).first().waitFor();
     const sessionCatalog = (await Promise.all(sessionBodies)).filter(Boolean).at(-1);
     assert.ok(sessionCatalog, 'the Settings page must retain the pinned session catalog');
     const requestHeaders = methodRequests.map((entry) => entry.headers);

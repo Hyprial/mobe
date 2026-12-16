@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication
+from tests.support.org_keys import org_key
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies
@@ -31,7 +32,7 @@ def _fs(*args):
     return _invoke("org", "fs", *args)
 
 
-def _backend(monkeypatch, tmp_path, own_daemon_application, *, orgs=("group-acme",)):
+def _backend(monkeypatch, tmp_path, own_daemon_application, *, orgs=(org_key("acme"),)):
     home = tmp_path / "home"
     home.mkdir()
     (home / "settings.json").write_text(json.dumps({"version": 1, "owner": "allen"}))
@@ -48,7 +49,7 @@ def _backend(monkeypatch, tmp_path, own_daemon_application, *, orgs=("group-acme
     spaces = {}
     facade = daemon._require_orgfs_runtime().facade
     for org in orgs:
-        spaces[org] = daemon._handle_orgfs("orgfs.create", {"name": org})["space_id"]
+        spaces[org] = facade.create_space(org, space_id=org.removeprefix("group-")).space_id
         OrgFsDirectoryStore(facade).put_org_meta(org, {"state": "active"})
         facade.mkdir(spaces[org], "work")
     calls = []
@@ -69,7 +70,7 @@ def test_show_preserves_arbitrary_document_text_and_standard_read_envelope(
     monkeypatch, tmp_path, own_daemon_application, name
 ):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    sid = backend.spaces["group-acme"]
+    sid = backend.spaces[org_key("acme")]
     text = "# 自由笔记\n\n```yaml\nstatus: anything\nunknown: [unfinished\n```\n尾行\n"
     written, _ = _fs("write", sid, f"work/{name}", text)
     assert written.exit_code == 0, written.output
@@ -93,7 +94,7 @@ def test_show_accepts_nested_work_paths_and_preserves_binary_reads(
     monkeypatch, tmp_path, own_daemon_application
 ):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    sid = backend.spaces["group-acme"]
+    sid = backend.spaces[org_key("acme")]
     backend.facade.mkdir(sid, "work/notes")
     backend.facade.write_bytes(sid, "work/notes/raw.bin", b"\x00\xff\x10")
     direct, expected = _fs("read", sid, "work/notes/raw.bin", "--wait", "0")
@@ -107,7 +108,7 @@ def test_ls_returns_the_standard_listing_without_task_filtering(
     monkeypatch, tmp_path, own_daemon_application
 ):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    sid = backend.spaces["group-acme"]
+    sid = backend.spaces[org_key("acme")]
     backend.facade.write_text(sid, "work/anything.txt", "no task metadata")
     backend.facade.mkdir(sid, "work/folder")
     direct, expected = _fs("ls", sid, "work")
@@ -124,23 +125,23 @@ def test_ls_returns_the_standard_listing_without_task_filtering(
 def test_org_choice_stays_daemon_owned_for_default_explicit_and_current(
     monkeypatch, tmp_path, own_daemon_application
 ):
-    backend = _backend(monkeypatch, tmp_path, own_daemon_application, orgs=("group-acme", "group-beta"))
+    backend = _backend(monkeypatch, tmp_path, own_daemon_application, orgs=(org_key("acme"), org_key("beta")))
     ambiguous, payload = _work("ls")
     assert ambiguous.exit_code == 1
     assert payload["code"] == "ORG_REQUIRED"
-    assert payload["data"]["candidates"] == ["group-acme", "group-beta"]
+    assert payload["data"]["candidates"] == [org_key("acme"), org_key("beta")]
     unknown, payload = _work("ls", "--org", "group-missing")
     assert unknown.exit_code == 1
     assert payload["code"] == "INVALID_ARGUMENT"
-    selected, _ = _invoke("org", "use", "group-beta")
+    selected, _ = _invoke("org", "use", org_key("beta"))
     assert selected.exit_code == 0
     backend.calls.clear()
     current, _ = _work("ls")
-    explicit, _ = _work("ls", "--org", "group-acme")
+    explicit, _ = _work("ls", "--org", org_key("acme"))
     assert current.exit_code == explicit.exit_code == 0
     assert backend.calls == [
-        ("org.resolve", {}), ("orgfs.ls", {"spaceId": backend.spaces["group-beta"], "path": "work"}),
-        ("org.resolve", {"org": "group-acme"}), ("orgfs.ls", {"spaceId": backend.spaces["group-acme"], "path": "work"}),
+        ("org.resolve", {}), ("orgfs.ls", {"spaceId": backend.spaces[org_key("beta")], "path": "work"}),
+        ("org.resolve", {"org": org_key("acme")}), ("orgfs.ls", {"spaceId": backend.spaces[org_key("acme")], "path": "work"}),
     ]
 
 
@@ -148,7 +149,7 @@ def test_standard_write_keeps_cas_and_shortcuts_never_retry_or_rewrite(
     monkeypatch, tmp_path, own_daemon_application
 ):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    sid = backend.spaces["group-acme"]
+    sid = backend.spaces[org_key("acme")]
     initial, _ = _fs("write", sid, "work/plain", "first")
     assert initial.exit_code == 0
     shown, before = _work("show", "plain")
@@ -169,7 +170,7 @@ def test_standard_write_keeps_cas_and_shortcuts_never_retry_or_rewrite(
 @pytest.mark.parametrize("path", ["../outside", "/outside", "folder/../outside"])
 def test_show_keeps_orgfs_relative_path_rejections(monkeypatch, tmp_path, own_daemon_application, path):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    direct, expected = _fs("read", backend.spaces["group-acme"], f"work/{path}", "--wait", "0")
+    direct, expected = _fs("read", backend.spaces[org_key("acme")], f"work/{path}", "--wait", "0")
     shown, payload = _work("show", path, "--wait", "0")
     assert direct.exit_code == shown.exit_code == 1
     assert payload == expected
@@ -199,7 +200,7 @@ def test_work_help_exposes_only_file_read_shortcuts():
 
 def test_show_human_output_uses_the_ordinary_fs_renderer(monkeypatch, tmp_path, own_daemon_application):
     backend = _backend(monkeypatch, tmp_path, own_daemon_application)
-    sid = backend.spaces["group-acme"]
+    sid = backend.spaces[org_key("acme")]
     backend.facade.write_text(sid, "work/plain.txt", "unchanged\nraw content\n")
     runner = CliRunner()
     direct = runner.invoke(app, ["org", "fs", "read", sid, "work/plain.txt", "--wait", "0"])

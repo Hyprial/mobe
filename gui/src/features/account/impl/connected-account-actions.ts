@@ -25,7 +25,7 @@
  *   memory; every value shown here is a public receipt field.
  */
 import {
-  ClientError, DomainError, TransportError, accessRefusal, type MethodAccess, type MethodRefusal,
+  CatalogDriftError, ClientError, DomainError, TransportError, accessRefusal, type MethodAccess, type MethodRefusal,
 } from '../../../client';
 import type { GeneratedClient } from '../../../client/generated';
 import type { OnboardingStatusResult } from '../../../client/generated/types';
@@ -38,6 +38,7 @@ import type {
   AccountSnapshot,
   DeviceActionResult,
 } from './account-types';
+import { safeAuthorizationUrl } from './authorization-url';
 
 type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
 
@@ -66,8 +67,6 @@ export interface ConnectedAccountPort {
 
 interface ActiveOperation {
   readonly key: string;
-  readonly operationId: string | null;
-  readonly deadlineAt: number;
   readonly promise: Promise<AccountActionResult>;
 }
 
@@ -79,6 +78,19 @@ function failed(message: string, retryable = true): AccountActionResult {
 }
 function unknown(message: string): AccountActionResult {
   return { status: 'unknown', message };
+}
+
+function deviceProgress(verification: {
+  verificationUri: string; userCode: string; expiresAt: string; intervalSeconds: number;
+}): AccountProgress | null {
+  const verificationUri = safeAuthorizationUrl(verification.verificationUri);
+  const expiresAt = Date.parse(verification.expiresAt);
+  const expiresIn = Math.ceil((expiresAt - Date.now()) / 1000);
+  if (!verificationUri || !Number.isFinite(expiresIn) || expiresIn <= 0) return null;
+  return {
+    event: 'device', verificationUri, userCode: verification.userCode,
+    expiresIn, expiresAt, interval: verification.intervalSeconds,
+  };
 }
 
 function refused(access: MethodAccess | undefined, method: string): MethodRefusal | null {
@@ -140,7 +152,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
         status: 'unknown',
         message:
           unresolved.state === 'pending'
-            ? '正在等待授权完成，请在授权页继续。'
+            ? '正在核对授权状态。'
             : '未收到登录结果，请刷新账号状态。',
       },
       device: device(status),
@@ -149,7 +161,7 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const ended = [...status.operations].reverse().find(operation => operation.kind === 'login');
   if (ended?.state === 'failed') {
     return {
-      account: failed('授权失败或账号冲突，请检查提示后重试。', false),
+      account: failed('本次授权未完成，请检查登录状态后重试。', false),
       device: device(status),
     };
   }
@@ -189,9 +201,32 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function transitionUnavailable(error: unknown): boolean {
+  return error instanceof ClientError && error.diagnostics.status === 503 && error.dispatch === 'not-dispatched'
+    && ['DAEMON_UNAVAILABLE', 'DAEMON_RESTORING', 'HTTP_NOT_READY'].includes(error.code);
+}
+
+async function observeTransition<T>(
+  read: () => Promise<T>,
+  current: () => boolean,
+  deadline = Number.POSITIVE_INFINITY,
+  signal?: AbortSignal,
+): Promise<T> {
+  for (let delay = 250; ; delay *= 2) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!transitionUnavailable(error) || delay > POLL_INTERVAL_MS || !current() || Date.now() + delay >= deadline) throw error;
+      await sleep(delay, signal);
+      if (!current() || signal?.aborted || Date.now() >= deadline) throw error;
+    }
+  }
+}
+
 export function createConnectedAccountPort(
   client: AccountClient,
   access?: MethodAccess,
+  onReconnect?: () => void,
 ): ConnectedAccountPort {
   const inFlight: { current: ActiveOperation | null } = { current: null };
   const receiptReads = new Map<string, Promise<AccountActionResult>>();
@@ -200,6 +235,8 @@ export function createConnectedAccountPort(
   // The last receipt projection, used only to choose login vs same-owner
   // relogin. It is never a credential and never survives a reload.
   let lastStatus: AccountSnapshot | null = null;
+  let lastSeenLogin: string | undefined;
+  let awaitingBeginStatus = false;
   // The one login receipt this port has not reconciled yet.  It is public data
   // (an operation id) and it is what stops a retry from opening a second login.
   let unreconciledLoginId: string | null = null;
@@ -215,7 +252,32 @@ export function createConnectedAccountPort(
     }
   };
 
+  let viewRetired = false;
+  let loginStatusDue = false;
+  const reconnecting = () => unknown('登录期间连接已变化，正在重新连接本机服务。如未恢复，请重新打开 mobe。');
+  function retiredAfterLogin(error: unknown): boolean {
+    if (viewRetired) return true;
+    if ((!loginStatusDue && !unreconciledLoginId) || !(error instanceof ClientError) || error.dispatch !== 'not-dispatched') return false;
+    const changedCatalog = error instanceof CatalogDriftError && error.diagnostics.status === 409;
+    const replacedSession = error.code === 'SESSION_REQUIRED' && error.diagnostics.status === 401;
+    if (!changedCatalog && !replacedSession) return false;
+    viewRetired = true;
+    onReconnect?.();
+    return true;
+  }
+  const reconnectingStatus = (): AccountSnapshot => ({
+    account: reconnecting(),
+    device: { status: 'unknown', message: '设备状态尚未确认。' },
+  });
+  let statusRead = 0;
   async function readStatus(): Promise<AccountSnapshot> {
+    if (viewRetired) return reconnectingStatus();
+    const observation = ++statusRead;
+    const whileLoggingIn = inFlight.current !== null;
+    const superseded = (): AccountSnapshot => ({
+      account: unknown('登录状态已变化，请刷新账号状态。'),
+      device: { status: 'unknown', message: '设备状态尚未确认。' },
+    });
     reconciledLogin = null;
     const refusal = refused(access, 'onboarding.status');
     if (refusal) {
@@ -226,7 +288,10 @@ export function createConnectedAccountPort(
       return unavailableSnapshot;
     }
     try {
-      const receipt = await client.onboarding.status({});
+      const receipt = await observeTransition(() => client.onboarding.status({}), () => !viewRetired && observation === statusRead);
+      if (viewRetired) return reconnectingStatus();
+      if (observation !== statusRead) return superseded();
+      if (whileLoggingIn) return projectAccountStatus(receipt);
       reconciledLogin = null;
       unreconciledLoginId =
         receipt.operations.find(
@@ -234,11 +299,22 @@ export function createConnectedAccountPort(
             operation.kind === 'login'
             && (operation.state === 'pending' || operation.state === 'unknown'),
         )?.operationId ?? null;
-      const snapshot = projectAccountStatus(receipt);
+      loginStatusDue = false;
+      const latest = [...receipt.operations].reverse().find((operation) => operation.kind === 'login');
+      const projected = projectAccountStatus(receipt);
+      const failedBeforeVerification = awaitingBeginStatus && latest?.state === 'failed'
+        && latest.operationId !== lastSeenLogin && projected.account.status === 'failed' && !unreconciledLoginId;
+      const snapshot = failedBeforeVerification
+        ? { ...projected, account: failed('未能获取授权页，请检查网络或登录服务后重试。') }
+        : projected;
+      lastSeenLogin = latest?.operationId;
+      awaitingBeginStatus = false;
       lastStatus = snapshot;
       return snapshot;
     } catch (error) {
+      if (observation !== statusRead) return superseded();
       reconciledLogin = null;
+      if (retiredAfterLogin(error)) return reconnectingStatus();
       return {
         account: unavailable(error instanceof TransportError && error.kind === 'network'
           ? '无法连接本机服务，请重新打开 mobe。'
@@ -252,6 +328,7 @@ export function createConnectedAccountPort(
 
   function readLoginOperation(operationId: string): Promise<AccountActionResult> {
     if (inFlight.current) return inFlight.current.promise;
+    if (viewRetired) return Promise.resolve(reconnecting());
     const refusal = refused(access, 'auth.operation.get');
     if (refusal) return Promise.resolve({ status: 'unavailable', refusal });
     if (reconciledLogin?.operationId === operationId) return Promise.resolve(reconciledLogin.account);
@@ -267,12 +344,22 @@ export function createConnectedAccountPort(
   async function readLoginReceipt(operationId: string): Promise<AccountActionResult> {
     if (operationId !== unreconciledLoginId) return unknown('登录操作已变化，请刷新账号状态。');
     try {
-      const { operation } = await client.auth.operation.get({ operationId });
+      const { operation } = await observeTransition(
+        () => client.auth.operation.get({ operationId }), () => !viewRetired && operationId === unreconciledLoginId,
+      );
+      if (viewRetired) return reconnecting();
       if (operationId !== unreconciledLoginId) return unknown('登录操作已变化，请刷新账号状态。');
       if (operation.kind !== 'login' || operation.operationId !== operationId) return unknown('授权回执不匹配，请刷新账号状态。');
       let account: AccountActionResult;
       if (operation.state === 'authenticated') {
-        account = { status: 'authenticated', ...(operation.owner ? { owner: operation.owner } : {}) };
+        const completion = operation.completion;
+        if (completion?.stage === 'stopped') {
+          account = failed(completion.failure?.message ?? '授权后服务未就绪，请检查状态后重试。');
+        } else if (completion && completion.stage !== 'serving') {
+          return unknown('授权已完成，正在等待本机服务就绪。');
+        } else {
+          account = { status: 'authenticated', ...(operation.owner ? { owner: operation.owner } : {}) };
+        }
       } else if (operation.state === 'failed') {
         const opError = (operation as {
           readonly error?: { readonly code?: string; readonly message?: string } | null;
@@ -285,20 +372,33 @@ export function createConnectedAccountPort(
         account = failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
       } else if (operation.state === 'cancelled') {
         account = { status: 'unauthenticated' };
+      } else if (operation.state === 'pending') {
+        if (!operation.verification) {
+          return { status: 'unknown', pendingAuthorization: null, message: '尚未取得授权页，请刷新账号状态。' };
+        }
+        const pendingAuthorization = deviceProgress(operation.verification);
+        return {
+          status: 'unknown', pendingAuthorization,
+          message: pendingAuthorization
+            ? '正在等待授权完成，请在授权页继续。'
+            : '请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。',
+        };
       } else {
-        return unknown(operation.state === 'pending' ? '正在等待授权完成，请在授权页继续。' : '未收到登录结果，请刷新账号状态。');
+        return unknown('未收到登录结果，请刷新账号状态。');
       }
       unreconciledLoginId = null;
       reconciledLogin = { operationId, account };
       if (lastStatus) lastStatus = { account, device: lastStatus.device };
       return account;
-    } catch {
+    } catch (error) {
+      if (retiredAfterLogin(error)) return reconnecting();
       return unknown('无法读取授权回执，请刷新账号状态。');
     }
   }
 
   async function pollLogin(
     operationId: string,
+    operationKey: string,
     budgetDeadlineAt: number,
     signal?: AbortSignal,
   ): Promise<AccountActionResult> {
@@ -307,27 +407,42 @@ export function createConnectedAccountPort(
     // server published (never a local constant, never faster after a slow-down).
     let deadlineAt = budgetDeadlineAt;
     let interval = POLL_INTERVAL_MS;
+    const current = () => inFlight.current?.key === operationKey;
     while (true) {
+      if (viewRetired) return reconnecting();
+      if (!current()) return failed('授权已取消。', false);
       const remaining = deadlineAt - Date.now();
       if (remaining <= 0) {
         return unknown(`授权操作 ${operationId} 未在期限内确认；不会自动重发。`);
       }
       let receipt;
       try {
-        receipt = await client.auth.operation.get(
-          { operationId },
-          { signal, budgetMs: Math.max(1_000, remaining) },
+        receipt = await observeTransition(
+          () => client.auth.operation.get({ operationId }, { signal, budgetMs: Math.max(1_000, deadlineAt - Date.now()) }),
+          () => !viewRetired && current(), deadlineAt, signal,
         );
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') throw error;
+        if (!current()) return failed('授权已取消。', false);
+        if (retiredAfterLogin(error)) return reconnecting();
+        if (transitionUnavailable(error)) {
+          if (operationId === lastOperationId) unreconciledLoginId = operationId;
+          return unknown('正在重新连接本机服务，请刷新账号状态核对原授权。');
+        }
         const lost = error instanceof ClientError && error.dispatch === 'unknown';
         return lost
           ? unknown(`授权操作 ${operationId} 的最新回执未知；不会自动重发。`)
           : failed('无法读取授权回执，请手动重试。');
       }
+      if (viewRetired) return reconnecting();
+      if (!current()) return failed('授权已取消。', false);
       const operation = receipt.operation;
       if (operation.kind === 'logout') {
         return failed('服务端返回了不匹配的回执类型。', false);
+      }
+      if (operation.operationId !== operationId) {
+        unreconciledLoginId = operationId;
+        return unknown('授权回执不匹配，请刷新账号状态。');
       }
       if (operation.verification) {
         const expiresAt = Date.parse(operation.verification.expiresAt);
@@ -341,13 +456,8 @@ export function createConnectedAccountPort(
           // local interval can never make the worker poll the issuer earlier.
           interval = published * 1_000;
         }
-        notify({
-          event: 'device',
-          verificationUri: operation.verification.verificationUri,
-          userCode: operation.verification.userCode,
-          expiresIn: Math.max(0, expiresAt - Date.now()),
-          interval: operation.verification.intervalSeconds,
-        });
+        const progress = deviceProgress(operation.verification);
+        if (progress && operation.state === 'pending') notify(progress);
       }
       if (operation.state === 'authenticated') {
         const stage = operation.completion?.stage;
@@ -370,6 +480,9 @@ export function createConnectedAccountPort(
             opError?.message ?? '授权失败，请重新登录。',
             opError?.code !== 'IDENTITY_CONFLICT',
           );
+        }
+        if (operation.state === 'expired' || operation.state === 'denied') {
+          return failed(operation.state === 'expired' ? '授权已过期，请重新登录。' : '授权未获允许，请重新登录。');
         }
         return failed(`授权未完成（${operation.state}）。`, true);
       } else if (operation.state !== 'pending') {
@@ -413,20 +526,21 @@ export function createConnectedAccountPort(
           );
       operationId = begin.operationId;
       lastOperationId = operationId;
+      loginStatusDue = true;
       if (begin.verification) {
-        notify({
-          event: 'device',
-          verificationUri: begin.verification.verificationUri,
-          userCode: begin.verification.userCode,
-          expiresIn: Math.max(0, Date.parse(begin.verification.expiresAt) - Date.now()),
-          interval: begin.verification.intervalSeconds,
-        });
+        const progress = deviceProgress(begin.verification);
+        if (progress && begin.state === 'pending') notify(progress);
       }
       // Even a terminal begin projection must be confirmed by its receipt.
-      return await pollLogin(begin.operationId, deadlineAt, signal);
+      const expiresAt = begin.verification ? Date.parse(begin.verification.expiresAt) : NaN;
+      return await pollLogin(begin.operationId, operationKey, Number.isFinite(expiresAt) ? Math.min(deadlineAt, expiresAt) : deadlineAt, signal);
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error;
       if (error instanceof ClientError) {
+        if (!operationId && error.code === 'IDENTITY_SOURCE_UNAVAILABLE') {
+          awaitingBeginStatus = true;
+          return unknown('尚未确认登录结果，请刷新账号状态。');
+        }
         if (error.dispatch === 'unknown' || error.code === 'SUBMIT_OUTCOME_UNKNOWN') {
           return unknown(
             operationId
@@ -445,6 +559,7 @@ export function createConnectedAccountPort(
     mode: 'login' | 'register',
     options: { readonly signal?: AbortSignal } = {},
   ): Promise<AccountActionResult> {
+    if (viewRetired) return Promise.resolve(reconnecting());
     if (mode === 'register') {
       return Promise.resolve(
         unavailable('本机不提供注册；请使用官方授权页登录。'),
@@ -456,6 +571,7 @@ export function createConnectedAccountPort(
     if (inFlight.current) return inFlight.current.promise;
     // An unresolved receipt must be read, not replaced: a new key here would
     // start a second login behind the user's back.
+    if (awaitingBeginStatus) return Promise.resolve(unknown('尚未确认登录结果，请刷新账号状态。'));
     if (unreconciledLoginId !== null) {
       return Promise.resolve(
         unknown(
@@ -464,6 +580,8 @@ export function createConnectedAccountPort(
       );
     }
     const key = newOperationKey();
+    lastOperationId = null;
+    statusRead += 1;
     reconciledLogin = null;
     const promise = (async () => {
       try {
@@ -472,7 +590,7 @@ export function createConnectedAccountPort(
         if (inFlight.current?.key === key) inFlight.current = null;
       }
     })();
-    inFlight.current = { key, operationId: lastOperationId, deadlineAt: Date.now() + LOGIN_BUDGET_MS, promise };
+    inFlight.current = { key, promise };
     return promise;
   }
 
@@ -480,15 +598,18 @@ export function createConnectedAccountPort(
     try {
       const receipt = await client.auth.operation.get({ operationId });
       const operation = receipt.operation;
-      if (operation.kind === 'logout') return null;
+      if (operation.kind !== 'login' || operation.operationId !== operationId) return false;
+      if (operation.state === 'cancelled' && lastOperationId === operationId) inFlight.current = null;
       return operation.state !== 'authenticated' && operation.state !== 'pending';
     } catch {
       return null;
     }
   }
 
-  async function cancelAccount(): Promise<AuthCancelResult> {
-    const operationId = lastOperationId;
+  async function cancelAccount(restoredId?: string): Promise<AuthCancelResult> {
+    if (viewRetired) return { ok: false, cancelled: false };
+    if (restoredId !== undefined && restoredId !== unreconciledLoginId) return { ok: false, cancelled: false };
+    const operationId = restoredId ?? lastOperationId;
     const refusal = cancelRefusal();
     if (refusal) return { ok: false, cancelled: false, refusal };
     if (!operationId) return { ok: true, cancelled: false };
@@ -505,6 +626,7 @@ export function createConnectedAccountPort(
   }
 
   async function logoutAccount(): Promise<AccountLogoutResult> {
+    if (viewRetired) return { status: 'unknown', message: '请等待界面重新连接。' };
     const refusal = refused(access, 'auth.logout');
     if (refusal) return { status: 'unknown', refusal };
     reconciledLogin = null;

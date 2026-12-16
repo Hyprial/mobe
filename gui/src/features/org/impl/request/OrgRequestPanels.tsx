@@ -31,7 +31,7 @@ type CopyStatus =
   | { readonly kind: 'failed'; readonly message: string };
 
 /** 组织管理页的组织地址展示与复制。 */
-export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
+export function OrgAddressPanel({ api }: { readonly api: PolicyApi }) {
   const [state, setState] = useState<AddressState>({ kind: 'idle' });
   const [copyStatus, setCopyStatus] = useState<CopyStatus>({ kind: 'idle' });
   const [busy, setBusy] = useState(false);
@@ -50,6 +50,16 @@ export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
       requestGen.current += 1;
     };
   }, [org?.id]);
+
+  const closed = api.detail?.acceptRequests === false;
+  useEffect(() => {
+    if (!closed) return;
+    requestGen.current += 1;
+    inFlight.current = false;
+    setBusy(false);
+    setState((previous) => previous.kind === 'ok' ? { kind: 'idle' } : previous);
+    setCopyStatus({ kind: 'idle' });
+  }, [closed]);
 
   if (!getOrgAddress) return null;
 
@@ -93,7 +103,7 @@ export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
   }
 
   async function copyAddress(): Promise<void> {
-    if (state.kind !== 'ok') return;
+    if (closed || state.kind !== 'ok') return;
     const gen = requestGen.current;
     const ok = await writeClipboard(state.result.address);
     if (gen !== requestGen.current) return;
@@ -121,7 +131,7 @@ export function OrgAddressPanel({ api }: { readonly api: AddressApi }) {
           {busy ? ORG_COPY.loadingOrgAddress : ORG_COPY.showOrgAddress}
         </Button>
       </div>
-      {state.kind === 'ok' ? (
+      {state.kind === 'ok' && !closed ? (
         <div className="org-address-block__result" data-inline-feedback="secret" data-org-address-result="">
           <dl className="org-address-block__facts">
             <div>

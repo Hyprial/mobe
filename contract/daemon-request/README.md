@@ -125,6 +125,15 @@ the declared code and `dispatch=dispatched`; GUI maps the code to an installatio
 and daemon `PATH` hint without displaying raw backend error text or local paths.
 A missing HTTP reply remains an unknown outcome and is never automatically retried.
 
+### Agent directory and home census
+
+`agent.home-census` reports home and configuration facts for supported agents.
+Directory results have `hosted: false` and `hostedBy: null`. A row with a
+retired hosting authority stays on disk and
+reserves its name. It does not appear in the directory or census. A lookup
+through `agent.get` returns `AGENT_NOT_FOUND` and creating an agent over the
+reserved row returns `INVALID_ARGUMENT`. Other agents remain available.
+
 ### Confirmed Agent destruction
 
 `agent.destroy.preview({name})` and `agent.destroy({operationId})` are a paired
@@ -180,13 +189,15 @@ by the authenticated HTTP host according to the identity binding.
 and request-http catalog assembly. Invalid constraints fail assembly; rejected
 requests are `INVALID_ARGUMENT` / `not-dispatched`. Constraints affect declaration
 and HTTP digests, so changing them requires the usual listener restart/catalog
-pin handling. There is no method-name special case or retry policy override.
+pin handling. The projection preserves the method's retry policy.
 Non-invalid-params examples must satisfy the narrowed HTTP schema; Contract Mock
 and generated clients consume this same projection. Legacy IPC-only success
 examples that omit an HTTP-required field must not be published as HTTP success.
 
-`message.send` is the current opt-in: its HTTP body requires one canonical agent
-target, a nonblank `message`/`summary`, a 22-128 character URL-safe
+`message.send` over HTTP requires a single recipient in `to`, either a canonical
+agent URI or a verified remote member's `user:u.<sub>` address under
+[UC11](#bound-uid-recipients-uc11). It requires a nonblank `message` and
+`summary`, a 22-128 character URL-safe
 `idempotencyKey`, and a nonblank `conversationId` only when the caller names one
 (optional since 2026-11-18, see below). Its invalid-params example proves the HTTP-only
 rejection while handler tests pin the unchanged raw IPC compatibility and
@@ -219,10 +230,10 @@ change omits it. The derivation is
 `mobe.core.domain.messaging.conversations.ids`; clients must
 read the id from the response and must not re-derive it.
 
-Over HTTP the authenticated operator is the server-injected `user:<owner>` (the
-`local-owner-user-selector` binding); a browser-supplied `from` or a different
-`actor` is refused before dispatch, so the browser cannot choose which default
-conversation a send joins. An HTTP `conversationId` that is present stays
+Over HTTP the host injects `user:<owner>` through the
+`local-owner-user-selector` binding. It refuses a browser-supplied `from`,
+`actor`, `sessionRef` or `onBehalfOf` before dispatch, even if the supplied
+identity matches the operator. An HTTP `conversationId` that is present stays
 nonblank-string-only and is used verbatim, as before. `message.send.lookup`
 still takes the original `conversationId` as a selector, so a caller that
 omitted it and lost the response reconciles with `message.send.key_lookup`
@@ -241,9 +252,33 @@ to reconcile outstanding operations before replacing a deployment.
 
 #### Bound UID recipients (UC11)
 
-`message.send` to this node's bound `user:u.<sub>` records the canonical
-recipient in the durable inbox. `accepted` and `queued` describe local custody,
-not an IM post. A legacy user Agent is neither an inbox nor a fallback route.
+For an HTTP direct message to a person, take the stable `uidRef` from the
+[verified organization member](#verified-organization-member-identity) and
+prefix it with `user:`. The UID is `u.ou_` followed by 16–64 lowercase hex
+digits or `u.` followed by a lowercase hyphenated UUID. Display names and
+owner labels cannot select a recipient. Malformed addresses or multiple
+recipients return `INVALID_ARGUMENT` before dispatch.
+
+Before forwarding each such write, the HTTP host reads `targets({kind:"user"})`
+through the same admitted daemon binding, within the original request budget.
+Exactly one row must identify the recipient. Its `actor` and `targetUri` must
+both equal the requested address, with `targetKind: "user"`, `status: "unknown"`,
+`deliverable: true` and a nonempty list of organization IDs in `orgs`.
+Missing, ambiguous or unreadable evidence and the local `local-inbox` row
+yield `TARGET_UNRESOLVED` with `dispatch: "not-dispatched"` for the write.
+The mobile RPC profile keeps its existing agent-only direct recipient rule.
+
+The daemon independently verifies the current shared organization and
+admitted devices at send time. A remote direct message uses the durable
+in-app path. An unverified recipient cannot fall back to an external push.
+Acceptance records local custody. A transport acknowledgement confirms
+receipt by the destination inbox. Each participant opens history using
+the document ID from their own `conversations.list` and uses the listed
+`legacyConversationId` for a subsequent send.
+
+Over IPC, `message.send` to this node's bound `user:u.<sub>` still records
+the canonical recipient in the durable inbox. `accepted` and `queued`
+describe local custody. A legacy user Agent cannot act as a fallback route.
 A `role` on a user target is refused with `DISPATCH_ROLE_MISMATCH` before
 any target receives the message.
 
@@ -277,8 +312,8 @@ Each chat receives the text followed by those bytes in request order;
 `resourceDeliveries` lists only confirmed resource posts. A repeat of the same
 operation reads the push receipt, including partial results. If the receipt
 was lost after reservation, the push stays unknown. Neither case reposts to
-the old chat or to a newly configured route. Cross-owner sends remain push-only
-and do not accept local attachment paths.
+the old chat or to a newly configured route. Cross-owner sends do not accept
+local attachment paths.
 `message.reply` to the bound `user:u.<sub>` is delivered to this node, recorded and
 acknowledged, but never pushed to the owner (UA2b decision: before UA2 a
 reply to the owner never reached Lark either); `message.send` with `replyTo`
@@ -300,6 +335,28 @@ home has a verified binding, Messaging records new operator sends under the
 bound `user:u.<sub>`. History retains the original sender and recipient of
 each message, including messages recorded before binding. An operator reading
 history can therefore see both addresses in the same conversation.
+
+#### Agent Cell replies
+
+For a managed headless turn, the daemon authenticates the live member
+session and checks that the member is the current entry of the receiving
+Agent Cell. `message.reply` uses the registered Agent address to find and
+acknowledge the original and as the sender of the reply. Replacing the
+entry lets the new entry answer an earlier pending question in a conversation
+it is handling, with the same peer and conversation attribution. Local
+inbox arrival order excludes later messages outside the active turn. The
+original message fixes the return route. An unrelated message, another
+Cell's message or a displaced entry gets `MESSAGE_REPLY_UNAVAILABLE`
+without acknowledgement. The session fence still applies. This grants no
+additional inbox reads or standalone acknowledgement rights to the member.
+
+Conversation scope comes from the current turn of this Cell, entry and
+live worker session. Queued work and another process's pending results
+grant no access. Acknowledging one question does not end the turn. An
+already submitted direct reply can rejoin its deterministic receipt after
+the turn, subject to the current entry and command digest checks. Messages
+explicitly addressed to a member retain their separate recipient and
+cannot be claimed by a successor.
 
 #### Display-name recipients (before UC11)
 
@@ -412,6 +469,16 @@ must declare that refusal. A repeated running claim returns
 `OPERATION_IN_PROGRESS`; no automatic write replay follows expiry. This remains
 an epoch-local protocol: durable business recovery belongs to the domain.
 
+## Verified organization member identity
+
+`orgfs.members` may add `uidRef` (`u.<sub>`) to a member of an organization
+directory. The value is available only for a unique, current seat in the
+requested organization verified by its fixed authority. Missing, stale,
+revoked, ambiguous and other-organization evidence leaves the field absent.
+Clients keep `user` for display. They must not infer a recipient from that
+label. This read projection does not modify admission descriptors, stored
+membership or the result of `orgfs.invite`.
+
 ## Org membership receiver and binding semantics
 
 Personal organization receiver storage was removed (OC4 / J21) and S3a deleted
@@ -504,6 +571,25 @@ declared selector fields describe the request returns 409
 On the private local operator IPC path, `message.query` with `view: inbox` and `from` set to a local agent projects `memberDeliveries` for the resolved actor. The ordered page (50 rows) is independent of pending message entries; continue with `deliveryAfter: nextDeliveryAfter`, restart from zero to see changes to earlier attempts. Each row contains only `member`, `deliveryId` (the first original inbox message ID), `attempt` and `state`. `unknown` means native injection may already have happened; `confirmed` means the attempt was confirmed, not that the message was answered. `retry_authorized` permits a fresh attempt but is not confirmation of it. Non-operator, remote and ordinary HTTP reads do not expose this metadata.
 
 `message.member_delivery.retry` accepts exactly `{recipient, member, deliveryId, expectedAttempt, acceptPossibleDuplicate: true}`. Only the local operator can authorize an unknown attempt on its original, wholly pending delivery; `recipient` is the exact local `actor` from the inbox result. The inbox writer refuses stale attempts, wrong scope, state changes and settled or partially settled deliveries. Success means authorization, not receipt. There is no automatic reconciliation, no generic retry, and no exactly-once guarantee: the next attempt may inject the original input twice. No HTTP route, MCP tool or worker relay capability is added. See the [operator commands](../../skills/mobe/references/messages.md#inspect-or-retry-an-unknown-native-member-delivery-local-operator-only).
+
+### Update preferences
+
+`autoupdate.status` reports effective `autoUpgradeEnabled`, `installKind`, `track`
+and `supportedTracks` alongside scheduler observations. The daemon matches
+the running wheel to its installer receipt. Developer installations always
+report false, a null track and an empty list of choices.
+
+An admitted local operator can send `autoupdate.configure` once with exactly
+one of `{"enabled": false}` (a boolean for this home) or `{"track": "stable"}`
+(a supported track shared by all homes on this installation). The result
+contains the four preference fields read back after the write. Changing tracks
+takes effect at the next upgrade. It never starts an upgrade or permits an
+automatic downgrade. The existing trigger stays IPC-only.
+
+Invalid shapes and unsupported tracks return `INVALID_ARGUMENT`. Developer
+installs reject writes with `UNSUPPORTED_CAPABILITY`. An unavailable store
+returns `SERVICE_UNAVAILABLE`. On `SUBMIT_OUTCOME_UNKNOWN` or a lost response,
+read status before deciding whether to submit another change.
 
 ### Regenerating clients
 
@@ -608,6 +694,15 @@ The pair `(conversationId, blockId)` identifies that same block in history,
 in the feed and in `mobe://feed/<conversationId>/<blockId>` links. An edit
 updates the published view. Unpublishing removes it from the feed and
 leaves the block in the conversation.
+
+For a feed continuation in a group, pass the source recap ID as
+`feedBlockId` to `conversations.post`. Pass the recap or a message in
+its reply thread as `replyTo`. The daemon checks publication against the
+local group document when writing, including on a version conflict.
+A missing, withdrawn or unrelated source returns `BLOCK_NOT_FOUND` without
+a new message. Replaying a successful key returns the original result.
+Ordinary group replies omit `feedBlockId` and remain available after
+withdrawal. This check observes the local replica at commit time.
 
 ## First login driven by the daemon
 

@@ -63,11 +63,13 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   Do not move them by hand. `internal` follows dev without a separate version
   bump. The formal v* path in `release-tag.yml::tags` is the sole stable
   writer, after CHANGELOG/VERSION and publication gates. It also applies the
-  nightly stable floor; release-nightly-promote.yml promotes a maintainer-dispatched dev
-  candidate only after four evidence items PASS (nightly-full on the
-  candidate, the latest completed green dev-push gate with the candidate an
-  ancestor of its head, E2E-004 and macOS isolated E2E on the same SHA) and
-  applies the same floor even without a green candidate.
+  nightly stable floor. The daily `nightly-auto.yml` dispatches
+  `release-nightly-promote.yml` on dev for the scheduled SHA
+  only after four evidence items PASS (nightly-full on the
+  candidate, the newest success or failure from a dev push covering that
+  candidate, E2E-004 and macOS isolated E2E on the same SHA). Cancelled
+  push gates have no verdict. A covering failure blocks publication.
+  Manual dispatch defaults to a dry run.
   Neither path may roll a newer nightly back. See Allen's 2026-10-26 ruling in
   `docs/guides/upgrade-tracks.md`.
 - [ ] Confirm the diff contains no unrelated release-time cleanup or
@@ -129,8 +131,8 @@ of truth. Run every isolated gate plus every real-environment scenario touched
 by the release. A final release requires attended evidence for all supported
 real-environment paths; `BLOCKED` is a disclosed release risk, not `PASS`.
 
-- [ ] The isolated macOS set passes: daemon restart, pin survival, tag install /
-  upgrade, adapter restore, and running-deployment upgrade continuity.
+- [ ] The isolated macOS set passes daemon restart, binding survival, script install
+  and wheel upgrade, adapter restore and running-deployment upgrade continuity.
 - [ ] Upgrade continuity starts at the previous supported tag and reaches the
   exact candidate, proving automatic daemon restart, fresh PID/daemon epoch,
   owner fence, session re-registration, FIFO, no loss, and no replay.
@@ -141,7 +143,7 @@ real-environment paths; `BLOCKED` is a disclosed release risk, not `PASS`.
   onboarding, scope, media, rich-message, adapter-restore, and history-recovery
   paths.
 - [ ] Harness, Agent, model, or lifecycle changes run the applicable resident
-  Claude/Pi/Codex, Claude TUI, Codex app-server, Squire setup, and all-harness
+  Claude/Pi/Codex, Claude TUI, Codex app-server, clean first run (E2E-009), and all-harness
   lifecycle scenarios.
 - [ ] Every production-defect fix includes a red-to-green regression and a
   release-boundary reproduction of the original failure mode where practical.

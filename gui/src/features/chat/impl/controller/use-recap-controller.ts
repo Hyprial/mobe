@@ -38,13 +38,24 @@ const PUBLISH_REFUSALS: Readonly<Record<string, string>> = {
 
 class RecapSession {
   private readonly listeners = new Set<() => void>();
+  private visit = 0;
   private overlays: ReadonlyMap<string, RecapBlockOverlay> = EMPTY_OVERLAYS;
 
   constructor(readonly ports: RecapPorts, readonly conversationId: string) {}
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
-    return () => { this.listeners.delete(fn); };
+    return () => {
+      this.listeners.delete(fn);
+      if (this.listeners.size > 0) return;
+      this.visit++;
+      const retained = new Map<string, RecapBlockOverlay>();
+      for (const [id, state] of this.overlays) {
+        const { operation, notice, text, tags, editedAtMs } = state;
+        if (operation || notice || text !== undefined) retained.set(id, { operation, notice, text, tags, editedAtMs });
+      }
+      this.overlays = retained;
+    };
   };
 
   getSnapshot = () => this.overlays;
@@ -104,6 +115,7 @@ class RecapSession {
     input: RecapInput,
   ): Promise<void> {
     if (!this.ports.setPublished || this.overlays.get(blockId)?.operation) return;
+    const visit = this.visit;
     const subject = published ? '发布到动态' : '下架动态';
     this.patch(blockId, { operation: published ? 'publishing' : 'unpublishing', notice: undefined });
     const outcome = await this.ports.setPublished({
@@ -111,6 +123,10 @@ class RecapSession {
       blockId,
       published,
     });
+    if (visit !== this.visit) {
+      this.patch(blockId, { operation: undefined });
+      return;
+    }
     if (outcome.status === 'accepted') {
       const value = outcome.value;
       const publishedBy = value.publishedBy?.id ?? null;

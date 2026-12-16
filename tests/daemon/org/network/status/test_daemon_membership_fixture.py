@@ -8,6 +8,7 @@ from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from tests.support.tailnet_daemon import membership_services
+from tests.support.org_keys import create_params, org_key
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def app(tmp_path, own_daemon_application):
 
 def test_membership_fixture_initializes_and_restores_authority_without_directory_import(app):
     with membership_services() as peers:
-        created = ipc.ipc_org_create(app, {"org": "group-fixture"})
+        created = ipc.ipc_org_create(app, create_params(org_key("fixture")))
         fake, store = next(iter(peers.values()))
         assert [op for op, _ in fake.calls] == [
             "membership-status", "membership-init", "member-announce",
@@ -33,7 +34,7 @@ def test_membership_fixture_initializes_and_restores_authority_without_directory
         assert store.stat().st_mode & 0o777 == 0o600
 
     with membership_services() as peers:
-        repeated = ipc.ipc_org_create(app, {"org": "group-fixture"})
+        repeated = ipc.ipc_org_create(app, create_params(org_key("fixture")))
         restored, _ = next(iter(peers.values()))
         assert repeated["spaceId"] == created["spaceId"]
         assert [op for op, _ in restored.calls] == ["membership-status"]
@@ -50,7 +51,7 @@ def test_membership_fixture_preserves_status_failure(app):
         fake, _ = next(iter(peers.values()))
         fake.failures["membership-status"] = "MEMBERSHIP_STORE_INVALID"
         with pytest.raises(DaemonRequestError) as refused:
-            ipc.ipc_org_create(app, {"org": "group-refused"})
+            ipc.ipc_org_create(app, create_params(org_key("refused")))
         assert refused.value.code == "MEMBERSHIP_STORE_INVALID"
         assert fake.tailnets == {}
         assert fake.receipts == {}

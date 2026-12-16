@@ -12,6 +12,7 @@ from ...lifecycle.registry import (
     registry_directory_id,
     validate_registry_locator,
 )
+from ...rename import ipc_org_rename
 from ..address import validate_org_name
 from ..issuer import build_org_credential_issuer
 from ..store import matches_invitation_issuance
@@ -134,6 +135,7 @@ __all__ = [
     "committed_org_deletion",
     "default_create_intent",
     "ipc_org_address",
+    "ipc_org_rename",
     "ipc_org_request_policy_set",
     "join_approved_request",
     "left_organization_ids",

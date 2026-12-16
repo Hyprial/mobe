@@ -150,6 +150,58 @@ function fakePopup() {
   return { closed: false, opener: {}, close: vi.fn(), location: { href: 'about:blank', replace: vi.fn() } };
 }
 
+describe('restoring a device login in Settings', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  function pendingClient(uri = 'https://auth.example/device', remaining = 300) {
+    const login = { kind: 'login', operationId: 'restored', state: 'pending', receiptId: null } as const;
+    const client = fakeClient(status({ operations: [login] }));
+    client.auth.operation.get.mockResolvedValue({ ok: true, operation: {
+      ...login, verification: {
+        verificationUri: uri, userCode: 'ABCD', intervalSeconds: 5,
+        expiresAt: new Date(Date.now() + remaining * 1000).toISOString(),
+      },
+    } });
+    return client;
+  }
+
+  it('restores a manual link, code and cancel action without a popup or another login', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const client = pendingClient();
+    const user = userEvent.setup();
+    render(<Shell actions={actionsOf(client, refusing())} />);
+    const link = await screen.findByRole('link', { name: '打开授权页' });
+    expect(link).toHaveAttribute('href', 'https://auth.example/device');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(screen.getByText('授权码：ABCD')).toBeVisible();
+    expect(screen.getByText(/切换账号.*取消授权.*重新登录.*新链接/)).toBeVisible();
+    expect(screen.getByText(/授权剩余约 [45] 分/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '刷新账号状态' }));
+    expect(await screen.findByRole('link', { name: '打开授权页' })).toBeVisible();
+    client.auth.operation.cancel.mockResolvedValue({ ok: true, cancelled: true });
+    client.auth.operation.get.mockResolvedValue({ operation: { kind: 'login', operationId: 'restored', state: 'cancelled' } });
+    client.onboarding.status.mockResolvedValue(status());
+    await user.click(screen.getByRole('button', { name: '取消授权' }));
+    expect(client.auth.operation.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: 'restored' });
+    expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeEnabled();
+    expect(screen.queryByRole('link', { name: '打开授权页' })).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+  });
+
+  it.each([['javascript:alert(1)', 300], ['https://auth.example/device', -1]] as const)(
+    'offers recovery instead of an unsafe or expired URL (%s, %s)', async (uri, remaining) => {
+      const client = pendingClient(uri, remaining);
+      render(<Shell actions={actionsOf(client, refusing())} />);
+      expect(await screen.findByRole('button', { name: '取消授权' })).toBeEnabled();
+      expect(screen.getByText('请刷新账号状态。如果仍未显示授权链接，请取消授权后重新登录。')).toBeVisible();
+      expect(screen.queryByRole('link', { name: '打开授权页' })).toBeNull();
+      expect(screen.queryByText('授权码：ABCD')).toBeNull();
+      expect(client.auth.login.begin).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe('a refused login starts nothing', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 

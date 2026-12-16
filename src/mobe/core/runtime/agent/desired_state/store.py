@@ -473,9 +473,8 @@ class DesiredStateStore(
 
         U0b/Allen 2026-09-03: a harness whose last known result was running
         and whose (re)start did not come up is recorded as ``failed`` --
-        displayed, never auto-retried.  No-op (False) when no row exists: a
-        start that never succeeded leaves no trace, so there is nothing to
-        mark.
+        displayed, never auto-retried. Missing or stopped rows return False.
+        An unsuccessful resume must leave the stopped session intact.
         """
 
         return self._mark_harness_status(harness, name, member, "failed")
@@ -515,6 +514,8 @@ class DesiredStateStore(
                     return False
             if current.status == status:
                 return True
+            if status == "failed" and current.status != "running":
+                return False
             harnesses[key] = updated_spec = replace(current, status=status)
             updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))
             if status == "stopped":

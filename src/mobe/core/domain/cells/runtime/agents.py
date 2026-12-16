@@ -7,7 +7,7 @@ Decision notes (phase A, S3):
   it and refuses a drift rather than minting a second id).
 - Today an agent is a single harness: the cell has one member, the agent
   URI, with role ``harness``.
-- Scope is every live org directory space, like the agent's send-link file.
+- Scope is every live org directory space.
 - Only agents whose owner is the runtime's writer are registered: phase A
   authors cells as the local owner only (plan Q10).  An agent's owner is a
   username, so it is compared with ``identity.writer`` (``user:<username>``),
@@ -235,8 +235,7 @@ def refuse_foreign_owner_launch(agent: Any, owner: str) -> None:
         return
     raise DaemonRequestError(
         ipc_errors.INVALID_ARGUMENT,
-        f"agent {agent.actor!r} belongs to foreign owner {agent.owner!r}; "
-        "use transfer receive before starting it on this daemon",
+        f"agent {agent.actor!r} belongs to foreign owner {agent.owner!r} and cannot run on this daemon",
     )
 
 

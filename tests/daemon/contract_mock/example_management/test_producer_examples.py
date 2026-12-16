@@ -46,7 +46,7 @@ def test_network_example_matches_real_three_pane_producer(tmp_path):
         updated_at="2026-11-03T00:00:00+00:00",
     )
     fs = SimpleNamespace(
-        spaces=lambda: (SimpleNamespace(name=org, space_id="space-mobe-dev"),),
+        spaces=lambda: (SimpleNamespace(name=org, space_id='12345678-1234-4234-8234-123456789abc'),),
         read_text=lambda space_id, path: '{"acceptRequests":true}',
     )
     store = SimpleNamespace(

@@ -1,5 +1,7 @@
 # Login without adapter binding — plan
 
+> **状态**　[登录和加入组织依赖 Lark 绑定证明](../reference/decisions.md#d-lark-proof)。登录绑定证明及其后续工作已撤销。
+
 - Base read: `dev` @ `7bd92d5554` (read-only checkout). Date 2026-11-18. Planning only; no product code changed, no test suite run.
 - Owner decision (2026-11-18): login does not need to bind Lark. An adapter's binding must not block any main step and must not appear in the code of login or similar flows at all; adapters come in entirely as plug-ins.
 - Consistent with `z-5.md`; its Q2 is closed: the daemon-side login not obtaining the proof is the end state.
@@ -228,7 +230,7 @@ PR A touches no zone file. PR B needs the zone owners' sign-off before pushing.
 - `test_org_join_retries_binding_proof_before_daemon_publishes`: replaced by T6 (the behaviour is deliberately removed).
 - `tests/shell/login/device/support.py:72` `binding_profile` default: removed with the parameter.
 - `tests/fixtures/network/fake_oidc.py:125-134`, `:309-398` (assertion application in the fake): kept; PR B uses it.
-- Unchanged and must stay green: `tests/daemon/identity/**` (publication, withdraw, cache), the logout tests naming `settings.identityBinding`, `tests/shell/packaging/test_installed_baseline.py:104-116` and `tests/tooling/containers/test_worker_image_gitless_wheel.py:190-199` (they use the old path only as a literal string for a path predicate, R).
+- Unchanged and must stay green: `tests/daemon/identity/**` (publication, withdraw, cache), the logout tests naming `settings.identityBinding`, `tests/shell/packaging/test_installed_baseline.py:104-116` (they use the old path only as a literal string for a path predicate, R).
 
 ### 8.3 PR B — fail first **[CANCELLED 2026-11-18]**
 

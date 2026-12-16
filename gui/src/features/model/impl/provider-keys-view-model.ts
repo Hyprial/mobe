@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P4 layer A, 2026-12-09; P1 provider intent & login fix, 2026-12-12; P4 catalog & switch, 2026-12-12):
  * - The gateway state keeps a failed read apart from an empty list: only `running` may draw the empty state.
- * - Rows sort by provider id; credentials list accounts before keys, each in daemon order.
+ * - Keep the gateway order when directory metadata is available. Legacy rows sort by provider id.
  * - `catalog` distinguishes legacy/no-read (`undefined`), pending/unavailable (`null`) and verified catalog data;
  *   `switchBusy` guards duplicate switch activations until verified read-back and directory refresh settle.
  * - Target gating uses exact capability booleans from `catalog.capabilities` without inferring ownership.
@@ -28,6 +28,8 @@ export interface CredentialRowModel {
 
 export interface ProviderRowModel {
   readonly provider: string;
+  readonly detail?: NonNullable<UserProviderCatalogResult['directory']>['providers'][number];
+  readonly icon?: string;
   readonly initial: string;
   readonly enabled: boolean;
   readonly accountCount: number;
@@ -147,11 +149,18 @@ function credentialsOf(entry: ProviderEntry): CredentialRowModel[] {
   ];
 }
 
-export function toProviderRows(entries: readonly ProviderEntry[], expanded: ReadonlySet<string>): ProviderRowModel[] {
-  return [...entries]
-    .sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0))
+export function toProviderRows(
+  entries: readonly ProviderEntry[],
+  expanded: ReadonlySet<string>,
+  directory?: UserProviderCatalogResult['directory'],
+): ProviderRowModel[] {
+  const details = new Map(directory?.providers.map((row) => [row.provider, row]));
+  const ordered = directory ? entries : [...entries].sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0));
+  return ordered
     .map((entry) => ({
       provider: entry.provider,
+      detail: details.get(entry.provider),
+      icon: entry.icon,
       initial: entry.provider.charAt(0).toUpperCase(),
       enabled: entry.enabled,
       accountCount: entry.accounts.length,

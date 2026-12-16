@@ -7,6 +7,8 @@
   <style>
     body{font:16px/1.5 system-ui,sans-serif;margin:3rem;color:#202124;max-width:46rem}
     #error{color:#a12;overflow-wrap:anywhere}#guidance{color:#4b5563}
+    a{display:inline-block;margin:0 1rem .75rem 0;padding:.5rem 1rem;border:1px solid #64748b;border-radius:.5rem;color:#16478b;text-decoration:none}
+    a[hidden]{display:none}#retry{background:#16478b;color:white;border-color:#16478b}
   </style>
 </head>
 <body>
@@ -14,6 +16,8 @@
     <h1>mobe</h1>
     <p id="status">Starting GUI…</p>
     <p id="error"></p>
+    <a id="retry" href="?retry" hidden>Retry startup</a>
+    <a id="once" href="?once" hidden>Start once without registering autostart</a>
     <p id="guidance" hidden>See the private bootstrap.log and launcher.log in the app log directory. Reopen mobe to retry.</p>
   </main>
   <script>
@@ -25,6 +29,8 @@
     const errors = {
       RETRY_INSTALL: 'The offline installation failed. Reopen mobe to retry. If the problem continues, replace the app from a fresh DMG and try again.',
       RETRY_INIT: 'The mobe service could not be initialized. The existing installation was kept.',
+      SERVICE_INSTALL_FAILED: 'mobe started its local service but could not register automatic startup. Retry or continue for this session only.',
+      GUI_RUNTIME_BUSY: 'Another mobe gui session is already open. Use that window, or stop mobe gui in its terminal and retry here. Closing the browser tab alone may leave it running.',
       BOOTSTRAP_REPAIR: 'The mobe install receipt or its interpreter needs repair before the app can continue.',
       BOOTSTRAP_LOCK: 'Another mobe bootstrap attempt could not be joined safely.',
       NO_HOME: 'No usable mobe home directory could be selected.',
@@ -45,7 +51,9 @@
       document.getElementById('error').textContent = code
         ? `${code}: ${errors[code] || 'The app could not complete startup.'}`
         : '';
-      document.getElementById('guidance').hidden = !code;
+      document.getElementById('guidance').hidden = !code || code === 'GUI_RUNTIME_BUSY';
+      document.getElementById('retry').hidden = !['RETRY_INIT', 'SERVICE_INSTALL_FAILED', 'GUI_RUNTIME_BUSY', 'GUI_START_FAILED'].includes(code);
+      document.getElementById('once').hidden = code !== 'SERVICE_INSTALL_FAILED';
     }
     window.addEventListener('hashchange', renderStatus);
     renderStatus();

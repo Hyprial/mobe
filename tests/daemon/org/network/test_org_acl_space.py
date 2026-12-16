@@ -38,6 +38,7 @@ from mobe.identity import ORG_META_DOC, decode_invite, default_role_grants_docum
 from mobe.kernel import DaemonRequestError
 
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
+from tests.support.org_keys import create_params, org_key
 
 OWNER = "owner@example"
 BOB = "bob@example"
@@ -147,28 +148,28 @@ def _seed_member(app: _App, created: dict[str, Any], user: str) -> None:
 
 def test_invite_and_remove_sync_acl_membership_through_org_ipc(tmp_path: Path) -> None:
     with _redemption_pair(tmp_path) as (owner, bob):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
 
-        invite = ipc_org_invite(owner, {"org": "group-acme"})
-        assert f"user:{BOB}" not in _member_modes(owner, "group-acme")
-        assert f"user:{BOB}" not in _member_modes(owner, "group-acme-acl")
+        invite = ipc_org_invite(owner, {"org": org_key("acme")})
+        assert f"user:{BOB}" not in _member_modes(owner, org_key("acme"))
+        assert f"user:{BOB}" not in _member_modes(owner, org_key("acme") + "-acl")
 
         ipc_org_join(bob, {"link": invite["link"]})
 
-        assert _member_modes(owner, "group-acme")[f"user:{BOB}"] == "rw"
-        assert _member_modes(owner, "group-acme-acl")[f"user:{BOB}"] == "ro"
+        assert _member_modes(owner, org_key("acme"))[f"user:{BOB}"] == "rw"
+        assert _member_modes(owner, org_key("acme") + "-acl")[f"user:{BOB}"] == "ro"
 
-        removed = confirm_ipc_removal(ipc_org_remove, owner, {"org": "group-acme", "user": f"user:{BOB}"})
+        removed = confirm_ipc_removal(ipc_org_remove, owner, {"org": org_key("acme"), "user": f"user:{BOB}"})
         assert removed["phase"] == "complete"
 
-        assert f"user:{BOB}" not in _member_modes(owner, "group-acme")
-        assert f"user:{BOB}" not in _member_modes(owner, "group-acme-acl")
+        assert f"user:{BOB}" not in _member_modes(owner, org_key("acme"))
+        assert f"user:{BOB}" not in _member_modes(owner, org_key("acme") + "-acl")
 
 
 def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, monkeypatch) -> None:
     with _redemption_pair(tmp_path) as (owner, bob):
-        created = ipc_org_create(owner, {"org": "group-acme"})
-        invite = ipc_org_invite(owner, {"org": "group-acme"})
+        created = ipc_org_create(owner, create_params(org_key("acme")))
+        invite = ipc_org_invite(owner, {"org": org_key("acme")})
         parsed = decode_invite(invite["link"])
         member = f"user:{BOB}"
         fs = owner._runtime.facade
@@ -178,7 +179,7 @@ def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, mon
         def invite_with_acl_failure(space_id, user, mode, *, expected, added_at):
             writes.append(space_id)
             if space_id == created["aclSpaceId"]:
-                assert _member_modes(owner, "group-acme")[member] == "rw"
+                assert _member_modes(owner, org_key("acme"))[member] == "rw"
                 raise OrgFsError("store-failed")
             return real_invite(space_id, user, mode, expected=expected, added_at=added_at)
 
@@ -194,31 +195,31 @@ def test_org_invite_refuses_success_when_the_acl_write_fails(tmp_path: Path, mon
         assert (
             item["decision"]["generation"], item["decision"]["state"], item["deviceId"]
         ) == (item["generation"], "redeemed", "node-b")
-        assert _member_modes(owner, "group-acme")[member] == "rw"
-        assert member not in _member_modes(owner, "group-acme-acl")
+        assert _member_modes(owner, org_key("acme"))[member] == "rw"
+        assert member not in _member_modes(owner, org_key("acme") + "-acl")
         assert {space.space_id for space in bob._runtime.facade.spaces()} == {
             created["spaceId"]
         }
 
         first_directory_row = _space_member_row(fs, created["spaceId"], member)
         bob._await_forwarding_reconcile("org-join", timeout=1.0)
-        assert _member_modes(owner, "group-acme-acl")[member] == "ro"
+        assert _member_modes(owner, org_key("acme") + "-acl")[member] == "ro"
         assert _space_member_row(fs, created["spaceId"], member) == first_directory_row
 
         joined = ipc_org_join(bob, {"link": invite["link"]})
         assert joined["spaceId"] == created["spaceId"]
-        assert (_member_modes(bob, "group-acme")[member], _member_modes(bob, "group-acme-acl")[member]) == ("rw", "ro")
+        assert (_member_modes(bob, org_key("acme"))[member], _member_modes(bob, org_key("acme") + "-acl")[member]) == ("rw", "ro")
         assert _space_member_row(fs, created["spaceId"], member) == first_directory_row
 
 
 def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> None:
     owner, bob = apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
     _seed_member(owner, created, BOB)
     _seed_member(owner, created, CAROL)
 
     with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_remove(bob, {"org": "group-acme", "user": f"user:{CAROL}"})
+        ipc_org_remove(bob, {"org": org_key("acme"), "user": f"user:{CAROL}"})
     assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
     document = default_role_grants_document()
@@ -234,29 +235,29 @@ def test_permission_decision_comes_from_acl_document_and_fails_closed(apps) -> N
     )
 
     removed = confirm_ipc_removal(ipc_org_remove,
-        bob, {"org": "group-acme", "user": f"user:{CAROL}"}
+        bob, {"org": org_key("acme"), "user": f"user:{CAROL}"}
     )
     assert removed["user"] == f"user:{CAROL}"
     assert removed["phase"] == "complete"
-    assert f"user:{CAROL}" not in _member_modes(owner, "group-acme")
-    assert f"user:{CAROL}" not in _member_modes(owner, "group-acme-acl")
+    assert f"user:{CAROL}" not in _member_modes(owner, org_key("acme"))
+    assert f"user:{CAROL}" not in _member_modes(owner, org_key("acme") + "-acl")
 
     _seed_member(owner, created, CAROL)
     owner._runtime.facade.remove(created["aclSpaceId"], ACL_POLICY_DOC)
     with pytest.raises(DaemonRequestError) as fail_closed:
-        ipc_org_remove(bob, {"org": "group-acme", "user": f"user:{CAROL}"})
+        ipc_org_remove(bob, {"org": org_key("acme"), "user": f"user:{CAROL}"})
     assert fail_closed.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
     # Both actions are granted by the generated default table. They must still
     # fail when the document is unavailable, proving there is no fallback.
     with pytest.raises(DaemonRequestError) as leave_denied:
-        ipc_org_leave(bob, {"org": "group-acme"})
+        ipc_org_leave(bob, {"org": org_key("acme")})
     assert leave_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     assert ipc_org_network(bob, {})["unavailableOrgs"] == [
-        {"org": "group-acme", "available": False, "reason": "policy-denied"}
+        {"org": org_key("acme"), "available": False, "reason": "policy-denied"}
     ]
     with pytest.raises(DaemonRequestError) as read_denied:
-        ipc_org_network(bob, {"org": "group-acme"})
+        ipc_org_network(bob, {"org": org_key("acme")})
     assert read_denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     assert any(
         event == "org.policy.grants-unavailable"
@@ -280,14 +281,14 @@ def test_creator_retry_resumes_after_directory_space_creation_crash(
 
     monkeypatch.setattr(service, "update_org_create", interrupted_update)
     with pytest.raises(RuntimeError, match="crash after directory"):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(service, "update_org_create", original_update)
 
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
 
     spaces = facade.spaces()
-    assert [space.name for space in spaces].count("group-acme") == 1
-    assert [space.name for space in spaces].count("group-acme-acl") == 1
+    assert [space.name for space in spaces].count(org_key("acme")) == 1
+    assert [space.name for space in spaces].count(org_key("acme") + "-acl") == 1
     assert facade.space_meta(created["spaceId"])["aclSpaceId"] == created["aclSpaceId"]
     lifecycle, _version = facade.read_text(created["spaceId"], ORG_META_DOC)
     assert json.loads(lifecycle)["state"] == "active"
@@ -309,14 +310,14 @@ def test_creator_retry_reuses_acl_space_when_intent_update_crashes(
 
     monkeypatch.setattr(recovery, "update_org_create", interrupted_update)
     with pytest.raises(RuntimeError, match="crash after ACL"):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(recovery, "update_org_create", original_update)
 
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
 
     spaces = facade.spaces()
-    assert [space.name for space in spaces].count("group-acme") == 1
-    assert [space.name for space in spaces].count("group-acme-acl") == 1
+    assert [space.name for space in spaces].count(org_key("acme")) == 1
+    assert [space.name for space in spaces].count(org_key("acme") + "-acl") == 1
     assert facade.space_meta(created["spaceId"])["aclSpaceId"] == created["aclSpaceId"]
 
 
@@ -334,15 +335,15 @@ def test_creator_retry_finishes_directory_entry_after_acl_binding_crash(
 
     monkeypatch.setattr(OrgFsDirectoryStore, "put_org_meta", interrupted_put)
     with pytest.raises(RuntimeError, match="crash before directory"):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(OrgFsDirectoryStore, "put_org_meta", original_put)
 
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
 
     lifecycle, _version = facade.read_text(created["spaceId"], ORG_META_DOC)
     assert json.loads(lifecycle)["state"] == "active"
-    assert [space.name for space in facade.spaces()].count("group-acme") == 1
-    assert [space.name for space in facade.spaces()].count("group-acme-acl") == 1
+    assert [space.name for space in facade.spaces()].count(org_key("acme")) == 1
+    assert [space.name for space in facade.spaces()].count(org_key("acme") + "-acl") == 1
 
 
 def test_repair_recovers_bound_space_missing_grant_and_directory_entry(apps) -> None:
@@ -407,30 +408,30 @@ def test_timed_out_create_is_visible_as_creating_and_retry_reuses_spaces(
     acl_create_entered = Event()
     release_create = Event()
 
-    def delayed_create(name: str):
-        if name == "group-acme-acl":
+    def delayed_create(name: str, *, space_id: str | None = None):
+        if name == org_key("acme") + "-acl":
             acl_create_entered.set()
             assert release_create.wait(2)
-        return original_create(name)
+        return original_create(name, space_id=space_id)
 
     monkeypatch.setattr(facade, "create_space", delayed_create)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        first = pool.submit(ipc_org_create, owner, {"org": "group-acme"})
+        first = pool.submit(ipc_org_create, owner, create_params(org_key("acme")))
         assert acl_create_entered.wait(2)
         visible = ipc_org_list(owner, {})["orgs"]
         network = ipc_org_network(owner, {})
-        retry = pool.submit(ipc_org_create, owner, {"org": "group-acme"})
+        retry = pool.submit(ipc_org_create, owner, create_params(org_key("acme")))
         release_create.set()
         first_result = first.result(timeout=2)
         retry_result = retry.result(timeout=2)
 
     assert visible[0]["state"] == "creating"
     assert network["unavailableOrgs"] == [
-        {"org": "group-acme", "available": False, "reason": "creating"}
+        {"org": org_key("acme"), "available": False, "reason": "creating"}
     ]
     assert first_result["spaceId"] == retry_result["spaceId"]
-    assert [space.name for space in facade.spaces()].count("group-acme") == 1
-    assert [space.name for space in facade.spaces()].count("group-acme-acl") == 1
+    assert [space.name for space in facade.spaces()].count(org_key("acme")) == 1
+    assert [space.name for space in facade.spaces()].count(org_key("acme") + "-acl") == 1
 
 
 def _bound_legacy_org(owner: _App, org: str) -> tuple[str, str]:
@@ -630,7 +631,7 @@ def test_repair_does_not_apply_another_nodes_intent(
 
     monkeypatch.setattr(service, "update_org_create", interrupted_update)
     with pytest.raises(RuntimeError, match="crash after directory"):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(service, "update_org_create", original_update)
     owner.node_id = "node-b"
 
@@ -646,21 +647,21 @@ def test_non_creator_cannot_resume_interrupted_create(
     facade = owner._runtime.facade
     original_create_space = facade.create_space
 
-    def interrupted_create_space(name: str):
-        if name == "group-acme-acl":
+    def interrupted_create_space(name: str, *, space_id: str | None = None):
+        if name == org_key("acme") + "-acl":
             raise RuntimeError("crash after directory space creation")
-        return original_create_space(name)
+        return original_create_space(name, space_id=space_id)
 
     monkeypatch.setattr(facade, "create_space", interrupted_create_space)
     with pytest.raises(RuntimeError, match="crash after directory"):
-        ipc_org_create(owner, {"org": "group-acme"})
+        ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(facade, "create_space", original_create_space)
 
     with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_create(bob, {"org": "group-acme"})
+        ipc_org_create(bob, create_params(org_key("acme")))
     assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-    assert [space.name for space in facade.spaces()].count("group-acme") == 1
-    assert not any(space.name == "group-acme-acl" for space in facade.spaces())
+    assert [space.name for space in facade.spaces()].count(org_key("acme")) == 1
+    assert not any(space.name == org_key("acme") + "-acl" for space in facade.spaces())
 
 
 def test_org_repair_is_dry_run_by_default_and_repairs_when_applied(apps) -> None:
@@ -700,7 +701,7 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
     foreign_runtime = OrgFsRuntime(
         state, node_id="node-b", author=f"user:{BOB}"
     )
-    preexisting = foreign_runtime.facade.create_space("group-acme-acl")
+    preexisting = foreign_runtime.facade.create_space(org_key("acme") + "-acl")
     foreign_runtime.facade.mkdir(preexisting.space_id, "policy")
     document = default_role_grants_document()
     grants = document["grants"]
@@ -720,7 +721,7 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
     )
     try:
         owner = _App(reopened, owner.mobe_home)
-        created = ipc_org_create(owner, {"org": "group-acme"})
+        created = ipc_org_create(owner, create_params(org_key("acme")))
         assert created["aclSpaceId"] != preexisting.space_id
         assert (
             reopened.facade.space_meta(created["spaceId"])["aclSpaceId"]
@@ -733,7 +734,7 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
 
         _seed_member(owner, created, BOB)
         _seed_member(owner, created, CAROL)
-        post_restart = reopened.facade.create_space("group-acme-acl")
+        post_restart = reopened.facade.create_space(org_key("acme") + "-acl")
         reopened.facade.mkdir(post_restart.space_id, "policy")
         reopened.facade.write_text(
             post_restart.space_id,
@@ -751,7 +752,7 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
         with pytest.raises(DaemonRequestError) as denied:
             ipc_org_remove(
                 bob_after_restart,
-                {"org": "group-acme", "user": f"user:{CAROL}"},
+                {"org": org_key("acme"), "user": f"user:{CAROL}"},
             )
         assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     finally:
@@ -760,7 +761,7 @@ def test_create_binds_acl_by_id_and_ignores_foreign_name_squats(apps) -> None:
 
 def test_member_written_directory_document_binding_is_ignored(state_apps) -> None:
     owner, _bob = state_apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
     _seed_member(owner, created, BOB)
     _seed_member(owner, created, CAROL)
 
@@ -808,7 +809,7 @@ def test_member_written_directory_document_binding_is_ignored(state_apps) -> Non
         )
         bob = _App(reopened, owner.mobe_home, BOB)
         with pytest.raises(DaemonRequestError) as denied:
-            ipc_org_remove(bob, {"org": "group-acme", "user": f"user:{CAROL}"})
+            ipc_org_remove(bob, {"org": org_key("acme"), "user": f"user:{CAROL}"})
         assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     finally:
         reopened.close()
@@ -816,7 +817,7 @@ def test_member_written_directory_document_binding_is_ignored(state_apps) -> Non
 
 def test_acl_binding_owner_mismatch_denies_through_org_ipc(apps) -> None:
     owner, _bob = apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
     state = owner.mobe_home / "state"
     owner._runtime.close()
 
@@ -835,7 +836,7 @@ def test_acl_binding_owner_mismatch_denies_through_org_ipc(apps) -> None:
         )
         app = _App(reopened, owner.mobe_home)
         with pytest.raises(DaemonRequestError) as denied:
-            ipc_org_network(app, {"org": "group-acme"})
+            ipc_org_network(app, {"org": org_key("acme")})
         assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         assert any(
             event == "org.policy.grants-unavailable"
@@ -846,19 +847,13 @@ def test_acl_binding_owner_mismatch_denies_through_org_ipc(apps) -> None:
         reopened.close()
 
 
-def test_ambiguous_directory_name_denies_policy_through_org_ipc(apps) -> None:
+def test_duplicate_directory_path_cannot_redirect_delete_preview(apps) -> None:
     owner, _bob = apps
-    ipc_org_create(owner, {"org": "group-acme"})
-    owner._runtime.facade.create_space("group-acme")
-
-    with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_delete(owner, {"org": "group-acme"})
-    assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
-    assert any(
-        event == "org.policy.grants-unavailable"
-        and fields.get("reason") == "ambiguous-directory-space"
-        for _level, event, fields in owner.events
-    )
+    created = ipc_org_create(owner, create_params(org_key("acme")))
+    duplicate = owner._runtime.facade.create_space(org_key("acme"))
+    preview = ipc_org_delete(owner, {"org": org_key("acme")})
+    assert preview["spaceId"] == created["spaceId"] != duplicate.space_id
+    assert not preview["confirmed"]
 
 
 def test_missing_acl_binding_denies_default_grants_through_org_ipc(apps) -> None:
@@ -880,13 +875,13 @@ def test_missing_acl_binding_denies_default_grants_through_org_ipc(apps) -> None
 
 def test_unknown_acl_binding_id_denies_through_org_ipc(apps) -> None:
     owner, _bob = apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
     owner._runtime.facade.update_space_meta(
         created["spaceId"], {"aclSpaceId": "unknown-space-id"}
     )
 
     with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_network(owner, {"org": "group-acme"})
+        ipc_org_network(owner, {"org": org_key("acme")})
     assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     assert any(
         event == "org.policy.grants-unavailable"
@@ -897,27 +892,27 @@ def test_unknown_acl_binding_id_denies_through_org_ipc(apps) -> None:
 
 def test_network_keeps_healthy_org_when_an_unbound_org_is_unavailable(apps) -> None:
     owner, _bob = apps
-    ipc_org_create(owner, {"org": "group-acme"})
-    owner._runtime.facade.create_space("group-junk")
+    ipc_org_create(owner, create_params(org_key("acme")))
+    owner._runtime.facade.create_space(org_key("junk"), space_id=org_key("junk").removeprefix("group-"))
 
     result = ipc_org_network(owner, {})
 
-    assert result["orgs"] == ["group-acme", "group-junk"]
-    assert [row["deviceId"] for row in result["directory"]["group-acme"]] == [
+    assert result["orgs"] == [org_key("acme"), org_key("junk")]
+    assert [row["deviceId"] for row in result["directory"][org_key("acme")]] == [
         "node-a"
     ]
-    assert result["directory"]["group-junk"] == []
+    assert result["directory"][org_key("junk")] == []
     assert result["unavailableOrgs"] == [
-        {"org": "group-junk", "available": False, "reason": "partial"}
+        {"org": org_key("junk"), "available": False, "reason": "partial"}
     ]
     assert not any(
         event == "org.policy.grants-unavailable"
-        and fields.get("org") == "group-junk"
+        and fields.get("org") == org_key("junk")
         for _level, event, fields in owner.events
     )
 
     with pytest.raises(DaemonRequestError) as explicit:
-        ipc_org_network(owner, {"org": "group-junk"})
+        ipc_org_network(owner, {"org": org_key("junk")})
     assert explicit.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
 
@@ -968,7 +963,7 @@ def test_member_cannot_delete_an_unbound_org(apps) -> None:
 
 def test_valid_acl_binding_keeps_delete_policy_authoritative(apps) -> None:
     owner, _bob = apps
-    created = ipc_org_create(owner, {"org": "group-acme"})
+    created = ipc_org_create(owner, create_params(org_key("acme")))
     document = default_role_grants_document()
     grants = document["grants"]
     assert isinstance(grants, list)
@@ -980,7 +975,7 @@ def test_valid_acl_binding_keeps_delete_policy_authoritative(apps) -> None:
     )
 
     with pytest.raises(DaemonRequestError) as denied:
-        ipc_org_delete(owner, {"org": "group-acme"})
+        ipc_org_delete(owner, {"org": org_key("acme")})
     assert denied.value.code == "ORG_ACTION_NOT_AUTHORIZED"
     assert not any(
         event.endswith("org.delete.unbound-owner-fallback")

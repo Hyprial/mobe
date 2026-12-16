@@ -109,6 +109,8 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/transfer/archive/signature.py",
         "daemon/impl/transfer/archive/trust.py",
         "daemon/impl/transfer/cleanup.py",
+        "daemon/impl/transfer/execution/__init__.py",
+        "daemon/impl/transfer/execution/container.py",
         "daemon/impl/transfer/execution/sandbox_smoke.py",
         "daemon/impl/transfer/execution/smolvm.py",
         "daemon/impl/transfer/execution/ssh.py",

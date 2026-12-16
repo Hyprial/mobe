@@ -11,10 +11,13 @@
  *   shell falls back to the daemon's current organisation. Success messages are shell toasts.
  * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
+import { copyOrgInvitation } from '../org-copy';
 import type { OrgSummary } from '../domain/types';
+import { ORG_COPY } from '../domain/copy';
+import { validateOrgName } from '../domain/validation';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
 import { personAvatarKey, useViewedOrgDetail } from '../overview/use-org-overview-controller';
 import type { PersonRow } from '../overview/org-overview-view-model';
@@ -32,8 +35,25 @@ export type OrgManageDialog =
   | { readonly kind: 'new-sub-org' }
   | { readonly kind: 'delete-sub-org'; readonly orgId: string; readonly orgName: string };
 
+export interface OrgRenameState {
+  readonly editing: boolean;
+  readonly draft: string;
+  readonly busy: boolean;
+  readonly fieldError: string | null;
+  readonly outcome: { readonly tone: 'danger' | 'warning'; readonly text: string } | null;
+}
+
+const CLOSED_RENAME: OrgRenameState = {
+  editing: false,
+  draft: '',
+  busy: false,
+  fieldError: null,
+  outcome: null,
+};
+
 export interface OrgManageController {
   readonly model: OrgManageModel;
+  readonly rename: OrgRenameState;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly dialog: OrgManageDialog | null;
   readonly onTab: (tab: OrgManageTab) => void;
@@ -43,6 +63,11 @@ export interface OrgManageController {
   readonly onInvite?: () => void;
   readonly onRemoveMember?: (person: PersonRow) => void;
   readonly onNewSubOrg?: () => void;
+  readonly onRenameStart?: () => void;
+  readonly onRenameDraft: (text: string) => void;
+  readonly onRenameCancel: () => void;
+  readonly onRenameSave?: () => void;
+  readonly onCopySpaceId?: () => void;
   readonly onDeleteSubOrg?: (orgId: string, orgName: string) => void;
   readonly onCloseDialog: () => void;
   readonly onRemovalSubmitted: (text: string) => void;
@@ -58,9 +83,15 @@ export function useOrgManage(
   avatarPorts: AvatarPorts | undefined,
 ): OrgManageController {
   const domain = useOrgDomain();
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId);
+  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
   const [sheet, setSheet] = useState<OrgManageSheet | null>(null);
   const [dialog, setDialog] = useState<OrgManageDialog | null>(null);
+  const [rename, setRename] = useState<OrgRenameState>(CLOSED_RENAME);
+  const renameAttempt = useRef<symbol | null>(null);
+  useEffect(() => {
+    renameAttempt.current = null;
+    setRename(CLOSED_RENAME);
+  }, [viewedId]);
 
   const model = orgManageModel({
     snapshot: domain.snapshot,
@@ -70,6 +101,7 @@ export function useOrgManage(
     sheet,
     offers: {
       invite: domain.refusal('createInvite') === null,
+      rename: domain.gateway.renameOrg !== undefined && domain.refusal('renameOrg') === null,
       remove: domain.refusal('previewRemoveMember') === null && domain.refusal('removeMember') === null,
       createSubOrg: domain.refusal('createOrg') === null,
       deleteSubOrg: domain.refusal('previewDelete') === null && domain.refusal('deleteOrg') === null,
@@ -79,8 +111,47 @@ export function useOrgManage(
   const org = model.org;
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
 
+  const saveRename = async () => {
+    const renameOrg = domain.labelled('保存组织名称').renameOrg;
+    if (!org || !model.canRename || !renameOrg || rename.busy) return;
+    const fieldError = validateOrgName(rename.draft);
+    if (fieldError !== null) {
+      setRename((current) => ({ ...current, fieldError, outcome: null }));
+      return;
+    }
+    const attempt = Symbol();
+    renameAttempt.current = attempt;
+    const name = rename.draft.trim();
+    setRename((current) => ({ ...current, busy: true, fieldError: null, outcome: null }));
+    try {
+      const result = await renameOrg(org.id, name);
+      if (renameAttempt.current !== attempt) return;
+      if (result.kind === 'ok') {
+        renameAttempt.current = null;
+        setRename(CLOSED_RENAME);
+        shell.toast(`已将组织名称保存为 ${result.value.name}`);
+        return;
+      }
+      setRename((current) => ({
+        ...current,
+        busy: false,
+        outcome: result.kind === 'failed'
+          ? { tone: result.unknown ? 'warning' : 'danger', text: result.message }
+          : null,
+      }));
+    } catch {
+      if (renameAttempt.current !== attempt) return;
+      setRename((current) => ({
+        ...current,
+        busy: false,
+        outcome: { tone: 'warning', text: ORG_COPY.renameUnknown },
+      }));
+    }
+  };
+
   return {
     model,
+    rename,
     avatars,
     dialog,
     onTab: (tab) => {
@@ -93,6 +164,28 @@ export function useOrgManage(
     onInvite: model.canInvite ? () => setDialog({ kind: 'invite' }) : undefined,
     onRemoveMember: model.member?.removable ? (person) => setDialog({ kind: 'remove', person }) : undefined,
     onNewSubOrg: model.canCreateSubOrg ? () => setDialog({ kind: 'new-sub-org' }) : undefined,
+    onRenameStart: model.canRename && org ? () => {
+      renameAttempt.current = null;
+      setRename({ ...CLOSED_RENAME, editing: true, draft: org.name });
+    } : undefined,
+    onRenameDraft: (text) => setRename((current) => ({
+      ...current,
+      draft: text,
+      fieldError: null,
+      outcome: null,
+    })),
+    onRenameCancel: () => {
+      if (rename.busy) return;
+      renameAttempt.current = null;
+      setRename(CLOSED_RENAME);
+    },
+    onRenameSave: model.canRename && org ? () => void saveRename() : undefined,
+    onCopySpaceId: org?.spaceId ? () => {
+      const spaceId = org.spaceId!;
+      void Promise.resolve(copyOrgInvitation()('code', spaceId)).then((copied) => {
+        shell.toast(copied ? '已复制空间 ID' : '空间 ID 复制失败，请检查浏览器剪贴板权限。');
+      });
+    } : undefined,
     onDeleteSubOrg: model.subOrg?.deletable
       ? (orgId, orgName) => setDialog({ kind: 'delete-sub-org', orgId, orgName })
       : undefined,

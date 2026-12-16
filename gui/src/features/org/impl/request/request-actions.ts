@@ -66,6 +66,8 @@ export function readAcceptRequests(
 
 export function createOrgRequestActions(deps: {
   readonly api: OrgRequestApi;
+  readonly canReadNetwork: (orgId: string) => boolean;
+  readonly policyVersion: (orgId: string) => symbol | undefined;
   readonly commitPolicy: (orgId: string, accept: boolean) => void;
   readonly failed: (error: unknown) => OrgFailure;
   readonly unknownOutcome: (error: unknown) => boolean;
@@ -97,9 +99,14 @@ export function createOrgRequestActions(deps: {
 
   return {
     async getOrgAddress(orgId) {
+      const version = deps.policyVersion(orgId);
       try {
-        return { kind: 'ok', value: await api.address(orgId) };
+        const value = await api.address(orgId);
+        if (version === deps.policyVersion(orgId)) commitPolicy(orgId, true);
+        return { kind: 'ok', value };
       } catch (error) {
+        if (error instanceof DomainError && error.code === 'ORG_REQUESTS_CLOSED'
+          && version === deps.policyVersion(orgId)) commitPolicy(orgId, false);
         const timeout = actorTimeoutUnknown(error);
         if (timeout !== null) return timeout;
         if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.orgAddressUnknown);
@@ -121,14 +128,22 @@ export function createOrgRequestActions(deps: {
       return { kind: 'ok', value: listedOrg(outcome.org) };
     },
     async setRequestPolicy(orgId, accept) {
+      const version = deps.policyVersion(orgId);
       try {
         const value = await api.setRequestPolicy(orgId, accept);
         commitPolicy(orgId, value.accept);
         return { kind: 'ok', value };
       } catch (error) {
         const timeout = actorTimeoutUnknown(error);
-        if (timeout !== null) return timeout;
-        if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.requestPolicyUnknown);
+        if (timeout !== null || unknownOutcome(error)) {
+          const network = deps.canReadNetwork(orgId) ? await api.network(orgId).catch(() => null) : null;
+          const observed = readAcceptRequests(orgId, network);
+          if (observed !== null && version === deps.policyVersion(orgId)) {
+            commitPolicy(orgId, observed);
+            return unknownFailure(error, ORG_COPY.policyObserved(observed));
+          }
+          return timeout ?? unknownFailure(error, ORG_COPY.requestPolicyUnknown);
+        }
         return policyFailure(error);
       }
     },

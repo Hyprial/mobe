@@ -4,6 +4,14 @@ Membership records (`agents/<owner>/<agentId>.json`) and their admission rules
 are in [`membership.md`](membership.md); the frozen shapes are
 `contract/fixtures/org-membership/{records,admission}.json`.
 
+Organization identity is the directory space UUID4, encoded as
+`group-<spaceId>`. The replicated directory metadata field `orgName` is the
+mutable display name and is never a path component or routing key.
+`org.rename {spaceId, name}` is restricted to the current owner of that exact
+active, bound directory and returns the committed `{spaceId, name}` only after
+metadata readback. Creation, selection, invitations, membership, and deletion
+continue to use the stable UUID identity after a rename.
+
 `org.network` is a best-effort view with three independent panes:
 
 - `directory`, sourced from the local OrgFS projection;

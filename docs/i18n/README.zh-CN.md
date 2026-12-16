@@ -124,15 +124,14 @@ curl -fsSL https://dl.hyprial.com/install.sh | MOBE_TRACK=nightly sh
 <details>
 <summary>用 uv 从公网仓库安装</summary>
 
-跟随公网发布仓上的 `internal` 轨道 tag：
+开发者可以从公网发布仓的 `internal` 标签构建安装。
 
 ```bash
 uv tool install git+https://github.com/Hyprial/mobe.git@internal
-mobe daemon upgrade --tag internal
 ```
 
-第二条命令按该提交的 `uv.lock` 重新安装，钉住依赖版本。这种方式从源码构建，还需要
-Node.js 24+ 与 npm（网页 GUI）以及 Go 1.27（Tailcat sidecar）；一行安装器都不需要。
+源码安装不参与脚本轨道的自动升级。需要自动升级时，使用上面的安装脚本，参见[升级轨道](../guides/upgrade-tracks.md)。
+从源码构建还需要 Node.js 24+ 与 npm（网页 GUI）以及 Go 1.27（Tailcat sidecar）。
 
 源码安装会在本机构建 wheel。提交携带 native actor 引擎（`crates/`）后，除 Go 与 Node.js 外还需要
 Rust 1.93.1（`rustup toolchain install 1.93.1`），见贡献一节的工具链表。

@@ -52,6 +52,27 @@ def _sample_catalog():
     }
 
 
+def test_model_choices_are_a_separate_read_with_no_credential_authority():
+    method = "user.provider.models"
+    spec = METHOD_REGISTRY.get(method).spec
+    assert spec.http_exposed and not spec.mutates and spec.retry == "safe"
+    assert spec.audience == ("local-operator",)
+    calls = []
+    response = {"models": [{"kind": "group", "id": "group/work", "name": "Work"}]}
+
+    def read(harness):
+        calls.append(harness)
+        return response
+
+    app = SimpleNamespace(provider_accounts=SimpleNamespace(model_choices=read))
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="agent")
+    assert refused.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    assert not calls
+    assert METHOD_REGISTRY.invoke(app, method, {"harness": "pi"}, trusted_message_origin="ipc") == response
+    assert calls == ["pi"]
+
+
 def test_enumeration_uses_composed_accounts_without_owner_store():
     accounts = SimpleNamespace(list_accounts=lambda provider=None: {"providers": []})
     assert METHOD_REGISTRY.invoke(
@@ -177,7 +198,9 @@ def test_provider_catalog_spec_migration_and_examples():
     assert spec.http_exposed is True
     assert spec.http_binding == HttpBinding(IdentityBinding("none"))
     assert spec.params_schema["additionalProperties"] is False
-    assert dict(spec.params_schema["properties"]) == {}
+    assert set(spec.params_schema["properties"]) == {"includeDirectory"}
+    assert not spec.params_schema["required"]
+    assert "directory" in spec.result_schema["properties"]
     assert spec.result_schema["additionalProperties"] is False
     assert set(spec.result_schema["required"]) == {"choices", "capabilities"}
 
@@ -189,6 +212,9 @@ def test_provider_catalog_spec_migration_and_examples():
     list_spec = METHOD_REGISTRY.get("user.provider.list").spec
     assert set(list_spec.params_schema["properties"]) == {"provider"}
     assert set(list_spec.result_schema["properties"]) == {"providers"}
+    provider = list_spec.result_schema["properties"]["providers"]["items"]
+    assert "icon" not in provider["required"]
+    assert provider["properties"]["icon"]["pattern"] == "^[a-z0-9][a-z0-9-]{0,63}$"
 
     validated = validate_method_example_sets(METHOD_REGISTRY.specs, ACCOUNT_EXAMPLES)
     by_method = {item.method: item for item in validated}
@@ -206,6 +232,21 @@ def test_provider_catalog_spec_migration_and_examples():
                 assert key["canSetEnabled"] is ordinary
             for account in entry["accounts"]:
                 assert account["canSetEnabled"] is False
+
+
+def test_provider_catalog_opts_into_the_directory_explicitly():
+    result = {**_sample_catalog(), "directory": {"providers": [], "presets": []}}
+    calls = []
+
+    def read(*, include_directory):
+        calls.append(include_directory)
+        return result
+
+    assert METHOD_REGISTRY.invoke(
+        SimpleNamespace(provider_accounts=SimpleNamespace(catalog=read)),
+        "user.provider.catalog", {"includeDirectory": True}, trusted_message_origin="ipc",
+    ) == result
+    assert calls == [True]
 
 
 def test_provider_catalog_calls_port_without_args_and_returns_closed_shape():

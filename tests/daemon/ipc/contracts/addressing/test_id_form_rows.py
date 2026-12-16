@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from tests.support.org_keys import create_params, org_key
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -179,12 +180,12 @@ def test_org_network_self_and_directory_rows_carry_the_device_uid(
     org_app, minting, request
 ) -> None:
     uid = DEVICE_UID if request.node.callspec.params["org_app"] else None
-    ipc_org_create(org_app, {"org": "group-acme"})
+    ipc_org_create(org_app, create_params(org_key("acme")))
 
     view = METHOD_REGISTRY.invoke(org_app, "org.network", {})
 
     assert view["self"]["deviceUid"] == uid
-    (row,) = view["directory"]["group-acme"]
+    (row,) = view["directory"][org_key("acme")]
     assert row["deviceId"] == NODE_ID
     # This device publishes its uid only once id-form minting is on.
     if minting and uid is not None:

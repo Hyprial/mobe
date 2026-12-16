@@ -34,7 +34,20 @@
 
 .org-manage__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ui-space-2);
+}
+
+.org-manage__rename {
+  display: grid;
+  gap: var(--ui-space-3);
+  max-width: var(--ui-measure-form);
+  min-width: 0;
+}
+
+.org-manage__name-input {
+  width: 100%;
+  min-width: 0;
 }
 
 .org-manage__list {

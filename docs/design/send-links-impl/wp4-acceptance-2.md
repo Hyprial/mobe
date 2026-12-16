@@ -1,5 +1,7 @@
 # WP4 第二次验收（opus，2026-10-14）：REJECTED，返工 1 条
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp4/send-links @ 8c720faf6（返工提交 4a4ab8d65 测试先红 → 4aca830ed 修复 → 8c720faf6 证据）。
 返工基点：195d49f01（合入 refactor/org-structure-constrain 的 merge；第一次验收对象 c37852d4a 是它的祖先）。
 环境：macOS，worktree 自带 .venv，一律 `uv run`。

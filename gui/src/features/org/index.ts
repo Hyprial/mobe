@@ -24,6 +24,7 @@ export { useAccountOrgLine, useJoinOrCreate, type OrgEntryShell } from './impl/e
 export { OrgManageScreen } from './impl/manage/OrgManageView';
 export { OrgOverviewScreen } from './impl/overview/OrgOverviewView';
 export {
+  useMemberChat,
   useViewedOrgDetail,
   type OrgPageAccess,
   type ViewedOrgDetail,

@@ -11,6 +11,7 @@
 
 .ui-shell-page__header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-space-2);
   min-height: 56px;
@@ -44,6 +45,8 @@
 
 .ui-shell-page__actions {
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   align-items: center;
   gap: var(--ui-space-2);
 }
@@ -93,13 +96,17 @@
   padding: var(--ui-space-4);
 }
 
-.ui-popover-frame__body {
-  padding: var(--ui-space-2);
+.ui-popover-frame__body,
+.ui-popover-frame__footer {
+  padding: var(--ui-popover-padding);
 }
 
 .ui-popover-frame__footer {
-  border-top: 1px solid var(--ui-border);
-  padding: var(--ui-space-2);
+  border-top: var(--ui-popover-border);
+}
+
+.ui-popover-frame :is(.ui-list-row, .ui-state) {
+  border-radius: var(--ui-menu-item-radius);
 }
 
 @media (max-width: 820px) {

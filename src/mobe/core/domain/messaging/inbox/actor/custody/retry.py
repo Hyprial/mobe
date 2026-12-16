@@ -442,7 +442,7 @@ class DeliveryCustodyRetryMixin:
                 continue
             wakes = dict(pending.online_wakes)
             for item in pending.request.items:
-                if item.message.recipient != recipient:
+                if item.message.delivery_target != recipient:
                     continue
                 # This state belongs to an existing exact dispatch claim, not
                 # an independent recipient queue. Repeated wakes coalesce.

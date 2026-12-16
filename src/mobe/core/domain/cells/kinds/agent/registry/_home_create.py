@@ -62,24 +62,6 @@ class _RegistryHomeCreateMixin:
             created_at_ms=int(self._clock()),
         )
         return self._create_record(agent)
-    def create_transfer_hosted(
-        self, actor: str, *, pinned_owner: str, cwd: str | None = None,
-        harness_args: Mapping[str, Iterable[str]] | None = None,
-        preferred_harness: str | None = None,
-    ) -> Agent:
-        """Receive-only insertion; never adopt or overwrite a same-name entity."""
-
-        name = self.native_actor(actor)
-        return self._create_record(Agent.minted(
-            actor=name,
-            owner=pinned_owner,
-            machine=self.machine,
-            hosted_by="transfer-receive",
-            cwd=cwd,
-            harness_args=normalize_harness_args(harness_args),
-            preferred_harness=preferred_harness,
-            created_at_ms=int(self._clock()),
-        ))
     def _compensate_home_fs(self, attempt: HomeProvisioningAttempt, phase: str) -> None:
         """Remove a half-built home and record the failure when it stays.
 
@@ -207,10 +189,7 @@ class _RegistryHomeCreateMixin:
             "create", agent, plan, claim_key, encoded, changed=True
         )
     def prepare_create_command(self, command: object) -> AgentHomeReservation:
-        from mobe.core.domain.cells.kinds.agent.actor.ports  import (
-            CreateAgentCommand,
-            CreateTransferHostedAgentCommand,
-        )
+        from mobe.core.domain.cells.kinds.agent.actor.ports import CreateAgentCommand
 
         if isinstance(command, CreateAgentCommand):
             name = self.native_actor(command.name)
@@ -232,18 +211,6 @@ class _RegistryHomeCreateMixin:
                 preferred_harness=(
                     command.preferred_harness or command.launch_harness
                 ),
-                created_at_ms=int(self._clock()),
-            )
-        elif isinstance(command, CreateTransferHostedAgentCommand):
-            name = self.native_actor(command.name)
-            agent = Agent.minted(
-                actor=name,
-                owner=command.pinned_owner,
-                machine=self.machine,
-                hosted_by="transfer-receive",
-                cwd=command.cwd,
-                harness_args=normalize_harness_args(dict(command.harness_args)),
-                preferred_harness=command.preferred_harness,
                 created_at_ms=int(self._clock()),
             )
         else:

@@ -23,7 +23,6 @@ from mobe.core.edge.api.request_catalog.agent import AGENT_LIST_SPEC
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from tests.support.user_cell.retained import install_retained_user_agent
 from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecycleState, _LifecycleStore
-from mobe.identity import HOSTED_BY_VALUES
 from mobe.kernel import ipc_errors
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
 from tests.daemon.lifecycle.process.manager.support import _spec
@@ -73,7 +72,7 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     assert {"userAgent", "userActor"}.isdisjoint(listed[0])
     assert not produced & _RETIRED_UNPRODUCED_KEYS
     assert produced | _RETIRED_UNPRODUCED_KEYS == set(row["properties"])
-    assert set(row["properties"]["hostedBy"]["enum"]) == {*HOSTED_BY_VALUES, None}
+    assert tuple(row["properties"]["hostedBy"]["enum"]) == (None,)
 
 
 def test_hidden_agent_status_fields_only_belong_to_reads_that_can_return_them(app):

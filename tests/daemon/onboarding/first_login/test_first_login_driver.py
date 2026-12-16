@@ -21,7 +21,12 @@ from jsonschema import Draft202012Validator
 from mobe.core.app.application.onboarding.first_login.driver import _device_block
 from mobe.core.app.onboarding.operations import journal
 from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
-from mobe.identity import IdentityPublicState
+from mobe.identity import (
+    IdentityError,
+    IdentityPublicState,
+    IdentityWorkerError,
+    IdentityWorkerUnavailable,
+)
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
 from tests.daemon.onboarding.first_login.first_login_support import (
     DRIVER_THREAD,
@@ -95,6 +100,56 @@ def test_the_driver_is_the_only_poller_of_a_login_it_drives(open_driven):
     identity.release()
     assert running.wait() == "promote"
     assert set(identity.polls) == {DRIVER_THREAD}
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        IdentityWorkerError("ISSUER_UNREACHABLE", "private path"),
+        IdentityWorkerError("DISCOVERY_UNAVAILABLE", "private path"),
+        IdentityWorkerError("DEVICE_AUTH_INVALID", "private path"),
+        IdentityWorkerError("TOKEN_ENDPOINT_ERROR", "private path", {"status": 503}),
+        IdentityError("IDENTITY_SOURCE_UNAVAILABLE", "private path"),
+        IdentityWorkerUnavailable("IDENTITY_SOURCE_UNAVAILABLE", "private path", dispatched=False),
+    ],
+)
+def test_failed_begin_without_a_verification_allows_explicit_retry(open_driven, error):
+    attempts = []
+
+    class InterruptedIdentity(PendingIdentity):
+        def begin(self, **kwargs):
+            attempts.append(kwargs["permit"].operation_id)
+            if len(attempts) == 1:
+                raise error
+            return super().begin(**kwargs)
+
+    identity = InterruptedIdentity()
+    running = open_driven(identity=identity)
+    with pytest.raises(RequestPortError) as first:
+        begin_serving(running)
+    assert first.value.code == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE
+    (record,) = ask(running, "onboarding.status", {})["operations"]
+    assert record["state"] == "failed"
+    assert record["operationId"] == attempts[0]
+    assert not record.get("verification")
+    assert "private path" not in json.dumps(record)
+    assert running.host.dispatcher.first_login.latest() is None
+    operation = ask(running, "auth.operation.get", {"operationId": attempts[0]})["operation"]
+    assert operation["state"] == "failed"
+    assert operation["verification"] is None
+    assert operation["error"]["code"] == ipc_errors.IDENTITY_SOURCE_UNAVAILABLE
+    assert "private path" not in json.dumps(operation)
+    with pytest.raises(RequestPortError) as replay:
+        begin_serving(running)
+    assert replay.value.code == "AUTH_OPERATION_CONFLICT"
+    assert len(attempts) == 1
+    second = begin_serving(running, "opkey-second-0002")
+    assert second["operationId"] != record["operationId"]
+    assert second["verification"]["userCode"] == "WIRE-CODE"
+    assert begin_serving(running)["operationId"] == second["operationId"]
+    assert attempts == [record["operationId"], second["operationId"]]
+    identity.release()
+    assert running.wait() == "promote"
 
 
 def test_a_second_client_with_another_key_attaches_to_the_same_login(open_driven):

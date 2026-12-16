@@ -145,3 +145,24 @@ def test_the_three_segment_adapter_form_has_one_kernel_reader(
     value: str, expected: tuple[str, str] | None
 ) -> None:
     assert parse_adapter_short_uri(value) == expected
+
+
+def test_user_uri_helpers_enforce_canonical_owner_shape() -> None:
+    from mobe.kernel.impl.primitives.uri import (
+        USER_URI_PREFIX,
+        canonical_user_uri,
+        is_own_user_uri,
+        parse_user_uri,
+    )
+
+    assert USER_URI_PREFIX == "user:"
+    assert canonical_user_uri("alice") == "user:alice"
+    assert parse_user_uri("user:alice") == "alice"
+    assert is_own_user_uri("user:alice", "alice") is True
+    assert is_own_user_uri("user:bob", "alice") is False
+    for invalid in ("", "user:", "user: alice", "user:alice ", "user:a:b", "agent:alice:node:a"):
+        assert parse_user_uri(invalid) is None
+        assert is_own_user_uri(invalid, "alice") is False
+    for bad_owner in ("", " ", " alice", "alice ", "a:b"):
+        with pytest.raises(ValueError):
+            canonical_user_uri(bad_owner)

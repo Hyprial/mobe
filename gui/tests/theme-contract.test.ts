@@ -121,6 +121,7 @@ const COLOR_LITERAL = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|hsl|hsla|oklch|oklab|la
 const NAMED_COLOR = /^(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|silver|navy|teal)$/i;
 const COLOR_PROPS = /^(?:color|background|background-color|border-color|outline-color|fill|stroke|caret-color|accent-color|text-decoration-color|column-rule-color)$/;
 const SHADOW_OK = [
+  /^var\(--ui-popover-shadow\)$/,
   /^none$/,
   /^inherit$/,
   /^var\(--ui-(?:shadow-[a-z-]+|edge)\)$/,

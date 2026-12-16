@@ -36,6 +36,7 @@ Decision notes:
 """
 
 from __future__ import annotations
+from dataclasses import replace
 import json
 import time
 from typing import Any
@@ -45,7 +46,10 @@ from mobe.core.edge.adapters.platform.lark.contracts.reply_bridge import (
 from mobe.kernel import (
     DaemonRequestError,
     ipc_errors,
+    is_device_id_segment,
     is_group_id_segment,
+    member_actor_parts,
+    parse_agent_uri,
     reply_message_id,
 )
 from mobe.core.domain.messaging.inbox import (
@@ -80,6 +84,31 @@ from mobe.core.app.application.messaging.delivery.sends import (
 class _MessageReplyMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _entry_reply_scope(self, actor: str) -> tuple[str, str, str] | None:
+        """Return the registered Agent for a supervised turn, preserving other sessions."""
+        address = parse_agent_uri(actor)
+        if address is None:
+            return None
+        member = member_actor_parts(address[2])
+        if member is None:
+            if getattr(self, "_cell_actor_registry", None) is None:
+                return None
+            agent = self.agents.get(actor)
+            if agent is None or agent.uri != actor:
+                return None
+            if self._harness_entry_member(agent) != actor:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+            return None if actor in self._interactive_member_actors() else (actor, agent.cell_id, actor)
+        name, _ = member
+        agent = self.agents.get(name)
+        if (
+            agent is None
+            or (agent.owner, agent.machine, agent.actor) != (*address[:2], name)
+            or self._harness_consumer_read_keys(name) != (agent.uri, actor)
+        ):
+            raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+        return agent.uri, agent.cell_id, member[1]
+
     def _ipc_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
@@ -113,10 +142,13 @@ class _MessageReplyMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "mentions must be an array of member ids",
             )
+        scope = self._entry_reply_scope(actor) if caller.via == "session" else None
         original_key = actor
         original = None
         original_is_pending = True
         consumer_keys = self._message_consumer_keys(params, actor=actor)
+        if scope is not None and scope[0] != actor:
+            consumer_keys = (scope[0], actor)
         for key in consumer_keys:
             original = next(
                 (
@@ -167,6 +199,20 @@ class _MessageReplyMixin:
             original = retained
             original_key = retained.recipient
             original_is_pending = False
+        if scope is not None:
+            address, cell, member = scope
+            active = self._harnesses.active_delivery_ids(cell, member, params["sessionRef"])
+            if (
+                (original_is_pending or active)
+                and message_id not in active
+                and not self._inbox.earlier_in_conversation(message_id, active)
+            ):
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+            self._fence_live_principal_session(actor, params)
+            if self._entry_reply_scope(actor) != scope:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+            if original.recipient == address:
+                caller = replace(caller, sender=address)
         if is_group_id_segment(original.conversation_id):
             from ..groups.messages import group_reply_answer, reply_in_group
 
@@ -262,9 +308,25 @@ class _MessageReplyMixin:
             intent="reply",
             lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
             idempotency_key=f"reply:{message_id}",
+            reply_device=(
+                original.origin_node
+                if local_target is not None and recipient != local_target
+                and original.sender == recipient and original.recipient == caller.sender
+                and classify_target_identity(caller.sender) == TARGET_KIND_AGENT
+                and is_device_id_segment(original.origin_node or "")
+                and original.origin_node != self.node_id
+                else None
+            ),
             created_at_ms=time.time_ns() // 1_000_000,
             summary=summary,
         )
+        if reply.direct_user:
+            from ...direct_users.peer import reply_pin, verify_size
+
+            if caller.via != "operator" or caller.on_behalf_of is not None or caller.sender != local_target:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "unverified reply sender")
+            reply = replace(reply, reply_device=reply_pin(self, original))
+            verify_size(reply, self.node_id)
         reply = inherit_envelope(reply, original)
         thread_id = reply.thread_id or self._conversation_stamp(
             caller.sender, recipient
@@ -273,7 +335,10 @@ class _MessageReplyMixin:
             reply = reply.with_envelope(thread_id=thread_id)
         try:
             with inbox_route(self, recipient, bound_target=local_target):
-                submitted = self._inbox.submit(reply)
+                if reply.direct_user:
+                    submitted = self._inbox.submit(reply, defer_direct=True)
+                else:
+                    submitted = self._inbox.submit(reply)
         except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
             if isinstance(error, InboxAuthorityUnavailable) and str(error).startswith(
                 "SUBMISSION_RECEIPT_CONFLICT"

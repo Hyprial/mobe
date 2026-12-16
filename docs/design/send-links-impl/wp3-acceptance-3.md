@@ -1,5 +1,7 @@
 # WP3-A 第三次验收（opus，2026-10-15）：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp3/send-links @ 22fa43389（返工 3：61e0ad393 测试先红 → cd15f8ca6 修复 → 22fa43389 证据去尾空格）。
 基线：dcc0c664f（集成者合并 WP4 后集成分支 + 返工 3 清单）；合并基 6999b6ab6。
 对照：refactor/org-structure-constrain @ 9470434f6（含 a4900d08f 裁定 67），wp6/send-links @ 073435594，origin/dev @ 503348f47。

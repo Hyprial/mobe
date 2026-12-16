@@ -57,18 +57,28 @@ const LIST = {
   leftOrgs: [],
   notices: [],
   orgs: [
-    { org: 'group-acme', spaceId: 'space-acme', role: 'owner', devices: 2, state: 'active', kind: 'work', current: true, authorityDevice: true, tailnetId: 'tn-acme' },
-    { org: 'group-acme-design', spaceId: 'space-design', role: 'member', devices: 0, state: 'active', kind: 'work', current: false, authorityDevice: null, parent: 'group-acme', tailnetId: 'tn-acme' },
-    { org: 'group-beta', spaceId: null, role: null, devices: 1, state: 'active', kind: 'work', current: false, authorityDevice: null },
+    { org: 'group-acme',
+        name: 'acme',
+        spaceId: 'space-acme', role: 'owner', devices: 2, state: 'active', kind: 'work', current: true, authorityDevice: true, tailnetId: 'tn-acme' },
+    { org: 'group-acme-design',
+        name: 'acme-design',
+        spaceId: 'space-design', role: 'member', devices: 0, state: 'active', kind: 'work', current: false, authorityDevice: null, parent: 'group-acme', tailnetId: 'tn-acme' },
+    { org: 'group-beta',
+        name: 'beta',
+        spaceId: null, role: null, devices: 1, state: 'active', kind: 'work', current: false, authorityDevice: null },
   ],
 };
 
+const CREATE_SPACE_ID = '11111111-1111-4111-8111-111111111111';
+const CREATE_ACL_SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+
 const CREATE_RESULT = {
   org: 'group-acme-ops',
-  spaceId: 'space-ops',
-  aclSpaceId: 'space-ops-acl',
-  space: { spaceId: 'space-ops', name: 'group-acme-ops', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
-  aclSpace: { spaceId: 'space-ops-acl', name: 'group-acme-ops-acl', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
+  name: 'acme-ops',
+  spaceId: CREATE_SPACE_ID,
+  aclSpaceId: CREATE_ACL_SPACE_ID,
+  space: { spaceId: CREATE_SPACE_ID, name: 'group-acme-ops', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
+  aclSpace: { spaceId: CREATE_ACL_SPACE_ID, name: 'group-acme-ops-acl', owner: 'user:me', createdAt: '2026-12-09T09:30:00Z' },
   existed: false,
   aclExisted: false,
   tailnetInitialized: true,
@@ -114,22 +124,25 @@ describe('createOrg under a parent', () => {
       throw new Error(`unexpected ${method}`);
     });
     const api = createOrgRequestApiForPort(port);
-    const outcome = await api.createOrg('group-acme-ops', 'group-acme');
+    const outcome = await api.createOrg('group-acme-ops', CREATE_SPACE_ID, 'group-acme');
     expect(port.calls).toEqual([
-      { method: 'org.create', params: { org: 'group-acme-ops', parent: 'group-acme' } },
+      { method: 'org.create', params: { name: 'group-acme-ops', spaceId: CREATE_SPACE_ID, parent: 'group-acme' } },
     ]);
     expect(outcome.org.parentId).toBe('group-acme');
   });
 
   it('leaves parent out of the request for a root organisation', async () => {
     const port = fakePort(() => CREATE_RESULT);
-    await createOrgRequestApiForPort(port).createOrg('group-acme-ops');
-    expect(port.calls[0]?.params).toEqual({ org: 'group-acme-ops' });
+    await createOrgRequestApiForPort(port).createOrg('group-acme-ops', CREATE_SPACE_ID);
+    expect(port.calls[0]?.params).toEqual({ name: 'group-acme-ops', spaceId: CREATE_SPACE_ID });
   });
 
-  it('passes the parent through the gateway after the name rule', async () => {
-    const port = fakePort((method) => {
-      if (method === 'org.create') return CREATE_RESULT;
+  it('passes the parent and one generated space ID through the gateway', async () => {
+    const port = fakePort((method, params) => {
+      if (method === 'org.create') {
+        const spaceId = String(params.spaceId);
+        return { ...CREATE_RESULT, spaceId, space: { ...CREATE_RESULT.space, spaceId } };
+      }
       if (method === 'org.list') return LIST;
       if (method === 'targets') return { ok: true, targets: [] };
       throw Object.assign(new Error('unused'), { code: 'NOT_FOUND' });
@@ -139,7 +152,8 @@ describe('createOrg under a parent', () => {
     const gateway = source.createGateway(store);
     await gateway.createOrg('acme-ops', 'group-acme');
     expect(port.calls.find((call) => call.method === 'org.create')?.params).toEqual({
-      org: 'group-acme-ops',
+      name: 'acme-ops',
+      spaceId: expect.any(String),
       parent: 'group-acme',
     });
   });

@@ -40,6 +40,7 @@ from tests.daemon.org.cell_actor.test_org_cell_actor import (
     _OrgApp,
 )
 from tests.support.tailnet_membership import confirm_ipc_removal
+from tests.support.org_keys import create_params, org_key
 
 
 @pytest.mark.parametrize("case", ["active", "revoked", "local-sidecar-offline", "sidecar-stops", "interrupted"])
@@ -58,14 +59,14 @@ def test_ipc_self_leave_offline_completes_under_kp373_without_waiting_for_author
         sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        org = "group-acme"
+        org = org_key("acme")
         user = f"user:{BOB_OWNER}"
-        created = ipc_org_create(owner, {"org": org})
+        created = ipc_org_create(owner, create_params(org))
         spaces = (created["spaceId"], created["aclSpaceId"])
         invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})
-        other_id = ipc_org_create(bob, {"org": "group-other"})["spaceId"]
+        other_id = ipc_org_create(bob, create_params(org_key("other")))["spaceId"]
         settings = (bob.mobe_home / "settings.json").read_bytes()
         redemption = receipt_path(bob.mobe_home, spaces[0])
         assert json.loads(redemption.read_text())["redemption"]["invite"]["token"]
@@ -200,8 +201,8 @@ def test_ipc_self_leave_runs_all_four_steps_outside_the_org_cell_turn(
         sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        org = "group-acme"
-        created = ipc_org_create(owner, {"org": org})
+        org = org_key("acme")
+        created = ipc_org_create(owner, create_params(org))
         spaces = (created["spaceId"], created["aclSpaceId"])
         invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
@@ -286,9 +287,9 @@ def test_ipc_zero_device_self_leave_preserves_seats_for_admin_removal(
         sidecar=owner._forwarding_supervisor.for_device(BOB_OWNER, "node-b"),
     )
     try:
-        org = "group-acme"
+        org = org_key("acme")
         user = f"user:{BOB_OWNER}"
-        created = ipc_org_create(owner, {"org": org})
+        created = ipc_org_create(owner, create_params(org))
         invite = ipc_org_invite(owner, {"org": org})
         replicas = link_replicas(owner, bob)
         ipc_org_join(bob, {"link": invite["link"]})

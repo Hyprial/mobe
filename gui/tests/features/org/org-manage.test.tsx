@@ -1,7 +1,7 @@
 /**
  * 管理组织页（P3-plan §1.4、§6.1）：真实外壳 + 产品 org 路由模块，数据经 createOrgLiveSource 与生成客户端。
- * 断言没有「检查并发布」、名称与角色只读、只有所有者有写入口、返回组织；移出成员预览 → 输入组织名 → 确认只带预览的
- * operationId / deviceIds，预览换版时重新预览并再次确认；新建子组织 `org.create {org, parent}` 与 AUTHORITY_REQUIRED；
+ * 断言没有「检查并发布」、角色只读、只有所有者有写入口、返回组织；移出成员预览 → 输入组织名 → 确认只带预览的
+ * operationId / deviceIds，预览换版时重新预览并再次确认；新建子组织 `org.create {name, spaceId, parent}` 与 AUTHORITY_REQUIRED；
  * 删除子组织预览 → 确认、OPERATION_CONFLICT，删除外壳当前查看的子组织时清空外壳的当前组织。
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -23,6 +23,8 @@ import {
   renderOrgShell,
   type OrgHandler,
 } from '../../support/org/shell-harness';
+
+const RENAME_SPACE_ID = '11111111-1111-4111-8111-111111111111';
 
 const ORGS = orgList([
   { org: 'group-acme', role: 'owner', current: true },
@@ -122,6 +124,25 @@ async function openMember(page: HTMLElement, name: string) {
 }
 
 describe('organisation manage page', () => {
+  it('refreshes the managed roster after an invitation without sending a membership command', async () => {
+    const names = ['me'];
+    const port = backend({
+      'orgfs.members': (_, params) => ({
+        members: names.map((name) => ({
+          space_id: params.spaceId, user: `user:${name}`, mode: 'rw', added_by: 'user:me', added_at: '2026-12-09T09:30:00Z',
+        })),
+      }),
+    });
+    const page = await openManage(port);
+    const before = writes(port, 'orgfs.members').length;
+    names.push('newcomer');
+    const sheet = await openMember(page, 'newcomer');
+    expect(sheet).toBeInTheDocument();
+    expect(writes(port, 'orgfs.members')).toHaveLength(before + 1);
+    expect(writes(port, 'org.invite')).toEqual([]);
+    expect(writes(port, 'org.remove')).toEqual([]);
+  });
+
   it('keeps the cached page visible and retries the list after a failed re-read', async () => {
     let fail = false;
     const port = backend({ 'org.list': () => {
@@ -140,7 +161,7 @@ describe('organisation manage page', () => {
     expect(port.calls.filter((call) => call.method === 'org.list')).toHaveLength(3);
   });
 
-  it('has three read-only tabs, no publish footer, and goes back to the organisation', async () => {
+  it('has three tabs, no publish footer, and goes back to the organisation', async () => {
     const page = await openManage(backend());
     expect(within(page).getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['基础信息', '成员名册', '子组织']);
     const basics = page.querySelector<HTMLElement>('[data-org-section="basics"]')!;
@@ -157,6 +178,7 @@ describe('organisation manage page', () => {
     const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-beta' });
     const sheet = await openMember(page, 'bob');
     expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
+    expect(within(page).queryByRole('button', { name: '编辑名称' })).toBeNull();
     expect(within(sheet).getByText('成员')).toBeTruthy();
     expect(within(sheet).queryByRole('button', { name: '移出组织' })).toBeNull();
     fireEvent.click(within(page).getByRole('tab', { name: '子组织' }));
@@ -278,14 +300,14 @@ describe('organisation manage page', () => {
   });
 
   it('creates a sub-organisation under this one and toasts', async () => {
-    const port = backend({ 'org.create': (_method, params) => createResult(String(params.org)) });
+    const port = backend({ 'org.create': (_method, params) => createResult('group-ops', { spaceId: String(params.spaceId) }) });
     const page = await openManage(port, { page: 'org-manage', orgId: 'group-acme', tab: 'sub-orgs' });
     fireEvent.click(within(page).getByRole('button', { name: '新建子组织' }));
     const dialog = await screen.findByRole('dialog', { name: '在 acme 下新建子组织' });
     fireEvent.change(within(dialog).getByLabelText(/子组织名称/), { target: { value: 'ops' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '新建子组织' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '在 acme 下新建子组织' })).toBeNull());
-    expect(writes(port, 'org.create')).toEqual([{ org: 'group-ops', parent: 'group-acme' }]);
+    expect(writes(port, 'org.create')).toEqual([{ name: 'ops', spaceId: expect.any(String), parent: 'group-acme' }]);
     await waitFor(() => expect(toastText()).toContain('已新建子组织'));
   });
 
@@ -382,11 +404,76 @@ describe('organisation manage page', () => {
     expect(within(dialog).getByRole('button', { name: '确认删除' }).hasAttribute('disabled')).toBe(true);
     expect(writes(port, 'org.delete').filter((params) => params.confirmed)).toEqual([]);
   });
+
+  it('lets an owner cancel and save a human name against the same space ID', async () => {
+    let name = '旧 名称';
+    const port = backend({
+      'org.list': () => orgList([{ org: 'group-acme', name, spaceId: RENAME_SPACE_ID, role: 'owner', current: true }]),
+      'orgfs.spaces': () => ({ spaces: [{ space_id: RENAME_SPACE_ID, name: 'group-acme', owner: 'user:me', created_at: '2026-12-09T09:30:00Z' }] }),
+      'org.rename': (_method, params) => {
+        name = String(params.name);
+        return { spaceId: params.spaceId, name };
+      },
+    });
+    const page = await openManage(port);
+
+    fireEvent.click(within(page).getByRole('button', { name: '编辑名称' }));
+    fireEvent.change(within(page).getByLabelText(/组织名称/), { target: { value: '取消的草稿' } });
+    fireEvent.keyDown(within(page).getByLabelText(/组织名称/), { key: 'Enter', isComposing: true });
+    expect(writes(port, 'org.rename')).toEqual([]);
+    fireEvent.click(within(page).getByRole('button', { name: '取消编辑' }));
+    expect(within(page).getByText('旧 名称')).toBeTruthy();
+    expect(writes(port, 'org.rename')).toEqual([]);
+
+    fireEvent.click(within(page).getByRole('button', { name: '编辑名称' }));
+    fireEvent.change(within(page).getByLabelText(/组织名称/), { target: { value: '新 名称 / group-acl' } });
+    fireEvent.click(within(page).getByRole('button', { name: '保存名称' }));
+
+    await waitFor(() => expect(toastText()).toContain('已将组织名称保存为 新 名称 / group-acl'));
+    expect(writes(port, 'org.rename')).toEqual([{ spaceId: RENAME_SPACE_ID, name: '新 名称 / group-acl' }]);
+    expect(within(page).getByRole('heading', { level: 1, name: '管理组织 · 新 名称 / group-acl' })).toBeTruthy();
+  });
+
+  it('copies the actual space ID without displaying the raw org key', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      const port = backend({
+        'org.list': () => orgList([{ org: 'group-acme', name: '显示名称', spaceId: RENAME_SPACE_ID, role: 'owner', current: true }]),
+        'orgfs.spaces': () => ({ spaces: [{ space_id: RENAME_SPACE_ID, name: 'group-acme', owner: 'user:me', created_at: '2026-12-09T09:30:00Z' }] }),
+      });
+      const page = await openManage(port);
+      expect(within(page).queryByText('group-acme')).toBeNull();
+      fireEvent.click(within(page).getByRole('button', { name: '复制空间 ID' }));
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(RENAME_SPACE_ID));
+    } finally {
+      if (previous) Object.defineProperty(navigator, 'clipboard', previous);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('keeps a failed rename draft and marks an unknown result without retrying', async () => {
+    const port = backend({
+      'org.list': () => orgList([{ org: 'group-acme', name: '旧名称', spaceId: RENAME_SPACE_ID, role: 'owner', current: true }]),
+      'orgfs.spaces': () => ({ spaces: [{ space_id: RENAME_SPACE_ID, name: 'group-acme', owner: 'user:me', created_at: '2026-12-09T09:30:00Z' }] }),
+      'org.rename': () => { throw domainError('INTERNAL', 'org.rename', 'unknown'); },
+    });
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('button', { name: '编辑名称' }));
+    fireEvent.change(within(page).getByLabelText(/组织名称/), { target: { value: '未确认的新名称' } });
+    fireEvent.click(within(page).getByRole('button', { name: '保存名称' }));
+
+    expect(await within(page).findByRole('alert')).toHaveClass('ui-notice--warning');
+    expect(within(page).getByLabelText(/组织名称/)).toHaveValue('未确认的新名称');
+    expect(writes(port, 'org.rename')).toHaveLength(1);
+    expect(toastText()).not.toContain('已将组织名称保存为');
+  });
 });
 
 describe('organisation manage model', () => {
   it('reads a failed re-read over a list without the viewed organisation as an error, not as empty', () => {
-    const offers = { invite: true, remove: true, createSubOrg: true, deleteSubOrg: true };
+    const offers = { invite: true, rename: true, remove: true, createSubOrg: true, deleteSubOrg: true };
     const failed = { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'INTERNAL', orgs: [] };
     const model = orgManageModel({ snapshot: failed, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers });
     expect(model.status).toBe('error');

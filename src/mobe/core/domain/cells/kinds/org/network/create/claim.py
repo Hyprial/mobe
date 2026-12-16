@@ -26,6 +26,7 @@ import threading
 from typing import Any, Literal
 
 from mobe.core.domain.cells.kinds.org.network.binding import resolve_org_acl_space
+from mobe.core.domain.cells.kinds.org.network.create.metadata import read_org_name
 from mobe.core.domain.cells.kinds.org.network.create.recovery import (
     OrgCreateResumeDenied,
     prepare_create,
@@ -235,6 +236,7 @@ def _prepare_verified_default_org(
     org: str,
     *,
     verified_default_org_id: str,
+    initial_name: str | None,
 ) -> CreateClaimPlan:
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 
@@ -249,11 +251,16 @@ def _prepare_verified_default_org(
     for space in service._fs.spaces():
         if space.space_id != verified_default_org_id:
             continue
-        candidate_org = org_from_space_name(space.name)
+        candidate_org = org_from_space_name(space.name, space_id=space.space_id)
         if candidate_org is not None:
             matched_space = space
             matched_org = candidate_org
             break
+    if matched_space is not None and matched_org != org:
+        raise OrgNetworkError(
+            "ORG_ACTION_NOT_AUTHORIZED",
+            "verified default UUID belongs to an unrelated local space",
+        )
     if matched_space is not None and matched_org is not None:
         if matched_org in left or org_space_name(matched_org) in left:
             raise OrgNetworkError(
@@ -304,6 +311,8 @@ def _prepare_verified_default_org(
                 log=service._log,
                 reserve_uuid=False,
                 claim_op="default",
+                initial_name=initial_name,
+                requested_space_id=verified_default_org_id,
             )
         except OrgCreateResumeDenied as error:
             raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
@@ -345,6 +354,8 @@ def _prepare_verified_default_org(
                 reserve_uuid=True,
                 claim_op="default",
                 uuid_factory=getattr(service, "_uuid_factory", None),
+                initial_name=initial_name,
+                requested_space_id=verified_default_org_id,
             )
         except OrgCreateResumeDenied as error:
             raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
@@ -371,6 +382,8 @@ def prepare_create_claim(
     reserve_uuid: bool = True,
     claim_op: CreateClaimOp = "ordinary",
     verified_default_org_id: str | None = None,
+    initial_name: str | None = None,
+    requested_space_id: str | None = None,
 ) -> CreateClaimPlan:
     """Actor-safe local pre-check that picks or resumes the intent UUID4 before claim I/O."""
 
@@ -393,12 +406,35 @@ def prepare_create_claim(
                 "verified_default_org_id is valid only for default organization claims",
             )
         return _prepare_verified_default_org(
-            service, org, verified_default_org_id=verified_default_org_id
+            service,
+            org,
+            verified_default_org_id=verified_default_org_id,
+            initial_name=initial_name,
         )
 
     name = org_space_name(org)
+    if requested_space_id is not None:
+        if not is_canonical_uuid4(requested_space_id):
+            raise OrgNetworkError(
+                ipc_errors.INVALID_ARGUMENT,
+                "requested directory space ID must be a canonical lowercase UUID4",
+            )
+        if any(
+            space.space_id == requested_space_id and space.name != name
+            for space in service._fs.spaces()
+        ):
+            raise OrgNetworkError(
+                "ORG_ACTION_NOT_AUTHORIZED",
+                "requested UUID belongs to an unrelated local space",
+            )
     refuse_resurrected_org(service, org)
-    existing = service._find_space(name)
+    candidate = service._find_space(name)
+    existing = (
+        candidate
+        if candidate is not None
+        and (requested_space_id is None or candidate.space_id == requested_space_id)
+        else None
+    )
     pending = org_create_intent(service._home, org)
     binding_reason: str | None = None
     incomplete_reason: str | None = None
@@ -459,9 +495,11 @@ def prepare_create_claim(
             parent=sub_context.parent_org if sub_context else None,
             parent_space_id=sub_context.parent_space_id if sub_context else None,
             tailnet_id=sub_context.tailnet_id if sub_context else None,
-            reserve_uuid=reserve_uuid and existing is None,
+            reserve_uuid=reserve_uuid and existing is None and requested_space_id is None,
             claim_op=claim_op,
             uuid_factory=getattr(service, "_uuid_factory", None),
+            initial_name=initial_name,
+            requested_space_id=requested_space_id,
         )
     except OrgCreateResumeDenied as error:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
@@ -499,7 +537,10 @@ def abort_unallocated_create_intent(
     """Clear a local create intent only when no directory space has been allocated."""
 
     name = org_space_name(org)
-    if service._find_space(name) is not None:
+    existing = service._find_space(name)
+    if existing is not None and (
+        expected_space_id is None or existing.space_id == expected_space_id
+    ):
         return False
     pending = org_create_intent(service._home, org)
     if pending is None:
@@ -624,15 +665,27 @@ def run_org_create(
     *,
     parent: str | None = None,
     claimed_space_id: str | None = None,
+    initial_name: str | None = None,
     update_create: Callable[..., dict[str, str | None]] = update_org_create,
 ) -> dict[str, Any]:
     """Create or resume an org's ordinary directory, ACL, owner-cell, and Tailnet."""
 
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 
-    if claimed_space_id is None and getattr(service, "_org_registry_claim", None) is not None:
+    claim_required = claimed_space_id is None and getattr(service, "_org_registry_claim", None) is not None
+    if claimed_space_id is None and org.startswith("group-"):
+        encoded_id = org.removeprefix("group-")
+        if is_canonical_uuid4(encoded_id):
+            claimed_space_id = encoded_id
+    if claim_required:
         plan = prepare_create_claim(
-            service, org, parent=parent, reserve_uuid=True, claim_op="ordinary"
+            service,
+            org,
+            parent=parent,
+            reserve_uuid=True,
+            claim_op="ordinary",
+            initial_name=initial_name,
+            requested_space_id=claimed_space_id,
         )
         if plan.needs_claim:
             try:
@@ -649,8 +702,28 @@ def run_org_create(
             claimed_space_id = plan.candidate_space_id
 
     name = org_space_name(org)
+    if claimed_space_id is not None:
+        if not is_canonical_uuid4(claimed_space_id):
+            raise OrgNetworkError(
+                ipc_errors.INVALID_ARGUMENT,
+                "claimed directory space ID must be a canonical lowercase UUID4",
+            )
+        if any(
+            space.space_id == claimed_space_id and space.name != name
+            for space in service._fs.spaces()
+        ):
+            raise OrgNetworkError(
+                "ORG_ACTION_NOT_AUTHORIZED",
+                "claimed UUID belongs to an unrelated local space",
+            )
     refuse_resurrected_org(service, org)
-    existing = service._find_space(name)
+    candidate = service._find_space(name)
+    existing = (
+        candidate
+        if candidate is not None
+        and (claimed_space_id is None or candidate.space_id == claimed_space_id)
+        else None
+    )
     pending = org_create_intent(service._home, org)
     binding_reason: str | None = None
     incomplete_reason: str | None = None
@@ -691,6 +764,8 @@ def run_org_create(
                 parent=sub_context.parent_org if sub_context else None,
                 parent_space_id=sub_context.parent_space_id if sub_context else None,
                 tailnet_id=sub_context.tailnet_id if sub_context else None,
+                initial_name=initial_name,
+                requested_space_id=claimed_space_id,
             )
         except OrgCreateResumeDenied as error:
             raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", str(error)) from error
@@ -732,7 +807,11 @@ def run_org_create(
     if needs_finalize:
         if needs_policy:
             write_default_acl_policy(service._fs, acl_info.space_id)
-        service._fs.update_space_meta(info.space_id, {"aclSpaceId": acl_info.space_id})
+        meta_update: dict[str, Any] = {"aclSpaceId": acl_info.space_id}
+        recorded_name = None if intent is None else intent.get("initialName")
+        if isinstance(recorded_name, str) and read_org_name(service._fs, info.space_id) is None:
+            meta_update["orgName"] = recorded_name
+        service._fs.update_space_meta(info.space_id, meta_update)
     service._store.ensure_org_directory_roots(org)
     if (existing is None or pending is not None) and service._ensure_owner_cell is not None:
         service._ensure_owner_cell(org, info.space_id)
@@ -758,6 +837,7 @@ def run_org_create(
         "org": org,
         "spaceId": info.space_id,
         "aclSpaceId": acl_info.space_id,
+        "name": read_org_name(service._fs, info.space_id),
         "space": space_json(info),
         "aclSpace": space_json(acl_info),
         "existed": existing is not None,
@@ -780,12 +860,18 @@ def create_default_org(
     registry_claim: OrgRegistryClaimPort | None = None,
     timeout: float | None = None,
     verified_default_org_id: str | None = None,
+    initial_name: str = "我的个人组织",
 ) -> DefaultOrgClaimOutcome:
     """Direct service-level narrow E2 seam for claiming and creating the default root org."""
 
     from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
+    from .metadata import validate_name
 
+    initial_name = validate_name(initial_name)
     port = registry_claim if registry_claim is not None else getattr(service, "_org_registry_claim", None)
+    requested_space_id = org.removeprefix("group-") if org.startswith("group-") else None
+    if not is_canonical_uuid4(requested_space_id):
+        requested_space_id = None
     plan = prepare_create_claim(
         service,
         org,
@@ -793,10 +879,12 @@ def create_default_org(
         reserve_uuid=True,
         claim_op="default",
         verified_default_org_id=verified_default_org_id,
+        requested_space_id=requested_space_id,
+        initial_name=initial_name,
     )
     if not plan.needs_claim:
         target_org = plan.resolved_org or org
-        created = service.create(target_org)
+        created = service.create(target_org, initial_name=initial_name)
         return DefaultOrgClaimOutcome(
             status="created",
             org_id=str(created["spaceId"]),
@@ -829,7 +917,7 @@ def create_default_org(
             created=None,
             winning_org=claim_result.org,
         )
-    created = service.create(org, claimed_space_id=plan.candidate_space_id)
+    created = service.create(org, claimed_space_id=plan.candidate_space_id, initial_name=initial_name)
     return DefaultOrgClaimOutcome(
         status="created",
         org_id=str(created["spaceId"]),

@@ -26,7 +26,6 @@ from .bindings import KEY_ENV, PiModelBinding
 from .bindings.launch import start_failure
 from mobe.kernel import ipc_errors
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.engine.transfer.execution.container import CONTAINER_PI_EXTENSION, wrap_worker_launch
 from mobe.kernel import Logger
 
 from mobe.core.runtime.harness.protocol.common  import summarize_stderr
@@ -45,6 +44,7 @@ from mobe.core.edge.adapters.harness.pi.loader  import (
     without_pi_reserved_arguments,
 )
 from mobe.core.edge.adapters.harness.pi.messages import (
+    _PiRouteChoice,
     _PiTurnOutcome,
     _assistant_context_exhaustion,
     _assistant_failure_detail,
@@ -79,6 +79,7 @@ class PiRpcClient:
             require_existing_session: bool = False,
         ) -> None:
             self.spec = spec
+            self._managed_worker = worker_channel is not None
             self.session_ref = session_ref
             # P1b B1: a complete child environment REPLACES the ambient one
             # (design §3.1).  It is kept verbatim; the spawn seam never merges
@@ -105,8 +106,6 @@ class PiRpcClient:
                     raise ValueError("Pi P2 SDK bridge requires a complete environment")
                 if self._complete_launch.runtime_context is not runtime_context:
                     raise ValueError("Pi P2 channel and environment contexts differ")
-                if spec.containerized:
-                    raise ValueError("Pi P2 SDK bridge is not supported in containers")
                 sdk_launch = pi_sdk_launch_from_spec(
                     runtime_context, spec, mode="rpc", command=command, environment=complete_environment,
                     model_environment={**complete_environment, **self._provider_environment},
@@ -128,13 +127,7 @@ class PiRpcClient:
                     # Inject the worker's own harness identity: the extension carries
                     # the harness_* toolset, its env pins the worker's canonical actor
                     # and THIS daemon's socket (never an ambient production daemon).
-                    # A containerized worker reads the extension INSIDE the image.
-                    extension = (
-                        CONTAINER_PI_EXTENSION
-                        if spec.containerized
-                        else str(PI_MOBE_EXTENSION)
-                    )
-                    launch += ["--extension", extension]
+                    launch += ["--extension", str(PI_MOBE_EXTENSION)]
                 self.command = (
                     *launch,
                     "--mode",
@@ -158,22 +151,9 @@ class PiRpcClient:
                         "partial env mapping"
                     )
                 assert complete_environment is not None
-                complete = complete_environment
-                if spec.containerized:
-                    if worker_channel is None:
-                        raise ValueError(
-                            "containerized pi workers require a worker channel"
-                        )
-                    self.command = wrap_worker_launch(
-                        spec,
-                        inner_argv=self.command,
-                        env_delta=complete,
-                        state_dir=worker_channel.state_dir,
-                    )
-                # Bare Docker ``-e KEY`` flags copy from this child environment.
-                self._env = complete
+                self._env = complete_environment
             else:
-                self._apply_legacy_environment(env, channel_env, worker_channel)
+                self._env = {**(env or {}), **channel_env} if env is not None or channel_env else None
             self._startup_timeout_seconds = startup_timeout_seconds
             self._settle_grace_seconds = settle_grace_seconds
             state_dir = worker_channel.state_dir if worker_channel is not None else None
@@ -208,34 +188,6 @@ class PiRpcClient:
             # "never came up" and "came up, then died" decides whether a stored
             # session ref is retried or abandoned for a cold start.
             self.reached_ready = False
-
-        def _apply_legacy_environment(
-            self,
-            env: Mapping[str, str] | None,
-            channel_env: dict[str, str],
-            worker_channel: "WorkerChannel | None",
-        ) -> None:
-            """Pre-B1 behaviour for callers without a complete environment."""
-    
-            combined_environment = {**(env or {}), **channel_env}
-            if self.spec.containerized:
-                if worker_channel is None:
-                    raise ValueError(
-                        "containerized pi workers require a worker channel"
-                    )
-                self.command = wrap_worker_launch(
-                    self.spec,
-                    inner_argv=self.command,
-                    env_delta=combined_environment,
-                    state_dir=worker_channel.state_dir,
-                )
-                self._env = combined_environment or None
-            else:
-                self._env = (
-                    combined_environment
-                    if (env is not None or channel_env)
-                    else None
-                )
 
         def _spawn_environment(self) -> dict[str, str] | None:
             """The exact env mapping the exec consumer receives.
@@ -577,6 +529,7 @@ class PiRpcClient:
             recovery_attempted = False
             while True:
                 last_run_messages: list[object] = []
+                choice = _PiRouteChoice()
                 pending_settle = False
                 settle_probe: str | None = None
                 while True:
@@ -595,6 +548,8 @@ class PiRpcClient:
                     else:
                         message = await self._read()
                     kind = message.get("type")
+                    if self._managed_worker:
+                        choice.observe(message)
                     observation = _pi_progress_observation(message)
                     if observation is not None:
                         yield observation
@@ -687,6 +642,7 @@ class PiRpcClient:
                     # Older Pi versions can omit agent_end messages entirely.
                     # A concrete current empty/failed final must not recover
                     # an older answer from the session-wide fallback.
+                    choice = _PiRouteChoice()
                     text = await self._last_assistant_text_fallback()
                 if text is None:
                     yield _PiTurnOutcome(
@@ -695,7 +651,7 @@ class PiRpcClient:
                         is_error=True,
                     )
                     return
-                yield _PiTurnOutcome(text)
+                yield _PiTurnOutcome(text, route=choice.route)
                 return
 
         async def interrupt(self) -> None:

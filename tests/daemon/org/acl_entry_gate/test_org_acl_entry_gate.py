@@ -54,8 +54,9 @@ from tests.support.members import bring_member_online
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
+from tests.support.org_keys import create_params, org_key
 
-ORG = "group-acme"
+ORG = org_key("acme")
 OWNER = "alice"
 NODE = "node-a"
 MEMBER = "bob"
@@ -217,7 +218,7 @@ def gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_application
         node_id=NODE,
         owner=OWNER,
     )
-    created = _ipc(app, "org.create", {"org": ORG})
+    created = _ipc(app, "org.create", create_params(ORG))
     gate = {
         "app": app,
         "root": root,
@@ -425,7 +426,7 @@ def member_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_daemon_appl
     # No finalizer on the owner app: the fixture closes it inline so the
     # orgfs journals are quiet before the copy below.
     try:
-        created = _ipc(owner_app, "org.create", {"org": ORG})
+        created = _ipc(owner_app, "org.create", create_params(ORG))
         fs = owner_app._require_orgfs_runtime().facade
         fs.invite(created["spaceId"], f"user:{MEMBER}", "rw")
         fs.invite(created["aclSpaceId"], f"user:{MEMBER}", "ro")
@@ -529,7 +530,7 @@ def test_grants_stay_in_owner_local_state_and_out_of_orgfs(gate) -> None:
 
     fs = app._require_orgfs_runtime().facade
     spaces = fs.spaces()
-    assert {"group-acme", "group-acme-acl"} <= {space.name for space in spaces}
+    assert {org_key("acme"), org_key("acme") + "-acl"} <= {space.name for space in spaces}
     agent_id = gate["deputy_uri"].rsplit(":", 1)[1]
     for space in spaces:
         for path, blob in _walk_space(fs, space.space_id):

@@ -219,6 +219,41 @@ def test_learned_session_ref_is_persisted_and_resumed_after_restart(
         restarted.stop()
 
 
+@pytest.mark.parametrize("members", [("helper",), ("worker", "helper"), ("helper", "lead")])
+def test_learned_sessions_stay_with_each_member_after_restart(
+    tmp_path: Path, members: tuple[str, ...], actor_host
+) -> None:
+    expected = {member: f"session-{member}" for member in members}
+
+    class Launcher(_SessionLauncher):
+        def start(self, spec: HarnessLaunchSpec) -> _SessionProcess:
+            process = super().start(spec)
+            process.session_ref = expected[spec.member or spec.name]
+            return process
+
+    runtime, store = _runtime(tmp_path, Launcher(None), actor_host=actor_host)
+    for member in members:
+        store.upsert_harness(_pi_spec(member=member))
+    runtime.harnesses.restore(store.load().harnesses)
+    runtime.start()
+    try:
+        observed = runtime.harnesses.reconcile_session_refs()
+        assert observed == {("pi", "worker", member): ref for member, ref in expected.items()}
+        runtime.on_timer()
+    finally:
+        runtime.stop()
+
+    after = Launcher(None)
+    restarted, reopened = _runtime(tmp_path, after, actor_host=actor_host)
+    restarted.harnesses.restore(reopened.load().harnesses)
+    restarted.start()
+    try:
+        assert len(after.specs) == len(members)
+        assert {spec.member or spec.name: spec.session_ref for spec in after.specs} == expected
+    finally:
+        restarted.stop()
+
+
 def test_session_ref_persist_failure_does_not_break_reconcile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, actor_host
 ) -> None:

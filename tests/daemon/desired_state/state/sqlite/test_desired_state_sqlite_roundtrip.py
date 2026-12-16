@@ -104,9 +104,7 @@ def populate(store: DesiredStateStore) -> None:
             command=("/usr/local/bin/codex", "proto"),
             turn_timeout_seconds=90.5,
             idle_timeout_seconds=30.0,
-            containerized=True,
             pinned_owner="owner-1",
-            container_image="mobe-worker:latest",
             model_provider="openai",
             model="gpt-5.2",
         )

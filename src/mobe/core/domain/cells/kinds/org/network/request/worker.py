@@ -885,7 +885,7 @@ def _poll_space_for_app(
     space = next((s for s in fs.spaces() if s.space_id == space_id), None)
     if space is None or not _is_local_authority_space(app, fs, Path(home), space):
         return
-    org = org_from_space_name(space.name)
+    org = org_from_space_name(space.name, space_id=space.space_id)
     if org is None:
         return
     tailnet_id = effective_tailnet_id(fs, Path(home), org, space_id=space_id)

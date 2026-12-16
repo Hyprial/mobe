@@ -1,5 +1,7 @@
 # 个人 Tailnet 邮箱跨仓契约设计（2026-12-13）
 
+> **状态**　[个人专用邮箱和独立担保模型](../reference/decisions.md#d-personal)。个人专用网络和邮箱方案已被普通组织模型取代。
+
 状态：**已被 2026-12-14 裁定取代**。#838 的个人专用邮箱方案只保留为历史设计，不再实施其中的接口、证明、密文封装、数据表或部署计划。个人 Tailnet 即默认 `<personal-uid>` 组织，采用单一普通组织模型（名称可编辑、目录 UUID 不可变），继续使用普通组织的单一 authority、OrgFS 成员文档、手工邀请及 `org.request`。不新增个人专用邮箱或信任模型。已获批准的通用组织登记与 `mobe-org:v2` 不可变 UUID 地址切换复用同一个 `org.request` 邮箱，相关实现与切换为分阶段目标行为，当前实施范围与未登记旧组织/v1 待处理申请处理见[默认个人组织](tailnet-module-unification-2026-12-12.md#5-个人-tailnet默认组织原-p0p7)与[运维指南](../guides/operator-guide.md#组织登记上线后处理未登记的旧组织)。
 
 现有 `org.request` 邮箱由独立 BetterAuth 服务仓库 PR #26 引入、PR #32 发布。该仓库的通用组织登记 PR #33 已合入，迁移 `0008_org_registry.sql` 已在 staging 经运维核验。客户端的登记与 `mobe-org:v2` 验收仍以完整 staging 场景的实测结果为准，不另加迁移或登记读取闸口。本裁定继续复用已发布的 `org.request` 邮箱。以下为原 #838 方案，仅作历史依据保留，非现行契约。

@@ -85,17 +85,6 @@ def test_codex_carrier_injects_the_identity() -> None:
     }
 
 
-def test_codex_containerized_carrier_injects_the_identity() -> None:
-    spec = HarnessLaunchSpec(
-        harness="codex", name="codex-boxed", headless=True, containerized=True
-    )
-    client = CodexAppServerClient(spec, worker_channel=_channel())
-    assert _identity(client._env) == {
-        "MOBE_WORKER_ACTOR": CANONICAL,
-        "MOBE_WORKER_SESSION_REF": "sess-1",
-    }
-
-
 def test_without_a_channel_no_identity_is_injected() -> None:
     spec = HarnessLaunchSpec(harness="claude", name="claude-worker", headless=True)
     client = IsolatedAgentSdkClient(spec)

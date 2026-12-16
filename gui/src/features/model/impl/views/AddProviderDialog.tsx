@@ -13,14 +13,17 @@ import { Dialog, Field, Tabs, type DialogAction } from '../../../../components/p
 import { PAGE_COPY } from '../provider-copy';
 import type { AddDialogModel, AddMethod } from '../provider-keys-view-model';
 import type { ProviderKeysActions } from '../use-provider-keys-controller';
+import type { UserProviderCatalogResult } from '../../../../client/generated/types';
 
 export interface AddProviderDialogProps {
+  readonly directory?: boolean;
+  readonly preset?: NonNullable<UserProviderCatalogResult['directory']>['presets'][number];
   readonly model: AddDialogModel;
   readonly actions: ProviderKeysActions;
   readonly onBack?: () => void;
 }
 
-export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogProps) {
+export function AddProviderDialog({ model, actions, onBack, preset, directory }: AddProviderDialogProps) {
   const id = useId();
   const keyRef = useRef<HTMLInputElement>(null);
   const clearKey = () => {
@@ -66,7 +69,7 @@ export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogP
   return (
     <Dialog
       open
-      title="添加 provider"
+      title={preset?.name ?? (directory ? model.method === 'subscription' ? '登录订阅账号' : '添加供应商' : '添加 provider')}
       onClose={handleClose}
       closeOnBackdrop={false}
       actions={dialogActions}
@@ -80,9 +83,10 @@ export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogP
       >
         <Tabs label="添加方式" value={model.method} items={methods} onChange={handleMethodChange} />
         <Field
-          label="Provider 名"
+          label={directory ? '供应商 ID' : 'Provider 名'}
           htmlFor={`${id}-provider`}
-          hint={model.pinned ? PAGE_COPY.pinnedProviderHint : PAGE_COPY.providerNameHint}
+          hint={directory ? (model.pinned ? '为已有供应商添加凭据。' : '使用本机 Magpie 中的供应商 ID。')
+            : model.pinned ? PAGE_COPY.pinnedProviderHint : PAGE_COPY.providerNameHint}
         >
           <input
             id={`${id}-provider`}
@@ -97,7 +101,7 @@ export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogP
         </Field>
         {model.method === 'api-key' ? (
           <>
-            <Field label="Key" htmlFor={`${id}-key`}>
+            <Field label={directory ? 'API 密钥' : 'Key'} htmlFor={`${id}-key`}>
               <input
                 id={`${id}-key`}
                 ref={keyRef}
@@ -111,7 +115,12 @@ export function AddProviderDialog({ model, actions, onBack }: AddProviderDialogP
             <p className="model-add__hint">{keyHint}</p>
           </>
         ) : (
-          <p className="model-add__hint">{PAGE_COPY.subscriptionHint}</p>
+          <>
+            <p className="model-add__hint">{PAGE_COPY.subscriptionHint}</p>
+            {directory && (
+              <p className="model-add__hint">如需通过 setup-token 登录、导入或导出账号，请在 Magpie 中操作。</p>
+            )}
+          </>
         )}
         {model.error ? <p className="model-dialog__error" role="alert">{model.error}</p> : null}
       </form>

@@ -48,12 +48,16 @@ When the oldest supported baseline contains the fix, retire the cross-minor
 known limitation and promote that forward case to the main continuity gate.
 
 It reuses E2E-005's isolation: a temporary
-`UV_TOOL_DIR`/`UV_TOOL_BIN_DIR`/`UV_CACHE_DIR`/`HOME`, a test-owned
+`UV_TOOL_DIR`/`UV_TOOL_BIN_DIR`/`UV_CACHE_DIR`/`HOME`/`XDG_CONFIG_HOME`, a test-owned
 `GIT_CONFIG_GLOBAL`, `UV_PYTHON_DOWNLOADS=never`, `MOBE_PEER_DISCOVERY=0` (the
 macos-host runner is a production host; the throwaway daemon must not join its
-mesh), and no inherited `PYTHONPATH` (it would let the installed old daemon
-import the candidate's source). The current canonical `mobe.git`
-source is redirected to a disposable bare remote. The real Forgejo repository
+mesh), and no inherited `PYTHONPATH`, `MOBE_DL_BASE`, or `MOBE_TRACK` (it would
+let the installed old daemon import the candidate's source or contact an ambient
+channel). Legacy Git source redirection (`mobe.git` -> disposable bare remote)
+is retained ONLY for the pre-cutover `v0.5.5.5` install and its cutover upgrade
+to the candidate. Post-cutover candidate track checks run against a disposable
+loopback `MOBE_DL_BASE` wheel channel (`_runner_shared/wheel_channel.py`) and
+`install.sh`. The real Forgejo repository
 is **read once** — a `git fetch` of the old tag, with the host's own
 credentials — and never written; ambient uv tools, caches, Python installs, and
 home/Harness state are neither read nor changed. Every `MOBE_HOME`,
@@ -67,19 +71,27 @@ accounts.
 
 ## py upgrade semantics
 
-py's `mobe upgrade` resolves the highest PEP 440 version tag and runs
-`uv tool install --force --compile-bytecode git+<url>@<tag>`. When the resolved tag changes and a
-daemon is running, the command then gracefully stops that PID and launches the
-upgraded daemon through the same file-backed, new-session `daemon run` path as
-`mobe init`. The result reports the PID and package version before and after the
-restart. `--no-restart` is the explicit escape hatch; with no running daemon the
-restart is skipped and explained. A restart failure exits nonzero while
-retaining `upgradeCompleted: true` plus the resolved tag and commit.
+The legacy `v0.5.5.5` release's `mobe upgrade` resolves the highest PEP 440
+version tag and runs `uv tool install --force --compile-bytecode git+<url>@<tag>`.
+When the resolved tag changes and a daemon is running, the command then
+gracefully stops that PID and launches the upgraded daemon through the same
+file-backed, new-session `daemon run` path as `mobe init`. The result reports
+the PID and package version before and after the restart. `--no-restart` is the
+explicit escape hatch; with no running daemon the restart is skipped and
+explained. A restart failure exits nonzero while retaining
+`upgradeCompleted: true` plus the resolved tag and commit.
+
+On the post-cutover candidate, script installs (`install.sh` / `install.ps1`)
+consume `<MOBE_DL_BASE>/wheel/<track>/SHA256SUMS` and record the active track,
+wheel asset name, SHA-256 digest, and tool directory in
+`$XDG_CONFIG_HOME/mobe/install.json`. `mobe daemon upgrade status`,
+`mobe daemon upgrade`, and `mobe config set updateTrack` operate on that wheel
+track and receipt rather than Git tags or `settings.json`.
 
 ## Preconditions
 
-- `uv` and `git` are available and dependency downloads are allowed when the
-  disposable uv cache is empty.
+- `uv`, `git`, and `curl` are available and dependency downloads are allowed
+  when the disposable uv cache is empty.
 - The checkout is installable via the production-form Git SSH requirement and
   carries an `mobe` console script; its current version may be development or
   stable because the disposable clone constructs the test version boundary.
@@ -185,10 +197,21 @@ Removed checks, with the reason and where the replacement lives:
   is then BLOCKED, never PASS; any other upgrade failure is a FAIL. The
   automatic restart itself is verified on a real account home at release
   acceptance.
-- On the upgraded deployment, an explicit `updateTrack: stable` resolves the
-  movable `stable` tag as a no-op WITHOUT restarting the daemon (epoch
-  unchanged), and a missing track tag (`updateTrack: nightly`) fails
-  `UPGRADE_CHECK_FAILED` without falling back to the highest version tag.
+- On the upgraded deployment, building the candidate wheel from the clean seed,
+  publishing it on track `stable` via a local loopback `MOBE_DL_BASE`, and
+  installing it through `install.sh` writes a schema-1
+  `$XDG_CONFIG_HOME/mobe/install.json` receipt whose `wheel_asset_name`,
+  `wheel_sha256`, `wheel_sha256_index`, `digest_verification`, and `tool_dir`
+  match the published wheel without restarting the running daemon.
+  `mobe daemon upgrade status --json` reports `installKind: script`,
+  `track: stable`, the local wheel-track `source`, and `availableDecision: current`;
+  `mobe daemon upgrade --json` resolves as a daemon-quiet no-op (`upgraded: false`,
+  matching `resolvedSha256`, `restartRequired: false`, epoch unchanged).
+  Switching via `mobe config set updateTrack nightly --json` updates only the
+  receipt's track, `mobe daemon upgrade status --json` reports the HTTP 404
+  missing-track error, and `mobe daemon upgrade --json` fails
+  `UPGRADE_CHECK_FAILED` without falling back or disturbing the daemon, before
+  `mobe config set updateTrack stable --json` restores the receipt.
 - All connectors recover online with fresh worker PIDs after the upgrade
   restart.
 - No interactive row survives the upgrade: the desired-state document and

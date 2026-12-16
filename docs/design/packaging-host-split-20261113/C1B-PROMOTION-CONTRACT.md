@@ -1,5 +1,7 @@
 # C1b：bootstrap promotion / generation 契约（2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件是 C1b 的实现设计，承接 C1a（launch nonce/private/contract JSON）。目标：让 A 宿主
 能调用 `onboarding.initialize` 并安全接管 promotion，而不把 2727 的 `serve_gui` 原样搬进
 A，也不产生双 promotion / stale upstream。主方案见

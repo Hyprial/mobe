@@ -21,9 +21,6 @@ from .conftest import NODE, OWNER
 @pytest.mark.usefixtures("switch_off")
 def test_switch_off_mints_the_name_form(registry: AgentRegistry) -> None:
     assert registry.create("foo").uri == f"agent:{OWNER}:{NODE}:foo"
-    assert registry.create_transfer_hosted("tx", pinned_owner="alice").uri == (
-        f"agent:alice:{NODE}:tx"
-    )
     rotated = registry.rotate_secret_authority("foo")
     assert rotated.uri == f"agent:{OWNER}:{NODE}:foo"
 
@@ -32,8 +29,6 @@ def test_switch_off_mints_the_name_form(registry: AgentRegistry) -> None:
 def test_switch_on_mints_each_incarnation_id(registry: AgentRegistry) -> None:
     foo = registry.create("foo")
     assert foo.uri == f"agent:{OWNER}:{NODE}:{foo.agent_id}"
-    hosted = registry.create_transfer_hosted("tx", pinned_owner="alice")
-    assert hosted.uri == f"agent:alice:{NODE}:{hosted.agent_id}"
     assert registry.require("foo") == foo
     assert registry.uri_for("foo") == foo.uri
     assert registry.local_actor(foo.uri) == "foo"

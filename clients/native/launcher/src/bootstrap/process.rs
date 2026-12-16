@@ -209,6 +209,7 @@ pub struct BootstrapConfig {
 pub enum BootstrapError {
     RetryInstall,
     RetryInit,
+    ServiceInstallFailed,
     Repair(BootstrapRepair),
     Home,
     Lock,
@@ -223,6 +224,7 @@ impl Display for BootstrapError {
             Self::RetryInit => {
                 f.write_str("mobe service initialization did not complete; reopen the app to retry")
             }
+            Self::ServiceInstallFailed => f.write_str("mobe could not register automatic startup"),
             Self::Repair(error) => Display::fmt(error, f),
             Self::Home => f.write_str("the app home could not be created safely"),
             Self::Lock => {
@@ -367,19 +369,54 @@ fn initialize(
     runner: &dyn ProcessRunner,
     command: &LaunchCommand,
 ) -> Result<(), BootstrapError> {
-    let service_flag = if config.install_service {
-        "--service"
-    } else {
-        "--no-service"
-    };
+    let command = with_home(config, command.clone());
+    run_init(command, config.install_service, config.init_timeout, runner).map_err(
+        |(code, status)| {
+            record_failure(config, "init", code, status);
+            if code == "SERVICE_INSTALL_FAILED" {
+                BootstrapError::ServiceInstallFailed
+            } else {
+                BootstrapError::RetryInit
+            }
+        },
+    )
+}
+
+/// The bundled CLI owns identity creation. Never regenerate an existing identity.
+pub fn initialize_bundled_home(
+    home: &Path,
+    command: &LaunchCommand,
+    runner: &dyn ProcessRunner,
+) -> Result<(), BootstrapError> {
+    let identity = home.join("node-id");
+    match fs::symlink_metadata(&identity) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => return Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        _ => return Err(BootstrapError::Home),
+    }
+    run_init(command.clone(), false, crate::STARTUP_TIMEOUT, runner)
+        .map_err(|_| BootstrapError::RetryInit)?;
+    match fs::symlink_metadata(identity) {
+        Ok(meta) if meta.is_file() && meta.len() > 0 => Ok(()),
+        _ => Err(BootstrapError::RetryInit),
+    }
+}
+
+fn run_init(
+    command: LaunchCommand,
+    service: bool,
+    timeout: Duration,
+    runner: &dyn ProcessRunner,
+) -> Result<(), (&'static str, Option<i32>)> {
+    let service_flag = if service { "--service" } else { "--no-service" };
     let request = ProcessRequest {
-        command: with_home(config, command.clone()),
+        command,
         args: ["init", service_flag, "--json"]
             .into_iter()
             .map(OsString::from)
             .collect(),
         stdin: Vec::new(),
-        timeout: config.init_timeout,
+        timeout,
         stop_budget: StopBudget::BOOTSTRAP,
         output_limit: OUTPUT_LIMIT,
     };
@@ -387,19 +424,26 @@ fn initialize(
         Ok(output)
             if std::str::from_utf8(&output.stdout)
                 .ok()
-                .is_some_and(|text| init_ready(output.status, text, config.install_service)) =>
+                .is_some_and(|text| init_ready(output.status, text, service)) =>
         {
             Ok(())
         }
-        Ok(output) => {
-            record_failure(config, "init", "NOT_READY", output.status);
-            Err(BootstrapError::RetryInit)
+        Ok(output)
+            if service && output.status == Some(0) && service_install_failed(&output.stdout) =>
+        {
+            Err(("SERVICE_INSTALL_FAILED", output.status))
         }
-        Err(error) => {
-            record_failure(config, "init", process_error_code(&error), None);
-            Err(BootstrapError::RetryInit)
-        }
+        Ok(output) => Err(("NOT_READY", output.status)),
+        Err(error) => Err((process_error_code(&error), None)),
     }
+}
+
+fn service_install_failed(stdout: &[u8]) -> bool {
+    serde_json::from_slice::<serde_json::Value>(stdout).is_ok_and(|record| {
+        record["ok"] == true
+            && record["service"]["ok"] == false
+            && record["service"]["reason"] == "service-install-failed"
+    })
 }
 
 fn with_home(config: &BootstrapConfig, command: LaunchCommand) -> LaunchCommand {
@@ -550,5 +594,51 @@ impl BootstrapLock {
     #[cfg(not(unix))]
     fn acquire(_receipt_path: &Path, _timeout: Duration) -> Result<Self, BootstrapError> {
         Ok(Self {})
+    }
+}
+
+#[cfg(test)]
+mod desktop_first_run {
+    use super::*;
+
+    struct Init<'a>(&'a Path, bool);
+    impl ProcessRunner for Init<'_> {
+        fn run(&self, request: &ProcessRequest) -> Result<ProcessOutput, ProcessError> {
+            assert_eq!(request.args, ["init", "--no-service", "--json"]);
+            assert_eq!(request.command.program(), Path::new("runtime/python.exe"));
+            assert_eq!(request.command.prefix(), INSTALLED_PREFIX);
+            assert_eq!(
+                request.command.environment(),
+                &[EnvChange::Set("MOBE_HOME".into(), self.0.into())]
+            );
+            assert!(!self.0.join("node-id").exists());
+            if self.1 {
+                fs::write(self.0.join("node-id"), "test-identity").unwrap();
+            }
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: br#"{"ok":true}"#.to_vec(),
+                stderr: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn bundled_first_run_initializes_once_and_verifies_the_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let command = LaunchCommand::new("runtime/python.exe")
+            .with_prefix(INSTALLED_PREFIX)
+            .with_environment(vec![EnvChange::Set("MOBE_HOME".into(), home.into())]);
+        assert!(matches!(
+            initialize_bundled_home(home, &command, &Init(home, false)),
+            Err(BootstrapError::RetryInit)
+        ));
+        initialize_bundled_home(home, &command, &Init(home, true)).unwrap();
+        initialize_bundled_home(home, &command, &Init(home, false)).unwrap();
+        assert_eq!(
+            fs::read_to_string(home.join("node-id")).unwrap(),
+            "test-identity"
+        );
     }
 }

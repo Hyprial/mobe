@@ -59,6 +59,7 @@ class AutoUpdateAuthority:
         # Immutable composition fact; policy file reads remain on the effect
         # worker even when a caller asks for a fresh observation.
         self._mobe_home = self._policy._mobe_home
+        self.settings = updates.UpdateSettings(self._policy._resolved_home())
         self._guard = threading.Lock()
         self._policy_reads: dict[str, _PolicyRead] = {}
         self._policy_read_capacity = 8

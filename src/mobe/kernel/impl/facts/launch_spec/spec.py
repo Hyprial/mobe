@@ -206,9 +206,7 @@ class HarnessLaunchSpec:
         # are symlinks their own updaters repoint; freezing the resolved
         # target would rot on the next upgrade.
         return (os.path.abspath(found), *default[1:])
-    containerized: bool = False
     pinned_owner: str | None = None
-    container_image: str | None = None
     # Model-vendor selection is separate from ``harness``.  The on-disk key
     # ``provider`` remains the harness for schema-v1 downgrade compatibility;
     # these fields use unambiguous names and never contain credentials.
@@ -311,9 +309,6 @@ class HarnessLaunchSpec:
                 f"{label}.idleTimeoutSeconds must be a non-negative number "
                 "(0 disables the idle lease)"
             )
-        containerized_raw = record.get("containerized", False)
-        if not isinstance(containerized_raw, bool):
-            raise DesiredStateError(f"{label}.containerized must be a boolean")
         pinned_owner = _optional_string(
             record.get("pinnedOwner"), f"{label}.pinnedOwner"
         )
@@ -346,11 +341,7 @@ class HarnessLaunchSpec:
             idle_timeout_seconds=(
                 None if raw_idle_timeout is None else float(raw_idle_timeout)
             ),
-            containerized=containerized_raw,
             pinned_owner=pinned_owner,
-            container_image=_optional_string(
-                record.get("containerImage"), f"{label}.containerImage"
-            ),
             model_provider=_optional_string(
                 record.get("modelProvider"), f"{label}.modelProvider"
             ),
@@ -386,15 +377,9 @@ class HarnessLaunchSpec:
                 if self.idle_timeout_seconds is not None
                 else {}
             ),
-            **({"containerized": True} if self.containerized else {}),
             **(
                 {"pinnedOwner": self.pinned_owner}
                 if self.pinned_owner is not None
-                else {}
-            ),
-            **(
-                {"containerImage": self.container_image}
-                if self.container_image is not None
                 else {}
             ),
             **(

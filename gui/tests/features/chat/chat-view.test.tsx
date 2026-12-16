@@ -316,6 +316,38 @@ describe('Recap in the connected chat', () => {
     expect(within(card).getByText('#待办')).toBeInTheDocument();
   });
 
+  it.each(['settled', 'pending'])('uses fresh group history after leaving a %s publication', async phase => {
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const setPublished = vi.fn(async (params: { conversationId: string; blockId: string; published: boolean }) => {
+      await pending;
+      return {
+        status: 'accepted' as const,
+        value: { ...params, publishedBy: { id: OWNER, kind: 'user' as const, displayName: 'Owner' }, publishedAtMs: NOW },
+      };
+    });
+    const recap = { setPublished } as unknown as Parameters<typeof useChatController>[0]['recap'];
+    const { capabilities } = world({ groupHistory: async () => ({ entries: [recapEntry()], nextCursor: null }) });
+    const open = () => render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()} recap={recap} />);
+    const first = open();
+    const initial = await screen.findByRole('article', { name: 'Recap' });
+    fireEvent.click(within(initial).getByRole('button', { name: '发布到动态' }));
+    if (phase === 'settled') {
+      await act(async () => { release(); });
+      await within(initial).findByRole('button', { name: '查看动态' });
+    }
+    first.unmount();
+    open();
+    const reopened = await screen.findByRole('article', { name: 'Recap' });
+    if (phase === 'pending') {
+      expect(within(reopened).getByRole('button', { name: '发布到动态' })).toBeDisabled();
+      await act(async () => { release(); });
+    }
+    expect(within(reopened).queryByRole('button', { name: '查看动态' })).toBeNull();
+    expect(within(reopened).getByRole('button', { name: '发布到动态' })).toBeEnabled();
+    expect(setPublished).toHaveBeenCalledTimes(1);
+  });
+
   it('toggles publish and unpublish on a live recap block and links to feed by (conversationId, blockId)', async () => {
     const navigate = vi.fn();
     const toast = vi.fn();
@@ -693,6 +725,89 @@ describe('useChatController', () => {
     await waitFor(() => expect(view.container.querySelector('[data-message-id="g-0"]'))
       .toHaveClass('chat-message--highlight'));
     expect(view.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([DOCUMENT, GROUP])('keeps recap content, mode and raw tags together when leaving %s', async (conversationId) => {
+    const { capabilities, calls } = world();
+    const other = conversationId === GROUP ? DOCUMENT : GROUP;
+    const editor = () => screen.getByRole('textbox', { name: '发消息' });
+    const mode = () => screen.getByRole('button', { name: '发小结' });
+    const tags = () => screen.getByRole('textbox', { name: '小结标签' });
+    const visit = async (id: string) => {
+      const view = open(capabilities, { conversationId: id });
+      await screen.findByRole('button', { name: '发小结' });
+      return view;
+    };
+    const first = await visit(conversationId);
+    fireEvent.click(mode());
+    fireEvent.change(tags(), { target: { value: '版本,  交付 ' } });
+    fireEvent.change(editor(), { target: { value: '原会话草稿' } });
+    first.unmount();
+    const second = await visit(other);
+    expect(editor()).toHaveValue('');
+    expect(mode()).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.change(editor(), { target: { value: '另一会话' } });
+    second.unmount();
+    const back = await visit(conversationId);
+    expect(editor()).toHaveValue('原会话草稿');
+    expect(mode()).toHaveAttribute('aria-pressed', 'true');
+    expect(tags()).toHaveValue('版本,  交付 ');
+    expect(calls.sent).toHaveLength(0);
+    expect(calls.posts).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(mode()).toHaveAttribute('aria-pressed', 'false'));
+    expect(conversationId === GROUP ? calls.posts : calls.sent).toEqual([
+      expect.objectContaining({ kind: 'recap', tags: ['版本', '交付'] }),
+    ]);
+    back.unmount();
+    await visit(other);
+    expect(editor()).toHaveValue('另一会话');
+    expect(mode()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('retains the entire recap draft when group posting is refused', async () => {
+    const { capabilities, calls } = world({
+      groupPost: async () => ({
+        status: 'refused', operationKey: 'k', reason: 'dispatch-refused', code: 'FORBIDDEN', notice: '拒绝发送',
+      }),
+    });
+    open(capabilities, { conversationId: GROUP });
+    await screen.findByText('群里好');
+    fireEvent.click(screen.getByRole('button', { name: '发小结' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '小结标签' }), { target: { value: 'keep' } });
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '被拒绝' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(calls.posts).toHaveLength(1));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('被拒绝');
+    expect(screen.getByRole('button', { name: '发小结' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: '小结标签' })).toHaveValue('keep');
+  });
+
+  it('keeps a new group recap written while the previous post was in flight', async () => {
+    let accept!: (outcome: GroupPostOutcome) => void;
+    const { capabilities, calls } = world({
+      groupPost: () => new Promise(resolve => { accept = resolve; }),
+    });
+    open(capabilities, { conversationId: GROUP });
+    await screen.findByText('群里好');
+    const editor = screen.getByRole('textbox', { name: '发消息' });
+    const toggle = screen.getByRole('button', { name: '发小结' });
+    fireEvent.change(editor, { target: { value: '普通消息' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await screen.findByRole('button', { name: '发送中' });
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByRole('textbox', { name: '小结标签' }), { target: { value: 'new' } });
+    fireEvent.change(editor, { target: { value: '之后写的草稿' } });
+    await act(async () => accept({
+      status: 'accepted', operationKey: 'k', conversationId: GROUP, messageId: 'g-delayed',
+      duplicate: false, notice: '已发送',
+    }));
+    expect(calls.posts).toHaveLength(1);
+    expect(calls.posts[0]?.tags).toBeUndefined();
+    expect(calls.posts[0]?.kind).not.toBe('recap');
+    expect(editor).toHaveValue('之后写的草稿');
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('textbox', { name: '小结标签' })).toHaveValue('new');
   });
 
   it('lets a human create a typed recap with optional tags from the normal group composer and resets mode', async () => {

@@ -291,6 +291,7 @@ def run_s1(
         root_space_id, root_addr = create_accepting_root_org(
             daemon_a1, root_org, protected=protected, step="step2-owner-root",
         )
+        root_org = f"group-{root_space_id}"
         root_created = True
         if not is_canonical_uuid4(root_space_id):
             raise ScenarioFailure(
@@ -375,6 +376,7 @@ def run_s1(
             daemon_a1, child_org, root_org, root_space_id,
             expected_issuer=config.staging_issuer, protected=protected, step="step3-owner-child",
         )
+        child_org = f"group-{child_space_id}"
         child_created = True
         evidence["ownerChildTopology"] = child_topo
         u1_child_before = read_org_seat_snapshot(
@@ -574,6 +576,7 @@ def run_s4(
         space_id, address = create_accepting_root_org(
             daemon_a1, org_name, protected=protected, step="step1-publish",
         )
+        org_name = f"group-{space_id}"
         org_created = True
         decoded = assert_v2_address_matches(
             address,
@@ -729,6 +732,7 @@ def run_s5(
         root_space_id, root_addr = create_accepting_root_org(
             daemon_a1, root_org, protected=protected, step="s5a-setup",
         )
+        root_org = f"group-{root_space_id}"
         root_created = True
         assert_v2_address_matches(
             root_addr,
@@ -741,6 +745,7 @@ def run_s5(
             daemon_a1, child_org, root_org, root_space_id,
             expected_issuer=config.staging_issuer, protected=protected, step="s5a-setup",
         )
+        child_org = f"group-{child_space_id}"
         child_created = True
 
         joined_b1, _, err_b1 = join_via_org_request(daemon_b1, root_addr)

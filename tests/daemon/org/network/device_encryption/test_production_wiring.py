@@ -38,10 +38,11 @@ from mobe.identity import (
 from mobe.kernel import ProcessFileLock
 from tests.daemon.org.network.test_org_network_ipc import NODE_ID, OWNER, _FakeApp
 from tests.support.tailnet_membership import key
+from tests.support.org_keys import create_params, org_key
 
 USER_ID = "subject-alice"
 DEVICE_UID = uuid.UUID(int=0x1234, version=4).hex
-ORG = "group-acme"
+ORG = org_key("acme")
 ROW_PATH = f"directory/devices/{OWNER}/{NODE_ID}.json"
 
 
@@ -107,7 +108,7 @@ def _fresh_app(app: _FakeApp, key_state: Path) -> _FakeApp:
 def test_org_create_publishes_the_pair_from_the_committed_account(tmp_path: Path) -> None:
     app, key_state = _app(tmp_path, user_id=USER_ID)
     try:
-        created = ipc_org_create(app, {"org": ORG})
+        created = ipc_org_create(app, create_params(ORG))
         row = _device_row(app)
     finally:
         app._runtime.close()
@@ -133,7 +134,7 @@ def test_org_create_publishes_no_pair_without_the_prerequisites(
 ) -> None:
     app, key_state = make(tmp_path)
     try:
-        created = ipc_org_create(app, {"org": ORG})
+        created = ipc_org_create(app, create_params(ORG))
         row = _device_row(app)
     finally:
         app._runtime.close()
@@ -149,7 +150,7 @@ def test_a_refresh_publishes_the_pair_a_later_login_made_possible(tmp_path: Path
 
     app, key_state = _app(tmp_path, user_id=None)
     try:
-        ipc_org_create(app, {"org": ORG})
+        ipc_org_create(app, create_params(ORG))
         assert "encryptionKeyId" not in _device_row(app)
         settings = json.loads((tmp_path / "settings.json").read_text("utf-8"))
         settings["userId"] = USER_ID
@@ -174,7 +175,7 @@ def test_an_application_without_a_state_directory_gets_no_reader(tmp_path: Path)
     app, _key_state = _app(tmp_path, user_id=USER_ID)
     del app.state_dir
     try:
-        created = ipc_org_create(app, {"org": ORG})
+        created = ipc_org_create(app, create_params(ORG))
         row = _device_row(app)
     finally:
         app._runtime.close()
@@ -188,7 +189,7 @@ def test_after_a_logout_the_service_no_longer_offers_a_key(tmp_path: Path) -> No
 
     app, key_state = _app(tmp_path, user_id=USER_ID)
     try:
-        ipc_org_create(app, {"org": ORG})
+        ipc_org_create(app, create_params(ORG))
         remove_logout_artifacts(tmp_path)
 
         assert _build_service(app)._encryption_key() is None
@@ -218,7 +219,7 @@ def test_the_two_entrances_to_the_key_leave_one_key_and_one_row(
             if entrance is ensure_encryption_key:
                 entrance(tmp_path, key_state)
             else:
-                entrance(app, {"org": ORG})
+                entrance(app, create_params(ORG))
         ensure_encryption_key(tmp_path, key_state)
         assert _build_service(app).publish_self() == {
             "published": [],
@@ -241,7 +242,7 @@ def test_a_held_store_lock_keeps_the_published_pair_and_does_not_block(
 
     app, key_state = _app(tmp_path, user_id=USER_ID)
     try:
-        ipc_org_create(app, {"org": ORG})
+        ipc_org_create(app, create_params(ORG))
         before = _device_row(app)
         assert "encryptionKeyId" in before
         [key_dir] = list((key_state / "identity" / "encryption-keys").iterdir())
@@ -281,8 +282,8 @@ def test_periodic_publishes_reuse_the_cached_pair_without_reentering_the_store(
 
     app, _key_state = _app(tmp_path, user_id=USER_ID)
     try:
-        ipc_org_create(app, {"org": "group-acme"})
-        ipc_org_create(app, {"org": "group-beta"})
+        ipc_org_create(app, create_params(org_key("acme")))
+        ipc_org_create(app, create_params(org_key("beta")))
         publish_self_for_app(app)
 
         calls = 0
@@ -308,10 +309,10 @@ def test_publish_self_for_app_reads_once_across_multiple_orgs(
     """One ``publish_self_for_app`` pass resolves the device key once for every org."""
 
     app, key_state = _app(tmp_path, user_id=USER_ID)
-    orgs = ("group-alpha", "group-beta", "group-gamma")
+    orgs = (org_key("alpha"), org_key("beta"), org_key("gamma"))
     try:
         for name in orgs:
-            ipc_org_create(app, {"org": name})
+            ipc_org_create(app, create_params(name))
         fresh = _fresh_app(app, key_state)
 
         ensure_calls = 0
@@ -350,7 +351,7 @@ def test_cache_invalidates_when_the_account_or_device_changes(
     app, key_state = _app(tmp_path, user_id=USER_ID)
     second_uid = uuid.UUID(int=0x5678, version=4).hex
     try:
-        ipc_org_create(app, {"org": ORG})
+        ipc_org_create(app, create_params(ORG))
         first = _device_row(app)["encryptionKeyId"]
 
         settings = json.loads((tmp_path / "settings.json").read_text("utf-8"))

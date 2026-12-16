@@ -701,7 +701,6 @@ class AgentActor(_AgentReadQueriesMixin):
         cwd: str | None,
         tool_profile: AgentToolProfile | None = None,
         *,
-        containerized: bool = False,
         credential_preflight: bool = False,
         legacy_reporter: Callable[[str, str], None] | None = None,
         expected_entity_token: str | None = None,
@@ -713,7 +712,6 @@ class AgentActor(_AgentReadQueriesMixin):
             harness,
             cwd,
             tool_profile,
-            containerized,
             expected_entity_token,
             credential_preflight,
         ))

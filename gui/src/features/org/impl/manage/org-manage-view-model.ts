@@ -2,9 +2,9 @@
  * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4, §4.1-2, §4.1-3, owner #16, #17, #18):
  * - Pure: the manage page model comes from the domain snapshot, the viewed organisation, the requested tab and the
  *   open sheet. Tabs are 基础信息 / 成员名册 / 子组织; the roster tab is absent when the member read is.
- * - The name, a member's role and a sub-organisation's lead are read-only: the daemon has no rename, role or lead
- *   method (owner #17). There is no 检查并发布 / 放弃改动 and no cell version (owner #16); every write below is an
- *   immediate action with its own preview and confirmation.
+ * - A member's role and a sub-organisation's lead are read-only. The owner can rename through org.rename; role and
+ *   lead have no method. There is no 检查并发布 / 放弃改动 and no cell version (owner #16); every other write below
+ *   is an immediate action with its own preview and confirmation.
  * - Only an owner gets write controls, and only for the actions the method catalog offers; anyone else sees the
  *   same page read-only with those controls absent, not greyed.
  * - A member's sheet shows the role and devices. 移出组织 is for an owner on anyone but themself; inside a
@@ -55,6 +55,7 @@ export interface SubOrgSheetModel {
 
 export interface OrgManageOffers {
   readonly invite: boolean;
+  readonly rename: boolean;
   readonly remove: boolean;
   readonly createSubOrg: boolean;
   readonly deleteSubOrg: boolean;
@@ -71,6 +72,7 @@ export interface OrgManageModel {
   readonly roster: readonly PersonRow[] | null;
   readonly subOrgs: readonly SubOrgRow[];
   readonly canInvite: boolean;
+  readonly canRename: boolean;
   readonly canCreateSubOrg: boolean;
   readonly member: MemberSheetModel | null;
   readonly subOrg: SubOrgSheetModel | null;
@@ -97,6 +99,7 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
     roster: null,
     subOrgs: [],
     canInvite: false,
+    canRename: false,
     canCreateSubOrg: false,
     member: null,
     subOrg: null,
@@ -126,7 +129,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
-    path: `/${detail?.spaces?.[0]?.name ?? summary.id}`,
+    spaceId: summary.spaceId ?? null,
     owner,
   };
   if (detail === undefined) {
@@ -175,6 +178,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     roster: people?.map(personRow) ?? null,
     subOrgs: subOrgRows(snapshot, children),
     canInvite: owner && offers.invite,
+    canRename: owner && offers.rename && !!summary.spaceId && !summary.namePending && summary.lifecycle === 'active',
     canCreateSubOrg: owner && offers.createSubOrg,
     member,
     subOrg,

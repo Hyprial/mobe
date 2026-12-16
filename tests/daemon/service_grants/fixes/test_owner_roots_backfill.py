@@ -22,9 +22,10 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import ORG_META_DOC
 
 from tests.daemon.org.network.test_org_network_ipc import OWNER, _FakeApp, app
+from tests.support.org_keys import create_params, org_key
 
 _FIXTURES = (app,)
-ORG = "group-acme"
+ORG = org_key("acme")
 OTHER = "group-other"
 GRANTS_DIR = "directory/service-grants"
 
@@ -44,7 +45,7 @@ def _create_pre_s3_org(app: _FakeApp, monkeypatch: pytest.MonkeyPatch) -> None:
     old_dirs = tuple(path for path in directory_module._OWNER_CREATED_DIRS if path != GRANTS_DIR)
     with monkeypatch.context() as patched:
         patched.setattr(directory_module, "_OWNER_CREATED_DIRS", old_dirs)
-        ipc_org_create(app, {"org": ORG})
+        ipc_org_create(app, create_params(ORG))
     assert not _has_grants_dir(app)
 
 
@@ -125,7 +126,7 @@ def test_rerunning_org_create_on_an_existing_org_adds_the_directory(
     space_id = _space_id(app, ORG)
     meta_before = app._runtime.facade.read_text(space_id, ORG_META_DOC)[0]
 
-    again: dict[str, Any] = ipc_org_create(app, {"org": ORG})
+    again: dict[str, Any] = ipc_org_create(app, create_params(ORG))
 
     assert again["existed"] is True
     assert _has_grants_dir(app)

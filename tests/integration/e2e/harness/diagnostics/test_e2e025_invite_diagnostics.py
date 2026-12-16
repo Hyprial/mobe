@@ -204,7 +204,9 @@ class _FakeDaemon:
 
     def command(self, *args: str, **_: object) -> dict[str, Any]:
         assert args[:2] == ("org", "create")
-        return {"ok": True, "org": args[2], "devicePublished": True, "spaceId": "s", "aclSpaceId": "acl"}
+        space_id = args[args.index("--space-id") + 1]
+        return {"ok": True, "org": f"group-{space_id}", "name": args[2], "devicePublished": True,
+                "spaceId": space_id, "aclSpaceId": "acl"}
 
 
 def test_join_failure_keeps_result_line_and_evidence_public(

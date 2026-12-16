@@ -51,7 +51,9 @@ def migrate_registry_to_id_form(registry: Any) -> None:
 
 
 def _rewrite_agent_uris(registry: Any, db: sqlite3.Connection) -> None:
-    for row in db.execute("SELECT * FROM agents ORDER BY actor").fetchall():
+    for row in db.execute(
+        "SELECT * FROM agents WHERE hosted_by IS NULL ORDER BY actor"
+    ).fetchall():
         old_uri = str(row["uri"])
         parsed = parse_agent_uri(old_uri)
         if parsed is None or is_agent_id_segment(parsed[2]):

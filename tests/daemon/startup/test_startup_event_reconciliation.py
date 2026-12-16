@@ -213,6 +213,14 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
     ),
     "inbox.batch.spill_sweep_failed": "the actor-private inbox-batch spill cache "
     "is bounded cleanup only; failed sweep does not decide messages or stop startup",
+    "harness.recovery.status_unavailable": (
+        "the post-restore status check cannot identify failed member routes; "
+        "leases remain in place and this warning does not change the restore outcome"
+    ),
+    "harness.recovery.route_drop_failed": (
+        "withdrawing a failed member's lease was not confirmed; this does not "
+        "abort startup or replace the original harness recovery outcome"
+    ),
     "harness.restore_eligibility_overloaded": (
         "a restore-policy observation could not yet enter the Harness mailbox; "
         "bounded replay and fail-open eligibility handle this degraded state; "

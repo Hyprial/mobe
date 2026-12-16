@@ -1,5 +1,7 @@
 # Common HTTP parameter constraints handoff
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 This common package supports chat contract preparation without changing existing
 IPC behavior or activating a product route. It follows common-interface-v1 and
 the staged M1/M2 gates.

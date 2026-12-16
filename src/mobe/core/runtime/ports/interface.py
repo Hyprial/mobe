@@ -213,6 +213,13 @@ class ModelProviderError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
+class TurnRoute:
+    message_id: str
+    label: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModelExecution:
     model_id: str
     gateway_url: str
@@ -285,6 +292,7 @@ __all__ = [
     "split_legacy_launch_rows",
     "MemberTerminalKey",
     "ObservedTerminal",
+    "TurnRoute",
     "TerminalEvidence",
     "ModelExecution",
     "ChatCompletion",

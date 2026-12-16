@@ -20,13 +20,14 @@
 //!   navigation stops it here. Any failure, and a child exit after startup,
 //!   navigates to the status page with `#error=…`. The grant only reaches
 //!   `navigate`.
-//! - Guards: main frame = the record's origin or the status page; new windows
-//!   with an `http(s)` URL of another origin open in the system browser, all
-//!   other new windows are denied. No IPC command, no capability, no plugin
-//!   configuration; `withGlobalTauri` is false.
+//! - Guards: main frame = the record's origin or the status page. WKWebView
+//!   can reject a target before it requests a new window, so on macOS a
+//!   primary link click requests an external open separately from navigation.
+//!   External HTTP(S) targets open in the system browser; new windows are
+//!   denied. No IPC command or capability; `withGlobalTauri` is false.
 //! - Quit or last window closed: exit is prevented once, the planned stop
 //!   (close stdin, 8 s, SIGTERM to the group, 7 s, SIGKILL) covers both an active
-//!   macOS bootstrap child and the GUI child on a separate thread, then the app
+//!   bootstrap child and the GUI child on a separate thread, then the app
 //!   exits. `RunEvent::Exit` without that stop (an exit path that skipped
 //!   `ExitRequested`) runs the same stop synchronously.
 //! - On macOS, SIGTERM and SIGINT are blocked before Tauri creates threads and
@@ -38,18 +39,17 @@
 //!   rather than `tauri://localhost/`, so `STATUS_PAGE` uses the platform's
 //!   scheme/host so status and error navigation are allowed by `on_navigation`.
 
+#[cfg(all(not(mobile), not(target_os = "macos")))]
+use mobe_shell_launcher::resolve_bundled_command;
 #[cfg(not(mobile))]
 use mobe_shell_launcher::{
     allowed_main_frame, app_environment, ensure_app_home, external_target, spawn, start,
-    status_page_url, ChildProcess, StopBudget, STARTUP_TIMEOUT,
+    status_page_url, ChildProcess, LauncherError, StopBudget, STARTUP_TIMEOUT,
 };
 #[cfg(all(not(mobile), target_os = "macos"))]
-use mobe_shell_launcher::{
-    prepare_gui, BootstrapChildSlot, BootstrapConfig, BootstrapError, SupervisedChildProcessRunner,
-    TerminationSignals,
-};
-#[cfg(all(not(mobile), not(target_os = "macos")))]
-use mobe_shell_launcher::{resolve_bundled_command, LauncherError};
+use mobe_shell_launcher::{prepare_gui, BootstrapConfig, TerminationSignals};
+#[cfg(all(not(mobile), any(target_os = "macos", windows)))]
+use mobe_shell_launcher::{BootstrapChildSlot, BootstrapError, SupervisedChildProcessRunner};
 #[cfg(not(mobile))]
 use std::path::PathBuf;
 #[cfg(not(mobile))]
@@ -72,9 +72,10 @@ const WINDOW: &str = "main";
 #[derive(Default)]
 struct Shell {
     child: Mutex<Option<ChildProcess>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     bootstrap: BootstrapChildSlot,
     origin: Mutex<Option<Url>>,
+    retry: Mutex<Option<&'static str>>,
     stop_lock: Mutex<()>,
     stopping: AtomicBool,
     stopped: AtomicBool,
@@ -90,6 +91,31 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(not(mobile))]
 fn status_page() -> Url {
     Url::parse(STATUS_PAGE).expect("static status page URL")
+}
+
+#[cfg(target_os = "macos")]
+fn clicked_external_target(request: &Url, origin: Option<&Url>) -> Option<Url> {
+    let origin = origin?;
+    if request.scheme() != "mobe-external"
+        || request.host_str() != Some("open")
+        || !request.username().is_empty()
+        || request.password().is_some()
+        || request.port().is_some()
+        || request.path() != "/"
+        || request.fragment().is_some()
+    {
+        return None;
+    }
+    let mut pairs = request.query_pairs();
+    let (key, value) = pairs.next()?;
+    if key != "url" || pairs.next().is_some() {
+        return None;
+    }
+    let target = Url::parse(&value).ok()?;
+    if !target.username().is_empty() || target.password().is_some() {
+        return None;
+    }
+    external_target(&target, Some(origin))
 }
 
 #[cfg(not(mobile))]
@@ -116,7 +142,50 @@ fn launcher_log(app: &AppHandle) -> Option<PathBuf> {
 }
 
 #[cfg(not(mobile))]
-fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
+fn start_error(app: &AppHandle, shell: &Shell, code: &'static str) {
+    if matches!(
+        code,
+        "GUI_RUNTIME_BUSY" | "GUI_START_FAILED" | "RETRY_INIT" | "SERVICE_INSTALL_FAILED"
+    ) {
+        *lock(&shell.retry) = Some(code);
+    }
+    show_error(app, code);
+}
+
+#[cfg(not(mobile))]
+fn take_retry(shell: &Shell, request: &Url) -> Option<bool> {
+    let mut page = status_page();
+    let once = match request.query()? {
+        "retry" => false,
+        "once" => true,
+        _ => return None,
+    };
+    page.set_query(request.query());
+    if request != &page || shell.stopping.load(Ordering::SeqCst) {
+        return None;
+    }
+    let mut failure = lock(&shell.retry);
+    if once && *failure != Some("SERVICE_INSTALL_FAILED") {
+        return None;
+    }
+    failure.take().map(|_| once)
+}
+
+#[cfg(not(mobile))]
+fn gui_error_code(error: &LauncherError) -> &'static str {
+    match error {
+        LauncherError::Failure {
+            code: Some(code), ..
+        } if code == "GUI_RUNTIME_BUSY" => "GUI_RUNTIME_BUSY",
+        _ => "GUI_START_FAILED",
+    }
+}
+
+#[cfg(not(mobile))]
+fn run_launcher(app: AppHandle, shell: Arc<Shell>, _once: bool) {
+    if shell.stopping.load(Ordering::SeqCst) {
+        return;
+    }
     let launcher_override = std::env::var_os("MOBE_SHELL_LAUNCHER");
     let explicit_home = std::env::var_os("MOBE_HOME");
     let user_home = app.path().home_dir().ok();
@@ -161,8 +230,9 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
             uv_tool_dir,
             xdg_data_home,
             user_home: Some(user_home),
-            install_service: std::env::var_os("MOBE_SHELL_NO_SERVICE").as_deref()
-                != Some(std::ffi::OsStr::new("1")),
+            install_service: !_once
+                && std::env::var_os("MOBE_SHELL_NO_SERVICE").as_deref()
+                    != Some(std::ffi::OsStr::new("1")),
             install_timeout: std::time::Duration::from_secs(15 * 60),
             init_timeout: STARTUP_TIMEOUT,
         };
@@ -177,7 +247,7 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
         let bootstrap_runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
         let command = match prepare_gui(&config, &bootstrap_runner) {
             Ok(command) => command.with_environment(changes.clone()),
-            Err(error) => return show_error(&app, bootstrap_error_code(&error)),
+            Err(error) => return start_error(&app, &shell, bootstrap_error_code(&error)),
         };
         if ensure_app_home(&changes).is_err() {
             return show_error(&app, "APP_HOME_INVALID");
@@ -194,10 +264,33 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
                 ensure_app_home(&changes)?;
                 Ok(command.with_environment(changes))
             });
-        match command {
+        let command = match command {
             Ok(command) => command,
             Err(error) => return show_error(&app, &error.to_string()),
+        };
+        #[cfg(windows)]
+        if !command.prefix().is_empty()
+            && std::env::var("MOBE_NODE_ID")
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+        {
+            let home = explicit_home
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| user_home.map(|dir| dir.join(mobe_shell_launcher::APP_HOME_DIR)));
+            let Some(home) = home else {
+                return show_error(&app, "NO_HOME");
+            };
+            show_stage(&app, "initializing");
+            let runner = SupervisedChildProcessRunner::new(shell.bootstrap.clone());
+            if let Err(error) =
+                mobe_shell_launcher::initialize_bundled_home(&home, &command, &runner)
+            {
+                return start_error(&app, &shell, bootstrap_error_code(&error));
+            }
         }
+        command
     };
     if shell.stopping.load(Ordering::SeqCst) {
         return;
@@ -219,9 +312,9 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     };
     let session = match start(&process, STARTUP_TIMEOUT, StopBudget::PLANNED) {
         Ok(session) => session,
-        Err(_) => {
+        Err(error) => {
             if !shell.stopping.load(Ordering::SeqCst) {
-                show_error(&app, "GUI_START_FAILED");
+                start_error(&app, &shell, gui_error_code(&error));
             }
             return;
         }
@@ -246,11 +339,12 @@ fn run_launcher(app: AppHandle, shell: Arc<Shell>) {
     }
 }
 
-#[cfg(all(not(mobile), target_os = "macos"))]
+#[cfg(all(not(mobile), any(target_os = "macos", windows)))]
 fn bootstrap_error_code(error: &BootstrapError) -> &'static str {
     match error {
         BootstrapError::RetryInstall => "RETRY_INSTALL",
         BootstrapError::RetryInit => "RETRY_INIT",
+        BootstrapError::ServiceInstallFailed => "SERVICE_INSTALL_FAILED",
         BootstrapError::Repair(_) => "BOOTSTRAP_REPAIR",
         BootstrapError::Home => "APP_HOME_INVALID",
         BootstrapError::Lock => "BOOTSTRAP_LOCK",
@@ -264,7 +358,7 @@ fn stop_child(shell: &Shell) {
     if shell.stopped.load(Ordering::SeqCst) {
         return;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     shell.bootstrap.stop();
     let process = lock(&shell.child).clone();
     if let Some(process) = process {
@@ -322,12 +416,29 @@ fn main() {
         .setup(move |app| {
             let status = status_page();
             let navigation_shell = Arc::clone(&setup_shell);
+            let retry_app = app.handle().clone();
             let window_shell = Arc::clone(&setup_shell);
-            WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()))
+            let window =
+                WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("index.html".into()));
+            #[cfg(target_os = "macos")]
+            let window = window.initialization_script(include_str!("external-links.js"));
+            window
                 .title("mobe")
                 .inner_size(1180.0, 820.0)
                 .on_navigation(move |candidate| {
                     let origin = lock(&navigation_shell.origin).clone();
+                    if origin.is_none() {
+                        if let Some(once) = take_retry(&navigation_shell, candidate) {
+                            let handle = retry_app.clone();
+                            let shell = Arc::clone(&navigation_shell);
+                            thread::spawn(move || run_launcher(handle, shell, once));
+                            return false;
+                        }
+                    }
+                    #[cfg(target_os = "macos")]
+                    if let Some(target) = clicked_external_target(candidate, origin.as_ref()) {
+                        let _ = open::that_detached(target.as_str());
+                    }
                     allowed_main_frame(candidate, origin.as_ref(), &status)
                 })
                 .on_new_window(move |candidate, _| {
@@ -340,7 +451,7 @@ fn main() {
                 .build()?;
             let handle = app.handle().clone();
             let launcher_shell = Arc::clone(&setup_shell);
-            thread::spawn(move || run_launcher(handle, launcher_shell));
+            thread::spawn(move || run_launcher(handle, launcher_shell, false));
             Ok(())
         })
         .build(tauri::generate_context!());
@@ -366,4 +477,99 @@ fn main() {
 #[cfg(mobile)]
 fn main() {
     mobe_native_shell::run();
+}
+
+#[cfg(all(test, not(mobile)))]
+mod startup_tests {
+    use super::*;
+
+    #[test]
+    fn retry_requires_a_failed_launch_and_an_exact_status_page_action() {
+        let shell = Shell::default();
+        let retry = status_page().join("?retry").unwrap();
+        let once = status_page().join("?once").unwrap();
+        assert_eq!(take_retry(&shell, &retry), None);
+        *lock(&shell.retry) = Some("GUI_RUNTIME_BUSY");
+        assert_eq!(take_retry(&shell, &once), None);
+        assert_eq!(
+            take_retry(&shell, &Url::parse("https://example.org/?retry").unwrap()),
+            None
+        );
+        assert_eq!(take_retry(&shell, &retry), Some(false));
+        assert_eq!(take_retry(&shell, &retry), None);
+        *lock(&shell.retry) = Some("SERVICE_INSTALL_FAILED");
+        assert_eq!(take_retry(&shell, &once), Some(true));
+        assert_eq!(take_retry(&shell, &once), None);
+    }
+
+    #[test]
+    fn only_the_busy_code_is_exposed_from_gui_failures() {
+        for (code, expected) in [
+            ("GUI_RUNTIME_BUSY", "GUI_RUNTIME_BUSY"),
+            ("private", "GUI_START_FAILED"),
+        ] {
+            let error = LauncherError::Failure {
+                code: Some(code.into()),
+                error: "private".into(),
+            };
+            assert_eq!(gui_error_code(&error), expected);
+        }
+    }
+
+    #[test]
+    fn a_closing_window_must_not_launch_a_new_session() {
+        let shell = Shell::default();
+        *lock(&shell.retry) = Some("GUI_START_FAILED");
+        shell.stopping.store(true, Ordering::SeqCst);
+        assert_eq!(
+            take_retry(&shell, &status_page().join("?retry").unwrap()),
+            None
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
+
+    fn request(target: &str) -> Url {
+        let mut request = Url::parse("mobe-external://open/").unwrap();
+        request.query_pairs_mut().append_pair("url", target);
+        request
+    }
+
+    #[test]
+    fn link_click_opens_externally_without_allowing_webview_navigation() {
+        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
+        let target = "https://verify.example/device?code=a%2Bb&next=%2F#confirm";
+        let click = request(target);
+        assert_eq!(
+            clicked_external_target(&click, Some(&origin))
+                .unwrap()
+                .as_str(),
+            target
+        );
+        assert!(!allowed_main_frame(&click, Some(&origin), &status_page()));
+        assert!(clicked_external_target(&click, None).is_none());
+        assert!(clicked_external_target(&Url::parse(target).unwrap(), Some(&origin)).is_none());
+    }
+
+    #[test]
+    fn link_click_refuses_same_origin_non_http_and_ambiguous_requests() {
+        let origin = Url::parse("http://127.0.0.1:41234/").unwrap();
+        for target in [
+            "http://127.0.0.1:41234/device",
+            "https://user@verify.example/device",
+            "file:///tmp/test",
+            "javascript:alert(1)",
+            "about:blank",
+        ] {
+            assert!(clicked_external_target(&request(target), Some(&origin)).is_none());
+        }
+        let mut duplicate = request("https://verify.example/device");
+        duplicate
+            .query_pairs_mut()
+            .append_pair("url", "https://other.example/");
+        assert!(clicked_external_target(&duplicate, Some(&origin)).is_none());
+    }
 }

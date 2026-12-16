@@ -15,7 +15,6 @@ import type {
   InviteResult,
   OrgDomainSnapshot,
 } from '../../../src/features/org/impl/domain/types';
-import { orgIdFromName } from '../../../src/features/org/impl/domain/validation';
 import {
   ORG_RESULT_INVALID,
   OrgResultShapeError,
@@ -57,7 +56,13 @@ function fakePort(result: (method: string, params: Record<string, unknown>) => u
     calls,
     async request(method: string, params: Record<string, unknown>) {
       calls.push({ method, params });
-      return result(method, params);
+      const value = result(method, params);
+      if (method === 'org.create' && value !== null && typeof value === 'object' && 'space' in value) {
+        const create = value as { spaceId: string; space: { spaceId: string } };
+        const spaceId = String(params.spaceId);
+        return { ...create, spaceId, space: { ...create.space, spaceId } };
+      }
+      return value;
     },
   };
 }
@@ -71,18 +76,23 @@ async function caught(promise: Promise<unknown>): Promise<unknown> {
   );
 }
 
+const CREATE_SPACE_ID = '11111111-1111-4111-8111-111111111111';
+const CREATE_ACL_SPACE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const JOIN_SPACE_ID = '22222222-2222-4222-8222-222222222222';
+
 const CREATE_RESULT = {
   org: 'group-design',
-  spaceId: 'space-design',
-  aclSpaceId: 'space-design-acl',
+  name: 'design',
+  spaceId: CREATE_SPACE_ID,
+  aclSpaceId: CREATE_ACL_SPACE_ID,
   space: {
-    spaceId: 'space-design',
+    spaceId: CREATE_SPACE_ID,
     name: 'group-design',
     owner: 'user:me',
     createdAt: '2026-11-02T09:30:00Z',
   },
   aclSpace: {
-    spaceId: 'space-design-acl',
+    spaceId: CREATE_ACL_SPACE_ID,
     name: 'group-design-acl',
     owner: 'user:me',
     createdAt: '2026-11-02T09:30:00Z',
@@ -98,7 +108,8 @@ const LIST_AFTER_CREATE = {
   orgs: [
     {
       org: 'group-design',
-      spaceId: 'space-design',
+        name: 'design',
+        spaceId: 'space-design',
       role: 'owner',
       devices: 1,
       state: 'active',
@@ -120,7 +131,7 @@ const INVITE_RESULT = {
 
 const JOIN_RESULT = {
   org: 'group-partner-net',
-  spaceId: 'space-partner',
+  spaceId: JOIN_SPACE_ID,
   steps: [
     { kind: 'connect-inviter', ok: true, detail: 'tailnet redeemed' },
     { kind: 'join-org', ok: true, detail: 'joined both spaces' },
@@ -133,7 +144,8 @@ const LIST_JOINED = {
   orgs: [
     {
       org: 'group-partner-net',
-      spaceId: 'space-partner',
+        name: 'partner-net',
+        spaceId: 'space-partner',
       role: 'member',
       devices: 2,
       state: 'active',
@@ -158,22 +170,17 @@ function localClock(iso: string): string {
 }
 
 describe('org lifecycle request adapter', () => {
-  it('derives the group- id like the CLI, stripping the prefix only once', () => {
-    expect(orgIdFromName('design')).toBe('group-design');
-    expect(orgIdFromName('group-design')).toBe('group-design');
-    expect(orgIdFromName('group-group-x')).toBe('group-group-x');
-  });
-
   it('accepts the create response without a group status and preserves the publish flags', async () => {
     const port = fakePort(() => CREATE_RESULT);
-    const outcome = await createOrgRequestApiForPort(port).createOrg('group-design');
+    const outcome = await createOrgRequestApiForPort(port).createOrg('group-design', '11111111-1111-4111-8111-111111111111');
     expect(port.calls).toEqual([
-      { method: 'org.create', params: { org: 'group-design' } },
+      { method: 'org.create', params: { name: 'group-design', spaceId: CREATE_SPACE_ID } },
     ]);
     expect(outcome).toEqual({
       org: {
         id: 'group-design',
         name: 'design',
+        spaceId: CREATE_SPACE_ID,
         kind: 'work',
         role: null,
         lifecycle: 'unknown',
@@ -193,7 +200,7 @@ describe('org lifecycle request adapter', () => {
   it('create rejects a result without both publish flags', async () => {
     const { published: _published, ...withoutPublished } = CREATE_RESULT;
     const port = fakePort(() => withoutPublished);
-    await expect(createOrgRequestApiForPort(port).createOrg('group-design')).rejects.toThrow(
+    await expect(createOrgRequestApiForPort(port).createOrg('group-design', '11111111-1111-4111-8111-111111111111')).rejects.toThrow(
       /格式不正确/,
     );
   });
@@ -205,7 +212,7 @@ describe('org lifecycle request adapter', () => {
       published: null,
       devicePublished: null,
     }));
-    const outcome = await createOrgRequestApiForPort(port).createOrg('group-design');
+    const outcome = await createOrgRequestApiForPort(port).createOrg('group-design', '11111111-1111-4111-8111-111111111111');
     expect(outcome).toMatchObject({
       tailnetInitialized: false,
       published: null,
@@ -216,7 +223,7 @@ describe('org lifecycle request adapter', () => {
 
   it.each([undefined, null, 'false'])('create rejects malformed Tailnet state %s', async (tailnetInitialized) => {
     const port = fakePort(() => ({ ...CREATE_RESULT, tailnetInitialized }));
-    await expect(createOrgRequestApiForPort(port).createOrg('group-design')).rejects.toThrow(/格式不正确/);
+    await expect(createOrgRequestApiForPort(port).createOrg('group-design', '11111111-1111-4111-8111-111111111111')).rejects.toThrow(/格式不正确/);
   });
 
   it('invite maps the link, command and local expiry with no invented short link', async () => {
@@ -260,7 +267,7 @@ describe('org lifecycle request adapter', () => {
     expect(outcome.steps).toEqual(['connect', 'join', 'register', 'peers']);
     expect(outcome.org).toMatchObject({
       id: 'group-partner-net',
-      name: 'partner-net',
+      name: '名称同步中',
       kind: 'work',
       role: null,
       lifecycle: 'unknown',
@@ -292,7 +299,7 @@ describe('org lifecycle request adapter', () => {
   it('marks create/invite/join result-shape failures as unknown with a stable code', async () => {
     const { published: _published, ...withoutPublished } = CREATE_RESULT;
     const cases: Promise<unknown>[] = [
-      createOrgRequestApiForPort(fakePort(() => withoutPublished)).createOrg('group-design'),
+      createOrgRequestApiForPort(fakePort(() => withoutPublished)).createOrg('group-design', '11111111-1111-4111-8111-111111111111'),
       createOrgRequestApiForPort(
         fakePort(() => ({
           ...INVITE_RESULT,
@@ -318,7 +325,7 @@ describe('org lifecycle request adapter', () => {
 });
 
 describe('org lifecycle live source', () => {
-  it('creates with the CLI group- id and returns the refreshed row', async () => {
+  it('creates with a generated space ID and returns the refreshed row', async () => {
     const port = fakePort((method) =>
       method === 'org.create' ? CREATE_RESULT : LIST_AFTER_CREATE,
     );
@@ -333,7 +340,7 @@ describe('org lifecycle live source', () => {
       'org.list',
       ...DETAIL_METHODS,
     ]);
-    expect(port.calls[0].params).toEqual({ org: 'group-design' });
+    expect(port.calls[0].params).toEqual({ name: 'design', spaceId: expect.any(String) });
     expect(result).toMatchObject({
       kind: 'ok',
       value: {
@@ -408,7 +415,7 @@ describe('org lifecycle live source', () => {
       message: ORG_COPY.createUnknown,
       unknown: true,
     });
-    expect(port.calls).toHaveLength(1);
+    expect(port.calls.map((call) => call.method)).toEqual(['org.create', 'org.list']);
   });
 
   it('maps a refused create to its code and reason', async () => {
@@ -534,7 +541,7 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('keeps a malformed create result unknown and skips refresh/retry', async () => {
+  it('keeps a malformed create result unknown and only checks the list', async () => {
     const { published: _published, ...withoutPublished } = CREATE_RESULT;
     const port = fakePort(() => withoutPublished);
     const source = createOrgLiveSourceForPort(port);
@@ -548,7 +555,7 @@ describe('org lifecycle live source', () => {
       message: ORG_COPY.createUnknown,
       unknown: true,
     });
-    expect(port.calls.map((call) => call.method)).toEqual(['org.create']);
+    expect(port.calls.map((call) => call.method)).toEqual(['org.create', 'org.list']);
   });
 
   it('keeps a malformed invite result unknown and never invents a link', async () => {
@@ -592,21 +599,21 @@ describe('org lifecycle live source', () => {
     expect(port.calls).toHaveLength(1);
   });
 
-  it('does not define the 14 actions the live source never implements', () => {
+  it('does not define the 13 actions the live source never implements', () => {
     const port = fakePort(() => ({}));
     const source = createOrgLiveSourceForPort(port);
     const gateway = source.createGateway(memoryStore(source.initial));
-    for (const name of ["claimInvite","renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","decideMigration","checkMigration","planMigration","submitMigration","startMigration","cancelMigration","rollbackMigration"]) {
+    for (const name of ["claimInvite","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","decideMigration","checkMigration","planMigration","submitMigration","startMigration","cancelMigration","rollbackMigration"]) {
       expect(gateway[name as keyof typeof gateway], name).toBeUndefined();
     }
     expect(port.calls).toEqual([]);
   });
 
-  it('carries none of the 18 actions retired with the old workspace', () => {
+  it('carries none of the 17 actions retired with the old workspace', () => {
     const port = fakePort(() => ({}));
     const source = createOrgLiveSourceForPort(port);
     const gateway = source.createGateway(memoryStore(source.initial)) as unknown as Record<string, unknown>;
-    for (const name of ["setCurrentOrg","syncContext","previewRepair","repairOrg","claimInvite","renameOrg","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","retryMachine","saveFile","createEntry","moveEntry","deleteEntry","restoreEntry","decideMigration"]) {
+    for (const name of ["setCurrentOrg","syncContext","previewRepair","repairOrg","claimInvite","listTemplates","previewImport","validateConfig","publishCandidate","adoptCandidate","retryMachine","saveFile","createEntry","moveEntry","deleteEntry","restoreEntry","decideMigration"]) {
       expect(gateway[name], name).toBeUndefined();
     }
     expect(port.calls).toEqual([]);

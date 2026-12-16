@@ -321,8 +321,6 @@ def test_live_member_whose_spec_differs_from_the_document_is_restarted(
 
 _FULL_ROW: dict[str, object] = {
     "session_ref": "sess-1",
-    "containerized": True,
-    "container_image": "img",
     "pinned_owner": "alice",
     "nickname": "nick",
     "idle_timeout_seconds": 5.0,

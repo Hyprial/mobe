@@ -30,7 +30,6 @@ def test_manysys_all_exports_exist_and_match_kernel_reexports() -> None:
 
 def test_new_cross_platform_primitives_are_exported_on_kernel_and_manysys() -> None:
     expected = {
-        "GUEST_WORKER_STATE",
         "StdinStopWatcher",
         "apply_private_umask",
         "darwin_process_start_time",

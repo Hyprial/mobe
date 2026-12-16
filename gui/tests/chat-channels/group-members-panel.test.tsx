@@ -9,11 +9,12 @@
  *   in `group-admin-api.test.ts`).
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
 import { DomainError, TransportError } from '../../src/client';
+import { NotificationsProvider } from '../../src/components/notifications';
 import type { AgentsApi } from '../../src/features/agents';
 import { ChatView, GroupNewView, GroupPanel, useChatController, useGroupNewController, useGroupPanel } from '../../src/features/chat';
 import type { GroupAdminApi, GroupDetail } from '../../src/features/chat-channels';
@@ -179,6 +180,66 @@ function CreateGroup({ capabilities, navigate }: {
 }
 
 describe('GroupPanel integration with ChatView and GroupAdminController', () => {
+  it('refreshes members and management rights on each open, ignoring an older unfinished read', async () => {
+    const user = userEvent.setup();
+    const full = makeDetail();
+    const removed = { ...makeDetail(false), members: full.members.slice(0, 1) };
+    let finish!: (detail: GroupDetail) => void;
+    const slow = new Promise<GroupDetail>(resolve => { finish = resolve; });
+    const getGroup = vi.fn(async () => full)
+      .mockResolvedValueOnce(full).mockReturnValueOnce(slow).mockResolvedValueOnce(removed);
+    render(<ChatWithPanel capabilities={makeCapabilities({ getGroup })} />);
+    const open = await screen.findByRole('button', { name: '打开对象面板' });
+    const close = () => user.click(screen.getByRole('button', { name: '关闭面板' }));
+    const add = () => screen.queryByRole('button', { name: '＋ 添加成员' });
+    await user.click(open);
+    await screen.findByText('2 位成员');
+    expect(add()).toBeVisible();
+    await close();
+    await user.click(open);
+    expect(add()).toBeNull();
+    await close();
+    await user.click(open);
+    await screen.findByText('1 位成员');
+    await act(async () => { finish(full); await slow; });
+    const list = screen.getByRole('list', { name: '群聊成员' });
+    expect(within(list).queryByText('worker')).toBeNull();
+    expect(add()).toBeNull();
+    await close();
+    await user.click(open);
+    await screen.findByText('2 位成员');
+    expect(add()).toBeVisible();
+    expect(getGroup).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    ['offline', new Error('offline')],
+    ['not dispatched', { dispatch: 'not-dispatched', code: 'METHOD_NOT_AVAILABLE', method: 'conversations.get' }],
+  ])('shows a retry instead of an old roster if the new read fails (%s)', async (_, error) => {
+    const user = userEvent.setup();
+    const getGroup = vi.fn(async () => makeDetail(false))
+      .mockResolvedValueOnce(makeDetail(true)).mockRejectedValueOnce(error);
+    const dispatch = vi.fn();
+    render(
+      <NotificationsProvider dispatch={dispatch}>
+        <ChatWithPanel capabilities={makeCapabilities({ getGroup })} />
+      </NotificationsProvider>,
+    );
+    const open = await screen.findByRole('button', { name: '打开对象面板' });
+    await user.click(open);
+    await screen.findByText('2 位成员');
+    await user.click(screen.getByRole('button', { name: '关闭面板' }));
+    await user.click(open);
+    await screen.findByText('成员读取失败');
+    expect(dispatch).toHaveBeenCalledTimes(error instanceof Error ? 0 : 1);
+    expect(screen.queryByRole('list', { name: '群聊成员' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    await screen.findByText('2 位成员');
+    expect(screen.queryByRole('button', { name: '＋ 添加成员' })).toBeNull();
+    expect(getGroup).toHaveBeenCalledTimes(3);
+  });
+
   it.each([true, false])('reads management permission (%s) on first panel open after creation', async (permitted) => {
     const user = userEvent.setup();
     const { conversationId, title, createdBy, createdAtMs, members } = makeDetail();
@@ -206,7 +267,7 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
 
     await user.click(screen.getByRole('button', { name: '关闭面板' }));
     await user.click(open);
-    expect(getGroup).toHaveBeenCalledTimes(1);
+    expect(getGroup).toHaveBeenCalledTimes(2);
   });
   it('loads members lazily on opening GroupPanel, omits remove controls, filters candidates to local agents, and updates without re-reading getGroup', async () => {
     const user = userEvent.setup();
@@ -341,6 +402,6 @@ describe('GroupPanel integration with ChatView and GroupAdminController', () => 
     await waitFor(() => expect(addKeys).toHaveLength(2));
     expect(addKeys[1]).toBe(addKeys[0]);
     expect(await screen.findByText('3 位成员')).toBeVisible();
-    expect(getGroupSpy).toHaveBeenCalledTimes(1);
+    expect(getGroupSpy).toHaveBeenCalledTimes(2);
   });
 });

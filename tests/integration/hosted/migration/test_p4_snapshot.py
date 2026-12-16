@@ -55,7 +55,7 @@ def test_the_p4_open_is_exactly_the_documented_rewrite(root: Path) -> None:
     tokens = {row[0]: row[4] for row in old["rows"]["agents"]}
     ids = {actor: registry_mod.agent_id_for(token) for actor, token in tokens.items()}
     assert sorted(row[3] for row in expected["rows"]["agents"]) == [
-        f"agent:host-owner:host-node:{ids['native']}", f"agent:visitor@example.test:host-node:{ids['hosted']}"]
+        f"agent:host-owner:host-node:{ids['native']}", "agent:visitor@example.test:host-node:hosted"]
     assert expected["derivedIds"] == {"agents": 0, "agent_secret_grants": 0, "retired_session_refs": 0}
     assert "agent_name_ledger" not in expected["rows"]
     # The fixture's drifted fences keep their name-form uri; only the new keys appear.
@@ -73,7 +73,7 @@ def test_the_p4_open_is_exactly_the_documented_rewrite(root: Path) -> None:
 
 
 @pytest.mark.parametrize("actor", ["native", "hosted"])
-def test_a_fence_that_still_matches_its_row_moves_to_the_id_uri(root: Path, actor: str) -> None:
+def test_matching_fence_follows_only_an_active_identity(root: Path, actor: str) -> None:
     old = registry_mod.snapshot(root)
     row = next(row for row in old["rows"]["agents"] if row[0] == actor)
     current = registry_mod.record_json(old, row, row[3])
@@ -83,7 +83,8 @@ def test_a_fence_that_still_matches_its_row_moves_to_the_id_uri(root: Path, acto
     old = registry_mod.snapshot(root)
     expected = registry_mod.after_p4(old)
     record = next(json.loads(r[3]) for r in expected["rows"]["lifecycle_resources"] if r[0] == f"agent-record:{actor}")
-    assert record["uri"] == f"{row[3].rsplit(':', 1)[0]}:{registry_mod.agent_id_for(row[4])}"
+    expected_uri = row[3] if actor == "hosted" else f"{row[3].rsplit(':', 1)[0]}:{registry_mod.agent_id_for(row[4])}"
+    assert record["uri"] == expected_uri
     assert migrated(root) == expected
 
 

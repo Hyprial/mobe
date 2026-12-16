@@ -37,6 +37,23 @@ filenames and updates the notice index, METADATA and RECORD. License text
 and the input wheel stay unchanged. The Windows NSIS hooks keep live status
 and progress without adding a details row for every resource.
 
+## Replacing an existing desktop install
+
+On Windows the NSIS installer moves a recognized previous runtime to an
+unused `mobe-previous-N` directory under the install directory before writing
+the new runtime. This keeps stale GUI assets and unpacked SDKs out of the
+new Python environment. After installation the bundled interpreter compares
+the displaced files with their old manifest and removes unchanged managed
+files. Inspect the backup for modified, unknown or locked files. If cleanup
+cannot validate the old manifest it leaves the backup in place. The hooks
+do not touch the user's mobe home. Packaging tests an overlay install with
+an extra asset before the runtime and desktop checks.
+
+On macOS choose Replace when copying `mobe.app` from the DMG. Merging the
+contents can leave files outside the signed resource set. Replacing the
+app changes its offline seed. A valid shared CLI installation continues to
+take precedence as described above.
+
 ## Verification status
 
 The commands below are operator procedures, not claims of completed real-world
@@ -245,7 +262,17 @@ With a valid receipt, including one just written by the installer, every
 launch runs idempotent `init --service --json` for the selected home before
 starting the GUI. The shell requires exit 0 and a JSON response with
 `service.ok` exactly `true`. If init fails or times out, the app reports
-`RETRY_INIT`. Reopen the app to retry init with the valid installation.
+`RETRY_INIT`. Retry startup from the status page with the valid installation.
+When init exits 0 with top-level success and explicitly reports
+`service.ok=false` and `reason=service-install-failed`, the status page
+reports `SERVICE_INSTALL_FAILED`. The user can also choose to start once
+without registering autostart. This runs a new `init --no-service --json`
+and requires exit 0 and top-level success. The next ordinary launch again
+requests service registration. No other failure enables this option.
+
+When the GUI reports `GUI_RUNTIME_BUSY`, keep the existing session running.
+Use that session or stop the foreground `mobe gui` and select Retry startup.
+The shell never takes over another session or exposes its launch URL.
 The shell saves no readiness state. It ignores any old `shell-bootstrap.json`
 and leaves it on disk without migration.
 

@@ -58,7 +58,6 @@ class AgentLaunchInProgress(AgentError):
 _AGENT_COST_TYPES = (
     "LifecycleMutationRequest",
     "CreateAgentCommand",
-    "CreateTransferHostedAgentCommand",
     "UpdateAgentCommand",
     "SetHarnessArgsCommand",
     "RenameAgentCommand",
@@ -211,7 +210,6 @@ class _PrepareRuntimeCommand:
     harness: str
     cwd: str | None
     tool_profile: AgentToolProfile | None
-    containerized: bool
     expected_entity_token: str | None = None
     credential_preflight: bool = False
 @dataclass(frozen=True, slots=True)

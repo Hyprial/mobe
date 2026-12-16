@@ -130,8 +130,11 @@ credentials that are not needed in the report.
    runners use `/opt/homebrew/bin/lark-cli` unless `MOBE_E2E_LARK_CLI` names
    another path. The controlled run is
    `.github/workflows/e2e-lark-credentialed.yml` on the self-hosted
-   `lark-e2e` runner. Dispatch manually from `dev` with `-f sha=<dev SHA>`;
-   the `lark-e2e` environment only allows deployments from `dev` and does not
+   `lark-e2e` runner. Daily `nightly-auto.yml` dispatches it from `dev` for
+   each new nightly candidate. A manual `nightly-auto.yml` dry run also runs
+   the real scenario and macOS isolated E2E before admission. It skips tag
+   writes and wheel publication. For E2E-004 alone, dispatch the credentialed
+   workflow from `dev` with `-f sha=<dev SHA>`. The `lark-e2e` environment only allows deployments from `dev` and does not
    require reviewer approval. Its credentials are not exposed to PR or fork
    workflows. See `docs/guides/e2e-lark-runner.md`. Exit code 2 is BLOCKED and
    the job is red: report it as BLOCKED, never as PASS or skipped.
@@ -242,10 +245,10 @@ local space. A reserved UUID must survive a restart.
 
 There is no receivers routing record any more (S3a): `org.receivers.*` and
 `receivers.json` are deleted, and `state/users.json` is not read at all (S3c;
-runtime capabilities live in `state/runtime-capabilities.json`). Owner-bound
-delivery goes through the user agent cell; do not repair routing by editing
-`state/users.json`. Administrative membership approval remains BLOCKED until the
-role capability is separately integrated and tested.
+runtime capabilities live in `state/runtime-capabilities.json`). Check the bound
+UID in `targets` for local delivery and check platform copies separately.
+Administrative membership approval remains BLOCKED until the role capability
+is separately integrated and tested.
 
 ### Org-membership upgrade (O1b)
 
@@ -273,8 +276,12 @@ only local fixtures and in-process composition were exercised.
 
 Run `tests/daemon/org_membership/context`, `tests/shell/cli/work`, and
 `tests/shell/cli/org_membership/test_defaults.py`.
-Use isolated homes. Set `org use group-b`; work defaults must target B and
-explicit `--org group-a` must target A. After `org use --clear`, two active
+Use isolated homes. Create two organizations with the same display name.
+Keep the returned `spaceId` values A and B. Set `org use <B>` and check that
+selecting the shared name fails with `INVALID_ARGUMENT` and preserves B.
+Verify that the owner can rename A and a member sees the change but cannot
+overwrite it. Work defaults must target B and explicit `--org <A>` must
+target A. After `org use --clear`, two active
 orgs must return `ORG_REQUIRED` with candidates. Left/deleted/partial current
 orgs clear durably on the next context/work command and emit a stderr notice,
 including with `--json` and when fallback fails. Personal orgs may host work.
@@ -857,14 +864,14 @@ passing.
 | --- | --- | --- |
 | E2E-001 two-machine send/reply/ack | `uv run python contract/e2e/run-two-machine-roundtrip.py` | Docker two-container mesh: endpoint discovery, durable acceptance, correlated reply, ack, offline queueing, restart self-heal, and a clean leak self-check. `--local` covers only two loopback phases and does not exercise cross-network semantics; report it as diagnostic evidence, never as E2E-001 gate completion. The attended two-Tailnet-host run is the `[REAL ENV]` release form; require `mobe doctor --json` reachability from both hosts first. |
 | E2E-002 pending survives daemon restart | `uv run python contract/e2e/run-daemon-restart-survival.py` | Isolated. Stable `messageId`, fresh `deliveryId`, FIFO preserved, acknowledged history not replayed. |
-| E2E-003 pin survives daemon restart | `uv run python contract/e2e/run-pin-restart-survival.py` | Isolated. Pin persisted per conversation, unchanged across restart, historical reply root does not change the DM key, stale pin surfaced without silent reroute. |
+| E2E-003 adapter cell binding survives daemon restart | `uv run python contract/e2e/run-pin-restart-survival.py` | Isolated. Verify that the binding in the agent cell survives restart, conflicting declarations route to nobody and removing the adapter member or destroying the agent clears the binding. |
 | E2E-004 Feishu user/adapter roundtrip | `uv run python contract/e2e/run-feishu-roundtrip.py` | `[REAL ENV]` verified user, dedicated approved App, dedicated chat. Eight-step live flow plus the deterministic negative provider case: custody before `OnIt`, native reply with routing headers, `OnIt` cleared only after acceptance, follow-up and gateway-restart routing through the durable reply index, silent plaintext-free replay, provider failure retains `OnIt`, no secret emitted. |
-| E2E-005 uv install/upgrade/uninstall | `uv run python contract/e2e/run-uv-install-flow.py` | Isolated sources/tools/home and local bare remote. Requires explicit MOBE_TAILCAT_BINARY prebuilt input; missing is BLOCKED. Prove installed wheel-side sidecar location, executable/version and no identity writes, then source upgrade/track/no-fallback/dependency-lock and uninstall. Never touches ambient tools or real dev; fixture packaging is not all-platform native acceptance. **2026-12-10:** upgrades moved to the install-script channel; this runner still drives the removed git-tag upgrade (`--source`/`--ref`/`--tag`, `resolvedTag`) and fails at its upgrade step until it is reworked (KP-428). The script-channel upgrade is checked by its own isolated real run (`docs/guides/upgrade-tracks.md`). |
+| E2E-005 install/upgrade/uninstall | `uv run python contract/e2e/run-uv-install-flow.py` | Build two candidate wheels. Require an executable MOBE_TAILCAT_BINARY or report BLOCKED. Use install.sh against a disposable MOBE_DL_BASE manifest, verify the receipt, installed sidecar and version, upgrade, repeat for a no-op, check downgrade, digest and missing-track refusals, then uninstall. Running-daemon continuity requires E2E-010. |
 | E2E-006 resident providers | `uv run python contract/e2e/run-resident-providers.py` | `[REAL ENV]` authenticated `pi`, `codex`, and `claude` with the documented models. Provider passthrough persisted, roundtrip and correlated reply per resident, desired-state recovery after each daemon restart, same established Claude session resumed. A missing target must fail worker startup. |
 | E2E-007 four Lark adapters | `uv run python contract/e2e/run-four-lark-adapters.py` | Isolated. Secret-safe migration dry-run/apply and desired-state recovery. The worker emits only a fake WebSocket-ready frame: the runner's daemon status projection proves migration, handshake, and supervisor recovery, not real Lark credentials, event delivery, stream health, or adapter usability. |
-| E2E-008 CC TUI worker | `uv run python contract/e2e/run-cc-tui-worker.py --attended --smoke` | `[REAL ENV]` controlled layer-2 smoke: a logged-in Claude Code CLI starts, attaches, registers with `channelConfirmed=true`, exits, and releases session visibility. **This row is gating** (promoted 2026-08-19 after the CC >=2.1.227 channel-contract break proved it catches real regressions; its CI form does not depend on reply delivery). If it ever goes red, a matching production signature means an incident gets filed — never waive it back to non-gating. The full `--attended` flow exercises wake/read/reply/ack/FIFO behavior for manual diagnostics and forensics; it is not the controlled release gate. |
+| E2E-008 CC TUI worker | `uv run python contract/e2e/run-cc-tui-worker.py --attended --smoke` | `[REAL ENV]` controlled layer-2 smoke: a logged-in Claude Code CLI starts, attaches, confirms a fresh interactive member with live carrier turn-boundary evidence, exits, and releases the member. **This row is gating** (promoted 2026-08-19 after the CC >=2.1.227 channel-contract break proved it catches real regressions; its CI form does not depend on reply delivery). If it ever goes red, a matching production signature means an incident gets filed — never waive it back to non-gating. The full `--attended` flow exercises wake/read/reply/ack/FIFO behavior for manual diagnostics and forensics; it is not the controlled release gate. |
 | E2E-009 clean first run creates no agent | `uv run python contract/e2e/run-first-run-no-agent.py` | Isolated: init, a repeated init and a daemon restart create no agent, adapter, route or pin, and every retired `init onboarding` command and old step id exits 2. No App credential, model reply or human action is involved. CI gate: `run-isolated-gate.py` in the credential-free `e2e-macos-isolated.yml`; it is not part of the credentialed gate's verdict. |
-| E2E-010 same-interpreter upgrade continuity | `uv run python contract/e2e/run-upgrade-continuity.py` | Isolated deployment from `v0.5.1`, the oldest supported build with upgrade-safe channel logging; fetch read-only (`MOBE_E2E_UPGRADE_FROM` overrides). Explicitly pin `UV_PYTHON` to the initial interpreter, assert its minor version is unchanged and the held-open old channel survives, then prove restart, adapter/session recovery, FIFO, fresh delivery IDs and no replay. Separate named pre-v0.5.1 and cross-minor known-limitation runners assert their expected failures and are not continuity passes. Follow `10-upgrade-continuity.md` for the forward-case/promotion triggers after the interpreter fix ships. **2026-12-10:** upgrades moved to the install-script channel; this runner still drives the removed git-tag upgrade (`--source`/`--ref`/`--tag`, `resolvedTag`) and fails at its upgrade step until it is reworked (KP-428). The script-channel upgrade is checked by its own isolated real run (`docs/guides/upgrade-tracks.md`). |
+| E2E-010 same-interpreter upgrade continuity | `uv run python contract/e2e/run-upgrade-continuity.py` | Start on v0.5.5.5 by default. Only the old CLI uses Git for the cutover. Prove automatic restart, connector recovery, old Channel refusal, fresh member session, FIFO and no replay. Run install.sh against the local candidate wheel track and verify the receipt, stable no-op and missing-track refusal. A supervision refusal under an isolated home leaves automatic restart BLOCKED (KP-237). |
 | E2E-011 Lark App onboarding | `uv run python contract/e2e/run-lark-app-onboarding.py` | Executable through the PTY, scope/event declaration, verification-URL, persistence, daemon-load, negative-name, and secret-safety seams. Real App creation stops at the human device-authorization boundary and is `BLOCKED` without attended approval. |
 | E2E-012 Codex app-server worker | `uv run python contract/e2e/run-codex-worker.py` | `[REAL ENV]` authenticated Codex. Public CLI launch, exact desired state, OS process visibility, correlated reply/ack, daemon recovery with a fresh child PID, post-restart roundtrip, and fresh app-server thread. |
 | E2E-013 all-harness lifecycle | `uv run python contract/e2e/run-all-harness-lifecycle.py` | `[REAL ENV]` authenticated Claude, Pi, and Codex plus the dedicated test App for the Lark leg. Cross-harness launch/roundtrip, effective config, busy FIFO, identity-preserving harness/model switch, crash recovery, native attachment/reply delivery, and down/no-resurrection lifecycle. |

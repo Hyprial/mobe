@@ -384,9 +384,23 @@ async function openOrCreateSession(sdk, cwd, sessionRoot, sessionId, requireExis
   if (requireUnique && matches.length > 1) fail(`Ambiguous Pi session: ${sessionId}`);
   const [existing] = matches;
   claim?.checkExisting(existing !== undefined);
-  if (existing) return sdk.SessionManager.open(existing.path, sessionRoot);
+  if (existing) return { manager: sdk.SessionManager.open(existing.path, sessionRoot), fresh: false };
   if (requireExisting) fail(`Pi session not found: ${sessionId}`);
-  return sdk.SessionManager.create(cwd, sessionRoot, { id: sessionId });
+  return { manager: sdk.SessionManager.create(cwd, sessionRoot, { id: sessionId }), fresh: true };
+}
+
+function persistNewRpcSession(manager, sessionRoot, sessionId) {
+  const path = manager.getSessionFile();
+  const header = manager.getHeader();
+  if (!path || realpathSync(dirname(path)) !== realpathSync(sessionRoot) || header?.id !== sessionId) {
+    fail("Unexpected new Pi session destination");
+  }
+  const records = [header, ...manager.getEntries()];
+  writeFileSync(path, records.map((entry) => JSON.stringify(entry) + "\n").join(""), {
+    flag: "wx",
+    mode: 0o600,
+  });
+  manager.setSessionFile(path);
 }
 
 function atomicWriteReceipt(path, sessionRoot, receipt) {
@@ -540,6 +554,9 @@ async function createControlledRuntime(rawOptions, claim, command) {
     });
     try {
       const receipt = controlled.receiptForSystemPrompt(created.session.systemPrompt);
+      if (initial && command === "run-rpc" && opened.fresh) {
+        persistNewRpcSession(sessionManager, sessionRoot, sessionId);
+      }
       if (claim?.snapshot) claim.writeReceipt(receipt);
       else {
         atomicWriteReceipt(receiptPath, sessionRoot, receipt);
@@ -565,7 +582,7 @@ async function createControlledRuntime(rawOptions, claim, command) {
   };
   const options = validateOptions(rawOptions);
   const sdk = await import(pathToFileURL(join(options.piPackageRoot, "dist", "index.js")).href);
-  const sessionManager = await openOrCreateSession(
+  const opened = await openOrCreateSession(
     sdk,
     options.cwd,
     sessionRoot,
@@ -577,7 +594,7 @@ async function createControlledRuntime(rawOptions, claim, command) {
   return sdk.createAgentSessionRuntime(createRuntime, {
     cwd: options.cwd,
     agentDir: options.nativeRoot,
-    sessionManager,
+    sessionManager: opened.manager,
   });
 }
 

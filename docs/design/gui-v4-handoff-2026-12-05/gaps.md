@@ -1,5 +1,7 @@
 # v4 功能缺口清单与处理流程
 
+> **状态**　[改用新版原型完整替换旧界面](../../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 本文登记 v4 原件里除 provider 页（已见 [provider-settings.md](provider-settings.md)）之外、尚未完善的功能细节，
 并规定每一项如何核对代码、出方案、与开发者确认，再交设计师讨论。
 

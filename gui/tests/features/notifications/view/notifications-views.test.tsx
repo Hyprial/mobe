@@ -57,6 +57,20 @@ describe('NotificationsPopoverView', () => {
     expect(screen.queryByRole('button', { name: /节点一平台接入需要重新授权/ })).toBeNull();
   });
 
+  it('distinguishes unavailable notifications from empty results without inventing an action', async () => {
+    const user = userEvent.setup();
+    const model = makeModel({ status: 'unavailable', items: [] });
+    const onRetry = vi.fn();
+    const { rerender } = render(<NotificationsPopoverView model={model} actions={{ onRetry }} />);
+    expect(screen.queryByText(NOTIFICATIONS_COPY.empty)).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '查看通知' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    rerender(<NotificationsPopoverView model={model} actions={{}} />);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText(NOTIFICATIONS_COPY.empty)).toBeNull();
+  });
+
   it('renders loading, empty, error with retry and load more states', async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();

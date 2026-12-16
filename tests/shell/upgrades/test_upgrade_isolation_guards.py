@@ -609,7 +609,14 @@ def test_config_set_cli_roundtrip_and_status_read(
     monkeypatch.setenv("MOBE_HOME", str(home))
     runner = CliRunner()
     script = updates.INSTALL_KIND_SCRIPT
+    calls = []
+    _script_settings(monkeypatch, tmp_path)
 
+    def request(method, params):
+        calls.append((method, params))
+        return updates.UpdateSettings(home).configure(params)
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
     assert updates.auto_upgrade_enabled(home, install_kind=script) is True
     result = runner.invoke(
         _cli_root_app, ["config", "set", "autoUpgrade", "false", "--json"]
@@ -627,6 +634,36 @@ def test_config_set_cli_roundtrip_and_status_read(
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["value"] is True
     assert updates.explicit_auto_upgrade(home) is True
+    result = runner.invoke(_cli_root_app, ["config", "set", "updateTrack", "stable", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["value"] == "stable"
+    assert calls == [
+        ("autoupdate.configure", {"enabled": False}),
+        ("autoupdate.configure", {"enabled": True}),
+        ("autoupdate.configure", {"track": "stable"}),
+    ]
+
+
+def _script_settings(monkeypatch, tmp_path):
+    from tests.support.upgrade_channel import script_installation
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(updates, "read_installation", lambda: script_installation("2.0"))
+    updates.write_install_receipt(
+        track="nightly", wheel_asset_name=wheel_name("2.0"), installed_version="2.0", wheel_sha256="b" * 64,
+    )
+
+
+def test_config_track_before_init_uses_the_installation_only(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    home = tmp_path / "absent"
+    monkeypatch.setenv("MOBE_HOME", str(home))
+    _script_settings(monkeypatch, tmp_path)
+    monkeypatch.setattr(_cli_support, "_daemon_request", _dead_runner)
+    result = CliRunner().invoke(_cli_root_app, ["config", "set", "updateTrack", "internal", "--json"])
+    assert result.exit_code == 0, result.output
+    assert updates.read_install_receipt().track == "internal" and not home.exists()
 
 
 def test_config_set_cli_rejects_unknown_key_and_bad_value(

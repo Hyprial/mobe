@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+from pathlib import Path
 
 from mobe.kernel.impl.manysys.process import owned_process
 
@@ -208,6 +209,52 @@ def _toolhelp_parent_pid(kernel: ctypes.WinDLL, pid: int) -> int | None:
             ok = next_proc(snapshot, ctypes.byref(entry))
     finally:
         kernel.CloseHandle(snapshot)
+    return None
+
+
+def process_image_path(pid: int) -> Path | None:
+    """Query a live process by handle. Unreadable and exited processes have no image."""
+    if type(pid) is not int or pid <= 1:
+        return None
+    try:
+        kernel = _bind_kernel32()
+        query = kernel.QueryFullProcessImageNameW
+        query.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)
+        ]
+        query.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION | _SYNCHRONIZE, False, pid)
+        if not handle:
+            return None
+        try:
+            buffer = ctypes.create_unicode_buffer(32768)
+            size = wintypes.DWORD(len(buffer))
+            if query(handle, 0, buffer, ctypes.byref(size)) and size.value:
+                if kernel.WaitForSingleObject(handle, 0) == _WAIT_TIMEOUT:
+                    return Path(buffer.value)
+        finally:
+            kernel.CloseHandle(handle)
+    except (AttributeError, OSError):
+        return None
+    return None
+
+
+def windows_desktop_shell_pid() -> int | None:
+    """Identify the current desktop shell by its OS window, never by image name."""
+    try:
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        shell = user.GetShellWindow
+        shell.argtypes = []
+        shell.restype = wintypes.HWND
+        owner = user.GetWindowThreadProcessId
+        owner.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        owner.restype = wintypes.DWORD
+        window = shell()
+        pid = wintypes.DWORD()
+        if window and owner(window, ctypes.byref(pid)) and pid.value > 1:
+            return pid.value
+    except (AttributeError, OSError):
+        return None
     return None
 
 

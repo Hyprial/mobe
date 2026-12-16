@@ -239,11 +239,14 @@ def test_non_darwin_non_windows_returns_empty_and_ignores_env(
     assert manysys.system_proxy_settings() == {}
 
 
-def test_fail_closed_if_simple_host_bypass_cannot_be_projected():
-    with pytest.raises(ValueError):
-        system_proxy._parse_darwin_settings({
-            "HTTPEnable": 1,
-            "HTTPProxy": "localhost",
-            "HTTPPort": 9876,
-            "ExcludeSimpleHostnames": 1,
-        })
+@pytest.mark.parametrize("extras", [{}, {"ExceptionsList": ["*.lan"]}, {"ExceptionsList": ["<local>"]}])
+def test_macos_preserves_simple_host_bypass_and_explicit_exceptions(extras):
+    result = system_proxy._parse_darwin_settings({
+        "HTTPEnable": 1,
+        "HTTPProxy": "localhost",
+        "HTTPPort": 9876,
+        "ExcludeSimpleHostnames": 1,
+        **extras,
+    })
+    assert result["no"].split(",").count("<local>") == 1
+    assert set(result["no"].split(",")) == {"<local>", *extras.get("ExceptionsList", [])}

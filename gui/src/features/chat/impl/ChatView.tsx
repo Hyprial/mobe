@@ -14,7 +14,7 @@
 import './chat.css';
 import { useId, useRef } from 'react';
 import { Avatar } from '../../../components/avatar';
-import { Button, Chip, EmptyState, ErrorState, LoadingState } from '../../../components/primitives';
+import { Button, Chip, EmptyState, ErrorState, LoadingState, TruncatedText } from '../../../components/primitives';
 import { ShellBackButton } from '../../../components/shell';
 import type { ChatActions, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
@@ -29,9 +29,9 @@ function SubjectPill({ model, onOpenPanel }: { readonly model: ChatViewModel; re
   const subject = model.subject;
   if (!subject) return null;
   const avatar = <Avatar subject={subject.avatar} size={28} decorative />;
-  const name = <span className="chat-view__subject-name">{subject.title}</span>;
+  const name = <TruncatedText className="chat-view__subject-name">{subject.title}</TruncatedText>;
   return onOpenPanel && subject.panel
-    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" leadingIcon={avatar} onClick={onOpenPanel}>{name}</Button>
+    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" aria-description={subject.title} leadingIcon={avatar} onClick={onOpenPanel}>{name}</Button>
     : <div className="chat-view__subject">{avatar}{name}</div>;
 }
 
@@ -142,6 +142,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
       )}
       {model.subject && model.composer.capability === 'ready' && (
         <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+          onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}
     </section>

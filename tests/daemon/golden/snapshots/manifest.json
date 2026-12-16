@@ -345,6 +345,10 @@
    "covered": false,
    "reason": "Interactive owner authentication was added after G0; the golden harness has no login browser or credential authority."
   },
+  "autoupdate.configure": {
+   "covered": false,
+   "reason": "Requires a matching wheel and installer receipt. Isolated maintenance IPC and HTTP tests exercise operator admission, persistence and readback."
+  },
   "autoupdate.history": {
    "covered": false,
    "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
@@ -810,6 +814,10 @@
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
   },
+  "org.rename": {
+   "covered": false,
+   "reason": "Requires a bound owner and a replicated organization directory. The HTTP and member replica tests exercise the committed name and denial paths."
+  },
   "org.repair": {
    "covered": false,
    "reason": "Org lifecycle on OrgFS directory spaces; phase A leaves link/<actor>.json and the org directory unchanged (plan section 3). Needs the real OrgFS runtime."
@@ -1228,9 +1236,17 @@
    "covered": false,
    "reason": "User provider credentials were added after G0; the golden harness has no external provider account."
   },
+  "user.provider.models": {
+   "covered": false,
+   "reason": "No live gateway in the golden harness. The account adapter and request tests exercise visible model choices and operator admission."
+  },
   "user.provider.setEnabled": {
    "covered": false,
    "reason": "The golden harness has no gateway to mutate. Dedicated switch tests cover admission, version support and verified read-back."
+  },
+  "user.provider.update": {
+   "covered": false,
+   "reason": "No mutable gateway in the golden harness. Isolated management tests cover settings updates and explicit removal."
   },
   "userKey.renew": {
    "covered": false,

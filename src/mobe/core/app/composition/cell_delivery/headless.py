@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from mobe.core.app.api import HarnessDelivery
+from mobe.kernel import member_actor_parts, parse_agent_uri
 from mobe.core.domain.cells.actor.contracts import (
     CellDispatchEnvelope,
     CellDispatchStamp,
@@ -45,6 +46,14 @@ from mobe.core.app.composition.cell_delivery.port import (
     CellTerminalRoute,
     InteractiveAdmission,
 )
+
+
+def admitted_entry_member(cell_id: str, snapshot: CellActorSnapshot | None) -> str | None:
+    """Resolve one committed entry for this cell only, for reading and dispatch."""
+    if snapshot is None or snapshot.cell_id != cell_id:
+        return None
+    decision = headless_admission(snapshot)
+    return decision.member if decision.admitted else None
 
 
 def build_headless_envelope(
@@ -137,11 +146,14 @@ class HeadlessCellDelivery:
             snapshot = self._snapshot_of_cell(cell_id)
         except Exception:  # noqa: BLE001 - a failed read defers this delivery
             return None
-        decision = headless_admission(snapshot)
-        if not decision.admitted:
+        entry = admitted_entry_member(cell_id, snapshot)
+        if snapshot is None or entry is None:
             return None
-        assert snapshot is not None
-        return build_headless_envelope(snapshot, decision.member, delivery)
+        address = parse_agent_uri(delivery.recipient)
+        member = member_actor_parts(address[2]) if address is not None else None
+        if member is not None and member != (worker, entry):
+            return None
+        return build_headless_envelope(snapshot, entry, delivery)
 
     def steer_envelope(
         self, stamp: CellDispatchStamp | None, delivery_id: str

@@ -1,5 +1,7 @@
 # PR 2 + PR 3 plan — one Python host for the GUI (the "host line")
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 - Base: `dev` @ `182c118ab` (investigation worktree the host-plan worktree, removed after planning). Date 2026-11-15.
 - Authority: `docs/design/gui-single-launch-2026-11-14.md` (§3 target, §4.1–4.3 constraints, §5 PR table, §7 open items).
 - Planning only. Nothing in any worktree was edited. Scratch: `docs/notes/gui-single-launch-prototypes-2026-11-15/host-2-3-prototype/` (a working Python port and the scripts that measured it).

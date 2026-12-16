@@ -187,7 +187,8 @@ def test_the_four_tables_gain_nullable_envelope_columns(tmp_path: Path) -> None:
         try:
             for table in tables:
                 assert _columns(service._db, table) == [
-                    *before[table], *ENVELOPE_COLUMNS, *_body_columns(table),
+                    *before[table], *(["reply_device"] if table == "outbox" else []),
+                    *ENVELOPE_COLUMNS, *_body_columns(table),
                 ]
             for table in ("dlq", "system_notices"):
                 assert not set(ENVELOPE_COLUMNS) & set(_columns(service._db, table))

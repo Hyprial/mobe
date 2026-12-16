@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import selectors
 import socket
 import ssl
 import tempfile
@@ -100,7 +101,7 @@ def raw_response(
 
 
 class LoopbackAuthority:
-    """One-shot TLS server that records exactly what the client sent."""
+    """Record TLS requests. A None followup timeout keeps serving until context exit."""
 
     def __init__(
         self,
@@ -111,7 +112,7 @@ class LoopbackAuthority:
         require_client_cert: bool = False,
         accept_timeout: float = 4.0,
         max_sessions: int = 1,
-        followup_accept_timeout: float = 0.5,
+        followup_accept_timeout: float | None = 0.5,
     ) -> None:
         self.ca = ca or binding_support.make_ca("client root")
         self.server_ca = server_ca or self.ca
@@ -121,6 +122,7 @@ class LoopbackAuthority:
         self.accept_timeout = accept_timeout
         self.max_sessions = max_sessions
         self.followup_accept_timeout = followup_accept_timeout
+        self._closing = threading.Event()
         self._listener: socket.socket | None = None
         self._port = 0
         self._thread: threading.Thread | None = None
@@ -135,6 +137,7 @@ class LoopbackAuthority:
         return self._port
 
     def __enter__(self) -> "LoopbackAuthority":
+        self._closing.clear()
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind(("127.0.0.1", 0))
@@ -146,6 +149,7 @@ class LoopbackAuthority:
         return self
 
     def __exit__(self, *_exc) -> None:
+        self._closing.set()
         if self._thread is not None:
             self._thread.join(timeout=self.accept_timeout + 2.0)
         if self._listener is not None:
@@ -184,13 +188,24 @@ class LoopbackAuthority:
             context.load_verify_locations(cadata=self.ca.pem.decode("ascii"))
         return context
 
+    def _wait_for_followup(self) -> bool:
+        with selectors.DefaultSelector() as selector:
+            selector.register(self._listener, selectors.EVENT_READ)
+            while not self._closing.is_set():
+                if selector.select(timeout=0.1):
+                    return True
+        return False
+
     def _serve(self) -> None:
         try:
             context = self._context()
             for index in range(max(1, self.max_sessions)):
-                self._listener.settimeout(
-                    self.accept_timeout if index == 0 else self.followup_accept_timeout
-                )
+                timeout = self.accept_timeout if index == 0 else self.followup_accept_timeout
+                if timeout is None:
+                    if not self._wait_for_followup():
+                        return
+                    timeout = self.accept_timeout
+                self._listener.settimeout(timeout)
                 try:
                     connection, _address = self._listener.accept()
                 except socket.timeout:

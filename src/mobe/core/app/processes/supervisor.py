@@ -17,7 +17,8 @@ from pathlib import Path
 from mobe.core.app.api  import HarnessLauncher, HarnessResult
 from mobe.core.runtime.agent.desired_state  import DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec
-from mobe.core.runtime.harness.runtime.ports  import HarnessAdapterRegistrationProjection
+from mobe.core.runtime.harness import HarnessFailureNotice
+from mobe.core.runtime.harness.runtime.ports import HarnessAdapterRegistrationProjection
 from mobe.core.runtime.harness.actor.contracts  import (
     HarnessRestoreSummary,
     )
@@ -224,6 +225,9 @@ class ManagedHarnessRuntime:
 
     def drain_failed_events(self) -> tuple[str, ...]:
         return self._facade.drain_failed_events()
+
+    def drain_failure_notices(self) -> tuple[HarnessFailureNotice, ...]:
+        return self._facade.drain_failure_notices()
 
     def drain_readiness_reports(self) -> tuple[ReadinessReport, ...]:
         return self._facade.drain_readiness_reports()
