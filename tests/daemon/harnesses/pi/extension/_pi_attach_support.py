@@ -23,7 +23,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socket
 import subprocess
 import tempfile
 import threading
@@ -34,7 +33,15 @@ from typing import Any
 
 from mobe import __version__
 from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
-from mobe.kernel import CHANNEL_PROTOCOL_VERSION, WorkerBinding, bound_request
+from mobe.kernel import (
+    CHANNEL_PROTOCOL_VERSION,
+    LocalIpcListener,
+    LocalIpcStream,
+    WorkerBinding,
+    bound_request,
+    link_directory,
+    listen_local_ipc,
+)
 from tests.daemon.harnesses.pi.connections.support import sdk_root
 
 NODE = shutil.which("node")
@@ -94,14 +101,16 @@ class FakeDaemon:
         self.accepted_refreshes: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._closed = False
-        self._servers = []
-        for path, role in ((self.socket_path, "worker"), (self.relay_path, "relay")):
-            path.unlink(missing_ok=True)
-            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            server.bind(str(path))
-            server.listen(8)
-            self._servers.append(server)
-            threading.Thread(target=self._serve, args=(server, role), daemon=True).start()
+        self._servers: list[tuple[Path, LocalIpcListener]] = []
+        try:
+            for path, role in ((self.socket_path, "worker"), (self.relay_path, "relay")):
+                server = listen_local_ipc(path, backlog=8)
+                self._servers.append((path, server))
+                server.settimeout(0.1)
+                threading.Thread(target=self._serve, args=(server, role), daemon=True).start()
+        except BaseException:
+            self.close()
+            raise
 
     def fail_next(self, method: str, code: str, times: int = 1) -> None:
         with self._lock:
@@ -111,15 +120,19 @@ class FakeDaemon:
         with self._lock:
             self._errors.pop(method, None)
 
-    def _serve(self, server: socket.socket, role: str) -> None:
+    def _serve(self, server: LocalIpcListener, role: str) -> None:
         while not self._closed:
             try:
                 connection, _ = server.accept()
+            except TimeoutError:
+                continue
             except OSError:
-                return
+                if self._closed:
+                    return
+                raise
             threading.Thread(target=self._handle, args=(connection, role), daemon=True).start()
 
-    def _handle(self, connection: socket.socket, role: str) -> None:
+    def _handle(self, connection: LocalIpcStream, role: str) -> None:
         with connection:
             line = b""
             while b"\n" not in line:
@@ -289,15 +302,12 @@ class FakeDaemon:
             return [str(wire.get("method")) for name, wire in self.wire if name == role]
 
     def close(self) -> None:
+        if self._closed:
+            return
         self._closed = True
-        for server in self._servers:
-            try:
-                server.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        for path, server in self._servers:
             server.close()
-        self.socket_path.unlink(missing_ok=True)
-        self.relay_path.unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
 
 
 BODY_SENTINEL = "BODY-SENTINEL"
@@ -447,7 +457,7 @@ class Carrier:
             self.daemon = daemon
             self.state_dir = daemon.socket_path.parent
         (tmp_path / "node_modules").mkdir(exist_ok=True)
-        os.symlink(TYPEBOX, tmp_path / "node_modules" / "typebox")
+        link_directory(TYPEBOX, tmp_path / "node_modules" / "typebox")
         for source in (
             ATTACH_EXTENSION,
             PI_MOBE_EXTENSION,
@@ -466,6 +476,9 @@ class Carrier:
             "MOBE_NETWORK_ISOLATED": "1",
             "MOBE_PI_ATTACH_POLL_MS": str(POLL_MS),
         }
+        if "SYSTEMROOT" in os.environ:
+            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+            env["USERPROFILE"] = str(tmp_path)
         if managed:
             env["MOBE_WORKER_ACTOR"] = ACTOR
             env["MOBE_WORKER_SESSION_REF"] = SESSION_REF
@@ -507,8 +520,10 @@ class Carrier:
         reader.start()
         reader.join(timeout)
         if reader.is_alive():
-            stderr = self.process.stderr.read() if self.process.stderr else ""
-            raise TimeoutError(f"driver did not answer; stderr: {stderr[-2000:]}")
+            raise TimeoutError(f"driver did not answer within {timeout:g}s")
+        if not result[0]:
+            stderr = self.process.stderr.read() if self.process.poll() is not None and self.process.stderr else ""
+            raise RuntimeError(f"driver closed stdout; stderr: {stderr[-2000:]}")
         return result[0]
 
     def wait_for_frames(

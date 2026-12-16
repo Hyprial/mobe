@@ -1,6 +1,7 @@
 """Provenance and reservation acceptance against the actual Pi RPC lifecycle."""
 
 import json
+import os
 from pathlib import Path
 import signal
 
@@ -46,13 +47,24 @@ def test_real_rpc_receipt_and_eof_release(tmp_path):
 
 @pytest.mark.parametrize("repeat", [False, True])
 def test_sigterm_releases_owner(tmp_path, repeat):
+    """POSIX dispatches SIGTERM to the loader. Windows terminates it without cleanup."""
     payload, env = options(tmp_path)
+    claim = reservation(payload)
     with running(payload, env) as (process, _):
+        before = {entry.name: entry.read_bytes() for entry in claim.iterdir()}
+        assert "owner.json" in before
         process.send_signal(signal.SIGTERM)
         if repeat:
             process.send_signal(signal.SIGTERM)
         process.wait(timeout=5)
-    assert not reservation(payload).exists()
+    if os.name == "nt":
+        assert process.returncode == 1
+        assert {entry.name: entry.read_bytes() for entry in claim.iterdir()} == before
+        refused(payload, env, "MODEL_SESSION_BUSY")
+        assert {entry.name: entry.read_bytes() for entry in claim.iterdir()} == before
+    else:
+        assert process.returncode == 143
+        assert not claim.exists()
 
 
 @pytest.mark.parametrize("bound", [False, True])
