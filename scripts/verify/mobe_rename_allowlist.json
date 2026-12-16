@@ -234,26 +234,6 @@
         "count": 2
       }
     },
-    "contract/e2e/run-inprocess-autoupdate.py": {
-      "Hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
-      },
-      "harness-bridge": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
-      },
-      "hyprial": {
-        "categories": [
-          "forgejo_hosts"
-        ],
-        "count": 1
-      }
-    },
     "contract/e2e/run-upgrade-continuity.py": {
       "Hyprial": {
         "categories": [

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -150,8 +151,20 @@ def build_wheel(
     out_dir: Path,
     env: dict[str, str],
 ) -> tuple[Path, str]:
+    """Build a disposable scenario wheel, keeping the release tag policy in CI."""
+
     out_dir.mkdir(parents=True, exist_ok=True)
-    run(uv, "build", "--wheel", "--python", sys.executable, "--out-dir", out_dir, seed, env=env)
+    build_env = env.copy()
+    flag = "MOBE_BUILD_ALLOW_GLIBC_RAISE"
+    build_env.pop(flag, None)
+    markers = ("CI", "GITHUB_ACTIONS", "FORGEJO_ACTIONS", "MOBE_BUILD_SOURCE_REMOTE")
+    if (
+        sys.platform == "linux"
+        and os.environ.get(flag) == "1"
+        and not any(key in os.environ or key in env for key in markers)
+    ):
+        build_env[flag] = "1"
+    run(uv, "build", "--wheel", "--python", sys.executable, "--out-dir", out_dir, seed, env=build_env)
     built = sorted(out_dir.glob("mobe-*.whl"))
     if len(built) != 1:
         raise AssertionError(f"expected one wheel in {out_dir}, found {built}")
