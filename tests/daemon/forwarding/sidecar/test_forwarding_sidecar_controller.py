@@ -312,10 +312,8 @@ def test_controller_close_is_idempotent_and_owns_only_its_child(tmp_path: Path) 
 
 
 def test_daemon_starts_the_configured_candidate_sidecar_and_dials_the_slot_set(
-    tmp_path: Path, monkeypatch, own_daemon_application
+    tmp_path: Path, monkeypatch, own_daemon_application, forwarding_slots
 ) -> None:
-    from mobe.core.edge.services.forwarding.slots import slot_endpoints
-
     home = direct_sidecar_home(tmp_path)
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)
@@ -337,23 +335,20 @@ def test_daemon_starts_the_configured_candidate_sidecar_and_dials_the_slot_set(
     **_deep_module_daemon_dependencies()))
     monkeypatch.setattr(app, "_tailcat_directory_peers", lambda: DIRECTORY)
     try:
-        # Discovery answers the FIXED slot set, derived from the home and
-        # pool size -- not per-peer loopback ports.  Mapping is the slot
-        # reconcile's job (covered in tests/daemon/forwarding/slots/), so
-        # discovery itself never map-peers.
-        assert app._discover_peer_endpoints() == slot_endpoints(home, 2)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
     finally:
         app._close()
-    operations = [json.loads(line)["op"] for line in receipt.read_text().splitlines()]
-    # Every incarnation replays the directory-derived allow set before use.
-    assert operations == ["up", "status", "down"]
+    commands = [json.loads(line) for line in receipt.read_text(encoding="utf-8").splitlines()]
+    assert [command["op"] for command in commands] == ["up", "status", "down"]
+    if forwarding_slots.initial_tcp_specs:
+        assert commands[0]["slots"] == list(forwarding_slots.initial_tcp_specs)
+    else:
+        assert commands[0]["slots"] == up["slots"]
 
 
 def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
-    tmp_path: Path, monkeypatch, own_daemon_application
+    tmp_path: Path, monkeypatch, own_daemon_application, forwarding_slots
 ) -> None:
-    from mobe.core.edge.services.forwarding.slots import slot_endpoints
-
     home = direct_sidecar_home(tmp_path)
     monkeypatch.setenv("MOBE_ZENOH_SLOT_POOL", "2")
     monkeypatch.setenv("MOBE_FORWARDING_COMMAND", '["/missing/candidate","forward"]')
@@ -375,10 +370,7 @@ def test_configured_sidecar_start_failure_is_logged_without_directory_fallback(
         lambda _level, _component, event, **fields: events.append((event, fields)),
     )
     try:
-        # Even with the sidecar down, the connect set is the fixed slot
-        # set (derivable from the home -- design §5), never the command
-        # directory: a failed start must not trigger a fallback dial.
-        assert app._discover_peer_endpoints() == slot_endpoints(home, 2)
+        assert app._discover_peer_endpoints() == forwarding_slots.before_start
     finally:
         app._close()
     names = [event for event, _fields in events]
