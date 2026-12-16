@@ -48,9 +48,6 @@ def agent_grant(
         "--caller",
         help="With check/visibility: caller principal URI; omit for the host-local operator.",
     ),
-    hosted: bool = typer.Option(
-        False, "--hosted", help="With check/visibility: treat the caller as a hosted visitor."
-    ),
     unverified: bool = typer.Option(
         False, "--unverified", help="With check/visibility: mark the identity unverified."
     ),
@@ -122,7 +119,6 @@ def agent_grant(
             capability=capability,
             resource=resource,
             caller=caller,
-            hosted=hosted,
             unverified=unverified,
             write=write,
             scope=scope,
@@ -134,7 +130,6 @@ def agent_grant(
         _run_visibility(
             actor=actor,
             caller=caller,
-            hosted=hosted,
             unverified=unverified,
             see_actors=see_actors,
             send_to=send_to,
@@ -187,7 +182,7 @@ def _simulation_request(method: str, scenario: dict[str, object]) -> dict[str, o
 
 def _run_check(
     *, actor: str, capability: str | None, resource: str | None, caller: str | None,
-    hosted: bool, unverified: bool, write: bool, scope: list[str] | None,
+    unverified: bool, write: bool, scope: list[str] | None,
     revision: int, json_output: bool,
 ) -> None:
     del actor
@@ -195,7 +190,7 @@ def _run_check(
 
     def operation() -> dict[str, object]:
         return _simulation_request("agent.grant.check", {
-            "caller": caller, "hosted": hosted, "unverified": unverified,
+            "caller": caller, "unverified": unverified,
             "capability": _required(capability, "--capability"),
             "resource": _required(resource, "--resource"),
             "scope": scope or [], "revision": revision, "write": write,
@@ -205,14 +200,14 @@ def _run_check(
 
 
 def _run_visibility(
-    *, actor: str, caller: str | None, hosted: bool, unverified: bool,
+    *, actor: str, caller: str | None, unverified: bool,
     see_actors: str | None, send_to: str | None, target: list[str] | None,
     json_output: bool,
 ) -> None:
     del actor
     services = get_services()
     services.runtime.execute(lambda: _simulation_request("agent.grant.visibility", {
-        "caller": caller, "hosted": hosted, "unverified": unverified,
+        "caller": caller, "unverified": unverified,
         "seeActors": see_actors, "sendTo": send_to, "targets": target or [],
     }), json_output=json_output)
 

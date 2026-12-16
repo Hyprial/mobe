@@ -115,6 +115,7 @@ FROZEN_CODES = frozenset(
         "USER_AGENT_IMMUTABLE",
         "CONVERSATION_NOT_FOUND",
         "CONVERSATION_NOT_MEMBER",
+        "MESSAGE_NOT_IN_CONVERSATION",
         "BLOCK_NOT_FOUND",
         "BLOCK_NOT_PUBLISHABLE",
         "FEED_REF_INVALID",
@@ -185,7 +186,6 @@ FROZEN_CODES = frozenset(
         "ORG_ACL_GRANT_FORBIDDEN",
         "ORG_ACL_GRANT_NOT_OWNED",
         "ORG_ACL_WRITE_DENIED",
-        "ORG_CONTEXT_NOT_AUTHORIZED",
         "ORG_PATH_SHAPE_INVALID",
         "ORG_REQUIRED",
         "ORG_SOURCE_UNREACHABLE",
@@ -358,16 +358,16 @@ def test_the_route_lease_codes_stay_registered() -> None:
         assert name in ipc_errors.ALL_CODES
 
 
-def test_the_channel_capability_code_is_gone_from_the_registry() -> None:
+def test_unused_capability_errors_are_gone_from_the_registry() -> None:
     from mobe.error import codes
     from mobe.kernel.impl.contracts.daemon import ipc_errors as kernel_ipc_errors
 
-    name = "CHANNEL_NOT_AUTHORIZED"
-    assert not hasattr(codes, name)
-    assert not hasattr(ipc_errors, name)
-    assert not hasattr(kernel_ipc_errors, name)
-    assert name not in ipc_errors.ALL_CODES
-    assert name not in FROZEN_CODES
+    for name in ("CHANNEL_NOT_AUTHORIZED", "ORG_CONTEXT_NOT_AUTHORIZED"):
+        assert not hasattr(codes, name)
+        assert not hasattr(ipc_errors, name)
+        assert not hasattr(kernel_ipc_errors, name)
+        assert name not in ipc_errors.ALL_CODES
+        assert name not in FROZEN_CODES
 
 
 def test_no_literal_proto_code_outside_the_registry() -> None:

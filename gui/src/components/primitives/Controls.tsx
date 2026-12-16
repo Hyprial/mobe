@@ -103,6 +103,7 @@ export function Tabs<T extends string>({ label, value, items, onChange, classNam
             type="button"
             role="tab"
             data-tab-id={item.id}
+            title={item.label}
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
             className="ui-tabs__tab"

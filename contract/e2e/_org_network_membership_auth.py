@@ -25,7 +25,7 @@
 #   MOBE_TAILCAT_DERP to the run's private labrelay when supplied, starts the
 #   isolated ownerless bootstrap daemon before mobe login so in-process
 #   promotion carries the pinned DERP into E2 default-org provisioning/join,
-#   and assigns a device-shaped MOBE_NODE_ID ("d." + 32 hex chars).
+#   and mints the home node ID used by both the daemon and the GUI.
 # - Stop-on-first-registry-error: RegistryFatalFailure marks fatal BetterAuth
 #   registry failures (HTTP 5xx, missing-table responses, or E2 login returning
 #   the sanitized ORG_REGISTRY_UNAVAILABLE code) so the runner halts later
@@ -45,7 +45,6 @@ from __future__ import annotations
 
 import json
 import re
-import secrets
 import subprocess
 import sys
 import time
@@ -60,6 +59,7 @@ from urllib.parse import urlsplit
 from mobe.daemon import DEFAULT_PROFILE, NetworkProfile, write_profile
 from mobe.identity import DeviceRecord, read_onboarding_identity
 from mobe.kernel import RequestPortError
+from mobe.kernel.impl.primitives.node_identity import mint_node_id
 
 _SIBLINGS = str(Path(__file__).resolve().parent)
 if _SIBLINGS not in sys.path:
@@ -387,7 +387,7 @@ def _fresh_staging_login_account(
         "MOBE_FORWARDING_UP",
     ):
         daemon.env.pop(stale_key, None)
-    login_node_id = "d." + secrets.token_hex(16)
+    login_node_id = mint_node_id(home)
     daemon.node_id = login_node_id
     zenoh_sock = net_dir / "zenoh.sock"
     daemon.env.update(
@@ -551,6 +551,7 @@ def _fresh_staging_login_account(
             or identity.get("issuer") != profile.issuer
             or snapshot.issuer != profile.issuer
             or device is None
+            or device.device_id != login_node_id
             or subject is None
             or snapshot.owner != device.owner
         ):

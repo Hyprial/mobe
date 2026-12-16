@@ -17,6 +17,7 @@
 | <a id="d-auth-backend"></a>登录服务端改动归独立 BetterAuth 仓库 | 2026-12-14 | [负责人裁定 L234](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L234) | 生效中 | 跨仓契约、客户端 | 本仓不复制服务端实现 |
 | <a id="d-e2e-policy"></a>PR 正文的 E2E 影响逐项声明 | 2026-11-10 | [迁移与操作](../guides/e2e-impact.md) | 已退役 | PR 模板、周期任务 | 保留周期结构校验，核对技能中旧要求 |
 | <a id="d-e2e-glibc"></a>仅本地 Linux 场景可显式选择按实测 glibc 下限标记临时 wheel | 2026-12-16 | [协调者裁定与实测](../notes/kp-428-local-wheel-2026-12-16/README.md) | 生效中 | KP-428 的共享构建函数 | 默认、CI 与发布仍严格校验 manylinux_2_17，临时包不得发布 |
+| <a id="d-batch-claim-ci"></a>登记观察排队批次的单次派发计数失败 | 2026-12-16 | [协调者裁定与作业证据](known-problems.md#kp-466-排队批次的首次派发计数在-ci-中为-0) | 生效中 | KP-466，批次占用测试 | 原因 UNKNOWN，保留原断言与超时，继续收集证据 |
 
 ## 发送、会话与身份
 
@@ -27,7 +28,10 @@
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
 | <a id="d-conversation"></a>消息归属与记录统一称 conversation | 2026-11-17 | [设计记录](../design/conversation-implementation-plan-2026-11-17.md) | 生效中 | conversations、术语表 | 检查旧分层图和导航 |
 | <a id="d-host-invite"></a>跨用户的 agent host-invite 创建与写入 | 2026-11-21 | [变更记录 L879](../../CHANGELOG.md#L879) | 已退役 | agent 注册、CLI、契约 | 检查枚举、约束和旧行读取 |
-| <a id="d-host-read"></a>host-invite 旧行读取例外 | 2026-12-16 复核 | [变更记录 L886](../../CHANGELOG.md#L886) | 被 [删除旧功能时不增加迁移和兼容逻辑](#d-no-compat) 取代 | registry、hosted 测试 | 原发布记录保留，读取清理待前序注册表变更 |
+| <a id="d-host-read"></a>host-invite 旧行读取例外 | 2026-12-16 复核 | [变更记录 L886](../../CHANGELOG.md#L886) | 被 [删除旧功能时不增加迁移和兼容逻辑](#d-no-compat) 取代 | registry、hosted 测试 | 旧发布记录保留。#1017 拒绝带标记的身份，历史记录不转成本机身份 |
+| <a id="d-hosted-results"></a>Agent、targets 与进程结果中的 `hosted` 和 `hostedBy` | 2026-12-16 | [收件与目录契约](../../contract/daemon-request/README.md#agent-directory-and-home-census) | 已退役 | 注册表投影、请求目录、GUI 客户端 | 同一用户迁移无需代持。旧行继续隔离，GUI 的 dataMode 不变 |
+| <a id="d-guest-policy"></a>代持访客专用策略和 grant 模拟的 `--hosted` | 2026-12-16 | [CLI 契约](../../contract/cli/README.md) | 已退役 | grant、可见性、发送和组织读取 | 保留普通授权模拟、跨用户限制和会话校验 |
+| <a id="d-org-context-error"></a>访客拒绝码 `ORG_CONTEXT_NOT_AUTHORIZED` | 2026-12-16 | [读取契约](../../contract/daemon-request/README.md#organization-content-reads) | 已退役 | IPC 冻结词表、HTTP 映射和 OrgFS 方法 | 唯一发出点随访客策略移除。三个读取方法和导出保留会话错误 |
 | <a id="d-no-compat"></a>删除旧功能时不增加迁移和兼容逻辑 | 2026-11-21 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 生效中 | 删除 PR、迁移说明 | 12-16 复核适用于旧邀请行，不自动改写用户库 |
 | <a id="d-move"></a>旧 agent move、transfer 与容器迁移 | 2026-11-12 | [设计记录](../design/agent-teleport-handoff.md) | 被 [同一用户在不同 host 之间迁移，目标端保持停止状态](#d-teleport) 取代 | 迁移命令、worker | 旧设计失效，注册表清理独立核对 |
 | <a id="d-teleport"></a>同一用户在不同 host 之间迁移，目标端保持停止状态 | 2026-12-07 | [现行契约](../../contract/agent-teleport/README.md) | 生效中 | teleport、启动绑定 | D5，移除随迁凭据及接收公钥 |
@@ -86,7 +90,8 @@
 | <a id="d-legacy-gui"></a>独立 src/gui 和旧 app 桌面壳 | 2026-10-27 | [设计记录](../design/gui-retirement-restore-ledger-2026-10-27.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | 旧前端和打包路径 | 旧目录已移除，工具测试中的假路径保留 |
 | <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
 | <a id="d-single-gui"></a>共享网页 UI 配合最小原生壳 | 2026-11-15 | [设计记录](../design/gui-single-launch-2026-11-14.md) | 生效中 | gui、clients/native | 核对共享页面入口与启动记录 |
-| <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 旧原型中已取消的面板只作历史 |
+| <a id="d-gui-scoped"></a>全局新建仅含 Agent 和群组，对话在对象内以带名称的下划线标签切换。组织列表齿轮进名册，侧栏底部进服务，服务按本机与收到的共享分栏 | 2026-12-16 | 负责人对 #996 的裁定，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #913、KP-463、#1023–#1033 | 仅指定群内新对话、成员私信与服务待接线动作以禁用加「待实现」说明，接入后撤下。能力仍以当次会话为准 |
+| <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 新建、标签、名册和服务入口由[对象内对话](#d-gui-scoped)取代。旧原型中已取消的面板只作历史 |
 | <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
 | <a id="d-request"></a>GUI 业务数据只经 daemon request | 2026-11-14 | [负责人裁定 L112](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L112) | 生效中 | GUI 传输、请求路径检查 | 例外与待删清单只减 |
 | <a id="d-mock"></a>模拟数据来自 OpenAPI 示例，复用单一引擎 | 2026-11-15 | [负责人裁定 L118](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L118) | 生效中 | gui/contract-mock、契约 | 不得添加手写业务应答 |
@@ -122,3 +127,8 @@
 | <a id="d-org-membership"></a>创建 agent 必须指定组织和公开归属写入 | 2026-11-20 | [设计记录](../design/agent-org-membership-2026-11-18.md) | 已退役 | agent.create、组织目录 | 不把归属当作创建或启动前置 |
 | <a id="d-actor-spec"></a>Rust handler v0.1 接口草案 | 2026-10-24 | [设计记录](../design/actor-rustify-handler-contract-draft-2026-10-24.md) | 已退役 | actor 接口草案 | 设计讨论转入 v0.2 |
 | <a id="d-chat-switch"></a>在聊天页切换应用内和平台沟通 | 2026-11-11 | [设计记录](../design/lifecycle/message-connection.md) | 已退役 | 聊天目标选择 | 保留原旅程作分析 |
+| <a id="d-service-sharing-http"></a>GUI 服务共享由 daemon 校验本机模型网关，HTTP 过滤仅供 IPC 的结果字段 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#service-sharing-http) · #1023–#1032 | 生效中 | 服务授权、转发与 GUI | 沿用设备或全员授权，检查运行时及契约示例脱敏 |
+| <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
+| <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
+| <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |

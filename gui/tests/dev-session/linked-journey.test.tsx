@@ -7,7 +7,7 @@ import { contractExamples } from '../../src/dev/contract-mock';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../support/demo-baseline';
 import { LinkedPreviewComposition } from '../support/linked-composition';
 import { agentTarget, notServed, orgList, orgPortDouble } from '../support/org/shell-harness';
-import { openFromPlus } from '../support/shell-navigation';
+import { openContacts } from '../support/shell-navigation';
 
 const ORIGINAL_AGENT = `a.${'s'.repeat(26)}`;
 const CREATED_AGENT = `a.${'r'.repeat(26)}`;
@@ -65,7 +65,7 @@ describe('linked development session', () => {
     const { connection, calls } = connectedDirectory();
     render(<App backend={{ status: 'connected', connection }} capabilities={AUTHENTICATED_TEST_CAPABILITIES} />);
 
-    await openFromPlus(user, 'contacts');
+    await openContacts(user);
     await screen.findByRole('button', { name: /^SquireAgent/ });
     expect(screen.queryByRole('button', { name: /^OrganiserAgent/ })).toBeNull();
 
@@ -79,7 +79,7 @@ describe('linked development session', () => {
     expect(calls).toContainEqual({ method: 'agent.cell.get', params: { name: CREATED_AGENT } });
 
     const readCount = calls.filter(({ method }) => method === 'agent.list').length;
-    await openFromPlus(user, 'contacts');
+    await openContacts(user);
     await screen.findByRole('button', { name: /^OrganiserAgent/ });
     const directory = screen.getByRole('region', { name: /^Agent$/ });
     const rows = within(directory).getAllByRole('listitem');

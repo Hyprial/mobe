@@ -442,7 +442,6 @@ class AgentProjection:
     last_session_id: str | None = None
     last_active_at_ms: int | None = None
     created_at_ms: int = 0
-    hosted_by: str | None = None
     restore_disposition: RestoreDispositionProjection | None = None
     block: AgentBlockProjection | None = None
     display_name: str | None = None
@@ -500,8 +499,6 @@ class AgentProjection:
             "lastSessionId": self.last_session_id,
             "lastActiveAtMs": self.last_active_at_ms,
             "createdAtMs": self.created_at_ms,
-            "hosted": self.hosted_by is not None,
-            "hostedBy": self.hosted_by,
             "agentId": self.agent_id,
             "displayName": self.display_name,
         }

@@ -56,12 +56,6 @@ class ReadApp(_OrgFsBridgeMixin):
     def _require_orgfs_runtime(self):
         return self.runtime
 
-    def _capability_caller(self, params):
-        return self.caller
-
-    def _enforce_org_context(self, caller):
-        assert caller == self.caller
-
 
 class Observation:
     def __init__(self, runtime, caller):

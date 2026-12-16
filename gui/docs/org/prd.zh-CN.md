@@ -240,7 +240,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | `LAST_AUTHORITY_REFUSED` | 移除、离开 | 说明当前不能执行 |
 | `AUTHORITY_REQUIRED`、`OPERATION_CONFLICT` | 删除 | 说明只能在管理设备上删除；有子组织时先删子组织 |
 | `TRANSFER_OWNER_MISMATCH`、`TRANSFER_CONFIRMATION_REQUIRED` | 迁移 | 说明只能迁移自己的 agent；迁移需要明确确认 |
-| `ORG_CONTEXT_NOT_AUTHORIZED` | agent 读取组织配置 | 说明该 agent 没有组织配置读取权限 |
 | stale-write、not-a-member | OrgFS 写入 | 展示冲突差异或只读原因 |
 
 ## 8. 约束

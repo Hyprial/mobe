@@ -221,39 +221,10 @@ def test_mcp_session_envelope_reaches_the_bridge_unchanged() -> None:
     assert calls == [("orgfs.spaces", params)]
 
 
-def test_org_context_reads_declare_the_real_refusal_and_session_codes() -> None:
-    """Only the three methods that call _enforce_org_context claim these codes."""
-
-    org_context_methods = {
-        "orgfs.ls",
-        "orgfs.read",
-        "orgfs.stat",
-    }
-    for name in org_context_methods:
+def test_org_content_reads_keep_the_session_fence_errors() -> None:
+    for name in _READ_METHODS:
         errors = {error.code: error for error in _spec(name).errors}
-        assert {
-            ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED,
-            ipc_errors.STALE_SESSION,
-            ipc_errors.SESSION_SUPERSEDED,
-        } <= set(errors), name
-        data = errors[ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED].data_schema
-        assert data is not None
-        assert not list(
-            Draft202012Validator(_plain(data)).iter_errors(
-                {
-                    "caller": "agent:owner:node:visitor",
-                    "capability": "org-context",
-                    "entryPoint": "orgfs.read",
-                    "resource": "accepted",
-                    "reason": "no grant",
-                }
-            )
-        )
-        assert (
-            errors[ipc_errors.STALE_SESSION].data_schema is None
-            and errors[ipc_errors.SESSION_SUPERSEDED].data_schema is None
-        )
-
-    for name in set(_READ_METHODS) - org_context_methods:
-        codes = {error.code for error in _spec(name).errors}
-        assert ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED not in codes, name
+        assert "ORG_CONTEXT_NOT_AUTHORIZED" not in errors
+        if name in {"orgfs.ls", "orgfs.read", "orgfs.stat"}:
+            for code in (ipc_errors.STALE_SESSION, ipc_errors.SESSION_SUPERSEDED):
+                assert errors[code].data_schema is None

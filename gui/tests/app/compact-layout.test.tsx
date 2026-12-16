@@ -138,8 +138,8 @@ describe('phone layout', () => {
     expect(screen.getByRole('navigation', { name: '侧栏' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /切换到(深色|浅色)/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '我的账号' })).toBeInTheDocument();
-    fireEvent.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
-    fireEvent.click(within(screen.getByRole('menu', { name: '新建' })).getByRole('menuitem', { name: /^通讯录/ }));
+    fireEvent.click(screen.getByRole('button', { name: '我的账号' }));
+    fireEvent.click(within(screen.getByRole('menu', { name: '账号' })).getByRole('menuitem', { name: /^通讯录/ }));
     expect(await screen.findByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
   });
 

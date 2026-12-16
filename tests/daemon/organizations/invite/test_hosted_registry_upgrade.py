@@ -214,7 +214,7 @@ def test_preserves_old_database_rows(tmp_path, app_factory):
         ).fetchone()[0]
         assert "'host-invite'" not in ddl
     created = app.handle("agent.create", {"name": "newcomer"})
-    assert created["ok"] is True and created["agent"]["hostedBy"] is None
+    assert created["ok"] is True and {"hosted", "hostedBy"}.isdisjoint(created["agent"])
 
 
 def assert_sql_check(database):

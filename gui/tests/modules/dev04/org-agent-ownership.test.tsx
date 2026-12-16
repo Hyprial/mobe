@@ -31,7 +31,7 @@ const TARGETS = {
   targets: [
     {
       targetKind: 'agent', targetUri: `agent:alice:node-a:${HERE}`, actor: `agent:alice:node-a:${HERE}`,
-      status: 'online', deliverable: true, hosted: false, hostedBy: null, agentId: HERE,
+      status: 'online', deliverable: true, agentId: HERE,
       displayName: 'here', orgs: [ORG, OTHER_ORG],
     },
     {
@@ -40,12 +40,12 @@ const TARGETS = {
     },
     {
       targetKind: 'agent', targetUri: `agent:bob:node-a:${GUEST}`, actor: `agent:bob:node-a:${GUEST}`,
-      status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: GUEST,
+      status: 'offline', deliverable: true, agentId: GUEST,
       displayName: 'guest', orgs: [ORG],
     },
     {
       targetKind: 'agent', targetUri: `agent:alice:node-a:${NO_ORG}`, actor: `agent:alice:node-a:${NO_ORG}`,
-      status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: NO_ORG,
+      status: 'offline', deliverable: true, agentId: NO_ORG,
       displayName: 'alone',
     },
   ],

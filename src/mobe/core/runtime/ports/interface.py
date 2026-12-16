@@ -251,6 +251,10 @@ class ChatCompletion:
 
 
 class ModelProviderPort(Protocol):
+    def verified_gateway(self) -> tuple[str, int]:
+        """Return the verified local gateway host and port without starting it."""
+        ...
+
     def complete_chat(
         self, model_id: str, messages: Sequence[ChatTurn], *, temperature: float = 0.2,
     ) -> ChatCompletion:
@@ -276,6 +280,18 @@ class ModelProviderPort(Protocol):
     def prepare_model(self, model_id: str) -> ModelExecution:
         """Ensure the gateway is serving this logical ID and return launch inputs."""
         ...
+
+
+class _GatewayHost(Protocol):
+    model_provider: ModelProviderPort
+
+
+def verified_local_gateway(host: _GatewayHost) -> tuple[str, int] | None:
+    """Project discovery and identity failures as unavailability without upstream details."""
+    try:
+        return host.model_provider.verified_gateway()
+    except (ModelProviderError, OSError):
+        return None
 
 
 __all__ = [
@@ -304,6 +320,7 @@ __all__ = [
     "write_settings",
     "ModelProviderError",
     "ModelProviderPort",
+    "verified_local_gateway",
     "PI_CONNECTION_KEY_ENV",
     "SpaceAdmissionSnapshot",
     "OwnerFileSnapshot",

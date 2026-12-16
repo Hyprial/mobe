@@ -6,10 +6,6 @@
  * development composition that used to render the same tree is deleted, so
  * this harness is now the only fixture pairing of `FixtureApp` with an
  * organization source.
- * GUI rework F (2026-12-09): the new sidebar has no organisation button. The prototype reaches the
- * organisation page through the organisation pill and the object-panel pills, which P3 builds. Until then
- * `openRail` opens it through the ＋ menu's 邀请成员 entry, which lands on the organisation page's 邀请 tab;
- * the tests then select their own tab. `name` is kept so the callers read as before.
  * `renderOrgScenario` renders `FixtureApp` with a test-owned organisation source and zero action latency; with
  * `strict` it wraps the tree in StrictMode as the entry does (development mode mounts effects twice). It
  * returns a placeholder port record: the organisation actions must not send any request through it.
@@ -52,13 +48,14 @@ export function renderOrgScenario(
 }
 
 export async function openRail(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {
-  if (name === '聊天') {
-    throw new Error('the chat page has no sidebar entry until P1 supplies the mobe card and recents; open it through the composition');
-  }
-  await user.click(within(screen.getByRole('toolbar', { name: '工具' })).getByRole('button', { name: '新建' }));
-  const item = name === '组织' ? /^邀请成员/ : /^通讯录/;
-  await user.click(within(screen.getByRole('menu', { name: '新建' })).getByRole('menuitem', { name: item }));
-  await waitFor(() => expect(screen.queryByRole('menu', { name: '新建' })).toBeNull());
+  if (name !== '组织') throw new Error('Expected the organisation page');
+  await user.click(await screen.findByRole('button', { name: '当前组织，点击切换' }));
+  const switcher = screen.getByRole('group', { name: '切换组织' });
+  const current = within(switcher).getAllByRole('listitem').find(row => row.querySelector('[aria-current="true"]'));
+  if (!current) throw new Error('No selected organization');
+  await user.click(within(current).getByRole('button', { name: /^组织名册/ }));
+  await waitFor(() => expect(switcher).not.toBeInTheDocument());
+  await user.click(await screen.findByRole('tab', { name: '概览' }));
 }
 
 export async function openOrgTab(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {

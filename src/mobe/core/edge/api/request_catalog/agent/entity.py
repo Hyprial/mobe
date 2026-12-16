@@ -44,7 +44,7 @@ from typing import Any, get_args
 from mobe.core.domain.cells.observability.model import (
     BaseRunState, ObservationHealth, RunCertainty, RunScope, RunState,
 )
-from mobe.identity import HOSTED_BY_VALUES, AgentError, AgentHomeError
+from mobe.identity import AgentError, AgentHomeError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 _STRING = {"type": "string", "minLength": 1}
@@ -252,11 +252,6 @@ _RECOVERY_CLEANUP = {
     "additionalProperties": False,
 }
 
-_HOSTED_BY = {
-    "type": ["string", "null"],
-    "enum": [None, *HOSTED_BY_VALUES],
-}
-
 AGENT_IDENTITY_SNAPSHOT = {
     "type": "object",
     "description": (
@@ -280,8 +275,6 @@ AGENT_IDENTITY_SNAPSHOT = {
         "lastSessionId": {"type": ["string", "null"]},
         "lastActiveAtMs": {"type": ["integer", "null"]},
         "createdAtMs": {"type": "integer"},
-        "hosted": {"type": "boolean"},
-        "hostedBy": _HOSTED_BY,
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
     },
@@ -302,8 +295,6 @@ AGENT_IDENTITY_SNAPSHOT = {
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
-        "hosted",
-        "hostedBy",
         "agentId",
         "displayName",
     ],
@@ -337,8 +328,6 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "lastSessionId": {"type": ["string", "null"]},
         "lastActiveAtMs": {"type": ["integer", "null"]},
         "createdAtMs": {"type": "integer"},
-        "hosted": {"type": "boolean"},
-        "hostedBy": _HOSTED_BY,
         "agentId": {"type": ["string", "null"]},
         "displayName": {"type": ["string", "null"]},
         "activityHints": _ACTIVITY_HINTS,
@@ -393,8 +382,6 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
         "lastSessionId",
         "lastActiveAtMs",
         "createdAtMs",
-        "hosted",
-        "hostedBy",
         "activityHints",
         "status",
         "harness",

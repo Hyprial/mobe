@@ -12,7 +12,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, vi } from 'vitest';
 import { FixtureApp } from '../src/dev/FixtureApp';
 import { createFixtureAccountActions } from '../src/dev/fixtures/fixture-state';
-import { openFromPlus, openPlus, PLUS, type PlusDestination } from './support/shell-navigation';
+import { openContacts, openFromPlus, openPlus, plusButtonShown, PLUS, type PlusDestination } from './support/shell-navigation';
 import { DevDataSourceNotice } from '../src/dev';
 
 const PRODUCT_ONLY_COPY = /演示|样例|fixture|占位服务/i;
@@ -92,14 +92,11 @@ describe('safe R1 product surface', () => {
 
     const sidebar = screen.getByRole('navigation', { name: '侧栏' });
     expect(within(sidebar).queryByRole('button', { name: '用户设置' })).not.toBeInTheDocument();
-    const menu = await openPlus(user);
-    expect(within(menu).getByRole('menuitem', { name: /^通讯录/ })).toBeInTheDocument();
-    expect(within(menu).queryByRole('menuitem', { name: /设置/ })).toBeNull();
-    await user.keyboard('{Escape}');
+    expect(within(sidebar).queryByRole('menuitem', { name: '通讯录' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     const accountMenu = screen.getByRole('menu', { name: '账号' });
-    expect(within(accountMenu).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['退出本机登录']);
+    expect(within(accountMenu).getAllByRole('menuitem').map((item) => item.textContent?.trim())).toEqual(['通讯录', '退出本机登录']);
     expect(within(accountMenu).getByRole('button', { name: '用户设置' })).toHaveTextContent('设置');
 
     await user.click(within(accountMenu).getByRole('button', { name: '用户设置' }));
@@ -112,11 +109,11 @@ describe('safe R1 product surface', () => {
 
     expectProductSurfaceHasNoPreviewCopy();
 
-    await openFromPlus(user, 'contacts');
+    await openContacts(user);
     expect(screen.getByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
     expectProductSurfaceHasNoPreviewCopy();
 
-    const destinations = (Object.keys(PLUS) as PlusDestination[]).filter((destination) => destination !== 'contacts');
+    const destinations = plusButtonShown() ? Object.keys(PLUS) as PlusDestination[] : [];
     for (const destination of destinations) {
       const menu = await openPlus(user);
       const offered = within(menu).queryByRole('menuitem', { name: PLUS[destination] }) !== null;

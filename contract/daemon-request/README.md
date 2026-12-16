@@ -128,11 +128,24 @@ A missing HTTP reply remains an unknown outcome and is never automatically retri
 ### Agent directory and home census
 
 `agent.home-census` reports home and configuration facts for supported agents.
-Directory results have `hosted: false` and `hostedBy: null`. A row with a
-retired hosting authority stays on disk and
-reserves its name. It does not appear in the directory or census. A lookup
-through `agent.get` returns `AGENT_NOT_FOUND` and creating an agent over the
-reserved row returns `INVALID_ARGUMENT`. Other agents remain available.
+Agent, target and process results no longer include `hosted` or `hostedBy`.
+A retired hosting marker reserves its original name on disk. It is excluded
+from the directory and census. The old row cannot be used to create a new
+local identity. An `agent.get` lookup returns `AGENT_NOT_FOUND`. Creating an
+agent over the reserved row returns `INVALID_ARGUMENT`.
+
+The `agent.grant.check` and `agent.grant.visibility` simulations reject the
+removed `scenario.hosted` parameter. Visibility results omit `hosted`.
+Neither simulation authenticates an actual caller.
+
+### Organization content reads
+
+The guest-only refusal `ORG_CONTEXT_NOT_AUTHORIZED` has been retired from
+the IPC registry, request declarations and HTTP mappings. The `org-context`
+grant remains available for hypothetical checks. A caller presenting a
+session to `orgfs.ls`, `orgfs.stat`, `orgfs.read` or `orgfs.export` must still
+own that session. The daemon rejects stale or superseded sessions before
+reading content. Organization membership and file access rules still apply.
 
 ### Confirmed Agent destruction
 
@@ -786,3 +799,52 @@ callability and verified writes for that host and generation.
 Only the two send methods mutate state. No target discovery, inbox query, group
 creation, membership changes or attachment reads are admitted. A catalog
 without the group detail read still supports existing direct conversations.
+
+<a id="service-sharing-http"></a>
+## Service sharing over HTTP
+
+The session host binds the admitted local principal. The browser cannot
+choose a caller or supply an arbitrary forwarding target. The daemon verifies
+the local model gateway again when exposing it. A grant still selects one member
+device or `@members` and uses the existing absolute expiry, with no expiry for a permanent grant. A listening
+local mapping alone does not establish that a model request succeeded.
+
+A property marked `x-mobe-http-forbidden: true` belongs to IPC. On a request
+the HTTP projection omits the marked top-level parameter and rejects input
+that supplies it. On a successful response the host validates the full daemon
+result before removing marked properties, including properties of nested
+objects and array elements. The HTTP schema omits those properties and their
+required entries. The generated HTTP examples and Contract Mock expose the
+same filtered shape. The full IPC declaration remains in `x-mobe-methods`.
+Transport filtering grants no authority to perform an operation.
+
+For `service.grant`, the host injects `confirmedBy` using the admitted owner's
+user URI. Supplying that field in the HTTP request body is forbidden.
+IPC and HTTP accept the same business fields, including a saved credential
+reference and a note. Neither accepts raw key material. The GUI share dialog
+omits both fields. The daemon applies the same [renewal rules](../service-grants/README.md#renewal)
+to either transport. HTTP responses omit notes and all credential values.
+The CLI keeps its existing grant view, including the note and the
+`hasCredential` flag.
+
+<a id="group-conversations"></a>
+## Conversations inside one group
+
+The original group conversation ID is the stable `groupId`. An owner creates
+a conversation with `conversations.group.create` using `groupId`, `title` and
+`idempotencyKey`. Reusing a key in the group returns the same conversation.
+A different title with that key is refused. A member can call
+`conversations.group.list` with the root ID to see the root first and the
+associated conversations after it. Equal titles do not establish identity.
+
+Use `conversationId` for posting, replies, history and read positions. The
+root document remains the only authority for membership, including removal.
+Only the root accepts membership changes. Group heads and `conversations.get`
+carry both IDs. The underlying message IDs and mention rules stay the same.
+
+`conversations.unread.list` accepts group conversation IDs, omits groups
+unavailable to the caller and defaults to all their groups. A read through
+`conversations.read.mark` uses the same viewer state as `feed.blocks.read`.
+Marking a message from another conversation is refused with
+`MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
+return the existing declared-only refusal.

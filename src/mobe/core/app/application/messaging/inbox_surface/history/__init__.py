@@ -336,6 +336,15 @@ class _MessageHistoryMixin:
             for key in self._consumer_read_keys(participant)
         )
 
+    def _ipc_group_request(
+        self, method: str, params: JsonObject, _trusted_message_origin: str | None = None
+    ) -> JsonObject:
+        from ..groups import group_read_state, within_group
+
+        if method in ("conversations.group.create", "conversations.group.list"):
+            return within_group(self, params, method=method, trusted_origin=_trusted_message_origin)
+        return group_read_state(self, method, params, _trusted_message_origin)
+
     def _ipc_conversations_block_edit(
         self, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:

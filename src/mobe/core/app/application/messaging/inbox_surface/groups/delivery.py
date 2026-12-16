@@ -28,7 +28,9 @@ brief GC4):
   resolves its ``a.`` id to an agent of this owner on this node, by the
   registry's current address; nothing is ever forwarded to the network.
   The human member never gets a row.  A member whose ``joinedAtMs`` is
-  after the entry, or who is no longer a member, gets nothing.
+  after the entry, or who is no longer a member, gets nothing. Child
+  mentions also require the current join event to match the recorded one,
+  since the root and child documents advance their clocks independently.
 - Row (draft §4.3): id ``uuid5("mobe:group-row:<g.id>:<entryId>:<memberId>")``,
   idempotency key ``group:<g.id>:<entryId>:<memberId>``, conversation id
   the group id, sender ``user:<owner>`` for the owner or the author's
@@ -67,10 +69,10 @@ from mobe.core.domain.messaging.conversations.groups import (
     MEMBER_USER,
     GroupEntry,
     GroupState,
-    fold_group,
     wake_members,
 )
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
+from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import parse_agent_uri
 
 from .requests import group_log
@@ -138,7 +140,11 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
     sender = author.member_id if author.kind == MEMBER_USER else (
         entry.from_address or author.address or author.member_id)
     delivered = 0
+    expected = dict(zip(entry.mentions, entry.mention_joins, strict=True)) if entry.mention_joins else {}
+    current = dict(state.join_ids)
     for member_id in wake_members(entry, state.members):
+        if expected and expected.get(member_id) != current.get(member_id):
+            continue
         member = state.member(member_id)
         agent = _local_agent(app, member_id)
         if member is None or member.joined_at_ms > entry.created_at_ms or agent is None:
@@ -162,11 +168,11 @@ def deliver_entry(app: Any, entry: GroupEntry, state: GroupState, *, wake: bool)
     return delivered
 
 
-def deliver_written(app: Any, entry: GroupEntry, entries: tuple[GroupEntry, ...]) -> None:
+def deliver_written(app: Any, entry: GroupEntry, state: GroupState) -> None:
     """The kick after a local write of *entry*; never raises."""
 
     try:
-        deliver_entry(app, entry, fold_group(entries), wake=True)
+        deliver_entry(app, entry, state, wake=True)
     except Exception as error:  # noqa: BLE001 - the write stands; the next start delivers
         _log(app, "warn", "conversation.group_rows_failed", conversationId=entry.conversation_id,
              entryId=entry.entry_id, errorType=type(error).__name__)
@@ -182,11 +188,22 @@ def deliver_recent(app: Any) -> int:
         raise RuntimeError("the local delivery transport is not composed yet")
     log = group_log(app)
     delivered = 0
+    incomplete = False
     for group_id in log.groups():
-        entries = log.read(group_id)
-        state = fold_group(entries)
-        for entry in entries:
-            delivered += deliver_entry(app, entry, state, wake=False)
+        try:
+            read = log.read_status(group_id)
+        except RecordUnavailable:
+            incomplete = True
+            continue
+        if read.pending:
+            incomplete = True
+            continue
+        for entry in read.entries:
+            if read.group_id and not entry.mention_joins:
+                continue
+            delivered += deliver_entry(app, entry, read.state, wake=False)
+    if incomplete:
+        raise RuntimeError("group membership is still syncing")
     return delivered
 
 

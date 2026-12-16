@@ -1,7 +1,6 @@
-"""Canonical send authorization over fake ledgers/session authority only."""
+"""Canonical send identity, session fences and unknown outcomes."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import tempfile
 import threading
@@ -10,8 +9,6 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.identity import agent_id_for_entity_token
-from mobe.core.domain.cells.kinds.agent.runtime.grants import CapabilityGrant
-from mobe.core.domain.cells.kinds.agent.runtime.visibility import visible_targets
 from mobe.kernel import ipc_errors
 from mobe.core.app.identity.impl.alias_resolver import daemon_alias_resolver
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
@@ -21,23 +18,23 @@ from mobe.core.edge.adapters.storage.replicated_spaces import NodeInfo
 
 
 
-def _record(actor: str, owner: str, token: str, hosted_by: str | None) -> SimpleNamespace:
+def _record(actor: str, owner: str, token: str) -> SimpleNamespace:
     """A registry row as the id-form flip stores it: reached at its ``a.`` id."""
 
     agent_id = agent_id_for_entity_token(token)
     return SimpleNamespace(
         actor=actor, owner=owner, machine="node-1", agent_id=agent_id,
         uri=f"agent:{owner}:node-1:{agent_id}", display_name=None,
-        hosted_by=hosted_by, capabilities={},
+        capabilities={},
     )
 
 
 RECORDS = (
-    _record("visitor", "guest", "1" * 32, "op"),
-    _record("native", "op", "2" * 32, None),
-    _record("other", "op", "3" * 32, None),
+    _record("sender", "op", "1" * 32),
+    _record("native", "op", "2" * 32),
+    _record("other", "op", "3" * 32),
 )
-VISITOR, NATIVE, OTHER = (record.uri for record in RECORDS)
+SENDER, NATIVE, OTHER = (record.uri for record in RECORDS)
 
 
 def _doc_node() -> NodeInfo:
@@ -74,12 +71,8 @@ class FakeApp(DaemonApplication):
             get=lambda actor: self.rows.get(actor),
             list=lambda: RECORDS,
         )
-        self.aliases = {"native": NATIVE, "visitor": VISITOR}
+        self.aliases = {"native": NATIVE, "sender": SENDER}
         self.resolutions = []
-        self.grants = []
-        self._agent_session_domains = SimpleNamespace(agent=SimpleNamespace(
-            read_capability_grants=lambda actor: tuple(self.grants) if actor == VISITOR else (),
-        ))
         self._inbox = SimpleNamespace(
             submit=self.submit,
             # WP7: message.send reads pending requests for its advisory
@@ -95,7 +88,7 @@ class FakeApp(DaemonApplication):
         self._sender_auth_enforced = True
         self.fences = []
         self.state_dir = Path(tempfile.mkdtemp(prefix="fake-app-state-"))
-        self.sessions = {VISITOR: "visitor-session", NATIVE: "native-session"}
+        self.sessions = {SENDER: "sender-session", NATIVE: "native-session"}
         # #1753 requires live interactive bindings, not registration alone.
         self._agent_liveness = SimpleNamespace(
             binding=lambda actor: SimpleNamespace(
@@ -109,7 +102,7 @@ class FakeApp(DaemonApplication):
             agents=self.agents,
             owner=self.owner,
             node_id=self.node_id,
-            known_agent=lambda alias: alias in {"visitor", "native", "other"},
+            known_agent=lambda alias: alias in {"sender", "native", "other"},
             log=lambda event, **fields: self._log(
                 "warn", "daemon", event, **fields
             ),
@@ -158,26 +151,16 @@ class FakeApp(DaemonApplication):
     def _log(self, *args, **kwargs):
         pass
 
-    def grant_both(self):
-        self.grants = [CapabilityGrant(
-            "visitor", "entity-visitor", capability, capability,
-            json.dumps([NATIVE]), "user:op", 1,
-        ) for capability in ("see-actors", "send-to")]
-
     def send(self, targets, **extra):
         return self.handle("message.send", {
-            "actor": VISITOR, "sessionRef": "visitor-session",
+            "actor": SENDER, "sessionRef": "sender-session",
             "to": targets, "summary": "fake-only", "message": "fake-only", **extra,
         }, _trusted_message_origin="ipc")
 
 
 @pytest.mark.parametrize("target", [NATIVE, "native"], ids=["canonical", "alias"])
-def test_visible_granted_target_preserves_address_equivalence(target):
+def test_native_send_preserves_address_equivalence(target):
     app = FakeApp()
-    app.grant_both()
-    caller = app._visibility_identity(VISITOR)
-    assert visible_targets([{"targetUri": NATIVE}], caller=caller,
-                           grants=app._visibility_grants(VISITOR)) == [{"targetUri": NATIVE}]
     assert app.send([target])["ok"] is True
     assert len(app.submitted) == 1 and app.submitted[0].recipient == NATIVE
     assert app.resolutions == [target]
@@ -185,58 +168,32 @@ def test_visible_granted_target_preserves_address_equivalence(target):
 
 def test_self_alias_needs_no_new_grant():
     app = FakeApp()
-    assert app.send(["visitor"])["ok"] is True
-    assert app.submitted[0].recipient == VISITOR
+    assert app.send(["sender"])["ok"] is True
+    assert app.submitted[0].recipient == SENDER
 
 
 def test_authorized_alias_cannot_change_target_before_delivery():
     app = FakeApp()
-    app.grant_both()
-    authorize = app._enforce_send_to
+    resolve = app._resolve_agent_alias
 
-    def authorize_then_replace(caller, targets):
-        authorize(caller, targets)
+    def resolve_then_replace(target):
+        original = resolve(target)
         app.aliases["native"] = OTHER
+        return original
 
-    app._enforce_send_to = authorize_then_replace
+    app._resolve_agent_alias = resolve_then_replace
     assert app.send(["native"])["ok"] is True
     assert [message.recipient for message in app.submitted] == [NATIVE]
     assert app.resolutions == ["native"]
 
 
-def test_scope_mismatch_refuses_whole_batch_before_any_send():
-    app = FakeApp()
-    app.grant_both()
-    with pytest.raises(DaemonRequestError) as error:
-        app.send(["native", OTHER], hosted=False, verified=True, scope=json.dumps([OTHER]))
-    assert error.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
-    assert not app.submitted
-    assert not app.activity
-
-
-@pytest.mark.parametrize(("target", "code"), [
-    ("user:guest", ipc_errors.TARGET_UNRESOLVED),
-    ("user:op", ipc_errors.TARGET_UNRESOLVED),
-    ("user:u.ou_11111111111111111111111111111111", ipc_errors.TARGET_NOT_AUTHORIZED),
-    ("user:u.ou_22222222222222222222222222222222", ipc_errors.TARGET_NOT_AUTHORIZED),
-])
-def test_no_implicit_owner_or_host_owner_channel_grant(target, code):
+@pytest.mark.parametrize("target", ["user:guest", "user:op"])
+def test_display_name_recipient_rejected_before_delivery(target):
     app = FakeApp()
     with pytest.raises(DaemonRequestError) as error:
         app.send([target])
-    assert error.value.code == code
+    assert error.value.code == ipc_errors.TARGET_UNRESOLVED
     assert not app.submitted
-
-
-def test_revoked_grant_is_not_reused_for_an_alias():
-    app = FakeApp()
-    app.grant_both()
-    assert app.send(["native"])["ok"] is True
-    app.grants.clear()
-    with pytest.raises(DaemonRequestError) as error:
-        app.send(["native"])
-    assert error.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
-    assert len(app.submitted) == 1
 
 
 def test_payload_cannot_mint_trusted_origin_or_native_authority():
@@ -249,21 +206,16 @@ def test_payload_cannot_mint_trusted_origin_or_native_authority():
     assert not app.submitted
 
 
-def test_superseded_binding_cannot_borrow_hosted_grants():
+def test_superseded_binding_cannot_send():
     app = FakeApp()
-    app.grant_both()
     with pytest.raises(DaemonRequestError) as error:
         app.send(["native"], sessionRef="superseded")
     assert error.value.code == ipc_errors.SESSION_SUPERSEDED
     assert not app.resolutions and not app.submitted
 
 
-def test_hosted_flag_is_registry_owned_and_unknown_submission_is_not_success():
+def test_unknown_submission_is_not_success():
     app = FakeApp()
-    with pytest.raises(DaemonRequestError) as denied:
-        app.send([NATIVE], hosted=False, verified=True)
-    assert denied.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
-    app.grant_both()
     app.submit_unknown = True
     with pytest.raises(InboxSubmissionOutcomeUnknown) as unknown:
         app.send(["native"])
@@ -273,16 +225,19 @@ def test_hosted_flag_is_registry_owned_and_unknown_submission_is_not_success():
 
 
 @pytest.mark.parametrize("session_ref", ["fabricated", "old-native-session"])
-def test_bound_native_org_content_read_cannot_skip_session_fence(session_ref):
+@pytest.mark.parametrize("method", ["orgfs.ls", "orgfs.stat", "orgfs.read", "orgfs.export"])
+def test_bound_native_org_content_read_cannot_skip_session_fence(session_ref, method):
     app = FakeApp()
     reads = []
     app._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(
         stat=lambda *args: _doc_node(),
         read_text=lambda *args: reads.append(args) or ("fake-org-content", "v1"),
     ))
+    params = {"actor": NATIVE, "sessionRef": session_ref, "spaceId": "space", "path": "readme.md"}
+    if method == "orgfs.export":
+        params.update({"from": NATIVE, "destination": str(app.state_dir / "out.md")})
     with pytest.raises(DaemonRequestError) as error:
-        app.handle("orgfs.read", {"actor": NATIVE, "sessionRef": session_ref,
-                                 "spaceId": "space", "path": "readme.md"})
+        app.handle(method, params)
     assert error.value.code == ipc_errors.SESSION_SUPERSEDED
     assert reads == []
 
@@ -298,12 +253,6 @@ def test_verified_native_and_local_org_content_reads_keep_their_exemption():
                                    "sessionRef": "native-session"})["text"] == "fake-org-content"
     assert app.fences == [(NATIVE, "native-session")]
     assert app.handle("orgfs.read", read)["text"] == "fake-org-content"
-
-
-def test_content_fencing_does_not_change_the_disclosed_native_targets_boundary():
-    app = FakeApp()
-    assert app._visibility_caller({"actor": NATIVE, "sessionRef": "fabricated"}) is None
-    assert app.fences == []
 
 
 @pytest.mark.parametrize("active_uid", [None, "u.ou_" + "2" * 32])

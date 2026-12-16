@@ -49,13 +49,19 @@ from mobe.core.domain.messaging.conversations.groups import (
 
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
+    PersonalState,
+    RecordUnavailable,
+    ViewerState,
     apply_block_overlay,
     recap_fields,
 )
 
-from ..history import history_answer
-from .members import member_id_of
-from .requests import _existing_read, _not_member, group_log
+from mobe.core.runtime.ports import StorageError
+from mobe.kernel import DaemonRequestError, ipc_errors
+
+from ..history import conversation_authority, history_answer
+from .members import caller_member_id, member_id_of
+from .requests import _existing_read, _not_member, _unavailable, group_log, read_for_member
 
 
 @dataclass(frozen=True)
@@ -167,7 +173,7 @@ def group_history(app: Any, method: str, params: dict[str, Any],
     if reader is None or state.member(reader, pending=read.pending) is None:
         raise _not_member(group_id)
     rows = tuple(_Row(entry) for entry in read.entries)
-    names = _names(read.entries)
+    names = _names(read.root_entries or read.entries)
     page = history_answer(
         params,
         read=partial(_read, rows),
@@ -185,4 +191,69 @@ def group_history(app: Any, method: str, params: dict[str, Any],
     }
 
 
-__all__ = ["group_history"]
+def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
+    read = read_for_member(app, cid, personal.viewer)
+    position = personal.read_through(cid)
+    unread = [entry for entry in read.entries if entry.system is None
+              and entry.sender != personal.viewer and entry.order > position]
+    preview = None
+    if unread:
+        latest = unread[-1]
+        content = interaction_content(latest, read.overlays)
+        names = _names(read.root_entries or read.entries)
+        preview = {"messageId": latest.entry_id, "fromDisplayName": names.get(latest.sender, latest.sender),
+                   "excerpt": content["message"][:280], "bodyOmitted": latest.body_omitted is not None}
+    return {"conversationId": cid, "unreadCount": len(unread),
+            "lastReadMessageId": position[1] or None, "preview": preview}
+
+
+def group_read_state(app: Any, method: str, params: dict[str, Any], trusted_origin: str | None) -> dict[str, Any]:
+    """Use the same per-viewer, per-conversation watermark as feed.blocks.read."""
+    viewer = caller_member_id(app, method, params, trusted_origin)
+    log = group_log(app)
+
+    def resolve() -> tuple[Any, str]:
+        placement = app._conversation_placement
+        space = placement.write_space(conversation_authority(app))
+        if not space:
+            raise _unavailable()
+        return placement.fs(), space
+
+    personal = PersonalState(resolve)
+    try:
+        if method == "conversations.unread.list":
+            if viewer is None:
+                return {"items": []}
+            snapshot = personal.read(viewer)
+            ids = params["conversationIds"] if "conversationIds" in params else log.groups()
+            items = []
+            for cid in dict.fromkeys(ids):
+                try:
+                    items.append(_unread_item(app, cid, snapshot))
+                except DaemonRequestError as error:
+                    if error.code in (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND):
+                        continue
+                    raise
+            return {"items": items}
+
+        cid, mid = params["conversationId"], params["throughMessageId"]
+        if viewer is None:
+            raise _not_member(cid)
+
+        def eligible() -> list[tuple[str, str, int]]:
+            for entry in read_for_member(app, cid, viewer).entries:
+                if entry.entry_id == mid:
+                    return [(cid, mid, entry.created_at_ms)]
+            raise DaemonRequestError(ipc_errors.MESSAGE_NOT_IN_CONVERSATION,
+                                     "the message does not belong to this conversation",
+                                     {"conversationId": cid, "messageId": mid})
+
+        personal.mark_read(viewer, eligible)
+        result = _unread_item(app, cid, personal.read(viewer))
+        del result["preview"]
+        return result
+    except (StorageError, RecordUnavailable, OSError):
+        raise _unavailable() from None
+
+
+__all__ = ["group_history", "group_read_state"]

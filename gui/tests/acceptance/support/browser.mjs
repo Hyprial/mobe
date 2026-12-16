@@ -57,12 +57,16 @@ export async function openFromPlus(page, entry, landing) {
 }
 
 export async function openContacts(page) {
-  await openFromPlus(page, /^通讯录/, 'contacts');
+  await page.getByRole('button', { name: '我的账号' }).click();
+  await page.getByRole('menuitem', { name: '通讯录' }).click();
+  await SHELL_PAGE(page, 'contacts').waitFor();
 }
 
 export async function openOrganisation(page, tab) {
-  await openFromPlus(page, '邀请成员', 'org');
-  if (tab === undefined || tab === 'invites') return;
+  await page.getByRole('button', { name: '当前组织，点击切换' }).click();
+  await page.locator('.org-switcher__row--current').getByRole('button', { name: /^组织名册/ }).click();
+  await SHELL_PAGE(page, 'org').waitFor();
+  if (tab === undefined) return;
   await page.getByRole('tablist', { name: '组织页签' }).locator(`[data-tab-id="${tab}"]`).click();
   await page.locator(`[data-org-section="${tab}"]`).waitFor();
 }
@@ -323,8 +327,7 @@ export async function runDevToolsBrowser(gui, { layer, apiDocs, live = false }) 
         page.locator('[data-dev-tools-toggle]').click().then(async () => {
           const back = page.getByRole('button', { name: /^(返回|返回对话)$/ });
           if (await back.count()) await back.first().click();
-          await page.getByRole('button', { name: '新建', exact: true }).click();
-          await page.getByRole('menu', { name: '新建' }).getByRole('menuitem', { name: /^通讯录/ }).click();
+          await openContacts(page);
         }),
       ]);
       assert.equal(next.status(), 200, "the main tab's next call still succeeds");

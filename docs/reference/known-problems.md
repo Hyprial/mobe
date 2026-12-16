@@ -297,6 +297,7 @@
 | KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 原组织双机可重开，回信仍待确认，部分组织名册不可用 |
 | KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，两种入口已通过双 Pi 复验 |
 | KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
+| KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -5005,6 +5006,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。未改动的 dev `943591e959`（47 个文件，741 通过）和 `2043b0a0e7`（增加协议准备测试，48 个文件，753 通过）均出现相同堆栈。`scheduler.py` 的 `_fire` 调用 `forwarding/supervisor.py` 的 `_scheduled_relaunch`，后者在 `_state_owner.call` 收到 `closed`。两版的监督器代码相同。警告归属的当前测试会变化。
 - 原规避与决定。保留线程警告，排查时核对定时器和监督器关闭堆栈，避免只按当时运行的测试定位。由转发监督器维护者另行验证关闭与已触发回调的顺序，协议准备阶段暂不改动重启或关闭逻辑。
 
+- 2026-12-16 夹具对照。在未修改的 dev `7591f82a6c` 和 `a8f4eed69e` 上，网络暴露及授权调用方测试各 316 passed、3 warnings。均在 `test_enforcement_faults.py` 的 `the-sidecar-answers-an-error` 用例期间记录上述定时器警告，另两条为依赖弃用警告。本次影响限于测试警告，生产影响仍待核实。
+- 夹具与决定。`tests/daemon/service_grants/enforcement/wiring/_app.py:196` 先关转发监督器再停维护调度器，生产 `src/mobe/core/app/application/shutdown.py:514,786` 顺序相反。在 `a8f4eed69e` 上仅把夹具改为先等待调度器退出，再关监督器，同一组 17 个文件仍为 316 passed、3 warnings，定时器堆栈相同。未证明警告由该夹具引起，暂无已验证的规避办法。保留原顺序和警告，由转发监督器维护者继续核对回调来源及关闭时序。
+
 ## KP-447 GUI 会话转发测试偶发把后台 ping 当作最后一次业务调用
 
 - 决定：待测（2026-12-13）。新旧版本各单跑 5 次均通过，保留断言并记录调用时序；核实 2026-12-14
@@ -5206,3 +5210,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 依据。#1000 的 `ac30a163c1` 与 #997 的 `d1abc30400` 均复现。对照使用 #993 的 `d5f2beb401`，其产品、测试与 E2E runner 和 #991 前的 `c45ef8ac2b` 相同，同一断言也失败。在 #1000 上单独运行整个 `tests/integration/teleport` 得到 12 passed、1 failed。缺少探测记录的原因尚未确认。
 - 影响与规避。该用例为 FAIL。排查时分开核对迁移结果、启动拒绝和命令记录，不凭错误码推定执行过探测。没有已验证的规避办法。其他平台及真实 Magpie 服务的表现为 UNKNOWN。
 - 负责人。teleport 与模型网关维护者共同核对离线启动路径。
+
+## KP-466 排队批次的首次派发计数在 CI 中为 0
+
+- 决定（2026-12-16）。登记观察，原因 UNKNOWN。保留原断言和超时设置。
+- 现象。`tests/daemon/delivery/providers/test_batch_claim_lifecycle.py::test_running_turn_queued_batch_steer_then_successor[True-False]` 接收两条排队消息后，第 140 行的 `bridge.on_timer().harness_deliveries` 预期为 1，实际为 0。失败发生在调用 steer 之前。
+- 依据。#1018 的 CI 作业 `153219594288`，运行 `49736911727`，测试合并提交 `26bf89b`（基线 `c59869c9e5`，PR 头提交 `f87df19e5a`）。本地使用 `reference-abi` 时，基线和 PR 头提交的该用例均通过。
+- 影响。CI 的 pytest 分片 3 出现一次失败。尚无证据确认产品投递受影响。
+- 规避。暂无。若再次出现，保留派发记录，排查本次计数为 0 的原因。
+- 负责人。未分配。

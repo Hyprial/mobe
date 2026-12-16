@@ -217,6 +217,15 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await check();
         await back();
         await open('new', button('新建'));
+        await check();
+        await page.keyboard.press('Escape');
+        await open('services', button('服务'), [
+          'user.provider.list', 'network.modelGateway', 'network.exposures', 'service.list', 'service.grants',
+        ]);
+        await page.getByRole('tab', { name: '本机服务' }).waitFor();
+        await check();
+        await back();
+        await open('account', button('我的账号'));
         await open('contacts', page.getByRole('menuitem', { name: '通讯录' }), ['agent.list']);
         await page.locator('[data-contacts-group="agents"]').getByText(mixed, { exact: true }).waitFor();
         await page.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();

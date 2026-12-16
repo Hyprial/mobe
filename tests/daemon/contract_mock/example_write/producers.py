@@ -51,12 +51,6 @@ class WriteApp(_OrgFsBridgeMixin):
     def _require_orgfs_runtime(self):
         return self.runtime
 
-    def _capability_caller(self, params):
-        return "user:example"
-
-    def _enforce_org_context(self, caller):
-        assert caller == "user:example"
-
     def _orgfs_path_policy(self, params, method, trusted_origin):
         return operator_policy(self.root / "home", state_dir=self.runtime.state_dir)
 

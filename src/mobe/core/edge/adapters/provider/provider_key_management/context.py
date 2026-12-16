@@ -17,8 +17,7 @@
 # - Signing goes through the U1 Signer.signing_key gates; the default signer is
 #   disabled, so production refuses with USER_KEY_UNBOUND.
 # - resolve_agent takes one registry snapshot: a local agent by name, agent URI or
-#   a.<id> (a.<id> scans the local list). Foreign-owner agents (including any
-#   legacy pre-2026-11-21 host-invited row still on disk) are not local and
+#   a.<id> (a.<id> scans the local list). Foreign-owner agents
 #   resolve like a missing agent. With expectedAgent, a missing agent or a
 #   different (uri, createdAtMs) is AGENT_INCARNATION_MISMATCH; without it a missing
 #   agent is AGENT_NOT_FOUND.

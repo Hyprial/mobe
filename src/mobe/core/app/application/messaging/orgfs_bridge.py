@@ -430,8 +430,8 @@ class _OrgFsBridgeMixin:
                     {"method": method, "org": org, "use": replacement},
                 )
 
-        if method in _ORG_CONTEXT_READ_METHODS:
-            self._enforce_org_context(self._capability_caller(params))
+        if method in _ORG_CONTEXT_READ_METHODS and "sessionRef" in params:
+            self._fence_interactive_session(self._mcp_actor(params), params)
 
         def required(name: str) -> str:
             return _required_string(params.get(name), name)

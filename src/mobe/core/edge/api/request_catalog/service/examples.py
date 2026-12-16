@@ -3,14 +3,14 @@
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
 
-ENTRY = {"name": "subapi", "deviceId": "host", "remotePort": 8080, "protocol": "http",
+ENTRY = {"name": "magpie", "deviceId": "device-a", "remotePort": 8443, "protocol": "http",
          "localPort": 18080, "usage": None, "env": {}, "auth": "API key", "guide": "Use the local port."}
-ROW = {"name": "subapi", "deviceId": "host", "remotePort": 8080,
+ROW = {"name": "magpie", "deviceId": "device-a", "remotePort": 8443,
        "recordGeneration": 1, "localPort": 18080, "activeConnections": 0,
        "path": "unknown", "pathDetail": None, "observedAtMs": None,
        "lastDialState": "unknown", "lastDialMs": None, "lastError": None,
        "lastErrorAtMs": None, "state": "listening", "errorCode": None}
-REGISTRY = {"source": "discovery", "spaceId": None, "owner": None, "error": None}
+REGISTRY = {"source": "discovery", "spaceId": None, "owner": None, "error": None, "failed": False}
 
 
 def case(name, kind, params, result=None, error=None, reason=""):
@@ -20,8 +20,8 @@ def case(name, kind, params, result=None, error=None, reason=""):
 
 def examples(method, result, *, empty=None, domain=None):
     named = method != "service.list"
-    params = {"name": "subapi"} if named else {}
-    invalid = {} if named else {"name": "subapi"}
+    params = {"name": "magpie"} if named else {}
+    invalid = {} if named else {"name": "magpie"}
     cases = [case("success", "success", params, result=result),
              case("invalid-params", "invalid-params", invalid,
                   error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "service request is invalid"))]
@@ -34,20 +34,22 @@ def examples(method, result, *, empty=None, domain=None):
                           error=MethodExampleError(code, message)))
     return MethodExampleSet(method=method, cases=tuple(cases),
                             empty_not_applicable="A service is required for this result." if empty is None else "",
-                            domain_errors_not_applicable="Catalog failures are represented in registry.error." if domain is None else "")
+                            domain_errors_not_applicable="Catalog failures are represented by registry.failed." if domain is None else "")
 
 
+EXAMPLE_ORG = "group-12345678-1234-4234-8234-123456789abc"
 GRANT_ID = "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa"
 GRANT_VIEW = {
-    "org": "group-acme",
+    "org": EXAMPLE_ORG,
     "grantor": "alice",
     "schemaVersion": 1,
     "grantId": GRANT_ID,
     "service": {
         "deviceId": "device-a",
-        "port": 8447,
+        "port": 8443,
         "name": "magpie",
         "protocol": "http",
+        "kind": "model-gateway",
         "note": None,
     },
     "recipient": {"owner": "bob", "deviceId": "device-b"},
@@ -55,18 +57,20 @@ GRANT_VIEW = {
     "expiresAtMs": None,
     "revokedAtMs": None,
     "updatedAtMs": None,
-    "hasCredential": True,
+    "hasCredential": False,
     "effective": True,
 }
 
 
 SERVICE_EXAMPLES = (
-    examples("service.connect", {"service": ROW, "env": {}, "auth": "API key", "guide": "Use the local port."},
+    examples("service.connect", {"service": ROW, "safeGuide": "Use local port 18080 while the mapping is listening.",
+                                 "env": {}, "auth": "API key", "guide": "Use the local port."},
              domain=("missing", ipc_errors.SERVICE_NOT_REGISTERED, "service is not registered")),
-    examples("service.disconnect", {"name": "subapi", "removed": True},
-             empty={"name": "subapi", "removed": False},
-             domain=("subapi", ipc_errors.SERVICE_UNAVAILABLE, "service teardown failed")),
-    examples("service.guide", {"entry": ENTRY, "source": "discovery"},
+    examples("service.disconnect", {"name": "magpie", "removed": True},
+             empty={"name": "magpie", "removed": False},
+             domain=("magpie", ipc_errors.SERVICE_UNAVAILABLE, "service teardown failed")),
+    examples("service.guide", {"entry": ENTRY, "source": "discovery",
+                               "safeGuide": "Connect the service, then use the assigned local port."},
              domain=("missing", ipc_errors.SERVICE_NOT_REGISTERED, "service is not registered")),
     examples("service.list", {"services": [ROW], "registry": REGISTRY},
              empty={"services": [], "registry": REGISTRY}),
@@ -77,19 +81,24 @@ SERVICE_EXAMPLES = (
                 "success",
                 "success",
                 {
-                    "org": "group-acme",
-                    "port": 8447,
+                    "org": EXAMPLE_ORG,
+                    "port": 8443,
                     "device": "bob/device-b",
                     "name": "magpie",
                     "protocol": "http",
-                    "credential": {"entryId": "magpie", "fieldName": "API_KEY"},
                 },
                 result={"grant": GRANT_VIEW, "updated": False},
             ),
             case(
+                "renew",
+                "success",
+                {"org": EXAMPLE_ORG, "port": 8443, "device": "bob/device-b", "name": "magpie", "protocol": "http"},
+                result={"grant": {**GRANT_VIEW, "updatedAtMs": 1700000001000}, "updated": True},
+            ),
+            case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme", "port": 8447, "device": "@members", "extra": True},
+                {"org": EXAMPLE_ORG, "port": 8443, "device": "@members", "extra": True},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.grant params do not match the declared schema at <root>",
@@ -98,7 +107,7 @@ SERVICE_EXAMPLES = (
             case(
                 "domain-error",
                 "domain-error",
-                {"org": "group-acme", "port": 9999, "device": "bob/device-b"},
+                {"org": EXAMPLE_ORG, "port": 9999, "device": "bob/device-b"},
                 error=MethodExampleError(
                     ipc_errors.SERVICE_NOT_REGISTERED,
                     "port 9999 is not currently exposed on this device",
@@ -113,20 +122,20 @@ SERVICE_EXAMPLES = (
             case(
                 "success",
                 "success",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 result={"grantId": GRANT_ID, "revoked": True},
             ),
             case(
                 "empty",
                 "empty",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 result={"grantId": GRANT_ID, "revoked": False},
                 reason="Grant was already revoked or absent under caller.",
             ),
             case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme"},
+                {"org": EXAMPLE_ORG},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.revoke params do not match the declared schema at <root>",
@@ -135,7 +144,7 @@ SERVICE_EXAMPLES = (
             case(
                 "domain-error",
                 "domain-error",
-                {"org": "group-acme", "grantId": GRANT_ID},
+                {"org": EXAMPLE_ORG, "grantId": GRANT_ID},
                 error=MethodExampleError(
                     ipc_errors.SERVICE_NOT_AUTHORIZED,
                     "cannot revoke a service grant owned by another member",
@@ -149,19 +158,19 @@ SERVICE_EXAMPLES = (
             case(
                 "success",
                 "success",
-                {"org": "group-acme", "port": 8447},
+                {"org": EXAMPLE_ORG, "port": 8443},
                 result={
                     "granted": [GRANT_VIEW],
                     "received": [
                         {
                             **GRANT_VIEW,
-                            "keyStored": True,
-                            "entryId": "grant.nunjecumgxrxrzsi4yvtpumadcmx7cp6nqogk5jjsegiwbp2kmha",
+                            "keyStored": False,
+                            "entryId": None,
                             "connected": False,
                             "serviceName": "magpie",
                         }
                     ],
-                    "documentCount": {"group-acme": 1},
+                    "documentCount": {EXAMPLE_ORG: 1},
                     "documentLimit": 256,
                     "limitedGrantors": [],
                     "unreadableOrgs": [],
@@ -170,11 +179,11 @@ SERVICE_EXAMPLES = (
             case(
                 "empty",
                 "empty",
-                {"org": "group-acme"},
+                {"org": EXAMPLE_ORG},
                 result={
                     "granted": [],
                     "received": [],
-                    "documentCount": {"group-acme": 0},
+                    "documentCount": {EXAMPLE_ORG: 0},
                     "documentLimit": 256,
                     "limitedGrantors": [],
                     "unreadableOrgs": [],
@@ -184,7 +193,7 @@ SERVICE_EXAMPLES = (
             case(
                 "invalid-params",
                 "invalid-params",
-                {"org": "group-acme", "unknown": True},
+                {"org": EXAMPLE_ORG, "unknown": True},
                 error=MethodExampleError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service.grants params do not match the declared schema at <root>",

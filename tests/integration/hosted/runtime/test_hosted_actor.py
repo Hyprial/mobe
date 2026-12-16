@@ -60,7 +60,7 @@ def registry(tmp_path: Path, request: pytest.FixtureRequest):
 def foreign_record(*, owner: str = "source-owner", machine: str = "target-node") -> Agent:
     return Agent(
         actor="worker", owner=owner, machine=machine,
-        uri=f"agent:{owner}:{machine}:worker", hosted_by=None,
+        uri=f"agent:{owner}:{machine}:worker",
         created_at_ms=123,
     )
 
@@ -78,7 +78,7 @@ def seed_storage(registry: AgentRegistry, record: Agent) -> None:
 
 def test_explicit_migration_defaults_native_rows_to_null(registry: AgentRegistry) -> None:
     native = registry.get("native") or registry.create("native")
-    assert native.hosted_by is None
+    assert {"hosted", "hostedBy"}.isdisjoint(native.to_json())
     with sqlite3.connect(registry.database) as db:
         columns = {row[1]: row for row in db.execute("PRAGMA table_info(agents)")}
         assert columns["hosted_by"][2] == "TEXT"
@@ -165,7 +165,7 @@ def test_save_rejects_incarnation_change(registry: AgentRegistry) -> None:
         with pytest.raises(AgentError, match="save cannot change an agent incarnation"):
             registry.save(stale)
     assert registry.require("worker") == current
-    assert registry.save(replace(current, cwd="/updated")).hosted_by is None
+    assert registry.save(replace(current, cwd="/updated")).cwd == "/updated"
 
 
 def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:
@@ -190,10 +190,7 @@ def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:
         registry.close()
 
 
-def test_hosting_authority_enum_enforced(registry: AgentRegistry) -> None:
-    with pytest.raises(RetiredHostingError) as refused:
-        replace(foreign_record(), hosted_by="agent-create")
-    assert refused.value.code == "INVALID_ARGUMENT"
+def test_retired_marker_cannot_be_set_on_new_rows(registry: AgentRegistry) -> None:
     registry.create("native-for-enum")
     with sqlite3.connect(registry.database) as db:
         with pytest.raises(sqlite3.IntegrityError):

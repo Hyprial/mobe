@@ -139,6 +139,9 @@ it('renders a sendable member chat and submits exactly one UID-only intent from 
   render(<Chat caps={caps} targetUri={PEER} />);
   const input = await screen.findByRole('textbox', { name: '发消息' });
   expect(screen.getByText('给 Member 发第一条消息。')).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Member · 私聊', selected: true })).toBeVisible();
+  expect(screen.getAllByRole('tab')).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: /新建对话/ })).toBeNull();
   expect(screen.queryByText('帮我整理今天的待办')).toBeNull();
   fireEvent.change(input, { target: { value: 'hello' } });
   fireEvent.click(screen.getByRole('button', { name: '发送' }));
