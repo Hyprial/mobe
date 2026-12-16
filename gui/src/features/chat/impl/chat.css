@@ -49,6 +49,38 @@
   overflow: hidden;
 }
 
+.chat-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-3) var(--ui-space-2);
+  font-size: var(--ui-text-sm);
+  color: var(--ui-ink-2);
+}
+
+.chat-tabs .ui-tabs {
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-height: 20dvh;
+  overflow-y: auto;
+}
+
+.chat-tabs .ui-tabs__tab {
+  max-width: 100%;
+  padding-inline: var(--ui-space-2);
+  min-height: var(--ui-control-height-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-tabs .ui-icon-button,
+.chat-tabs [role="note"] {
+  flex: none;
+}
+
 .chat-view__body {
   flex: 1;
   min-height: 0;

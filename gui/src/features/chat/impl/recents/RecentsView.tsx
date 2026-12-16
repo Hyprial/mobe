@@ -40,7 +40,7 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
     return (
       <div className="recents" data-recents="empty">
         <EmptyState title="还没有对话"
-          action={actions.onNew ? { label: '新对话', onClick: actions.onNew } : undefined} />
+          action={actions.onNew ? { label: '选择对话对象', onClick: actions.onNew } : undefined} />
       </div>
     );
   }

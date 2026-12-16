@@ -122,7 +122,7 @@ export async function inspectPopover(page, name, label, { unavailable = false, s
     const items = layer.getByRole('menuitem');
     if (signedOut) {
       await layer.getByRole('button', { name: '用户设置' }).waitFor();
-      assert.equal(await items.count(), 0);
+      assert.deepEqual(await items.allTextContents(), ['通讯录']);
     } else {
       const first = items.first();
       await first.and(layer.locator(':focus-visible')).describe(label + ' first menu item with keyboard focus').waitFor();

@@ -97,10 +97,10 @@ async function goHome(page) {
   await page.locator('.app-frame--home').waitFor({ timeout: 5_000 });
 }
 
-async function chooseFromNewMenu(page, entry) {
+async function chooseFromAccountMenu(page, entry) {
   await goHome(page);
-  await page.getByRole('button', { name: '新建', exact: true }).click({ timeout: 5_000 });
-  const menu = page.getByRole('menu', { name: '新建' });
+  await page.getByRole('button', { name: '我的账号', exact: true }).click({ timeout: 5_000 });
+  const menu = page.getByRole('menu', { name: '账号' });
   await menu.waitFor({ timeout: 5_000 });
   await menu.getByRole('menuitem', { name: new RegExp(`^${entry}`) }).click({ timeout: 5_000 });
   await menu.waitFor({ state: 'hidden', timeout: 5_000 });
@@ -111,7 +111,7 @@ function directoryAgent(page) {
 }
 
 async function openContacts(page) {
-  await chooseFromNewMenu(page, '通讯录');
+  await chooseFromAccountMenu(page, '通讯录');
   await onPage(page, 'contacts');
   await directoryAgent(page).waitFor({ timeout: 5_000 });
 }
