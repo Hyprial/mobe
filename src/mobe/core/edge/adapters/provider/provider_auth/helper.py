@@ -22,6 +22,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Callable, Mapping
 
+from mobe.kernel import find_npm_package_root
+
 HELPER_SCRIPT = Path(__file__).with_name("pi_device_login.mjs")
 
 
@@ -80,24 +82,15 @@ def announcement_from(record: dict[str, object]) -> DeviceCodeAnnouncement | Non
 
 
 def find_pi_package_root(command: tuple[str, ...]) -> Path | None:
-    """Resolve the pi install root from the worker's own pi binary.
+    """Resolve the worker's Pi executable without searching PATH."""
 
-    The binary is ``<root>/dist/bundle/cli.js`` (a symlink from PATH), so the
-    resolved path's grandparent's parent is the package root.  Using the
-    *worker's* command keeps the helper on the same pi build the workers run.
-    """
-
-    if not command:
+    if not command or not command[0]:
         return None
     try:
-        binary = Path(command[0]).resolve()
-    except OSError:
+        root = find_npm_package_root(Path(command[0]), "@earendil-works/pi-coding-agent")
+        return root if root is not None and (root / "dist" / "index.js").is_file() else None
+    except (OSError, ValueError):
         return None
-    # …/dist/bundle/cli.js → parents: bundle, dist, <root>
-    root = binary.parent.parent.parent
-    if not (root / "dist" / "index.js").exists():
-        return None
-    return root
 
 
 class DeviceLoginRunner:
