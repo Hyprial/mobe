@@ -47,8 +47,7 @@ raised as it is inside the wave loop.
 
 Decision (2026-12-16, tier 2 full suite).  When an attempt's own child, the
 pytest controller, exits with 0xC0000005 on Windows, the runner asks
-crash_event.py for the Application Error event of that exact PID (the value the
-launch call returned) inside the attempt's wall-clock window.  The budget is at
+crash_event.py for the Application Error event of the verified controller PID inside the attempt's wall-clock window.  The budget is at
 most FAULT_EVENT_BUDGET_SECONDS and never more than what is left of the wave and
 job deadlines.  The sanitized record (module basename, version, relative offset,
 or UNKNOWN with a fixed reason) must pass crash_event.is_valid_record, else it
@@ -473,11 +472,45 @@ def _fault_event_path(results: Path, shard_tag: int, wave_number: int, run_numbe
     return results / f"shard-{shard_tag}-wave-{wave_number}-run-{run_number}.fault-event.json"
 
 
+def _controller_pid(child: Any, ledger: Path, ended_wall: float) -> int | None:
+    """A Windows venv launcher may wait for a separate Python controller.
+
+    Only trust a controller recorded in this attempt whose PID or direct
+    parent matches the process launched by the wave runner. Before pytest
+    configuration, the only available observation is the launch PID.
+    """
+    launched = getattr(child, "pid", None)
+    started = getattr(child, "started_wall", None)
+    if type(launched) is not int or launched <= 0:
+        return None
+    try:
+        with (ledger / "shutdown" / "controller.jsonl").open(encoding="utf-8") as stream:
+            record = json.loads(stream.readline(4096))
+    except FileNotFoundError:
+        return launched
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    pid, parent, wall = record.get("pid"), record.get("parent_pid"), record.get("wall")
+    if (
+        record.get("event") == "shutdown" and record.get("worker") == "controller"
+        and record.get("stage") == "controller-start"
+        and type(pid) is int and pid > 0 and type(parent) is int
+        and launched in (pid, parent)
+        and type(wall) in (int, float) and type(started) in (int, float)
+        and started <= wall <= ended_wall
+    ):
+        return pid
+    return None
+
+
 def _record_fault_event(
     child: Any,
     *,
     returncode: int,
     ended_wall: float,
+    ledger: Path,
     path: Path,
     wave_deadline: float,
     job_deadline: float,
@@ -487,7 +520,7 @@ def _record_fault_event(
     try:
         now = time.monotonic()
         record = crash_event.attribute_access_violation(
-            pid=getattr(child, "pid", None),
+            pid=_controller_pid(child, ledger, ended_wall),
             started_wall=getattr(child, "started_wall", None),
             ended_wall=ended_wall,
             budget_seconds=min(FAULT_EVENT_BUDGET_SECONDS, wave_deadline - now, job_deadline - now),
@@ -667,6 +700,7 @@ def _run_one(
         child,
         returncode=returncode,
         ended_wall=ended_wall,
+        ledger=ledger,
         path=fault_path,
         wave_deadline=wave_deadline,
         job_deadline=job_deadline,

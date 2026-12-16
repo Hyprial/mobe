@@ -44,10 +44,10 @@ def suite_args(tmp_path: Path, *, shard: int = 2) -> argparse.Namespace:
     )
 
 
-def test_posix_child_records_the_pid_it_launched(tmp_path: Path) -> None:
+def test_child_records_the_pid_it_launched(tmp_path: Path) -> None:
     before = time.time()
     child = run_waves_module._ManagedChild(
-        command=[sys.executable, "-c", "import os; print(os.getpid())"],
+        command=[sys.executable, "-c", "import os; print(os.getpid(), os.getppid())"],
         output=tmp_path / "child.log",
         env=dict(os.environ),
         cwd=tmp_path,
@@ -58,7 +58,19 @@ def test_posix_child_records_the_pid_it_launched(tmp_path: Path) -> None:
     child.close()
 
     assert child.returncode == 0
-    assert child.pid == int((tmp_path / "child.log").read_text(encoding="utf-8").strip())
+    pid, parent = map(int, (tmp_path / "child.log").read_text(encoding="utf-8").split())
+    if pid != child.pid:
+        assert sys.platform == "win32"
+        assert parent == child.pid
+    observed = time.time()
+    entry = {
+        "event": "shutdown", "stage": "controller-start", "worker": "controller",
+        "pid": pid, "parent_pid": parent, "wall": observed,
+    }
+    (tmp_path / "shutdown").mkdir()
+    record = tmp_path / "shutdown" / "controller.jsonl"
+    record.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    assert run_waves_module._controller_pid(child, tmp_path, observed) == pid
     assert before <= child.started_wall <= time.time()
 
 
@@ -404,3 +416,29 @@ def test_the_suite_workflow_uploads_the_results_directory_that_holds_the_records
     text = workflow.read_text(encoding="utf-8")
 
     assert text.count("${{ runner.temp }}/suite-results/") >= 4
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, 122),
+        ({"pid": 101, "parent_pid": 44}, 101),
+        ({"parent_pid": 44}, None),
+        ({"wall": 8}, None),
+        ({"wall": 16}, None),
+        ({"worker": "gw0"}, None),
+        ({"stage": "worker-cleanup"}, None),
+        ({"pid": True}, None),
+    ],
+)
+def test_controller_identity_is_bound_to_launch_and_attempt(tmp_path, changes, expected):
+    from types import SimpleNamespace
+
+    child = SimpleNamespace(pid=101, started_wall=10.0)
+    entry = {
+        "event": "shutdown", "stage": "controller-start", "worker": "controller",
+        "pid": 122, "parent_pid": 101, "wall": 11.0, **changes,
+    }
+    (tmp_path / "shutdown").mkdir()
+    record = tmp_path / "shutdown" / "controller.jsonl"
+    record.write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    assert run_waves_module._controller_pid(child, tmp_path, 14.0) == expected
