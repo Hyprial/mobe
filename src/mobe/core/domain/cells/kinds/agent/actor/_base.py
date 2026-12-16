@@ -306,7 +306,7 @@ class _RuntimeLaunchState:
                 context.actor, receipt, config_digest, secret_grants
             )
             self.contexts.move_to_end(token)
-        return replace(context, launch_token=token)
+        return replace(context, launch_token=token, home_receipt=receipt)
 
     def acquire_candidate(self, token: str) -> _RuntimeContextFence:
         with self.condition:

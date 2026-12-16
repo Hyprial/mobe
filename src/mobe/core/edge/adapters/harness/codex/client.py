@@ -18,7 +18,7 @@ from mobe.identity import (
 from mobe.identity import (
     AgentRuntimeContext,
 )
-from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri, parse_agent_uri
+from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
 from mobe.kernel import Logger
 
 from mobe.core.runtime.harness.protocol.common  import (
@@ -96,14 +96,14 @@ def _matches_runtime_actor(
         return context.actor == actor
     if (
         channel is None or not spec.member or not context.authority_prepared
-        or not context.launch_token or context.actor_name != spec.name
+        or not context.launch_token
         or spec.harness != context.harness or context.harness != "codex"
     ):
         return False
-    home = parse_agent_uri(context.actor)
-    if home is None or home[:2] != (spec.pinned_owner or channel.owner, channel.node_id):
+    owner = spec.pinned_owner or channel.owner
+    if not context.matches_registered_home(owner, channel.node_id, spec.name):
         return False
-    return actor == canonical_agent_uri(home[0], home[1], member_actor_uri(spec.name, spec.member))
+    return actor == canonical_agent_uri(owner, channel.node_id, member_actor_uri(spec.name, spec.member))
 
 
 class CodexAppServerClient(

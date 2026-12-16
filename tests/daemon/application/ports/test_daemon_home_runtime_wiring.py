@@ -166,29 +166,34 @@ def test_worker_channel_preserves_home_and_route(worker_factory, monkeypatch, ha
     assert channel.actor == expected
 
 
+@pytest.mark.parametrize("minting", [True, False], ids=["stable-id", "legacy-name"])
 @pytest.mark.parametrize("member", ["worker", "editor", "copy editor"])
-def test_codex_client_uses_the_selected_worker_and_its_owning_home(tmp_path, worker_factory, member):
+def test_codex_client_uses_the_selected_worker_and_its_owning_home(
+    tmp_path, worker_factory, member, minting, monkeypatch,
+):
     from dataclasses import replace
 
+    from mobe.core.domain.cells.kinds.agent import addressing
     from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
     from mobe.core.edge.adapters.harness.codex.native_env import CodexAgentHomeError
     from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
     from mobe.core.runtime.ports import ModelExecution
     from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
 
+    monkeypatch.setattr(addressing, "ID_FORM_MINTING", minting)
     app, factory = worker_factory
     source = tmp_path / "source"
     source.mkdir()
-    agent = app.agents.create(
-        "worker", config={"sources": [{"path": str(source), "required": True}], "discovery": "explicit-only"},
-    )
+    config = {"sources": [{"path": str(source), "required": True}], "discovery": "explicit-only"}
+    agent = app.agents.create("worker", config=config)
     spec = HarnessLaunchSpec(
         "codex", "worker", True, member=member, model="test/m1",
         model_binding={"bindingRef": "codex-test", "bindingRevision": 1},
     )
     channel = factory(spec)
     context = channel.runtime_context
-    assert context.actor == agent.uri
+    segment = agent.agent_id if minting else agent.actor
+    assert context.actor == agent.uri == canonical_agent_uri(app.owner, app.node_id, segment)
     assert context.entity_token == agent.entity_token
     assert context.authority_prepared and context.launch_token
     expected = agent.uri if member == agent.actor else canonical_agent_uri(
@@ -207,15 +212,32 @@ def test_codex_client_uses_the_selected_worker_and_its_owning_home(tmp_path, wor
     assert client._env["MOBE_WORKER_ACTOR"] == expected
     if member == agent.actor:
         return
+    sibling = app.agents.create("sibling", config=config)
+    sibling_context = factory(replace(spec, name=sibling.actor)).runtime_context
+    assert sibling_context.actor == sibling.uri != agent.uri
+    assert context.home_receipt is not None
+    assert context.home_receipt.actor == spec.name
+    assert "homeReceipt" not in context.public_projection()
     for rejected in (
+        replace(context, actor=sibling.uri),
+        sibling_context,
+        replace(context, home_receipt=sibling_context.home_receipt),
+        replace(context, entity_token=sibling.entity_token),
+        replace(context, actor=sibling.uri, projection_receipt=replace(context.projection_receipt, actor=sibling.uri)),
+        replace(context, projection_receipt=replace(context.projection_receipt, actor=sibling.uri)),
         replace(context, authority_prepared=False),
         replace(context, launch_token=None),
         replace(context, harness="pi"),
-        replace(context, actor_name="other"),
+        replace(context, home_receipt=None),
+        replace(context, home_receipt=replace(context.home_receipt, actor="other")),
+        replace(context, home_receipt=replace(context.home_receipt, status="revoked")),
+        replace(context, home_resource_token="replaced"),
+        replace(context, roots=replace(context.roots, session_root=tmp_path / "other")),
+        replace(context, roots=replace(context.roots, native_root=tmp_path / "other")),
         replace(context, actor=canonical_agent_uri("other", app.node_id, "worker")),
         replace(context, actor=canonical_agent_uri(app.owner, "other", "worker")),
     ):
-        with pytest.raises(CodexAgentHomeError):
+        with pytest.raises(CodexAgentHomeError, match="context actor does not match"):
             CodexAppServerClient(
                 spec, worker_channel=replace(channel, runtime_context=rejected),
                 complete_launch=replace(launch, runtime_context=rejected),
