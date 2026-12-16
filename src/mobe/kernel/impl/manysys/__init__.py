@@ -85,6 +85,7 @@ from mobe.kernel.impl.manysys.interface import (
     terminate_process_tree as terminate_process_tree,
     unlink_directory_link as unlink_directory_link,
     unlock as unlock,
+    output_pipe_closed as output_pipe_closed,
     windows_process_identity as windows_process_identity,
     windows_process_image_path as windows_process_image_path,
     write_private_file_atomic as write_private_file_atomic,
