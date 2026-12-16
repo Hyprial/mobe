@@ -36,6 +36,7 @@ Decision notes:
 """
 
 from __future__ import annotations
+from dataclasses import replace
 import json
 import time
 from typing import Any
@@ -47,6 +48,8 @@ from mobe.kernel import (
     ipc_errors,
     is_device_id_segment,
     is_group_id_segment,
+    member_actor_parts,
+    parse_agent_uri,
     reply_message_id,
 )
 from mobe.core.domain.messaging.inbox import (
@@ -81,6 +84,46 @@ from mobe.core.app.application.messaging.delivery.sends import (
 class _MessageReplyMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _entry_reply_address(self, actor: str) -> str | None:
+        """Return the registered Agent for a supervised turn, preserving other sessions."""
+        address = parse_agent_uri(actor)
+        if address is None:
+            return None
+        member = member_actor_parts(address[2])
+        if member is None:
+            if getattr(self, "_cell_actor_registry", None) is None:
+                return None
+            agent = self.agents.get(actor)
+            if agent is None or agent.uri != actor:
+                return None
+            if self._harness_entry_member(agent) != actor:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+            return None if actor in self._interactive_member_actors() else actor
+        name, _ = member
+        agent = self.agents.get(name)
+        if (
+            agent is None
+            or (agent.owner, agent.machine, agent.actor) != (*address[:2], name)
+            or self._harness_consumer_read_keys(name) != (agent.uri, actor)
+        ):
+            raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+        return agent.uri
+
+    def _check_entry_conversation(self, original: InboxMessage) -> None:
+        """A dispatched question also admits earlier questions in its exact conversation."""
+        active = self._harnesses.pending_result_delivery_ids()
+        if original.message_id in active:
+            return
+        if original.conversation_id and any(
+            item.message_id in active
+            and item.sender == original.sender
+            and item.conversation_id == original.conversation_id
+            and item.thread_id == original.thread_id
+            for item in self._inbox.pending_messages(original.recipient)
+        ):
+            return
+        raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+
     def _ipc_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
         caller = self._authenticated_message_caller(
             params,
@@ -114,10 +157,13 @@ class _MessageReplyMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "mentions must be an array of member ids",
             )
-        original_key = actor
+        entry_address = self._entry_reply_address(actor) if caller.via == "session" else None
+        if entry_address is not None:
+            caller = replace(caller, sender=entry_address)
+        original_key = entry_address or actor
         original = None
         original_is_pending = True
-        consumer_keys = self._message_consumer_keys(params, actor=actor)
+        consumer_keys = self._message_consumer_keys(params, actor=original_key)
         for key in consumer_keys:
             original = next(
                 (
@@ -168,6 +214,11 @@ class _MessageReplyMixin:
             original = retained
             original_key = retained.recipient
             original_is_pending = False
+        if entry_address is not None:
+            self._check_entry_conversation(original)
+            self._fence_live_principal_session(actor, params)
+            if self._entry_reply_address(actor) != original.recipient:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
         if is_group_id_segment(original.conversation_id):
             from ..groups.messages import group_reply_answer, reply_in_group
 
