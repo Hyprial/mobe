@@ -813,3 +813,25 @@ daemon rejects an HTTP write if any matching active grant has a credential
 or a note. It returns `SERVICE_NOT_AUTHORIZED` with
 `data: {"manageFrom":"cli"}`. The existing record stays unchanged.
 An explicit CLI renewal still replaces the complete grant.
+
+<a id="group-conversations"></a>
+## Conversations inside one group
+
+The original group conversation ID is the stable `groupId`. An owner creates
+a conversation with `conversations.group.create` using `groupId`, `title` and
+`idempotencyKey`. Reusing a key in the group returns the same conversation.
+A different title with that key is refused. A member can call
+`conversations.group.list` with the root ID to see the root first and the
+associated conversations after it. Equal titles do not establish identity.
+
+Use `conversationId` for posting, replies, history and read positions. The
+root document remains the only authority for membership, including removal.
+Only the root accepts membership changes. Group heads and `conversations.get`
+carry both IDs. The underlying message IDs and mention rules stay the same.
+
+`conversations.unread.list` accepts group conversation IDs, omits groups
+unavailable to the caller and defaults to all their groups. A read through
+`conversations.read.mark` uses the same viewer state as `feed.blocks.read`.
+Marking a message from another conversation is refused with
+`MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
+return the existing declared-only refusal.

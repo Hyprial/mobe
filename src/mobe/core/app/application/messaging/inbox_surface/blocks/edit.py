@@ -92,7 +92,7 @@ def mark_session_block(
 
     def mark(values: dict[str, str]) -> None:
         if is_group_id_segment(conversation_id):
-            _, state = fold_group_values(conversation_id, values, ctx.group_entries)
+            _, state = fold_group_values(conversation_id, values, ctx.group_entries, app=app)
             if state.member(author) is None:
                 raise SessionBlockPermissionError("the writer has left the conversation")
         values.setdefault(edit_key(block_id), marker)
@@ -133,7 +133,7 @@ def _edit(
         def apply_edit(values: dict[str, str]) -> None:
             chosen[0] = None
             if is_group:
-                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries)
+                live_entries, live_state = fold_group_values(conversation_id, values, ctx.group_entries, app=app)
                 if live_state.member(str(caller_id)) is None:
                     raise not_member(conversation_id)
                 live_entry = next(

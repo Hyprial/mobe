@@ -118,6 +118,7 @@ _LATE_REVIEWER = _member(REVIEWER_ID, "reviewer", _ADDED_AT_MS, address=REVIEWER
 _GROUP = {
     "ok": True,
     "conversationId": GROUP_ID,
+    "groupId": GROUP_ID,
     "kind": "group",
     "title": TITLE,
     "createdBy": OPERATOR,
@@ -128,6 +129,7 @@ GROUP_HEAD = {
     "kind": "group",
     "conversationId": GROUP_ID,
     "legacyConversationId": GROUP_ID,
+    "groupId": GROUP_ID,
     "title": TITLE,
     "memberCount": 3,
     "lastMessageAtMs": _ANSWERED_AT_MS,
@@ -204,7 +206,37 @@ GROUP_POST_EXAMPLES = MethodExampleSet(
     empty_not_applicable="a post writes one entry or is refused",
 )
 
+_CHILD = {**_GROUP, "conversationId": "g." + "b" * 26,
+          "title": "planning", "createdAtMs": CREATED_AT_MS + 5000}
+_GROUP_CREATE = {"groupId": GROUP_ID, "title": "planning", "idempotencyKey": _key("planning")}
+
+
+def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> MethodExampleSet:
+    return MethodExampleSet(
+        method=method,
+        cases=(
+            MethodExample(name="planning", kind="success", description="Planning in the release group",
+                          params=params, result=result),
+            MethodExample(name="missing-group", kind="invalid-params", description="groupId is required",
+                          params={k: v for k, v in params.items() if k != "groupId"},
+                          error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "groupId is required")),
+            MethodExample(name="unknown-group", kind="domain-error", description="No such group",
+                          params={**params, "groupId": _UNKNOWN_GROUP},
+                          error=MethodExampleError(ipc_errors.CONVERSATION_NOT_FOUND,
+                                                   "no such group conversation",
+                                                   {"conversationId": _UNKNOWN_GROUP})),
+        ),
+        empty_not_applicable="An existing group always has a root conversation.",
+    )
+
+
 GROUP_EXAMPLES = (
+    _associated("conversations.group.create", _GROUP_CREATE, _CHILD),
+    _associated("conversations.group.list", {"groupId": GROUP_ID}, {
+        "ok": True, "groupId": GROUP_ID,
+        "conversations": [{k: item[k] for k in ("groupId", "conversationId", "title", "createdBy", "createdAtMs")}
+                          for item in (_GROUP, _CHILD)],
+    }),
     MethodExampleSet(
         method="conversations.create",
         cases=(

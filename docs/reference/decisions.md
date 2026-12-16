@@ -125,3 +125,4 @@
 | <a id="d-service-sharing-http"></a>GUI 服务共享由 daemon 校验本机模型网关，HTTP 过滤仅供 IPC 的结果字段 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#service-sharing-http) · #1023–#1032 | 生效中 | 服务授权、转发与 GUI | 沿用设备或全员授权，检查运行时及契约示例脱敏 |
 | <a id="d-grant-http-renewal"></a>HTTP 更新碰到含凭据或备注的现有授权时拒绝并提示从 CLI 管理 | 2026-12-16 | [服务共享契约](../../contract/daemon-request/README.md#service-sharing-http) · #1025 | 生效中 | service.grant | 拒绝发生在重复授权清理和写入之前。保留 CLI 整条替换语义 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |

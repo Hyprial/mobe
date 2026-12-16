@@ -78,7 +78,7 @@ from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from . import _HTTP, _IDENTITY, CALLER_ERRORS
 from .blocks import BLOCK_NOT_FOUND_ERROR
-from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, TAGS
+from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, ROOT_GROUP_ID, TAGS
 
 JsonObject = dict[str, Any]
 
@@ -351,7 +351,39 @@ def conversations_post(
     )
 
 
+def conversations_group_create(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app._ipc_group_request("conversations.group.create", dict(params), _trusted_message_origin=trusted_message_origin)
+
+
+def conversations_group_list(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app._ipc_group_request("conversations.group.list", dict(params), _trusted_message_origin=trusted_message_origin)
+
+
+_SUMMARY_FIELDS = ("groupId", "conversationId", "title", "createdBy", "createdAtMs")
+CONVERSATIONS_GROUP_CREATE_SPEC = _spec(
+    "conversations.group.create",
+    _params(["groupId", "title", "idempotencyKey"], groupId=ROOT_GROUP_ID,
+            title={**_STRING, "maxLength": 200},
+            idempotencyKey={**_KEY, "description": "Scoped to groupId. Reuse with a different title is invalid."}),
+    _GROUP_RESULT, (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNAVAILABLE), mutates=True,
+)
+CONVERSATIONS_GROUP_LIST_SPEC = _spec(
+    "conversations.group.list", _params(["groupId"], groupId=ROOT_GROUP_ID),
+    _data(ok={"const": True}, groupId=ROOT_GROUP_ID, conversations={
+        "type": "array", "minItems": 1, "description": "Root first, then associated conversations by id.",
+        "items": _data(**{key: GROUP_PROPERTIES[key] for key in _SUMMARY_FIELDS}),
+    }),
+    (_NOT_FOUND, _NOT_MEMBER, _UNAVAILABLE), mutates=False,
+)
+
+
 GROUP_BINDINGS = (
+    (CONVERSATIONS_GROUP_CREATE_SPEC, conversations_group_create),
+    (CONVERSATIONS_GROUP_LIST_SPEC, conversations_group_list),
     (CONVERSATIONS_CREATE_SPEC, conversations_create),
     (CONVERSATIONS_GET_SPEC, conversations_get),
     (CONVERSATIONS_MEMBERS_ADD_SPEC, conversations_members_add),

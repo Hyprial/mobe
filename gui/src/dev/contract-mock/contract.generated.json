@@ -7397,6 +7397,7 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "createdAtMs": 1790000120000,
             "createdBy": "user:alice",
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "kind": "group",
             "members": [
               {
@@ -7631,6 +7632,7 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "createdAtMs": 1790000120000,
             "createdBy": "user:alice",
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "kind": "group",
             "members": [
               {
@@ -7693,6 +7695,226 @@
           "name": "unknown-group",
           "params": {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        }
+      ]
+    },
+    "conversations.group.create": {
+      "path": "/daemon/request/conversations.group.create",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-planning",
+            "title": "planning"
+          },
+          {
+            "groupId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "idempotencyKey": "example-planning",
+            "title": "planning"
+          }
+        ],
+        "properties": {
+          "groupId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "description": "Scoped to groupId. Reuse with a different title is invalid.",
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId",
+          "title",
+          "idempotencyKey"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "groupId",
+        "title"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "An existing group always has a root conversation."
+      },
+      "examples": [
+        {
+          "description": "Planning in the release group",
+          "kind": "success",
+          "name": "planning",
+          "params": {
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-planning",
+            "title": "planning"
+          },
+          "result": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "createdAtMs": 1790000125000,
+            "createdBy": "user:alice",
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "kind": "group",
+            "members": [
+              {
+                "addedBy": "user:alice",
+                "canPublish": true,
+                "displayName": "alice",
+                "joinedAtMs": 1790000120000,
+                "kind": "user",
+                "manager": true,
+                "memberId": "user:alice"
+              },
+              {
+                "addedBy": "user:alice",
+                "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
+                "displayName": "worker",
+                "joinedAtMs": 1790000120001,
+                "kind": "agent",
+                "manager": false,
+                "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "addedBy": "user:alice",
+                "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+                "canPublish": false,
+                "displayName": "reviewer",
+                "joinedAtMs": 1790000120002,
+                "kind": "agent",
+                "manager": false,
+                "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "ok": true,
+            "title": "planning"
+          }
+        },
+        {
+          "description": "groupId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "groupId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-group",
+          "params": {
+            "idempotencyKey": "example-planning",
+            "title": "planning"
+          }
+        },
+        {
+          "description": "No such group",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no such group conversation"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "groupId": "g.unknowngroupaaaaaaaaaaaaaa",
+            "idempotencyKey": "example-planning",
+            "title": "planning"
+          }
+        }
+      ]
+    },
+    "conversations.group.list": {
+      "path": "/daemon/request/conversations.group.list",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "groupId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        ],
+        "properties": {
+          "groupId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "groupId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "groupId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "An existing group always has a root conversation."
+      },
+      "examples": [
+        {
+          "description": "Planning in the release group",
+          "kind": "success",
+          "name": "planning",
+          "params": {
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "conversations": [
+              {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "createdAtMs": 1790000120000,
+                "createdBy": "user:alice",
+                "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "title": "release"
+              },
+              {
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "createdAtMs": 1790000125000,
+                "createdBy": "user:alice",
+                "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "title": "planning"
+              }
+            ],
+            "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "ok": true
+          }
+        },
+        {
+          "description": "groupId is required",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "groupId is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-group",
+          "params": {}
+        },
+        {
+          "description": "No such group",
+          "error": {
+            "code": "CONVERSATION_NOT_FOUND",
+            "data": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "message": "no such group conversation"
+          },
+          "kind": "domain-error",
+          "name": "unknown-group",
+          "params": {
+            "groupId": "g.unknowngroupaaaaaaaaaaaaaa"
           }
         }
       ]
@@ -8320,6 +8542,7 @@
             "conversations": [
               {
                 "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
                 "kind": "group",
                 "lastMessageAtMs": 1790000300000,
                 "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -8369,6 +8592,7 @@
             "conversations": [
               {
                 "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
                 "kind": "group",
                 "lastMessageAtMs": 1790000300000,
                 "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -9286,14 +9510,14 @@
         "examples": [
           {
             "conversationIds": [
-              "g.5nwm5tv7i6fkxiryphjufinzvu",
-              "c.conversationoneaaaaaaaaaaa"
+              "g.5nwm5tv7i6fkxiryphjufinzvu"
             ]
           },
           {}
         ],
         "properties": {
           "conversationIds": {
+            "description": "Group conversations only. Omit for all groups. Direct ids are unsupported.",
             "items": {
               "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
               "pattern": "^[cg]\\.[a-z2-7]{26}$",
@@ -9315,13 +9539,12 @@
       },
       "examples": [
         {
-          "description": "worker's answer in the group is unread; the direct conversation is read",
+          "description": "the latest group reply is unread",
           "kind": "success",
-          "name": "group-and-direct",
+          "name": "group",
           "params": {
             "conversationIds": [
-              "g.5nwm5tv7i6fkxiryphjufinzvu",
-              "c.conversationoneaaaaaaaaaaa"
+              "g.5nwm5tv7i6fkxiryphjufinzvu"
             ]
           },
           "result": {
@@ -9336,12 +9559,6 @@
                   "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
                 },
                 "unreadCount": 1
-              },
-              {
-                "conversationId": "c.conversationoneaaaaaaaaaaa",
-                "lastReadMessageId": "msg-conversation-1-reply",
-                "preview": null,
-                "unreadCount": 0
               }
             ]
           }

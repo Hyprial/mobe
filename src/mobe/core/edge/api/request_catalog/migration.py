@@ -89,6 +89,8 @@ MIGRATED_METHODS = frozenset(
         'conversations.history',
         'conversations.list',
         'conversations.create',
+        'conversations.group.create',
+        'conversations.group.list',
         'conversations.get',
         'conversations.members.add',
         'conversations.members.remove',

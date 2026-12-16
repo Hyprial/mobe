@@ -4206,6 +4206,7 @@
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "createdAtMs": 1790000120000,
      "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "kind": "group",
      "members": [
       {
@@ -4372,6 +4373,7 @@
      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "createdAtMs": 1790000120000,
      "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
      "kind": "group",
      "members": [
       {
@@ -4434,6 +4436,143 @@
     "name": "unknown-group",
     "params": {
      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+    }
+   }
+  ],
+  "conversations.group.create": [
+   {
+    "description": "Planning in the release group",
+    "kind": "success",
+    "name": "planning",
+    "params": {
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    },
+    "result": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "createdAtMs": 1790000125000,
+     "createdBy": "user:alice",
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "kind": "group",
+     "members": [
+      {
+       "addedBy": "user:alice",
+       "canPublish": true,
+       "displayName": "alice",
+       "joinedAtMs": 1790000120000,
+       "kind": "user",
+       "manager": true,
+       "memberId": "user:alice"
+      },
+      {
+       "addedBy": "user:alice",
+       "address": "agent:alice:node:a.workeraaaaaaaaaaaaaaaaaaaa",
+       "canPublish": false,
+       "displayName": "worker",
+       "joinedAtMs": 1790000120001,
+       "kind": "agent",
+       "manager": false,
+       "memberId": "a.workeraaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+       "addedBy": "user:alice",
+       "address": "agent:alice:node:a.revieweraaaaaaaaaaaaaaaaaa",
+       "canPublish": false,
+       "displayName": "reviewer",
+       "joinedAtMs": 1790000120002,
+       "kind": "agent",
+       "manager": false,
+       "memberId": "a.revieweraaaaaaaaaaaaaaaaaa"
+      }
+     ],
+     "ok": true,
+     "title": "planning"
+    }
+   },
+   {
+    "description": "groupId is required",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "groupId is required"
+    },
+    "kind": "invalid-params",
+    "name": "missing-group",
+    "params": {
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    }
+   },
+   {
+    "description": "No such group",
+    "error": {
+     "code": "CONVERSATION_NOT_FOUND",
+     "data": {
+      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+     },
+     "message": "no such group conversation"
+    },
+    "kind": "domain-error",
+    "name": "unknown-group",
+    "params": {
+     "groupId": "g.unknowngroupaaaaaaaaaaaaaa",
+     "idempotencyKey": "example-planning",
+     "title": "planning"
+    }
+   }
+  ],
+  "conversations.group.list": [
+   {
+    "description": "Planning in the release group",
+    "kind": "success",
+    "name": "planning",
+    "params": {
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    },
+    "result": {
+     "conversations": [
+      {
+       "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "createdAtMs": 1790000120000,
+       "createdBy": "user:alice",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "title": "release"
+      },
+      {
+       "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "createdAtMs": 1790000125000,
+       "createdBy": "user:alice",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "title": "planning"
+      }
+     ],
+     "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "ok": true
+    }
+   },
+   {
+    "description": "groupId is required",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "groupId is required"
+    },
+    "kind": "invalid-params",
+    "name": "missing-group",
+    "params": {}
+   },
+   {
+    "description": "No such group",
+    "error": {
+     "code": "CONVERSATION_NOT_FOUND",
+     "data": {
+      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+     },
+     "message": "no such group conversation"
+    },
+    "kind": "domain-error",
+    "name": "unknown-group",
+    "params": {
+     "groupId": "g.unknowngroupaaaaaaaaaaaaaa"
     }
    }
   ],
@@ -4944,6 +5083,7 @@
      "conversations": [
       {
        "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
        "kind": "group",
        "lastMessageAtMs": 1790000300000,
        "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -4993,6 +5133,7 @@
      "conversations": [
       {
        "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+       "groupId": "g.5nwm5tv7i6fkxiryphjufinzvu",
        "kind": "group",
        "lastMessageAtMs": 1790000300000,
        "lastMessageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa",
@@ -5527,13 +5668,12 @@
   ],
   "conversations.unread.list": [
    {
-    "description": "worker's answer in the group is unread; the direct conversation is read",
+    "description": "the latest group reply is unread",
     "kind": "success",
-    "name": "group-and-direct",
+    "name": "group",
     "params": {
      "conversationIds": [
-      "g.5nwm5tv7i6fkxiryphjufinzvu",
-      "c.conversationoneaaaaaaaaaaa"
+      "g.5nwm5tv7i6fkxiryphjufinzvu"
      ]
     },
     "result": {
@@ -5548,12 +5688,6 @@
         "messageId": "e92ae14b-dccb-57c9-ae32-6ec373320caa"
        },
        "unreadCount": 1
-      },
-      {
-       "conversationId": "c.conversationoneaaaaaaaaaaa",
-       "lastReadMessageId": "msg-conversation-1-reply",
-       "preview": null,
-       "unreadCount": 0
       }
      ]
     }
@@ -38133,6 +38267,11 @@
       "minLength": 1,
       "type": "string"
      },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
      "kind": {
       "const": "group"
      },
@@ -38198,6 +38337,7 @@
     },
     "required": [
      "ok",
+     "groupId",
      "conversationId",
      "kind",
      "title",
@@ -38663,6 +38803,11 @@
       "minLength": 1,
       "type": "string"
      },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
      "kind": {
       "const": "group"
      },
@@ -38733,6 +38878,7 @@
     },
     "required": [
      "ok",
+     "groupId",
      "conversationId",
      "kind",
      "title",
@@ -38741,6 +38887,590 @@
      "members",
      "self",
      "canManageMembers"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator",
+    "bound-agent"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CONVERSATION_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "no readable chat space holds this group"
+    },
+    {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "the caller is not a current member of this group"
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the owner creates groups and manages their members"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.group.create",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "idempotencyKey": {
+      "description": "Scoped to groupId. Reuse with a different title is invalid.",
+      "minLength": 1,
+      "type": "string"
+     },
+     "onBehalfOf": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "title": {
+      "maxLength": 200,
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "groupId",
+     "title",
+     "idempotencyKey"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "conversationId": {
+      "description": "The group conversation: its g. id, also the id message.send takes.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "createdAtMs": {
+      "minimum": 0,
+      "type": "integer"
+     },
+     "createdBy": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "kind": {
+      "const": "group"
+     },
+     "members": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "addedBy": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "address": {
+         "description": "The agent's address when it was added: a routing hint only.",
+         "minLength": 1,
+         "type": "string"
+        },
+        "canPublish": {
+         "description": "Whether this member is on the conversation's publish whitelist.",
+         "type": "boolean"
+        },
+        "displayName": {
+         "type": "string"
+        },
+        "joinedAtMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "kind": {
+         "enum": [
+          "user",
+          "agent"
+         ]
+        },
+        "manager": {
+         "description": "Whether this member may add and remove members.",
+         "type": "boolean"
+        },
+        "memberId": {
+         "description": "user:<owner> for the owner, a.<id> for an agent.",
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "memberId",
+        "kind",
+        "displayName",
+        "manager",
+        "joinedAtMs",
+        "addedBy"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "ok": {
+      "const": true
+     },
+     "title": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "groupId",
+     "conversationId",
+     "kind",
+     "title",
+     "createdBy",
+     "createdAtMs",
+     "members"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator",
+    "bound-agent"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CONVERSATION_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "no readable chat space holds this group"
+    },
+    {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "conversationId": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "conversationId"
+      ],
+      "type": "object"
+     },
+     "description": "the caller is not a current member of this group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "conversations.group.list",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "onBehalfOf": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     }
+    },
+    "required": [
+     "groupId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "conversations": {
+      "description": "Root first, then associated conversations by id.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "conversationId": {
+         "description": "The group conversation: its g. id, also the id message.send takes.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "createdAtMs": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "createdBy": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "groupId": {
+         "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "title": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "conversationId",
+        "createdAtMs",
+        "createdBy",
+        "groupId",
+        "title"
+       ],
+       "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+     },
+     "groupId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "ok": {
+      "const": true
+     }
+    },
+    "required": [
+     "conversations",
+     "groupId",
+     "ok"
     ],
     "type": "object"
    },
@@ -39475,6 +40205,11 @@
            "pattern": "^g\\.[a-z2-7]{26}$",
            "type": "string"
           },
+          "groupId": {
+           "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+           "pattern": "^g\\.[a-z2-7]{26}$",
+           "type": "string"
+          },
           "kind": {
            "const": "group"
           },
@@ -39512,6 +40247,7 @@
          },
          "required": [
           "kind",
+          "groupId",
           "conversationId",
           "legacyConversationId",
           "title",
@@ -41542,6 +42278,7 @@
       "x-mobe-http-forbidden": true
      },
      "conversationIds": {
+      "description": "Group conversations only. Omit for all groups. Direct ids are unsupported.",
       "items": {
        "description": "A direct conversation cell id (c.) or a group conversation id (g.).",
        "pattern": "^[cg]\\.[a-z2-7]{26}$",
