@@ -27,6 +27,8 @@ def service(golden_daemon, monkeypatch):
 
     def receive(message):
         delivered.append(message)
+        boot.app._inbox.receive(message)
+        boot.app._inbox.fetch_pending(message.recipient)
         return True
 
     monkeypatch.setattr(boot.app, "_local_delivery", SimpleNamespace(deliver=receive), raising=False)
@@ -164,3 +166,67 @@ def test_unconfirmed_admission_uses_registered_transient_error(service, monkeypa
         invoke()
     assert caught.value.code == ipc_errors.DAEMON_UNAVAILABLE
     assert not service.first.local().read_status(service.root).state.member("user:guest")
+
+
+@pytest.mark.parametrize("case", ["unread", "settled", "forged", "wrong-root"])
+def test_admission_requires_the_outstanding_original(service, case):
+    from dataclasses import replace
+
+    s = service
+    s.apply()
+    s.boot.app._local_delivery.deliver = lambda msg: s.delivered.append(msg) or True
+    s.review("approve")
+    inbox = s.boot.app._inbox
+    msg, = s.delivered
+    if case == "forged":
+        msg = replace(msg, payload=b'{"message":"another request"}')
+    inbox.receive(msg)
+    if case != "unread":
+        inbox.fetch_pending(msg.recipient)
+    if case == "settled":
+        inbox.ack(msg.recipient, KEY)
+    root = s.boot.create(["alpha"], title="other", key="other")["conversationId"] if case == "wrong-root" else s.root
+    with pytest.raises(DaemonRequestError):
+        s.boot.call(ADD, "alpha", conversationId=root, member="application:" + KEY, idempotencyKey=KEY)
+    assert s.review()[0]["state"] == "approved"
+
+
+@pytest.mark.anyio
+async def test_managed_tool_consumes_only_this_fetched_application(service):
+    from mcp.client._memory import InMemoryTransport
+    from mcp.client.session import ClientSession
+
+    from mobe.core.edge.api.mcp import StatelessDaemonProxy, create_mcp_server
+    from tests.daemon.channels.mcp.contracts.test_mcp_delegate_removed import RecordingBridge, RecordingBridgeFactory
+
+    s = service
+    s.apply()
+    s.review("approve")
+    msg, = s.delivered
+    assert b"harness_admit_member" in msg.payload
+    assert b"mobe message" not in msg.payload
+    bridge = RecordingBridge(s.boot.app)
+    server = create_mcp_server(
+        StatelessDaemonProxy(RecordingBridgeFactory(bridge)), actor=msg.recipient,
+        session_ref=s.boot.caller("alpha")["sessionRef"], workflow_tools=True,
+    )
+    async with (
+        InMemoryTransport(server) as (reader, writer),
+        ClientSession(reader, writer) as client,
+    ):
+        await client.initialize()
+        tool = "harness_admit_member"
+        schema = next(t.input_schema for t in (await client.list_tools()).tools if t.name == tool)
+        assert set(schema["properties"]) == {"messageId", "conversationId"}
+        params = {"messageId": KEY, "conversationId": s.root}
+        assert (await client.call_tool(tool, {**params, "messageId": "user:guest"})).is_error
+        assert not bridge.calls
+        assert (await client.call_tool(tool, {**params, "messageId": "b" * 32})).is_error
+        assert len(bridge.calls) == 1 and bridge.calls[0][0] == ADD and bridge.calls[0][1]
+        bridge.calls.clear()
+        assert s.review()[0]["state"] == "approved"
+        result = await client.call_tool(tool, params)
+        assert not result.is_error, (result.content, bridge.calls)
+        assert bridge.calls == [(ADD, None)]
+        assert s.review()[0]["state"] == "consumed"
+        assert (await client.call_tool(tool, params)).is_error

@@ -896,7 +896,12 @@ lease and a limit of 700000 encoded bytes per snapshot.
   outcome is uncertain, read the list before any further action.
 * Only that Agent's bound session may submit `application:<request>` as
   the member argument of `conversations.members.add`. It names no arbitrary
-  beneficiary. The authority revalidates the requester, device and seat,
+  beneficiary. Managed MCP workers explicitly call `harness_admit_member`
+  with that exact `messageId` and root `conversationId`. The tool binds its
+  own session and returns the committed entry and conversation IDs. The
+  original delivery must be fetched, still pending and match the sealed
+  request. Read, reply and acknowledgement never execute admission.
+  The authority revalidates the requester, device and seat,
   root, unique title, membership and receptionist join. A change invalidates
   the grant. The interval starts at approval and excludes the 60-second end.
   Revocation and consumption serialize. A durable application record and

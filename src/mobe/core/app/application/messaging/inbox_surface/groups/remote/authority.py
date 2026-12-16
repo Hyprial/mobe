@@ -4,6 +4,7 @@ Only GroupChannel can supply an authenticated request. The canonical private
 message is released to its named receptionist after review. The group log is
 the commit witness: an interrupted transaction reconciles its deterministic
 entry before considering another execution. Never infer a route from an old DM.
+Execution requires the fetched and pending original delivery in the local inbox.
 """
 
 from __future__ import annotations
@@ -55,9 +56,9 @@ def _message(root, title, request, applicant, recipient, device, issued):
             or not isinstance(title, str) or not title.isprintable() or not 0 < len(title.strip()) <= 200
             or title.strip() != title or type(issued) is not int):
         raise ValueError("invalid group request")
-    command = f"mobe message group members add {root} application:{request} --json"
-    summary = "申请加入群聊。请使用当前接待会话执行单次批准的加人命令。"
-    text = f"{summary}\n群编号 {root}\n仅执行以下命令一次，不要改用管理员或其他账号。\n{command}"
+    summary = "群聊入群申请已预批。请先读取正文，再用 harness_admit_member 执行一次。"
+    text = (f"{summary}\nmessageId={request}\nconversationId={root}\n"
+            "只使用本次收件的这两个参数。不要使用命令行或提权。执行后再回复结果。")
     return InboxMessage(
         message_id=request, conversation_id="admission-" + request, sender=applicant, recipient=recipient,
         payload=_plain({"message": text}).encode(), intent="request", origin_node=device, summary=summary,
@@ -212,8 +213,15 @@ def execute(app, params, trusted_origin):
             pending, original, read, matches = _inspect(app, log, proof, row["issued"])
             if _plain(asdict(pending)) != row["profile"]:
                 raise PermissionError
+            inbox = app._inbox
+            current = next((msg for msg in inbox.pending_messages(proof.recipient)
+                            if msg.message_id == key), None)
+            if (current is None or not inbox.has_fetched(key)
+                    or current.idempotency_key != original.idempotency_key
+                    or current.created_at_ms != row["issued"]):
+                raise PermissionError
             grant = pending.review(pending.manager, revoke=False, at=row["decision"])
-            _, entry = admission.execute(app, {key: grant}, actor, proof, original, read, matches=matches, now=_now())
+            _, entry = admission.execute(app, {key: grant}, actor, proof, current, read, matches=matches, now=_now())
             after = requests._write_read(log, root, [entry])
             if dict(after.state.join_ids).get(grant.target) != entry.entry_id:
                 raise requests._unavailable()
