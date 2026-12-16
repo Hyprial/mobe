@@ -47,21 +47,25 @@ def _up(tmp_path: Path) -> dict[str, object]:
     }
 
 
-def test_controller_owns_v5_process_and_exact_map_lifecycle(tmp_path: Path) -> None:
+def test_controller_owns_v5_process_and_exact_map_lifecycle(tmp_path: Path, forwarding_slots) -> None:
     receipt = tmp_path / "receipt.jsonl"
     up = _up(tmp_path)
+    if forwarding_slots.initial_tcp_specs:
+        up["slots"] = list(forwarding_slots.initial_tcp_specs)
     controller = ForwardingSidecarController(
         (sys.executable, str(FIXTURE)),
         up,
         environ={"FAKE_FORWARD_RECEIPT": str(receipt)},
     )
-    slot = _slots(tmp_path)[0]
-    assert controller.status() == ((), {})
-    assert controller.map_peer("100.64.20.2", "tcPeerTwo", slot) == slot
-    assert controller.status() == (("100.64.20.2",), {"100.64.20.2": slot})
-    assert not hasattr(controller, 'allow')
-    controller.unmap_peer("100.64.20.2")
-    controller.close()
+    slot = (forwarding_slots.resolved_tcp_specs or _slots(tmp_path))[0]
+    try:
+        assert controller.status() == ((), {})
+        assert controller.map_peer("100.64.20.2", "tcPeerTwo", slot) == slot
+        assert controller.status() == (("100.64.20.2",), {"100.64.20.2": slot})
+        assert not hasattr(controller, 'allow')
+        controller.unmap_peer("100.64.20.2")
+    finally:
+        controller.close()
 
     commands = [json.loads(line) for line in receipt.read_text().splitlines()]
     assert commands[0] == up
