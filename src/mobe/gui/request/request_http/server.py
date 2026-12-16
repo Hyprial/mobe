@@ -832,7 +832,12 @@ class RequestHttpServer:
             )
         except Exception as error:  # classified below; never logs params
             return self._daemon_failure(error, route, request_id, name)
-        if _first_schema_error(route.result_schema, result) is not None:
+        invalid = False
+        if route.result_filter is not None:
+            invalid = _first_schema_error(route.ipc_result_schema, result) is not None
+            if not invalid:
+                result = route.result_filter(result)
+        if invalid or _first_schema_error(route.result_schema, result) is not None:
             failure = HttpFailure(
                 "INVALID_RESPONSE",
                 "daemon returned a result outside the declared schema",

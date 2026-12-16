@@ -109,6 +109,7 @@ from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     is_declared_error_code,
 )
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
+from mobe.kernel.impl.contracts.daemon.http_params.results import project_http_result
 from mobe.kernel.impl.contracts.daemon.method_spec import (
     HttpBinding,
     HttpIdentityMode,
@@ -506,6 +507,7 @@ __all__ = [
     "ExampleSpecError",
     "HttpBinding",
     "project_http_params_schema",
+    "project_http_result",
     "HttpIdentityMode",
     "IdentityBinding",
     "IdempotencySpec",
