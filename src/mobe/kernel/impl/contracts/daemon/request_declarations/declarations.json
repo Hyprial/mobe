@@ -18164,8 +18164,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -18885,8 +18884,7 @@
          },
          "hostedBy": {
           "enum": [
-           null,
-           "host-invite"
+           null
           ],
           "type": [
            "string",
@@ -19064,8 +19062,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -19974,8 +19971,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -21456,8 +21452,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -22160,8 +22155,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -23097,8 +23091,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",
@@ -24366,8 +24359,7 @@
         },
         "hostedBy": {
          "enum": [
-          null,
-          "host-invite"
+          null
          ],
          "type": [
           "string",
@@ -28169,8 +28161,7 @@
        },
        "hostedBy": {
         "enum": [
-         null,
-         "host-invite"
+         null
         ],
         "type": [
          "string",

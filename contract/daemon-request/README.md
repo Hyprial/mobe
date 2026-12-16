@@ -128,8 +128,8 @@ A missing HTTP reply remains an unknown outcome and is never automatically retri
 ### Agent directory and home census
 
 `agent.home-census` reports home and configuration facts for supported agents.
-The directory uses a null `hostedBy` for local agents and retains `host-invite`
-for existing guests. A row with a retired hosting authority stays on disk and
+Directory results have `hosted: false` and `hostedBy: null`. A row with a
+retired hosting authority stays on disk and
 reserves its name. It does not appear in the directory or census. A lookup
 through `agent.get` returns `AGENT_NOT_FOUND` and creating an agent over the
 reserved row returns `INVALID_ARGUMENT`. Other agents remain available.
