@@ -299,8 +299,9 @@ describe('the product org module’s availability rule', () => {
     );
     await screen.findByRole('button', { name: '去登录' });
     const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
-    await userEvent.setup().click(sidebar.getByRole('button', { name: '新建' }));
-    const menu = within(screen.getByRole('menu', { name: '新建' }));
+    expect(sidebar.queryByRole('button', { name: '服务' })).toBeNull();
+    await userEvent.setup().click(sidebar.getByRole('button', { name: '我的账号' }));
+    const menu = within(screen.getByRole('menu', { name: '账号' }));
     expect(menu.getByRole('menuitem', { name: /^通讯录/ })).toBeInTheDocument();
     expect(menu.queryByRole('menuitem', { name: /邀请成员/ })).toBeNull();
   });

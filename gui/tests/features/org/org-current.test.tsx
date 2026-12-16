@@ -77,6 +77,16 @@ describe('the organisation pill', () => {
 });
 
 describe('the organisation switcher', () => {
+  it('opens the selected roster for a member without granting management rights', async () => {
+    const { port } = listing(TREE);
+    await renderOrgShell(port);
+    const switcher = await openSwitcher();
+    const row = rowOf(switcher, 'group-acme-design');
+    fireEvent.click(within(row).getByRole('button', { name: /组织名册/ }));
+    await waitFor(() => expect(harnessRoute()).toMatchObject({ page: 'org', orgId: 'group-acme-design', tab: 'members' }));
+    expect(screen.queryByRole('heading', { name: '你所在的组织' })).toBeNull();
+  });
+
   it('lists the tree with role subtitles, marks the viewed row and offers manage to owners only', async () => {
     const { port } = listing(TREE);
     await renderOrgShell(port);

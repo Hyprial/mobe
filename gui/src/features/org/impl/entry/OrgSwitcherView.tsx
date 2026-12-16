@@ -8,14 +8,15 @@
  */
 import { useId, type CSSProperties } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button, TruncatedText } from '../../../../components/primitives';
+import { Button, IconButton, TruncatedText } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
 import type { OrgSwitcherRow } from './org-entry-view-model';
 import { useOrgSwitcher, type OrgEntryShell, type OrgSwitcherController } from './use-org-entry-controller';
 import './org-entry.css';
 
-function SwitcherRow({ row, onSelect, onManage }: {
+function SwitcherRow({ row, onSelect, onRoster, onManage }: {
   readonly row: OrgSwitcherRow;
+  readonly onRoster?: (orgId: string) => void;
   readonly onSelect: (orgId: string) => void;
   readonly onManage?: (orgId: string) => void;
 }) {
@@ -41,6 +42,7 @@ function SwitcherRow({ row, onSelect, onManage }: {
           <span className="org-switcher__role" id={subtitleId}>{row.roleLabel}</span>
         </span>
       </Button>
+      {onRoster && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
       {row.manageable && onManage ? (
         <Button variant="ghost" size="compact" aria-label={`管理 ${row.name}`} onClick={() => onManage(row.id)}>
           管理
@@ -61,13 +63,13 @@ export function OrgSwitcherView({ controller }: { readonly controller: OrgSwitch
     >
       <h2 className="org-switcher__heading">你所在的组织</h2>
       <ul className="org-switcher__list">
-        {rows.map((row) => <SwitcherRow key={row.id} row={row} onSelect={onSelect} onManage={onManage} />)}
+        {rows.map((row) => <SwitcherRow key={row.id} row={row} onSelect={onSelect} onRoster={controller.onRoster} onManage={onManage} />)}
       </ul>
     </PopoverFrame>
   );
 }
 
 /** The `org-switcher` popover wired to the shell. */
-export function OrgSwitcherScreen({ shell, manage }: { readonly shell: OrgEntryShell; readonly manage: boolean }) {
-  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage)} />;
+export function OrgSwitcherScreen({ shell, manage, roster }: { readonly shell: OrgEntryShell; readonly manage: boolean; readonly roster: boolean }) {
+  return <OrgSwitcherView controller={useOrgSwitcher(shell, manage, roster)} />;
 }

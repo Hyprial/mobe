@@ -226,16 +226,16 @@ describe('the recent list', () => {
     expect(calls.conversations).toBe(1);
   });
 
-  it('shows the empty state, and 新对话 only when the caller offers it', async () => {
+  it('shows the empty state, and 选择对话对象 only when the caller offers it', async () => {
     const { capabilities } = world();
     const empty: GuiCapabilities = { ...capabilities, messageRead: { ...capabilities.messageRead!,
       conversations: async () => ({ entries: [], nextCursor: null, recordAvailable: true }) } };
     const view = render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} />);
     expect(await screen.findByText('还没有对话')).toBeVisible();
-    expect(screen.queryByRole('button', { name: '新对话' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '选择对话对象' })).toBeNull();
     view.unmount();
     render(<ConnectedRecents capabilities={empty} selectedId={null} onOpen={vi.fn()} onNew={vi.fn()} />);
-    expect(await screen.findByRole('button', { name: '新对话' })).toBeVisible();
+    expect(await screen.findByRole('button', { name: '选择对话对象' })).toBeVisible();
   });
 
   it('renders nothing without the chat ports', () => {
