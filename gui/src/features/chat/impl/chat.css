@@ -540,4 +540,13 @@
   .chat-composer-float__input {
     flex-basis: 100%;
   }
+
+  .chat-composer-float__input:placeholder-shown {
+    min-height: calc(2lh + var(--ui-space-4));
+  }
+
+  .chat-composer-float__input::placeholder {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
