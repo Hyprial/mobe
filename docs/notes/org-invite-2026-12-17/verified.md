@@ -33,3 +33,10 @@
 - GUI 首批 5 项修前失败。追加限流、失败指引、错误步骤和链接回执检查后，三文件定向 67 项通过。运行 `gui/node_modules/.bin/vitest run --root gui tests/features/org/ tests/modules/dev04/org tests/daemon-request-host/app-composition.test.tsx tests/features/collaboration-guide/ tests/features/settings/contract-gap.test.ts --maxWorkers=2`，30 文件 396 项通过。两组数字有重叠。
 - `node --test --test-concurrency=1 gui/tests/acceptance/org/org-invite.acceptance.mjs` 在 daemon 和 contract-mock 两个驱动下共 4 项通过。覆盖未登录核验没有降级、兼容模式网络未就绪、成员服务夹具、契约应答。真实三设备验收另列于上表。
 - `npm --prefix gui run` 的 `typecheck`、`client:reference:check`、`verify:dev-product-parity`（400 个来源）、`build`、`verify:dev-browser-parity`（17 项）通过。共享组件为 `InviteDialog.tsx`、`OrgDialogView.tsx`，控制器为 `use-org-entry-controller.ts`，统一使用 `org-request-api.ts`。请求路径及模拟数据来源门通过。两份 daemon 声明检查与 `./contract/run-all.sh --isolated-only` 通过。完整仓库回归以 #1153 的运行记录为准。
+
+## 集成回归和修正
+
+- #1153 合入 #1155 后，运行 `49869409935` 的 pytest 第 2 片失败。用 `uv run --no-sync pytest tests/daemon/org/network/status/test_directory_quarantine_wiring.py::test_every_product_directory_store_construction_injects_quarantine -q` 复现 1 项失败。邀请轮询只读组织状态，却构建了未注入共享异常设备记录的目录。提交 `1c4891d7d` 抽出原有的组织状态读取函数，签发、轮询和目录共用，不创建新的设备目录，不改校验规则。
+- 目录与邀请定向 73 项通过，组织生命周期和身份相关的 72 项通过。用 `git grep` 查找目录构建、组织状态分类、异常设备诊断与邀请轮询的调用文件，加上前两轮文件及请求信箱、身份核验套件，去重后仅传文件给 pytest。用 `--collect-only -q` 和 `--collect-only -qq` 核对逐文件之和，均为 144 文件 3,029 项。运行 `uv run --no-sync pytest -q -rsx`，3,028 通过，1 项仍是上文的既有 XFAIL。各轮有重叠。
+- 再跑三套独立 daemon 和 HTTPS 测试签发服务。管理端和新设备均见 3 台，旧设备在 24 秒时仍见 2 台。新建独立环境，延长观察窗口后，旧设备在第 41 秒显示 3 台。两次目录与 ACL 均未变。
+- 未测试操作系统唤起客户端。原提示只有「打开链接」，新增的具体入口断言先失败。提交 `5ee7cf423` 明确让受邀人登录后选择「用邀请链接加入」并粘贴链接，保留核验原账号和保持管理设备在线的提示。定向断言及上述 396 项前端测试、双入口 17 项、邀请验收 4 项均通过。用新版界面重新完成两次核验邀请，签名请求的设备密钥不同。新设备刷新后仍在组织中，旧设备在第 30 秒看到 3 台，复用链接仍被拒绝。
