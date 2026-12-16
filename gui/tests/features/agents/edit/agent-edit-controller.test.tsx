@@ -60,6 +60,18 @@ async function mockPorts(selection: Selection) {
 }
 
 describe('edit controller against the Contract Mock', () => {
+  it('distinguishes a live named member from an absent runtime snapshot and ignores other devices', async () => {
+    const { edit } = await mockPorts({ scenario: 'success' });
+    const [agent] = await edit.list!();
+    const row = { ...agent!, actor: 'desk', agentId: 'a.lead', uri: 'agent:owner:node:desk' };
+    const cell = { ...cellAt(1), members: [{ ref: 'lead', role: 'harness' }, { ref: 'other', role: 'harness' }] };
+    const targets = async () => ['agent:owner:node:desk@lead', 'agent:owner:foreign:desk@other'].map(targetUri => ({
+      targetKind: 'agent' as const, targetUri, actor: targetUri, deliverable: true as const, status: 'online',
+    }));
+    const { result } = harness({ ports: { cellGet: async () => got(cell), list: async () => [row], targets } });
+    await waitFor(() => expect(result.current.model.members.harness.map(m => m.runtime)).toEqual(['online', 'uncreated']));
+  });
+
   it('loads the cell, adds a platform member, reviews and publishes to the next revision', async () => {
     const ports = await mockPorts({ scenario: 'success' });
     const { result, shell, drafts } = harness({ mode: { kind: 'edit', agentId: 'worker' }, ports: ports.edit, drafts: ports.drafts });

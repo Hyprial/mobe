@@ -6,7 +6,7 @@
  * - An action the controller cannot back is left out of `AgentEditActions`, and the view then does not render its
  *   control. A view model never carries a pretend success.
  * - Harness runtime words come from the snapshot phase: missing → 未创建, starting → 启动中, ready / in-turn → 就绪,
- *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A member without a snapshot row is 未创建.
+ *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A missing snapshot can show 在线 only with a matching published target.
  * - The entry picker appears only with two or more harness members; the flow empty hint names the adapter default
  *   route only when an adapter member exists.
  * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
@@ -39,7 +39,7 @@ import type { ModelEdits } from './model/publication';
 
 export type AgentEditMode = { readonly kind: 'create' } | { readonly kind: 'edit'; readonly agentId: string; readonly tab?: AgentEditTab };
 export type CellSnapshot = NonNullable<AgentCellGetResult['snapshot']>;
-export type HarnessRuntime = 'uncreated' | 'starting' | 'ready' | 'stopped' | 'failed';
+export type HarnessRuntime = 'online' | 'uncreated' | 'starting' | 'ready' | 'stopped' | 'failed';
 export type { ConnectionTrigger } from './cell-draft';
 
 export const EDIT_TABS: readonly { readonly id: AgentEditTab; readonly label: string }[] = [
@@ -57,6 +57,7 @@ export const HARNESS_KINDS: readonly { readonly id: AgentModelHarness; readonly 
 ];
 
 export const RUNTIME_LABEL: Readonly<Record<HarnessRuntime, string>> = {
+  online: '在线',
   uncreated: '未创建',
   starting: '启动中',
   ready: '就绪',
@@ -247,6 +248,7 @@ export interface AgentEditSource {
   readonly tab: AgentEditTab;
   readonly base: CellDocument | null;
   readonly snapshot: CellSnapshot | null;
+  readonly onlineMembers?: readonly string[];
   readonly draft: CellDraft;
   readonly overlaps?: readonly string[];
   readonly agentId: string | null;
@@ -454,7 +456,8 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     .filter((member) => member.role === HARNESS_ROLE)
     .map((member): HarnessMemberRow => {
       const live = snapshotMember(snapshot, member.ref);
-      const runtime = runtimeOf(live?.phase);
+      const phase = runtimeOf(live?.phase);
+      const runtime = phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase;
       const selection = source.modelEdits?.[member.ref];
       const kind = selection?.harness ?? stringField(member.data, 'kind');
       return {

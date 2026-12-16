@@ -12,7 +12,7 @@
  * whatever its tone or `autoDismiss`: a 「刷新」 that disappears before it can be used is an action dropped. The
  * action's `onSelect` is the caller's function, kept in the queue as it was handed over.
  */
-import { useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction, NoticeItem } from '../state/types';
 import { Button } from './primitives';
@@ -36,11 +36,12 @@ const TONE_LABELS: Readonly<Record<NoticeItem['tone'], string>> = {
 
 function Toast({
   notice,
-  onDismiss,
+  dispatch,
 }: {
   readonly notice: NoticeItem;
-  readonly onDismiss: () => void;
+  readonly dispatch: Dispatch<AppAction>;
 }) {
+  const onDismiss = useCallback(() => dispatch({ type: 'dismiss-notice', id: notice.id }), [dispatch, notice.id]);
   const auto = !notice.action && (notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success'));
 
   useEffect(() => {
@@ -91,7 +92,7 @@ export function ToastHost({
         <Toast
           key={notice.id}
           notice={notice}
-          onDismiss={() => dispatch({ type: 'dismiss-notice', id: notice.id })}
+          dispatch={dispatch}
         />
       ))}
     </div>

@@ -63,6 +63,9 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
     };
   }
   if (start && can('agent.start')) ports.start = (name, options) => start(name, options);
+  if (can('targets') && typeof client.targets === 'function') {
+    ports.targets = async () => (await callAgentMethod('targets', client.targets, { kind: 'agent' as const }, access)).targets;
+  }
   if (list && can('agent.list')) ports.list = () => list();
   if (typeof client.adapter?.list === 'function' && can('adapter.list')) {
     const bindings = createAgentAdapterBindingsFromClient(client, access);
@@ -85,9 +88,7 @@ function buildPanelPorts(client: GeneratedClient, access: MethodAccess, edit: Ag
   const can = (method: string) => accessRefusal(access, method) === null;
   const ports: { -readonly [K in keyof AgentPanelPorts]: AgentPanelPorts[K] } = {};
   if (model.readMember) ports.readMember = model.readMember;
-  if (can('targets') && typeof client.targets === 'function') {
-    ports.targets = async () => (await callAgentMethod('targets', client.targets, { kind: 'agent' as const }, access)).targets;
-  }
+  if (edit.targets) ports.targets = edit.targets;
   if (edit.list) ports.list = edit.list;
   if (edit.cellGet) ports.cellGet = edit.cellGet;
   if (edit.rename) ports.rename = edit.rename;

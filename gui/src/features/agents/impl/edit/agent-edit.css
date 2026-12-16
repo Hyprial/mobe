@@ -103,6 +103,7 @@
   color: var(--ui-ink-3);
 }
 
+.agent-edit__runtime--online,
 .agent-edit__runtime--ready {
   color: var(--ui-accent);
 }
