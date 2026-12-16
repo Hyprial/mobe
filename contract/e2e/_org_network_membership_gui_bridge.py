@@ -41,7 +41,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -771,8 +771,10 @@ def invoke_browser_acceptance(
     command_prefix: Sequence[str] | None = None,
     base_env: Mapping[str, str] | None = None,
     default_tracker: RunDefaultTracker | None = None,
+    report_parser: Callable[..., tuple[SegmentVerdict, dict[str, Any]]] = parse_browser_stdout_report,
+    require_chromium_pid: bool = False,
 ) -> tuple[SegmentVerdict, dict[str, Any]]:
-    """Run ``node gui/tests/acceptance/org/staging-org-request.mjs`` with private stdin and detached Chromium custody."""
+    """Run a browser probe with private stdin and detached Chromium custody."""
 
     mode = str(stdin_payload.get("mode", "build"))
     prefix = tuple(command_prefix) if command_prefix is not None else ("node",)
@@ -789,6 +791,8 @@ def invoke_browser_acceptance(
     except OSError:
         pass
     payload_text = json.dumps(dict(stdin_payload), separators=(",", ":"))
+    if report_parser is not parse_browser_stdout_report:
+        payload_text += "\n"
     try:
         proc = subprocess.Popen(
             [*prefix, str(script_path)],
@@ -862,11 +866,11 @@ def invoke_browser_acceptance(
             ev_to,
         )
 
-    verdict, ev = parse_browser_stdout_report(
+    verdict, ev = report_parser(
         stdout_text, segment=segment, mode=mode, protected=protected,
         exit_code=proc.returncode if proc.returncode is not None else 1,
     )
-    if teardown_incomplete:
+    if teardown_incomplete or (require_chromium_pid and verdict.status == "PASS" and final_snap is None):
         ev["browserTeardownIncomplete"] = True
         ev["cleanupIncomplete"] = True
         if verdict.extra.get("stopReason") == "registry_unavailable":
