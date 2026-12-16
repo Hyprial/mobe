@@ -55,7 +55,7 @@ export function ShellPage({ title, titleAlign = 'start', focusTitle = false, act
       <header className={`ui-shell-page__header ui-shell-page__header--${titleAlign}`}>
         <ShellBackButton onBack={onBack} label={backLabel} />
         {typeof title === 'string' ? (
-          <h1 className="ui-shell-page__title" tabIndex={focusTitle ? -1 : undefined} ref={focusTitle ? focusHeading : undefined}>{title}</h1>
+          <h1 className="ui-shell-page__title ui-truncate" title={title} tabIndex={focusTitle ? -1 : undefined} ref={focusTitle ? focusHeading : undefined}>{title}</h1>
         ) : <div className="ui-shell-page__title">{title}</div>}
         {actions ? <div className="ui-shell-page__actions">{actions}</div> : null}
       </header>

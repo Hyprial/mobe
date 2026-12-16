@@ -18,9 +18,6 @@
 
 .org-overview__name {
   margin: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--ui-ink-1);
   font-size: var(--ui-text-lg);
   font-weight: var(--ui-weight-semibold);

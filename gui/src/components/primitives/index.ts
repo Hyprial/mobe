@@ -15,6 +15,7 @@ export {
   ListRow,
   Switch,
   Tabs,
+  TruncatedText,
   type ChipProps,
   type IconButtonProps,
   type ListRowProps,

@@ -15,6 +15,7 @@ import {
   Icon,
   LoadingState,
   Notice,
+  TruncatedText,
   cx,
 } from '../../../../components/primitives';
 import { useShellLayout } from '../../../../components/shell';
@@ -56,8 +57,8 @@ export function PlatformsView({ model, actions }: PlatformsViewProps) {
                 onClick={() => actions.onToggle(row.name)}
               >
                 <span className="platform-row__main">
-                  <span className="platform-row__title">{row.title}</span>
-                  <span className="platform-row__subtitle">{row.subtitle}</span>
+                  <TruncatedText className="platform-row__title">{row.title}</TruncatedText>
+                  <TruncatedText className="platform-row__subtitle">{row.subtitle}</TruncatedText>
                 </span>
                 <span className="platform-row__end">
                   <span className={cx('platform-row__runtime', row.available && 'platform-row__runtime--available')}>

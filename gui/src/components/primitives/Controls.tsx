@@ -117,6 +117,20 @@ export function Tabs<T extends string>({ label, value, items, onChange, classNam
   );
 }
 
+export function TruncatedText({ children, className }: { readonly children: ReactNode; readonly className?: string }) {
+  return (
+    <span
+      className={cx('ui-truncate', className)}
+      title={typeof children === 'string' ? children : undefined}
+      ref={typeof children === 'string' ? undefined : element => {
+        if (element) element.title = element.textContent;
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
 export interface ChipProps {
   readonly label: string;
   readonly onRemove?: () => void;
@@ -126,8 +140,8 @@ export interface ChipProps {
 export function Chip({ label, onRemove, onClick }: ChipProps) {
   return (
     <span className="ui-chip">
-      {onClick ? <button type="button" className="ui-chip__label" onClick={onClick}>{label}</button>
-        : <span className="ui-chip__label">{label}</span>}
+      {onClick ? <button type="button" className="ui-chip__label" onClick={onClick}><TruncatedText>{label}</TruncatedText></button>
+        : <TruncatedText className="ui-chip__label">{label}</TruncatedText>}
       {onRemove ? (
         <button type="button" className="ui-chip__remove" aria-label={`移除 ${label}`} onClick={onRemove}>
           <Icon name="x" size="sm" />
@@ -139,6 +153,7 @@ export function Chip({ label, onRemove, onClick }: ChipProps) {
 
 export interface ListRowProps {
   readonly title: ReactNode;
+  readonly titleSuffix?: ReactNode;
   readonly subtitle?: ReactNode;
   readonly meta?: ReactNode;
   readonly leading?: ReactNode;
@@ -149,13 +164,14 @@ export interface ListRowProps {
   readonly className?: string;
 }
 
-export function ListRow({ title, subtitle, meta, leading, trailing, badge = 0, selected = false, onClick, className }: ListRowProps) {
+export function ListRow({ title, titleSuffix, subtitle, meta, leading, trailing, badge = 0, selected = false, onClick, className }: ListRowProps) {
+  const heading = <TruncatedText className="ui-list-row__title">{title}</TruncatedText>;
   const content = (
     <>
       {leading ? <span className="ui-list-row__leading">{leading}</span> : null}
       <span className="ui-list-row__text">
-        <span className="ui-list-row__title">{title}</span>
-        {subtitle ? <span className="ui-list-row__subtitle">{subtitle}</span> : null}
+        {titleSuffix ? <span className="ui-list-row__heading">{heading}{titleSuffix}</span> : heading}
+        {subtitle ? <TruncatedText className="ui-list-row__subtitle">{subtitle}</TruncatedText> : null}
       </span>
       {meta || trailing || badge > 0 ? (
         <span className="ui-list-row__end">

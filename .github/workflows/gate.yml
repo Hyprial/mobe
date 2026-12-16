@@ -427,6 +427,8 @@ jobs:
         run: npm --prefix gui run build
       - name: Run the GUI unit suite
         run: npm --prefix gui run test:unit
+      - name: Check long text and action reachability in Chrome
+        run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" npm --prefix gui run test:long-text
       - name: Check sidebar popovers in Chrome
         run: MOBE_BROWSER_EXECUTABLE="$(command -v google-chrome)" MOBE_PARITY_REBUILD=1 npm --prefix gui run test:popover
 

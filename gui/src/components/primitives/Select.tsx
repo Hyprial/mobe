@@ -67,6 +67,7 @@ export function Select({
     >
       <SelectTrigger
         id={id}
+        title={options.find(option => option.value === value)?.label}
         ref={ref}
         className={cx('ui-select tw:w-full', className)}
         aria-label={ariaLabel}

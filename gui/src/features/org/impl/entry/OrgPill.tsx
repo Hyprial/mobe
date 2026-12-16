@@ -8,7 +8,7 @@
  *   for organisations, so the pill does not ask it.
  */
 import { Avatar } from '../../../../components/avatar';
-import { Button } from '../../../../components/primitives';
+import { Button, TruncatedText } from '../../../../components/primitives';
 import { useOrgPill, type OrgEntryShell, type OrgPillController } from './use-org-entry-controller';
 import './org-entry.css';
 
@@ -38,12 +38,13 @@ export function OrgPill({ controller }: { readonly controller: OrgPillController
           size="sm"
           className="org-pill"
           aria-label="当前组织，点击切换"
+          aria-description={model.current.name}
           aria-haspopup="true"
           aria-expanded={expanded}
           onClick={onToggle}
         >
           <Avatar subject={{ kind: 'org', name: model.current.name }} size={20} decorative />
-          <span className="org-pill__name">{model.current.name}</span>
+          <TruncatedText className="org-pill__name">{model.current.name}</TruncatedText>
           <span className="org-pill__caret" aria-hidden="true">▾</span>
         </Button>
       ) : null;

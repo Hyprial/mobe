@@ -133,8 +133,11 @@ body {
 }
 
 .badge {
-  display: inline-flex;
-  align-items: center;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
   border-radius: var(--ui-radius-pill);
   padding: var(--ui-space-1) var(--ui-space-2);
   font-size: var(--ui-text-xs);

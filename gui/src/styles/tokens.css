@@ -11,7 +11,12 @@ body,
   overflow: hidden;
 }
 
+:where(div, section, article, main, aside, header, footer, nav, form, fieldset, ul, ol, li, dl, dd) {
+  min-width: 0;
+}
+
 body {
+  overflow-wrap: anywhere;
   margin: 0;
   min-width: 0;
   color: var(--ui-ink-1);
