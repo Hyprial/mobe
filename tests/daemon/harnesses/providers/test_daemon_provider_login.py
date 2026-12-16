@@ -10,6 +10,8 @@ consumes.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import base64
 import stat
 from pathlib import Path
@@ -372,8 +374,7 @@ def test_a_worker_caller_cannot_change_the_machine_default(
 def test_a_hosted_visitor_is_not_seeded_with_this_users_login(
     provider_app: DaemonApplication, tmp_path: Path
 ) -> None:
-    provider_app.agents.create_transfer_hosted(
-        "guest", pinned_owner="visitor", cwd=str(tmp_path / "guest")
+    seed_legacy_guest(provider_app.agents, "guest", owner="visitor", cwd=str(tmp_path / "guest")
     )
 
     with pytest.raises(DaemonRequestError) as refused:

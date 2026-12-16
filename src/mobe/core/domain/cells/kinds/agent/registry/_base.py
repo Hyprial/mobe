@@ -54,10 +54,9 @@ Deliberately absent from :class:`Agent`:
     Liveness is runtime state for one daemon generation, so it lives in
     :mod:`mobe.core.domain.cells.kinds.agent.state.liveness`, never on the persisted record.
 
-The host-invite deletion (owner ruling round 2, 2026-11-21) deliberately leaves
-fresh and existing database CHECK constraints unchanged. The stored
-``'host-invite'`` value has no writer but remains valid on reads and rebuilds,
-so legacy rows load, list, and survive without a schema migration.
+Only existing host-invite records can be loaded as guests. A retired
+authority reserves its stored name and token. Directory projections omit it,
+and a direct registry read raises RetiredHostingError.
 """
 _LOG = logging.getLogger(__name__)
 def _uri() -> Any:
@@ -77,11 +76,18 @@ RETIRED_SESSION_REF_RETENTION_MS = int(CHANNEL_LIVENESS_TTL_SECONDS * 1000) * 43
 # takeovers consume this budget. 256 therefore covers roughly one new terminal
 # per working day for a year while keeping every Agent incarnation bounded.
 AGENT_SESSION_REF_HISTORY_LIMIT = 256
-HOSTED_BY_VALUES = ("transfer-receive", "host-invite")
+HOSTED_BY_VALUES = ("host-invite",)
+_RETIRED_HOSTING = "transfer-receive"
+
 class AgentError(RuntimeError):
     """Base class for every agent-registry failure, carrying an IPC code."""
 
     code = "AGENT_ERROR"
+
+class RetiredHostingError(AgentError):
+    code = ipc_errors.INVALID_ARGUMENT
+
+
 class AgentExistsError(AgentError):
     """Decision A1: a second agent may never claim a name already in use."""
 
@@ -257,6 +263,8 @@ class Agent:
     display_name: str | None = None
 
     def __post_init__(self) -> None:
+        if self.hosted_by == _RETIRED_HOSTING:
+            raise RetiredHostingError(f"agent {self.actor!r} has a retired hosting authority")
         if self.hosted_by not in (None, *HOSTED_BY_VALUES):
             raise AgentError(f"invalid hosting authority: {self.hosted_by!r}")
         object.__setattr__(self, "capabilities", normalize_capabilities(self.capabilities))
@@ -467,7 +475,7 @@ class HandoverNotice:
         }
 _HOSTED_BY_ALTER = (
     "ALTER TABLE agents ADD COLUMN hosted_by TEXT DEFAULT NULL "
-    "CHECK (hosted_by IN ('transfer-receive', 'host-invite'))"
+    "CHECK (hosted_by = 'host-invite')"
 )
 _AGENTS_TABLE_DDL = """CREATE TABLE IF NOT EXISTS __TABLE_NAME__ (
     actor TEXT PRIMARY KEY,
@@ -647,10 +655,13 @@ def _rebuild_agents_table(connection: sqlite3.Connection) -> None:
     connection.execute(
         "ALTER TABLE agents_entity_migrated RENAME TO agents"
     )
-    # The renamed table gets hosted_by from the same single ALTER the
-    # fresh-database path uses, then prior hosting values are restored by
-    # primary key (never by iterating a live cursor).
-    connection.execute(_HOSTED_BY_ALTER)
+    if any(value == _RETIRED_HOSTING for value, _ in hosted_values):
+        connection.execute(
+            "ALTER TABLE agents ADD COLUMN hosted_by TEXT DEFAULT NULL "
+            f"CHECK (hosted_by IN ('host-invite', '{_RETIRED_HOSTING}'))"
+        )
+    else:
+        connection.execute(_HOSTED_BY_ALTER)
     connection.executemany(
         "UPDATE agents SET hosted_by = ? WHERE actor = ?", hosted_values
     )

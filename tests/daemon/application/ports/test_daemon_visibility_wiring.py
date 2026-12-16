@@ -22,6 +22,8 @@ Decisions:
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from tests.support.runtime._owned_applications import close_application, owned_applications as owned_applications
 
 import json
@@ -95,7 +97,7 @@ def _hosted_visitor(
     """
 
     native = app.handle("agent.create", {"name": "native"})["agent"]["uri"]
-    visitor = app.agents.create_transfer_hosted("visitor", pinned_owner="guest").uri
+    visitor = seed_legacy_guest(app.agents, "visitor", owner="guest").uri
     assert native != NATIVE_URI and visitor != VISITOR_URI
     assert _native_member(app, "visitor", session_ref, pinned_owner="guest") == visitor
     return native, visitor
@@ -197,7 +199,7 @@ def test_a_hosted_visitor_session_keeps_its_name_address_with_id_minting_off(
     monkeypatch.setattr(addressing, "ID_FORM_MINTING", False)
     app = _application(request, tmp_path)
     app.handle("agent.create", {"name": "native"})
-    app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
+    seed_legacy_guest(app.agents, "visitor", owner="guest")
     assert _native_member(app, "visitor", "visitor-session", pinned_owner="guest") == VISITOR_URI
 
     assert app.agents.uri_for("visitor") == VISITOR_URI

@@ -34,7 +34,7 @@ from typing import Any
 
 from mobe.kernel import canonical_agent_uri, is_agent_id_segment, parse_agent_uri
 
-from .._base import AgentError, agent_id_for_entity_token
+from .._base import AgentError, _RETIRED_HOSTING, agent_id_for_entity_token
 
 
 def migrate_registry_to_id_form(registry: Any) -> None:
@@ -51,7 +51,9 @@ def migrate_registry_to_id_form(registry: Any) -> None:
 
 
 def _rewrite_agent_uris(registry: Any, db: sqlite3.Connection) -> None:
-    for row in db.execute("SELECT * FROM agents ORDER BY actor").fetchall():
+    for row in db.execute(
+        "SELECT * FROM agents WHERE hosted_by IS NOT ? ORDER BY actor", (_RETIRED_HOSTING,)
+    ).fetchall():
         old_uri = str(row["uri"])
         parsed = parse_agent_uri(old_uri)
         if parsed is None or is_agent_id_segment(parsed[2]):

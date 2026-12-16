@@ -8,6 +8,8 @@ is the same one the provider handler tests use.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import base64
 import json
 from pathlib import Path
@@ -679,8 +681,7 @@ def test_unknown_and_hosted_targets_keep_the_registry_boundary(
             provider_registry.invoke(provider_app, method, params)
         assert missing.value.code == ipc_errors.AGENT_NOT_FOUND
 
-    provider_app.agents.create_transfer_hosted(
-        "guest", pinned_owner="visitor", cwd=str(tmp_path / "guest")
+    seed_legacy_guest(provider_app.agents, "guest", owner="visitor", cwd=str(tmp_path / "guest")
     )
     for method, params in (
         ("agent.provider.login", {"actor": "guest", "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}),

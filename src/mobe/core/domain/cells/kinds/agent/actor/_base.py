@@ -58,7 +58,6 @@ class AgentLaunchInProgress(AgentError):
 _AGENT_COST_TYPES = (
     "LifecycleMutationRequest",
     "CreateAgentCommand",
-    "CreateTransferHostedAgentCommand",
     "UpdateAgentCommand",
     "SetHarnessArgsCommand",
     "RenameAgentCommand",

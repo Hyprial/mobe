@@ -1,9 +1,4 @@
 # Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
-# - The foreign-owner refusal is proven on the public start surface, ``agent
-#   start pi`` over the CLI, instead of the retired raw ``lifecycle.start``
-#   request.  Both reach the same ``refuse_foreign_owner_launch`` check against
-#   the seeded foreign-owner row. The caller-supplied ``pinnedOwner`` of the old request is gone
-#   because the owner checked is the one the registry row holds.
 # - ``agent start --json`` answers ``ok``/``accepted``/``running`` and no
 #   longer echoes the actor URI (the start already failed on dev at
 #   ``answer["actor"]`` before this change).  That start keeps the created
@@ -11,7 +6,7 @@
 #   shows for the worker after the start.
 """AT03: real CLI/daemon/Pi hosted identity and restart; loopback model only.
 
-The foreign-owner row is a seeded fixture.
+The old home includes a retired authority that must not prevent local starts.
 AT09 grants exactly the driver principal in the worker ledger so harness_send
 settles through the intended send-to path rather than TARGET_NOT_AUTHORIZED.
 """
@@ -178,17 +173,9 @@ class HostedPiScenario(base.Scenario):
         try:
             base.seed(self.root)
             first = self.start()
-            # The migration fixture's dummy grant has no backing credential.
-            # Remove it through CLI so M2 can reach actual Pi startup instead
-            # of failing incidentally in secret resolution.
-            self.cli("agent", "secret", "revoke", "hosted", "synthetic-grant")
-            refused = self.cli("agent", "start", "pi", "--name", "hosted", "--headless",
-                               "--cwd", str(self.root), "--provider", LOOPBACK_PROVIDER,
-                               "--model", LOOPBACK_MODEL, ok=False)
-            assert refused.get("code") == "INVALID_ARGUMENT", refused
-            assert "belongs to foreign owner 'visitor@example.test'" in refused["error"], refused
-            assert "cannot run on this daemon" in refused["error"], refused
-            base.write_json(self.root / "decision-a-refusal.json", refused)
+            listed = self.cli("agent", "list")["agents"]
+            names = {row["actor"] for row in listed}
+            assert "native" in names and "hosted" not in names, names
             driver = self.cli("agent", "create", "--name", "driver")["agent"]["uri"]
             assert driver == f"agent:host-owner:host-node:{base.agent_id_for(base.token_of(self.root, 'driver'))}", driver
             # Hard cut (send links): driver -> hosted worker is agent-to-agent,

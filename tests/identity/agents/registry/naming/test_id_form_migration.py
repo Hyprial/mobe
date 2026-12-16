@@ -10,6 +10,8 @@ immutable actor: no ``agent-home:<agent_id>`` row is written.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import json
 from pathlib import Path
 
@@ -46,7 +48,7 @@ def _seed(tmp_path: Path, *, home: bool = False) -> None:
     registry = _open(tmp_path, home=home)
     try:
         foo = registry.create("foo")
-        registry.create_transfer_hosted("tx", pinned_owner="alice")
+        seed_legacy_guest(registry, "tx", owner="alice")
         registry.record_external_binding(
             "foo", harness="pi", runtime="headless", session_id="s-1"
         )

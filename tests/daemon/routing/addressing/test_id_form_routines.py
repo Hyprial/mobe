@@ -12,6 +12,8 @@ address.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -424,7 +426,7 @@ def test_wired_binding_key_equates_only_an_id_uri_with_its_frozen_name_uri(
 
     app._routine_runtime_factory = factory
     try:
-        hosted = app.agents.create_transfer_hosted("tx", pinned_owner="alice")
+        hosted = seed_legacy_guest(app.agents, "tx", owner="alice")
         worker = app.agents.create("worker")
         app._start_runtime()
         key = wired[0].binding_key

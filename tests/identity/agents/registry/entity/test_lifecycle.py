@@ -10,6 +10,8 @@ deleted with their methods.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from tests.support.agent_destroy import destroy_agent
 import threading
 import json
@@ -70,11 +72,7 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
     tmp_path: Path, method: str
 ) -> None:
     app = application(tmp_path)
-    app.agents.create_transfer_hosted("legacy", pinned_owner="visitor")
-    with app._agent_registry._lock, app._agent_registry._db:  # noqa: SLF001
-        app._agent_registry._db.execute(  # noqa: SLF001
-            "UPDATE agents SET hosted_by = 'host-invite' WHERE actor = 'legacy'"
-        )
+    seed_legacy_guest(app.agents, "legacy", owner="visitor")
     params = {"name": "legacy", "harness": "pi"}
 
     with pytest.raises(DaemonRequestError) as failure:
@@ -88,19 +86,6 @@ def test_foreign_owner_legacy_hosted_agent_cannot_start(
     assert failure.value.code == "INVALID_ARGUMENT"
     assert app.desired_state.load().harnesses == ()
     assert app._harnesses.running == {}
-
-
-def test_local_owner_transfer_received_agent_still_starts(tmp_path: Path) -> None:
-    app = application(tmp_path)
-    app.agents.create_transfer_hosted("local", pinned_owner=app.owner)
-
-    result = app._ipc_lifecycle_start(  # noqa: SLF001
-        "lifecycle.start",
-        {"name": "local", "provider": "pi", "headless": True, "cwd": "/work"},
-    )
-
-    assert result["ok"] is True
-    assert app._harnesses.running == {("pi", "local"): True}
 
 
 def test_default_routine_renderer_rejects_unknown_template_with_name_substitution():

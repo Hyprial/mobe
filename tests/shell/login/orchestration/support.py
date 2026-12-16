@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from tests.support.runtime.environment import home_with_node_id
 import json
 import sqlite3
@@ -88,7 +90,7 @@ def _seed_hosted_collision(state: Path, home: Path, hosted_owner: str) -> None:
     )
     try:
         registry.create("native")
-        registry.create_transfer_hosted("visitor", pinned_owner=hosted_owner)
+        seed_legacy_guest(registry, "visitor", owner=hosted_owner)
     finally:
         registry.close()
 

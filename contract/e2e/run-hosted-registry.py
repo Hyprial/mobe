@@ -485,7 +485,7 @@ def after_p4(old):
     2026-11-03.md §2.4; registry/naming id_form.py and ensure_naming_schema);
     every other column, row and home file stays byte-identical.
     - agents: a name-form uri becomes agent:<its owner>:<its node>:<derived id>
-      (a hosted row keeps its pinned owner); agent_id is stamped, display_name NULL.
+      (retired authorities keep their original URI). IDs are stamped, display_name stays NULL.
     - agent_secret_grants, retired_session_refs: agent_id stamped; a live
       incarnation's retired refs follow its uri. Legacy grants gain exactly
       route_required=0; all existing grant columns remain unchanged.
@@ -518,7 +518,7 @@ def after_p4(old):
     for agent in new["rows"]["agents"]:
         old_uri, token = agent[agents["uri"]], agent[agents["entity_token"]]
         owner, node, name = old_uri.removeprefix("agent:").split(":")
-        if name.startswith("a."):
+        if name.startswith("a.") or agent[agents["hosted_by"]] == "transfer-receive":
             continue
         agent[agents["uri"]] = uri = f"agent:{owner}:{node}:{agent_id_for(token)}"
         record = records.get(f"agent-record:{agent[agents['actor']]}")

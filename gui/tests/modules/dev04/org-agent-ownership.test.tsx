@@ -40,7 +40,7 @@ const TARGETS = {
     },
     {
       targetKind: 'agent', targetUri: `agent:bob:node-a:${GUEST}`, actor: `agent:bob:node-a:${GUEST}`,
-      status: 'offline', deliverable: true, hosted: true, hostedBy: 'transfer-receive', agentId: GUEST,
+      status: 'offline', deliverable: true, hosted: true, hostedBy: 'host-invite', agentId: GUEST,
       displayName: 'guest', orgs: [ORG],
     },
     {

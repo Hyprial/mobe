@@ -99,7 +99,7 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
             "INSERT INTO agents (actor, owner, machine, uri, entity_token, "
             "hosted_by, capabilities, harness_args, created_at_ms) VALUES "
             "('hosted', 'old-owner', 'node', 'agent:old-owner:node:hosted', "
-            "'stable-token', 'transfer-receive', '{}', '{}', 2)"
+            "'stable-token', 'host-invite', '{}', '{}', 2)"
         )
     db.close()
 
@@ -109,7 +109,7 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
     assert healed.entity_token != "None"
     hosted = registry.require("hosted")
     assert hosted.entity_token == "stable-token"
-    assert hosted.hosted_by == "transfer-receive"
+    assert hosted.hosted_by == "host-invite"
     resolver = SecretResolver(tmp_path / "home", registry)
     resolver.create_user_provider("shared", {"key": "sentinel"})
     with pytest.raises(SecretResolutionError) as stale:

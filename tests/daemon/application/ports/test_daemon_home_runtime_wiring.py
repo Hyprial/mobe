@@ -1,5 +1,7 @@
 """The actual daemon composition publishes native homes through real preparers."""
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import time
 
 import pytest
@@ -139,7 +141,7 @@ def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness,
     try:
         app._start_runtime()
         agent = (
-            app.agents.create_transfer_hosted("worker", pinned_owner=pinned)
+            seed_legacy_guest(app.agents, "worker", owner=pinned)
             if pinned else app.agents.create("worker")
         )
         domains = app._agent_session_domains.agent

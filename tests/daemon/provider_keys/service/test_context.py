@@ -1,6 +1,8 @@
 """Owner context: gate, store resolver, owner identity, owner anchor and agent resolution [security]."""
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import base64
 import os
 
@@ -140,7 +142,7 @@ def test_resolve_agent_checks_expected_incarnation(world):
 def test_resolve_agent_missing_and_guest_are_not_found(world):
     assert _code(lambda: context.resolve_agent(world.app, "ghost", None)) == ipc_errors.AGENT_NOT_FOUND
     assert _code(lambda: context.resolve_agent(world.app, "a." + "b" * 26, None)) == ipc_errors.AGENT_NOT_FOUND
-    guest = world.registry.create_transfer_hosted("guest", pinned_owner="bob@test.invalid")
+    guest = seed_legacy_guest(world.registry, "guest", owner="bob@test.invalid")
     assert _code(lambda: context.resolve_agent(world.app, guest.actor, None)) == ipc_errors.AGENT_NOT_FOUND
     assert _code(lambda: context.resolve_agent(world.app, guest.agent_id, None)) == ipc_errors.AGENT_NOT_FOUND
 

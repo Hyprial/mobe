@@ -23,6 +23,8 @@ states.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from tests.support.runtime._owned_applications import close_application, owned_applications as owned_applications
 
 import json
@@ -170,7 +172,7 @@ def _hosted_visitor(
     """
 
     app.handle("agent.create", {"name": "native"})
-    app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
+    seed_legacy_guest(app.agents, "visitor", owner="guest")
     bring_member_online(app, "visitor", session_ref, cwd="/work", create=False, pinned_owner="guest")
     return _official(app, "visitor")
 
@@ -447,7 +449,7 @@ def test_the_org_context_read_set_covers_the_methods_it_names() -> None:
 def _second_visitor(
     app: DaemonApplication, name: str, session_ref: str, owner: str = "guest2"
 ) -> str:
-    app.agents.create_transfer_hosted(name, pinned_owner=owner)
+    seed_legacy_guest(app.agents, name, owner=owner)
     bring_member_online(app, name, session_ref, cwd="/work", create=False, pinned_owner=owner)
     return _official(app, name)
 
