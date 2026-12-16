@@ -1,5 +1,5 @@
 # Decision record (W2B-2, 2026-11-21):
-# - _fsync_tree flushes directory entries through mobe.kernel.fsync_directory
+# - Durable copies flush directory entries through mobe.kernel.fsync_directory
 #   instead of opening directories directly with os.open(..., os.O_RDONLY).
 """Private configuration-tree validation and exact snapshot helpers."""
 
@@ -11,13 +11,20 @@ import os
 import re
 import shutil
 import stat
+from collections.abc import Iterator
 from pathlib import Path
 
 from mobe.core.runtime.agent.home.config import (
     AgentConfig,
     build_native_projection,
 )
-from mobe.kernel import fsync_directory, ipc_errors
+from mobe.kernel import (
+    fsync_directory,
+    harden_private_path,
+    ipc_errors,
+    path_is_reparse,
+    private_metadata_violation,
+)
 
 
 class ConfigRebindError(RuntimeError):
@@ -47,7 +54,7 @@ def validate_private_tree(source: Path) -> dict[str, object]:
             ipc_errors.AGENT_CONFIG_REBIND_INVALID_SOURCE,
             f"staging directory does not exist: {source}",
         ) from error
-    if stat.S_ISLNK(root_stat.st_mode) or not stat.S_ISDIR(root_stat.st_mode):
+    if _linked(root_stat) or not stat.S_ISDIR(root_stat.st_mode):
         raise ConfigRebindError(
             ipc_errors.AGENT_CONFIG_REBIND_INVALID_SOURCE,
             "staging source must be a real directory, not a symlink",
@@ -58,7 +65,7 @@ def validate_private_tree(source: Path) -> dict[str, object]:
         for name in sorted(dirs):
             path = root_path / name
             info = path.lstat()
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            if _linked(info) or not stat.S_ISDIR(info.st_mode):
                 raise ConfigRebindError(
                     ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
                     f"configuration tree contains a linked directory: {path.relative_to(source)}",
@@ -67,7 +74,7 @@ def validate_private_tree(source: Path) -> dict[str, object]:
         for name in sorted(files):
             path = root_path / name
             info = path.lstat()
-            if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+            if _linked(info) or not stat.S_ISREG(info.st_mode):
                 raise ConfigRebindError(
                     ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
                     f"configuration tree contains a linked or special file: {path.relative_to(source)}",
@@ -98,37 +105,26 @@ def validate_private_tree(source: Path) -> dict[str, object]:
 
 def tree_snapshot(root: Path) -> dict[str, object]:
     root_info = root.lstat()
-    if stat.S_ISLNK(root_info.st_mode) or not stat.S_ISDIR(root_info.st_mode):
+    if _linked(root_info) or not stat.S_ISDIR(root_info.st_mode):
         raise ConfigRebindError(
             ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
             "configuration tree root must be a real directory",
         )
     root_mode = stat.S_IMODE(root_info.st_mode)
     entries: list[dict[str, object]] = []
-    for path in sorted(
-        root.rglob("*"), key=lambda item: item.relative_to(root).as_posix()
-    ):
-        info = path.lstat()
-        relative = path.relative_to(root).as_posix()
-        mode = stat.S_IMODE(info.st_mode)
-        if stat.S_ISDIR(info.st_mode):
-            entries.append({"path": relative, "kind": "directory", "mode": mode})
-        elif stat.S_ISREG(info.st_mode):
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            entries.append(
-                {
-                    "path": relative,
-                    "kind": "file",
-                    "mode": mode,
-                    "size": info.st_size,
-                    "sha256": digest,
-                }
+    for relative, info, kind in _tree_entries(root):
+        entry: dict[str, object] = {
+            "path": relative.as_posix(),
+            "kind": kind,
+            "mode": stat.S_IMODE(info.st_mode),
+        }
+        if kind == "file":
+            entry.update(
+                size=info.st_size,
+                sha256=hashlib.sha256((root / relative).read_bytes()).hexdigest(),
             )
-        else:
-            raise ConfigRebindError(
-                ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
-                f"configuration tree contains a linked or special entry: {relative}",
-            )
+        entries.append(entry)
+    entries.sort(key=lambda entry: str(entry["path"]))
     canonical = json.dumps(
         {"rootMode": root_mode, "entries": entries},
         sort_keys=True,
@@ -142,27 +138,45 @@ def tree_snapshot(root: Path) -> dict[str, object]:
 
 
 def copy_tree_exact(source: Path, target: Path) -> None:
-    if target.exists():
-        raise FileExistsError(target)
-    target.mkdir(mode=stat.S_IMODE(source.lstat().st_mode), parents=False)
-    for path in sorted(
-        source.rglob("*"), key=lambda item: item.relative_to(source).as_posix()
-    ):
-        relative = path.relative_to(source)
-        info = path.lstat()
+    root_info = source.lstat()
+    if _linked(root_info) or not stat.S_ISDIR(root_info.st_mode):
+        raise ConfigRebindError(
+            ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
+            "configuration tree root must be a real directory",
+        )
+    root_mode = stat.S_IMODE(root_info.st_mode)
+    target.mkdir(mode=root_mode, parents=False)
+    _harden_copy(source, target, root_mode)
+    directories = [target]
+    for relative, info, kind in _tree_entries(source):
+        path = source / relative
+        mode = stat.S_IMODE(info.st_mode)
         destination = target / relative
-        if stat.S_ISDIR(info.st_mode):
-            destination.mkdir(mode=stat.S_IMODE(info.st_mode))
-        elif stat.S_ISREG(info.st_mode):
-            shutil.copyfile(path, destination, follow_symlinks=False)
-            os.chmod(destination, stat.S_IMODE(info.st_mode), follow_symlinks=False)
+        if kind == "directory":
+            destination.mkdir(mode=mode)
+            _harden_copy(path, destination, mode)
+            directories.append(destination)
         else:
-            raise ConfigRebindError(
-                ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
-                f"configuration tree contains a linked or special entry: {relative}",
-            )
-    os.chmod(target, stat.S_IMODE(source.lstat().st_mode), follow_symlinks=False)
-    _fsync_tree(target)
+            shutil.copyfile(path, destination, follow_symlinks=False)
+            copied = destination.lstat()
+            if _entry_kind(copied, relative.as_posix()) != "file":
+                raise ConfigRebindError(
+                    ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
+                    f"configuration copy is not a regular file: {relative.as_posix()}",
+                )
+            if stat.S_IMODE(copied.st_mode) & 0o600 != 0o600:
+                harden_private_path(destination, mode=0o600)
+            with destination.open("r+b") as handle:
+                _harden_copy(path, destination, mode)
+                os.fsync(handle.fileno())
+    for directory in reversed(directories):
+        fsync_directory(directory)
+
+
+def _harden_copy(source: Path, destination: Path, mode: int) -> None:
+    harden_private_path(destination, mode=mode)
+    if stat.S_IMODE(destination.lstat().st_mode) != mode:
+        shutil.copymode(source, destination, follow_symlinks=False)
 
 
 def same_tree(root: Path, expected: object) -> bool:
@@ -179,20 +193,57 @@ def remove_tree(root: Path) -> None:
         shutil.rmtree(root)
 
 
+def _linked(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or path_is_reparse(info)
+
+
+def _entry_kind(info: os.stat_result, relative: str) -> str:
+    if not _linked(info):
+        if stat.S_ISDIR(info.st_mode):
+            return "directory"
+        if stat.S_ISREG(info.st_mode):
+            return "file"
+    raise ConfigRebindError(
+        ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
+        f"configuration tree contains a linked or special entry: {relative}",
+    )
+
+
+def _tree_entries(root: Path) -> Iterator[tuple[Path, os.stat_result, str]]:
+    pending = [root]
+    while pending:
+        for path in sorted(pending.pop().iterdir()):
+            info = path.lstat()
+            relative = path.relative_to(root)
+            kind = _entry_kind(info, relative.as_posix())
+            yield relative, info, kind
+            if kind == "directory":
+                pending.append(path)
+
+
 def _validate_owner_mode(path: Path, info: os.stat_result, *, directory: bool) -> None:
-    if hasattr(os, "getuid") and info.st_uid != os.getuid():
+    expected = 0o700 if directory else 0o600
+    try:
+        violation = private_metadata_violation(path, info, mode=expected)
+    except OSError as error:
+        raise ConfigRebindError(
+            ipc_errors.AGENT_CONFIG_REBIND_MODE,
+            f"cannot verify account privacy for staging entry: {path}",
+        ) from error
+    if violation is None:
+        return
+    if violation == "wrong-owner":
         raise ConfigRebindError(
             ipc_errors.AGENT_CONFIG_REBIND_OWNERSHIP,
             f"configuration entry is not owned by the daemon user: {path}",
         )
-    expected = 0o700 if directory else 0o600
-    actual = stat.S_IMODE(info.st_mode)
-    if actual != expected:
+    if violation == "unsafe-mode":
         kind = "directory" if directory else "file"
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_MODE,
-            f"private staging {kind} must have mode {expected:o}, got {actual:o}: {path}",
-        )
+        actual = stat.S_IMODE(info.st_mode)
+        message = f"private staging {kind} must have mode {expected:o}, got {actual:o}"
+    else:
+        message = f"staging entry must be account-private ({violation})"
+    raise ConfigRebindError(ipc_errors.AGENT_CONFIG_REBIND_MODE, f"{message}: {path}")
 
 
 def _reject_secret_like_content(path: Path, root: Path) -> None:
@@ -243,15 +294,3 @@ def _reject_secret_like_content(path: Path, root: Path) -> None:
             ipc_errors.AGENT_CONFIG_REBIND_SECRET_CONTENT,
             f"secret-like content is not allowed in staged configuration: {path.relative_to(root)}",
         )
-
-
-def _fsync_tree(root: Path) -> None:
-    for path in sorted(root.rglob("*"), reverse=True):
-        if path.is_file():
-            with path.open("rb") as handle:
-                os.fsync(handle.fileno())
-    for path in [
-        *sorted((item for item in root.rglob("*") if item.is_dir()), reverse=True),
-        root,
-    ]:
-        fsync_directory(path)

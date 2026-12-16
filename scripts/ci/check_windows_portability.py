@@ -7,9 +7,10 @@ construction (``filelock``, ``multiprocessing.connection``, ``platformdirs``,
 ``keyring``, the kernel seams such as ``probe_process`` and ``OwnedProcessGroup``), and CI stops the anti-patterns
 in BOTH directions: POSIX-only idioms (W001-W014) and Windows-specific code
 (W015 platform branches, W019 Windows-only APIs, W020 raw local IPC, W021 a
-raise that turns Windows away) outside the platform seams.
+raise that turns Windows away) outside the platform seams. W022 rejects
+synchronization through a read-only stream outside those seams.
 
-Rule ids: W001-W015 and W019-W021 are AST rules in this file; W016 is the
+Rule ids: W001-W015 and W019-W022 are AST rules in this file; W016 is the
 import smoke (``tests/tooling/architecture/platform/test_windows_import_smoke.py``,
 its baseline entries are validated here and compared there); W017/W018 are
 review-checklist rules (``.github/PULL_REQUEST_TEMPLATE.md``), not AST rules.
@@ -118,6 +119,7 @@ RULES: dict[str, tuple[str, str]] = {
     "W019": ("windows-only-api-outside-seam", "a cross-platform library or one kernel seam owning the Windows API"),
     "W020": ("raw-local-ipc", "mobe.kernel.listen_local_ipc / connect_local_ipc (the one local-IPC seam)"),
     "W021": ("platform-rejection-raise", "a portable library or kernel seam; delete the POSIX-only shell"),
+    "W022": ("fsync-read-only-stream", "use a writable non-truncating stream for file synchronization"),
 }
 AST_RULES = frozenset(rule for rule in RULES if rule != "W016")
 ADVISORY_RULES: frozenset[str] = frozenset()
@@ -187,7 +189,7 @@ RAW_LOCAL_IPC_MEMBERS = frozenset(
 RAW_LOCAL_IPC_LOOP = frozenset({"create_unix_server", "create_unix_connection"})
 RAW_PIPE_FUNCS = frozenset({"connect_named_pipe", "listen_named_pipe"})
 RAW_PIPE_MODULES = frozenset({"windows_pipe", "win32pipe"})
-NO_BASELINE_RULES = frozenset({"W020"})
+NO_BASELINE_RULES = frozenset({"W020", "W022"})
 TRACKED_MODULES = frozenset(
     {"os", "signal", "socket", "socketserver", "subprocess", "sys", "platform", "select", "asyncio",
      "ctypes", "multiprocessing", "importlib", "functools"}
@@ -656,6 +658,8 @@ class _Scanner(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
         canonical = self.canon(func)
+        if canonical == "os.fsync" and semantics.readonly_fsync(self.chain, node):
+            self.add("W022", node, "fsync on read-only file")
         last = canonical.rsplit(".", 1)[-1] if canonical else (
             func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
         )

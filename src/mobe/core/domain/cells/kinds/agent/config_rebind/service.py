@@ -19,7 +19,13 @@ from mobe.core.runtime.agent.home.config import AgentConfig
 from mobe.core.runtime.agent.home.provisioner import HomeReceipt
 from mobe.core.domain.cells.kinds.agent.registry._base import Agent
 from mobe.core.domain.cells.kinds.agent.registry.config_binding import agent_config_digest
-from mobe.kernel import fsync_directory, harden_private_path, ipc_errors
+from mobe.kernel import (
+    fsync_directory,
+    harden_private_path,
+    ipc_errors,
+    path_is_reparse,
+    private_metadata_violation,
+)
 
 from .projection_diff import projection_changes
 from .tree import (
@@ -193,6 +199,7 @@ def _forward(
 
     transaction = receipt_root / receipt_id
     transaction.mkdir(mode=0o700, parents=False)
+    harden_private_path(transaction, mode=0o700)
     copy_tree_exact(old_source, transaction / "before")
     copy_tree_exact(source, transaction / "new")
     if not same_tree(transaction / "before", before_tree) or not same_tree(
@@ -450,29 +457,12 @@ def _rollback(
 
 
 def _validate_receipt_root(root: Path, *, create: bool) -> None:
-    try:
-        info = root.lstat()
-    except FileNotFoundError:
-        if not create:
-            return
-        root.mkdir(mode=0o700, parents=False)
-        harden_private_path(root, mode=0o700)
-        info = root.lstat()
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
-            "configuration rebind receipt root must be a real directory",
-        )
-    if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
-            "configuration rebind receipt root is not owned by the daemon user",
-        )
-    if stat.S_IMODE(info.st_mode) != 0o700:
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
-            "configuration rebind receipt root must have mode 700",
-        )
+    _validate_managed_directory(
+        root,
+        create=create,
+        code=ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
+        label="configuration rebind receipt root",
+    )
 
 
 def _revision_parent_present(parent: Path) -> bool:
@@ -521,38 +511,49 @@ def _claim_revision_parent(
     return owns
 
 
-def _validate_revision_parent(parent: Path, *, create: bool) -> bool:
+def _validate_revision_parent(parent: Path, *, create: bool) -> bool | None:
     """Validate the revision parent and report whether this call created it."""
 
+    return _validate_managed_directory(
+        parent,
+        create=create,
+        code=ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
+        label="configuration revision parent",
+    )
+
+
+def _validate_managed_directory(
+    path: Path, *, create: bool, code: str, label: str
+) -> bool | None:
     created = False
     try:
-        info = parent.lstat()
+        info = path.lstat()
     except FileNotFoundError:
         if not create:
-            return
-        parent.mkdir(mode=0o700, parents=False)
-        harden_private_path(parent, mode=0o700)
-        info = parent.lstat()
+            return None
+        path.mkdir(mode=0o700, parents=False)
+        harden_private_path(path, mode=0o700)
+        info = path.lstat()
         created = True
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
-            "configuration revision parent must be a real directory",
-        )
-    if hasattr(os, "getuid") and info.st_uid != os.getuid():
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
-            "configuration revision parent is not owned by the daemon user",
-        )
-    if stat.S_IMODE(info.st_mode) != 0o700:
-        if created:
-            harden_private_path(parent, mode=0o700)
-        else:
-            raise ConfigRebindError(
-                ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
-                "configuration revision parent must have mode 700",
-            )
-    return created
+    if (
+        stat.S_ISLNK(info.st_mode)
+        or path_is_reparse(info)
+        or not stat.S_ISDIR(info.st_mode)
+    ):
+        raise ConfigRebindError(code, f"{label} must be a real directory")
+    try:
+        violation = private_metadata_violation(path, info, mode=0o700)
+    except OSError as error:
+        raise ConfigRebindError(code, f"cannot verify account privacy for {label}") from error
+    if violation is None:
+        return created
+    if violation == "wrong-owner":
+        message = f"{label} is not owned by the daemon user"
+    elif violation == "unsafe-mode":
+        message = f"{label} must have mode 700"
+    else:
+        message = f"{label} must be account-private ({violation})"
+    raise ConfigRebindError(code, message)
 
 
 def _retire_rollback_after_image(
