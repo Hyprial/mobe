@@ -232,16 +232,22 @@ class ProxyStore:
         lock_path = home / LOCK_FILENAME
         try:
             try:
-                inspect_private_file(lock_path, mode=0o600)
+                before = inspect_private_file(lock_path, mode=0o600)
             except FileNotFoundError:
-                pass
+                try:
+                    lock_path.touch(mode=0o600, exist_ok=False)
+                except FileExistsError:
+                    pass
+                before = inspect_private_file(lock_path, mode=0o600)
             lock = ProcessFileLock(lock_path, mode=0o600)
             lock.acquire(timeout=self._lock_timeout)
         except (FileLockBusy, OSError, PrivateAccessUnsupported, RuntimeError):
             raise StoreUnavailable("daemon proxy lock is unavailable") from None
         try:
             try:
-                inspect_private_file(lock_path, mode=0o600)
+                after = inspect_private_file(lock_path, mode=0o600)
+                if not os.path.samestat(before, after):
+                    raise StoreUnavailable("daemon proxy lock is unavailable")
             except (OSError, PrivateAccessUnsupported):
                 raise StoreUnavailable("daemon proxy lock is unavailable") from None
             yield
