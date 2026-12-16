@@ -358,10 +358,6 @@ def top_status(
     session registers or its next Stop pulse arrives; relaunch for a known zero.
     Queue fields always come from the durable inbox and are independent of turn
     reporting.
-    ``W`` (``capacityW``), ``OUT`` (``outboundInFlight``) and ``INJQ``
-    (``inboundAwaitingInjection``) are the send-link window readings supplied by
-    the daemon (WP2 provides the first two, WP4 the third); a field the daemon
-    does not send renders as an em dash, never as a recomputed or zero value.
     """
     services = get_services()
 

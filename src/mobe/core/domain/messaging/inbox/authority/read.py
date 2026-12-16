@@ -628,42 +628,6 @@ class InboxReadProjection:
             ).fetchone()[0]
         )
 
-    def held_unfetched_count(
-        self, recipient: str, candidate_ids: frozenset[str]
-    ) -> int:
-        """Read-only count of alive inbox rows still waiting for injection.
-
-        WP4's ``inboundAwaitingInjection`` (review B6): ``candidate_ids`` is the
-        read-only governed set the caller derived from inbox rows and the
-        admission state; this projection keeps only the live, unconsumed,
-        unexpired, non-terminal rows that nobody has taken
-        (``fetched_at_ms IS NULL``).  It never calls ``admit_dispatch``, never
-        stamps ``fetched`` and never drains notices, so a top query changes no
-        link or inbox state.
-        """
-
-        if not candidate_ids:
-            return 0
-        now = time.time_ns() // 1_000_000
-        placeholders = ",".join("?" for _ in candidate_ids)
-        params: tuple[object, ...] = (recipient, now, *candidate_ids)
-        with self._connect() as connection:
-            return int(
-                connection.execute(
-                    f"""SELECT COUNT(*) FROM inbox
-                        WHERE recipient = ? AND consumed = 0
-                          AND (expires_at_ms IS NULL OR expires_at_ms > ?)
-                          AND fetched_at_ms IS NULL
-                          AND message_id IN ({placeholders})
-                          AND NOT EXISTS (
-                              SELECT 1 FROM harness_failure_settlements
-                               WHERE harness_failure_settlements.message_id = inbox.message_id
-                                 AND harness_failure_settlements.terminal = 1
-                          )""",
-                    params,
-                ).fetchone()[0]
-            )
-
     def has_pending_work(self, recipient: str) -> bool:
         """Whether inbox or custody owns unconsumed work for this recipient."""
 

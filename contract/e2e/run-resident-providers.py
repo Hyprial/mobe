@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _diagnostic_text import clip, one_line
 from _resident_evidence import resident_root
 from _daemon_runner import desired_state_document, IsolatedDaemon, ROOT, mobe_executable, teardown_guard
-from _runner_shared import org as _org
 from _deepseek import (
     MODEL as DEEPSEEK_MODEL,
     PROVIDER as DEEPSEEK_PROVIDER,
@@ -899,7 +898,6 @@ def main() -> int:
             pi_project = stage_pi_project(root, skill)
             cases = provider_cases(skill, pi_cwd=pi_project)
         daemon = IsolatedDaemon(executable, root, "resident-probe-node")
-        daemon.use_test_org_registry()
         daemon.env.update(provider_environment)
         try:
             daemon.start()
@@ -921,10 +919,6 @@ def main() -> int:
         # resolve-or-reject (Allen b): the CLI probe sender must be a
         # registered identity — no more bare node_id as sender.
         daemon.command("agent", "create", "--name", DRIVER, "--json")
-        # Hard cut (send links, 2026-10-15): every probe send below is
-        # agent-to-agent (DRIVER -> the harness worker), so this node needs a
-        # writable org space or the first send holds with org-unavailable.
-        _org.ensure_local_org(daemon, DRIVER, prefix="resident")
 
         def _down_all() -> None:
             try:

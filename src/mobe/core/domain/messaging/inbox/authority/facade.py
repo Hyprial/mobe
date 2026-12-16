@@ -948,13 +948,6 @@ class DeliveryCustodyFacade:
     def pending_count(self, recipient: str) -> int:
         return self._reads.pending_count(recipient)
 
-    def inbound_awaiting_injection(
-        self, recipient: str, candidate_ids: frozenset[str]
-    ) -> int:
-        """Read-only: alive inbox rows still held out of the context (B6)."""
-
-        return self._reads.held_unfetched_count(recipient, candidate_ids)
-
     def has_pending_work(self, recipient: str) -> bool:
         """Cache-only actor projection; never opens SQLite on its caller."""
 

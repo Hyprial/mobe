@@ -107,7 +107,3 @@ Run:
 ```sh
 uv run python contract/e2e/run-codex-worker.py
 ```
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-DRIVER→codex worker 是 agent→agent 首发，硬切后需要可写组织空间；跑者已在注册 DRIVER 后调用 `_runner_shared.org.ensure_local_org(prefix="codex-worker")`（代码补齐；真实 codex 腿本轮未跑，记 UNKNOWN）。

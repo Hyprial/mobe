@@ -503,6 +503,16 @@ def test_retired_link_ledger_and_admission_cannot_regrow() -> None:
     for attr in ("LinkAdmission", "LinkGate", "link_governed", "LINK_HELD_EVENT", "LINK_ADMITTED_EVENT"):
         assert not hasattr(dispatch_admission, attr), attr
 
+    from inspect import signature
+
+    from mobe.core.app.operations.top import build_actor_row, build_top_snapshot
+    from mobe.core.domain.messaging.inbox.authority.facade import DeliveryCustodyFacade
+    from mobe.core.domain.messaging.inbox.authority.read import InboxReadProjection
+
+    assert not hasattr(DeliveryCustodyFacade, "inbound_awaiting_injection")
+    assert not hasattr(InboxReadProjection, "held_unfetched_count")
+    for projection in (build_actor_row, build_top_snapshot):
+        assert {"inbound_awaiting_injection", "link_fields"}.isdisjoint(signature(projection).parameters)
     assert not hasattr(DaemonApplication, "link_admission")
     assert "link_hold" not in {f.name for f in fields(OutboxItem)}
 
