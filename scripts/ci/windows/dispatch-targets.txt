@@ -1,3 +1,35 @@
 # Target test file list for workflow_dispatch with selection=targets.
 # Must remain empty (comments only) on mergeable branches; on a temporary
 # dispatch branch each non-comment line must name a tracked file under tests/.
+tests/daemon/cells/user/devices/test_operator_topology.py
+tests/daemon/forwarding/coexist/test_forwarding_coexist.py
+tests/daemon/forwarding/review/test_forwarding_review_fixes.py
+tests/daemon/forwarding/sidecar/test_forwarding_sidecar_controller.py
+tests/daemon/forwarding/supervisor/test_forwarding_supervisor.py
+tests/daemon/harnesses/pi/connections/faults/test_claims.py
+tests/daemon/harnesses/pi/connections/faults/test_review.py
+tests/daemon/harnesses/pi/connections/test_sessions.py
+tests/daemon/service_grants/consumer/test_connect.py
+tests/daemon/service_grants/consumer/test_keys.py
+tests/daemon/service_grants/consumer/test_maintenance.py
+tests/daemon/service_grants/consumer_fixes/test_connect_fixes.py
+tests/identity/devices/tailnet/authority/test_issuer.py
+tests/identity/devices/tailnet/authority/test_receipt.py
+tests/identity/devices/tailnet/discard/test_preflight.py
+tests/identity/devices/tailnet/discard/test_retry.py
+tests/identity/devices/tailnet/runtime/test_journal.py
+tests/identity/devices/tailnet/runtime/test_replay.py
+tests/identity/devices/tailnet/test_authority_client.py
+tests/integration/e2e/e2e008/test_e2e008_isolation.py
+tests/integration/hosted/readiness/test_hosted_readiness_timing.py
+tests/integration/hosted/runtime/test_hosted_suite_precompile.py
+tests/integration/network/test_org_create_isolated_without_sidecar.py
+tests/integration/pac/events/test_pac_events_blackbox.py
+tests/integration/teleport/test_logical_model.py
+tests/integration/teleport/test_teleport_interrupted.py
+tests/integration/teleport/test_teleport_refusals.py
+tests/integration/teleport/test_teleport_routines.py
+tests/integration/teleport/test_teleport_success.py
+tests/shell/request_http/launch/test_rebound_hook.py
+tests/shell/request_http/rebind/test_rebind_in_place.py
+tests/shell/request_http/test_config.py
