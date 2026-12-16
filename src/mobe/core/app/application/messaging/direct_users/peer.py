@@ -1,0 +1,228 @@
+"""Direct user messages over authenticated device queries. The inbox owns durable acceptance."""
+
+from __future__ import annotations
+
+import base64
+from dataclasses import dataclass, replace
+import hashlib
+import json
+import time
+from typing import Any
+
+from mobe.core.domain.messaging.inbox import (
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+)
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.identity import org_from_space_name
+from mobe.kernel import DaemonRequestError, canonical_user_uri, is_group_id_segment
+
+from . import verified_roster
+
+
+@dataclass(frozen=True)
+class Route:
+    org: str
+    view: dict[str, Any]
+    local: dict[str, Any]
+    peer: dict[str, Any]
+
+    def params(self, purpose: str) -> dict[str, Any]:
+        return {
+            "purpose": purpose, "peerDeviceId": self.peer["deviceId"],
+            **{key: self.view[key] for key in ("spaceId", "tailnetId", "revision", "tailnetRevision")},
+            "peerMasterPublic": self.peer["masterPublic"], "peerServerPublic": self.peer["serverPublic"],
+            "selfMasterPublic": self.local["masterPublic"], "selfServerPublic": self.local["serverPublic"],
+        }
+
+
+def routes_for(app: Any):
+    uid = app._bound_inbox_uid()
+    if not uid or not callable(getattr(app, "_dm_roster", None)):
+        return
+    try:
+        fs = app._require_orgfs_runtime().facade
+        spaces = sorted(fs.spaces(), key=lambda item: item.space_id)
+    except (DaemonRequestError, OrgFsError, OSError, RuntimeError, ValueError):
+        return
+    for space in spaces:
+        org = org_from_space_name(space.name, space_id=space.space_id)
+        if org is None:
+            continue
+        view = verified_roster(app, fs, space.space_id)
+        if view is None:
+            continue
+        members = sorted(view["members"], key=lambda row: row["deviceId"])
+        local = next((row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid), None)
+        if local is None:
+            continue
+        for row in members:
+            if row["uid"] != uid and row["deviceId"] != app.node_id:
+                yield Route(org, view, local, row)
+
+
+def _binding(message: InboxMessage, route: Route, digest: str, *, incoming: bool) -> dict[str, str]:
+    sender, recipient = (route.peer, route.local) if incoming else (route.local, route.peer)
+    if (message.sender, message.recipient) != (
+        canonical_user_uri(sender["uid"]), canonical_user_uri(recipient["uid"])
+    ):
+        raise ValueError("direct user participants changed")
+    return {
+        "senderUid": sender["uid"], "recipientUid": recipient["uid"],
+        "senderDeviceId": sender["deviceId"], "recipientDeviceId": recipient["deviceId"],
+        "messageId": message.message_id, "conversationId": message.conversation_id, "digest": digest,
+    }
+
+
+def _payload(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
+
+
+def _wire(route: Route, ciphertext: str) -> bytes:
+    return json.dumps({
+        "spaceId": route.view["spaceId"], "deviceId": route.local["deviceId"],
+        "revision": route.view["revision"], "ciphertext": ciphertext,
+    }, separators=(",", ":")).encode()
+
+
+def _frame(data: bytes) -> dict[str, str]:
+    if not data or len(data) > 1048576:
+        raise ValueError("invalid direct frame size")
+    frame = json.loads(data)
+    if (
+        not isinstance(frame, dict) or set(frame) != {"spaceId", "deviceId", "revision", "ciphertext"}
+        or not all(isinstance(v, str) and v for v in frame.values())
+    ):
+        raise ValueError("invalid direct frame")
+    return frame
+
+
+def body_bytes(message: InboxMessage) -> bytes:
+    body = encode_delivery_frame(message)
+    if len(body) > 737280 or len(message.conversation_id.encode()) > 1024:
+        raise ValueError("direct message too large")
+    return body
+
+
+class DirectMessages:
+    def __init__(self, app, session, keys):
+        self.app = app
+        self.session = session
+        self.keys = keys
+        self.registration = None
+
+    def _key(self, device):
+        return f"{self.keys.prefix}/dm/{self.keys.encode_identity(device)}"
+
+    def start(self):
+        self.registration = self.session.declare_query_handler(self._key(self.app.node_id), self._answer)
+
+    def close(self):
+        if self.registration is not None:
+            self.registration.close()
+            self.registration = None
+
+    def _current(self, route):
+        return any(item == route for item in routes_for(self.app))
+
+    def _open(self, route, purpose, frame):
+        if (
+            frame["spaceId"] != route.view["spaceId"] or frame["deviceId"] != route.peer["deviceId"]
+            or frame["revision"] != route.view["revision"]
+        ):
+            raise ValueError("direct route changed")
+        return self.app._tailnet_service.dm_open(
+            {**route.params(purpose), "ciphertext": frame["ciphertext"]}, deadline=10.0,
+        )
+
+    def _seal(self, route, purpose, binding, body):
+        sealed = self.app._tailnet_service.dm_seal(
+            {**route.params(purpose), "binding": binding, "payload": _payload(body)}, deadline=10.0,
+        )
+        return _wire(route, sealed["ciphertext"])
+
+    def deliver(self, message):
+        try:
+            route = next((item for item in routes_for(self.app)
+                          if item.peer["deviceId"] == message.reply_device
+                          and canonical_user_uri(item.peer["uid"]) == message.recipient), None)
+            if route is None:
+                return False
+            body = body_bytes(replace(message, origin_node=self.app.node_id))
+            binding = _binding(message, route, hashlib.sha256(body).hexdigest(), incoming=False)
+            wire = self._seal(route, "body", binding, body)
+            samples = self.session.query(self._key(message.reply_device), wire, timeout=5.0, all_replies=True)
+            for sample in samples:
+                try:
+                    result = self._open(route, "receipt", _frame(sample.payload))
+                except (ValueError, TypeError, KeyError, RuntimeError):
+                    continue
+                if result == {"binding": binding, "payload": ""} and self._current(route):
+                    return True
+        except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
+            return False
+        return False
+
+    def _answer(self, selector, payload):
+        try:
+            frame = _frame(payload)
+            route = next((item for item in routes_for(self.app)
+                          if item.view["spaceId"] == frame["spaceId"]
+                          and item.peer["deviceId"] == frame["deviceId"]), None)
+            if route is None:
+                return
+            opened = self._open(route, "body", frame)
+            body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
+            digest = hashlib.sha256(body).hexdigest()
+            if not isinstance(json.loads(body), dict):
+                return
+            message = decode_delivery_frame(body)
+            binding = _binding(message, route, digest, incoming=True)
+            now = time.time_ns() // 1_000_000
+            if (
+                binding != opened["binding"] or body_bytes(message) != body
+                or message.origin_node != route.peer["deviceId"]
+                or not message.message_id or not message.conversation_id
+                or is_group_id_segment(message.conversation_id)
+                or message.lifecycle != DeliveryLifecycle.DURABLE_SERVICE
+                or message.intent not in ("request", "reply")
+                or not -60000 <= now - message.created_at_ms <= DEFAULT_HOLD_TTL_MS
+                or not self._current(route)
+            ):
+                return
+            result = self.app._inbox.receive(replace(message, idempotency_key=f"dm:{digest}"))
+            if result.acknowledged and self._current(route):
+                yield self._key(self.app.node_id), self._seal(route, "receipt", binding, b"")
+        except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
+            return
+
+
+def recipient_device(app, recipient: str) -> str:
+    from mobe.kernel import ipc_errors
+
+    if getattr(app, "_direct_messages", None) is not None:
+        for route in routes_for(app):
+            if canonical_user_uri(route.peer["uid"]) == recipient:
+                return route.peer["deviceId"]
+    raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no verified direct recipient", {"target": recipient})
+
+
+def verify_size(message: InboxMessage, device: str) -> None:
+    from mobe.kernel import ipc_errors
+
+    try:
+        body_bytes(replace(message, origin_node=device))
+    except ValueError as error:
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "direct message too large") from error
+
+
+def user_targets(app):
+    rows = {}
+    for route in routes_for(app):
+        address = canonical_user_uri(route.peer["uid"])
+        row = rows.setdefault(address, {
+            "targetKind": "user", "targetUri": address, "actor": address, "status": "unknown",
+            "deliverable": True, "displayName": route.peer["owner"], "orgs": [],
+        })
+        if route.org not in row["orgs"]:
+            row["orgs"].append(route.org)
+    return rows

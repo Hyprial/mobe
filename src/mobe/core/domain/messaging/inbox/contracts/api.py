@@ -31,7 +31,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
-from mobe.kernel import MessageClass, is_cell_id_segment, is_thread_id_segment
+from mobe.kernel import MessageClass, is_cell_id_segment, is_thread_id_segment, is_user_id_segment, parse_user_uri
 
 
 class DeliveryLifecycle(StrEnum):
@@ -74,8 +74,16 @@ class InboxMessage:
     reply_device: str | None = None
 
     @property
+    def direct_user(self) -> bool:
+        return (
+            self.sender != self.recipient
+            and is_user_id_segment(parse_user_uri(self.sender) or "")
+            and is_user_id_segment(parse_user_uri(self.recipient) or "")
+        )
+
+    @property
     def delivery_target(self) -> str:
-        """The previous hop for a direct user reply, never an identity or a wire field."""
+        """The pinned device for a user delivery, never a participant identity."""
         return self.reply_device or self.recipient
 
     def with_payload(self, payload: bytes) -> InboxMessage:

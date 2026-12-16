@@ -252,12 +252,12 @@ class DeliveryIoWorker:
     def _dispatch_item(self, item: DispatchItem) -> DispatchOutcome:
         message = item.message
         ack_received = getattr(self._transport, "ack_received", None)
-        if item.retry and callable(ack_received) and ack_received(message):
+        if item.retry and not message.direct_user and callable(ack_received) and ack_received(message):
             return DispatchOutcome(
                 message_id=message.message_id,
                 kind=DispatchOutcomeKind.DELIVERED,
             )
-        online = self._transport.is_online(message.delivery_target)
+        online = message.direct_user or self._transport.is_online(message.delivery_target)
         direct_attempted = online
         if online and self._transport.deliver(message):
             return DispatchOutcome(
@@ -266,7 +266,7 @@ class DeliveryIoWorker:
                 recipient_online=True,
                 direct_attempted=True,
             )
-        if item.custody_retry or message.reply_device is not None:
+        if item.custody_retry or message.direct_user or message.reply_device is not None:
             return DispatchOutcome(
                 message_id=message.message_id,
                 kind=DispatchOutcomeKind.QUEUED,

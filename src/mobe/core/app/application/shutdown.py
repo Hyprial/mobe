@@ -413,6 +413,9 @@ class _ShutdownMixin:
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
         self._user_delivery_settled = False
+        if endpoint := getattr(self, "_direct_messages", None):
+            self._direct_messages = None
+            attempt(endpoint.close, "direct-user-endpoint")
         if endpoint := getattr(self, "_owner_device_endpoint", None):
             self._owner_device_endpoint = None
             attempt(endpoint.close, "owner-device-endpoint")

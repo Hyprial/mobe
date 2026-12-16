@@ -35,6 +35,8 @@ def publish_fetch_receipt(
 ) -> None:
     """Push one idempotent fetch receipt to the sender's daemon."""
 
+    if message.direct_user:
+        return
     space = keys or KeySpace()
     session.put(space.fetch_receipt(message.sender, message.message_id), b"ack")
 
@@ -136,6 +138,8 @@ class ZenohDeliveryTransport:
     def ack_received(self, message: InboxMessage) -> bool:
         """Return only a recipient-held durable ACK for this exact message."""
 
+        if message.direct_user:
+            return False
         parsed = parse_agent_uri(message.recipient)
         if parsed is not None:
             recipient_holder = parsed[1].casefold()
@@ -167,6 +171,8 @@ class ZenohDeliveryTransport:
         )
 
     def deliver(self, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         message = self._stamp_origin(message)
         self._session.put(
             self._keys.inbox(message.delivery_target, message.message_id),
@@ -177,6 +183,8 @@ class ZenohDeliveryTransport:
         )
 
     def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+        if message.direct_user:
+            return False
         message = self._stamp_origin(message)
         self._session.put(
             self._keys.custody(mailbox, message.message_id),
@@ -190,6 +198,8 @@ class ZenohDeliveryTransport:
         """Publish once to the sender daemon, deliberately without a receipt."""
 
         if not self._presence.actor_online(node):
+            return False
+        if message.direct_user:
             return False
         message = self._stamp_origin(message)
         self._session.put(
@@ -208,6 +218,8 @@ class ZenohDeliveryTransport:
         """
 
         if not self._presence.actor_online(node):
+            return False
+        if message.direct_user:
             return False
         message = self._stamp_origin(message)
         self._session.put(
@@ -298,6 +310,8 @@ class ZenohInboxEndpoint:
     def _on_inbox(self, sample: object) -> None:
         payload = sample.payload
         message = decode_delivery_frame(payload)
+        if message.direct_user:
+            return
         returning = message.recipient != self._actor
         if returning:
             uid = parse_user_uri(message.recipient)
@@ -317,6 +331,8 @@ class ZenohInboxEndpoint:
         assert self._mailbox_node is not None
         payload = sample.payload
         message = decode_delivery_frame(payload)
+        if message.direct_user:
+            return
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(AcceptCustodyCommand(uuid4().hex, message, self._mailbox_node))
         else:

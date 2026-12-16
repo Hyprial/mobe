@@ -399,6 +399,17 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         sender=source,
                         error=type(error).__name__,
                     )
+        direct_devices = {}
+        if user_targets and source.startswith("user:"):
+            from ..direct_users.peer import recipient_device
+
+            if source != local_target:
+                raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
+            for target in user_targets:
+                if target != source:
+                    if caller.via != "operator" or caller.on_behalf_of is not None:
+                        raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "direct user requires a bound sender")
+                    direct_devices[target] = recipient_device(self, target)
         spans: list[tuple[int, str]] = []
         for index, target in enumerate(requested_targets):
             _require_deliverable_send_target(target)
@@ -408,12 +419,15 @@ class _MessageSendMixin(_SendReceiptsMixin):
             agent_key = f"{target_key}:{index}"
             message_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
             request = None
-            if is_user_target(target):
+            direct_device = direct_devices.get(target)
+            if direct_device is not None:
+                message_id = str(uuid5(NAMESPACE_URL, f"mobe:dm:{source}:{agent_key}"))
+            elif is_user_target(target):
                 request = user_delivery_request(
                     target, message_id=message_id, target_key=target_key,
                     source=source, text=text, conversation=conversation,
                 )
-            queued_user = target == local_target
+            queued_user = target == local_target or direct_device is not None
             if request is not None and not queued_user:
                 send_to_user_target(self, deliveries, request)
                 continue
@@ -487,9 +501,14 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 intent="reply" if reply_to else "request",
                 lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
                 idempotency_key=agent_key,
+                reply_device=direct_device,
                 created_at_ms=time.time_ns() // 1_000_000,
                 summary=summary,
             )
+            if direct_device is not None:
+                from ..direct_users.peer import verify_size
+
+                verify_size(message, self.node_id)
             thread_id = self._conversation_stamp(source, target)
             if thread_id is not None:
                 message = message.with_envelope(thread_id=thread_id)
@@ -510,7 +529,10 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 ),
             )
             with inbox_route(self, target, bound_target=local_target):
-                result = self._inbox.submit(message)
+                if direct_device is not None:
+                    result = self._inbox.submit(message, defer_direct=True)
+                else:
+                    result = self._inbox.submit(message)
             if result.accepted and not queued_user:
                 self._wake_dormant_agent(target, reason="pending-work")
             # A3 dispatch gate (design-dispatch-always-pac §三②,
@@ -581,7 +603,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                             "reason": "target-not-visible",
                             "resolutionReason": self._queued_resolution_reason(target),
                         }
-                        if result.queued
+                        if result.queued and direct_device is None
                         and result.code != ipc_errors.SUBMIT_OUTCOME_UNKNOWN
                         else {}
                     ),
