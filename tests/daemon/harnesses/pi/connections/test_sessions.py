@@ -6,8 +6,29 @@ import signal
 
 import pytest
 
-from .support import options, refused, reservation, running, start
+from .support import options, refused, reservation, running, sdk_root, start
 from mobe.core.edge.adapters.harness.pi.loader import PiLoaderReceipt
+
+
+def test_connection_sdk_discovery_accepts_the_npm_windows_shim(tmp_path, monkeypatch):
+    package = tmp_path / "node_modules" / "@earendil-works" / "pi-coding-agent"
+    package.mkdir(parents=True)
+    (package / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}', encoding="utf-8")
+    for name in ("pi", "pi.cmd"):
+        shim = tmp_path / name
+        shim.write_text(r'node "%~dp0\node_modules\@earendil-works\pi-coding-agent\dist\cli.js"', encoding="utf-8")
+        shim.chmod(0o755)
+    monkeypatch.delenv("MOBE_TEST_PI_PACKAGE_ROOT", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    assert sdk_root() == package.resolve()
+
+
+def test_connection_sdk_discovery_rejects_an_invalid_explicit_root(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOBE_TEST_PI_PACKAGE_ROOT", str(tmp_path))
+
+    with pytest.raises(RuntimeError, match="MOBE_TEST_PI_PACKAGE_ROOT"):
+        sdk_root()
 
 
 def test_real_rpc_receipt_and_eof_release(tmp_path):

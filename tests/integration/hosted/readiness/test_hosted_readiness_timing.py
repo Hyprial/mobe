@@ -734,13 +734,13 @@ def test_source_check_must_be_a_finite_duration(tmp_path: Path) -> None:
 
 
 def _pass_scenarios(evidence_tmp: Path) -> Any:
-    """A subprocess.run stand-in that runs each scenario as a PASS with a real /tmp root."""
+    """A subprocess.run stand-in that reports a PASS under the system temp root."""
     import tempfile
 
     def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if command[0] == "git":
             return subprocess.CompletedProcess(command, 0, "a" * 40 + "\n", "")
-        root = Path(tempfile.mkdtemp(prefix="at01-e2e-", dir="/tmp"))
+        root = Path(tempfile.mkdtemp(prefix="at01-e2e-"))
         (root / "attempts.json").write_text(json.dumps([{"label": "daemon-1", "startedUtc": "2026-09-29T01:00:00+00:00"}]))
         (root / "daemon-1-attempt.json").write_text(json.dumps(_attempt("daemon-1", Path(__file__).resolve().parents[4])))
         (root / "result.json").write_text(json.dumps({"result": "PASS", "ledgers": ["attempts.json"]}))

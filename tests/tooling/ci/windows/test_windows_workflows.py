@@ -40,7 +40,7 @@ PINS = {
 }
 EXPECTED_CHECKOUT_REF = "${{ github.event.pull_request.head.sha || github.sha }}"
 SUITE_CHECKOUT_REF = "${{ github.sha }}"
-NATIVE = re.compile(r"^(?:uv|rustup|git|\.venv[\\/]Scripts[\\/]python\.exe)\b")
+NATIVE = re.compile(r"^(?:uv|rustup|git|npm|\.venv[\\/]Scripts[\\/]python\.exe)\b")
 PRIVATE_IP = re.compile(
     r"10\.\d+\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.|100\.\d+\.\d+\.\d+"
 )
@@ -425,6 +425,7 @@ def test_rejected_files_are_not_admitted() -> None:
 def test_suite_action_pins_permissions_and_triggers() -> None:
     value = document(SUITE_WORKFLOW)
     text = SUITE_WORKFLOW.read_text(encoding="utf-8")
+    expected = {**PINS, "actions/setup-node": "949feb2413d6458794dcd2491c4babbbce0c15c1"}
     found: dict[str, str] = {}
     checkout_count = 0
     for job in jobs(value).values():
@@ -435,8 +436,8 @@ def test_suite_action_pins_permissions_and_triggers() -> None:
                 continue
             action, _, sha = uses.partition("@")
             assert re.fullmatch(r"[0-9a-f]{40}", sha), uses
-            assert action in PINS, action
-            assert sha == PINS[action], uses
+            assert action in expected, action
+            assert sha == expected[action], uses
             found[action] = sha
             if action == "actions/checkout":
                 checkout_count += 1
@@ -444,7 +445,7 @@ def test_suite_action_pins_permissions_and_triggers() -> None:
                 assert isinstance(with_block, dict)
                 assert with_block.get("persist-credentials") is False
                 assert with_block.get("ref") == SUITE_CHECKOUT_REF
-    assert found == PINS
+    assert found == expected
     assert checkout_count == 7
     assert value["permissions"] == {"contents": "read"}
     assert "pull_request_target" not in text
@@ -935,6 +936,25 @@ def test_suite_legs_import_the_native_module_before_waves() -> None:
             "$code = $LASTEXITCODE",
             "exit $code",
         ]
+
+
+@pytest.mark.parametrize("leg", SUITE_LEG_IFS)
+def test_suite_verifies_the_job_local_pi_sdk_before_waves(leg: str) -> None:
+    job_steps = steps(jobs(document(SUITE_WORKFLOW))[leg])
+    wave = next(index for index, step in enumerate(job_steps) if "run_waves.py" in str(step.get("run")))
+    node = next(index for index, step in enumerate(job_steps) if "actions/setup-node@" in step.get("uses", ""))
+    install = next(index for index, step in enumerate(job_steps) if step.get("name") == "Install the pinned Pi SDK")
+    verify = next(index for index, step in enumerate(job_steps) if step.get("name") == "Verify the pinned Pi SDK")
+    assert node < install < verify < wave
+    assert job_steps[node]["with"] == {"node-version": "24", "package-manager-cache": False}
+    install_body = job_steps[install]["run"]
+    assert '$version = "0.85.1"' in install_body
+    assert '"@earendil-works/pi-coding-agent@$version"' in install_body
+    assert '--prefix "$env:RUNNER_TEMP\\suite-pi-sdk"' in install_body
+    assert '--cache "$env:RUNNER_TEMP\\suite-pi-cache"' in install_body
+    verify_body = job_steps[verify]["run"]
+    assert verify_body.index('throw "') < verify_body.index("MOBE_TEST_PI_PACKAGE_ROOT=")
+    assert "$env:GITHUB_ENV" in verify_body
 
 
 def test_suite_wave_steps_overlay_pinned_libcst() -> None:
