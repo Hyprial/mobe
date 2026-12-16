@@ -28,7 +28,7 @@ from typing import Any
 import pytest
 
 from mobe.daemon import NetworkProfile
-from mobe.kernel import RequestPortError
+from mobe.kernel import RequestPortError, resolve_node_id
 from tests.integration.e2e.harness.diagnostics.e2e034.test_echo_backend_and_unexpected import _stub_default_lifecycle
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -189,6 +189,12 @@ def test_login_env_enables_forwarding_and_sets_device_shaped_node_id(
     assert observed_node_ids == [node_id]
     assert daemon.node_id == node_id
     assert logged.device_id == node_id
+
+    from _org_network_membership_gui_bridge import build_gui_host_env
+
+    gui_env = build_gui_host_env(daemon.root, base_env={**daemon.env, "MOBE_NODE_ID": "d.untrusted"})
+    assert "MOBE_NODE_ID" not in gui_env
+    assert resolve_node_id(gui_env) == logged.device_id
 
 
 def test_fault_a_cli_answer_surfaces_redacted_reason_tokens_on_result_line(

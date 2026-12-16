@@ -1,10 +1,13 @@
 """Offline staging DM policy and failure cases. No real login, services, or browser."""
 
+import base64
 import hashlib
 import importlib.util
 import json
 import os
 from contextlib import ExitStack
+from datetime import datetime
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -29,15 +32,20 @@ def test_staging_workflow_scope():
     assert policy.triggers(workflow) == "workflow_dispatch"
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == previous["concurrency"]
-    assert "env" not in workflow and str(workflow).count("secrets.") == 1
+    assert "env" not in workflow and str(workflow).count("secrets.") == 2
     (job,) = policy.jobs_of(workflow).values()
     assert job["if"] == "github.ref == 'refs/heads/dev'"
     assert job["environment"] == "staging" and job["runs-on"] == "ubuntu-latest"
     assert not {"env", "permissions", "continue-on-error"} & job.keys()
     steps = job["steps"]
     (original,) = policy.jobs_of(previous).values()
-    assert steps[:-2] == original["steps"][:-2]
-    run, upload = steps[-2:]
+    assert steps[:-4] == original["steps"][:-2]
+    recover, pause, run, upload = steps[-4:]
+    assert recover["run"] == run["run"] + " --recover"
+    assert recover["env"] == run["env"]
+    assert pause["run"] == "sleep 601" and "env" not in pause
+    for step in (recover, pause, run):
+        assert not {"if", "continue-on-error"} & step.keys()
     assert run["run"].endswith("python contract/e2e/run-staging-user-dm.py")
     assert "continue-on-error" not in run
     assert run["env"] == {**original["steps"][-2]["env"],
@@ -59,6 +67,7 @@ def dm(monkeypatch, tmp_path):
     for key, value in {
         "GITHUB_ACTIONS": "true", "GITHUB_REF": "refs/heads/dev",
         "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": SHA,
+        "GITHUB_RUN_ID": "12345", "GITHUB_RUN_ATTEMPT": "1", "GITHUB_JOB": "staging-user-dm",
         "MOBE_E2E_ARTIFACTS": str(tmp_path), "MOBE_TAILCAT_BINARY": str(RUNNER),
         "MOBE_TAILCAT_LABRELAY": str(RUNNER), "MOBE_STAGING_ISSUER": staging,
         "MOBE_PROD_ISSUER": "https://prod.example.test",
@@ -89,6 +98,7 @@ def test_reject_before_subprocess(dm, monkeypatch, tmp_path, capsys, key, value)
 
 def test_only_two_slots_and_no_unfiltered_diagnostics(dm, monkeypatch, tmp_path, capsys):
     calls = []
+    seed_recovery(tmp_path)
 
     def fail(config, evidence):
         calls.append(([a.index for a in config.accounts], SECRET in os.environ))
@@ -312,6 +322,7 @@ def test_browser_rejects_unrecognized_step_and_validates_revocation_modes(dm):
     ("defaults", "DEFAULT_ORG_LEFTOVER"), ("browser", "BROWSER_UNAVAILABLE"),
 ])
 def test_blocked_reasons_are_fixed(dm, monkeypatch, tmp_path, step, code):
+    seed_recovery(tmp_path)
     def blocked(config, evidence):
         evidence["step"] = step
         raise dm.PrerequisiteUnavailable("sensitive", item=code)
@@ -321,3 +332,387 @@ def test_blocked_reasons_are_fixed(dm, monkeypatch, tmp_path, step, code):
     result = (tmp_path / "result.json").read_text()
     assert json.loads(result)["code"] == code
     assert "sensitive" not in result
+
+
+SPACE = "12345678-1234-4234-8234-123456789abc"
+SECOND = "bbbbbbbb-1234-4234-8234-123456789abc"
+START_MS = int(datetime.fromisoformat("2026-12-16T07:07:04Z").timestamp() * 1000)
+END_MS = int(datetime.fromisoformat("2026-12-16T07:10:25Z").timestamp() * 1000)
+
+
+def recovery_record(found):
+    return {
+        "status": "PASS", "priorRunId": "49740421905", "runId": "12345", "runAttempt": "1",
+        "orgIdSha256": hashlib.sha256(SPACE.encode()).hexdigest() if found else None,
+        "memberCountBefore": "UNKNOWN", "memberCountAfter": "UNKNOWN",
+        "observedSlotCountBefore": 2 if found else 0,
+        "observedSlotCountAfterRemoval": 1 if found else None, "observedSlotCountAfter": 0,
+    }
+
+
+def seed_recovery(tmp_path, **changes):
+    prior = {"step": "recover", "status": "PASS", "sha": SHA, "recovery": recovery_record(False)}
+    prior["recovery"].update(changes)
+    (tmp_path / "result.json").write_text(json.dumps(prior))
+
+
+def locator(space=SPACE, issuer="https://staging.example.test"):
+    wire = {"orgId": space, "issuer": issuer, "authorityServerPublic": "nodekey:" + "1" * 64,
+            "mailboxId": "synthetic"}
+    encoded = json.dumps(wire, separators=(",", ":"), sort_keys=True).encode()
+    return "mobe-org:v2:" + base64.urlsafe_b64encode(encoded).decode().rstrip("=")
+
+
+@pytest.fixture
+def registry(dm, monkeypatch):
+    import _org_network_membership_defaults as defaults
+    import _org_network_membership_registry as api
+
+    row = {"id": SPACE, "creator": A[2:], "createdAt": START_MS + 5000, "type": "group", "joinAddress": locator()}
+    state = SimpleNamespace(
+        rows=[[row], [dict(row, creator=None)]], subjects=[A[2:], B[2:]], retained=None, fault=None,
+        reads=[], writes=[], events=[],
+    )
+
+    def mint(issuer, account, **kwargs):
+        assert account.index in (0, 1)
+        return str(account.index)
+
+    def uid(issuer, account, *, access_token, **kwargs):
+        assert access_token == str(account.index)
+        return state.subjects[account.index]
+
+    def request(url, *, method, headers, body):
+        state.home = os.environ.get("HOME")
+        index = int(headers["authorization"].removeprefix("Bearer "))
+        assert url.startswith("https://staging.example.test" + api.REGISTRY_BASE_PATH)
+        route = url.split(api.REGISTRY_BASE_PATH)[1]
+        state.events.append((method, index, route))
+        if method == "GET":
+            state.reads.append(index)
+            if route == "/orgs/default":
+                if state.retained == index:
+                    return 200, {"org": dict(row, type="personal", creator=state.subjects[index])}, []
+                return 404, {"error": "org_not_found"}, []
+            assert route == "/orgs"
+            if state.fault == "fatal":
+                return 500, {"error": "sensitive"}, []
+            if state.fault == "changed" and state.events.count(("GET", index, route)) > 1:
+                return 200, {"orgs": []}, []
+            return 200, {"orgs": [dict(x) if isinstance(x, dict) else x for x in state.rows[index]]}, []
+        assert method == "POST" and index == 0
+        state.writes.append(route)
+        if route == f"/orgs/{SPACE}/members/remove":
+            assert json.loads(body) == {"memberUid": B[2:]}
+            if state.fault == "interrupt-remove":
+                raise KeyboardInterrupt
+            if state.fault == "fatal-remove":
+                return 500, {"error": "sensitive"}, []
+            if state.fault != "still-member":
+                state.rows[1].clear()
+            if state.fault == "creator-changed":
+                row["creator"] = B[2:]
+            member = A if state.fault == "bad-remove" else B
+            return 200, {"orgId": SPACE, "memberUid": member[2:], "deleted": True}, []
+        assert route == f"/orgs/{SPACE}/delete" and json.loads(body) == {}
+        if state.fault == "interrupt-delete":
+            raise KeyboardInterrupt
+        if state.fault != "still-present":
+            state.rows[0].clear()
+        return 200, {"id": SPACE, "deleted": state.fault != "bad-delete"}, []
+
+    monkeypatch.setattr(api, "mint_mobe_access_token", mint)
+    monkeypatch.setattr(defaults, "verified_account_uid", uid)
+    monkeypatch.setattr(api, "default_http_request", request)
+    monkeypatch.setattr(dm, "resolve_mobe", lambda: SimpleNamespace(src_dir=dm.REPO_ROOT, tree_head=SHA))
+    monkeypatch.setattr(dm, "execute", Mock(side_effect=AssertionError("unexpected normal execution")))
+    return state
+
+
+@pytest.mark.parametrize("found", [False, True])
+def test_recover_and_bind_normal_run_even_on_gui_failure(dm, registry, monkeypatch, tmp_path, capsys, found):
+    if not found:
+        registry.rows = [[], []]
+    secret = os.environ[SECRET]
+    assert dm.main(["--recover"]) == 0
+    dm.execute.assert_not_called()
+    assert registry.writes == ([f"/orgs/{SPACE}/members/remove", f"/orgs/{SPACE}/delete"] if found else [])
+    assert set(registry.reads) == {0, 1}
+    assert registry.rows == [[], []]
+    path = tmp_path / "result.json"
+    prior = json.loads(path.read_text())
+    assert prior == {"step": "recover", "status": "PASS", "sha": SHA, "recovery": recovery_record(found)}
+    monkeypatch.setenv(SECRET, secret)
+    dm.execute.side_effect = dm.RequestPortError("GUI_HOST_INVALID", "sensitive")
+    assert dm.main([]) == 1
+    dm.execute.assert_called_once()
+    result = json.loads(path.read_text())
+    assert result["status"] == "FAIL" and result["code"] == "GUI_HOST_INVALID"
+    assert result["recovery"] == prior["recovery"]
+    output = str(capsys.readouterr())
+    assert not any(value in path.read_text() + output for value in
+                   (SPACE, A[2:], B[2:], "sensitive", "synthetic", "mobe-org:", "@"))
+
+
+@pytest.mark.parametrize("case", [
+    "multiple", "partial", "other-creator", "same-identity", "foreign-issuer", "wrong-space", "unpublished",
+    "unredacted", "invalid-uuid", "before", "after", "malformed", "wrong-date", "different-date", "personal",
+    "changed", "extra-field", "default-A", "default-B", "fatal",
+])
+def test_recover_unproven_or_default_never_writes(dm, registry, tmp_path, case):
+    a, b = (rows[0] for rows in registry.rows)
+    if case == "multiple":
+        for rows in registry.rows:
+            rows.append(dict(rows[0], id=SECOND, joinAddress=locator(SECOND)))
+    elif case == "partial":
+        registry.rows[1].clear()
+    elif case == "other-creator":
+        a["creator"] = B[2:]
+    elif case == "same-identity":
+        registry.subjects[1] = registry.subjects[0]
+    elif case in ("foreign-issuer", "wrong-space", "unpublished"):
+        a["joinAddress"] = b["joinAddress"] = {
+            "foreign-issuer": locator(issuer="https://foreign.invalid"), "wrong-space": locator(SECOND),
+            "unpublished": None,
+        }[case]
+    elif case == "unredacted":
+        b["creator"] = A[2:]
+    elif case == "invalid-uuid":
+        a["id"] = b["id"] = SPACE.upper()
+    elif case in ("before", "after", "wrong-date"):
+        a["createdAt"] = b["createdAt"] = {"before": START_MS - 1, "after": END_MS + 1, "wrong-date": True}[case]
+    elif case == "different-date":
+        b["createdAt"] += 1
+    elif case == "personal":
+        a["type"] = b["type"] = "personal"
+    elif case == "extra-field":
+        a["extra"] = "sensitive"
+    elif case == "malformed":
+        registry.rows[1].append(None)
+    elif case.startswith("default-"):
+        registry.retained = int(case.endswith("B"))
+    else:
+        registry.fault = case
+    assert dm.main(["--recover"]) == (1 if case == "fatal" else 3)
+    assert not registry.writes
+    dm.execute.assert_not_called()
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["recovery"]["status"] == "UNKNOWN"
+    if case.startswith("default-"):
+        assert result["code"] == "DEFAULT_ORG_LEFTOVER"
+    if case == "fatal":
+        assert registry.events[-1] == ("GET", 0, "/orgs")
+    assert "sensitive" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("fault", [
+    "bad-remove", "still-member", "creator-changed", "bad-delete", "still-present", "fatal-remove",
+])
+def test_no_retry_or_unverified_deletion_after_partial_cleanup(dm, registry, tmp_path, fault):
+    registry.fault = fault
+    assert dm.main(["--recover"]) != 0
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["recovery"]["status"] == "UNKNOWN"
+    assert result["recovery"]["orgIdSha256"] == recovery_record(True)["orgIdSha256"]
+    assert len(registry.writes) == (2 if fault in ("bad-delete", "still-present") else 1)
+    if fault == "fatal-remove":
+        assert registry.events[-1][0] == "POST"
+
+
+@pytest.mark.parametrize("fault", [
+    "missing", "runId", "runAttempt", "sha", "invalid", "extra", "count", "status", "duplicate", "replayed",
+])
+def test_normal_requires_same_successful_recovery(dm, monkeypatch, tmp_path, capsys, fault):
+    path = tmp_path / "result.json"
+    if fault != "missing":
+        seed_recovery(tmp_path)
+        data = json.loads(path.read_text())
+        if fault in ("runId", "runAttempt"):
+            data["recovery"][fault] = "42"
+        elif fault == "sha":
+            data["sha"] = "a" * 40
+        elif fault == "extra":
+            data["recovery"]["sensitive"] = True
+        elif fault == "count":
+            data["recovery"]["observedSlotCountBefore"] = False
+        elif fault == "status":
+            data["recovery"]["status"] = "UNKNOWN"
+        elif fault == "replayed":
+            data["step"] = "complete"
+        text = json.dumps(data)
+        if fault == "invalid":
+            text = "sensitive"
+        elif fault == "duplicate":
+            text = '{"sha":"sensitive",' + text[1:]
+        path.write_text(text)
+    execute = Mock()
+    monkeypatch.setattr(dm, "execute", execute)
+    assert dm.main([]) == 3
+    execute.assert_not_called()
+    assert "sensitive" not in str(capsys.readouterr())
+
+
+@pytest.mark.parametrize("fault", [
+    "gui", "fatal", "teardown-fatal", "org-failed", "registry-retained", "defaults", "daemons", "relay",
+    "bootstrap", "wrong-authority",
+])
+def test_gui_failure_retains_original_with_verified_cleanup(dm, registry, tmp_path, monkeypatch, fault):
+    registry.rows = [[], []]
+    daemons = []
+    rows = []
+    relay = Mock()
+    relay.poll.return_value = None if fault == "relay" else 0
+    stop_relay = Mock()
+    stop = Mock()
+    defaults = Mock()
+    final = Mock()
+    if fault == "defaults":
+        final.side_effect = dm.RegistryFatalFailure("sensitive", code="REGISTRY_API_FAILED")
+
+    def isolated(executable, root, slot, **kwargs):
+        proc = Mock()
+        proc.poll.return_value = None if fault == "bootstrap" else 0
+        daemon = SimpleNamespace(
+            root=root, node_id=slot, env={}, wait_stopped=Mock(), _e2e_bootstrap_proc=proc,
+        )
+        if fault == "daemons":
+            daemon.wait_stopped.side_effect = TimeoutError("sensitive")
+        daemons.append(daemon)
+        return daemon
+
+    def login(daemon, profile, binary, account, **kwargs):
+        return SimpleNamespace(owner="AB"[account.index], user_id=registry.subjects[account.index])
+
+    def request(daemon, method, params, **kwargs):
+        if method == "org.list":
+            return {"ok": True, "orgs": rows}
+        if method == "org.create":
+            rows.append({**params, "org": "group-" + params["spaceId"], "authorityDevice": fault != "wrong-authority"})
+            return {"existed": False, "spaceId": params["spaceId"], "devicePublished": True}
+        if method == "org.request_policy.set":
+            return {}
+        if method == "org.address":
+            return {"address": locator(rows[0]["spaceId"])}
+        pytest.fail(method)
+
+    def cleanup(authority, org, **kwargs):
+        assert authority is daemons[0] and org == rows[0]["org"]
+        if fault == "teardown-fatal":
+            raise dm.RegistryFatalFailure("sensitive", code="REGISTRY_API_FAILED")
+        if fault != "org-failed":
+            rows.clear()
+        if fault == "registry-retained":
+            registry.rows[1].append({"id": org.removeprefix("group-"), "type": "group", "creator": None,
+                                     "createdAt": START_MS, "joinAddress": None})
+
+    def browser(phase, daemons, root, payload, protected, evidence):
+        evidence["step"] = phase
+        if fault == "fatal":
+            raise dm.RegistryFatalFailure("sensitive", code="ORG_REGISTRY_UNAVAILABLE")
+        raise dm.RequestPortError("GUI_HOST_INVALID", "sensitive")
+
+    org_cleanup = Mock(side_effect=cleanup)
+    monkeypatch.setitem(dm.TAILCAT, "_start_labrelay", lambda _: (relay, {}))
+    monkeypatch.setitem(dm.TAILCAT, "_stop_labrelay", stop_relay)
+    for key, fn in {
+        "free_tcp_endpoint": Mock(), "IsolatedDaemon": isolated, "build_browser_child_env": lambda _: {},
+        "staging_login_account": login, "configure_and_start_daemon": Mock(), "require_tailcat_forwarding_isolation": Mock(),
+        "daemon_request": request, "join_via_org_request": lambda *_: (True, None, None),
+        "verify_pair": lambda *_: ("A", "B"), "epochs": Mock(), "browser": browser,
+        "cleanup_org_on_authority": org_cleanup, "cleanup_segment_defaults": defaults, "verify_final_defaults": final,
+        "stop_daemons": stop,
+    }.items():
+        monkeypatch.setattr(dm, key, fn)
+    seed_recovery(tmp_path)
+    monkeypatch.setattr(dm, "execute", lambda config, evidence: dm.run_pair(
+        tmp_path, RUNNER, config, set(), dm.RunDefaultTracker(), evidence,
+    ))
+    assert dm.main() == 1
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["status"] == "FAIL" and result["step"] == "exchange"
+    assert result["code"] == ("ORG_REGISTRY_UNAVAILABLE" if fault == "fatal" else "GUI_HOST_INVALID")
+    assert result["joined"] is True
+    assert "sensitive" not in json.dumps(result)
+    assert not registry.writes
+    stop.assert_called_once_with(daemons[::-1])
+    stop_relay.assert_called_once_with(relay)
+    ledger = result["cleanupDetails"]
+    assert ledger["daemons"] == ("FAIL" if fault in ("daemons", "bootstrap") else "PASS")
+    assert ledger["relay"] == ("FAIL" if fault == "relay" else "PASS")
+    assert org_cleanup.call_count == int(fault not in ("fatal", "wrong-authority"))
+    if fault in ("fatal", "teardown-fatal"):
+        defaults.assert_not_called()
+        final.assert_not_called()
+        assert ledger["defaults"] == "BLOCKED" and ledger["org"] != "PASS"
+    else:
+        defaults.assert_called_once()
+        final.assert_called_once()
+        assert ledger["defaults"] == ("FAIL" if fault == "defaults" else "PASS")
+        assert ledger["org"] == ("FAIL" if fault in ("org-failed", "registry-retained", "wrong-authority") else "PASS")
+    assert (result["cleanup"] == "PASS") == (fault == "gui")
+
+
+@pytest.mark.parametrize("fault", ["interrupt-remove", "interrupt-delete"])
+def test_recovery_checkpoint_precedes_each_mutation(dm, registry, tmp_path, fault):
+    registry.fault = fault
+    with pytest.raises(KeyboardInterrupt):
+        dm.main(["--recover"])
+    data = json.loads((tmp_path / "result.json").read_text())
+    assert data["status"] != "PASS"
+    record = data["recovery"]
+    assert record["status"] == "UNKNOWN"
+    assert record["orgIdSha256"] == recovery_record(True)["orgIdSha256"]
+    assert record["observedSlotCountBefore"] == 2
+    assert record["observedSlotCountAfterRemoval"] == (1 if fault == "interrupt-delete" else None)
+    assert record["observedSlotCountAfter"] is None
+
+
+def test_receipt_consumed_before_normal_work(dm, monkeypatch, tmp_path):
+    seed_recovery(tmp_path)
+    monkeypatch.setattr(dm, "execute", Mock(side_effect=KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        dm.main([])
+    data = json.loads((tmp_path / "result.json").read_text())
+    assert data["status"] != "PASS" and data["step"] != "recover"
+    assert data["recovery"] == recovery_record(False)
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("GITHUB_JOB", "other"), ("GITHUB_REF", "refs/heads/main"), ("GITHUB_EVENT_NAME", "pull_request"),
+    ("GITHUB_RUN_ID", ""), ("GITHUB_RUN_ATTEMPT", "0"), ("GITHUB_SHA", "a" * 40),
+    ("MOBE_PROD_ISSUER", "https://staging.example.test"), ("MOBE_E2E_ARTIFACTS", ""),
+])
+def test_no_recovery_outside_bound_dispatch(dm, registry, monkeypatch, key, value):
+    monkeypatch.setenv(key, value)
+    assert dm.main(["--recover"]) != 0
+    assert not registry.events
+
+
+def test_recovery_isolated_and_no_reuse(dm, registry, monkeypatch, tmp_path):
+    home = os.environ["HOME"]
+    secret = os.environ[SECRET]
+    registry.rows = [[], []]
+    assert dm.main(["--recover"]) == 0
+    assert registry.home != home and os.environ["HOME"] == home
+    original = (tmp_path / "result.json").read_bytes()
+    monkeypatch.setenv(SECRET, secret)
+    registry.events.clear()
+    assert dm.main(["--recover"]) != 0
+    assert not registry.events
+    assert (tmp_path / "result.json").read_bytes() == original
+
+
+def test_remaining_b_membership_fails_even_after_successful_exercise(dm, registry, monkeypatch):
+    registry.rows[0].clear()
+    evidence = {"cleanupDetails": {}}
+    relay = Mock()
+    relay.poll.return_value = 0
+    monkeypatch.setitem(dm.TAILCAT, "_stop_labrelay", Mock())
+    monkeypatch.setattr(dm, "stop_pair", Mock())
+    monkeypatch.setattr(dm, "cleanup_segment_defaults", Mock())
+    monkeypatch.setattr(dm, "verify_final_defaults", Mock())
+    with pytest.raises(AssertionError):
+        dm.finish_pair(ExitStack(), [], relay, dm.RunDefaultTracker(), dm.configuration(), set(), evidence, None)
+    assert evidence["cleanup"] == "FAIL"
+    assert evidence["cleanupDetails"] == {"org": "FAIL", "defaults": "PASS", "daemons": "PASS", "relay": "PASS"}
+    assert not registry.writes

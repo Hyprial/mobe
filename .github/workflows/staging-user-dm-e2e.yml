@@ -56,6 +56,18 @@ jobs:
             go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat" ./cmd/mobe-tailcat
             go build -mod=readonly -trimpath -o "${RUNNER_TEMP}/sidecar-bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
           )
+      - name: Check and recover the previous staging DM fixture
+        env:
+          MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
+          MOBE_PROD_ISSUER: ${{ vars.MOBE_PROD_ISSUER }}
+          MOBE_STAGING_ACCOUNTS_JSON: ${{ secrets.MOBE_STAGING_ACCOUNTS_JSON }}
+          MOBE_TAILCAT_BINARY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat
+          MOBE_TAILCAT_LABRELAY: ${{ runner.temp }}/sidecar-bin/mobe-tailcat-labrelay
+          MOBE_E2E_ARTIFACTS: ${{ runner.temp }}/staging-user-dm-evidence
+          MOBE_BIN: ${{ github.workspace }}/.venv/bin/mobe
+        run: uv run --locked --no-sync --python 3.12 python contract/e2e/run-staging-user-dm.py --recover
+      - name: Leave one full device authorization window between isolated steps
+        run: sleep 601
       - name: Run two-account GUI direct messaging acceptance
         env:
           MOBE_STAGING_ISSUER: ${{ vars.MOBE_STAGING_ISSUER }}
