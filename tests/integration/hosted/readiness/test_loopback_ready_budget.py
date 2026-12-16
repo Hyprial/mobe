@@ -82,7 +82,7 @@ def test_other_headless_budgets_stay_at_75_seconds(
 def test_interactive_budgets_stay_at_75_seconds(
     runner: Any, clock: Clock, harness: str
 ) -> None:
-    daemon = SimpleNamespace(ps=lambda: {"interactiveSessions": []})
+    daemon = SimpleNamespace(ps=lambda: {"agents": [], "connectors": []})
     with pytest.raises(AssertionError, match="timed out"):
         runner._wait_interactive_ready(daemon, "worker", harness)
     assert clock.seconds == 75.0

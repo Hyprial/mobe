@@ -9,12 +9,8 @@ CC >=2.1.227 channel-contract break (#94) proved this smoke catches real
 regressions (it was red from the first run while three wrong attributions
 waved it away), and its CI form does not depend on reply delivery. Standing
 rule: if it ever goes red again, a matching production signature means an
-incident gets filed — never waive it back to non-gating. The protocol
-assertions that used to gate through this
-scenario (registration, supersede, generation confirm, lease, ref-guarded
-unregister) are layer-1 fake-carrier contract tests in
-`tests/daemon/sessions/test_session_carrier_protocol_contract.py`; Channel carrier
-wake/reply/ack semantics are pinned in `tests/test_mcp_channel*.py`. Human
+incident gets filed — never waive it back to non-gating. The member protocols are covered in
+`tests/daemon/harnesses/interactive/` and `tests/daemon/channels/mcp/`. Human
 experience items are layer 3: `docs/notes/tui-human-acceptance-checklist.md`.
 The full deep flow below remains available for attended forensics.
 
@@ -27,11 +23,13 @@ uv run python contract/e2e/run-cc-tui-worker.py --attended
 
 ## Smoke mode (`--smoke`, what CI runs)
 
-Starts the real CC TUI against an isolated worker daemon, asserts registration
-with `channelConfirmed=true` and a fresh session identity, stops the TUI, and
-asserts the actor's session leaves (or reports offline in) `ps`. Nothing else:
-no message is sent, no turn is driven, no FIFO or restart assertion. Allowed
-to be red, allowed to be retried, never verdict-blocking.
+Start the CC TUI against an isolated worker daemon. Match the expected
+agent and interactive Claude binding, require a fresh session ID and check
+`runState.coverage.turnBoundaries`. The observation must be current or report
+partial turn coverage for the carrier. The latter confirms carrier traffic
+only. Missing evidence cannot pass the gate. After exit, verify that the
+member is gone or offline and no matching connector still runs. Smoke sends
+no message and drives no turn. The release gate still requires a pass.
 
 ## Preconditions
 
@@ -99,8 +97,8 @@ uv run python contract/e2e/run-cc-tui-worker.py --attended
 
 ## Assertions (full attended flow — forensics, not the release gate)
 
-- `[REAL ENV]` The MCP Channel child registers the CC TUI actor with a fresh
-  session identity and `channelConfirmed=true`.
+- `[REAL ENV]` The CC TUI actor has a fresh session identity and the same
+  carrier confirmation required by smoke mode.
 - An inbound Channel notification starts a turn without keyboard input or a
   Stop hook, and the turn calls `harness_read`.
 - `harness_reply` returns exact content to the remote sender and terminally

@@ -243,8 +243,8 @@
       "executable": true,
       "real_environment_required": true,
       "assertions": [
-        "layer-2 smoke (CI --smoke): real claude starts, attaches, registers with channelConfirmed=true, exits, and releases session visibility",
-        "layer 1 protocol coverage (not in the TUI runner): registration/supersede/generation-confirm/lease/ref-guarded unregister live in tests/daemon/sessions/test_session_carrier_protocol_contract.py; wake/reply/ack semantics in tests/test_mcp_channel*.py",
+        "layer-2 smoke (CI --smoke): real claude starts, attaches, confirms a fresh interactive member with carrier turn-boundary coverage, exits, and releases the member",
+        "layer 1 protocol coverage (not in the TUI runner): member lifecycle and wake/reply/ack semantics in tests/daemon/harnesses/interactive and tests/daemon/channels/mcp",
         "full attended runner retains the deep protocol legs (reply/ack, explicit harness_ack, busy FIFO, restart re-signal) for manual forensics; they are not part of the release verdict",
         "layer 3 human-experience items (rendering, interrupt/model-switch feel, trust-consent flow) are the manual checklist in docs/notes/tui-human-acceptance-checklist.md"
       ],
