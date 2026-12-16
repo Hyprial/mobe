@@ -127,7 +127,7 @@ for raw_line in sys.stdin:
             "config": config,
             "layers": [
                 {"name": {"type": "user", "file": str(config_path)}, "config": config},
-                {"name": {"type": "system", "file": "/etc/codex/config.toml"}, "config": {}},
+                {"name": {"type": "system", "file": str(Path("/etc/codex/config.toml").absolute())}, "config": {}},
             ],
         })
     elif method == "account/read":

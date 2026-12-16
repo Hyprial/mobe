@@ -24,6 +24,7 @@
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
+| <a id="d-codex-idle"></a>受管 headless Codex 新线程到首次尝试提交回合才发布恢复引用 | 2026-12-16 | [CLI 恢复说明](../../contract/cli/README.md#managed-headless-codex-recovery) | 生效中 | Agent home P2、Magpie | 已保存或显式指定的引用仍严格恢复。旧记录缺失 rollout 时由操作者核对归属并决定是否停止后重开 |
 | <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |
 | <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
 | <a id="d-conversation"></a>消息归属与记录统一称 conversation | 2026-11-17 | [设计记录](../design/conversation-implementation-plan-2026-11-17.md) | 生效中 | conversations、术语表 | 检查旧分层图和导航 |

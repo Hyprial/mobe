@@ -176,6 +176,34 @@ through `app_server`.
 The Linux verification ran offline. Authenticated model turns remain unverified.
 The CLI does not choose the remote endpoint or disable approvals.
 
+### Managed headless Codex recovery
+
+For Agent home P2 and Magpie, a new headless Codex thread can be ready
+before it has a rollout. Its ID stays local to the connection until the
+first `turn/start` attempt. Restarting an unused worker starts a new thread.
+Once a turn may have been submitted, the worker exposes the original ID
+for normal session synchronization even if the reply was lost. A saved
+or explicitly requested ID is never treated as evidence of an empty thread.
+
+If an older launch saved an ID without a rollout, first verify the owner,
+the selected `MOBE_HOME`, the Agent and its private native root. For Magpie,
+check `mobe agent model status AGENT --json` against the expected binding.
+If the root is wrong or history is needed, stop here and recover the correct
+root and original transcript. A missing file alone cannot establish that
+the thread was unused.
+
+Only if the operator explicitly chooses a new session for a single-member
+Agent, record the previous ID and launch options, then run
+`mobe agent stop AGENT --json`. This releases **all** of that Agent's launch
+intents, including the automatic resume target. Check that `removed` names
+the expected connector. The native files and saved model binding remain,
+but a released Magpie session can lose eligibility for explicit resume.
+Verify the binding again and run
+`mobe agent start codex --name AGENT --headless --json` without `--resume`.
+Check `running` and `mobe agent list --json`. An accepted start alone does
+not confirm readiness. Do not apply this procedure to an Agent with other
+members that must keep their launch intent.
+
 ## PAC launch validation
 
 Ordinary workflow and routine compilation validates the shape of explicit
