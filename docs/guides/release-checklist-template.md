@@ -131,8 +131,8 @@ of truth. Run every isolated gate plus every real-environment scenario touched
 by the release. A final release requires attended evidence for all supported
 real-environment paths; `BLOCKED` is a disclosed release risk, not `PASS`.
 
-- [ ] The isolated macOS set passes: daemon restart, pin survival, tag install /
-  upgrade, adapter restore, and running-deployment upgrade continuity.
+- [ ] The isolated macOS set passes daemon restart, binding survival, script install
+  and wheel upgrade, adapter restore and running-deployment upgrade continuity.
 - [ ] Upgrade continuity starts at the previous supported tag and reaches the
   exact candidate, proving automatic daemon restart, fresh PID/daemon epoch,
   owner fence, session re-registration, FIFO, no loss, and no replay.

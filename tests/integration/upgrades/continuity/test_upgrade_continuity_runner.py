@@ -411,16 +411,18 @@ def test_isolated_environment_keeps_the_scenario_off_the_host() -> None:
     assert '"PYTHONPATH"' in leaks
 
 
-def test_upgrade_scenarios_publish_tag_only_contracts() -> None:
+def test_upgrade_scenarios_distinguish_wheel_and_legacy_installations() -> None:
     inventory = json.loads(SCENARIO_INVENTORY.read_text(encoding="utf-8"))
     scenarios = {item["id"]: item for item in inventory["scenarios"]}
 
-    for scenario_id in ("E2E-005", "E2E-010"):
-        assertions = " ".join(scenarios[scenario_id]["assertions"])
-        assert "v0.4.0 tag" in assertions
-        assert "dev commit" not in assertions
+    install = " ".join(scenarios["E2E-005"]["assertions"])
+    for expected in ("install.sh", "SHA256SUMS", "install.json", "no-op", "UPGRADE_CHECK_FAILED"):
+        assert expected in install
+    assert "tag" not in install.split()
 
     upgrade_assertions = " ".join(scenarios["E2E-010"]["assertions"])
+    assert "v0.4.0 tag" in upgrade_assertions
+    assert "dev commit" not in upgrade_assertions
     assert "automatically restarts" in upgrade_assertions
     assert "before and after restart" in upgrade_assertions
     assert "without restarting" not in upgrade_assertions

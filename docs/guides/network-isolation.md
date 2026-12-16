@@ -83,7 +83,6 @@ Each check is listed separately:
   - `run-tui-attach-manual.py`
   - `run-upgrade-continuity.py`
   - `run-uv-install-flow.py`
-  - `scripts/archived/rehearse_login_switch.py`
 - **`scripts/archived/timeout_candidate_measurement.py`** inherits `os.environ`.
 - **Deliberate opt-outs,** which set `=0` or unset it:
   - `tests/test_daemon_zenoh_failloud.py` tests a production-shaped daemon with no endpoints. Its closed state was measured on 2026-09-23: a daemon of this exact shape (discovery off, usage off, no `MOBE_FORWARDING_*`, no listen or connect) holds **zero TCP/UDP sockets**, so zenoh opens no default listener when `listen` is empty. The test strips any `MOBE_FORWARDING_*` and sets `MOBE_USAGE_DISABLE=1`.
@@ -109,7 +108,7 @@ Each check is listed separately:
   <!-- feishu-exempt-scenarios:end -->
 
   `run-feishu-roundtrip.py` launches its own daemon, not an `IsolatedDaemon`, so this guard does not run for it.
-- **Refused on production nodes.** `run-upgrade-continuity.py` (E2E-010) and `run-uv-install-flow.py` (E2E-005) start older released builds that predate the flag, so their daemons cannot be isolated. `_daemon_runner.refuse_unisolatable_daemon` makes both exit 3 (`RESULT REFUSED`):
+- **Upgrade isolation.** E2E-005 builds the current tree twice with synthetic versions, uses a disposable wheel channel and never starts a daemon. E2E-010 also runs an old release. Both supply a test-node identity to `_daemon_runner.refuse_unisolatable_daemon`. Without a valid test-node identity the guard returns exit 3 (`RESULT REFUSED`) in either case below.
   - whenever a **live production daemon answers** on this machine, meaning the login user's `~/.mobe/state/daemon.sock` is connectable. **No environment variable can override this.**
   - otherwise, unless `MOBE_E2E_ALLOW_UNISOLATED_DAEMON=1` is set.
 
@@ -119,9 +118,9 @@ Each check is listed separately:
 
 ### Known coverage gap
 
-The E2E workflow (`.github/workflows/e2e-macos-isolated.yml`) runs on `macos-host`, directly on this Mac, which is a production node. So from now on these two scenarios **run nowhere**, until they can be isolated or a runner with no production mesh exists. hq-adjutant is collecting the options for Allen. What goes unverified in the meantime:
+The isolated job needs an actual run on the candidate revision before claiming coverage.
 
-- **E2E-005 (uv install / upgrade / uninstall).** Install with pre-rename PEP 610 metadata; prove that version and `mobe daemon upgrade` use the canonical `HyprialOS/harness-bridge`; observe a newer dev commit through a disposable local bare remote; uninstall.
+- **E2E-005 (install, upgrade, uninstall).** Verify the loopback wheel channel, script receipt, sidecar location, no-op, downgrade refusal, incorrect digest and missing track. No live service is required.
 - **E2E-010 (running upgrade continuity).** Upgrade a live disposable deployment across a real package/commit boundary, restart, and prove:
   - adapter recovery;
   - session re-registration;

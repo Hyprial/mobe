@@ -352,7 +352,7 @@
 | KP-415 | 升级与重启不重写已安装的 systemd 用户 unit，新版本的 unit 模板修复（如 #600 日志路径）对已装 unit 不生效 | 暂不修（0.5.6 只登记；规避：`mobe doctor --fix`）；核实 2026-12-14 |
 | KP-426 | 脚本安装（install.sh/ps1 安装的 `file://` wheel）被当作本地安装源，`mobe daemon upgrade` 报 `UPGRADE_LOCAL_SOURCE`，普通用户无法升级 | 已修复（v0.5.5.7，#595） |
 | KP-427 | 升级后的自动重启按 `top` 的 `openTurnStartedAtMs`/`pendingCount` 判空闲，交互式 Claude 成员的进行中回合不在其中 | 已知差异（0.5.6 不修；等待只覆盖 worker 回合与排队消息）；核实 2026-12-14 |
-| KP-428 | E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径 | 待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14 |
+| KP-428 | E2E-005 已改用本地 wheel 轨道，E2E-010 与进程内升级仍驱动旧路径 | 部分处理，完整运行待验证（2026-12-16） |
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
@@ -4643,7 +4643,8 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-428 E2E-005、E2E-010 的 runner 仍驱动已删除的 git tag 升级路径
 
-- 决定：待修（runner 改用本地清单与 `MOBE_DL_BASE`；排期由协调者定）；核实 2026-12-14
+- 状态更新（2026-12-16）。E2E-005 已改为通过 `install.sh` 从回环 `MOBE_DL_BASE` 安装，检查 `SHA256SUMS`、安装回执、升级、重复执行和拒绝路径。静态或夹具测试不证明真实双 wheel 升级通过。E2E-010 和进程内自动升级仍待处理。
+- 原决定：runner 改用本地清单与 `MOBE_DL_BASE`（2026-12-14 核实）。
 - 核实依据：`contract/e2e/run-uv-install-flow.py:110,280-282`、`contract/e2e/run-inprocess-autoupdate.py:123` 与 `contract/e2e/_upgrade_continuity/installation.py:356`、`scenario.py:696` 仍驱动已删除的 git tag、`--source`/`--ref` 升级路径，尚未迁移至本地清单与 `MOBE_DL_BASE`。
 
 - 现象：本 PR 删除了按 git tag 解析版本的升级路径与 `--tag`、`--source`、`--ref`、`lsRemoteTimeoutSeconds`、`dependencyLock`。`contract/e2e/` 下 E2E-005（安装、升级、卸载与版本解析）与 E2E-010（升级连续性，`run-upgrade-continuity.py` 与 `_upgrade_continuity/`）的 runner，以及 `run-uv-install-flow.py`、`run-inprocess-autoupdate.py`，仍以 git 源与 tag 驱动升级。
