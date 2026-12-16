@@ -154,6 +154,7 @@ def test_the_new_bearer_exists_only_where_the_new_principal_is_installed(tmp_pat
         seen["handle"] = server.request_once
         seen["changed"] = server.token != bearer0
         seen["old"] = get(server, "/readyz", token=bearer0)[0]
+        after_rebind_tick(server)
         waiting = threading.Thread(target=lambda: seen.__setitem__("new", get(server, "/readyz")))
         waiting.start()
         seen["waiting"] = waiting
