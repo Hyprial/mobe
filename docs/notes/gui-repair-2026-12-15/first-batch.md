@@ -531,3 +531,96 @@ GUI43 对应 #989。GUI18 的 C01.1 仍按一次原操作统计。#970 解除了
 | `run-two-machine-roundtrip.py --local` | 原脚本失败。基线与本提交首轮收发均通过，重启后均未保留只传给首次启动的监听地址。另给两个 IsolatedDaemon 显式传入 listen 与 connect，原两轮问答和确认通过。未改仓库脚本，此对照不计原脚本通过 |
 
 E2E-033 需要第三个已获准的测试账号，当前只有两个，记 BLOCKED。原三台物理机拓扑、安装包升级和 Windows 现场为 UNKNOWN。仍需用实际私信版本检查收件端原文、发送端回执和联系人重开。
+
+<a name="reply990"></a>
+
+## 12 月 16 日 · 指定入口成员直接回复原问，#990 合入后复验
+
+#964 解决了原问交给哪个进程。先前两组对照中，本体能回复，指定成员调用 `harness_reply` 被拒。#990 由消息维护线合入 dev `21e8ffebf`，增加了按当前入口和正在处理的对话核对回复权限的逻辑。这里复验 KP-464，与两名真人互发的 C01.1 分开统计。
+
+**现场操作。** 在 dev `7591f82a6c08ef9ddf1376e3825b531a3f050b2a` 重建 GUI。macOS、Chrome、真实 daemon，两份独立临时环境使用预置测试登录态和隔离测试模型。各新建一个 Agent，编辑成员，配置两个受管 Pi。一组以具名成员为入口，另一组保留本体作入口。页面启用并确认启动，再用公开方法 `agent.start` 启动另一位，核实两名成员同时在线。通过通讯录打开该 Agent，请它仅调用一次 `harness_reply`，使用原消息号回复指定短语。刷新页面，从通讯录重新进入，另外通过 IPC 读取 `conversations.history`。
+
+| 入口 | 页面发送 | 读回原问 | 读回直接回复 | 重新打开 |
+| --- | --- | --- | --- | --- |
+| 具名成员 | 1 次，HTTP 200 | 1 条，正文与原号匹配 | 1 条，作者是原 Agent，内容为指定短语 | 两条消息按原号可见 |
+| 本体 | 1 次，HTTP 200 | 1 条，正文与原号匹配 | 1 条，作者是原 Agent，内容为指定短语 | 两条消息按原号可见 |
+
+两组的答复都为 `kind=message`、`intent=reply`，未把自动小结当答复。两组均无浏览器或请求错误。直接对话的历史行未返回 `replyTo`，未据此判定页面显示了引用。没有以这两次操作验收重新注册、单次点击启动全部成员、跨机或安装包。
+
+**权限与关联。** 同版本运行 `uv run pytest -q tests/daemon/conversations/user_target/test_user_reply.py tests/daemon/harnesses/actors/authority/turns/test_scoped_member.py`，25 项通过。受控用例核对回信载荷中的原问编号、原双方、原会话、相同回复重试不重复生成，并覆盖切换入口后拒绝旧入口、拒绝其他会话或其他收件人的消息号。切换入口的测试使用受控的运行中回合和成员快照，现场两次发送未在执行中换入口。
+
+<a name="stall1022"></a>
+
+## 12 月 16 日 · #1022 真实 daemon 自动恢复补测
+
+在 `462a0cdfca0b4e8cfb76525a0654c96571440bca` 复用 `contract/e2e/run-remote-drop-no-rebuild.py` 的两个隔离 daemon、转发进程与实验中继。在临时脚本中将结束拨号端子进程替换为暂停该进程，只暂停本轮测试进程，不手工填满队列，不改 daemon 的时限和重启次数。核对退出时间、转发失败与重启事件、原连接及后续消息确认。
+
+旧进程在约 103.5 秒时退出。约 105.2 秒时，替代进程已恢复原槽位、目录与对端。转发失败和重启事件各一次，地址改变、重新拨号和重配均为零，随后消息送达并确认，退出后无测试进程残留。此处验证的是单机两个 daemon 的自动恢复。前述 180 秒冻结试验另行控制请求数，两者计时起点和操作不同。
+
+<a name="related-ci"></a>
+
+## 12 月 16 日 · 已合入的私信相关改动与原失败用例
+
+另一个开发组的 #990、#1003、#1006、#1016 已在 dev。它们最后一次 PR 检查有失败记录，不能把合并当成检查通过。逐个查看 9 个失败的 pytest 作业，按完整测试名和参数去重，在独立检出的 dev `a8f4eed69ee6b48ea19e6a59d0184e9596421c36` 上重跑 10 项，结果为 10 过。没有重跑全部 pytest。
+
+| PR 与合入提交 | 原 PR 检查及作业号 | 失败内容与复核 |
+| --- | --- | --- |
+| #990 `21e8ffebf` | 49706406205，分片 1、2、3 分别为 153117453422、153117453733、153117453658 | 4 项成员策略未在时限内生效，两处启动参数重复，另有 1 项测试端无法联系授权服务。已按原参数单列复跑。双成员直接回复还做了[实际点击](#reply990) |
+| #1003 `62d475a30` | 49710270627，分片 1、3 分别为 153128856684、153128856700 | 和 #990 重复的 6 项。#997 修正按名称传入成员启动字段。收发密封逻辑仍需与后续投递一起核对 |
+| #1006 `ab90d3c22` | 49711572225，分片 1、2、3 分别为 153133114312、153133114626、153133114625 | 登录边界、常驻目录清单、术语检查各 1 项。#1016 补齐名册的常驻模块登记 |
+| #1016 `168d24e05` | 49717119267，分片 4 为 153151464596 | 与 #1006 相同的术语检查，#1011 更新成员模型术语登记 |
+
+**复跑方法。** `gh run view <运行号> --job <作业号> --log-failed` 取出失败测试名，保留方括号里的参数。以下命令逐个列出复验范围。macOS，临时 home、状态目录与缓存，限制为本机测试网络。
+
+```sh
+uv run pytest -q \
+  'tests/daemon/application/actors/model_binding/test_connection.py::test_cell_facts_before_first_start_include_binding_and_model' \
+  'tests/daemon/cells/reconcile/test_policy.py::test_allow_revision_restarts_verifies_and_reports_the_new_digest' \
+  'tests/daemon/cells/reconcile/test_policy.py::test_document_deny_reaches_the_member_launch' \
+  'tests/daemon/cells/reconcile/test_policy.py::test_failed_ready_ack_keeps_the_last_effective_policy_and_degrades' \
+  'tests/daemon/cells/reconcile/test_policy.py::test_replaying_a_revision_for_a_member_awaiting_facts_leaves_a_rolled_back_sibling_alone' \
+  'tests/identity/devices/tailnet/discard/test_eligibility.py::test_remote_pending_or_installed_is_never_discardable[success]' \
+  'tests/integration/native_harnesses/test_native_resident_inventory.py::test_daemon_inventory_matches_live_tree' \
+  'tests/kernel/facts/test_launch_spec_interactive_and_stopped.py::test_member_mode_is_used_for_launch_and_digests' \
+  'tests/shell/login/device/test_boundaries.py::test_t11_daemon_tree_never_imports_login_or_names_the_credential' \
+  'tests/tooling/architecture/lint/test_provider_term_lint.py::test_remaining_provider_hits_are_all_whitelisted'
+```
+
+这组测试只说明上述 10 个用例在所列版本和环境通过。未对原授权服务不可用或登录边界失败指定未经验证的根因，也未用这些通过记录判定真人私信已送达。
+
+<a name="linux-kp160"></a>
+
+## 12 月 16 日 · Linux 复核转发进程与双机重开对照
+
+**GUI44，KP-160。** 使用 #1022 的合并候选 `637e5b172d8489eceea45e90ac15964c50c919d2`，父提交是 `168d24e05` 和 `462a0cdfc`。候选中的转发实现和边车源码与已审提交一致。独立工作树运行以下焦点测试，67 过。
+
+```sh
+uv run pytest -q \
+  tests/daemon/forwarding/controller/test_forwarding_shutdown.py \
+  tests/daemon/forwarding/supervisor/test_forwarding_supervisor.py \
+  tests/daemon/forwarding/sidecar/test_forwarding_sidecar_controller.py
+```
+
+Linux x86_64 使用单独的测试目录、合成设备、实验中继和真实 v8 转发进程。用测试计时器控制重启调度。先确认成员可读，再暂停本次创建的子进程，让普通请求积压到上限 16，触发原关停与重启流程。每次比较进程存活、锁、成员数据和重启次数。以下计时包含人为暂停时间，不能据此推算用户正常重连耗时。
+
+| 版本及操作 | 现场结果 | 结论 |
+| --- | --- | --- |
+| 替换为合前 `168d24e05` 的关停逻辑，满队列后立即尝试重启 | 旧进程仍持锁，两次启动均报 `MEMBERSHIP_STORE_INVALID`，成员文件未变，最终转发失败 | 复现 |
+| 合并候选，同样的满队列 | 约 12.5 秒后第一次重启成功，旧进程退出 | 通过 |
+| 合并候选，暂停 180 秒后处理满队列 | 合计约 192.5 秒，第一次重启成功。成员与版本一致，退出后可重开，锁已释放 | 通过 |
+
+三轮都核对了实验子进程已退出。#1022 独立评论评审 6365368564 通过，分支门禁 49725337664 和 PR 规范检查均通过。最后提交的报合评论为 7761249761。
+
+<a name="dm-reopen"></a>
+
+### GUI18、GUI43 · 旧私信是否还在，能否从界面重新进入
+
+北京时间 13:59 至 14:20，两个独立测试账号沿用同一申请方式加入的双人测试组织。macOS 与 Linux 各自安装同一源码的测试包，两个浏览器配置仍由一人操作。取 dev `a8f4eed69` 上的 #999 `d83806538`、#1014 `cfd440bf6`、#1013 `a021e500b` 和 #1008 `79cb81ac3`，再合入 #1022 `462a0cdfc`。本地核对树 `7182db4d2969169846009ac86e954a9123d40e43`。这组数据只代表组合测试。没有改对端授权，没有发送新消息或手工补发。
+
+1. 先在两个网页各选该组织，再点“新建 → 通讯录”。所有者端首次显示“成员读取失败”，点击成员栏的“重新读取”，约 0.44 秒后 HTTP 200。两端均显示两名成员，各有一个给对方发消息的按钮。用独立 IPC 对照两端名册中的用户编号、角色和设备数。当时两端的用户目录查询均找到对方。
+2. 各点一次“发消息”。成员端约 1.32 秒出现输入框，读到历史 6 条。所有者端等 17 秒没有输入框，显示“当前无法给这位成员发私信。”点“重试”再等 18 秒，发出两次目录读取，历史请求和写请求均为零，仍无法对话。**同一入口两端重开失败。**
+3. 在每台测试机以该端已绑定用户查询 `conversations.list`，只选已核对的另一测试用户，再用各自的会话编号读 `conversations.history`。两端各 6 个不同的消息编号。上轮最后一问一答在双方各一份，逐条核对编号、正文摘要和发件人均一致。**原文保留通过。**
+4. 分别用原消息编号查发送端 `message.status`。去程为 `fetched`，回程为 `pending`，其发送队列的重试计数从 141 增至 190，最后原因为 `ack not received`。两端历史均没有重复条目。**回程回执未结清。** 计数是后台尝试次数，不能按 190 条新消息统计。
+5. 复查目录时，所有者端的 `orgfs.members` 返回两个已核验编号，但随后 `targets(kind=user)` 用时 41.92 秒且仅列本人。成员端的名册调用在 25 秒等待限额内未返回，随后用户目录也只列本人。记录过名册不可用、转发 I/O 积压与收件处理超时。现有证据不足以把这些故障归为同一原因。
+
+同一时段没有人为暂停双机服务。按两端各自日志核对 `zenoh.forwarding.failed / restarting / started`，所有者端为 6/6/6，成员端为 3/3/3。未见 `MEMBERSHIP_STORE_INVALID` 或重启预算耗尽。转发进程能重新启动，但目录曾消失，回程仍待确认。结束时核对两端测试实例编号，关闭本次测试会话与 daemon，保留隔离数据。
