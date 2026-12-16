@@ -17,7 +17,6 @@ from ._base import (
     AgentNotFoundError,
     InvalidAgentNameError,
     _MAX_ACTOR_NAME_LENGTH,
-    _RETIRED_HOSTING,
     _connect,
     _now_ms,
     _uri,
@@ -307,7 +306,7 @@ class AgentRegistry(DefaultCredentialMixin, _RegistryHarnessArgsMixin, _Registry
             return tuple(
                 self._row_agent(row)
                 for row in self._db.execute(
-                    "SELECT * FROM agents WHERE hosted_by IS NOT ? ORDER BY actor", (_RETIRED_HOSTING,)
+                    "SELECT * FROM agents WHERE hosted_by IS NULL ORDER BY actor"
                 )
             )
     def now_ms(self) -> int:
