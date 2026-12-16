@@ -268,13 +268,13 @@ def test_staging_write_file_not_found_is_typed_and_path_free_and_keeps_preparing
 
 
 def test_same_slot_waits_for_os_lock_while_another_tailnet_progresses(tmp_path):
-    from mobe.kernel import lock_exclusive, unlock
+    from mobe.kernel import ProcessFileLock
 
     context = Context(tmp_path / "home")
     context.runtime().status()
     lock_path = state(context.home) / "operation.lock"
     inode = lock_path.stat().st_ino
-    descriptor = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+    lock = ProcessFileLock(lock_path)
     marker = tmp_path / "worker-started"
     code = '''
 from pathlib import Path
@@ -290,7 +290,7 @@ print(json.dumps(facade.runtime(tailnet_id=sys.argv[2]).status()), flush=True)
 '''
     process = None
     try:
-        lock_exclusive(descriptor)
+        lock.acquire(timeout=0.0)
         process = subprocess.Popen(["uv", "run", "--no-sync", "python", "-c", code,
                                     str(context.home), "tailnet-A", str(marker)],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -306,8 +306,7 @@ print(json.dumps(facade.runtime(tailnet_id=sys.argv[2]).status()), flush=True)
         assert json.loads(other.stdout)["tailnetId"] == "tailnet-B"
         assert process.poll() is None
     finally:
-        unlock(descriptor)
-        os.close(descriptor)
+        lock.release()
         if process is not None:
             try:
                 stdout, stderr = process.communicate(timeout=20)
