@@ -9,8 +9,8 @@ D5) changes that:
   ``reply:workflow-<uuid>``) are SYSTEM.  They are now handed to the
   recorder with their class, recorded with ``messageClass: system`` under
   the pair key of the dispatch actor and the worker (the dispatch actor is
-  reserved and has no send-link thread), listed by ``conversations.list``
-  with ``messageClass: system`` and ``threadId`` null, and readable through
+  reserved), listed by ``conversations.list``
+  with ``messageClass: system``, and readable through
   ``conversations.history``.
 - A ``system:mobe:<node>`` notice has no peer actor (D5): the
   ``intent == "system"`` notice is still not fed (intent filter), and an
@@ -21,8 +21,6 @@ D5) changes that:
   INTERACTION under the class rulebook.  Since slice H1 every exchange
   with one handler uses the default conversation of the pair, so ten
   exchanges share one cell and one ``conversations.list`` head.
-- Admission is unchanged: the reserved actors still have no send-link
-  thread and ``threads.list`` names no pair key.
 """
 
 from __future__ import annotations

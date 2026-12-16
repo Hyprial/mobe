@@ -72,7 +72,3 @@ Codex child-process recovery resumes the same native thread. A full mobe daemon
 restart restores the desired worker but does not yet persist that native thread
 ID, so conversation continuity across daemon restart remains degraded and is
 declared that way in the capability table.
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-DRIVER→resident worker 是 agent→agent 首发，硬切后必须在同一可写组织空间内，否则请求以 `org-unavailable` 永久 hold。跑者已在注册 DRIVER 后调用 `_runner_shared.org.ensure_local_org(prefix="resident")`（代码补齐；真实 provider 腿本轮未跑，记 UNKNOWN）。

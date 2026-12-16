@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from _daemon_runner import IsolatedDaemon
-from _runner_shared import org as _org
 
 def pending_ids_local(ports, value: dict[str, object]) -> list[object]:
     pending = value.get("pendingMessages", [])
@@ -79,7 +78,6 @@ def run_local(ports, ) -> None:
         host_b = ports.free_tcp_endpoint()
         left = ports.IsolatedDaemon(executable, root / "machine-a", "machine-a")
         right = ports.IsolatedDaemon(executable, root / "machine-b", "machine-b")
-        left.use_test_org_registry()
         try:
             left.start(init_args=("--listen", host_a, "--connect", host_b))
             right.start(init_args=("--listen", host_b, "--connect", host_a))
@@ -87,16 +85,6 @@ def run_local(ports, ) -> None:
             # resolve-or-reject (Allen b): registered personas, never bare nodes.
             left.command("agent", "create", "--name", ports.DRIVER, "--json")
             right.command("agent", "create", "--name", ports.DRIVER, "--json")
-
-            # Hard cut (send links, 2026-10-15): agent-to-agent sends need a
-            # shared writable org space, or every first send holds forever.
-            org_space = _org.ensure_local_org(
-                left, ports.driver_uri_local(left), prefix="e2e001-local"
-            )
-            _org.invite_owner(left, org_space, _org.owner_of(right))
-            _org.join_org(
-                right, org_space, actor=ports.driver_uri_local(right)
-            )
 
             ports.assert_endpoints("phase1/machine-a", left.ps(), host_a, host_b)
             ports.assert_endpoints("phase1/machine-b", right.ps(), host_b, host_a)

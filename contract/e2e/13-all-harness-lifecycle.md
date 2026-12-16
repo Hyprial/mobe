@@ -391,7 +391,3 @@ uv run python contract/e2e/run-all-harness-lifecycle.py
 # only on checkouts predating PR #110 (no reply bridge yet):
 uv run python contract/e2e/run-all-harness-lifecycle.py --skip-reply-bridge
 ```
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-两机/多 harness 的 agent→agent 段在硬切后需要同一组织空间（invite+join 后等 `orgAvailable=true`）。本条为前置说明；该跑者本轮未改造（记 UNKNOWN，不报通过）。
