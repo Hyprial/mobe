@@ -175,32 +175,32 @@ def test_business_refusal_is_committed_with_no_current_change_and_replays_exactl
 
 
 def test_publish_fsync_failure_retains_unknown_then_finds_the_same_committed_receipt(tmp_path, monkeypatch):
-    import os
-    import stat
+    from mobe.kernel.impl.manysys.fs import private_access
+
     context = LocalContext(tmp_path / "home")
     call(context, body(context, csr="seed refusal"))
     operation = prepare(context)
     path = state(context.home) / "authority/store.sqlite3"
     before = path.read_bytes()
-    fsync = os.fsync
+    sync_directory = private_access.fsync_directory
     failed = []
 
-    def interrupted_sync(descriptor):
-        if not failed and stat.S_ISDIR(os.fstat(descriptor).st_mode) and path.read_bytes() != before:
-            failed.append(True)
+    def interrupted_sync(directory):
+        if directory == path.parent and not failed and path.read_bytes() != before:
+            failed.append(directory)
             raise OSError("private-io-sentinel")
-        return fsync(descriptor)
+        return sync_directory(directory)
 
-    monkeypatch.setattr(os, "fsync", interrupted_sync)
-    with pytest.raises(TailnetCredentialError) as caught:
-        context.runtime().execute(operation["operationId"])
+    with monkeypatch.context() as patch:
+        patch.setattr(private_access, "fsync_directory", interrupted_sync)
+        with pytest.raises(TailnetCredentialError) as caught:
+            context.runtime().execute(operation["operationId"])
     assert caught.value.remote_outcome == "UNKNOWN"
     assert "private-io-sentinel" not in str(caught.value)
-    assert failed == [True]
+    assert failed == [path.parent]
     assert len(image_rows(context, "SELECT * FROM current")) == 1
     rows = image_rows(context, "SELECT response FROM operations WHERE operation_id=?", (operation["operationId"],))
     assert len(rows) == 1
-    monkeypatch.setattr(os, "fsync", fsync)
     assert context.runtime().recover(operation["operationId"])["phase"] == "RECEIVED"
     assert image_rows(context, "SELECT response FROM operations WHERE operation_id=?", (operation["operationId"],))[0]["response"] == rows[0]["response"]
 

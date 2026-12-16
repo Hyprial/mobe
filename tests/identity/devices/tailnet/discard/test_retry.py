@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from mobe.core.edge.services.tailnet.credentials import staging
 from mobe.identity import (
     TailnetCredentialError,
     TransportClientError,
@@ -11,6 +12,24 @@ from mobe.identity import (
 )
 from ..support import LoopbackAuthority, connect_context, request_count
 from . import Context, body_hash, inventory, operation_authority, stage, targets
+
+
+def _observe_discard_io(patch, key, enrollment, execute):
+    unlink_points = {key: "key-unlink", enrollment: "enrollment-unlink"}
+    sync_points = {key.parent: "key-fsync", enrollment.parent: "state-fsync"}
+    unlink = Path.unlink
+    sync_directory = staging.fsync_directory
+
+    def observed_unlink(path, *args, **kwargs):
+        if path in unlink_points:
+            return execute(unlink_points[path], lambda: unlink(path, *args, **kwargs))
+        return unlink(path, *args, **kwargs)
+
+    def observed_sync(path):
+        return execute(sync_points.get(path, "other-fsync"), lambda: sync_directory(path))
+
+    patch.setattr(Path, "unlink", observed_unlink)
+    patch.setattr(staging, "fsync_directory", observed_sync)
 
 
 @pytest.mark.parametrize(
@@ -25,11 +44,6 @@ def test_io_fault_keeps_slot_blocks_delegates_and_resumes(
         w = c.workflow()
         h = stage(w)
         key, enrollment = targets(tmp_path, w, h)
-        inodes = {
-            key.parent.stat().st_ino: "key-fsync",
-            enrollment.parent.stat().st_ino: "state-fsync",
-        }
-        unlink, fsync = Path.unlink, os.fsync
         fired = []
 
         def execute(label, action):
@@ -40,29 +54,16 @@ def test_io_fault_keeps_slot_blocks_delegates_and_resumes(
                 raise OSError("synthetic discard IO fault")
             return action()
 
-        def wrapped_unlink(path, *args, **kwargs):
-            label = (
-                "key-unlink"
-                if path == key
-                else "enrollment-unlink"
-                if path == enrollment
-                else "other"
-            )
-            return execute(label, lambda: unlink(path, *args, **kwargs))
-
-        def wrapped_fsync(fd):
-            label = inodes.get(os.fstat(fd).st_ino, "other")
-            return execute(label, lambda: fsync(fd))
-
-        monkeypatch.setattr(Path, "unlink", wrapped_unlink)
-        monkeypatch.setattr(os, "fsync", wrapped_fsync)
-        error = None
-        try:
-            w.discard_staged(h, confirmed=True)
-        except (OSError, TransportCredentialError) as caught:
-            error = caught
-        assert error is not None, "required actual IO boundary was not executed"
+        with monkeypatch.context() as patch:
+            _observe_discard_io(patch, key, enrollment, execute)
+            with pytest.raises((OSError, TransportCredentialError)):
+                w.discard_staged(h, confirmed=True)
         assert fired == [point]
+        assert key.exists() is (point == "key-unlink" and timing == "before")
+        assert enrollment.exists() is (
+            point in {"key-unlink", "key-fsync"}
+            or (point == "enrollment-unlink" and timing == "before")
+        )
         calls = len(c.calls)
         errors = []
         for mutate in (w.enroll, w.renew, w.validate, w.commit, w.retire_remote):
@@ -83,7 +84,6 @@ def test_io_fault_keeps_slot_blocks_delegates_and_resumes(
         assert status["remoteOutcome"] == "NOT_SENT"
         with pytest.raises(TailnetCredentialError):
             stage(w)
-        monkeypatch.undo()
         receipt = w.discard_staged(h, confirmed=True)
         assert receipt["phase"] == "DISCARDED"
         assert key.exists() is False
@@ -97,24 +97,15 @@ def test_success_executes_key_unlink_sync_then_enrollment_unlink_sync(
     w = Context(tmp_path).workflow()
     h = stage(w)
     key, enrollment = targets(tmp_path, w, h)
-    inodes = {
-        key.parent.stat().st_ino: "key-fsync",
-        enrollment.parent.stat().st_ino: "state-fsync",
-    }
-    unlink, fsync = Path.unlink, os.fsync
     events = []
 
-    def tracked_unlink(path, *args, **kwargs):
-        events.append("key-unlink" if path == key else "enrollment-unlink")
-        return unlink(path, *args, **kwargs)
+    def track(label, action):
+        events.append(label)
+        return action()
 
-    def tracked_fsync(fd):
-        events.append(inodes.get(os.fstat(fd).st_ino, "other-fsync"))
-        return fsync(fd)
-
-    monkeypatch.setattr(Path, "unlink", tracked_unlink)
-    monkeypatch.setattr(os, "fsync", tracked_fsync)
-    w.discard_staged(h, confirmed=True)
+    with monkeypatch.context() as patch:
+        _observe_discard_io(patch, key, enrollment, track)
+        w.discard_staged(h, confirmed=True)
     assert events == ["key-unlink", "key-fsync", "enrollment-unlink", "state-fsync"]
 
 
