@@ -840,6 +840,16 @@ def test_the_openapi_projection_carries_the_lifecycle_examples_and_errors() -> N
         assert any(case["kind"] == "invalid-params" for case in cases)
         assert any(case["kind"] == "domain-error" for case in cases)
 
+    invites = methods["org.invite"]["x-mobe-examples"]
+    for verified, version in ((False, "v3"), (True, "v4")):
+        assert any(
+            case["kind"] == "success"
+            and case["params"].get("verifyAccount", False) is verified
+            and case["result"]["link"].startswith(f"mobe://join#{version}.")
+            and case["result"]["invite"].startswith(f"mobe-invite:{version}:")
+            for case in invites
+        )
+
     policy_cases = methods["org.request_policy.set"]["x-mobe-examples"]
     for accept in (True, False):
         params = {"org": 'group-12345678-1234-4234-8234-123456789abc', "accept": accept}

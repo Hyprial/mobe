@@ -35,12 +35,13 @@ async function beginInvite(app, verifyAccount) {
   }
 }
 
-async function verifyInviteReceipt(app, gui) {
+async function verifyInviteReceipt(app, gui, verifyAccount) {
   assert.equal(app.answered('org.invite')[0].body?.ok, true);
   const receipt = app.page.getByRole('dialog', { name: '邀请链接已生成' });
   await receipt.waitFor();
   const link = await receipt.locator('code').first().textContent();
   assert.ok(typeof link === 'string' && link.startsWith('mobe://join#'), 'receipt contains a product invite');
+  assert.equal(link.startsWith('mobe://join#v4.'), verifyAccount);
   assert.equal(await receipt.getByRole('button', { name: '复制链接' }).count(), 1);
   await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets, link]);
   await receipt.getByRole('button', { name: '关闭', exact: true }).last().click();
@@ -51,6 +52,7 @@ async function verifyInviteReceipt(app, gui) {
 
 const cases = [
   { driver: 'daemon', name: 'account verification needs login', verifyAccount: true, options: { mode: 'normal' } },
+  { driver: 'contract-mock', name: 'verified contract receipt', verifyAccount: true, options: { mode: 'dev', scenario: 'success' } },
   { driver: 'contract-mock', name: 'contract receipt', options: { mode: 'dev', scenario: 'success' } },
   { driver: 'daemon', name: 'network unavailable', options: { mode: 'normal' } },
   { driver: 'daemon', name: 'membership port fixture', options: { mode: 'normal', daemonOptions: { membershipDouble: true } } },
@@ -65,7 +67,7 @@ for (const { driver, name, options, verifyAccount = false } of cases) {
     const seed = (daemon) => ipcCall(daemon.socketPath, 'org.create', { name: 'invite-check', spaceId: randomUUID() });
     await withOrgApp({ prefix: 'mobe-gui-invite-check-', seed, ...options }, async ({ gui, app }) => {
       const form = await beginInvite(app, verifyAccount);
-      if (verifyAccount) {
+      if (verifyAccount && driver === 'daemon') {
         assert.equal(app.answered('org.invite')[0].body?.code, 'IDENTITY_UNBOUND');
         await form.getByRole('alert').getByText(/请先登录/).waitFor();
         assert.equal(await app.page.getByRole('dialog', { name: '邀请链接已生成' }).count(), 0);
@@ -77,7 +79,7 @@ for (const { driver, name, options, verifyAccount = false } of cases) {
         assert.equal(await app.page.getByRole('dialog', { name: '邀请链接已生成' }).count(), 0);
         assert.equal(app.sent('org.invite').length, 1);
       } else {
-        await verifyInviteReceipt(app, gui);
+        await verifyInviteReceipt(app, gui, verifyAccount);
       }
       assert.deepEqual(app.errors, []);
       await assertNoCredentialLeak(app, [gui.grant, ...gui.secrets]);

@@ -12,7 +12,7 @@
  *   log. An `inFlight` ref blocks a second submit before React re-renders the busy button.
  * - The daemon reports join steps only after `org.join` returns; while the request is in flight every step is
  *   pending. A known failure marks the last reported step failed with the `JOIN_FAILURES` reason and next step;
- *   an unknown result hides the steps. Only the address-request flow offers an explicit same-address recheck.
+ *   an unknown result hides the steps. Address requests and pending verified invites can recheck the same request.
  *   A create that did not publish is a failure.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
