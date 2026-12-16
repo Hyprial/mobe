@@ -8,14 +8,12 @@ import os
 import re
 import signal
 import sys
-import socket
 import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from uuid import uuid4
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import ProcessFileLock, connect_local_ipc, ipc_errors
 from mobe.kernel import TEARDOWN_BUDGETED_SECONDS
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,7 +26,7 @@ from tests.support.runtime._daemon_diagnostics import (  # noqa: E402
     write as write_daemon_diagnostics,
 )
 
-from contract.e2e._runner_shared.ps import ps_from_socket  # noqa: E402 - ROOT bootstrap for standalone path loading.
+from contract.e2e._runner_shared.ps import _request as _request_from_socket, ps_from_socket  # noqa: E402
 from contract.e2e._runner_shared.versions import (  # noqa: E402 - ROOT bootstrap for standalone path loading.
     PROJECT_VERSION as PROJECT_VERSION,
     write_project_version as write_project_version,
@@ -226,21 +224,16 @@ def production_daemon_alive(home: Path | None = None) -> bool:
     """
 
     import pwd
-    import socket as _socket
 
     base = home if home is not None else Path(pwd.getpwuid(os.getuid()).pw_dir)
     path = base / ".mobe" / "state" / "daemon.sock"
     if not path.exists():
         return False
-    probe = _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM)
-    probe.settimeout(1.0)
     try:
-        probe.connect(str(path))
+        with connect_local_ipc(path, timeout=1.0):
+            return True
     except OSError:
         return False
-    finally:
-        probe.close()
-    return True
 
 
 #: A test node's identity (Allen 2026-09-24, «放行e2e-前缀的测试节点»; scope
@@ -545,33 +538,7 @@ class IsolatedDaemon:
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         """Call the public daemon IPC seam without adding a CLI-only command."""
 
-        request_id = uuid4().hex
-        frame = {
-            "version": 1,
-            "id": request_id,
-            "method": method,
-            "params": params,
-        }
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-            client.settimeout(15.0)
-            client.connect(str(self.root / "state" / "daemon.sock"))
-            client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
-            buffer = bytearray()
-            while b"\n" not in buffer:
-                chunk = client.recv(64 * 1024)
-                if not chunk:
-                    raise AssertionError("daemon disconnected before IPC response")
-                buffer.extend(chunk)
-        response = json.loads(buffer.partition(b"\n")[0])
-        if not isinstance(response, dict) or response.get("id") != request_id:
-            raise AssertionError(f"daemon returned an invalid IPC response: {response}")
-        failure = response.get("error")
-        if isinstance(failure, dict):
-            raise AssertionError(f"daemon IPC {method} failed: {failure}")
-        result = response.get("result")
-        if not isinstance(result, dict):
-            raise AssertionError(f"daemon IPC {method} returned no object result")
-        return result
+        return _request_from_socket(self.root / "state" / "daemon.sock", method, params)
 
     def start(self, init_args: tuple[str, ...] = ()) -> dict[str, Any]:
         """Run `mobe init` (plus optional extra init flags) and await readiness."""
@@ -739,57 +706,44 @@ class IsolatedDaemon:
         workers and log drainers have stopped.  Scenarios that immediately
         delete their temporary root must wait for that later boundary or a
         legitimate final adapter log can race ``TemporaryDirectory`` cleanup.
-
-        ``fcntl`` is imported here rather than at module level because the
-        scenario scripts import this module on every platform and the lock
-        is POSIX-only; the import then fails only when this method is
-        actually called where the lock does not exist.
         """
-
-        import fcntl
 
         lock_path = self.root / "state" / "daemon.lock"
         started = time.monotonic()
         deadline = time.monotonic() + timeout
-        with lock_path.open("a+", encoding="utf-8") as stream:
-            while True:
+        lock = ProcessFileLock(lock_path)
+        while lock.probe() != "free":
+            if time.monotonic() >= deadline:
+                metadata_path = self.root / "state" / "daemon.json"
+                child: dict[str, Any] = {
+                    "pid": None,
+                    "alive": False,
+                    "cpuSeconds": None,
+                }
                 try:
-                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as error:
-                    if time.monotonic() >= deadline:
-                        metadata_path = self.root / "state" / "daemon.json"
-                        child: dict[str, Any] = {
-                            "pid": None,
-                            "alive": False,
-                            "cpuSeconds": None,
-                        }
-                        try:
-                            metadata = json.loads(
-                                metadata_path.read_text(encoding="utf-8")
-                            )
-                            pid = metadata.get("pid")
-                            if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-                                child = child_pid_state(pid)
-                        except (OSError, ValueError):
-                            pass
-                        write_daemon_diagnostics(
-                            "e2e-daemon-wait-stopped",
-                            {
-                                "kind": "child-stop-timeout",
-                                "elapsedSeconds": time.monotonic() - started,
-                                "child": child,
-                                "daemonLog": daemon_log_summary(
-                                    self.root / "state"
-                                ),
-                            },
-                        )
-                        raise AssertionError(
-                            f"daemon did not finish teardown within {timeout:g}s"
-                        ) from error
-                    time.sleep(0.05)
-                    continue
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-                return
+                    metadata = json.loads(
+                        metadata_path.read_text(encoding="utf-8")
+                    )
+                    pid = metadata.get("pid")
+                    if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
+                        child = child_pid_state(pid)
+                except (OSError, ValueError):
+                    pass
+                write_daemon_diagnostics(
+                    "e2e-daemon-wait-stopped",
+                    {
+                        "kind": "child-stop-timeout",
+                        "elapsedSeconds": time.monotonic() - started,
+                        "child": child,
+                        "daemonLog": daemon_log_summary(
+                            self.root / "state"
+                        ),
+                    },
+                )
+                raise AssertionError(
+                    f"daemon did not finish teardown within {timeout:g}s"
+                )
+            time.sleep(0.05)
 
     def sigterm(self) -> None:
         metadata_path = self.root / "state" / "daemon.json"

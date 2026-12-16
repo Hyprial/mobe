@@ -14,14 +14,12 @@ import json
 import queue
 import shutil
 import signal
-import socket
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import uuid
 from pathlib import Path
 
 # Stand on its own when loaded by path (spec_from_file_location in the CI
@@ -322,26 +320,6 @@ def main() -> int:
             human = "user:e2e"
             sink = created["agent"]["uri"]
 
-            def ipc_request(method, params):
-                frame = {"version": 1, "id": str(uuid.uuid4()), "method": method, "params": params}
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.settimeout(15)
-                try:
-                    sock.connect(str(daemon.root / "state" / "daemon.sock"))
-                    sock.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
-                    buffer = bytearray()
-                    while b"\n" not in buffer:
-                        chunk = sock.recv(64 * 1024)
-                        if not chunk:
-                            raise AssertionError("daemon disconnected during IPC read")
-                        buffer.extend(chunk)
-                finally:
-                    sock.close()
-                response = json.loads(buffer.partition(b"\n")[0])
-                if response.get("error") is not None:
-                    raise AssertionError(f"IPC failed: {response['error']}")
-                return response.get("result")
-
             graph, version = fixture_graph(database, name="public-e2e", owner=human)
             empty = client.snapshot(graph)
             assert empty["structure"]["nodes"] == [] and empty["assignments"] == []
@@ -396,7 +374,7 @@ def main() -> int:
                         def send(self, *, recipient, text, sender, conversation_id, idempotency_key):
                             if not (daemon.root / "state" / "daemon.sock").exists():
                                 raise RuntimeError("daemon is down")
-                            result = ipc_request(
+                            result = daemon.request(
                                 "message.send",
                                 {
                                     "from": sender,
@@ -466,7 +444,7 @@ def main() -> int:
             delivery = client.events(graph, pending["cursor"], pending["journalId"])
             assert [e["type"] for e in delivery] == ["delivery_changed"], delivery
             delivered = sync()
-            sink_pending = ipc_request("message.pending.list", {"actor": sink})
+            sink_pending = daemon.request("message.pending.list", {"actor": sink})
             assert_single_turn_receipt(pending_turn, delivery, delivered, sink_pending, resent)
             assert delivered["flags"]["b"]["flag"] is False and delivered["assignments"]
             print("RESULT PASS E2E-020-C delivery-after-cursor real daemon receipt; delivery is not completion", flush=True)
