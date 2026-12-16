@@ -36,6 +36,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
@@ -106,6 +107,7 @@ def build_service(app: Any) -> ServiceGrantService:
         lookup_exposure=lambda port: _lookup_exposure(app, port),
         logger=logger,
         status=_recipient_status(app),
+        writer=vars(app).setdefault("_service_grant_writer", Lock()),
     )
 
 
