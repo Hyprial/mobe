@@ -22,8 +22,10 @@ from ..org_admission import (
 )
 
 
-def _pinned_subject(home, version, owner):
-    proven = False
+def pinned_seat_subject(home, version, owner) -> str | None:
+    """Return one verified subject for this exact directory and ACL seat generation."""
+    expected = version.get("sub")
+    proven = None
     for path in (home / "state" / "org" / "member-admit" / "invites").glob("*.json"):
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
@@ -41,8 +43,9 @@ def _pinned_subject(home, version, owner):
         subject = record["boundSubject"]
         if not subject:
             continue
-        if subject != version["sub"]:
-            return False
+        if expected is not None and subject != expected:
+            return None
+        expected = subject
         saved = read_issuance_state(home, version["spaceId"], record["generation"])
         if (
             saved and saved.get("inviteStored") is True and saved.get("storedInviteId") == invite
@@ -50,7 +53,7 @@ def _pinned_subject(home, version, owner):
             and saved.get("devicePublicKey") == record["peer"] and saved.get("tailnetId") == record["tailnetId"]
             and saved.get("seatVersion") is None
         ):
-            proven = True
+            proven = subject
     return proven
 
 
@@ -94,7 +97,7 @@ def _inspect_existing_seat(app, home, target, acl_space, cell, owner, subject, s
         and dir_row.added_by == target.owner and acl_row.added_by == acl_space.owner
     ):
         version.update(dirAddedAt=dir_row.added_at, aclAddedAt=acl_row.added_at)
-        if _pinned_subject(home, version, owner):
+        if pinned_seat_subject(home, version, owner) == subject:
             return version
     return None
 
