@@ -91,8 +91,11 @@ Schema version 1. The key set is fixed.
 - `messageId` and `deliveryId` remain identical; `deliveryId` is the per-id
   settlement identity, never the batch identity.
 - `items[].class` is one of `human`, `request`, `workflow`, `system`.
-  `items[].expectedAction` is `reply` only for an ordinary or human message
-  whose intent is `request`; otherwise `ack`.
+  `items[].expectedAction` is `reply` for an ordinary or human request and
+  for a human group follow-up that both quotes and mentions the receiving
+  agent. A follow-up keeps `intent: "reply"` to describe the quote relationship.
+  Other replies, including agent-authored group replies, retain `ack`.
+  Notices always use `ack`. Action guidance never sends or settles a message.
 - `items[].origin` is the provenance block `message.pending.list` returns,
   published in the declared shape only: `via`, `chatKind` (`dm`/`group`),
   `provider`, `platformMessageId`, `platformCreatedAt`, `onBehalfOf`,
@@ -114,7 +117,10 @@ Schema version 1. The key set is fixed.
   daemon), says that `harness_reply` answers in the group and not to the author
   alone, and points at the `harness_read` tool with that `conversationId`
   (the `conversations.history` request) for earlier messages. The JSON item keys are unchanged; direct items render
-  exactly as before.
+  exactly as before. For a human follow-up to the mentioned agent, the full
+  rendering includes the quoted group message ID and excerpt inside the
+  untrusted data block. They do not replace the delivery ID or change `body`
+  or `bodyBytes`. Only the current delivery's `messageId` is used for settlement.
 - Inline mode: `delivery.mode == "inline"`, `delivery.text` is the complete
   rendering, and every `items[].body` is the full body.
 - Spill mode (`delivery.text` exceeds `inlineLimitBytes`): `delivery.mode ==

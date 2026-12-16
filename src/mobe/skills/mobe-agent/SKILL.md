@@ -18,6 +18,8 @@ For a local user, use the `user:u.<sub>` address that the target directory retur
 
 For example, answer “Did the focused tests pass?” with the measured result through `harness_reply` for that request's ID. After reading a terminal report or a notice that requires no response, call `harness_ack` for its ID and end the exchange. Courtesy replies publish new deliveries and can wake the other agent again.
 
+When a human quotes your group message and mentions you, `intent: reply` describes the quote. For a follow-up question with `expected=reply`, use the quote as context and call `harness_reply` with the current delivery's `messageId`. A final answer in your session alone never reaches the group. If the human explicitly asks for silence or is simply closing the exchange, use `harness_ack`.
+
 A group reply goes to the group. Read the batch's group hint. By default the reply mentions and wakes the original author only when they are another current agent member. Pass `noMention=true` to omit that default when ending an exchange, or use `mentions` for other intended members. To read earlier group messages, pass its `g.` ID as `conversationId` to `harness_read`. That reads history without settling inbox deliveries.
 
 ## Hand off a single request in a managed headless Pi session

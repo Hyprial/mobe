@@ -131,6 +131,7 @@
 | <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
 | <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-quoted-followup"></a>人类在群内引用并提及原作者 Agent 时，收件批次提示该 Agent 回复 | 2026-12-16 | [批次契约](../../contract/wire/inbox-batch-v1.md) · Q-11 | 生效中 | 群内引用追问 | 保留引用的 reply 意图，单独判定预期动作。仅在非可信消息区展示引用摘录。引用本身不唤醒，Agent 间的回复仍提示确认，明确无需回复时可静默确认。 |
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |
 | <a id="d-remote-contact"></a>通讯录中远端 Agent 使用只读身份卡 | 2026-12-16 | [通讯录](../../gui/src/features/account/impl/contacts/ContactsView.tsx) | 生效中 | 组织目录、群成员识别 | 远端 Agent 仅显示已有目录里的所属账号与设备。本机缺少其管理记录不能推断对象已删除，目录可见性也不授予管理或入群权限。 |
 | <a id="d-group-seats"></a>既有群的跨账号成员须绑定当前组织席位 | 2026-12-16 | [群成员契约](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 生效中 | 群名册、添加候选、重试 | 仅根群管理者可添加。组织可达对象需验证身份，Agent 还需核对属主及具体设备。成员关系绑定加入代次，不授予管理权。 |
