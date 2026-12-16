@@ -183,6 +183,7 @@ from mobe.kernel.interface import (
     mint_group_id as mint_group_id,
     mint_thread_id as mint_thread_id,
     native_profile_environment as native_profile_environment,
+    find_npm_package_root as find_npm_package_root,
     node_owner_or_none as node_owner_or_none,
     subject_cell_id as subject_cell_id,
     LIFECYCLE_IPC_MARGIN_SECONDS as LIFECYCLE_IPC_MARGIN_SECONDS,
