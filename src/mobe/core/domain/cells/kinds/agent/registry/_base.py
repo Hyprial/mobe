@@ -76,7 +76,6 @@ RETIRED_SESSION_REF_RETENTION_MS = int(CHANNEL_LIVENESS_TTL_SECONDS * 1000) * 43
 # takeovers consume this budget. 256 therefore covers roughly one new terminal
 # per working day for a year while keeping every Agent incarnation bounded.
 AGENT_SESSION_REF_HISTORY_LIMIT = 256
-HOSTED_BY_VALUES: tuple[str, ...] = ()
 
 class AgentError(RuntimeError):
     """Base class for every agent-registry failure, carrying an IPC code."""
@@ -257,15 +256,9 @@ class Agent:
 
     # -- lifecycle: existing is active, destroy is deletion (no retired state) --
     created_at_ms: int = 0
-    #: Explicit hosting authority, not an inference from the URI's owner.
-    hosted_by: str | None = None
     display_name: str | None = None
 
     def __post_init__(self) -> None:
-        if self.hosted_by is not None:
-            raise RetiredHostingError(
-                f"agent {self.actor!r} has a retired hosting authority"
-            )
         object.__setattr__(self, "capabilities", normalize_capabilities(self.capabilities))
         object.__setattr__(self, "config", normalize_agent_config(self.config))
         object.__setattr__(
@@ -333,8 +326,6 @@ class Agent:
             "lastSessionId": self.last_session_id,
             "lastActiveAtMs": self.last_active_at_ms,
             "createdAtMs": self.created_at_ms,
-            "hosted": self.hosted_by is not None,
-            "hostedBy": self.hosted_by,
             "agentId": self._agent_id_or_none(),
             "displayName": self.display_name,
         }
@@ -349,6 +340,8 @@ class Agent:
     def from_json(cls, value: object, label: str) -> Self:
         if not isinstance(value, dict):
             raise AgentError(f"{label} must be a JSON object")
+        if value.get("hostedBy") is not None or value.get("hosted", False) is not False:
+            raise RetiredHostingError(f"{label} has a retired hosting authority")
         actor = _string(value.get("actor"), f"{label}.actor")
         owner = _string(value.get("owner"), f"{label}.owner")
         machine = _string(value.get("machine"), f"{label}.machine")
@@ -397,7 +390,6 @@ class Agent:
                 else None
             ),
             created_at_ms=int(created) if isinstance(created, int) else 0,
-            hosted_by=_optional_string(value.get("hostedBy"), f"{label}.hostedBy"),
             display_name=_optional_string(
                 value.get("displayName"), f"{label}.displayName"
             ),

@@ -85,7 +85,6 @@ def resolved_node_owner(
         agent is not None and agent.entity_token == token
         and agent.actor == binding["actor_name"]
         and (agent.owner, agent.machine) == parsed[:2]
-        and agent.hosted_by is None
     ):
         return agent.uri
     return None

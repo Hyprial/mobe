@@ -8,12 +8,6 @@
 #   follows the unclaimed-name rule below; once a new agent takes the name,
 #   the name URI is refused with the new agent's id address and never
 #   delivered to it.
-# - "Local" means this daemon's node with this daemon's owner, or an owner
-#   with a live agent hosted on this node.  Once a hosted owner's last agent
-#   is destroyed, nothing here records that owner, so its addresses --
-#   the dead a.<id> included -- are foreign again and go to the forwarding
-#   path, where they fail to resolve elsewhere (accepted 2026-11-19).
-#   Foreign nodes and owners nothing here records stay outside.
 # - An a.<id> segment with no live agent is TARGET_UNRESOLVED (fatal).
 # - HQ question Q2 is still open: refusing a name that nothing on this node
 #   claims changes the shipped message.send behaviour (it used to queue with
@@ -34,15 +28,6 @@
 #   so a row in flight to a name URI -- a destroyed agent's included --
 #   is unclaimed and fails terminally instead of reaching a new agent that
 #   took the name.  Unregistered claimants keep their claim.
-# - Locality is owner-aware on both sides (fix-pass review 1): the delivery
-#   claim uses the same authority as _local_address, so a hosted agent's
-#   owner on this node is judged too, and a registry row claims only under
-#   its own owner.
-# - The unregistered-claim check matches an interactive session by the URI
-#   or the bare actor segment for this daemon's owner, as
-#   _is_unresolved_local_identity does.  A hosted owner matches by the full
-#   URI only: a stored bare session actor is canonicalized under this
-#   daemon's own owner, so it never drains a hosted owner's address.
 # - message.reply checks the stored sender the same way.  With the switch
 #   off a reply to a self-node name nothing claims still queues: the
 #   local-first transport commits it into the durable inbox and the read
@@ -57,7 +42,6 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from mobe.kernel import (
     RESERVED_AGENT_ACTOR_NAMES,
@@ -86,28 +70,9 @@ class _AgentAddressAdmissionMixin:
         if parsed is None or parsed[1] != self.node_id:
             return None
         owner, _node, segment = parsed
-        if owner != self.owner and not any(
-            agent.owner == owner for agent in self.agents.list()
-        ):
+        if owner != self.owner:
             return None
         return owner, segment
-
-    def _live_agent_named(self, owner: str, segment: str, target: str) -> Any:
-        """The live agent whose actor or display name is ``segment``."""
-
-        if owner == self.owner:
-            agent = self.agents.get(target)
-            return agent if agent is not None and agent.owner == owner else None
-        return next(
-            (
-                agent
-                for agent in self.agents.list()
-                if agent.owner == owner
-                and agent.machine == self.node_id
-                and segment in (agent.actor, agent.display_name)
-            ),
-            None,
-        )
 
     def _registered_at(self, target: str) -> bool:
         """With the switch on, a live record stored at exactly ``target``."""
@@ -128,9 +93,8 @@ class _AgentAddressAdmissionMixin:
         local = self._local_address(target)
         if local is None or is_agent_id_segment(local[1]):
             return
-        owner, segment = local
-        agent = self._live_agent_named(owner, segment, target)
-        if agent is not None:
+        agent = self.agents.get(target)
+        if agent is not None and agent.owner == self.owner:
             if agent.uri == target:
                 return
             raise DaemonRequestError(
@@ -248,9 +212,7 @@ class _AgentAddressAdmissionMixin:
                 for agent in self.agents.list()
             ):
                 return True
-            if owner == self.owner:
-                return not self._is_unresolved_local_identity(recipient)
-            return self._claimed_without_record(recipient)
+            return not self._is_unresolved_local_identity(recipient)
         except Exception:  # noqa: BLE001
             return True
 

@@ -128,11 +128,24 @@ A missing HTTP reply remains an unknown outcome and is never automatically retri
 ### Agent directory and home census
 
 `agent.home-census` reports home and configuration facts for supported agents.
-Directory results have `hosted: false` and `hostedBy: null`. A row with a
-retired hosting authority stays on disk and
-reserves its name. It does not appear in the directory or census. A lookup
-through `agent.get` returns `AGENT_NOT_FOUND` and creating an agent over the
-reserved row returns `INVALID_ARGUMENT`. Other agents remain available.
+Agent, target and process results no longer include `hosted` or `hostedBy`.
+A retired hosting marker reserves its original name on disk. It is excluded
+from the directory and census. The old row cannot be used to create a new
+local identity. An `agent.get` lookup returns `AGENT_NOT_FOUND`. Creating an
+agent over the reserved row returns `INVALID_ARGUMENT`.
+
+The `agent.grant.check` and `agent.grant.visibility` simulations reject the
+removed `scenario.hosted` parameter. Visibility results omit `hosted`.
+Neither simulation authenticates an actual caller.
+
+### Organization content reads
+
+The guest-only refusal `ORG_CONTEXT_NOT_AUTHORIZED` has been retired from
+the IPC registry, request declarations and HTTP mappings. The `org-context`
+grant remains available for hypothetical checks. A caller presenting a
+session to `orgfs.ls`, `orgfs.stat`, `orgfs.read` or `orgfs.export` must still
+own that session. The daemon rejects stale or superseded sessions before
+reading content. Organization membership and file access rules still apply.
 
 ### Confirmed Agent destruction
 

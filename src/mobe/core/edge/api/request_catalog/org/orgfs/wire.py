@@ -62,23 +62,6 @@ SESSION_PROPERTIES: dict[str, Any] = {
     },
 }
 
-#: The org-context refusal carries the verified caller, capability, entry
-#: point, resource and reason.  ``ORG_CONTEXT_NOT_AUTHORIZED`` is raised only
-#: by the six orgfs reads in ``_ORG_CONTEXT_READ_METHODS``; declaring it for
-#: every orgfs method would claim an error those handlers cannot produce.
-ORG_CONTEXT_DATA = {
-    "type": "object",
-    "properties": {
-        "caller": String,
-        "capability": String,
-        "entryPoint": String,
-        "resource": String,
-        "reason": String,
-    },
-    "required": ["caller", "capability", "entryPoint", "resource", "reason"],
-    "additionalProperties": False,
-}
-
 SESSION_ERRORS = (
     MethodError(
         ipc_errors.STALE_SESSION,
@@ -88,15 +71,6 @@ SESSION_ERRORS = (
         ipc_errors.SESSION_SUPERSEDED,
         description="a newer session now owns the actor",
     ),
-)
-
-ORG_CONTEXT_ERRORS = (
-    MethodError(
-        ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED,
-        ORG_CONTEXT_DATA,
-        description="the caller has no org-context grant for the accepted document",
-    ),
-    *SESSION_ERRORS,
 )
 
 LAYOUT_UNSUPPORTED_DATA = {

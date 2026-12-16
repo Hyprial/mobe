@@ -8,7 +8,7 @@ from tests.support.golden.app import GoldenDaemon, golden_daemon as golden_daemo
 def test_grant_simulations_golden(golden_daemon: Callable[..., GoldenDaemon]) -> None:
     daemon = golden_daemon()
     golden = daemon.golden('request_methods', 'grant-simulations')
-    common = {'caller': None, 'hosted': False, 'unverified': False}
+    common = {'caller': None, 'unverified': False}
     check = {**common, 'capability': 'tool-surface', 'resource': 'shell',
              'scope': [], 'revision': 1, 'write': False}
     visibility = {**common, 'seeActors': None, 'sendTo': None, 'targets': ['user:owner']}

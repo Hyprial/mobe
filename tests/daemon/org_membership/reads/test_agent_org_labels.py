@@ -325,7 +325,6 @@ def test_a2_excluded_agent_still_appears_deliverable_in_targets_without_org_labe
                 SimpleNamespace(
                     uri=local_uri,
                     actor="worker",
-                    hosted_by=None,
                     capabilities={},
                     to_json=lambda: {"agentId": AGENT_A},
                     display="worker",
@@ -341,12 +340,14 @@ def test_a2_excluded_agent_still_appears_deliverable_in_targets_without_org_labe
         load_persistent_configuration=lambda: SimpleNamespace(
             channels=SimpleNamespace(gateways=())
         ),
-        _visibility_caller=lambda _params: None,
     )
     targets = _StatusViewsMixin._ipc_targets(fake_app, {"kind": "agent"})["targets"]
     assert len(targets) == 1
     assert targets[0]["targetUri"] == local_uri
     assert targets[0]["deliverable"] is True
+    assert targets[0]["agentId"] == AGENT_A
+    assert targets[0]["displayName"] == "worker"
+    assert {"hosted", "hostedBy"}.isdisjoint(targets[0])
     assert "orgs" not in targets[0]
     assert dispatch_gate(
         target=local_uri,

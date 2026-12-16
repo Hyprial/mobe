@@ -79,14 +79,13 @@ def id_form(monkeypatch):
 
     def minting(original):
         def create(self, agent):
-            if agent.hosted_by is None:
-                agent = replace(
-                    agent,
-                    uri=addressing.mint_agent_uri(
-                        agent.owner, agent.machine,
-                        actor=agent.actor, agent_id=agent.agent_id,
-                    ),
-                )
+            agent = replace(
+                agent,
+                uri=addressing.mint_agent_uri(
+                    agent.owner, agent.machine,
+                    actor=agent.actor, agent_id=agent.agent_id,
+                ),
+            )
             return original(self, agent)
 
         return create

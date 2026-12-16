@@ -41,7 +41,7 @@ def test_host_local_operator_is_allowed_everywhere() -> None:
 
 
 def test_unverified_identity_is_refused_everywhere() -> None:
-    guest = Principal(GUEST, hosted=True, verified=False)
+    guest = Principal(GUEST, verified=False)
     for verdict in (
         check_tool("shell", caller=guest, records=[_record("tool-surface", '["shell"]')]),
         check_shared_path("/tmp/x", caller=guest),
@@ -53,7 +53,7 @@ def test_unverified_identity_is_refused_everywhere() -> None:
 
 
 def test_no_grant_denies_and_names_the_entry_point() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     verdict = check_tool("shell", caller=guest)
 
     assert verdict.allowed is False
@@ -62,7 +62,7 @@ def test_no_grant_denies_and_names_the_entry_point() -> None:
 
 
 def test_tool_surface_grant_is_a_named_allow_list() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     records = [_record("tool-surface", '["shell", "read"]')]
 
     assert check_tool("shell", caller=guest, records=records).allowed is True
@@ -80,7 +80,7 @@ def test_the_retired_channel_capability_is_unknown() -> None:
 
 
 def test_shared_path_read_and_write_need_different_modes() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     ro = [_record("shared-path", '{"path": "/srv/shared", "mode": "ro"}')]
 
     assert check_shared_path("/srv/shared/doc.md", caller=guest, records=ro).allowed is True
@@ -106,7 +106,7 @@ def test_shared_path_scope_must_be_absolute_and_dotdot_free() -> None:
 
 
 def test_org_context_scope_is_the_accepted_document_only() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     assert check_org_context(caller=guest, records=[_record("org-context", "accepted")]).allowed is True
 
     with pytest.raises(EnforcementScopeError):
@@ -114,7 +114,7 @@ def test_org_context_scope_is_the_accepted_document_only() -> None:
 
 
 def test_isolation_scope_is_directory_or_container() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     records = [_record("isolation", "container")]
 
     assert check_isolation("container", caller=guest, records=records).allowed is True
@@ -125,7 +125,7 @@ def test_isolation_scope_is_directory_or_container() -> None:
 
 
 def test_withdrawal_takes_effect_on_the_next_call() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     records = [_record("tool-surface", '["shell"]', revision=3)]
 
     assert check_tool("shell", caller=guest, records=records).allowed is True
@@ -135,7 +135,7 @@ def test_withdrawal_takes_effect_on_the_next_call() -> None:
 
 
 def test_another_actors_record_never_grants() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     other = _record("tool-surface", '["shell"]', actor="agent:someone-else@vip")
 
     verdict = check_tool("shell", caller=guest, records=[other])
@@ -144,7 +144,7 @@ def test_another_actors_record_never_grants() -> None:
 
 
 def test_agent_home_is_inherent_but_bounded() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
 
     assert explain("agent-home", GUEST, caller=guest).allowed is True
     assert explain("agent-home", f"{GUEST}/workspace", caller=guest).allowed is True
@@ -161,7 +161,7 @@ def test_unknown_capability_is_refused() -> None:
 
 
 def test_verdict_serialises_for_audit() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     payload = check_tool("shell", caller=guest).as_dict()
     assert payload["allowed"] is False
     assert payload["capability"] == "tool-surface"
@@ -195,7 +195,6 @@ def test_cli_grants_check_allowed_and_denied(online) -> None:
             "shell",
             "--caller",
             GUEST,
-            "--hosted",
             "--json",
         ],
     )
@@ -217,7 +216,6 @@ def test_cli_grants_check_allowed_and_denied(online) -> None:
             "shell",
             "--caller",
             GUEST,
-            "--hosted",
             "--scope",
             '["shell"]',
             "--json",
@@ -283,7 +281,7 @@ def test_cli_grants_check_refuses_the_retired_channel_capability(online) -> None
 
     from mobe.cli.runtime import entry as cli
 
-    for caller in ([], ["--caller", GUEST, "--hosted", "--scope", '["lark:ops"]']):
+    for caller in ([], ["--caller", GUEST, "--scope", '["lark:ops"]']):
         refused = CliRunner().invoke(
             cli.app,
             ["agent", "grant", "synthetic-caller", "check", "--capability", "channel",
@@ -297,7 +295,7 @@ def test_cli_grants_check_refuses_the_retired_channel_capability(online) -> None
 
 
 def test_shared_path_refuses_traversal_out_of_the_granted_root() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     rw = [_record("shared-path", '{"path": "/srv/shared", "mode": "rw"}')]
 
     assert check_shared_path("/srv/shared/doc.md", write=True, caller=guest, records=rw).allowed is True
@@ -313,7 +311,7 @@ def test_shared_path_refuses_traversal_out_of_the_granted_root() -> None:
 
 
 def test_shared_path_scope_must_be_absolute() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     with pytest.raises(EnforcementScopeError) as caught:
         check_shared_path(
             "/srv/shared/x",
@@ -324,15 +322,9 @@ def test_shared_path_scope_must_be_absolute() -> None:
 
 
 def test_relative_resource_is_refused_not_resolved() -> None:
-    guest = Principal(GUEST, hosted=True)
+    guest = Principal(GUEST)
     rw = [_record("shared-path", '{"path": "/srv/shared", "mode": "rw"}')]
 
     verdict = check_shared_path("../etc/passwd", caller=guest, records=rw)
     assert verdict.allowed is False
     assert "absolute path with no .." in verdict.reason
-
-
-def test_hosted_default_deny_says_so() -> None:
-    guest = Principal(GUEST, hosted=True)
-    verdict = check_tool("shell", caller=guest)
-    assert "hosted visitor: default deny" in verdict.reason

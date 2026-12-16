@@ -226,6 +226,8 @@ daemon, is subject to its restore gate and ordinary IPC limits, and has no
 local simulation fallback. The supplied caller and flags describe the scenario;
 they do not authenticate a caller, read the grant ledger, or authorize an
 operation. The actor argument remains unused by these two simulations.
+Both verbs reject the retired `--hosted` flag. The targets table contains the
+address, kind and status. Agent and target results omit `hosted` and `hostedBy`.
 
 The host CLI keeps its existing success shapes and error formatting. The new
 IPC methods use canonical `ENFORCEMENT_ERROR`, `ENFORCEMENT_SCOPE_INVALID`,

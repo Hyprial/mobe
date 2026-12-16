@@ -10,12 +10,9 @@ sends behave as they always did.
 ## Which addresses are checked
 
 A target is checked when it is a four-segment `agent:<owner>:<node>:<segment>`
-URI whose node is this daemon's node and whose owner is this daemon's owner
-or the owner of a live agent hosted on this node. Other targets (other
-nodes, `user:`, `adapter:`) are not affected. Once the last agent
-hosted for an owner is destroyed, nothing on this node records that owner:
-its addresses, the destroyed agent's `a.` id included, are foreign again and
-are forwarded, where they fail to resolve elsewhere.
+URI whose node and owner both match this daemon. Another owner's name
+cannot resolve to a local agent by sharing its short name. Delivery to
+foreign addresses stays with the existing network path.
 
 Entry points: `message.send` (CLI, MCP `harness_send`, adapters, daemon
 relays), `message.reply`, routine `actor` and escalation targets, and PAC
@@ -37,11 +34,6 @@ unknown principals is unchanged.
 A name no live agent holds (a destroyed agent's name, or a display name an
 agent renamed away from) is an ordinary name: unclaimed, so
 `TARGET_UNRESOLVED`, unless a claimant carries it.
-
-A registered agent's names count only under its own owner: an
-`agent:<this owner>:<node>:<name>` URI whose name is the actor of an agent
-hosted for another owner is not that agent's address, and is refused with
-`TARGET_UNRESOLVED` unless something else claims it.
 
 A bare name with no `:` is still resolved to the live agent's official (id)
 address before these checks; this is what the CLI and group membership

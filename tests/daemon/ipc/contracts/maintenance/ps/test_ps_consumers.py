@@ -278,6 +278,7 @@ def test_blackbox_e2e_consumers_pin_required_ps_fields_without_rejecting_extensi
         assert adapters_by_name["lark-main"]["status"] == "online"
 
         worker_row = next(row for row in variant["agents"] if row["uri"] == worker_uri)
-        assert worker_row["hostedBy"] is None
+        for row in variant["agents"]:
+            assert {"hosted", "hostedBy"}.isdisjoint(row)
         assert isinstance(worker_row["status"], str)
         assert "userAgent" not in variant

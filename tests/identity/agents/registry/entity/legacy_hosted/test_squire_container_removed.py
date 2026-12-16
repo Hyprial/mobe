@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.kinds.agent import Agent, AgentRegistry
+from mobe.core.domain.cells.kinds.agent import AgentRegistry
 from mobe.core.domain.cells.kinds.agent.registry._base import RetiredHostingError
 
 from ..support import NODE, OWNER
@@ -36,18 +36,6 @@ def _old_database(database: Path) -> None:
             "('keeper', ?, ?, ?, 'token-2', '{}', '{}', 2, NULL)",
             (OWNER, NODE, f"agent:{OWNER}:{NODE}:boxed",
              OWNER, NODE, f"agent:{OWNER}:{NODE}:keeper"),
-        )
-
-
-def test_the_entity_refuses_the_retired_hosting_authority() -> None:
-    with pytest.raises(RetiredHostingError):
-        Agent(
-            uri=f"agent:{OWNER}:{NODE}:boxed",
-            actor="boxed",
-            owner=OWNER,
-            machine=NODE,
-            entity_token="token-1",
-            hosted_by="squire-container",
         )
 
 

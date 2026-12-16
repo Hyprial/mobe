@@ -544,8 +544,7 @@ def record_json(snap, agent, uri):
         "provider": row["provider"], "model": row["model"], "capabilities": loads(row["capabilities"]),
         "harnessArgs": loads(row["harness_args"]), "preferredHarness": row["preferred_harness"],
         "lastHarness": row["last_harness"], "lastSessionId": row["last_session_id"], "lastActiveAtMs": None,
-        "createdAtMs": row["created_at_ms"], "hosted": row["hosted_by"] is not None,
-        "hostedBy": row["hosted_by"], "agentId": agent_id_for(row["entity_token"]), "displayName": None,
+        "createdAtMs": row["created_at_ms"], "agentId": agent_id_for(row["entity_token"]), "displayName": None,
     }
 
 
