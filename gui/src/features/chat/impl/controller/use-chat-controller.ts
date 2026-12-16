@@ -510,8 +510,9 @@ function useChatProjection({
     items.unshift({ id: directSelected, label: `${subject.title} · 默认对话` });
   }
   if (groupSelected && subject && groupTabs.onSelect) {
+    const groupTitle = groupTabs.items?.[0]?.title ?? subject.title;
     for (const row of groupTabs.items ?? []) {
-      items.push({ id: row.conversationId, label: `${subject.title} · ${row.title}` });
+      items.push({ id: row.conversationId, label: `${groupTitle} · ${row.title}` });
     }
   }
   if (subject && !activeId && !items.some(item => item.id === subject.id)) {
