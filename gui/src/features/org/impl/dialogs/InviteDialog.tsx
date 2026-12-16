@@ -1,10 +1,10 @@
 /*
  * Decision record (GUI organisation invitations, 2026-12-09):
- * - Overview and manage share this account-free confirmation and receipt.
+ * - Overview and manage share a recipient-free form and an explicit compatibility choice.
  * - The link is a credential. Keep it in the mounted dialog and copy it only on request.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Dialog, Notice } from '../../../../components/primitives';
+import { Dialog, Notice, Switch } from '../../../../components/primitives';
 import { useOrgDomain } from '../domain/context';
 import { ORG_COPY } from '../domain/copy';
 import type { InviteResult } from '../domain/types';
@@ -34,6 +34,7 @@ export interface InviteDialogProps {
 export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
   const domain = useOrgDomain();
   const [busy, setBusy] = useState(false);
+  const [legacy, setLegacy] = useState(false);
   const [outcome, setOutcome] = useState<InviteOutcome | null>(null);
   const [result, setResult] = useState<InviteResult | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -52,7 +53,7 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
     setBusy(true);
     setOutcome(null);
     try {
-      const reply = await domain.labelled('生成邀请链接').createInvite(orgId);
+      const reply = await domain.labelled('生成邀请链接').createInvite(orgId, !legacy);
       if (!alive.current) return;
       if (reply.kind === 'ok') setResult(reply.value);
       else if (reply.kind === 'failed') {
@@ -121,6 +122,11 @@ export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
         { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
       ]}
     >
+      <Switch label={ORG_COPY.inviteLegacyChoice} checked={legacy} onChange={(next) => {
+        setLegacy(next);
+        setOutcome(null);
+      }} disabled={busy || outcome?.tone === 'warning'} />
+      <Notice tone={legacy ? 'warning' : 'info'}>{legacy ? ORG_COPY.inviteLegacy : ORG_COPY.inviteVerified}</Notice>
       {outcome ? <Notice tone={outcome.tone} role="alert">{outcome.text}</Notice> : null}
     </Dialog>
   );

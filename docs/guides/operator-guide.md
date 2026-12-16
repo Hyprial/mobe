@@ -342,7 +342,7 @@ CLI 能力，不代表生产 peer 可达或目标服务已安全配置；实际�
 - **不可变 UUID 地址：** 切换后，组织加入申请地址统一采用 `mobe-org:v2:<规范无填充 base64url JSON>`，绑定目录 UUID `orgId`（含子组织自身目录 UUID）、`issuer`、`mailboxId` 与 `authorityServerPublic`。**编辑组织名称不会改变 `mobe-org:v2` 地址**；只有在邮箱或 authority 密钥变化时，才需要替换已分享的 `mobe-org:v2` 地址。
 - **拒绝 `v1` 与重新签发：** 旧版按组织名编码的 `mobe-org:v1` 地址会在版本边界被显式拒绝。创建者须重新获取并分发当前的 `mobe-org:v2` 地址，更新群组公告、书签或已发布的组加入提示。
 - **替换待处理 `v1` 申请：** 切换前以旧组织名封存、尚未完成加入的待处理 `org.request` 链接或申请不会跨版本自动续接，申请人须改用新签发的 `mobe-org:v2` 地址重新发起一次 `org.request`。
-- **手工邀请链接不变：** 一次性手工邀请链接（`mobe://join#v3.<…>`）保持现有格式，不受 `mobe-org:v2` 切换影响，仍受既有效期、公钥 pin、目录 `spaceId`、UID 与设备校验约束（同账号第二台设备加入见 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)，在对应实现与 staging 验收完成前保持现状）。
+- **已有成员换设备**。组织管理设备可以在关闭公开申请时签发一次性核验邀请。网页「生成邀请链接」默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。历史 v3 邀请不能凭同名认领原席位。操作步骤和冲突处理见[邀请指南](migration-org-invite-v3.md)和 [KP-365](../reference/known-problems.md#kp-365-已有成员的第二台设备不能用一次性链接加入)。
 
 ## worker 的 provider OAuth 失效(provider_auth)
 

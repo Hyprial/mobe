@@ -20,7 +20,7 @@ class InvitationBox:
     cursor: str | None = None
 
     def active(self, now_ms: int) -> bool:
-        return any(now_ms < expiry <= now_ms + MAX_AGE_MS for expiry, _ in self.grants.values())
+        return any(expiry > now_ms for expiry, _ in self.grants.values())
 
     def save(self, home: Path) -> None:
         _write_json(_path(home, self.address.org_id), {
@@ -99,7 +99,7 @@ def resolve_proof(
         )
         if not hmac.compare_digest(nonce, expected):
             continue
-        if not now_ms < expiry <= now_ms + MAX_AGE_MS:
+        if max(now_ms, verified.iat_ms) >= expiry:
             return "INVITE_EXPIRED"
         claim = _digest(verified.request_id, nonce)
         if claimed is not None and claim != claimed:

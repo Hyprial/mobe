@@ -691,9 +691,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           await refresh(null);
           return { kind: 'ok', value: undefined };
         },
-        async createInvite(orgId) {
+        async createInvite(orgId, verifyAccount) {
           try {
-            return { kind: 'ok', value: await api.invite(orgId) };
+            return { kind: 'ok', value: await api.invite(orgId, verifyAccount) };
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.inviteUnknown);
             return failed(error);

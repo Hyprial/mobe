@@ -365,28 +365,50 @@ describe('organisation overview page', () => {
     expect(within(panel).queryAllByRole('button')).toHaveLength(0);
   });
 
-  it('issues an owner invite without an account, once, and removes the link when closed', async () => {
-    const link = 'mobe://join#v3.test-credential';
+  it('issues one verified invite without entering the recipient name and removes the link when closed', async () => {
+    const link = 'mobe://join#v4.test-credential';
     const port = backend({ 'org.invite': () => ({
       org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
-      link, deepLink: link, invite: 'v3.test-credential', command: `mobe org join '${link}'`,
+      link, deepLink: link, invite: 'mobe-invite:v4:test-credential', command: `mobe org join '${link}'`,
       expiresAt: '2026-12-09T16:30:00Z',
     }) });
     await openOrg(port, { page: 'org', tab: 'invites' });
     fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
     const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
     expect(within(dialog).queryByRole('textbox')).toBeNull();
+    expect(within(dialog).getByRole('switch', { name: '兼容旧版客户端' })).not.toBeChecked();
+    expect(dialog).toHaveTextContent('登录后选择「用邀请链接加入」，粘贴链接');
+    expect(dialog).toHaveTextContent('已有成员换设备时，组织需要核实原账号');
+    expect(dialog).toHaveTextContent('请保持管理设备在线');
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([]);
     fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
     const receipt = await screen.findByRole('dialog', { name: '邀请链接已生成' });
     expect(within(receipt).getByText(link)).toBeInTheDocument();
     expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
-      { method: 'org.invite', params: { org: 'group-acme' } },
+      { method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } },
     ]);
     fireEvent.click(within(receipt).getAllByRole('button', { name: '关闭' }).at(-1)!);
     expect(screen.queryByText(link)).toBeNull();
     expect(window.location.href).not.toContain('test-credential');
     expect(JSON.stringify([localStorage, sessionStorage])).not.toContain('test-credential');
+  });
+
+  it('creates a legacy invitation only after an explicit choice', async () => {
+    const port = backend({ 'org.invite': () => ({
+      org: 'group-acme', spaceId: 'space-acme', aclSpaceId: 'acl-acme',
+      link: 'mobe://join#v3.old', deepLink: 'mobe://join#v3.old', invite: 'mobe-invite:v3:old',
+      command: 'mobe org join v3.old', expiresAt: '2026-12-09T16:30:00Z',
+    }) });
+    await openOrg(port, { page: 'org', tab: 'invites' });
+    fireEvent.click(await within(shellPage()).findByRole('button', { name: '生成邀请链接' }));
+    const dialog = await screen.findByRole('dialog', { name: /邀请成员加入/ });
+    fireEvent.click(within(dialog).getByRole('switch', { name: '兼容旧版客户端' }));
+    expect(dialog).toHaveTextContent('不能用于已有成员换设备');
+    fireEvent.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
+    expect(await screen.findByText('mobe://join#v3.old')).toBeInTheDocument();
+    expect(port.calls.filter((call) => call.method === 'org.invite')).toEqual([
+      { method: 'org.invite', params: { org: 'group-acme' } },
+    ]);
   });
 
   it('shows an empty state with join-or-create when there is no organisation', async () => {
