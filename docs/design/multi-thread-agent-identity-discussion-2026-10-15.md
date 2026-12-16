@@ -1,5 +1,7 @@
 # Multi-thread / Agent Identity — 讨论稿(WIP)
 
+> **状态**　[thread 作为独立会话层与公开查询入口](../reference/decisions.md#d-thread)。将 thread 设为独立会话层的方案已被取代。
+
 日期:2026-10-15
 状态:**WIP,未经 Allen 最终裁定**
 来源:Allen 提出,hq-adjutant 检查与讨论

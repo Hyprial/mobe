@@ -1,5 +1,7 @@
 # GUI v0.1 lifecycle TODO
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 分支 `intg/gui-agent-journey`；PR [#2727](https://code.hyprial.com/HyprialOS/hyprial/pulls/2727)。更新：2026-11-14。
 
 本文件只维护顺序、状态和验收条件。具体方法名、参数/回执、已有实现位置、接线缺口，统一见

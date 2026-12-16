@@ -1,5 +1,7 @@
 # App Core 导航与 CLI 能力矩阵（2026-10-17）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 ## 目的与边界
 
 本文件记录 v11 桌面导航/聊天/通讯录切片开始前的只读核对：CLI 命令、节点侧 API、

@@ -1,5 +1,7 @@
 # mobe CLI 重构实施计划（cli refactor plan）
 
+> **状态**　[任务专用写入、图审计与自动关联](../../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **R17 work plan superseded (#2214, 2026-11-08).** Keep only `org work
 > ls/show` as ordinary OrgFS read shortcuts; do not implement or restore the
 > specialized writes, filters, repair or collect/finish plan below. Current

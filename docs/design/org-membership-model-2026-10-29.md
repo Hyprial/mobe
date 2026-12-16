@@ -1,5 +1,7 @@
 # Org 成员模型：一个 home 多个 org，通信只由 org 决定（0.5.5.3 设计）
 
+> **状态**　[创建 agent 必须指定组织和公开归属写入](../reference/decisions.md#d-org-membership)。显式归属作为创建前置的设计已失效。
+
 状态：**已裁定**（2026-10-29 起草；2026-10-31 Allen 裁定 §8 全部按推荐，见 §8；GUI 设计以本文“GUI 需要的面”为输入）
 目标版本：release/v0.5.5.3
 代码基线：dev `e228d4ae4`（文中 `file:line` 均指该树）

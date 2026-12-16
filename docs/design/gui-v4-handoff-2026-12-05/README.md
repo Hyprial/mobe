@@ -1,5 +1,7 @@
 # GUI v4 设计稿交接：分析与实施说明（2026-12-05）
 
+> **状态**　[改用新版原型完整替换旧界面](../../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 设计师交付了 v4 样式调整后的三份可离线打开的 demo。本目录保留交接稿，记录检查结论，并为实施补齐细节。仓库稿已替换示例组织名，原 ZIP 摘要与逐项差异见第 1 节：
 重点是「Agent 设置 · 模型 provider」页，已按 Magpie 方向重做（[provider-settings.md](provider-settings.md)）。
 

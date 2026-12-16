@@ -1,3 +1,5 @@
+> **状态**　[跨用户的 agent host-invite 创建与写入](../../reference/decisions.md#d-host-invite)。旧邀请命令已退役，方法和命令表是当期快照。
+
 # A：统一 CLI 命令面与最小公共基础（0.5.5.2 提案）
 
 > 2026-10-28 执行更新：用户已批准 A 开工；五卡已建、DeepSeek Flash Max 开发、协调者验收。最新状态以 [执行记录](execution-2026-10-28.md) 为准；下文原审批描述保留作来源，B/C 审批边界不变。

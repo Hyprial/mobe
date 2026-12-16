@@ -1,5 +1,7 @@
 # GUI 退场与恢复台账（2026-10-27）
 
+> **状态**　[第一版原生壳和配套打包线](../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 > **2026-11-14 补记：** 按本台账恢复到 `clients/native/` 与 `packaging/clients/` 的原生壳和打包线已整体删除；
 > 最小壳的重建范围见 `docs/design/gui-single-launch-2026-11-14.md` 第 4 节。下文的“新位置”条目保留为历史记录。
 

@@ -1,5 +1,7 @@
 # WP5-C：三个 interactive 载体（pi attach、codex、claude channel）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 版本：v2，2026-10-14（从 [wp5.md](wp5.md) v2 拆出；并入评审 B2、B3、B4、B7 载体侧、B9 的 R3/R4）。总览、子包顺序与禁区见 wp5.md §1。
 - 分支：`wp5c/send-links`（可再分 `wp5c-pi`、`wp5c-codex`、`wp5c-claude` 三条，文件不相交，合并次序不限）。
 - 前置：WP5-A 合入集成分支（`contract.py`、`inbox/contracts/settlement.py`、`session.turn.started`、按 reportId 的 turn 去重、`settle_hint` 对 reply/event 答 ack）。

@@ -1,5 +1,7 @@
 # Rust Core / PowerPack 分层切片（2026-10-08）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 状态：第一个可评审切片。桌面壳（`app/src-tauri`）按一个 Cargo feature 分成两层；
 Cargo 层的证据见下文“验证”，其中**没有**任何真实窗口、真实 backend 或移动端结论。
 

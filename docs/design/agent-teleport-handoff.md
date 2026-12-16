@@ -1,3 +1,5 @@
+> **状态**　[同一用户在不同 host 之间迁移，目标端保持停止状态](../reference/decisions.md#d-teleport)。凭据随迁和目标自动启动条款已被 D5 取代。
+
 # Handoff prompt — mobe agent teleport
 
 > 将本文件作为开发者的接手提示。目标是从 `dev` 以小片 PR 实现 `mobe agent teleport`，不是继续完成旧 agent-move B01 清单。

@@ -1,5 +1,7 @@
 # Tauri v2 桌面迁移任务书（Electron → Tauri，深模块 / 薄外壳）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 状态：**规划交付，未实施**。本文不是“Tauri 迁移已完成”的声明；任何 Tauri
 能力在实施线程真实构建、打包、探测通过之前一律按 UNKNOWN 处理。
 

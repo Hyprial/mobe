@@ -1,5 +1,7 @@
 # GUI v0.1 用户旅程与方法对账
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 这是当前唯一的功能、方法和接线对账；执行顺序与验收条件见 [TODO](gui-v0.1-lifecycle-todo.md)，
 术语见根 [GLOSSARY](../../GLOSSARY.md)，启动方式见 [开发指南](../guides/gui-dev-mode.md)。
 
