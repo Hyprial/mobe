@@ -60,7 +60,11 @@ function measure(layer) {
     bottomGap: innerHeight - bounds.bottom,
     triggerGap: Math.max(trigger.top - bounds.bottom, bounds.top - trigger.bottom),
     gapToken: length('popover-gap'),
-    accountFits: accountText.every(el => el.scrollWidth <= el.clientWidth + 1),
+    accountFits: accountText.every(el => {
+      const text = getComputedStyle(el);
+      return el.clientWidth > 0 && (el.scrollWidth <= el.clientWidth + 1 ||
+        (text.overflowX === 'hidden' && text.textOverflow === 'ellipsis' && el.title === el.textContent));
+    }),
     width: bounds.width,
     height: bounds.height,
     radius: radii(surface),

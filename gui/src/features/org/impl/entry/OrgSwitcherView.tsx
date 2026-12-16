@@ -8,7 +8,7 @@
  */
 import { useId, type CSSProperties } from 'react';
 import { Avatar } from '../../../../components/avatar';
-import { Button } from '../../../../components/primitives';
+import { Button, TruncatedText } from '../../../../components/primitives';
 import { PopoverFrame } from '../../../../components/shell';
 import type { OrgSwitcherRow } from './org-entry-view-model';
 import { useOrgSwitcher, type OrgEntryShell, type OrgSwitcherController } from './use-org-entry-controller';
@@ -31,13 +31,13 @@ function SwitcherRow({ row, onSelect, onManage }: {
         variant="ghost"
         className="org-switcher__select"
         aria-label={row.name}
+        leadingIcon={<Avatar subject={{ kind: 'org', name: row.name }} size={28} decorative />}
         aria-describedby={subtitleId}
         aria-current={row.current ? 'true' : undefined}
         onClick={() => onSelect(row.id)}
       >
-        <Avatar subject={{ kind: 'org', name: row.name }} size={28} decorative />
         <span className="org-switcher__text">
-          <span className="org-switcher__name">{row.name}</span>
+          <TruncatedText className="org-switcher__name">{row.name}</TruncatedText>
           <span className="org-switcher__role" id={subtitleId}>{row.roleLabel}</span>
         </span>
       </Button>
