@@ -32,6 +32,7 @@ from pathlib import Path
 import threading
 from typing import Any
 
+from mobe.core.app.application.messaging.notifications import member_joined
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.core.runtime.ports import SpaceAdmissionSnapshot, SpaceMember
 from mobe.identity import (
@@ -968,6 +969,8 @@ def admit_org_member(
                     (acl_space_id, _ACL_MODE, acl_space.owner, acl_row, acl_active, acl_expected, acl_added_at),
                 ),
             )
+            if record["state"] != "completed" and principal not in _local_owner_uris(app):
+                member_joined(app, org=target.name, member=principal, added_at=dir_added_at)
             return ""
     except _AdmitFailure as failure:
         if claim_releasable:

@@ -23,8 +23,8 @@ def test_acc6_public_entry_points_match_checkout_registration():
     (False, False, "", 0, "BLOCKED"),
     (True, False, "", 0, "BLOCKED"),
     (True, True, "ℹ pass 1 ℹ skipped 0", 0, "BLOCKED"),
-    (True, True, "3 declared-only IPC refusals", 1, "FAIL"),
-    (True, True, "3 declared-only IPC refusals", 0, "PASS"),
+    (True, True, "3 live notification methods", 1, "FAIL"),
+    (True, True, "3 live notification methods", 0, "PASS"),
 ])
 def test_acc6_runs_available_parts_and_requires_both_observations(
     tmp_path, monkeypatch, feed_registered, feed_present, feed_output, returncode, expected,

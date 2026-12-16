@@ -1,0 +1,85 @@
+"""The bell reads real events from the operator's own home."""
+
+import pytest
+
+from mobe.core.app.application import DaemonApplication
+from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import (
+    BOB_UID,
+    PEER_1,
+    _close_app,
+    _create_bound_org,
+    _make_app,
+    admit_org_member,
+)
+
+
+class Reader(DaemonApplication):
+    def __init__(self, app):
+        self.owner = app.owner
+        self.user_id = app.user_id
+        self.user_issuer = app.user_issuer
+        self.mobe_home = app.mobe_home
+        self.state_dir = app.state_dir
+
+    def request(self, action, **params):
+        return METHOD_REGISTRY.invoke(self, "notifications." + action, params)
+
+
+@pytest.fixture
+def authority(tmp_path):
+    app = _make_app(tmp_path, node_id="bell")
+    try:
+        yield app
+    finally:
+        _close_app(app)
+
+
+def join(app, org):
+    space, _ = _create_bound_org(app, org)
+    fields = dict(tailnet_id=space, space_id=space, invite_id="join-" + org,
+                  owner=BOB_UID, device_id="dev-1", peer=PEER_1)
+    assert admit_org_member(app, **fields) == ""
+    assert admit_org_member(app, **fields) == ""
+
+
+def test_empty_inbox_is_a_success_and_seen_cannot_hide_future_events(authority):
+    reader = Reader(authority)
+    assert reader.request("list") == {"items": [], "nextCursor": None}
+    assert reader.request("status") == {"unseenCount": 0}
+    assert reader.request("seen", throughSeq=99) == {"unseenCount": 0}
+    join(authority, "group-start")
+    assert reader.request("status") == {"unseenCount": 1}
+
+
+def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(authority):
+    reader = Reader(authority)
+    join(authority, "group-first")
+    join(authority, "group-second")
+    page = reader.request("list", limit=1)
+    newest, = page["items"]
+    assert newest["target"] == {"kind": "org", "org": "group-second", "tab": "members"}
+    assert newest["kind"] == "org-member-joined"
+    assert newest["unseen"] and newest["text"] and newest["atMs"] > 0
+    assert reader.request("status") == {"unseenCount": 2}
+    join(authority, "group-third")
+    rest = reader.request("list", cursor=page["nextCursor"])
+    older, = rest["items"]
+    assert rest["nextCursor"] is None
+    assert older["target"]["org"] == "group-first"
+    assert older["seq"] < newest["seq"]
+    assert reader.request("seen", throughSeq=newest["seq"]) == {"unseenCount": 1}
+    assert Reader(authority).request("seen", throughSeq=older["seq"]) == {"unseenCount": 1}
+    assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
+
+
+def test_bad_cursor_and_unavailable_storage_never_look_empty(authority):
+    reader = Reader(authority)
+    with pytest.raises(DaemonRequestError) as invalid:
+        reader.request("list", cursor="broken")
+    assert invalid.value.code == ipc_errors.INVALID_ARGUMENT
+    reader.state_dir = authority.mobe_home / "settings.json"
+    with pytest.raises(DaemonRequestError) as failed:
+        reader.request("list")
+    assert failed.value.code == ipc_errors.DAEMON_UNAVAILABLE

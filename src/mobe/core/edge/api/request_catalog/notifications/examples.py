@@ -1,4 +1,4 @@
-"""Examples for notifications (GUI rework C, declared only).
+"""Examples for the operator's notifications.
 
 Decision notes (C-methods §2.4, 2026-12-08): alice has three notifications,
 one of each first kind, newest first.  Her Lark integration on the studio

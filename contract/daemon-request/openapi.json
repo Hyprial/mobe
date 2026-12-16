@@ -57047,39 +57047,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -57369,39 +57336,6 @@
                         "message"
                       ],
                       "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
                     }
                   ]
                 }
@@ -57587,39 +57521,6 @@
                       "properties": {
                         "code": {
                           "const": "DAEMON_UNAVAILABLE"
-                        },
-                        "message": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "message"
-                      ],
-                      "type": "object"
-                    },
-                    {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "const": "METHOD_NOT_FOUND"
-                        },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "method": {
-                              "minLength": 1,
-                              "type": "string"
-                            },
-                            "reason": {
-                              "const": "DECLARED_ONLY"
-                            }
-                          },
-                          "required": [
-                            "method",
-                            "reason"
-                          ],
-                          "type": "object"
                         },
                         "message": {
                           "type": "string"
@@ -152898,27 +152799,6 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
@@ -153252,27 +153132,6 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
@@ -153404,27 +153263,6 @@
           "code": "DAEMON_UNAVAILABLE",
           "dataSchema": null,
           "description": "the stored state cannot be read or written now; retry the same call"
-        },
-        {
-          "code": "METHOD_NOT_FOUND",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "method": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "reason": {
-                "const": "DECLARED_ONLY"
-              }
-            },
-            "required": [
-              "method",
-              "reason"
-            ],
-            "type": "object"
-          },
-          "description": "the method is declared but this daemon does not implement it yet"
         }
       ],
       "httpBinding": {
