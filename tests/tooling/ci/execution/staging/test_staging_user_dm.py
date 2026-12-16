@@ -340,8 +340,33 @@ START_MS = int(datetime.fromisoformat("2026-12-16T07:07:04Z").timestamp() * 1000
 END_MS = int(datetime.fromisoformat("2026-12-16T07:10:25Z").timestamp() * 1000)
 
 
+COMMON_CHECKS = (
+    "sourceMatches defaultAbsentA defaultAbsentB slotsOk registryHealthy identityA identityB "
+    "distinctAccounts distinctTokens registryListOk listStatusOk listEnvelopeOk listArrayOk"
+).split()
+GROUP_CHECKS = (
+    "rowObjectOk rowFieldsOk uuidOk typeOk createdAtOk singleCandidate groupType creatorIsA bMember "
+    "bCreatorRedacted sameType sameAddress sameCreatedAt createdInWindow locatorValid "
+    "issuerMatches spaceMatches unchangedBeforeWrite removalConfirmed onlyARemains deletionConfirmed bothEmpty"
+).split()
+
+
+def expected_diagnostics(found):
+    http = {"defaultA": 4, "defaultB": 4, "listA": 2, "listB": 2}
+    if found:
+        http.update(dict.fromkeys(("recheckA", "recheckB", "remove", "afterRemoveA", "afterRemoveB",
+                                   "delete", "afterDeleteA", "afterDeleteB"), 2))
+    return {
+        "checks": dict.fromkeys(COMMON_CHECKS + (GROUP_CHECKS if found else []), True),
+        "notEvaluated": {} if found else dict.fromkeys(GROUP_CHECKS, True),
+        "counts": {"candidateCountA": int(found), "candidateCountB": int(found)},
+        "httpClass": http,
+    }
+
+
 def recovery_record(found):
     return {
+        "diagnostics": expected_diagnostics(found),
         "status": "PASS", "priorRunId": "49740421905", "runId": "12345", "runAttempt": "1",
         "orgIdSha256": hashlib.sha256(SPACE.encode()).hexdigest() if found else None,
         "memberCountBefore": "UNKNOWN", "memberCountAfter": "UNKNOWN",
@@ -395,6 +420,16 @@ def registry(dm, monkeypatch):
                     return 200, {"org": dict(row, type="personal", creator=state.subjects[index])}, []
                 return 404, {"error": "org_not_found"}, []
             assert route == "/orgs"
+            if state.fault == "list-forbidden":
+                return 403, {"error": "sensitive"}, []
+            if state.fault == "list-redirect":
+                return 302, {"error": "sensitive"}, []
+            if state.fault == "list-array":
+                return 200, {"orgs": "sensitive"}, []
+            if state.fault == "list-shape":
+                return 200, {"orgs": [], "sensitive": 1}, []
+            if state.fault == "no-response":
+                raise OSError("sensitive")
             if state.fault == "fatal":
                 return 500, {"error": "sensitive"}, []
             if state.fault == "changed" and state.events.count(("GET", index, route)) > 1:
@@ -439,6 +474,7 @@ def test_recover_and_bind_normal_run_even_on_gui_failure(dm, registry, monkeypat
     assert registry.writes == ([f"/orgs/{SPACE}/members/remove", f"/orgs/{SPACE}/delete"] if found else [])
     assert set(registry.reads) == {0, 1}
     assert registry.rows == [[], []]
+    assert len(registry.events) == (12 if found else 4)
     path = tmp_path / "result.json"
     prior = json.loads(path.read_text())
     assert prior == {"step": "recover", "status": "PASS", "sha": SHA, "recovery": recovery_record(found)}
@@ -457,7 +493,8 @@ def test_recover_and_bind_normal_run_even_on_gui_failure(dm, registry, monkeypat
 @pytest.mark.parametrize("case", [
     "multiple", "partial", "other-creator", "same-identity", "foreign-issuer", "wrong-space", "unpublished",
     "unredacted", "invalid-uuid", "before", "after", "malformed", "wrong-date", "different-date", "personal",
-    "changed", "extra-field", "default-A", "default-B", "fatal",
+    "changed", "extra-field", "default-A", "default-B", "fatal", "list-forbidden", "list-shape", "list-array", "list-redirect",
+    "invalid-type", "different-type", "different-space", "different-address", "no-response",
 ])
 def test_recover_unproven_or_default_never_writes(dm, registry, tmp_path, case):
     a, b = (rows[0] for rows in registry.rows)
@@ -477,6 +514,14 @@ def test_recover_unproven_or_default_never_writes(dm, registry, tmp_path, case):
         }[case]
     elif case == "unredacted":
         b["creator"] = A[2:]
+    elif case == "invalid-type":
+        b["type"] = "sensitive"
+    elif case == "different-type":
+        b["type"] = "personal"
+    elif case == "different-space":
+        b["id"] = SECOND
+    elif case == "different-address":
+        b["joinAddress"] = None
     elif case == "invalid-uuid":
         a["id"] = b["id"] = SPACE.upper()
     elif case in ("before", "after", "wrong-date"):
@@ -493,12 +538,39 @@ def test_recover_unproven_or_default_never_writes(dm, registry, tmp_path, case):
         registry.retained = int(case.endswith("B"))
     else:
         registry.fault = case
-    assert dm.main(["--recover"]) == (1 if case == "fatal" else 3)
+    assert dm.main(["--recover"]) == (1 if case in ("fatal", "no-response") else 3)
     assert not registry.writes
     dm.execute.assert_not_called()
     result = json.loads((tmp_path / "result.json").read_text())
     assert result["recovery"]["status"] == "UNKNOWN"
+    check = {
+        "multiple": "singleCandidate", "partial": "singleCandidate", "other-creator": "creatorIsA",
+        "same-identity": "distinctAccounts", "foreign-issuer": "issuerMatches", "wrong-space": "spaceMatches",
+        "unpublished": "locatorValid", "unredacted": "bCreatorRedacted", "invalid-uuid": "uuidOk",
+        "before": "createdInWindow", "after": "createdInWindow", "malformed": "rowObjectOk",
+        "wrong-date": "createdAtOk", "different-date": "sameCreatedAt", "personal": "groupType",
+        "changed": "unchangedBeforeWrite", "extra-field": "rowFieldsOk", "default-A": "defaultAbsentA",
+        "default-B": "defaultAbsentB", "fatal": "registryListOk", "list-forbidden": "registryListOk",
+        "list-shape": "listEnvelopeOk", "list-array": "listArrayOk", "list-redirect": "listStatusOk", "invalid-type": "typeOk", "different-type": "sameType",
+        "different-space": "bMember", "different-address": "sameAddress", "no-response": "registryListOk",
+    }[case]
+    diag = result["recovery"]["diagnostics"]
+    assert diag["checks"][check] is False and check not in diag["notEvaluated"]
+    assert set(diag["checks"]) | set(diag["notEvaluated"]) == set(COMMON_CHECKS + GROUP_CHECKS)
+    assert diag["notEvaluated"]["removalConfirmed"] and "remove" not in diag["httpClass"]
+    assert all(type(v) in (bool, int) for section in diag.values() for v in section.values())
+    assert not any(token in json.dumps(diag) for token in (SPACE, A[2:], B[2:], "sensitive", "synthetic", "mobe-org:"))
+    if case in ("multiple", "partial"):
+        assert diag["counts"] == {"candidateCountA": len(registry.rows[0]), "candidateCountB": len(registry.rows[1])}
+    if case.startswith("list-"):
+        assert diag["checks"]["registryListOk"] is False and "listB" not in diag["httpClass"]
+    if case == "list-redirect":
+        assert diag["httpClass"]["listA"] == 3
+    if case in ("fatal", "no-response", "list-forbidden"):
+        assert diag["httpClass"]["listA"] == {"fatal": 5, "no-response": 0, "list-forbidden": 4}[case]
+        assert "listB" not in diag["httpClass"]
     if case.startswith("default-"):
+        assert diag["httpClass"]["default" + case[-1]] == 2
         assert result["code"] == "DEFAULT_ORG_LEFTOVER"
     if case == "fatal":
         assert registry.events[-1] == ("GET", 0, "/orgs")
@@ -515,12 +587,20 @@ def test_no_retry_or_unverified_deletion_after_partial_cleanup(dm, registry, tmp
     assert result["recovery"]["status"] == "UNKNOWN"
     assert result["recovery"]["orgIdSha256"] == recovery_record(True)["orgIdSha256"]
     assert len(registry.writes) == (2 if fault in ("bad-delete", "still-present") else 1)
+    diag = result["recovery"]["diagnostics"]
+    failed = {"bad-remove": "removalConfirmed", "still-member": "onlyARemains",
+              "creator-changed": "onlyARemains", "bad-delete": "deletionConfirmed",
+              "still-present": "bothEmpty", "fatal-remove": "removalConfirmed"}[fault]
+    assert diag["checks"][failed] is False
+    assert diag["httpClass"]["remove"] == (5 if fault == "fatal-remove" else 2)
+    assert ("delete" in diag["httpClass"]) == (len(registry.writes) == 2)
     if fault == "fatal-remove":
         assert registry.events[-1][0] == "POST"
 
 
 @pytest.mark.parametrize("fault", [
     "missing", "runId", "runAttempt", "sha", "invalid", "extra", "count", "status", "duplicate", "replayed",
+    "injected", "false-guard", "wrong-class",
 ])
 def test_normal_requires_same_successful_recovery(dm, monkeypatch, tmp_path, capsys, fault):
     path = tmp_path / "result.json"
@@ -537,6 +617,12 @@ def test_normal_requires_same_successful_recovery(dm, monkeypatch, tmp_path, cap
             data["recovery"]["observedSlotCountBefore"] = False
         elif fault == "status":
             data["recovery"]["status"] = "UNKNOWN"
+        elif fault == "injected":
+            data["recovery"]["diagnostics"]["checks"]["sensitive"] = True
+        elif fault == "false-guard":
+            data["recovery"]["diagnostics"]["checks"]["identityA"] = False
+        elif fault == "wrong-class":
+            data["recovery"]["diagnostics"]["httpClass"]["listA"] = 5
         elif fault == "replayed":
             data["step"] = "complete"
         text = json.dumps(data)
@@ -716,3 +802,40 @@ def test_remaining_b_membership_fails_even_after_successful_exercise(dm, registr
     assert evidence["cleanup"] == "FAIL"
     assert evidence["cleanupDetails"] == {"org": "FAIL", "defaults": "PASS", "daemons": "PASS", "relay": "PASS"}
     assert not registry.writes
+
+@pytest.mark.parametrize("guard", [
+    "slotsOk", "registryHealthy", "identityA", "identityB", "distinctTokens", "sourceMatches",
+])
+def test_unverified_recovery_prerequisite(dm, registry, tmp_path, monkeypatch, guard):
+    import _org_network_membership_defaults as defaults
+
+    if guard == "sourceMatches":
+        monkeypatch.setattr(dm, "resolve_mobe", lambda: SimpleNamespace(tree_head="sensitive"))
+    elif guard in ("identityA", "identityB"):
+        original = defaults.verified_account_uid
+
+        def resolve(issuer, account, **params):
+            if account.index == int(guard.endswith("B")):
+                raise OSError("sensitive")
+            return original(issuer, account, **params)
+
+        monkeypatch.setattr(defaults, "verified_account_uid", resolve)
+    else:
+        original = dm.recover_prior
+
+        def prior(tracker, config, *args):
+            if guard == "slotsOk":
+                config = dm.replace(config, accounts=config.accounts[::-1])
+            elif guard == "registryHealthy":
+                tracker.record_fatal(dm.RegistryFatalFailure("sensitive", code="REGISTRY_API_FAILED"))
+            else:
+                monkeypatch.setattr(tracker, "token_for", lambda *a, **k: "sensitive")
+                monkeypatch.setattr(defaults, "verified_account_uid", lambda issuer, account, **k: registry.subjects[account.index])
+            return original(tracker, config, *args)
+
+        monkeypatch.setattr(dm, "recover_prior", prior)
+    assert dm.main(["--recover"]) != 0
+    text = (tmp_path / "result.json").read_text()
+    diag = json.loads(text)["recovery"]["diagnostics"]
+    assert diag["checks"][guard] is False and diag["notEvaluated"]["registryListOk"]
+    assert "sensitive" not in text and not registry.writes

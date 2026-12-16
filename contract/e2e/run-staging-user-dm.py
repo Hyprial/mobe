@@ -45,7 +45,9 @@ from _org_network_membership_probes import (
 from _org_network_membership_registry import cleanup_segment_defaults
 from _org_network_membership_topology import assert_v2_address_matches, remove_preview_and_confirm
 from _service_grant_runtime import checked_result
-from _staging_user_dm_recovery import initial_record, read_receipt, recover_prior, verify_no_groups
+from _staging_user_dm_recovery import (
+    default_probe, initial_record, observe, read_receipt, recover_prior, verify_no_groups,
+)
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
 SCRIPT = REPO_ROOT / "gui/scripts/user-dm-acceptance.mjs"
@@ -258,12 +260,14 @@ def stop_pair(daemons):
     require(all(proc is None or proc.poll() is not None for proc in bootstraps))
 
 
-def preflight_defaults(tracker, config, protected):
-    for account in config.accounts[:2]:
+def preflight_defaults(tracker, config, protected, diag=None):
+    for slot, account in zip("AB", config.accounts[:2]):
         try:
-            tracker.ensure_account_before_login(
-                config.staging_issuer, account, protected=protected, step="dm-prelogin",
-            )
+            with observe(diag, "defaultAbsent" + slot):
+                tracker.ensure_account_before_login(
+                    config.staging_issuer, account, protected=protected, step="dm-prelogin",
+                    get_default_fn=default_probe(diag, slot),
+                )
         except RegistryFatalFailure as error:
             if error.code == "DEFAULT_ORG_LEFTOVER":
                 raise PrerequisiteUnavailable("retained default", item="DEFAULT_ORG_LEFTOVER") from None
@@ -488,8 +492,10 @@ def write_result(path, evidence, *, replace_prior):
 
 
 def recover(config, evidence, checkpoint):
-    resolution = resolve_mobe()
-    require(resolution.tree_head == evidence["sha"] and resolution.src_dir == REPO_ROOT)
+    diag = evidence["recovery"]["diagnostics"]
+    with observe(diag, "sourceMatches"):
+        resolution = resolve_mobe()
+        require(resolution.tree_head == evidence["sha"] and resolution.src_dir == REPO_ROOT)
     tracker = RunDefaultTracker()
     protected = set(config.secret_literals())
     with tempfile.TemporaryDirectory(prefix="dm-prior-", dir=short_temp_root()) as temp, staging_fixture_run():
@@ -498,7 +504,7 @@ def recover(config, evidence, checkpoint):
         os.environ.clear()
         try:
             os.environ.update(env)
-            preflight_defaults(tracker, config, protected)
+            preflight_defaults(tracker, config, protected, diag)
             recover_prior(tracker, config, protected, evidence["recovery"], checkpoint)
         finally:
             os.environ.clear()
