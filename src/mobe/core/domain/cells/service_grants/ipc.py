@@ -177,11 +177,9 @@ def _dispatch(app: Any, method: str, params: Mapping[str, Any]) -> dict[str, Any
             port=params["port"],
             device=params["device"],
             expires_at_ms=params.get("expiresAtMs"),
-            name=params.get("name"),
             protocol=params.get("protocol"),
-            note=params.get("note"),
-            credential=params.get("credential"),
             confirmed_by=params.get("confirmedBy"),
+            **{key: params[key] for key in ("name", "note", "credential") if key in params},
         )
     if method == "service.revoke":
         return service.revoke(

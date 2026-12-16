@@ -98395,14 +98395,15 @@
                     "port": 9999
                   }
                 },
-                "manage-in-cli": {
-                  "description": "manage in cli",
-                  "summary": "manage-in-cli",
+                "renew": {
+                  "description": "renew",
+                  "summary": "renew",
                   "value": {
                     "device": "bob/device-b",
                     "name": "magpie",
                     "org": "group-12345678-1234-4234-8234-123456789abc",
-                    "port": 8443
+                    "port": 8443,
+                    "protocol": "http"
                   }
                 },
                 "success": {
@@ -98431,7 +98432,8 @@
                     "device": "bob/device-b",
                     "name": "magpie",
                     "org": "group-12345678-1234-4234-8234-123456789abc",
-                    "port": 8443
+                    "port": 8443,
+                    "protocol": "http"
                   },
                   {
                     "device": "bob/device-b",
@@ -98440,6 +98442,34 @@
                   }
                 ],
                 "properties": {
+                  "credential": {
+                    "anyOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "entryId": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "fieldName": {
+                            "minLength": 1,
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "entryId"
+                        ],
+                        "type": "object"
+                      }
+                    ],
+                    "description": "A saved credential reference. Omit to keep the sealed value on renewal. Null clears it."
+                  },
                   "device": {
                     "minLength": 1,
                     "type": "string"
@@ -98453,6 +98483,13 @@
                   },
                   "name": {
                     "minLength": 1,
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "note": {
+                    "description": "Omit to keep the current note on renewal. Null clears it.",
                     "type": [
                       "string",
                       "null"
@@ -98518,6 +98555,32 @@
                         "updatedAtMs": null
                       },
                       "updated": false
+                    },
+                    {
+                      "grant": {
+                        "effective": true,
+                        "expiresAtMs": null,
+                        "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "grantedAtMs": 1700000000000,
+                        "grantor": "alice",
+                        "hasCredential": false,
+                        "org": "group-12345678-1234-4234-8234-123456789abc",
+                        "recipient": {
+                          "deviceId": "device-b",
+                          "owner": "bob"
+                        },
+                        "revokedAtMs": null,
+                        "schemaVersion": 1,
+                        "service": {
+                          "deviceId": "device-a",
+                          "kind": "model-gateway",
+                          "name": "magpie",
+                          "port": 8443,
+                          "protocol": "http"
+                        },
+                        "updatedAtMs": 1700000001000
+                      },
+                      "updated": true
                     }
                   ],
                   "properties": {
@@ -98748,18 +98811,6 @@
                         "code": {
                           "const": "SERVICE_NOT_AUTHORIZED"
                         },
-                        "data": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "manageFrom": {
-                              "const": "cli"
-                            }
-                          },
-                          "required": [
-                            "manageFrom"
-                          ],
-                          "type": "object"
-                        },
                         "message": {
                           "type": "string"
                         }
@@ -98908,21 +98959,41 @@
             }
           },
           {
-            "description": "manage in cli",
-            "error": {
-              "code": "SERVICE_NOT_AUTHORIZED",
-              "data": {
-                "manageFrom": "cli"
-              },
-              "message": "manage this grant from the CLI"
-            },
-            "kind": "domain-error",
-            "name": "manage-in-cli",
+            "description": "renew",
+            "kind": "success",
+            "name": "renew",
             "params": {
               "device": "bob/device-b",
               "name": "magpie",
               "org": "group-12345678-1234-4234-8234-123456789abc",
-              "port": 8443
+              "port": 8443,
+              "protocol": "http"
+            },
+            "result": {
+              "grant": {
+                "effective": true,
+                "expiresAtMs": null,
+                "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "grantedAtMs": 1700000000000,
+                "grantor": "alice",
+                "hasCredential": false,
+                "org": "group-12345678-1234-4234-8234-123456789abc",
+                "recipient": {
+                  "deviceId": "device-b",
+                  "owner": "bob"
+                },
+                "revokedAtMs": null,
+                "schemaVersion": 1,
+                "service": {
+                  "deviceId": "device-a",
+                  "kind": "model-gateway",
+                  "name": "magpie",
+                  "port": 8443,
+                  "protocol": "http"
+                },
+                "updatedAtMs": 1700000001000
+              },
+              "updated": true
             }
           },
           {
@@ -193553,18 +193624,7 @@
         },
         {
           "code": "SERVICE_NOT_AUTHORIZED",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "manageFrom": {
-                "const": "cli"
-              }
-            },
-            "required": [
-              "manageFrom"
-            ],
-            "type": "object"
-          },
+          "dataSchema": null,
           "description": ""
         },
         {
@@ -193644,7 +193704,7 @@
                 "type": "object"
               }
             ],
-            "x-mobe-http-forbidden": true
+            "description": "A saved credential reference. Omit to keep the sealed value on renewal. Null clears it."
           },
           "device": {
             "minLength": 1,
@@ -193665,11 +193725,11 @@
             ]
           },
           "note": {
+            "description": "Omit to keep the current note on renewal. Null clears it.",
             "type": [
               "string",
               "null"
-            ],
-            "x-mobe-http-forbidden": true
+            ]
           },
           "org": {
             "minLength": 1,
@@ -193898,21 +193958,41 @@
           }
         },
         {
-          "description": "manage in cli",
-          "error": {
-            "code": "SERVICE_NOT_AUTHORIZED",
-            "data": {
-              "manageFrom": "cli"
-            },
-            "message": "manage this grant from the CLI"
-          },
-          "kind": "domain-error",
-          "name": "manage-in-cli",
+          "description": "renew",
+          "kind": "success",
+          "name": "renew",
           "params": {
             "device": "bob/device-b",
             "name": "magpie",
             "org": "group-12345678-1234-4234-8234-123456789abc",
-            "port": 8443
+            "port": 8443,
+            "protocol": "http"
+          },
+          "result": {
+            "grant": {
+              "effective": true,
+              "expiresAtMs": null,
+              "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "grantedAtMs": 1700000000000,
+              "grantor": "alice",
+              "hasCredential": false,
+              "org": "group-12345678-1234-4234-8234-123456789abc",
+              "recipient": {
+                "deviceId": "device-b",
+                "owner": "bob"
+              },
+              "revokedAtMs": null,
+              "schemaVersion": 1,
+              "service": {
+                "deviceId": "device-a",
+                "kind": "model-gateway",
+                "name": "magpie",
+                "port": 8443,
+                "protocol": "http"
+              },
+              "updatedAtMs": 1700000001000
+            },
+            "updated": true
           }
         },
         {

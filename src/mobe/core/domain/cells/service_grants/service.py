@@ -16,8 +16,8 @@
 #   whatever fields still validate.
 # - Integration fix (2026-11-27): at most one effective grant exists per
 #   (local device, port, recipient), and a grant that finds it rewrites it in
-#   place: the grantId and grantedAtMs stay, credential, expiry, name,
-#   protocol and note are written again and updatedAtMs is set. The recipient
+#   place. Omitted credential and note retain the current values under the
+#   same writer as revocation. Explicit null clears the field. The recipient
 #   keeps the same Key entry and service entry, and its own edits to them. A
 #   new grantId is issued only when no effective grant exists (never granted,
 #   revoked or expired). Should a race have left several effective grants for
@@ -86,6 +86,7 @@ import time
 from _thread import LockType
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from enum import Enum, auto
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -216,6 +217,10 @@ def _row_owner(row: Any) -> str | None:
         return None
 
 
+class _Missing(Enum):
+    OMITTED = auto()
+
+
 _WRITER_TIMEOUT_SECONDS = 2.0
 
 
@@ -290,10 +295,10 @@ class ServiceGrantService:
         port: int,
         device: str,
         expires_at_ms: int | None = None,
-        name: str | None = None,
+        name: str | None | _Missing = _Missing.OMITTED,
         protocol: str | None = None,
-        note: str | None = None,
-        credential: Mapping[str, Any] | None = None,
+        note: str | None | _Missing = _Missing.OMITTED,
+        credential: Mapping[str, Any] | None | _Missing = _Missing.OMITTED,
         confirmed_by: str | None = None,
     ) -> dict[str, Any]:
         """Authorize one recipient device or ``@members`` to reach an exposed local port."""
@@ -313,26 +318,19 @@ class ServiceGrantService:
             endpoint = ServiceEndpoint(
                 device_id=self._local_device_id,
                 port=port,
-                name=name,
+                name=None if name is _Missing.OMITTED else name,
                 protocol=resolved_protocol,
-                note=note,
+                note=None if note is _Missing.OMITTED else note,
             )
         except ValueError as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from None
 
         cred_ref: tuple[str, str | None] | None = None
-        if credential is not None:
+        if credential is not _Missing.OMITTED and credential is not None:
             if recipient == ALL_MEMBERS:
                 raise DaemonRequestError(
                     ipc_errors.INVALID_ARGUMENT,
                     "service grant for @members cannot include a credential",
-                )
-            if endpoint.name is None:
-                raise DaemonRequestError(
-                    ipc_errors.INVALID_ARGUMENT,
-                    "a service grant with a credential needs a name: the recipient "
-                    "uses the Key through a service entry, and gets one only for a "
-                    "named service",
                 )
             cred_ref = _parse_credential_ref(credential)
 
@@ -416,8 +414,20 @@ class ServiceGrantService:
                 raise DaemonRequestError(ipc_errors.SERVICE_NOT_AUTHORIZED, "grantor identity mismatch")
             current = self._current(
                 org, port=port, kind=endpoint.kind, recipient=recipient, now=now, grantor=grantor,
-                protect_private=confirmed_by is not None,
             )
+            sealed_credential = None
+            if current is not None and current.service is not None:
+                if credential is _Missing.OMITTED:
+                    sealed_credential = current.credential
+                if note is _Missing.OMITTED:
+                    endpoint = dataclasses.replace(endpoint, note=current.service.note)
+                if name is _Missing.OMITTED and (sealed_credential is not None or cred_ref is not None):
+                    endpoint = dataclasses.replace(endpoint, name=current.service.name)
+            if endpoint.name is None and (sealed_credential is not None or cred_ref is not None):
+                raise DaemonRequestError(
+                    ipc_errors.INVALID_ARGUMENT,
+                    "a service grant with a credential needs a name for the recipient's service entry",
+                )
             self._clean(org, now, grantor=grantor)
             if current is None:
                 self._check_room(org)
@@ -429,7 +439,6 @@ class ServiceGrantService:
                 granted_at_ms = current.granted_at_ms
                 updated_at_ms = now
 
-            sealed_credential: dict[str, Any] | None = None
             if cred_ref is not None:
                 assert isinstance(recipient, GrantRecipient)
                 assert recipient_public_bytes is not None
@@ -492,7 +501,6 @@ class ServiceGrantService:
 
     def _current(
         self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int],
-        protect_private: bool,
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -506,13 +514,6 @@ class ServiceGrantService:
             ),
             key=lambda grant: (grant.granted_at_ms or 0, grant.grant_id),
         )
-        if protect_private and any(
-            grant.credential is not None or (grant.service is not None and grant.service.note is not None)
-            for grant in matches
-        ):
-            raise DaemonRequestError(
-                ipc_errors.SERVICE_NOT_AUTHORIZED, "manage this grant from the CLI", {"manageFrom": "cli"}
-            )
         for extra in matches[1:]:
             self._revoke(org, extra.grant_id, grantor=grantor)
         return matches[0] if matches else None

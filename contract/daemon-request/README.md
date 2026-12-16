@@ -804,10 +804,9 @@ without the group detail read still supports existing direct conversations.
 ## Service sharing over HTTP
 
 The session host binds the admitted local principal. The browser cannot
-choose a caller, supply an arbitrary forwarding target, or submit a credential
-reference. The daemon verifies the local model gateway again when exposing
-it. A grant still selects one member device or `@members` and uses the
-existing absolute expiry, with no expiry for a permanent grant. A listening
+choose a caller or supply an arbitrary forwarding target. The daemon verifies
+the local model gateway again when exposing it. A grant still selects one member
+device or `@members` and uses the existing absolute expiry, with no expiry for a permanent grant. A listening
 local mapping alone does not establish that a model request succeeded.
 
 A property marked `x-mobe-http-forbidden: true` belongs to IPC. On a request
@@ -820,12 +819,13 @@ same filtered shape. The full IPC declaration remains in `x-mobe-methods`.
 Transport filtering grants no authority to perform an operation.
 
 For `service.grant`, the host injects `confirmedBy` using the admitted owner's
-user URI. Supplying that field in the request body is forbidden. Before
-replacing a grant or cleaning duplicate grants for the same target, the
-daemon rejects an HTTP write if any matching active grant has a credential
-or a note. It returns `SERVICE_NOT_AUTHORIZED` with
-`data: {"manageFrom":"cli"}`. The existing record stays unchanged.
-An explicit CLI renewal still replaces the complete grant.
+user URI. Supplying that field in the HTTP request body is forbidden.
+IPC and HTTP accept the same business fields, including a saved credential
+reference and a note. Neither accepts raw key material. The GUI share dialog
+omits both fields. The daemon applies the same [renewal rules](../service-grants/README.md#renewal)
+to either transport. HTTP responses omit notes and all credential values.
+The CLI keeps its existing grant view, including the note and the
+`hasCredential` flag.
 
 <a id="group-conversations"></a>
 ## Conversations inside one group

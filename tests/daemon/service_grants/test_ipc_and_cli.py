@@ -285,6 +285,17 @@ def test_cli_grant_revoke_grants_rpc_shapes_and_no_plaintext_secret_flags(
         )
     ]
 
+    for options, extra in [([], {}), (["--note", "replacement"], {"note": "replacement"})]:
+        renewed, calls = _invoke_cli(
+            monkeypatch,
+            {"grant": sample_grant, "updated": True},
+            ["grant", "8447", "--org", ORG, "--device", "bob/device-b", "--name", "magpie", *options, "--json"],
+        )
+        assert renewed.exit_code == 0, renewed.stderr
+        assert calls.requests == [
+            ("service.grant", {"org": ORG, "port": 8447, "device": "bob/device-b", "name": "magpie", **extra})
+        ]
+
     for forbidden_flag in ("--secret", "--key", "--value"):
         bad, bad_services = _invoke_cli(
             monkeypatch,
