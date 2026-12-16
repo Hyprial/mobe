@@ -207,7 +207,3 @@ def install(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         login_flow, "open_verification_uri", lambda url: world.opened.append(url) or True, raising=False
     )
-
-    monkeypatch.setattr(
-        "mobe.cli.commands.login.commands._squire_setup_warning", lambda: None, raising=False
-    )

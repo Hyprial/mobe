@@ -446,12 +446,6 @@ def short_actor_name(value: str) -> str:
     return parsed[2] if parsed is not None else value
 
 
-#: The ``user:<owner>`` person-address prefix.  A person is not bound to a
-#: machine: delivery is receiver-owned (the owner's own Squire routes it), so
-#: the URI carries no machine or actor segment.
-USER_URI_PREFIX = "user:"
-
-
 def uri_scheme(value: str) -> str | None:
     """The lowercase scheme before the first colon, or None for a bare word.
 
@@ -472,10 +466,10 @@ def canonical_user_uri(owner: str) -> str:
 
     Same purity bar as :func:`canonical_agent_uri`: non-empty, no colon, no
     leading/trailing whitespace -- the strict shape
-    ``squire.addressing.UserDeliveryTarget.parse`` has always enforced, lifted
-    here so schema modules can use it without importing Squire's transport
-    dependencies.  The grammar deliberately says nothing about what an owner
-    may contain beyond that (it is a user identity, not a host login).
+    ``UserDeliveryTarget.parse`` enforces, lifted here so schema modules can
+    use it without importing user-delivery transport dependencies.  The
+    grammar deliberately says nothing about what an owner may contain beyond
+    that (it is a user identity, not a host login).
     """
 
     if not owner or not owner.strip() or owner.strip() != owner:
@@ -503,10 +497,9 @@ def parse_user_uri(value: str) -> str | None:
     ``None`` for every other shape.  This is the ONLY user-URI deconstructor
     -- the same one-reader rule as :func:`parse_agent_uri`.
 
-    Mirrors ``mobe.squire.addressing.UserDeliveryTarget.parse``: an empty
-    owner, an embedded ``:``, or leading/trailing whitespace (``user: x``) is
-    not a user target, so schema must reject it exactly where the transport
-    would (2026-09-14 S4).
+    Mirrors ``UserDeliveryTarget.parse``: an empty owner, an embedded ``:``,
+    or leading/trailing whitespace (``user: x``) is not a user target, so
+    schema must reject it exactly where the transport would (2026-09-14 S4).
     """
 
     if not value.startswith(USER_URI_PREFIX):
