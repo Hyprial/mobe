@@ -69,8 +69,10 @@ from .installation import (  # noqa: F401
     write_auto_upgrade,
 )
 from . import pending as pending
+from . import staging as staging
 from .receipt import (  # noqa: F401
     InstallReceipt,
+    installation_lock,
     TRACKS,
     read_install_receipt,
     receipt_path,

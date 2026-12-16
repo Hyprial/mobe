@@ -8,6 +8,7 @@ those reads so CLI tests reach the install/restart logic without network or uv.
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -58,8 +59,14 @@ def channel_wheel(version: str, *, track: str = "nightly") -> updates.ChannelWhe
     )
 
 
+def stub_tool_activation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Skip directory exchange for fake uv runners that produce no tool."""
+    monkeypatch.setattr(updates.staging, "activate", lambda *_: nullcontext())
+
+
 def fake_uv_tool_install(monkeypatch: pytest.MonkeyPatch, tool_dir: Path) -> Path:
     """Place a test interpreter under uv's tool directory and align the process prefix."""
+    stub_tool_activation(monkeypatch)
     prefix = tool_dir / "mobe"
     interpreter = prefix / ("bin/python" if file_modes_are_significant() else "Scripts/python.exe")
     interpreter.parent.mkdir(parents=True)
@@ -114,7 +121,7 @@ def fake_script_channel(
         return channel.installations[1 if state["installed"] else 0]
 
     def read_install_receipt(environ: Any = None) -> updates.InstallReceipt:
-        return script_receipt(after if state["installed"] else before, track=track)
+        return script_receipt(after if channel.receipts_written else before, track=track)
 
     def download_wheel(wheel: updates.ChannelWheel, directory: Path, **_: Any) -> Path:
         target = Path(directory) / wheel.name

@@ -64,85 +64,87 @@ def _install_channel_wheel(
     wheel: Any,
     resolved: JsonObject,
     tool_dir: str,
+    receipt: Any = None,
 ) -> tuple[subprocess.CompletedProcess[str], Any]:
-    """Download, verify and install the track's wheel, then rewrite the receipt."""
+    """Verify the download, install privately and commit the checked tool and receipt."""
     services = get_services()
-
     updates = _updates()
     suffix = f"track={wheel.track} wheel={wheel.name}"
-    with tempfile.TemporaryDirectory(prefix="mobe-upgrade-") as raw:
-        try:
-            path = updates.download_wheel(wheel, Path(raw))
-        except updates.UpdateProbeError as error:
-            raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
-        try:
-            child_env = updates.uv_install_environment()
-            completed = subprocess.run(
-                [
-                    uv,
-                    "tool",
-                    "install",
-                    "--force",
-                    "--compile-bytecode",
-                    "--python",
-                    sys.executable,
-                    str(path),
-                ],
-                text=True,
-                capture_output=True,
-                check=False,
-                env=child_env,
-                timeout=updates.UV_INSTALL_TIMEOUT,
-            )
-        except updates.UpdateProbeError as error:
-            detail = str(error)
-        except subprocess.TimeoutExpired:
-            detail = updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
-        except OSError as error:
-            detail = updates.uv_install_failure_detail(launch_error=error)
-        else:
-            detail = (
-                updates.uv_install_failure_detail(returncode=completed.returncode)
-                if completed.returncode else None
-            )
-    if detail is not None:
-        raise services.CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
-    installed = updates.read_installation()
-    if installed.version != wheel.version:
-        raise services.CliError(
-            "UPGRADE_VERSION_MISMATCH",
-            f"uv installed {installed.version} but the track offered {wheel.version}; "
-            f"not restarting onto it. {suffix}",
-            {**resolved, "installedVersion": installed.version},
-        )
     try:
-        tool_path = Path(tool_dir)
-        if ".." in tool_path.parts:
-            tool_dir = str(tool_path.resolve(strict=True))
-        elif not tool_path.is_absolute():
-            tool_dir = str(tool_path.absolute())
-        check_execute_mode = file_modes_are_significant()
-        interpreter = Path(tool_dir) / "mobe" / (
-            "bin/python" if check_execute_mode else "Scripts/python.exe"
-        )
-        if not interpreter.is_file() or (
-            check_execute_mode and not os.access(interpreter, os.X_OK)
-        ):
-            raise OSError(f"tool interpreter is missing or not executable: {interpreter}")
-        updates.write_install_receipt(
-            track=wheel.track,
-            wheel_asset_name=wheel.name,
-            wheel_sha256=wheel.sha256,
-            installed_version=wheel.version,
-            tool_dir=tool_dir,
-        )
+        root = Path(tool_dir)
+        root = root.resolve(strict=True) if ".." in root.parts else root.absolute()
+        with updates.staging.staging_directory(root) as stage:
+            with tempfile.TemporaryDirectory(prefix="mobe-upgrade-") as raw:
+                try:
+                    path = updates.download_wheel(wheel, Path(raw))
+                except updates.UpdateProbeError as error:
+                    raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
+                completed = _run_uv_install(uv, path, stage, suffix, resolved)
+            with updates.installation_lock():
+                if receipt is not None and updates.read_install_receipt() != receipt:
+                    raise OSError("installation or track changed while preparing the upgrade")
+                with updates.staging.activate(stage / "mobe", root / "mobe", wheel.version):
+                    installed = updates.read_installation()
+                    if installed.version != wheel.version:
+                        raise services.CliError(
+                            "UPGRADE_VERSION_MISMATCH",
+                            f"uv installed {installed.version} but the track offered {wheel.version}; "
+                            f"not restarting onto it. {suffix}",
+                            {**resolved, "installedVersion": installed.version},
+                        )
+                    _record_install(root, wheel)
     except (OSError, ValueError) as error:
         raise services.CliError(
-            "UPGRADE_REPORT_FAILED",
-            f"installed {wheel.version} but could not rewrite the install receipt: {error}",
-            resolved,
+            "UPGRADE_REPORT_FAILED", f"could not publish {wheel.version}: {error}", resolved,
         ) from error
     return completed, installed
+
+
+def _run_uv_install(
+    uv: str, path: Path, stage: Path, suffix: str, resolved: JsonObject,
+) -> subprocess.CompletedProcess[str]:
+    updates = _updates()
+    try:
+        child_env = updates.uv_install_environment()
+        child_env.update(UV_TOOL_DIR=str(stage), UV_TOOL_BIN_DIR=str(stage / "entrypoints"))
+        completed = subprocess.run(
+            [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
+             sys.executable, str(path)],
+            text=True,
+            capture_output=True,
+            check=False,
+            env=child_env,
+            timeout=updates.UV_INSTALL_TIMEOUT,
+        )
+    except updates.UpdateProbeError as error:
+        detail = str(error)
+    except subprocess.TimeoutExpired:
+        detail = updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
+    except OSError as error:
+        detail = updates.uv_install_failure_detail(launch_error=error)
+    else:
+        if not completed.returncode:
+            return completed
+        detail = updates.uv_install_failure_detail(returncode=completed.returncode)
+    raise get_services().CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
+
+
+def _record_install(root: Path, wheel: Any) -> None:
+    check_execute_mode = file_modes_are_significant()
+    interpreter = root / "mobe" / (
+        "bin/python" if check_execute_mode else "Scripts/python.exe"
+    )
+    if not interpreter.is_file() or (
+        check_execute_mode and not os.access(interpreter, os.X_OK)
+    ):
+        raise OSError(f"tool interpreter is missing or not executable: {interpreter}")
+    _updates().write_install_receipt(
+        track=wheel.track,
+        wheel_asset_name=wheel.name,
+        wheel_sha256=wheel.sha256,
+        installed_version=wheel.version,
+        tool_dir=str(root),
+    )
 
 
 def _verify_restart_verdict(

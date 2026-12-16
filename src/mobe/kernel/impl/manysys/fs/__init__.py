@@ -12,7 +12,7 @@ from mobe.kernel.impl.manysys.fs.account import (
     posix_metadata_enforced,
 )
 from mobe.kernel.impl.manysys.fs.locality import local_filesystem
-from mobe.kernel.impl.manysys.fs.durability import fsync_directory
+from mobe.kernel.impl.manysys.fs.durability import exchange_directories, fsync_directory
 from mobe.kernel.impl.manysys.fs.file_lock import (
     FileLockBusy,
     ProcessFileLock,
@@ -53,6 +53,7 @@ __all__ = [
     "apply_private_umask",
     "create_relative_file_symlink",
     "current_uid",
+    "exchange_directories",
     "fsync_directory",
     "harden_private_path",
     "host_machine_identifier",
