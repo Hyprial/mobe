@@ -15,13 +15,16 @@ have no pipe equivalent and are accepted unused.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
+from mobe.kernel.impl.manysys.fs.private_access import write_private_file_atomic
 from mobe.kernel.impl.manysys.ipc.streams import (
     LocalIpcListener,
     LocalIpcPeer,
     LocalIpcStream,
+    unlink_owned_endpoint,
 )
 
 
@@ -35,14 +38,37 @@ class WindowsPipeBackend:
     """The current-user named pipe behind the local IPC seam."""
 
     def listen(
-        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None
+        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
+        exclusive: bool = False,
     ) -> LocalIpcListener:
         from mobe.kernel.impl.manysys.ipc.windows_pipe import PipeListener
 
-        return LocalIpcListener(
-            PipeListener(endpoint, gui_write_sid=gui_write_sid),
-            peer_factory=_pipe_peer,
-        )
+        if not exclusive:
+            listener = PipeListener(endpoint, gui_write_sid=gui_write_sid)
+            return LocalIpcListener(listener, peer_factory=_pipe_peer)
+
+        identity: os.stat_result | None = None
+
+        def record_identity(metadata: os.stat_result) -> None:
+            nonlocal identity
+            identity = metadata
+
+        def publish(hint: bytes) -> None:
+            write_private_file_atomic(
+                endpoint, hint, exclusive=True, create_parent=False,
+                before_publish=record_identity,
+            )
+
+        def remove_hint() -> None:
+            if identity is not None:
+                unlink_owned_endpoint(endpoint, identity)
+
+        try:
+            listener = PipeListener(endpoint, gui_write_sid=gui_write_sid, publish_hint=publish)
+        except BaseException:
+            remove_hint()
+            raise
+        return LocalIpcListener(listener, peer_factory=_pipe_peer, remove_endpoint=remove_hint)
 
     def connect(
         self, endpoint: Path, timeout: float, *, clock: Any | None = None
