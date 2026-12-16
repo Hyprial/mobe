@@ -18,7 +18,11 @@ class ForwardingSlots:
     resolved_tcp_specs: tuple[str, ...] = ()
 
 
-@pytest.fixture(params=("native",) if loopback_inbound_supported() else ("native", "tcp"))
+@pytest.fixture(params=(
+    (pytest.param("native", id=pytest.HIDDEN_PARAM),)
+    if loopback_inbound_supported()
+    else (pytest.param("native", id=pytest.HIDDEN_PARAM), "tcp")
+))
 def forwarding_slots(request, monkeypatch, tmp_path: Path) -> ForwardingSlots:
     """Expected endpoints for the two-slot subprocess fixture."""
     if request.param == "native":

@@ -302,8 +302,10 @@ def test_exclusive_switch_restores_forwarding_only_no_fallback(
         app._close()
 
 
-@pytest.mark.parametrize("exclusive", [False, True], ids=["coexist", "exclusive"])
-def test_directory_fallback_with_a_dead_sidecar_depends_on_exclusive_switch(
+@pytest.mark.parametrize(
+    "exclusive", [pytest.param(False, id="coexist"), pytest.param(True, id=pytest.HIDDEN_PARAM)]
+)
+def test_exclusive_switch_with_dead_sidecar_still_dials_the_fixed_slot_set(
     tmp_path: Path, monkeypatch, forwarding_slots, exclusive: bool
 ) -> None:
     """A failed first start leaves only static slots and any enabled discovery."""
