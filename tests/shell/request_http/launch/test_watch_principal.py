@@ -22,7 +22,14 @@ from mobe.kernel.impl.ipc import gui_host
 from mobe.gui.request.request_http.bootstrap import gui
 from mobe.gui.request.request_http.server import Rebound, RequestHttpServer
 from tests.shell.request_http.launch.support import status_of
-from tests.shell.request_http.rebind.support import OWNER, Gate, PhaseDaemon, gui_config, write_home
+from tests.shell.request_http.rebind.support import (
+    OWNER,
+    Gate,
+    PhaseDaemon,
+    after_rebind_tick,
+    gui_config,
+    write_home,
+)
 
 
 class ScriptedHost(Gate):
@@ -86,6 +93,7 @@ def test_a_bootstrap_to_serving_ping_rebinds_with_a_new_bearer(tmp_path, monkeyp
         assert value.token == server.token != old
         assert value.owner == OWNER
         assert status_of(app, "GET", "/readyz", old)[0] == 401
+        after_rebind_tick(server)
         assert status_of(app, "GET", "/readyz", server.token)[0] == 200
     finally:
         bound.cancel()

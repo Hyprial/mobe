@@ -21,7 +21,7 @@ process.on = function(name, handler) {
   const result = on.call(this, name, handler);
   if (name === "SIGTERM" && !sent) {
     sent = true;
-    process.kill(process.pid, "SIGTERM");
+    requestTermination();
   }
   return result;
 };'''
@@ -30,11 +30,16 @@ process.on = function(name, handler) {
         script = '''import { AgentSession } from MODULE;
 const bind = AgentSession.prototype.bindExtensions;
 AgentSession.prototype.bindExtensions = async function(...args) {
-  process.kill(process.pid, "SIGTERM");
+  requestTermination();
   await new Promise((resolve) => setTimeout(resolve, 30));
   return bind.apply(this, args);
 };'''.replace("MODULE", json.dumps(module))
-    child = instrumented(tmp_path, payload, env, script)
+    signal_delivery = '''function requestTermination() {
+  if (process.platform === "win32") process.emit("SIGTERM");
+  else process.kill(process.pid, "SIGTERM");
+}
+'''
+    child = instrumented(tmp_path, payload, env, signal_delivery + script)
     try:
         child.wait(timeout=10)
         assert child.returncode == 143, child.stderr.read()

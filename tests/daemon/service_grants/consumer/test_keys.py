@@ -13,7 +13,6 @@ values.
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +22,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, Te
 from mobe.core.domain.cells.service_grants.consumer import LEDGER_RELPATH, GrantConsumer, entry_id_for_grant
 from mobe.core.domain.cells.service_grants.consumer import keys as keys_module
 from mobe.identity import read_user_provider_value
+from mobe.kernel import private_metadata_violation
 from tests.support.identity.saved_models import seed_model_connection
 from tests.daemon.service_grants.consumer.support import (
     KEY_FIELD,
@@ -81,8 +81,8 @@ def test_opened_key_is_written_once_and_read_back_through_identity(world: dict[s
 
     assert provider_ids(world["bob_home"]) == [entry_id]
     assert read_user_provider_value(world["bob_home"], entry_id, KEY_FIELD) == SECRET
-    mode = (providers_dir(world["bob_home"]) / f"{entry_id}.json").stat().st_mode & 0o777
-    assert mode == 0o600
+    path = providers_dir(world["bob_home"]) / f"{entry_id}.json"
+    assert private_metadata_violation(path, path.lstat(), mode=0o600) is None
     [received] = world["events"].of("service.grant.received")
     assert received == {"org": ORG, "grantId": grant_id, "grantor": "alice", "entryId": entry_id}
     assert SECRET not in world["events"].text()
@@ -262,7 +262,7 @@ def test_a_key_refused_for_a_missing_encryption_key_arrives_once_the_key_exists(
     assert provider_ids(world["bob_home"]) == []
     [refused] = world["events"].of("service.grant.rejected")
     assert refused["reason"] == "key-unavailable"
-    shutil.copytree(world["bob_state"], late_key_state)
+    world["bob_state"].rename(late_key_state)
 
     source.refresh()
 

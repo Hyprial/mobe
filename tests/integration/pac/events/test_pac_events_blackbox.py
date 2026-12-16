@@ -10,6 +10,15 @@ from pathlib import Path
 from contract.e2e._daemon_runner import mobe_executable
 
 
+def assert_follow_cancellation(evidence):
+    if os.name == "nt":
+        assert "follow bootstrap; Windows output-eof exits cleanly" in evidence
+    else:
+        assert "inherited SIGINT=SIG_IGN still exits cleanly" in evidence
+        assert "idle follow sigterm" in evidence
+    assert "idle follow output-eof; stdin EOF does not abort subscription" in evidence
+
+
 def test_public_cli_consumer_snapshot_suffix_and_follow(tmp_path):
     root = Path(__file__).resolve().parents[4]
     executable = mobe_executable()
@@ -24,8 +33,7 @@ def test_public_cli_consumer_snapshot_suffix_and_follow(tmp_path):
     evidence = log.read_text()
     assert result.returncode == 0, evidence
     assert "RESULT PASS E2E-020-C public contract only; A/B/D NOT RUN" in evidence
-    assert "inherited SIGINT=SIG_IGN still exits cleanly" in evidence
-    assert "idle follow sigterm" in evidence and "idle follow output-eof" in evidence
+    assert_follow_cancellation(evidence)
     assert "real migration cursorFloor=2; expired after=1 resync" in evidence
     assert "old v5 real receipts preserve snapshot v6" in evidence
     assert "RESULT FAIL" not in evidence
@@ -45,5 +53,6 @@ def test_first_wave_b1_b2_absent_c_finish_in_one_runner(tmp_path):
     assert result.returncode == 0, evidence
     assert "PASS E2E-020-B1" in evidence and "PASS E2E-020-B2" in evidence
     assert "RESULT PASS E2E-020-C public contract only" in evidence
+    assert_follow_cancellation(evidence)
     assert "RESULT PASS E2E-020 FIRST_WAVE B1/B2-ABSENT/C = 3/3" in evidence
     assert "RESULT FAIL" not in evidence

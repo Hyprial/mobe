@@ -9,7 +9,8 @@ session layer is the real ``HostApp`` driven in process.  Nothing here binds a
 socket or writes a file: the old child's ``server.json`` and the launcher's
 ``frontend-authority.json`` have no counterpart.  Waits are on conditions
 (a condition variable of the authority, an event the daemon hook sets); the one
-number is the failure bound of such a wait.
+number is the failure bound of such a wait. The session refresh waits until the
+clock has advanced past the rebind admission fence.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from tests.shell.gui.host.local.support import (
 )
 from tests.shell.gui.host.support import GRANT, Opened, run_gateway
 from tests.shell.request_http.launch.support import tree
-from tests.shell.request_http.rebind.support import OWNER, write_home
+from tests.shell.request_http.rebind.support import OWNER, after_rebind_tick, write_home
 
 def test_a_serving_session_is_relayed_in_process(tmp_path, monkeypatch) -> None:
     daemon = world(tmp_path, monkeypatch, phase="serving")
@@ -111,6 +112,9 @@ def test_a_phase_change_is_session_changed_and_a_refresh_follows_on_the_same_ori
             assert changed.json["dispatch"] == "not-dispatched"
             stale = await gateway.call("/daemon/request/conversations.list", method="POST", body={}, headers=headers)
             assert (stale.status, stale.json["dispatch"]) == (401, "not-dispatched")
+            server = local._server
+            assert server is not None
+            await asyncio.to_thread(after_rebind_tick, server)
             refreshed = await gateway.call("/daemon/session", method="POST", body={}, headers=headers)
             assert refreshed.status == 200, refreshed.raw
             assert refreshed.json["view"] == opened.session["view"]

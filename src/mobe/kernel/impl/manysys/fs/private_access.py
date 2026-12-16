@@ -189,6 +189,25 @@ def private_metadata_violation(
     return _windows_violation(windows, path, directory=stat.S_ISDIR(metadata.st_mode))
 
 
+def file_metadata_matches_mode(path: Path, info: os.stat_result, declared: int) -> bool:
+    """Preserve sealed private entries on hosts with synthetic file modes.
+
+    os.chmod only controls the read-only attribute on Windows. The manifest
+    still records 0600 for private generated files such as session transcripts.
+    Require a writable, single-link file with verified private access there.
+    Other mode declarations and POSIX payloads retain exact mode matching.
+    """
+    actual = stat.S_IMODE(info.st_mode)
+    if declared != 0o600 or posix_metadata_enforced():
+        return actual == declared
+    if actual not in (0o600, 0o666) or info.st_nlink != 1:
+        return False
+    try:
+        return private_metadata_violation(path, info, mode=declared) is None
+    except (OSError, PrivateAccessUnsupported):
+        return False
+
+
 def private_config_file_violation(
     path: Path, metadata: os.stat_result
 ) -> str | None:

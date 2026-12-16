@@ -13,7 +13,9 @@ Decision record:
 - Two arms.  The graceful arm sends SIGTERM, the daemon's own shutdown
   signal (``mobe daemon stop`` was tried first and was too slow: the CLI
   round trip let every chunk and the receive finish before the daemon went
-  down).  The crash arm sends SIGKILL, the pure "chunk goes unanswered" case.
+  down). On Windows, termination is abrupt, so graceful shutdown uses a
+  direct request over the target's IPC channel. The crash arm uses SIGKILL
+  or a birth-checked Windows process termination.
 - Per docs/design/agent-teleport-protocol.md §2/§4 silence on a chunk is
   ``TELEPORT_INCOMPLETE``; the source restarts its agent and sends a
   best-effort abort.  Both arms assert exactly that.  The witnesses are the
@@ -40,7 +42,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from tests.support.process_table import alive
+from mobe.kernel import process_birth_identity, terminate_fenced_process
+from tests.support.windows_suite.host import is_windows, pid_alive
 
 from .conftest import (
     CHUNK,
@@ -87,19 +90,29 @@ def _daemon_pid(pair: Pair) -> int:
 
 
 def _graceful(pair: Pair) -> None:
-    pair.target.sigterm()
+    if is_windows():
+        pid = _daemon_pid(pair)
+        result = pair.target.request("shutdown", {})
+        assert result.get("ok") is True and result["pid"] == pid
+    else:
+        pair.target.sigterm()
     pair.target.wait_stopped(timeout=120.0)
 
 
 def _crash(pair: Pair) -> None:
     pid = _daemon_pid(pair)
-    os.kill(pid, signal.SIGKILL)
+    if is_windows():
+        marker = process_birth_identity(pid)
+        assert marker is not None
+        assert terminate_fenced_process(pid, birth_marker=marker)
+    else:
+        os.kill(pid, signal.SIGKILL)
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
-        if not alive(pid):
+        if not pid_alive(pid):
             return
         time.sleep(0.05)
-    raise AssertionError(f"target daemon {pid} survived SIGKILL")
+    raise AssertionError(f"target daemon {pid} survived forced termination")
 
 
 def _interrupt(pair: Pair, name: str, stop: Callable[[Pair], None]) -> None:

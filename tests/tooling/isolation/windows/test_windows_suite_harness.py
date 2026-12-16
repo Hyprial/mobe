@@ -338,7 +338,7 @@ def test_a_worker_records_outcomes_failures_and_collection_errors(tmp_path: Path
     ]
     controller = _events(ledger / "shutdown", "controller")
     assert [event["stage"] for event in controller] == [
-        "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
     ]
     assert not list(ledger.glob("hang-*.txt"))
     assert not list(ledger.glob("stacks-*.txt"))
@@ -439,9 +439,10 @@ def pytest_runtestloop(session):
 
     controller = _events(shutdown_path, "controller")
     assert [event["stage"] for event in controller] == [
-        "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
     ]
-    down, begin, end = controller
+    started, down, begin, end = controller
+    assert started["pid"] == down["pid"] and started["parent_pid"] > 0
     assert down["node"] == "gw0" and down["error"] is False
     assert down["mono"] <= begin["mono"] <= end["mono"]
     assert crash["wall"] <= begin["wall"]
@@ -712,3 +713,32 @@ def test_a_leftover_probe_directory_is_ignored_by_an_ordinary_collection(tmp_pat
             assert "collected 0 items" in result.stdout, result.stdout + result.stderr
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_nested_pytest_cannot_report_cases_to_the_parent_wave(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "test_probe.py": """
+            import subprocess
+            import sys
+
+            def test_outer(tmp_path):
+                nested = tmp_path / "test_nested.py"
+                nested.write_text("def test_inner(): pass\\n", encoding="utf-8")
+                completed = subprocess.run(
+                    [sys.executable, "-m", "pytest", "-p", "tests.conftest",
+                     "-q", "--confcutdir", str(tmp_path), str(nested)],
+                    capture_output=True, text=True, timeout=40,
+                )
+                assert completed.returncode == 0, completed.stdout + completed.stderr
+                assert "1 passed" in completed.stdout
+            """,
+        },
+        workers=1,
+        env=_ledger_env(ledger),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(_of(_events(ledger, "gw0"), "end", "test_outer")) == 1
+    assert not (ledger / "controller.jsonl").exists()

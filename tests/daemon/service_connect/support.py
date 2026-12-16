@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from mobe.core.runtime.agent.desired_state import DesiredState, ServiceConnection, ServiceGrantOrigin
+from mobe.kernel import secure_private_directory, write_private_file_atomic
 
 
 SERVER_PUBLIC = "nodekey:" + "1" * 64
@@ -45,8 +46,7 @@ def write_access(
     space_id: str | None = None,
     owner: str = "user:owner",
 ) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.parent.chmod(0o700)
+    secure_private_directory(path.parent, create=True)
     payload = {
         "schemaVersion": 1,
         "catalogTrust": (
@@ -65,8 +65,7 @@ def write_access(
             }
         ],
     }
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    path.chmod(0o600)
+    write_private_file_atomic(path, json.dumps(payload).encode("utf-8"))
 
 
 def mapping(

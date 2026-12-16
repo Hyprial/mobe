@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import socket
 import tempfile
 import threading
 from pathlib import Path
@@ -11,7 +10,7 @@ from typer.testing import CliRunner
 
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, connect_local_ipc
 from mobe.cli.inventory import registered_top_level
 from mobe.cli.runtime import entry
 from mobe.core.app.daemon_wiring import (
@@ -57,21 +56,22 @@ def _application(tmp_path) -> tuple[DaemonApplication, _ClosableFakeController]:
 
 
 def _ipc(socket_path, method: str, params: dict[str, object]) -> dict[str, object]:
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(2.0)
-    try:
-        client.connect(str(socket_path))
+    with connect_local_ipc(socket_path, timeout=2.0) as client:
+        client.settimeout(2.0)
         client.sendall(
             json.dumps(
                 {"version": 1, "id": method, "method": method, "params": params}
             ).encode()
             + b"\n"
         )
-        value = json.loads(client.makefile("rb").readline())
+        frame = bytearray()
+        while b"\n" not in frame:
+            chunk = client.recv(4096)
+            assert chunk, "local IPC closed before a complete reply"
+            frame.extend(chunk)
+        value = json.loads(frame.partition(b"\n")[0])
         assert isinstance(value, dict)
         return value
-    finally:
-        client.close()
 
 
 def test_router_activates_service_manager_with_real_sqlite(tmp_path) -> None:

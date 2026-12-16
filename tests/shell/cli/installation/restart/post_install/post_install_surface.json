@@ -626,6 +626,7 @@
     "mobe.kernel.impl.manysys.ipc.posix",
     "mobe.kernel.impl.manysys.ipc.servers",
     "mobe.kernel.impl.manysys.ipc.streams",
+    "mobe.kernel.impl.manysys.output_pipe",
     "mobe.kernel.impl.manysys.process",
     "mobe.kernel.impl.manysys.process.facts",
     "mobe.kernel.impl.manysys.process.owned_process",

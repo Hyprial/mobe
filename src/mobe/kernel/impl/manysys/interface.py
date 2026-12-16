@@ -30,6 +30,7 @@ from mobe.kernel.impl.manysys.fs import (
     posix_metadata_enforced,
     private_access_supported,
     private_config_file_violation,
+    file_metadata_matches_mode,
     private_metadata_violation,
     private_tree_violation,
     read_private_file,
@@ -51,6 +52,7 @@ from mobe.kernel.impl.manysys.ipc import (
     local_ipc_stream_server_base,
     peer_process_id,
 )
+from mobe.kernel.impl.manysys.output_pipe import output_pipe_closed
 from mobe.kernel.impl.manysys.process import (
     ManagedHarnessProcess,
     OwnedProcessGroup,
@@ -174,6 +176,7 @@ __all__ = [
     "posix_runtime_dir_environment",
     "private_access_supported",
     "private_config_file_violation",
+    "file_metadata_matches_mode",
     "private_metadata_violation",
     "private_tree_violation",
     "probe_process",
@@ -194,6 +197,7 @@ __all__ = [
     "unregister_macos_app_bundle",
     "unlink_directory_link",
     "unlock",
+    "output_pipe_closed",
     "windows_process_identity",
     "windows_process_image_path",
     "write_private_file_atomic",

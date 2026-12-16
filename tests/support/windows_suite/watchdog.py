@@ -493,7 +493,12 @@ def _release(dumps: list[DumpFile]) -> None:
 
 
 def configure(config: pytest.Config) -> None:
-    """Register the POSIX-only plugin always, and the ledger harness when ``MOBE_TEST_LEDGER_DIR`` is set."""
+    """Let xdist transfer the ledger directory to workers exactly once.
+
+    The process running tests owns its output. A nested pytest must opt in
+    with its own directory, or its controller will append foreign tests and
+    collection errors to the enclosing wave.
+    """
 
     from tests.support.windows_suite import collection
 
@@ -532,6 +537,8 @@ def configure(config: pytest.Config) -> None:
         )
         config.add_cleanup(lambda: shutdown.write("shutdown", stage="worker-cleanup"))
     else:
+        if shutdown is not None:
+            shutdown.write("shutdown", stage="controller-start", parent_pid=os.getppid())
         stacks = DumpFile(ledger_dir / f"stacks-{worker}.txt")
         dumps.append(stacks)
         seconds = _env_seconds(STACK_ENV) or DEFAULT_STACK_SECONDS
@@ -542,6 +549,8 @@ def configure(config: pytest.Config) -> None:
             recorder = RunRecorder(ledger)
     atexit.register(_release, dumps)
     if recorder is not None:
+        inherited = os.environ.pop(LEDGER_ENV)
+        config.add_cleanup(lambda: os.environ.setdefault(LEDGER_ENV, inherited))
         config.pluginmanager.register(recorder, RECORDER_PLUGIN)
         config.pluginmanager.register(collection.CollectionRecorder(ledger.write), COLLECTION_PLUGIN)
         _ACTIVE = recorder

@@ -31,6 +31,7 @@ from uuid import uuid4
 from mobe.kernel import (
     PrivateAccessUnsupported,
     current_uid,
+    file_metadata_matches_mode,
     git_subprocess_environment,
     harden_private_path,
     path_is_reparse,
@@ -157,12 +158,30 @@ def snapshot_home_payload(root: Path) -> tuple[HomePayloadFile, ...]:
     return tuple(sorted(rows, key=lambda item: item.path))
 
 
-def _payload_file_matches(actual: HomePayloadFile | None, expected: HomePayloadFile) -> bool:
+def _payload_file_matches(root: Path, actual: HomePayloadFile | None, expected: HomePayloadFile) -> bool:
     if actual is None:
         return False
     if posix_metadata_enforced():
         return actual == expected
-    return (actual.path, actual.size, actual.sha256) == (expected.path, expected.size, expected.sha256)
+    if (actual.path, actual.size, actual.sha256) != (expected.path, expected.size, expected.sha256):
+        return False
+    path = root / actual.path
+    try:
+        info = path.lstat()
+        return stat.S_ISREG(info.st_mode) and not path_is_reparse(info) and file_metadata_matches_mode(
+            path, info, expected.mode
+        )
+    except OSError:
+        return False
+
+
+def _staged_payload_matches(root: Path, expected: tuple[HomePayloadFile, ...]) -> bool:
+    """Check all staged paths, including any unexpected or missing entries."""
+    rows = snapshot_home_payload(root)
+    return len(rows) == len(expected) and all(
+        _payload_file_matches(root, actual, item)
+        for actual, item in zip(rows, expected, strict=True)
+    )
 
 
 def _open_payload_file(root: Path, relative: Path):
@@ -428,7 +447,7 @@ class AgentHomeProvisioner:
             raise AgentHomeError("unsafe-payload", receipt.actor, "import-home")
         allowed = {item.name for item in _PAYLOAD_DIRECTORIES}
         ordered_expected = tuple(sorted(expected_files, key=lambda item: item.path))
-        if snapshot_home_payload(staged_root) != ordered_expected:
+        if not _staged_payload_matches(staged_root, ordered_expected):
             raise AgentHomeError("payload-changed", receipt.actor, "import-home")
         copied = False
         for item in expected_files:
@@ -483,11 +502,11 @@ class AgentHomeProvisioner:
             or (named.st_dev, named.st_ino) != (origin.st_dev, origin.st_ino)
         ):
             raise AgentHomeError("stage-replaced", receipt.actor, "import-home-complete")
-        if snapshot_home_payload(staged_root) != ordered_expected:
+        if not _staged_payload_matches(staged_root, ordered_expected):
             raise AgentHomeError("payload-changed", receipt.actor, "import-home-complete")
         expected = {item.path: item for item in expected_files if item.path != _RECEIPT_RELATIVE.as_posix()}
         actual = {item.path: item for item in snapshot_home_payload(home)}
-        if any(not _payload_file_matches(actual.get(path), item) for path, item in expected.items()):
+        if any(not _payload_file_matches(home, actual.get(path), item) for path, item in expected.items()):
             raise AgentHomeError("payload-changed", receipt.actor, "import-home-complete")
         self.validate(receipt)
         return home
@@ -559,7 +578,7 @@ class AgentHomeProvisioner:
         actual.pop(_RECEIPT_RELATIVE.as_posix(), None)
         if not actual:
             return "absent"
-        if all(_payload_file_matches(actual.get(path), item) for path, item in expected.items()):
+        if all(_payload_file_matches(home, actual.get(path), item) for path, item in expected.items()):
             return "present"
         return "partial"
 

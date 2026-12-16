@@ -9,7 +9,6 @@ independent of a CLI-only command without adding one back.
 from __future__ import annotations
 
 import json
-import socket
 import time
 from pathlib import Path
 from typing import Any, Mapping
@@ -17,11 +16,11 @@ from uuid import uuid4
 
 
 def _request(socket_path: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    from mobe.kernel import connect_local_ipc
+
     request_id = uuid4().hex
     frame = {"version": 1, "id": request_id, "method": method, "params": params}
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(15.0)
-        client.connect(str(socket_path))
+    with connect_local_ipc(socket_path, timeout=15.0) as client:
         client.sendall(json.dumps(frame, separators=(",", ":")).encode() + b"\n")
         buffer = bytearray()
         while b"\n" not in buffer:

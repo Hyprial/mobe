@@ -8,9 +8,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import json
 import os
 from pathlib import Path, PureWindowsPath
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +91,43 @@ def managed_launcher_names(name: str) -> tuple[str, str]:
     if sys.platform == "win32":
         return (f"{name}.cmd", name)
     return (name, f"{name}.cmd")
+
+
+def _npm_manifest_matches(root: Path, package_name: str) -> bool:
+    path = root / "package.json"
+    if not path.is_file():
+        return False
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, UnicodeError):
+        return False
+    return isinstance(manifest, dict) and manifest.get("name") == package_name
+
+
+def find_npm_package_root(executable: Path, package_name: str) -> Path | None:
+    """Resolve an exact npm launcher path without consulting PATH or npm config.
+
+    A package can enclose the resolved entry point or sit beside a shim under
+    node_modules. In the second layout the shim must name the package in its
+    first 64 KiB. Both layouts require a matching package.json name.
+    """
+    resolved = executable.resolve(strict=True)
+    for parent in (resolved, *resolved.parents):
+        if _npm_manifest_matches(parent, package_name):
+            return parent
+    sibling = resolved.parent / "node_modules" / package_name
+    if not sibling.is_dir():
+        return None
+    try:
+        with resolved.open("rb") as handle:
+            head = handle.read(64 * 1024).decode("utf-8", errors="replace")
+    except OSError:
+        return None
+    target = r"node_modules[\\/]" + r"[\\/]".join(map(re.escape, package_name.split("/"))) + r"[\\/]"
+    if not re.search(target, head):
+        return None
+    root = sibling.resolve(strict=True)
+    return root if _npm_manifest_matches(root, package_name) else None
 
 
 def isolated_launch_search_path() -> tuple[str, ...]:

@@ -87,9 +87,11 @@ def _fake_tree(root: Path, cli_body: str = "def main():\n    import time\n    ti
 
 
 def _scenario(runner: Any, tmp_path: Path, tree: Path, **env: str) -> Any:
+    """Launch the synthetic daemon as one process, even with a venv redirector."""
     root = tmp_path / "scenario-evidence"
     root.mkdir()
     scenario = runner.Scenario(root, tmp_path / "production.sock")
+    scenario.python = sys._base_executable
     scenario.env.update(PYTHONPATH=str(tree / "src"), AT01_SOURCE=str(tree), **env)
     return scenario
 
@@ -112,7 +114,6 @@ def _ready_after(runner: Any, scenario: Any, marker: Path) -> Any:
 def test_real_start_records_bootstrap_timing_and_a_ready_attempt(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_grants: bool) -> None:
     runner = _load(RUNNER, "timing_ready")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     modules = CORE
     extra = {}
     if with_grants:
@@ -180,36 +181,36 @@ def test_source_check_time_is_never_counted_as_import(tmp_path: Path, monkeypatc
     for key, name in (("AT01_SOURCE", str(tree)), ("AT01_IMPORT_EVIDENCE", "imports.json"),
                       ("AT01_FAULTHANDLER_EVIDENCE", "sigusr2.txt"), ("AT01_TIMING_EVIDENCE", "timing.json")):
         monkeypatch.setenv(key, name if key == "AT01_SOURCE" else str(tmp_path / name))
-    import faulthandler
-    import signal
-    try:
-        exec(compile(runner.BOOTSTRAP, "<BOOTSTRAP>", "exec"), {"__name__": "__bootstrap__"})
-    finally:
-        faulthandler.unregister(signal.SIGUSR2)
+    exec(compile(runner.BOOTSTRAP, "<BOOTSTRAP>", "exec"), {"__name__": "__bootstrap__"})
     timing = _read(tmp_path / "timing.json")
     assert all(timing["modules"][n] == {"wall": 1.0, "cpu": 1.0} for n in CORE)
     assert timing["coreWall"] == 3.0 and timing["allWall"] == 3.0
     assert timing["sourceCheckWall"] == 21.0
 
 
-def test_bootstrap_closes_stack_dump_when_a_provider_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("same_platform", [True, False], ids=["native", "without-signal"])
+def test_bootstrap_closes_stack_dump_when_a_provider_is_missing(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, same_platform: bool) -> None:
     import faulthandler
     import signal
 
+    if not same_platform:
+        monkeypatch.delattr(signal, "SIGUSR2", raising=False)
     runner = _load(RUNNER, "timing_missing_provider")
     monkeypatch.delenv("AT01_PROBE_EVIDENCE", raising=False)
     monkeypatch.setenv("AT01_SOURCE", str(tmp_path))
     monkeypatch.setenv("AT01_FAULTHANDLER_EVIDENCE", str(tmp_path / "sigusr2.txt"))
     namespace = {"__name__": "__bootstrap__"}
+    stack_signal = getattr(signal, "SIGUSR2", None) if hasattr(faulthandler, "unregister") else None
     try:
         with pytest.raises(AssertionError, match=r"\('cli', \[\]\)"):
             exec(compile(runner.BOOTSTRAP, "<BOOTSTRAP>", "exec"), namespace)
         assert namespace["stack_dump"].closed
-        assert not faulthandler.unregister(signal.SIGUSR2)
     finally:
-        faulthandler.unregister(signal.SIGUSR2)
-        if stack_dump := namespace.get("stack_dump"):
-            stack_dump.close()
+        if stack_signal is not None:
+            assert not faulthandler.unregister(stack_signal)
+        else:
+            assert (tmp_path / "sigusr2.txt").read_bytes() == b""
 
 
 # ---------- B1: every attempt ends in exactly one terminal record ----------
@@ -217,7 +218,6 @@ def test_bootstrap_closes_stack_dump_when_a_provider_is_missing(tmp_path: Path, 
 def test_early_exit_is_an_exited_attempt_and_keeps_the_original_error(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _load(RUNNER, "timing_exited")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     tree = _fake_tree(tmp_path / "tree", "def main():\n    raise SystemExit(7)\n")
     scenario = _scenario(runner, tmp_path, tree)
     monkeypatch.setattr(runner, "ping", lambda _socket: (_ for _ in ()).throw(OSError("never ready")))
@@ -233,6 +233,13 @@ def test_spawn_error_is_recorded_and_reraised(tmp_path: Path, monkeypatch: pytes
     runner = _load(RUNNER, "timing_spawn")
     scenario = _scenario(runner, tmp_path, _fake_tree(tmp_path / "tree"))
     scenario.python = str(tmp_path / "no-such-python")
+    popen = runner.subprocess.Popen
+
+    def spawn(command, **kwargs):
+        assert "preexec_fn" not in kwargs
+        return popen(command, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "Popen", spawn)
     with pytest.raises(OSError):
         scenario.start()
     record = _read(scenario.root / "daemon-1-attempt.json")
@@ -242,7 +249,6 @@ def test_spawn_error_is_recorded_and_reraised(tmp_path: Path, monkeypatch: pytes
 
 def test_identity_assertion_failure_is_an_error_attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _load(RUNNER, "timing_error")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     scenario = _scenario(runner, tmp_path, _fake_tree(tmp_path / "tree"))
     monkeypatch.setattr(runner, "ping", lambda _socket: {"running": True, "pid": -1, "owner": "x", "nodeId": "y"})
     try:
@@ -257,7 +263,6 @@ def test_identity_assertion_failure_is_an_error_attempt(tmp_path: Path, monkeypa
 
 def test_evidence_write_failure_never_changes_the_outcome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _load(RUNNER, "timing_write_fail")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     scenario = _scenario(runner, tmp_path, _fake_tree(tmp_path / "tree"))
     monkeypatch.setattr(runner, "ping", _ready_after(runner, scenario, scenario.root / "daemon-1-timing.json"))
     real = runner.write_json
@@ -388,7 +393,6 @@ def test_timing_file_that_lands_between_observation_and_first_read_is_not_backda
 def test_real_timeout_links_the_diagnostic_record_and_uses_a_15s_sample_budget(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runner = _load(RUNNER, "timing_real_timeout")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     tree = _fake_tree(tmp_path / "tree", "import time\ntime.sleep(60)\n")
     scenario = _scenario(runner, tmp_path, tree, AT01_READINESS_TIMEOUT_SECONDS="0.5")
     samples: list[Any] = []
@@ -704,7 +708,6 @@ def test_suite_readiness_is_in_the_manifest_and_never_raises(tmp_path: Path, mon
 def test_timing_write_failure_in_the_child_still_reaches_cli_main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """R1: the new timing evidence must never stop the daemon from starting."""
     runner = _load(RUNNER, "timing_child_write_fail")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     marker = tmp_path / "main-reached"
     tree = _fake_tree(tmp_path / "tree", "import os, time\ndef main():\n"
                       f"    open({str(marker)!r}, 'w').write('ok')\n    time.sleep(60)\n")
@@ -899,7 +902,6 @@ def test_timing_write_and_its_diagnostic_both_failing_still_reach_cli_main(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """R1a: the report about a failed evidence write is itself best effort."""
     runner = _load(RUNNER, "timing_double_fail")
-    monkeypatch.setattr(runner.os, "nice", lambda _increment: None)
     marker = tmp_path / "main-reached"
     tree = _fake_tree(tmp_path / "tree", "import time\ndef main():\n"
                       f"    open({str(marker)!r}, 'w').write('ok')\n    time.sleep(60)\n",

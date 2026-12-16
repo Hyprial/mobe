@@ -11,6 +11,7 @@ records ``precompile.json`` with a verdict that is evidence, never a gate.
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
@@ -19,7 +20,10 @@ import subprocess
 import sys
 import sysconfig
 import time
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock, sentinel
+import venv
 
 import pytest
 
@@ -30,8 +34,7 @@ BOOTSTRAP_MODULES = ("cli.runtime.entry", "core.app.application", "core.domain.c
 CLI_ENTRY = "cli/runtime/entry.py"
 APPLICATION = "core/app/application/__init__.py"
 REGISTRY = "core/domain/cells/kinds/agent/registry/__init__.py"
-# The fake venv's site-packages, named after the interpreter that runs the tests.
-SITE = f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
+SITE = Path(sysconfig.get_path("purelib", "venv", vars={"base": ".", "platbase": "."}))
 
 
 def _load(path: Path, name: str) -> Any:
@@ -53,17 +56,9 @@ def _fake_tree(root: Path) -> Path:
         path = src / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("import sample_dep\nVALUE = sample_dep.VALUE\n" if rel == CLI_ENTRY else "VALUE = 1\n")
-    # The venv's site directory is named after the interpreter it links to, not a
-    # fixed 3.12: the fake interpreter below is whatever runs the tests.
-    site = root / ".venv" / SITE
-    site.mkdir(parents=True)
-    (site / "sample_dep.py").write_text("VALUE = 1\n")
-    (root / ".venv" / "bin").mkdir(parents=True)
-    # A real venv interpreter, so the fake site-packages is on sys.path like a uv venv.
-    (root / ".venv" / "pyvenv.cfg").write_text(
-        f"home = {Path(sys.executable).resolve().parent}\ninclude-system-site-packages = false\n"
-        f"version = {sys.version.split()[0]}\n")
-    os.symlink(Path(sys.executable).resolve(), root / ".venv" / "bin" / "python")
+    environment = root / ".venv"
+    venv.EnvBuilder().create(environment)
+    (environment / SITE / "sample_dep.py").write_text("VALUE = 1\n")
     return root
 
 
@@ -247,15 +242,61 @@ def test_run_bounded_timeout_kills_the_whole_group(tmp_path: Path) -> None:
 def test_run_bounded_spawn_error_and_nonzero(tmp_path: Path) -> None:
     suite = _load_suite()
     assert suite.run_bounded([str(tmp_path / "missing-python")], {}, tmp_path, 5)["status"] == "spawn-error"
-    ran = suite.run_bounded([sys.executable, "-c", "raise SystemExit(3)"], {"PATH": "/usr/bin:/bin"}, tmp_path, 5)
+    ran = suite.run_bounded([sys.executable, "-c", "raise SystemExit(3)"], {}, tmp_path, 5)
     assert ran["status"] == "nonzero" and ran["returncode"] == 3
+
+
+@pytest.mark.parametrize("job_stops", [True, False], ids=["reaped", "unconfirmed"])
+def test_windows_warm_up_checks_job_after_process_exit(tmp_path, monkeypatch, job_stops):
+    import mobe.kernel
+
+    suite = _load_suite()
+    monkeypatch.setattr(suite, "REAP_TIMEOUT", 0)
+    events = []
+
+    class Process:
+        pid = 424242
+        returncode = 0
+
+        async def communicate(self):
+            return b"done", b""
+
+    class Job:
+        async def spawn(self, command, **kwargs):
+            events.append(("spawn", command))
+            return Process()
+
+        def signal(self, pid, signum):
+            events.append(("terminate", pid))
+
+        def stopped(self):
+            events.append(("check", None))
+            return job_stops
+
+    monkeypatch.setattr(mobe.kernel, "create_owned_process_group", lambda **_: Job())
+    command = [sys.executable, "-c", "pass"]
+    report = asyncio.run(suite._run_bounded_windows(command, {}, tmp_path, 5))
+    assert events == [("spawn", command), ("terminate", Process.pid), ("check", None)]
+    assert report["returncode"] == 0 and report["stdout"] == "done"
+    assert (report["status"], report["survivors"]) == (("ok", []) if job_stops else ("reap-failed", None))
+
+
+def _stub_posix_killpg(suite: Any, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    killpg = Mock()
+    monkeypatch.setattr(suite, "os", SimpleNamespace(killpg=killpg))
+    monkeypatch.setattr(suite, "signal", SimpleNamespace(SIGKILL=sentinel.SIGKILL))
+    return killpg
 
 
 def test_run_bounded_unobservable_group_is_reap_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     suite = _load_suite()
+    process = type("Process", (), {"pid": 424242, "returncode": 0, "communicate": lambda self, timeout: ("", "")})()
+    monkeypatch.setattr(suite.subprocess, "Popen", lambda *a, **k: process)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
     monkeypatch.setattr(suite, "group_members", lambda pgid, timeout: None)
-    ran = suite.run_bounded([sys.executable, "-c", "pass"], {"PATH": "/usr/bin:/bin"}, tmp_path, 5)
-    assert ran["status"] == "reap-failed"
+    ran = suite._run_bounded_posix([sys.executable, "-c", "pass"], {}, tmp_path, 5)
+    killpg.assert_called_once_with(process.pid, sentinel.SIGKILL)
+    assert ran["status"] == "reap-failed" and ran["survivors"] is None
 
 
 def test_compile_timeout_is_recorded_and_not_effective(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -449,8 +490,9 @@ def test_reap_shares_one_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(suite.subprocess, "Popen", Stuck)
     monkeypatch.setattr(suite, "group_members", slow_ps)
-    monkeypatch.setattr(suite.os, "killpg", lambda *_: None)
-    ran = suite.run_bounded(["x"], {}, tmp_path, 1)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
+    ran = suite._run_bounded_posix(["x"], {}, tmp_path, 1)
+    killpg.assert_called_once_with(Stuck.pid, sentinel.SIGKILL)
     assert ran["status"] == "reap-failed"
     assert ran["seconds"] <= 1 + suite.REAP_TIMEOUT + 0.2, ran["seconds"]
 
@@ -473,8 +515,9 @@ def test_budget_counts_process_creation(tmp_path: Path, monkeypatch: pytest.Monk
 
     monkeypatch.setattr(suite.subprocess, "Popen", SlowSpawn)
     monkeypatch.setattr(suite, "group_members", lambda pgid, timeout: [])
-    monkeypatch.setattr(suite.os, "killpg", lambda *_: None)
-    ran = suite.run_bounded(["x"], {}, tmp_path, 1)
+    killpg = _stub_posix_killpg(suite, monkeypatch)
+    ran = suite._run_bounded_posix(["x"], {}, tmp_path, 1)
+    killpg.assert_called_once_with(SlowSpawn.pid, sentinel.SIGKILL)
     assert ran["status"] == "timeout"
 
 
@@ -536,7 +579,7 @@ def test_targets_outside_the_tree_are_refused(tmp_path: Path) -> None:
     outside = tmp_path / "elsewhere"
     outside.mkdir()
     (tree / "src").rename(tmp_path / "moved-src")
-    os.symlink(outside, tree / "src")
+    (tree / "src").symlink_to(outside, target_is_directory=True)
     assert tree / "src" not in suite.precompile_targets(tree)
 
 
