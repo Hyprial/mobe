@@ -10,8 +10,6 @@ immutable actor: no ``agent-home:<agent_id>`` row is written.
 
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import json
 from pathlib import Path
 
@@ -48,7 +46,7 @@ def _seed(tmp_path: Path, *, home: bool = False) -> None:
     registry = _open(tmp_path, home=home)
     try:
         foo = registry.create("foo")
-        seed_legacy_guest(registry, "tx", owner="alice")
+        registry.create("tx")
         registry.record_external_binding(
             "foo", harness="pi", runtime="headless", session_id="s-1"
         )
@@ -88,7 +86,7 @@ def test_switch_on_open_rewrites_uris_and_follows_the_fences(
         foo = registry.require("foo")
         tx = registry.require("tx")
         assert foo.uri == f"agent:{OWNER}:{NODE}:{foo.agent_id}"
-        assert tx.uri == f"agent:alice:{NODE}:{tx.agent_id}"
+        assert tx.uri == f"agent:{OWNER}:{NODE}:{tx.agent_id}"
         assert registry.local_actor(f"agent:{OWNER}:{NODE}:foo") == "foo"
         resources = _resources(registry)
         assert f"binding:agent:{OWNER}:{NODE}:foo" not in resources

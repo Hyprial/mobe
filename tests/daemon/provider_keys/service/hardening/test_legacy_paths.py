@@ -7,8 +7,6 @@
 """
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import json
 from types import SimpleNamespace
 
@@ -17,6 +15,7 @@ import pytest
 from mobe.core.edge.adapters.provider.provider_key_management import legacy, storage
 from mobe.identity import ProviderKeys, SecretSource
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.identity.incarnations import create_foreign_agent
 
 from ..conftest import NOW, SECRET
 
@@ -124,15 +123,15 @@ def test_replaying_an_awaiting_grant_without_a_key_stays_a_no_op(bridged):
 
 def test_an_actor_scoped_list_of_a_non_local_agent_keeps_its_legacy_rows(bridged):
     world = bridged
-    guest = seed_legacy_guest(world.registry, "guest", owner="carol@test.invalid")
-    world.registry.grant_secret("guest", grant_id="routes", source=SecretSource.AGENT_PRIVATE,
+    foreign = create_foreign_agent(world.registry, world.home)
+    world.registry.grant_secret(foreign.actor, grant_id="routes", source=SecretSource.AGENT_PRIVATE,
                                 entry_id="routes.json", field_name="key", environment_names=("ROUTES_KEY",),
                                 revision=1)
-    assert _rows(world, actor="guest") == [("guest", "routes", "routes.json")]
-    expected = {"uri": guest.uri, "createdAtMs": guest.created_at_ms}
-    assert _rows(world, actor="guest", expectedAgent=expected) == [("guest", "routes", "routes.json")]
+    assert _rows(world, actor=foreign.actor) == [("foreign", "routes", "routes.json")]
+    expected = {"uri": foreign.uri, "createdAtMs": foreign.created_at_ms}
+    assert _rows(world, actor=foreign.actor, expectedAgent=expected) == [("foreign", "routes", "routes.json")]
     with pytest.raises(DaemonRequestError) as caught:
-        _rows(world, actor="guest", expectedAgent={**expected, "createdAtMs": guest.created_at_ms + 1})
+        _rows(world, actor=foreign.actor, expectedAgent={**expected, "createdAtMs": foreign.created_at_ms + 1})
     assert caught.value.code == ipc_errors.AGENT_INCARNATION_MISMATCH
     with pytest.raises(DaemonRequestError) as missing:
         _rows(world, actor="ghost")

@@ -1,8 +1,6 @@
-"""Hosted foreign-owner entity contract (Allen 2026-09-07, decision A)."""
+"""Foreign addresses and retired authorities cannot claim a local agent."""
 
 from __future__ import annotations
-
-from tests.support.identity.incarnations import seed_legacy_guest
 
 import sqlite3
 from dataclasses import replace
@@ -10,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.domain.cells.kinds.agent.registry._base import Agent, AgentError, AgentNotFoundError
+from mobe.core.domain.cells.kinds.agent.registry._base import (
+    Agent,
+    AgentError,
+    AgentNotFoundError,
+    RetiredHostingError,
+)
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 
 
@@ -54,10 +57,10 @@ def registry(tmp_path: Path, request: pytest.FixtureRequest):
         result.close()
 
 
-def hosted_record(*, owner: str = "source-owner", machine: str = "target-node") -> Agent:
+def foreign_record(*, owner: str = "source-owner", machine: str = "target-node") -> Agent:
     return Agent(
         actor="worker", owner=owner, machine=machine,
-        uri=f"agent:{owner}:{machine}:worker", hosted_by="host-invite",
+        uri=f"agent:{owner}:{machine}:worker", hosted_by=None,
         created_at_ms=123,
     )
 
@@ -88,50 +91,23 @@ def test_explicit_migration_defaults_native_rows_to_null(registry: AgentRegistry
         reopened.close()
 
 
-@pytest.mark.parametrize("authority", ["host-invite"])
-def test_hosting_authority_persists_in_real_database(
-    registry: AgentRegistry, authority: str,
-) -> None:
-    record = replace(hosted_record(), hosted_by=authority)
-    seed_storage(registry, record)
-    assert registry.require("worker") == record
-    assert Agent.from_json(record.to_json(), "agent") == record
-    registry.update("worker", model="updated-model")
-    assert registry.require("worker").hosted_by == authority
-    with sqlite3.connect(registry.database) as db:
-        assert db.execute(
-            "SELECT owner, machine, uri, hosted_by FROM agents WHERE actor='worker'"
-        ).fetchone() == (record.owner, record.machine, record.uri, authority)
-
-
 @pytest.mark.parametrize(
     ("owner", "machine"),
     [("source-owner", "target-node"), ("target-owner", "other-node"),
      ("source-owner", "other-node")],
 )
-def test_only_exact_hosted_uri_resolves(
+def test_foreign_uri_without_hosting_authority_never_resolves(
     registry: AgentRegistry, owner: str, machine: str,
 ) -> None:
-    record = hosted_record(owner=owner, machine=machine)
-    assert registry.local_actor(record.uri) is None  # acceptance (a), also (e)
+    record = foreign_record(owner=owner, machine=machine)
+    assert registry.local_actor(record.uri) is None
     with pytest.raises(AgentNotFoundError):
         registry.require(record.uri)
-    # A local entity sharing the short name grants no foreign-URI authority.
     registry.create("worker")
     assert registry.local_actor(record.uri) is None
-    # Nor does a stored foreign URI without an explicit hosting authority.
-    seed_storage(registry, replace(record, hosted_by=None))
-    assert registry.local_actor(record.uri) is None
     seed_storage(registry, record)
-    assert registry.local_actor(record.uri) == "worker"  # acceptance (b)
-    assert registry.require(record.uri) == record
-    assert registry.uri_for("worker") == record.uri
-    assert registry.uri_for(record.uri) == record.uri
+    assert registry.local_actor(record.uri) is None
     assert registry.local_actor("agent:unrelated:other-node:worker") is None
-    assert registry.destroy(record.uri)
-    assert registry.local_actor(record.uri) is None  # acceptance (c)
-    with pytest.raises(AgentNotFoundError):
-        registry.require(record.uri)
 
 
 def test_create_rejects_foreign_uri_without_minting_a_native_alias(
@@ -149,6 +125,7 @@ def test_native_name_resolution_is_unchanged(registry: AgentRegistry) -> None:
     assert registry.local_actor(uri) == "worker"
     assert registry.local_actor("worker") == "worker"
     assert registry.uri_for("worker") == uri
+    assert registry.uri_for("unregistered") == "agent:target-owner:target-node:unregistered"
     assert registry.local_actor("agent:worker") is None
     assert registry.local_actor("invalid name") is None
 
@@ -160,64 +137,35 @@ def test_native_creation_uses_uri_leaf_parser_at_runtime(
 
     assert native.actor == "worker"
     assert native.uri == f"agent:target-owner:target-node:{native.agent_id}"
+    assert registry.uri_for("worker") == registry.uri_for(native.uri) == native.uri
+    assert Agent.from_json(native.to_json(), "agent") == native
 
 
-def test_uri_for_keeps_stored_hosted_address_before_canonical_fallback(
+def test_destroy_rejects_unrelated_foreign_uri(
     registry: AgentRegistry,
 ) -> None:
-    hosted = hosted_record()
-    seed_storage(registry, hosted)
-
-    assert hosted.uri != "agent:target-owner:target-node:worker"
-    assert registry.uri_for("worker") == hosted.uri
-    assert registry.uri_for("unregistered") == (
-        "agent:target-owner:target-node:unregistered"
-    )
-
-
-def test_destroy_hosted_row_and_rejects_other_uris(
-    registry: AgentRegistry,
-) -> None:
-    record = seed_legacy_guest(registry, "worker", owner="source-owner")
+    record = registry.create("worker")
     assert not registry.destroy("agent:unrelated:target-node:worker")
     assert registry.get("worker") is not None
     assert registry.destroy(record.uri)
     assert registry.get("worker") is None
     assert registry.local_actor(record.uri) is None
+    with pytest.raises(AgentNotFoundError):
+        registry.require(record.uri)
 
 
-def test_save_is_not_a_hosting_authority(registry: AgentRegistry) -> None:
-    record = hosted_record()
-    with pytest.raises(AgentError, match="save cannot authorize"):
-        registry.save(record)
-    assert registry.get("worker") is None
+def test_save_rejects_incarnation_change(registry: AgentRegistry) -> None:
     native = registry.create("worker")
-    with pytest.raises(AgentError, match="save cannot authorize"):
-        registry.save(record)
-    assert registry.require("worker") == native
-    registry.destroy("worker")
-    with pytest.raises(AgentError, match="save cannot authorize"):
-        registry.save(record)
-    assert registry.get("worker") is None
-    rehosted = seed_legacy_guest(registry, "worker", owner="source-owner")
-    assert rehosted.agent_id != native.agent_id
-    assert rehosted.entity_token != native.entity_token
-    assert rehosted.uri not in {native.uri, record.uri}
-    assert (rehosted.owner, rehosted.hosted_by) == ("source-owner", "host-invite")
+    current = registry.rotate_secret_authority("worker")
+    assert current.agent_id != native.agent_id
+    assert current.entity_token != native.entity_token
+    assert current.uri != native.uri
     assert registry.local_actor(native.uri) is None
-    for stale in (record, native, replace(native, hosted_by="host-invite")):
-        with pytest.raises(AgentError, match="save cannot"):
+    for stale in (foreign_record(), native):
+        with pytest.raises(AgentError, match="save cannot change an agent incarnation"):
             registry.save(stale)
-    assert registry.require("worker") == rehosted
-    hosted = seed_legacy_guest(registry, "hosted-worker", owner="source-owner")
-    for changed in (
-        replace(hosted, hosted_by=None),
-        replace(hosted, owner="another-owner"),
-    ):
-        with pytest.raises(AgentError, match="save cannot authorize"):
-            registry.save(changed)
-    assert registry.require(hosted.uri) == hosted
-    assert registry.save(replace(hosted, cwd="/updated")).hosted_by == "host-invite"
+    assert registry.require("worker") == current
+    assert registry.save(replace(current, cwd="/updated")).hosted_by is None
 
 
 def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:
@@ -226,7 +174,13 @@ def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:
     legacy = tmp_path / "agents"
     legacy.mkdir()
     path = legacy / "worker.json"
-    path.write_text(json.dumps(hosted_record().to_json()))
+    payload = foreign_record().to_json()
+    payload["hosted"] = True
+    payload["hostedBy"] = "host-invite"
+    with pytest.raises(RetiredHostingError) as retired:
+        Agent.from_json(payload, "agent")
+    assert retired.value.code == "INVALID_ARGUMENT"
+    path.write_text(json.dumps(payload))
     registry = AgentRegistry(tmp_path / "agents.sqlite3", owner="target-owner", machine="target-node")
     try:
         assert registry.list() == ()
@@ -237,8 +191,9 @@ def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:
 
 
 def test_hosting_authority_enum_enforced(registry: AgentRegistry) -> None:
-    with pytest.raises(AgentError, match="invalid hosting authority"):
-        replace(hosted_record(), hosted_by="agent-create")
+    with pytest.raises(RetiredHostingError) as refused:
+        replace(foreign_record(), hosted_by="agent-create")
+    assert refused.value.code == "INVALID_ARGUMENT"
     registry.create("native-for-enum")
     with sqlite3.connect(registry.database) as db:
         with pytest.raises(sqlite3.IntegrityError):

@@ -1,6 +1,6 @@
 """Only owner-local agents reach the owner-key authority at launch (contract §3.3, §8.2).
 
-A guest belonging to another owner can never
+An agent belonging to another owner can never
 hold a slot of this owner, so its launch keeps the legacy semantics instead of failing
 the owner-local resolution. The real ``context.resolve_agent`` is used here.
 """
@@ -22,10 +22,10 @@ def real_resolution(harness):
     return harness
 
 
-def test_a_foreign_hosted_agent_keeps_the_legacy_launch_with_real_resolution(real_resolution):
+def test_a_foreign_owner_agent_keeps_the_legacy_launch_with_real_resolution(real_resolution):
     harness = real_resolution
-    guest = harness.foreign_hosted()
+    foreign = harness.foreign_agent()
     harness.service.answer = RuntimeError("must not be called")
-    assert launch_resolver(harness.app, registry=harness.registry)(guest.actor) is None
-    assert held_slots(harness.app, guest.actor, registry=harness.registry) is None
+    assert launch_resolver(harness.app, registry=harness.registry)(foreign.actor) is None
+    assert held_slots(harness.app, foreign.actor, registry=harness.registry) is None
     assert harness.service.calls == []

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import os
 from pathlib import Path
 from typing import Any
@@ -122,7 +120,7 @@ def test_minimal_and_rich_real_producer_state_projections(tmp_path: Path) -> Non
 
         agent_names = {row["actor"] for row in rich["agents"]}
         assert "worker" in agent_names
-        assert "visitor" in agent_names
+        assert "helper" in agent_names
         assert "mobe-user" not in agent_names
         for row in rich["agents"]:
             assert "entityToken" not in row
@@ -315,28 +313,28 @@ def test_caller_visibility_and_transport_isolation_boundaries(
     app = base_application(tmp_path / "serving")
     try:
         worker = app.agents.create("worker")
-        visitor = seed_legacy_guest(app.agents, "visitor", owner="guest")
-        bring_member_online(app, "visitor", "visitor-session", cwd=str(tmp_path))
+        peer = app.agents.create("peer")
+        bring_member_online(app, "peer", "peer-session", cwd=str(tmp_path))
 
         operator_view = app.handle("ps", {}, _trusted_message_origin="ipc")
-        hosted_view = app.handle(
+        peer_view = app.handle(
             "ps",
-            {"actor": visitor.uri, "sessionRef": "visitor-session"},
+            {"actor": peer.uri, "sessionRef": "peer-session"},
             _trusted_message_origin="ipc",
         )
         stale_view = app.handle(
             "ps",
-            {"actor": visitor.uri, "sessionRef": "stale-session"},
+            {"actor": peer.uri, "sessionRef": "stale-session"},
             _trusted_message_origin="worker",
         )
         adapter_view = app.handle("ps", {}, _trusted_message_origin="adapter")
 
-        expected_actors = {worker.uri, visitor.uri}
-        for view in (operator_view, hosted_view, stale_view, adapter_view):
+        expected_actors = {worker.uri, peer.uri}
+        for view in (operator_view, peer_view, stale_view, adapter_view):
             assert {row["uri"] for row in view["agents"]} == expected_actors
 
         assert "ps" not in METHOD_PARAMS
-        binding = WorkerBinding(visitor.uri, "visitor-session", app.epoch)
+        binding = WorkerBinding(peer.uri, "peer-session", app.epoch)
         with pytest.raises(WorkerChannelError) as relay_err:
             bound_request(
                 {"version": 1, "id": "relay-ps", "method": "ps", "params": {}},

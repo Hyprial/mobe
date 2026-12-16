@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import json
 import threading
 import time
@@ -331,7 +329,7 @@ def rich_application(
         app._restore_now_ms = lambda: now_ms  # type: ignore[method-assign]
 
         worker = app.agents.create("worker", preferred_harness="claude")
-        visitor = seed_legacy_guest(app.agents, "visitor", owner="guest")
+        helper = app.agents.create("helper")
         app.agents.create("mobe-user", capabilities={"template": "user"})
         app.agents.create("jev-bot", preferred_harness="jev")
         app.agents.create("dormant-bot", preferred_harness="claude")
@@ -374,7 +372,7 @@ def rich_application(
             InboxMessage(
                 message_id="msg-jev-2",
                 conversation_id="conv-1",
-                sender=visitor.uri,
+                sender=helper.uri,
                 recipient="jev-bot",
                 payload=b"second",
                 intent="chat",

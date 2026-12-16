@@ -1,7 +1,5 @@
 """The actual daemon composition publishes native homes through real preparers."""
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import time
 
 import pytest
@@ -108,15 +106,15 @@ def test_headless_pi_uses_agent_home_and_distinct_member_channels(tmp_path, monk
         _close_application(app)
 
 
-@pytest.mark.parametrize("harness,headless,member,pinned", [
-    ("pi", True, "worker", None),
-    ("pi", True, "second", "guest"),
-    ("claude", False, "second", None),
-    ("codex", False, "second", "guest"),
-    ("pi", False, "second", None),
-    ("codex", True, "second", None),
+@pytest.mark.parametrize("harness,headless,member", [
+    ("pi", True, "worker"),
+    ("pi", True, "second"),
+    ("claude", False, "second"),
+    ("codex", False, "second"),
+    ("pi", False, "second"),
+    ("codex", True, "second"),
 ])
-def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness, headless, member, pinned):
+def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness, headless, member):
     from mobe.core.runtime import harness as runtime
     from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
     from tests.daemon.application.composition.composition.test_final_composition_lifecycle import (
@@ -140,10 +138,7 @@ def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness,
     )
     try:
         app._start_runtime()
-        agent = (
-            seed_legacy_guest(app.agents, "worker", owner=pinned)
-            if pinned else app.agents.create("worker")
-        )
+        agent = app.agents.create("worker")
         domains = app._agent_session_domains.agent
         calls = []
         original_prepare = domains.prepare_runtime_context
@@ -153,11 +148,11 @@ def test_worker_channel_preserves_home_and_route(tmp_path, monkeypatch, harness,
             return original_prepare(address, *args, **kwargs)
 
         monkeypatch.setattr(domains, "prepare_runtime_context", observe)
-        spec = HarnessLaunchSpec(harness, "worker", headless, member=member, pinned_owner=pinned)
+        spec = HarnessLaunchSpec(harness, "worker", headless, member=member)
         channel = factories[0](spec)
         assert calls == [agent.uri]
         expected = agent.uri if member == "worker" else canonical_agent_uri(
-            pinned or app.owner, app.node_id, member_actor_uri(agent.actor, member)
+            app.owner, app.node_id, member_actor_uri(agent.actor, member)
         )
         assert channel.actor == expected
     finally:

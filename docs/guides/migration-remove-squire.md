@@ -145,9 +145,7 @@
   其余档案字段不变（随 S3c 处理）。`mobe agent tiers probe --json` 回执中的 `profile` 对象随之
   不再包含这两个键。
 - 会话不再使用 owner 档案的旧绑定。原有记录保留在旧会话下。
-- agents 库 `hostedBy` 取值 `squire-container`：Agent 实体与新建库的 CHECK 均不再接受。旧库中仍有
-  该值的行会让注册表读取以 `invalid hosting authority: 'squire-container'` 失败（daemon 无法正常使用
-  该库）。`host-invite` 不变。
+- 旧代持授权（包括 `squire-container` 和 `host-invite`）已退役。带有此类标记的行不参与本机 Agent 列表，也不能作为本机身份重新使用。
 - org-context 成员字段 `squire`：不再是 schema 字段，不再校验、不再有含义；文档中已有的值原样保留。
 - 内部：owner 转发兜底（`owner_requester_addresses`、`_owner_alert_notifier`、
   `_notify_owner_of_diverted`）、跨 owner 投递对 receivers 记录的读取（只剩档案的
@@ -159,15 +157,9 @@
 1. 执行者：agent。停止 daemon，整体备份 `MOBE_HOME`（例如
    `tar -czf mobe-home-before-s3a.tgz -C "$(dirname "$MOBE_HOME")" "$(basename "$MOBE_HOME")"`）。
    以下任一步出错时，停止 daemon 并用这份备份整体恢复。
-2. 执行者：agent。在启动新版本之前盘点 agents 库：
-   `sqlite3 "$MOBE_HOME/state/agents.sqlite3" "SELECT actor, uri FROM agents WHERE hosted_by = 'squire-container';"`。
-   没有输出就跳过本步；报 `no such column: hosted_by` 的旧库不可能有这类行，同样跳过。有输出时，和用户确认每一行是否保留：
-   - 保留：执行 `sqlite3 "$MOBE_HOME/state/agents.sqlite3" "UPDATE agents SET hosted_by = NULL WHERE hosted_by = 'squire-container';"`，
-     这些行成为普通（非代持）agent 记录；该修复由测试固定，其他行不受影响。
-   - 不保留：先执行上面的修复让库可读，启动后再用 `mobe agent destroy <actor>` 删除。
-   修复必须在新版本首次启动前做：`hosted_by` 约束里还没有 `host-invite` 的旧库（或
-   `entity_token` 可为空的更旧的库）会在打开时重建表，重建以 `CHECK constraint failed` 拒绝这类行并
-   回滚，库文件不变；做完上面的修复再启动即可。核对：再次执行盘点查询应无输出，`mobe agent list --json` 正常返回。
+2. 在离线备份上检查旧代持标记。`agents` 表含有 `hosted_by` 列时，用
+   `SELECT actor, hosted_by FROM agents WHERE hosted_by IS NOT NULL` 盘点。
+   保留原始记录，不要清空标记或把他人身份改成本机身份。旧记录仍占用原名。
 3. 执行者：agent。盘点 `users.json` 中不再生效的键：
    `jq '.users[] | {ownerKey, squireChannel, threadBindings}' "$MOBE_HOME/state/users.json"`。
    上述值已失效。不要编辑旧档案来配置路由。平台副本见[推送指南](migration-im-push-by-agent-binding.md)。

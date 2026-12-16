@@ -10,15 +10,10 @@ Daemon service actors (not squire, an ordinary agent since Allen's
 2026-11-06 ruling), unregistered claimed identities and bare-name input keep
 working.
 
-S9 layer F, 2026-12-09: interactive session rows are gone, so a session row is
-no longer a claim source.  The two tests that claimed a name through a
-patched ``read_sessions`` are retired; an unclaimed hosted-owner name stays
-covered by ``test_hosted_owner_unclaimed_name_is_unresolved``.
+A different owner on the same node cannot borrow a local agent's address.
 """
 
 from __future__ import annotations
-
-from tests.support.identity.incarnations import seed_legacy_guest
 
 from types import SimpleNamespace
 
@@ -86,6 +81,7 @@ def test_unknown_id_is_unresolved_and_fatal(flipped) -> None:
 
     assert error.code == "TARGET_UNRESOLVED"
     assert error.data == {"target": name_uri(UNKNOWN_ID)}
+    assert flipped._local_recipient_claimed(name_uri(UNKNOWN_ID)) is False
 
 
 def test_unclaimed_name_is_unresolved_and_fatal(flipped) -> None:
@@ -95,6 +91,7 @@ def test_unclaimed_name_is_unresolved_and_fatal(flipped) -> None:
 
     assert error.code == "TARGET_UNRESOLVED"
     assert error.data == {"target": name_uri("ghost")}
+    assert flipped._local_recipient_claimed(name_uri("ghost")) is False
     assert flipped._inbox.outbox_count() == outbox_before
 
 
@@ -243,68 +240,6 @@ def test_switch_off_keeps_the_legacy_queue_and_name_delivery(app) -> None:
     assert unknown["code"] == "TARGET_UNRESOLVED"
 
 
-GUEST = "guest"
-
-
-def _guest_uri(segment: str) -> str:
-    return canonical_agent_uri(GUEST, NODE, segment)
-
-
-def _hosted(flipped: DaemonApplication):
-    return seed_legacy_guest(flipped.agents, "visitor", owner=GUEST)
-
-
-def _boundary_refusal(app: DaemonApplication, target: str) -> DaemonRequestError:
-    with pytest.raises(DaemonRequestError) as failure:
-        app._refuse_undeliverable_local_target(target)  # type: ignore[attr-defined]
-    return failure.value
-
-
-def test_hosted_owner_unclaimed_name_is_unresolved(flipped) -> None:
-    _hosted(flipped)
-
-    error = _boundary_refusal(flipped, _guest_uri("ghost"))
-
-    assert error.code == "TARGET_UNRESOLVED"
-    assert error.data == {"target": _guest_uri("ghost")}
-    assert flipped._local_recipient_claimed(_guest_uri("ghost")) is False
-
-
-def test_hosted_owner_unknown_id_is_unresolved(flipped) -> None:
-    _hosted(flipped)
-
-    error = _boundary_refusal(flipped, _guest_uri(UNKNOWN_ID))
-
-    assert error.code == "TARGET_UNRESOLVED"
-    assert flipped._local_recipient_claimed(_guest_uri(UNKNOWN_ID)) is False
-
-
-def test_hosted_owner_name_is_retired_and_its_id_is_claimed(flipped) -> None:
-    visitor = _hosted(flipped)
-    assert visitor.uri == _guest_uri(visitor.agent_id)
-
-    error = _boundary_refusal(flipped, _guest_uri("visitor"))
-
-    assert error.code == "AGENT_ADDRESS_RETIRED"
-    assert error.data == {
-        "target": _guest_uri("visitor"),
-        "address": visitor.uri,
-        "agentId": visitor.agent_id,
-    }
-    flipped._refuse_undeliverable_local_target(visitor.uri)  # type: ignore[attr-defined]
-    assert flipped._local_recipient_claimed(visitor.uri) is True
-    assert flipped._local_recipient_claimed(_guest_uri("visitor")) is False
-
-
-def test_own_owner_name_of_a_hosted_actor_is_not_claimed(flipped) -> None:
-    _hosted(flipped)
-
-    error = _boundary_refusal(flipped, name_uri("visitor"))
-
-    assert error.code == "TARGET_UNRESOLVED"
-    assert flipped._local_recipient_claimed(name_uri("visitor")) is False
-
-
 def test_a_destroyed_agents_name_is_an_ordinary_unregistered_name(
     flipped,
 ) -> None:
@@ -338,29 +273,14 @@ def test_a_live_agent_does_not_claim_its_actor_name_uri(flipped) -> None:
     assert flipped._consumer_read_keys(worker.uri) == (worker.uri,)
 
 
-def test_destroyed_hosted_owner_dead_id_is_forwarded_not_refused_locally(
-    flipped,
-) -> None:
-    """Accepted 2026-11-19: once a hosted owner's last agent is destroyed,
-    nothing on this node records that owner, so its addresses are foreign
-    again: the dead ``a.<id>`` is neither refused nor claimed here and goes
-    to the forwarding path, where it fails to resolve elsewhere."""
-
-    visitor = _hosted(flipped)
-    assert flipped.agents.destroy(visitor.agent_id)
-    assert not any(agent.owner == GUEST for agent in flipped.agents.list())
-
-    for target in (visitor.uri, _guest_uri("visitor"), _guest_uri("ghost")):
-        assert flipped._local_address(target) is None  # type: ignore[attr-defined]
-        flipped._refuse_undeliverable_local_target(target)  # type: ignore[attr-defined]
-        assert flipped._local_recipient_claimed(target) is True
-
-
 def test_an_owner_nothing_on_this_node_records_stays_foreign(flipped) -> None:
-    stranger = canonical_agent_uri("stranger", NODE, "ghost")
-
-    flipped._refuse_undeliverable_local_target(stranger)  # type: ignore[attr-defined]
-    assert flipped._local_recipient_claimed(stranger) is True
+    worker = flipped.agents.require("worker")
+    for segment in ("ghost", UNKNOWN_ID, worker.actor, worker.agent_id):
+        target = canonical_agent_uri("stranger", NODE, segment)
+        assert flipped.agents.get(target) is None
+        assert flipped._local_address(target) is None
+        flipped._refuse_undeliverable_local_target(target)
+        assert flipped._local_recipient_claimed(target) is True
 
 
 def _send_as(app: DaemonApplication, caller: dict[str, str]) -> dict:
