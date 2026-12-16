@@ -499,11 +499,16 @@ def write_private_file_atomic(
     path: Path, data: bytes, *, mode: int = 0o600, exclusive: bool = False,
     before_publish: Callable[[os.stat_result], None] | None = None,
     create_parent: bool = True,
+    parent_mode: int | None = 0o700,
 ) -> os.stat_result:
-    """Publish atomically; with create_parent=False, only validate the directory."""
+    """Publish privately, optionally preserving an already provisioned parent.
+
+    A parent mode of None retains the owner, type, reparse and ACL checks
+    without requiring an exact POSIX directory mode.
+    """
 
     path = Path(path).absolute()
-    secure_private_directory(path.parent, create=create_parent)
+    secure_private_directory(path.parent, create=create_parent, mode=parent_mode)
     _validate_ancestry(path)
     if exclusive and path.exists():
         raise FileExistsError(path)
