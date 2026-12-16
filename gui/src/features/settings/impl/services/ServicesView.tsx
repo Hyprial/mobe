@@ -14,6 +14,10 @@ interface ServicesProps extends ServicesController {
   onBack?: () => void;
 }
 
+export function canOpenServices(canCall: (method: string) => boolean): boolean {
+  return canCall('user.provider.list') || canCall('org.list') || canCall('service.grants') || canCall('network.exposures');
+}
+
 function GatewaySummary({ api }: { api: ProviderAccountsApi }) {
   const { model, actions } = useProviderKeysController(api);
   if (model.gateway === 'loading') return <p role="status">正在读取模型服务商…</p>;

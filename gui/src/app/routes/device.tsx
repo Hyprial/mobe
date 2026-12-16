@@ -56,6 +56,7 @@ import {
   DevicesPopoverView,
   DiagnosticsView,
   UpdatesView,
+  canOpenServices,
   createDaemonProxyApi,
   createDeviceApis,
   useCurrentDeviceMatch,
@@ -95,9 +96,10 @@ const SECTION_TITLES: Readonly<Record<DeviceSectionLink, string>> = {
   updates: '服务更新与迁移记录',
 };
 
-function sectionsOf(ctx: Ctx, ports: DevicePorts): Record<DeviceSectionLink, boolean> {
+function sectionsOf(ctx: Ctx, ports: DevicePorts): Record<DeviceSectionLink | 'services', boolean> {
   const device = ports.device;
   return {
+    services: ctx.authenticated && canOpenServices(ctx.canCall),
     'provider-keys': Boolean(ports.providers),
     platforms: ctx.canCall('adapter.list'),
     diagnostics: Boolean(device.diagnostic || device.logs),
@@ -174,14 +176,12 @@ function ServicePage({ ctx, ports, route }: { ctx: Ctx; ports: DevicePorts; rout
 function DevicePageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: DeviceRoute }) {
   const ports = ctx.ports;
   const section = route.section;
-  const wanted = ports && section && section !== 'services' && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
+  const wanted = ports && section && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null;
   const match = useCurrentDeviceMatch(ports?.device, wanted ? route.deviceId ?? null : null);
   if (!ports) return null;
-  if (section === 'services' && !route.deviceId) {
-    return <ServicePage ctx={ctx} ports={ports} route={route} />;
-  }
   if (wanted && match === 'reading') return null;
   const open = match === 'current' ? wanted : null;
+  if (open === 'services') return <ServicePage ctx={ctx} ports={ports} route={route} />;
   if (!open) return <DeviceOverview key={route.deviceId ?? 'current'} ctx={ctx} ports={ports} route={route} />;
   return (
     <ShellPage title={SECTION_TITLES[open]} onBack={() => ctx.shell.navigate(deviceRoute(null))} backLabel="返回设备页"

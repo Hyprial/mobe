@@ -62,7 +62,7 @@ import { ToastHost } from '../../components/ToastHost';
 import '../../components/notification.css';
 import { useAccountSettings } from '../../features/account';
 import { OrgDomainProvider, UNWIRED_SOURCE, useOrgDomain } from '../../features/org';
-import { createDaemonProxyApi } from '../../features/settings';
+import { canOpenServices, createDaemonProxyApi } from '../../features/settings';
 import {
   backToChatRoute,
   INITIAL_SHELL_STATE,
@@ -404,7 +404,7 @@ function ShellBody({
                 onLogout: authenticated && hasPopover('logout-confirm') ? () => openPopover('logout-confirm') : undefined,
               }}
               feed={{ shown: can('feed'), current: route.page === 'feed', unread: feedUnread, onOpen: go({ page: 'feed' }) }}
-              services={can('device') && authenticated ? {
+              services={can('device') && authenticated && canOpenServices(canCall) ? {
                 current: route.page === 'device' && route.section === 'services',
                 onOpen: go({ page: 'device', section: 'services' }),
               } : undefined}
