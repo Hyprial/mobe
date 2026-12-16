@@ -26,6 +26,7 @@ export interface ContactRow {
   readonly subtitle: string;
   readonly avatarKey: AvatarKey;
   readonly panel: ObjectPanelSubject;
+  readonly remote?: { readonly owner: string; readonly device: string };
   readonly messageTarget: string | null | undefined;
 }
 
@@ -85,6 +86,10 @@ function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
         .join(' · '),
       avatarKey: avatarKey({ kind: 'agent', agentId }),
       panel: { kind: 'agent', agentId },
+      ...(view.remote ? { remote: {
+        owner: view.ownerLabel.replace(/^user:/, '') || CONTACTS_UNKNOWN,
+        device: view.host || CONTACTS_UNKNOWN,
+      } } : {}),
       messageTarget: input.targets.get(agentId) ?? null,
     };
   });
