@@ -21,12 +21,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import stat
 import subprocess
 import tempfile
 import threading
 import time
-import types
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -37,7 +35,8 @@ from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 
 from mobe.kernel import (
-    WorkerBinding, connect_local_ipc, listen_local_ipc, private_metadata_violation,
+    WorkerBinding, connect_local_ipc, is_directory_link, link_directory,
+    listen_local_ipc, private_metadata_violation,
 )
 from mobe.core.app.application import DaemonApplication
 from mobe.kernel import HarnessLaunchSpec
@@ -407,7 +406,7 @@ def test_python_and_typescript_clients_use_same_socket(isolated, monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     parsed = json.loads(result.stdout)
-    assert parsed["socket"] == str(relay.socket_path)
+    assert Path(parsed["socket"]) == relay.socket_path
     assert parsed["result"]["actor"] == binding.actor
 
 
@@ -489,7 +488,7 @@ def test_existing_paths_permissions_and_no_unrelated_cleanup(isolated):
     existing.mkdir()
     for path in (existing, root / "link"):
         if path.name == "link":
-            path.symlink_to(existing, target_is_directory=True)
+            link_directory(existing, path)
         with pytest.raises(FileExistsError):
             BoundWorkerRelay(
                 directory=path, daemon_socket=relay.daemon_socket, binding=binding
@@ -598,13 +597,30 @@ def test_listen_and_forward_go_through_the_ipc_seam(isolated):
     assert recorder.connects == [seam_relay.socket_path, app.socket_path]
 
 
-def test_close_never_unlinks_a_socket_the_relay_did_not_bind(isolated):
-    """The recorded (st_dev, st_ino) gates the close-time unlink."""
+def test_start_preserves_an_endpoint_created_after_the_relay_directory(isolated, monkeypatch):
+    import mobe.core.runtime.harness.turn_delivery.channel.worker_relay as module
 
+    root, app, _, binding = isolated
+    relay = BoundWorkerRelay(
+        directory=root / "occupied", daemon_socket=app.socket_path, binding=binding,
+    )
+
+    def reserve_endpoint(endpoint, **kwargs):
+        endpoint.write_text("keep", encoding="utf-8")
+        return listen_local_ipc(endpoint, **kwargs)
+
+    monkeypatch.setattr(module, "listen_local_ipc", reserve_endpoint)
+    with pytest.raises(OSError):
+        with relay:
+            pass
+    assert relay.socket_path.read_text(encoding="utf-8") == "keep"
+
+
+def test_close_never_unlinks_a_socket_the_relay_did_not_bind(isolated):
+    """Preserve the endpoint published by a different listener."""
     _, _, relay, _ = isolated
-    info = relay.socket_path.lstat()
-    assert relay._socket_identity == (info.st_dev, info.st_ino)
-    relay.socket_path.unlink()
+    original = relay.socket_path.with_name("original.sock")
+    relay.socket_path.rename(original)
     replacement = listen_local_ipc(relay.socket_path, backlog=1)
     try:
         relay.close()
@@ -612,6 +628,37 @@ def test_close_never_unlinks_a_socket_the_relay_did_not_bind(isolated):
     finally:
         replacement.close()
         relay.socket_path.unlink(missing_ok=True)
+
+
+def test_close_preserves_a_regular_file_at_the_endpoint_path(isolated):
+    _, _, relay, _ = isolated
+    relay.socket_path.rename(relay.socket_path.with_name("original.sock"))
+    relay.socket_path.write_text("replacement", encoding="utf-8")
+    relay.close()
+    assert relay.socket_path.read_text(encoding="utf-8") == "replacement"
+
+
+def test_repeated_close_preserves_a_new_directory_and_endpoint(isolated):
+    _, _, relay, _ = isolated
+    relay.close()
+    assert not relay.directory.exists()
+    relay.directory.mkdir()
+    relay.close()
+    assert relay.directory.is_dir()
+    relay.socket_path.write_text("replacement", encoding="utf-8")
+    relay.close()
+    assert relay.socket_path.read_text(encoding="utf-8") == "replacement"
+
+
+def test_close_preserves_an_endpoint_replaced_with_a_directory_link(isolated):
+    root, _, relay, _ = isolated
+    target = root / "target"
+    target.mkdir()
+    relay.socket_path.unlink()
+    link_directory(target, relay.socket_path)
+    relay.close()
+    assert is_directory_link(relay.socket_path)
+    assert target.is_dir()
 
 
 def test_close_does_not_unlink_a_rebind_that_reuses_the_freed_inode(
@@ -625,37 +672,37 @@ def test_close_does_not_unlink_a_rebind_that_reuses_the_freed_inode(
 
     _, _, relay, _ = isolated
     server = relay._server
-    recorded = relay._socket_identity
+    listener = server._listener
+    recorded = relay.socket_path.lstat()
     replacement = None
 
     class RebindWhenListenerCloses:
         def __getattr__(self, name):
-            return getattr(server, name)
+            return getattr(listener, name)
 
         def close(self):
             nonlocal replacement
-            server.close()
-            relay.socket_path.unlink(missing_ok=True)
+            listener.close()
             replacement = listen_local_ipc(relay.socket_path, backlog=1)
 
     real_lstat = Path.lstat
 
     def lstat_reusing_freed_inode(path):
         info = real_lstat(path)
-        if path != relay.socket_path or not stat.S_ISSOCK(info.st_mode):
-            return info
-        return types.SimpleNamespace(
-            st_mode=info.st_mode, st_dev=recorded[0], st_ino=recorded[1]
-        )
+        if path == relay.socket_path and replacement is not None:
+            return recorded
+        return info
 
-    relay._server = RebindWhenListenerCloses()
-    monkeypatch.setattr(Path, "lstat", lstat_reusing_freed_inode)
     try:
+        with monkeypatch.context() as patch:
+            patch.setattr(server, "_listener", RebindWhenListenerCloses())
+            patch.setattr(Path, "lstat", lstat_reusing_freed_inode)
+            relay.close()
+            assert replacement is not None
+            assert relay.socket_path.exists()
         relay.close()
         assert relay.socket_path.exists()
     finally:
-        monkeypatch.undo()
-        relay._server = server
         if replacement is not None:
             replacement.close()
         relay.socket_path.unlink(missing_ok=True)
