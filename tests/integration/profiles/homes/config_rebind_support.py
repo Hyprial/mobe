@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import ClassVar
 
 from mobe.core.app.application import DaemonApplication
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, harden_private_path
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
@@ -90,18 +90,20 @@ def close_application(app: DaemonApplication) -> None:
 
 
 def private_tree(root: Path, files: dict[str, bytes]) -> Path:
-    """Create a mode-0700 staging tree whose files are all mode 0600."""
+    """Create staging entries with the host's account-private metadata."""
 
     root.mkdir(mode=0o700)
+    harden_private_path(root, mode=0o700)
+    directories = {root}
     for relative, body in files.items():
         target = root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        for parent in (target.parent, *target.parent.parents):
-            if parent == root.parent:
-                break
-            parent.chmod(0o700)
+        for parent in reversed(target.parents):
+            if parent.is_relative_to(root) and parent not in directories:
+                parent.mkdir(mode=0o700)
+                harden_private_path(parent, mode=0o700)
+                directories.add(parent)
         target.write_bytes(body)
-        target.chmod(0o600)
+        harden_private_path(target, mode=0o600)
     return root
 
 

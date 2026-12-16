@@ -103,16 +103,26 @@ def validate_private_tree(source: Path) -> dict[str, object]:
     }
 
 
-def tree_snapshot(root: Path) -> dict[str, object]:
+def tree_snapshot(root: Path, *, require_private: bool = False) -> dict[str, object]:
     root_info = root.lstat()
     if _linked(root_info) or not stat.S_ISDIR(root_info.st_mode):
         raise ConfigRebindError(
             ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
             "configuration tree root must be a real directory",
         )
+    if require_private:
+        _validate_owner_mode(root, root_info, directory=True)
     root_mode = stat.S_IMODE(root_info.st_mode)
     entries: list[dict[str, object]] = []
     for relative, info, kind in _tree_entries(root):
+        path = root / relative
+        if require_private:
+            if kind == "file" and info.st_nlink != 1:
+                raise ConfigRebindError(
+                    ipc_errors.AGENT_CONFIG_REBIND_SYMLINK,
+                    f"configuration copy contains a hard-linked file: {relative.as_posix()}",
+                )
+            _validate_owner_mode(path, info, directory=kind == "directory")
         entry: dict[str, object] = {
             "path": relative.as_posix(),
             "kind": kind,
@@ -121,7 +131,7 @@ def tree_snapshot(root: Path) -> dict[str, object]:
         if kind == "file":
             entry.update(
                 size=info.st_size,
-                sha256=hashlib.sha256((root / relative).read_bytes()).hexdigest(),
+                sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
             )
         entries.append(entry)
     entries.sort(key=lambda entry: str(entry["path"]))
@@ -179,18 +189,82 @@ def _harden_copy(source: Path, destination: Path, mode: int) -> None:
         shutil.copymode(source, destination, follow_symlinks=False)
 
 
-def same_tree(root: Path, expected: object) -> bool:
-    if not root.is_dir() or not isinstance(expected, dict):
+def same_tree(root: Path, expected: object, *, require_private: bool = False) -> bool:
+    if not isinstance(expected, dict):
         return False
     try:
-        return tree_snapshot(root) == expected
+        return tree_snapshot(root, require_private=require_private) == expected
     except (OSError, ConfigRebindError):
         return False
 
 
 def remove_tree(root: Path) -> None:
-    if root.exists():
-        shutil.rmtree(root)
+    """Remove a managed copy, including read-only files that cannot be unlinked."""
+
+    def retry_readonly_unlink(function, name: str, error: BaseException) -> None:
+        if function is not os.unlink or not isinstance(error, PermissionError):
+            raise error
+        path = Path(name)
+        if not _private_copy_location(root, path):
+            raise error
+        info = path.lstat()
+        if (
+            not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_READONLY
+            or not _owned_single_link_file(path, info)
+        ):
+            raise error
+        mode = stat.S_IMODE(info.st_mode)
+        follow_symlinks = os.chmod not in os.supports_follow_symlinks
+        path.chmod(mode | stat.S_IWUSR, follow_symlinks=follow_symlinks)
+        try:
+            function(name)
+        except OSError:
+            if _private_copy_location(root, path):
+                current = path.lstat()
+                if os.path.samestat(info, current) and _owned_single_link_file(path, current):
+                    path.chmod(mode, follow_symlinks=follow_symlinks)
+            raise
+
+    try:
+        try:
+            info = root.lstat()
+        except FileNotFoundError:
+            return
+        if _entry_kind(info, str(root)) != "directory":
+            raise NotADirectoryError(str(root))
+        for _entry in _tree_entries(root):
+            pass
+        shutil.rmtree(root, onexc=retry_readonly_unlink)
+    except (OSError, ConfigRebindError) as error:
+        raise ConfigRebindError(
+            ipc_errors.AGENT_CONFIG_REBIND_CLEANUP_FAILED,
+            f"cannot remove the configuration copy {root}: {error}",
+        ) from error
+
+
+def _private_copy_location(root: Path, path: Path) -> bool:
+    if root not in path.parents or ".." in path.relative_to(root).parts:
+        return False
+    for parent in path.parents:
+        info = parent.lstat()
+        if (
+            _linked(info)
+            or not stat.S_ISDIR(info.st_mode)
+            or private_metadata_violation(parent, info, mode=None) is not None
+        ):
+            return False
+        if parent == root:
+            return True
+    return False
+
+
+def _owned_single_link_file(path: Path, info: os.stat_result) -> bool:
+    return (
+        not _linked(info)
+        and stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and private_metadata_violation(path, info, mode=None) is None
+    )
 
 
 def _linked(info: os.stat_result) -> bool:
