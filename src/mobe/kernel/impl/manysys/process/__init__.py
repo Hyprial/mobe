@@ -25,6 +25,7 @@ from mobe.kernel.impl.manysys.process.owned_process import (
     process_cpu_sample,
     process_exited_unreaped,
     process_parent_pid,
+    sample_process_table,
     scoped_process_birth_marker,
     terminate_fenced_process,
 )
@@ -91,6 +92,7 @@ __all__ = [
     "process_cpu_sample",
     "process_exited_unreaped",
     "process_parent_pid",
+    "sample_process_table",
     "scoped_process_birth_marker",
     "spawn_detached_daemon",
     "spawn_kwargs",
