@@ -6,6 +6,8 @@ from uuid import uuid4
 import pytest
 
 from mobe.identity import TailnetCredentialError, TransportCredentialError
+from mobe.kernel import mkdir_private_directory, posix_metadata_enforced, private_metadata_violation
+from tests.support.windows_suite.private_paths import make_nonprivate
 from . import Context, inventory, stage, targets
 
 
@@ -20,6 +22,44 @@ def denied_without_mutation(w, h, home):
     assert isinstance(error, (TailnetCredentialError, TransportCredentialError))
     assert error.__context__ is None
     assert error.__cause__ is None
+    return error
+
+
+def test_discard_refuses_nonprivate_home_without_deleting(tmp_path, monkeypatch):
+    from mobe.core.edge.services.tailnet.credentials import staging
+
+    w = Context(tmp_path).workflow()
+    h = stage(w)
+    if posix_metadata_enforced():
+        def refuse_home(path, metadata, *, mode):
+            if path == tmp_path:
+                assert mode is None
+                return "unsafe-acl"
+            return private_metadata_violation(path, metadata, mode=mode)
+
+        monkeypatch.setattr(staging, "private_metadata_violation", refuse_home, raising=False)
+    else:
+        make_nonprivate(tmp_path)
+    assert denied_without_mutation(w, h, tmp_path).code == "TRANSPORT_STORAGE_UNSAFE"
+
+
+def test_discard_accepts_existing_owned_home_with_portable_privacy(tmp_path):
+    home = tmp_path / "home"
+    if posix_metadata_enforced():
+        directory = tmp_path / "directory"
+        directory.mkdir()
+        alias = tmp_path / "alias"
+        alias.symlink_to(directory, target_is_directory=True)
+        home = alias / "home"
+    mkdir_private_directory(home)
+    w = Context(home).workflow()
+    h = stage(w)
+    key, enrollment = targets(home, w, h)
+    if posix_metadata_enforced():
+        home.chmod(0o750)
+    assert w.discard_staged(h, confirmed=True)["phase"] == "DISCARDED"
+    assert not key.exists()
+    assert not enrollment.exists()
 
 
 @pytest.mark.parametrize(
