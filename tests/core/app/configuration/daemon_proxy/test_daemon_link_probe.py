@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from functools import partialmethod
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import ipaddress
@@ -59,6 +60,12 @@ def _patch(mp, respond=lambda _, req: _ok(req), *, resolver=lambda _h: (), timeo
     mp.setattr(probe, "_local_addresses", resolver)
     mp.setattr(DaemonProxyHandler, "do_open", dial)
     if timeout is not None:
+        verified_context = ssl.create_default_context()
+        mp.setattr(
+            DaemonProxyHandler,
+            "__init__",
+            partialmethod(DaemonProxyHandler.__init__, context=verified_context),
+        )
         mp.setattr(probe, "PROBE_TIMEOUT_SECONDS", timeout)
 
 
