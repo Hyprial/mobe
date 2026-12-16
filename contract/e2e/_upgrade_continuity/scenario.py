@@ -94,6 +94,15 @@
 #   its fences, so the object under test no longer exists; BLOCKED would
 #   misstate that.  S10's acceptance checks the replacement: after the
 #   upgrade the daemon-managed Claude member terminal starts.
+# - KP-428 followup (2026-12-16): legacy Git tag resolution stays ONLY on the
+#   pre-cutover v0.5.5.5 side (initial install and v0.5.5.5 -> candidate
+#   cutover).  Post-cutover candidate track checks build a candidate wheel from
+#   the clean seed, serve it over a loopback MOBE_DL_BASE channel, install it
+#   via install.sh into the isolated XDG_CONFIG_HOME/UV_TOOL_DIR, verify the
+#   schema-1 install.json receipt and SHA-256 digest, check daemon upgrade
+#   status and daemon-quiet stable no-op, switch to unpublished nightly via
+#   mobe config set updateTrack, verify UPGRADE_CHECK_FAILED without fallback,
+#   and restore stable.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -111,13 +120,12 @@ def main(_entry: dict[str, Any], /):
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--channel-client":
         return _entry['channel_client_mode'](_entry['sys'].argv[2:])
 
-    uv = None
-    git = None
     from shutil import which
-    uv, git = which("uv"), which("git")
+    uv, git, curl = which("uv"), which("git"), which("curl")
     report = _entry['Report']()
-    if uv is None or git is None:
-        report.add("FAIL", "prerequisites", f"missing {'uv' if uv is None else 'git'}")
+    missing = [name for name, path in (("uv", uv), ("git", git), ("curl", curl)) if path is None]
+    if missing:
+        report.add("FAIL", "prerequisites", f"missing {', '.join(missing)}")
         return report.exit_code()
 
     with _entry['tempfile'].TemporaryDirectory(
@@ -131,13 +139,16 @@ def main(_entry: dict[str, Any], /):
         bin_dir = root / "ub"
         cache_dir = root / "uc"
         uv_home = root / "uh"
-        for directory in (home, state, tool_dir, bin_dir, cache_dir, uv_home):
+        xdg_config_home = uv_home / ".config"
+        for directory in (home, state, tool_dir, bin_dir, cache_dir, uv_home, xdg_config_home):
             directory.mkdir(parents=True, exist_ok=True)
 
         host_env = dict(_entry['os'].environ)
         env = dict(_entry['os'].environ)
         env.update({
             "HOME": str(uv_home),
+            "XDG_CONFIG_HOME": str(xdg_config_home),
+            "UV_NO_CONFIG": "1",
             "UV_TOOL_DIR": str(tool_dir),
             "UV_TOOL_BIN_DIR": str(bin_dir),
             "UV_CACHE_DIR": str(cache_dir),
@@ -189,7 +200,13 @@ def main(_entry: dict[str, Any], /):
         # PYTHONPATH too: it outranks site-packages, so an inherited one makes
         # the INSTALLED old daemon import the candidate's source and the run
         # tests the candidate against itself (it happened, silently).
-        for leak in ("MOBE_ZENOH_CONNECT", "HARNESS_SOCKET_PATH", "PYTHONPATH"):
+        for leak in (
+            "MOBE_ZENOH_CONNECT",
+            "HARNESS_SOCKET_PATH",
+            "PYTHONPATH",
+            "MOBE_DL_BASE",
+            "MOBE_TRACK",
+        ):
             env.pop(leak, None)
         # The old build predates MOBE_NETWORK_ISOLATED: judged on the exact
         # dict its daemon is launched from.
@@ -571,69 +588,22 @@ def main(_entry: dict[str, Any], /):
                 "three original public agent ids retained; current entity addresses resolved independently",
             )
 
-            # --- track resolution touchpoints on the upgraded deployment -- #
-            # Three-track channels (task 25): an explicit settings.json
-            # updateTrack resolves the movable tag of the same name.  The
-            # no-op here must NOT restart the daemon (epoch must survive),
-            # and a missing track tag must fail loud without falling back
-            # to the highest version tag.
-            _entry['run']("git", "tag", "-f", "stable", upgraded_commit, env=env, cwd=seed)
-            _entry['run']("git", "push", "--force", "origin", "refs/tags/stable",
-                env=env, cwd=seed)
-            settings = home / "settings.json"
-            settings.write_text(
-                '{"version":1,"updateTrack":"stable"}\n', encoding="utf-8"
+            track_facts = _entry['verify_post_cutover_wheel_track'](
+                uv=uv,
+                seed=seed,
+                root=root,
+                tool_dir=tool_dir,
+                executable=executable,
+                env=env,
+                new_version=new_version,
+                new_epoch=new_epoch,
             )
-            track_noop = _entry['mobe'](
-                executable, ["daemon", "upgrade", "--json"], env
-            )
-            if (
-                track_noop.get("upgraded") is not False
-                or track_noop.get("track") != "stable"
-                or track_noop.get("resolvedTag") != "stable"
-                or track_noop.get("resolvedCommit") != upgraded_commit
-            ):
-                raise AssertionError(
-                    f"stable track did not resolve as a no-op: {track_noop}"
-                )
-            epoch_after_track_noop = str(
-                _entry['ps'](env)["daemon"].get("epoch")  # type: ignore[union-attr]
-            )
-            if epoch_after_track_noop != new_epoch:
-                raise AssertionError(
-                    "track no-op restarted the daemon: "
-                    f"{new_epoch} -> {epoch_after_track_noop}"
-                )
-            settings.write_text(
-                '{"version":1,"updateTrack":"nightly"}\n', encoding="utf-8"
-            )
-            antifallback = _entry['mobe'](
-                executable,
-                ["daemon", "upgrade", "--json"],
-                env,
-                exits=(1,),
-            )
-            if (
-                antifallback.get("code") != "UPGRADE_CHECK_FAILED"
-                or "'nightly'" not in str(antifallback.get("error"))
-            ):
-                raise AssertionError(
-                    f"missing track tag fell back or failed wrong: {antifallback}"
-                )
-            epoch_after_antifallback = str(
-                _entry['ps'](env)["daemon"].get("epoch")  # type: ignore[union-attr]
-            )
-            if epoch_after_antifallback != new_epoch:
-                raise AssertionError(
-                    "failed track probe disturbed the daemon: "
-                    f"{new_epoch} -> {epoch_after_antifallback}"
-                )
-            settings.unlink()
             report.add(
                 "PASS",
                 "track-resolution",
-                "stable track resolved as a daemon-quiet no-op; missing nightly "
-                "tag failed UPGRADE_CHECK_FAILED without fallback",
+                f"install.sh wheel track receipt+digest ({track_facts['sha256'][:12]}) "
+                "verified via local MOBE_DL_BASE; stable status/no-op stayed daemon-quiet; "
+                "missing nightly track failed UPGRADE_CHECK_FAILED without fallback",
             )
 
             if old_channel.poll() is not None:
