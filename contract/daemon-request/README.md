@@ -301,6 +301,28 @@ bound `user:u.<sub>`. History retains the original sender and recipient of
 each message, including messages recorded before binding. An operator reading
 history can therefore see both addresses in the same conversation.
 
+#### Agent Cell replies
+
+For a managed headless turn, the daemon authenticates the live member
+session and checks that the member is the current entry of the receiving
+Agent Cell. `message.reply` uses the registered Agent address to find and
+acknowledge the original and as the sender of the reply. Replacing the
+entry lets the new entry answer an earlier pending question in a conversation
+it is handling, with the same peer and conversation attribution. Local
+inbox arrival order excludes later messages outside the active turn. The
+original message fixes the return route. An unrelated message, another
+Cell's message or a displaced entry gets `MESSAGE_REPLY_UNAVAILABLE`
+without acknowledgement. The session fence still applies. This grants no
+additional inbox reads or standalone acknowledgement rights to the member.
+
+Conversation scope comes from the current turn of this Cell, entry and
+live worker session. Queued work and another process's pending results
+grant no access. Acknowledging one question does not end the turn. An
+already submitted direct reply can rejoin its deterministic receipt after
+the turn, subject to the current entry and command digest checks. Messages
+explicitly addressed to a member retain their separate recipient and
+cannot be claimed by a successor.
+
 #### Display-name recipients (before UC11)
 
 In older releases the machine's own registered user Agent and any machine's

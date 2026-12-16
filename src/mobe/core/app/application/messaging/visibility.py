@@ -548,18 +548,24 @@ class _VisibilityMixin:
             return agent.uri
         return canonical
 
+    def _harness_entry_member(self, agent) -> str | None:
+        from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
+
+        registry = getattr(self, "_cell_actor_registry", None)
+        if registry is None or agent.cell_id is None:
+            return None
+        return admitted_entry_member(agent.cell_id, registry.snapshot(agent.cell_id))
+
     def _harness_consumer_read_keys(self, name: str) -> tuple[str, ...]:
         """Dispatch only the registered Agent and its active, explicitly addressed entry."""
 
-        from mobe.core.app.composition.cell_delivery.headless import admitted_entry_member
         from mobe.core.runtime.harness import is_streaming_spec
 
         address = self._harness_inbox_address(name)
         agent = self.agents.get(name)
-        registry = getattr(self, "_cell_actor_registry", None)
-        if agent is None or agent.uri != address or registry is None:
+        if agent is None or agent.uri != address:
             return (address,)
-        entry = admitted_entry_member(agent.cell_id, registry.snapshot(agent.cell_id))
+        entry = self._harness_entry_member(agent)
         if entry is None or entry == address:
             return (address,)
         worker = self._current_worker_snapshot()
