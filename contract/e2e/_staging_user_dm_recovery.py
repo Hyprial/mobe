@@ -10,8 +10,12 @@ import hashlib
 import json
 import os
 import re
+import sys
 from datetime import datetime
 from pathlib import Path
+
+if (siblings := str(Path(__file__).resolve().parent)) not in sys.path:
+    sys.path.insert(0, siblings)
 
 import _org_network_membership_defaults as defaults
 import _org_network_membership_registry as registry

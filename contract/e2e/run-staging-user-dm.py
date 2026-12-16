@@ -21,7 +21,10 @@ from uuid import uuid4
 
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.daemon import NetworkProfile
-from mobe.kernel import RequestPortError, is_user_id_segment
+from mobe.kernel import RequestPortError, ipc_errors, is_user_id_segment
+
+if (siblings := str(Path(__file__).resolve().parent)) not in sys.path:
+    sys.path.insert(0, siblings)
 
 from _daemon_runner import IsolatedDaemon, free_tcp_endpoint, resolve_mobe, short_temp_root
 from _org_network_membership_auth import (
@@ -546,7 +549,7 @@ def main(argv=()):
             "AUTHORITY_UNREACHABLE", "RATE_LIMITED", "ORG_REGISTRY_UNAVAILABLE", "REQUEST_TIMEOUT",
             "LOGIN_FAILED", "LOGIN_TIMEOUT", "REGISTRY_AUTH_FAILED", "REGISTRY_API_FAILED",
             "MEMBERSHIP_SIDECAR_TIMEOUT", "DEFAULT_AUTHORITY_UNAVAILABLE", "TARGET_UNRESOLVED",
-            "SUBMIT_OUTCOME_UNKNOWN", "IPC_TIMEOUT", "TIMEOUT", "GUI_HOST_INVALID",
+            "SUBMIT_OUTCOME_UNKNOWN", ipc_errors.IPC_TIMEOUT, "TIMEOUT", "GUI_HOST_INVALID",
             "OVERALL_TIMEOUT", "TEARDOWN_OUTCOME_UNKNOWN", "REGISTRY_OUTCOME_UNKNOWN",
         ):
             evidence["code"] = code
