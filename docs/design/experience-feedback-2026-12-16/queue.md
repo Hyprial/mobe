@@ -1,23 +1,23 @@
 # 体验问题出方案顺序
 
 按陈瑞华最新要求，只处理负责人是陈瑞华的条目，或尚无负责人且明确属于体验问题的条目。
-每次只讨论 1 项。已有其他负责人的条目先跳过。
+本轮按授权连续开出方案 PR。已有其他负责人的条目先跳过。
 
 来源：[飞书反馈表](https://hyprial42.feishu.cn/wiki/HZu1w5ntYikA6ukqKxbc8M7knze?table=tbl1CKUX7OYffvSs&view=vewabC31wr)。
 以下优先级和负责人沿用 2026-12-16 读取记录；详情已与同号 GitHub Issue 核对。
 同级内顺序是建议。“—”表示飞书未填写负责人。
 
-## 可以开始出方案
+## 已开 WIP 文档 PR
 
-| 顺序 | 优先级 | 反馈 | 飞书负责人 | 需要写清的改法 |
-|---|---|---|---|---|
-| 1 | P2 | [#1 首次接入认证方式](https://github.com/Hyprial/mobe-feedback/issues/1) | 陈瑞华 | 复用认证方式候选，自动带入预设标识 |
-| 2 | P2 | [#2 创建 Agent 选择运行工具与模型](https://github.com/Hyprial/mobe-feedback/issues/2) | 陈瑞华 | 展示已接入的运行工具和可用模型 |
-| 3 | P2 | [#3 创建后最近会话与结果](https://github.com/Hyprial/mobe-feedback/issues/3) | 陈瑞华 | 创建结果、会话入口和失败提示 |
-| 4 | P2 | [#29 刷新后恢复草稿](https://github.com/Hyprial/mobe-feedback/issues/29) | — | 草稿保存范围与恢复方式 |
-| 5 | P2 | [#17 加入前显示组织名称](https://github.com/Hyprial/mobe-feedback/issues/17) | — | 加入前核对目标组织；先核对邀请预览能力 |
-| 6 | P2 | [#27 启用后显示运行结果](https://github.com/Hyprial/mobe-feedback/issues/27) | — | 等待、已运行和失败状态 |
-| 7 | P2 | [#30 从组织设置返回建群](https://github.com/Hyprial/mobe-feedback/issues/30) | — | 返回入口与已有草稿的恢复 |
+| 顺序 | 优先级 | 反馈 | 飞书负责人 | 方案内容 | WIP PR |
+|---|---|---|---|---|---|
+| 1 | P2 | [#1 首次接入认证方式](https://github.com/Hyprial/mobe-feedback/issues/1) | 陈瑞华 | 复用认证方式候选，自动带入预设标识 | [#1081](https://github.com/Hyprial/mobe/pull/1081) |
+| 2 | P2 | [#2 创建 Agent 选择运行工具与模型](https://github.com/Hyprial/mobe-feedback/issues/2) | 陈瑞华 | 展示已接入的运行工具和可用模型 | [#1083](https://github.com/Hyprial/mobe/pull/1083) |
+| 3 | P2 | [#3 创建后最近会话与结果](https://github.com/Hyprial/mobe-feedback/issues/3) | 陈瑞华 | 创建结果、会话入口和失败提示 | [#1084](https://github.com/Hyprial/mobe/pull/1084) |
+| 4 | P2 | [#29 刷新后恢复草稿](https://github.com/Hyprial/mobe-feedback/issues/29) | — | 草稿保存范围与恢复方式 | [#1085](https://github.com/Hyprial/mobe/pull/1085) |
+| 5 | P2 | [#17 加入前显示组织名称](https://github.com/Hyprial/mobe-feedback/issues/17) | — | 加入前核对目标组织；先核对邀请预览能力 | [#1086](https://github.com/Hyprial/mobe/pull/1086) |
+| 6 | P2 | [#27 启用后显示运行结果](https://github.com/Hyprial/mobe-feedback/issues/27) | — | 等待、已运行和失败状态 | [#1087](https://github.com/Hyprial/mobe/pull/1087) |
+| 7 | P2 | [#30 从组织设置返回建群](https://github.com/Hyprial/mobe-feedback/issues/30) | — | 返回入口与已有草稿的恢复 | [#1088](https://github.com/Hyprial/mobe/pull/1088) |
 
 ## 先复验或讨论范围
 
