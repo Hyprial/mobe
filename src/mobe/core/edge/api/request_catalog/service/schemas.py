@@ -1,37 +1,57 @@
 """Schemas for the service manager's actual response shapes."""
 
-from mobe.kernel import EXPOSURE_KINDS
+from mobe.kernel import EXPOSURE_KINDS, ipc_errors
 
 
-def obj(properties):
+def ipc_only(schema):
+    return {**schema, "x-mobe-http-forbidden": True}
+
+
+def obj(properties, *, public=None):
+    if public is not None:
+        properties = {
+            name: schema if name in public else ipc_only(schema)
+            for name, schema in properties.items()
+        }
     return {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
 
 
+MAPPING_ERRORS = (
+    ipc_errors.INVALID_ARGUMENT, ipc_errors.SERVICE_INVALID_TARGET, ipc_errors.SERVICE_PORT_IN_USE,
+    ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.SERVICE_NOT_REGISTERED,
+    ipc_errors.SERVICE_SIDECAR_UNSUPPORTED, ipc_errors.SERVICE_REGISTRY_INVALID,
+    ipc_errors.SERVICE_DEVICE_UNAVAILABLE, ipc_errors.SERVICE_NOT_AUTHORIZED,
+)
 STR = {"type": "string"}
 NSTR = {"type": ["string", "null"]}
 NINT = {"type": ["integer", "null"]}
+NAME = {"type": "string", "pattern": r"^[a-z0-9][a-z0-9_-]{0,62}(?![\s\S])"}
+SOURCE = {"enum": ["discovery", "orgfs", "cache"]}
 ENTRY = obj({
-    "name": STR, "deviceId": STR, "remotePort": {"type": "integer"},
+    "name": NAME, "deviceId": STR, "remotePort": {"type": "integer"},
     "protocol": STR, "localPort": NINT, "usage": NSTR,
     "env": {"type": "object", "additionalProperties": STR}, "auth": STR, "guide": STR,
-})
+}, public={"name", "localPort"})
 ROW = obj({
-    "name": STR, "deviceId": NSTR, "remotePort": NINT, "recordGeneration": NINT,
+    "name": NAME, "deviceId": NSTR, "remotePort": NINT, "recordGeneration": NINT,
     "localPort": NINT, "activeConnections": {"type": "integer", "minimum": 0},
     "path": {"enum": ["direct", "relay", "unknown"]},
     "pathDetail": NSTR, "observedAtMs": {"type": ["integer", "null"], "minimum": 0},
     "lastDialState": {"enum": ["unknown", "ok", "error"]},
     "lastDialMs": {"type": ["number", "null"], "minimum": 0}, "lastError": NSTR,
     "lastErrorAtMs": {"type": ["integer", "null"], "minimum": 0},
-    "state": {"enum": ["failed", "listening"]}, "errorCode": NSTR,
-})
-REGISTRY = obj({"source": STR, "spaceId": NSTR, "owner": NSTR, "error": NSTR})
+    "state": {"enum": ["failed", "listening"]},
+    "errorCode": {"enum": [None, *MAPPING_ERRORS]},
+}, public={"name", "state", "localPort", "errorCode"})
+REGISTRY = obj({
+    "source": SOURCE, "spaceId": NSTR, "owner": NSTR, "error": NSTR, "failed": {"type": "boolean"},
+}, public={"source", "failed"})
 _ENDPOINT_FIELDS = obj({
     "deviceId": STR,
     "port": {"type": "integer", "minimum": 1, "maximum": 65535},
-    "name": NSTR,
+    "name": {**NSTR, "pattern": NAME["pattern"]},
     "protocol": {"enum": ["tcp", "http"]},
-    "note": NSTR,
+    "note": ipc_only(NSTR),
 })
 GRANT_ENDPOINT = {
     **_ENDPOINT_FIELDS,
@@ -63,9 +83,9 @@ RECEIVED_GRANT_VIEW = {
     "properties": {
         **GRANT_VIEW["properties"],
         "keyStored": {"type": "boolean"},
-        "entryId": NSTR,
+        "entryId": {**NSTR, "pattern": r"^grant\.[a-z2-7]{52}$"},
         "connected": {"type": "boolean"},
-        "serviceName": NSTR,
+        "serviceName": {**NSTR, "pattern": NAME["pattern"]},
     },
     "required": [*GRANT_VIEW["required"], "keyStored", "entryId", "connected", "serviceName"],
 }
@@ -94,8 +114,8 @@ GRANT_PARAMS = {
             "expiresAtMs": {"type": ["integer", "null"], "minimum": 0},
             "name": {"type": ["string", "null"], "minLength": 1},
             "protocol": {"enum": ["tcp", "http", None]},
-            "note": NSTR,
-            "credential": CREDENTIAL_REF,
+            "note": ipc_only(NSTR),
+            "credential": ipc_only(CREDENTIAL_REF),
         },
         "required": ["org", "port", "device"],
         "additionalProperties": False,
@@ -121,9 +141,15 @@ GRANT_PARAMS = {
     },
 }
 RESULTS = {
-    "service.connect": obj({"service": ROW, "env": {"type": "object", "additionalProperties": STR}, "auth": STR, "guide": STR}),
+    "service.connect": obj({
+        "service": ROW, "env": {"type": "object", "additionalProperties": STR}, "auth": STR,
+        "guide": STR, "safeGuide": {"type": "string", "pattern": r"^Use local port [0-9]{1,5} while the mapping is listening\.$"},
+    }, public={"service", "safeGuide"}),
     "service.disconnect": obj({"name": STR, "removed": {"type": "boolean"}}),
-    "service.guide": obj({"entry": ENTRY, "source": STR}),
+    "service.guide": obj({
+        "entry": ENTRY, "source": SOURCE,
+        "safeGuide": {"const": "Connect the service, then use the assigned local port."},
+    }),
     "service.list": obj({"services": {"type": "array", "items": ROW}, "registry": REGISTRY}),
     "service.grant": obj({"grant": GRANT_VIEW, "updated": {"type": "boolean"}}),
     "service.revoke": obj({"grantId": STR, "revoked": {"type": "boolean"}}),

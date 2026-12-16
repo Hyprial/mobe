@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -12,7 +13,7 @@ from typer.testing import CliRunner
 from mobe.core.runtime.agent.desired_state import ServiceGrantOrigin
 from mobe.core.domain.cells.service_grants import ServiceGrantService
 from mobe.core.domain.cells.service_grants.consumer import GrantConsumer
-from mobe.core.domain.cells.service_grants.consumer.keys import entry_id_for_grant, entry_path
+from mobe.core.domain.cells.service_grants.consumer.keys import LEDGER_RELPATH, entry_id_for_grant, entry_path
 from mobe.core.domain.cells.service_grants.ipc import build_service
 from mobe.identity import DeviceRecord, write_device_record
 from mobe.cli.commands.service import commands, grants as cli_grants
@@ -221,3 +222,18 @@ def test_cli_received_row_shows_the_read_only_status(monkeypatch: pytest.MonkeyP
     assert "entry=grant.abcdefghijklmnopqrstuvwxyz" in result.stdout
     assert "connected=yes" in result.stdout
     assert "service=magpie-alice" in result.stdout
+
+
+def test_received_status_never_publishes_an_unrelated_ledger_entry(world):
+    _consumer(world).refresh()
+    home = world["bob_home"]
+    path = home / LEDGER_RELPATH
+    ledger = json.loads(path.read_text())
+    [row] = ledger["entries"]
+    row["entryId"] = "unrelated"
+    entry_path(home, row["entryId"]).write_text("{}")
+    path.write_text(json.dumps(ledger))
+
+    received = _received(world)
+    assert received["entryId"] is None
+    assert received["keyStored"] is False

@@ -92,7 +92,7 @@ from mobe.identity import (
     org_space_name,
     read_user_provider_value,
 )
-from mobe.kernel import EXPOSURE_KINDS, DaemonRequestError, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, MODEL_GATEWAY_KIND, DaemonRequestError, ipc_errors
 
 from .consumer.keys import stored_key
 from .models import (
@@ -247,7 +247,9 @@ class ServiceGrantService:
         self, item: StoredServiceGrant, now: int, statuses: Mapping[ServiceGrantOrigin, Mapping[str, Any]]
     ) -> dict[str, Any]:
         origin = ServiceGrantOrigin(item.org, item.grantor, item.grant.grant_id)
-        entry_id = stored_key(self._home, origin)
+        endpoint = item.grant.service
+        gateway = endpoint is not None and endpoint.kind == MODEL_GATEWAY_KIND
+        entry_id = None if gateway else stored_key(self._home, origin)
         status = statuses.get(origin, {})
         service_name = status.get("serviceName")
         return received_grant_view(
