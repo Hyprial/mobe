@@ -3,14 +3,16 @@
 An authenticated operator addresses the other participant by canonical UID.
 The daemon resolves both bound UIDs in the current authority view of one
 organization. It chooses a verified peer device in stable space and device
-ID order, stores the device on the existing outbox row, and records the
+ID order, stores the route digest on the existing outbox row and records the
 sender copy. The display name is never a routing key. With no common verified
 route, the send fails with `TARGET_UNRESOLVED`. Existing agent delivery and
 local owner copies have separate admission rules.
 
 The immediate result is local custody (`accepted`, `queued`). The existing
 delivery worker handles network attempts. Retries use the same message ID
-and the pinned device. Each attempt requires current bindings. The initiator
+and recheck the pinned network, directory, revision, devices, UIDs and keys.
+A changed binding cannot redirect queued content. Replaying an operation
+with different content or conversation is refused. The initiator
 and recipient each keep their own private conversation document. The two
 ends derive the same default conversation from the UID pair. Their local
 record IDs can differ.
@@ -42,7 +44,7 @@ forward clock skew.
 The receiver checks the binding again, commits the original to the local
 durable inbox and then seals an empty receipt under the receipt purpose
 with the original binding. Its inbox idempotency key includes the body
-digest. Duplicate delivery can confirm the same stored identity and digest.
+and route digests. Duplicate delivery can confirm the same stored identity and digest.
 A replay with a different author, device, conversation or body cannot
 confirm it. A lost receipt leaves the sender's row queued. Only a receipt
 authenticated for the complete original binding under a still-current

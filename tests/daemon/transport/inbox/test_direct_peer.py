@@ -87,13 +87,13 @@ def pair(tmp_path, monkeypatch):
 
 def test_sealed_two_way_and_replayed_id(pair):
     first, second, bus = pair
-    question_a = replace(question(), created_at_ms=time.time_ns() // 1_000_000)
+    question_a = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
     assert first.dm.deliver(question_a)
     assert first.dm.deliver(question_a)
     assert not first.dm.deliver(replace(question_a, payload=b'{"message":"changed"}'))
     assert not first.dm.deliver(replace(question_a, sender=BOB))
     assert len(second._inbox.pending_messages(BOB)) == 1
-    back = replace(question_a, message_id="return", sender=BOB, recipient=ALICE, reply_device="device-a")
+    back = replace(question_a, message_id="return", sender=BOB, recipient=ALICE, reply_device=second.routes[0].pin)
     assert second.dm.deliver(back)
     assert [m.message_id for m in first._inbox.pending_messages(ALICE)] == ["return"]
     assert all(b"question" not in frame and ALICE.encode() not in frame for frame in bus.frames)
@@ -101,7 +101,7 @@ def test_sealed_two_way_and_replayed_id(pair):
 
 def test_swapped_receipt_revocation_and_third_party(pair):
     first, second, bus = pair
-    msg = replace(question(), created_at_ms=time.time_ns() // 1_000_000)
+    msg = replace(question(), reply_device=first.routes[0].pin, created_at_ms=time.time_ns() // 1_000_000)
     assert first.dm.deliver(msg)
     bus.swap = True
     assert not first.dm.deliver(replace(msg, message_id="other"))
@@ -209,3 +209,58 @@ def test_account_changed_after_authentication_does_not_select_a_push_route(peopl
     assert exc.value.code == ipc_errors.TARGET_UNRESOLVED
     assert not first._user_delivery.requests and not first._inbox.outbox_items()
     assert not second._inbox.pending_messages(BOB)
+
+
+def test_replay_key_cannot_change_body_or_conversation(people):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    app, _ = people
+    params = {"from": ALICE, "to": [BOB], "message": "body", "summary": "s", "idempotencyKey": "once"}
+    sent = app.handle("message.send", params)
+    for changed in ({"message": "other"}, {"conversationId": "another"}):
+        with pytest.raises(DaemonRequestError) as exc:
+            app.handle("message.send", {**params, **changed})
+        assert exc.value.code == ipc_errors.INVALID_ARGUMENT
+    pending, = app._inbox.outbox_items()
+    assert pending.message.message_id == sent["messageId"]
+
+
+def test_outbox_does_not_reseal_after_an_org_or_seat_change(people):
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    operator_send(first, BOB, "pin", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    for changes in ({"spaceId": "other"}, {"revision": "b" * 64}):
+        routes = first._test_routes, second._test_routes
+        for app in people:
+            route, = app._test_routes
+            app._test_routes = (replace(route, view={**route.view, **changes}),)
+        assert not first._direct_messages.deliver(pending.message)
+        first._test_routes, second._test_routes = routes
+    assert not second._inbox.pending_messages(BOB)
+
+
+def test_user_reply_requires_current_original_route(people):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+    from tests.daemon.conversations.user_target.user_target_support import operator_send
+
+    first, second = people
+    sent = operator_send(first, BOB, "reply", sender=ALICE)
+    pending, = first._inbox.outbox_items()
+    first._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    params = {"from": BOB, "messageId": sent["messageId"], "message": "answer", "summary": "answer"}
+    routes = second._test_routes
+    second._test_routes = ()
+    with pytest.raises(DaemonRequestError) as exc:
+        second.handle("message.reply", params)
+    assert exc.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert len(second._inbox.pending_messages(BOB)) == 1
+    second._test_routes = routes
+    answer = second.handle("message.reply", params)
+    assert answer["replied"] and answer["acknowledged"]
+    if answer["queued"]:
+        pending, = second._inbox.outbox_items()
+        second._inbox.retry_due(now_ms=pending.next_attempt_ms + 1)
+    row, = first._inbox.pending_messages(ALICE)
+    assert (row.sender, row.message_id) == (BOB, answer["replyMessageId"])

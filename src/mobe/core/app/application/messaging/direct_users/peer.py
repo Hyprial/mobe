@@ -10,7 +10,7 @@ import time
 from typing import Any
 
 from mobe.core.domain.messaging.interface import (
-    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxMessage, decode_delivery_frame, encode_delivery_frame,
+    DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, decode_delivery_frame, encode_delivery_frame,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
 from mobe.identity import org_from_space_name
@@ -25,6 +25,17 @@ class Route:
     view: dict[str, Any]
     local: dict[str, Any]
     peer: dict[str, Any]
+
+    @property
+    def pin(self) -> str:
+        """Bind a queued delivery to the original space, revision and both admitted seats."""
+        devices = sorted(
+            [row[key] for key in ("uid", "deviceId", "masterPublic", "serverPublic")]
+            for row in (self.local, self.peer)
+        )
+        scope = [self.view[key] for key in ("spaceId", "tailnetId", "tailnetRevision", "revision")]
+        data = json.dumps([scope, devices], separators=(",", ":")).encode()
+        return hashlib.sha256(data).hexdigest()
 
     def params(self, purpose: str) -> dict[str, Any]:
         return {
@@ -143,14 +154,14 @@ class DirectMessages:
     def deliver(self, message):
         try:
             route = next((item for item in routes_for(self.app)
-                          if item.peer["deviceId"] == message.reply_device
+                          if item.pin == message.reply_device
                           and canonical_user_uri(item.peer["uid"]) == message.recipient), None)
             if route is None:
                 return False
             body = body_bytes(replace(message, origin_node=self.app.node_id))
             binding = _binding(message, route, hashlib.sha256(body).hexdigest(), incoming=False)
             wire = self._seal(route, "body", binding, body)
-            samples = self.session.query(self._key(message.reply_device), wire, timeout=5.0, all_replies=True)
+            samples = self.session.query(self._key(route.peer["deviceId"]), wire, timeout=5.0, all_replies=True)
             for sample in samples:
                 try:
                     result = self._open(route, "receipt", _frame(sample.payload))
@@ -189,21 +200,48 @@ class DirectMessages:
                 or not self._current(route)
             ):
                 return
-            result = self.app._inbox.receive(replace(message, idempotency_key=f"dm:{digest}"))
+            result = self.app._inbox.receive(replace(message, idempotency_key=f"dm:{route.pin}:{digest}"))
             if result.acknowledged and self._current(route):
                 yield self._key(self.app.node_id), self._seal(route, "receipt", binding, b"")
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, DaemonRequestError):
             return
 
 
-def recipient_device(app, recipient: str) -> str:
+def recipient_pin(app, recipient: str) -> str:
     from mobe.kernel import ipc_errors
 
     if getattr(app, "_direct_messages", None) is not None:
         for route in routes_for(app):
             if canonical_user_uri(route.peer["uid"]) == recipient:
-                return route.peer["deviceId"]
+                return route.pin
     raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "no verified direct recipient", {"target": recipient})
+
+
+def reply_pin(app, original: InboxMessage) -> str:
+    from mobe.kernel import ipc_errors
+
+    for route in routes_for(app):
+        if (
+            route.peer["deviceId"] == original.origin_node
+            and canonical_user_uri(route.peer["uid"]) == original.sender
+            and (original.idempotency_key or "").startswith(f"dm:{route.pin}:")
+        ):
+            return route.pin
+    raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "original delivery no longer verified")
+
+
+def queue_direct(app, message: InboxMessage):
+    from mobe.kernel import ipc_errors
+
+    verify_size(message, app.node_id)
+    try:
+        return app._inbox.submit(
+            message, defer_direct=True, correlation_id=f"inbox:direct-submit:{message.message_id}",
+        )
+    except InboxAuthorityUnavailable as error:
+        if not str(error).startswith("SUBMISSION_RECEIPT_CONFLICT"):
+            raise
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "direct operation conflicts with prior send") from error
 
 
 def verify_size(message: InboxMessage, device: str) -> None:

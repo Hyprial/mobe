@@ -320,6 +320,13 @@ class _MessageReplyMixin:
             created_at_ms=time.time_ns() // 1_000_000,
             summary=summary,
         )
+        if reply.direct_user:
+            from ...direct_users.peer import reply_pin, verify_size
+
+            if caller.via != "operator" or caller.on_behalf_of is not None or caller.sender != local_target:
+                raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "unverified reply sender")
+            reply = replace(reply, reply_device=reply_pin(self, original))
+            verify_size(reply, self.node_id)
         reply = inherit_envelope(reply, original)
         thread_id = reply.thread_id or self._conversation_stamp(
             caller.sender, recipient
@@ -328,7 +335,10 @@ class _MessageReplyMixin:
             reply = reply.with_envelope(thread_id=thread_id)
         try:
             with inbox_route(self, recipient, bound_target=local_target):
-                submitted = self._inbox.submit(reply)
+                if reply.direct_user:
+                    submitted = self._inbox.submit(reply, defer_direct=True)
+                else:
+                    submitted = self._inbox.submit(reply)
         except (InboxAuthorityTimeout, InboxAuthorityUnavailable) as error:
             if isinstance(error, InboxAuthorityUnavailable) and str(error).startswith(
                 "SUBMISSION_RECEIPT_CONFLICT"
