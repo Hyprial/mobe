@@ -148,3 +148,16 @@ def test_unexpected_sidecar_receipt_is_rolled_back(gateway, monkeypatch):
         host.handle("network.expose", {"port": PORT})
     assert supervisor.calls == [("unexpose", PORT)]
     assert host._exposure_store.list() == []
+
+
+def test_controlled_expose_preserves_unrelated_rejected_records(gateway):
+    host, _, _ = gateway
+    path = host._exposure_store._path
+    other = {"port": PORT + 1, "target": TARGET, "proxyProtocol": "none"}
+    rejected = [{**RECORD, "port": PORT + 2, "kind": "unknown"}, {"missing": "port"}, "raw", None]
+    path.write_text(json.dumps({"version": 1, "exposures": [other, *rejected]}))
+
+    assert host.handle("network.expose", {"port": PORT}) == {"exposure": RECORD}
+    persisted = _Host(path).handle("network.exposures", {})
+    assert persisted["exposures"] == [RECORD, other]
+    assert [row["exposure"] for row in persisted["rejected"]] == rejected
