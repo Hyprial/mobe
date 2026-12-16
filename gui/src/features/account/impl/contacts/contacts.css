@@ -4,6 +4,8 @@
  * only.
  */
 .contacts__body {
+  width: min(100%, 760px);
+  margin-inline: auto;
   display: grid;
   gap: var(--ui-space-5);
 }
@@ -22,10 +24,12 @@
 }
 
 .contacts__list {
+  background: var(--ui-surface-muted);
+  border-radius: var(--ui-radius-md);
   display: grid;
   gap: var(--ui-space-1);
   margin: 0;
-  padding: 0;
+  padding: var(--ui-space-2) var(--ui-space-3);
   list-style: none;
 }
 

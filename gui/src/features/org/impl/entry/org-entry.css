@@ -68,13 +68,18 @@
 
 @media (width > 820px) {
   .app-popover:has(.org-switcher__list) {
-    width: var(--ui-popover-max-width);
+    width: min(300px, var(--ui-popover-max-width));
   }
 }
 
 .org-switcher__row .org-switcher__select {
   justify-content: flex-start;
   border-radius: var(--ui-menu-item-radius);
+}
+
+.org-switcher__row--current .org-switcher__select::after {
+  content: '✓';
+  margin-inline-start: auto;
 }
 
 .org-switcher__text {
@@ -92,6 +97,30 @@
   font-size: var(--ui-text-xs);
 }
 
+.org-dialog.ui-dialog {
+  width: min(460px, 100%);
+  border-radius: 26px;
+}
+
+.org-dialog .ui-tabs {
+  border-bottom: 0;
+  padding: var(--ui-space-1);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+}
+
+.org-dialog .ui-tabs__tab {
+  flex: 1 0 auto;
+  border: 0;
+  border-radius: var(--ui-radius-pill);
+  padding-inline: var(--ui-space-2);
+}
+
+.org-dialog .ui-tabs__tab[aria-selected="true"] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+
 .org-dialog__form {
   display: grid;
   gap: var(--ui-space-3);
@@ -99,6 +128,7 @@
 }
 
 .org-dialog__input {
+  min-width: 0;
   width: 100%;
   padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-border);

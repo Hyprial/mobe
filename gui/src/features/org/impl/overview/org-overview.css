@@ -112,6 +112,31 @@
   justify-items: start;
 }
 
+.org-invite-dialog.ui-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: calc(100dvh - max(var(--ui-space-4), env(safe-area-inset-top)) - max(var(--ui-space-4), env(safe-area-inset-bottom)));
+}
+
+.org-invite-dialog .ui-dialog__header,
+.org-invite-dialog .ui-dialog__actions {
+  flex: none;
+}
+
+.org-invite-dialog .ui-dialog__body {
+  min-height: 0;
+  overflow: auto;
+}
+
+.org-invite-dialog__facts dd:has(code) {
+  max-height: min(24dvh, 160px);
+  overflow: auto;
+  padding: var(--ui-space-2);
+  background: var(--ui-surface-muted);
+  border-radius: var(--ui-radius-xs);
+}
+
 .org-invite-dialog__facts {
   display: grid;
   gap: var(--ui-space-2);

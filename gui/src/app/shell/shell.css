@@ -34,6 +34,16 @@
   grid-template-columns: auto minmax(0, 1fr) 360px;
 }
 
+@media (min-width: 1120px) {
+  .app-frame--panel:has(.app-panel .member-choice__selected) {
+    grid-template-columns: 300px minmax(0, 1fr) min(55vw, 900px);
+  }
+
+  .app-frame--collapsed.app-frame--panel:has(.app-panel .member-choice__selected) {
+    grid-template-columns: auto minmax(0, 1fr) min(55vw, 900px);
+  }
+}
+
 .app-main {
   min-width: 0;
   min-height: 0;

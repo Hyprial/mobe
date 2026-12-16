@@ -7,6 +7,9 @@
 
 .first-use-page {
   display: grid;
+  align-content: safe center;
+  margin-inline: auto;
+  min-height: 100%;
   gap: var(--ui-space-5);
   width: 100%;
   max-width: var(--ui-measure-content);
@@ -21,12 +24,20 @@
   }
 }
 
-.first-use-welcome {
+.first-use-page > .daemon-proxy-prelogin-actions {
+  justify-content: center;
+}
+
+.first-use-welcome.ui-card {
+  margin-inline: auto;
+  width: min(100%, 430px);
+  text-align: center;
+  overflow: hidden;
   display: grid;
   gap: var(--ui-space-4);
   min-width: 0;
   border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-lg);
+  border-radius: var(--ui-space-6);
 }
 
 .first-use-welcome__hero,
@@ -36,8 +47,28 @@
   min-width: 0;
 }
 
-.first-use-welcome__hero {
-  justify-items: start;
+.first-use-welcome__hero > .ui-avatar {
+  display: none;
+}
+
+.first-use-welcome__hero::before {
+  content: "";
+  height: 185px;
+  margin-bottom: var(--ui-space-2);
+  background: url('./media/listen.jpg') center / contain no-repeat;
+  border-radius: var(--ui-radius-pill);
+  width: min(100%, 206px);
+  justify-self: center;
+}
+
+.first-use-welcome .first-use__actions {
+  display: grid;
+  justify-content: stretch;
+  margin-top: var(--ui-space-2);
+}
+
+.first-use-welcome .ui-button {
+  width: 100%;
 }
 
 .first-use-welcome__title {

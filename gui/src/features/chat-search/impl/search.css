@@ -2,6 +2,18 @@
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.10, §2.2, layer D):
  * ⌘K conversation search popover styles using `--ui-*` tokens only.
  */
+@media (min-width: 821px) {
+  .app-popover:has(.chat-search) {
+    position: fixed;
+    inset: min(12dvh, 108px) auto auto 50%;
+    transform: translateX(-50%);
+    width: min(640px, 90vw);
+    max-width: none;
+    max-height: 76dvh;
+    border-radius: 26px;
+  }
+}
+
 .chat-search {
   display: flex;
   flex-direction: column;
