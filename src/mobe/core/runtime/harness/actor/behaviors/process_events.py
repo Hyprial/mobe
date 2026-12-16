@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import threading
 import uuid
 from mobe.kernel import AdmissionResult
@@ -14,6 +15,7 @@ from mobe.core.app.state_persistence.impl.desired_state_io  import (
     DesiredStateOperation,
 )
 from mobe.core.runtime.harness.runtime.ports  import (
+    HarnessFailureNotice,
     EnsureHarnessCommand,
     HarnessMutationCompleted,
     HarnessRestoreCompleted,
@@ -170,6 +172,13 @@ class _ProcessEventsBehavior:
         )
 
 
+    def _queue_failure_notice(self, key: str, record: _Record) -> None:
+        spec = record.spec
+        observed = getattr(record.process, "session_ref", None)
+        if isinstance(observed, str) and observed:
+            spec = replace(spec, session_ref=observed)
+        self._failed_events.append(HarnessFailureNotice.capture(key, spec, record.last_error))
+
     def _record_failure(
         self,
         key: str,
@@ -193,7 +202,7 @@ class _ProcessEventsBehavior:
             if not was_failed and not record.suppress_failure_alarm and (
                 record.restore_batch is None or self._desired_state is None
             ):
-                self._failed_events.append(key)
+                self._queue_failure_notice(key, record)
                 # U0b: the failure budget just ran out.  If this harness
                 # previously came up (its desired-state row exists), the row
                 # must now read "ran before, did not come back" so a daemon
@@ -271,7 +280,7 @@ class _ProcessEventsBehavior:
             ):
                 # Same alarm as the budget trip: entering failed must be
                 # observable (watchdog/readiness drain these events).
-                self._failed_events.append(key)
+                self._queue_failure_notice(key, record)
         batch_id = record.restore_batch
         if restore_single_attempt_failed and self._desired_state is not None:
             # The failed restore disposition is not durable until the exact

@@ -51,7 +51,8 @@ from mobe.core.domain.messaging.dispatch.runtime.holds  import HoldRefreshCoordi
 from mobe.core.domain.messaging.dispatch.runtime.progress  import ProgressPublishCoordinator, ProgressPublishProjection
 from mobe.core.app.correlation.bounded_cadence  import BoundedCadence, CadenceCompleted
 from mobe.core.app.processes.result_settlement  import ResultSettlementCoordinator, SettlementProjection
-from mobe.core.runtime.harness.runtime.ports  import HarnessResultsClaimed
+from mobe.core.runtime.harness import HarnessFailureNotice
+from mobe.core.runtime.harness.runtime.ports import HarnessResultsClaimed
 if TYPE_CHECKING:
     from mobe.core.domain.cells.actor.contracts import CellDispatchStamp
     from mobe.core.domain.messaging.inbox.contracts.api import DeliveryTransport, InboxPort
@@ -94,7 +95,7 @@ class ReconcileSummary:
     inbox_pruned_items: tuple[InboxPruneItem, ...] = ()
     # Harness keys that entered failed this tick (start-failure budget spent);
     # the daemon logs and alarms on them at the serve-loop level.
-    harness_failed: tuple[str, ...] = ()
+    harness_failed: tuple[HarnessFailureNotice | str, ...] = ()
     # Phase-③ disposition reports settled since the last drain.  These are
     # "a disposition happened" events, not state entries like harness_failed:
     # every desired connector leaves exactly one per restore round, and the
@@ -544,7 +545,9 @@ class DaemonEventBridge(
             with self._cadence_results_lock:
                 availability_notices = self._completed_availability_notices
                 self._completed_availability_notices = 0
-        drain_failed = getattr(self.harnesses, "drain_failed_events", None)
+        drain_failed = getattr(self.harnesses, "drain_failure_notices", None)
+        if not callable(drain_failed):
+            drain_failed = getattr(self.harnesses, "drain_failed_events", None)
         failed = drain_failed() if callable(drain_failed) else ()
         drain_readiness = getattr(self.harnesses, "drain_readiness_reports", None)
         readiness_reports = (

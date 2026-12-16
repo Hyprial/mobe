@@ -274,7 +274,7 @@ class _DesiredBehavior:
             and self._is_failed(record)
         ):
             if not record.suppress_failure_alarm:
-                self._failed_events.append(key)
+                self._queue_failure_notice(key, record)
             self._report_readiness(key, "failed")
         self._settle_restore_key(batch_id, key, success=False)
         return

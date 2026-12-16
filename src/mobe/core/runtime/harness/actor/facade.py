@@ -18,6 +18,7 @@ from mobe.core.app.api  import (
 from mobe.kernel import DesiredStateError
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.runtime.ports  import (
+    HarnessFailureNotice,
     BindHarnessLivenessCommand,
     ConfirmHarnessMemberObservationCommand,
     DispatchHarnessDeliveryCommand,
@@ -177,11 +178,17 @@ class HarnessRuntimeFacade:
         return cast(HarnessMutationCompleted, event).changed
 
     def drain_failed_events(self) -> tuple[str, ...]:
+        return self._drain_failures().harness_ids
+
+    def drain_failure_notices(self) -> tuple[HarnessFailureNotice, ...]:
+        return self._drain_failures().notices
+
+    def _drain_failures(self) -> HarnessFailedDrained:
         event = self._request(
             DrainHarnessFailedCommand(uuid.uuid4().hex),
             HarnessFailedDrained,
         )
-        return cast(HarnessFailedDrained, event).harness_ids
+        return cast(HarnessFailedDrained, event)
 
     def drain_readiness_reports(self) -> tuple[ReadinessReport, ...]:
         event = self._request(
