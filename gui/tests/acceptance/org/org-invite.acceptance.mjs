@@ -14,6 +14,10 @@ async function beginInvite(app) {
   await form.waitFor();
   assert.equal(await form.getByRole('textbox').count(), 0);
   assert.equal(app.sent('org.invite').length, 0);
+  const compatibility = form.getByRole('switch', { name: '兼容旧版客户端' });
+  assert.equal(await compatibility.isChecked(), false);
+  await compatibility.click();
+  assert.equal(await compatibility.isChecked(), true);
   const keys = [];
   const capture = (request) => {
     if (new URL(request.url()).pathname === '/daemon/request/org.invite') {

@@ -488,7 +488,7 @@ export interface OrgGateway {
   renameOrg?(orgId: string, name: string): Promise<OrgResult<OrgSummary>>;
   previewDelete(orgId: string): Promise<OrgResult<OrgDeletePreview>>;
   deleteOrg(orgId: string, operationId: string): Promise<OrgResult>;
-  createInvite(orgId: string): Promise<OrgResult<InviteResult>>;
+  createInvite(orgId: string, verifyAccount?: boolean): Promise<OrgResult<InviteResult>>;
   getOrgAddress?(orgId: string): Promise<OrgResult<OrgAddressView>>;
   joinByLink(
     link: string,

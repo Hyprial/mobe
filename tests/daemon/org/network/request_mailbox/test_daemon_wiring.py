@@ -81,3 +81,21 @@ def test_registered_request_polls_the_credential_mailbox(tmp_path, own_daemon_ap
         posts = [row for row in server.received if row["path"] == f"{wire.V1_BASE}/request"]
         reads = [row for row in server.received if row["path"].startswith(f"{wire.V1_BASE}/request/")]
         assert len(posts) == len(reads) == 1
+
+        import time
+        from mobe.core.domain.cells.kinds.org.network.request.invitations import AccountInvitation
+
+        private = app._request_mailbox_ports.mailbox.create_mailbox("invite:group-test")
+        ticket = AccountInvitation.create(
+            OrgAddressV2("12345678-1234-4234-8234-123456789abc", server.issuer, private.mailbox_id, pin),
+            int(time.time() * 1000) + 60_000,
+        )
+        with pytest.raises(DaemonRequestError) as invalid:
+            METHOD_REGISTRY.invoke(app, "org.join", {"link": "v4.truncated"})
+        assert invalid.value.code == "INVITE_INVALID"
+        with pytest.raises(DaemonRequestError) as pending:
+            METHOD_REGISTRY.invoke(app, "org.join", {"link": ticket.link})
+        assert pending.value.code == "REQUEST_PENDING"
+        assert pending.value.data["requestId"] in server.requests
+        assert pending.value.data["retryAfterMs"] > 0
+        assert len([row for row in server.received if row["path"] == f"{wire.V1_BASE}/request"]) == 2

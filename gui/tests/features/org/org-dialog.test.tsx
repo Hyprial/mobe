@@ -1,5 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { DomainError } from '../../../src/client';
 import { createOrgLiveSource } from '../../../src/features/org';
 import {
   createResult,
@@ -278,6 +279,51 @@ describe('the organisation dialog: join', () => {
     expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(LINK);
     expect(screen.queryByText(/已加入组织/)).toBeNull();
     expect(writes(double, 'org.join')).toHaveLength(1);
+  });
+
+  it('checks the same pending invitation explicitly without posting a public request', async () => {
+    const link = 'mobe://join#v4.test-credential';
+    let attempts = 0;
+    const double = port(() => {
+      if (++attempts === 1) {
+        throw new DomainError('REQUEST_PENDING', 'pending', { requestId: 'pending-one', retryAfterMs: 220 }, {
+          method: 'org.join', requestId: null, status: null, dispatch: 'dispatched', catalogDigest: null,
+          attempts: 1, startedAt: 0, durationMs: 1,
+        });
+      }
+      return joinResult('group-partner');
+    });
+    const dialog = await openDialog(double);
+    joinIn(dialog, link);
+    expect(await within(dialog).findByText('等待组织核验这台设备')).toBeInTheDocument();
+    const recheck = within(dialog).getByRole('button', { name: '再次查询' });
+    expect(recheck).toBeDisabled();
+    expect(within(dialog).queryByRole('button', { name: '加入组织' })).toBeNull();
+    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue(link);
+    expect(screen.queryByText(/已加入组织/)).toBeNull();
+    await waitFor(() => expect(recheck).toBeEnabled());
+    expect(attempts).toBe(1);
+    fireEvent.click(recheck);
+    await screen.findByText('已加入组织 partner · OrgFS 空间已就绪');
+    expect(writes(double, 'org.join').map((c) => c.params)).toEqual([{ link }, { link }]);
+    expect(writes(double, 'org.request')).toHaveLength(0);
+  });
+
+  it('drops pending invitation status on edit or tab change and never copies a link into the address', async () => {
+    const link = 'mobe://join#v4.test-credential';
+    const double = port(() => { throw domainError('REQUEST_PENDING', 'org.join', 'dispatched'); });
+    const dialog = await openDialog(double);
+    joinIn(dialog, link);
+    await within(dialog).findByText('等待组织核验这台设备');
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: link + 'x' } });
+    expect(within(dialog).queryByRole('button', { name: '再次查询' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '加入组织' }));
+    await within(dialog).findByText('等待组织核验这台设备');
+    fireEvent.click(within(dialog).getByRole('tab', { name: '创建' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    expect(within(dialog).getByLabelText('邀请码或邀请链接')).toHaveValue('');
+    expect(within(dialog).queryByRole('button', { name: '再次查询' })).toBeNull();
+    expect(writes(double, 'org.request')).toHaveLength(0);
   });
 
   it('a timeout is an unknown result: no failed step, no retry', async () => {

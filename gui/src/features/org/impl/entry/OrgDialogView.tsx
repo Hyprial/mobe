@@ -91,7 +91,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         </Field>
         {joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
-        ) : !requestUnknown ? (
+        ) : !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy} disabled={waiting || cooldown > 0}>
             {submitLabel}
           </Button>
@@ -105,7 +105,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
       {pending || outcome ? (
         <div className={pending || requestUnknown ? 'org-dialog__pending' : undefined}>
           {pending ? (
-            <Notice tone="warning" role="status" title={ORG_COPY.requestPendingTitle}>
+            <Notice tone="warning" role="status" title={request ? ORG_COPY.requestPendingTitle : ORG_COPY.inviteWait}>
               {waiting ? `请等待 ${Math.ceil(pending.remaining / 1000)} 秒后再查询。` : '现在可以再次查询。'}
               {pending.requestId ? <p>申请编号：{pending.requestId}</p> : null}
             </Notice>

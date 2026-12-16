@@ -57634,6 +57634,31 @@
      "description": "the org is already deleted on this home"
     },
     {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the mailbox service is unavailable"
+    },
+    {
+     "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+     "dataSchema": null,
+     "description": "obtain a new organization address"
+    },
+    {
+     "code": "IDENTITY_CONFLICT",
+     "dataSchema": null,
+     "description": "the invitation issuer or local identity changed"
+    },
+    {
+     "code": "AUTHORITY_UNREACHABLE",
+     "dataSchema": null,
+     "description": "the organization authority is unavailable"
+    },
+    {
      "code": "ORG_ACTOR_TIMEOUT",
      "dataSchema": {
       "additionalProperties": false,
@@ -57669,6 +57694,10 @@
      "org": {
       "minLength": 1,
       "type": "string"
+     },
+     "verifyAccount": {
+      "description": "Issue a one-use v4 invitation that requires an issuer-verified account and device. Omit or pass false for an ordinary v3 invitation.",
+      "type": "boolean"
      }
     },
     "required": [
@@ -58070,6 +58099,109 @@
      "code": "IDENTITY_CONFLICT",
      "dataSchema": null,
      "description": "the local device identity is unreadable or does not match the signed-in identity"
+    },
+    {
+     "code": "IDENTITY_UNBOUND",
+     "dataSchema": null,
+     "description": "sign in to the deployment that issued the address"
+    },
+    {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "enum": [
+         "budget",
+         "derive-key",
+         "discovery",
+         "token",
+         "mailbox-post",
+         "mailbox-read",
+         "open-reply"
+        ],
+        "type": "string"
+       },
+       "reason": {
+        "enum": [
+         "timeout",
+         "refused",
+         "invalid"
+        ],
+        "type": "string"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "a step of the membership request ran out of time or was refused; phase budget with reason invalid means a configured step limit is unusable and nothing was sent"
+    },
+    {
+     "code": "RATE_LIMITED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "retry after the indicated delay"
+    },
+    {
+     "code": "ORG_REQUESTS_CLOSED",
+     "dataSchema": null,
+     "description": "the invitation mailbox is closed"
+    },
+    {
+     "code": "ORG_REQUEST_AUTHORITY_CHANGED",
+     "dataSchema": null,
+     "description": "the invitation authority changed"
+    },
+    {
+     "code": "ORG_REQUEST_OWNER_UNSUPPORTED",
+     "dataSchema": null,
+     "description": "the signed owner cannot join this organization"
+    },
+    {
+     "code": "REQUEST_PENDING",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "requestId": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "retryAfterMs": {
+        "minimum": 1,
+        "type": "integer"
+       }
+      },
+      "required": [
+       "requestId",
+       "retryAfterMs"
+      ],
+      "type": "object"
+     },
+     "description": "check this same invitation with org.join after the indicated delay"
+    },
+    {
+     "code": "MEMBER_REVOKED",
+     "dataSchema": null,
+     "description": "the requesting device's membership was revoked"
+    },
+    {
+     "code": "MEMBER_UNKNOWN",
+     "dataSchema": null,
+     "description": "joining the child organization requires active parent membership"
     },
     {
      "code": "ORG_ACTOR_TIMEOUT",

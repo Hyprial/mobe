@@ -51,6 +51,23 @@ PING = {
 _SPECS = (ORG_CREATE_SPEC, ORG_INVITE_SPEC, ORG_JOIN_SPEC)
 
 
+def test_account_invitation_requires_an_explicit_flag_and_handles_pending():
+    valid = {"org": "group-project", "verifyAccount": True}
+    assert _accepts(ORG_INVITE_SPEC.params_schema, valid)
+    assert _accepts(ORG_INVITE_SPEC.params_schema, {**valid, "verifyAccount": False})
+    for value in (None, 1, "yes"):
+        assert not _accepts(ORG_INVITE_SPEC.params_schema, {**valid, "verifyAccount": value})
+    assert not _accepts(ORG_INVITE_SPEC.params_schema, {**valid, "user": "other"})
+    for spec in ORG_INVITE_SPEC, ORG_JOIN_SPEC:
+        codes = [error.code for error in spec.errors]
+        assert len(set(codes)) == len(codes)
+        assert {"IDENTITY_CONFLICT", "IDENTITY_UNBOUND", "SERVICE_UNAVAILABLE"} <= set(codes)
+        assert spec.retry == "never"
+    pending = next(e for e in ORG_JOIN_SPEC.errors if e.code == "REQUEST_PENDING")
+    assert _accepts(pending.data_schema, {"requestId": "request", "retryAfterMs": 5000})
+    assert "org.request" not in pending.description
+
+
 def test_one_step_request_contract():
     request = METHOD_REGISTRY.get("org.request").spec
     assert request.mutates and request.audience == ("local-operator",)
@@ -389,7 +406,8 @@ def test_every_handler_forwards_to_the_real_ipc_entry(
     }
 
     def recorder(name: str):
-        def record(app: Any, params: dict[str, Any], *, declared_errors=()) -> dict[str, Any]:
+        def record(app: Any, params: dict[str, Any], *, declared_errors=(), deadline_seconds=None) -> dict[str, Any]:
+            assert deadline_seconds == (ORG_JOIN_SPEC.call_timeout_seconds if name == "join" else None)
             assert declared_errors == (ORG_JOIN_SPEC.errors if name == "join" else ())
             calls.append((name, app, dict(params)))
             return results[name]

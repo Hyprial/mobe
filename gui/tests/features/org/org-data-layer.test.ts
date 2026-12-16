@@ -160,6 +160,12 @@ describe('createOrg under a parent', () => {
 });
 
 describe('one-time invitation contract', () => {
+  it('does not display an unverified invitation when an account check was requested', async () => {
+    const port = fakePort(() => INVITE_RESULT);
+    await expect(createOrgRequestApiForPort(port).invite('group-acme', true)).rejects.toThrow(/格式不正确/);
+    expect(port.calls).toEqual([{ method: 'org.invite', params: { org: 'group-acme', verifyAccount: true } }]);
+  });
+
   it('sends only the organisation and does not require retired reply fields', async () => {
     const port = fakePort(() => INVITE_RESULT);
     const result = await createOrgRequestApiForPort(port).invite('group-acme');

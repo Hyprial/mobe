@@ -473,6 +473,24 @@ def test_org_invite_json_passes_the_three_link_forms_through(
     }
 
 
+def test_org_invite_verify_account_uses_recipient_free_parameters(monkeypatch, tmp_path):
+    _org_ipc_env(monkeypatch, tmp_path)
+    calls = []
+
+    def request(method, params=None, **kwargs):
+        calls.append((method, params))
+        return {**_invite_result(), "link": "mobe://join#v4.example"}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(_cli_root_app, ["org", "invite", "group-acme", "--verify-account", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["link"] == "mobe://join#v4.example"
+    assert calls == [
+        ("org.resolve", {"org": "group-acme"}),
+        ("org.invite", {"org": "group-acme", "verifyAccount": True}),
+    ]
+
+
 def test_org_invite_and_group_alias_reject_user_and_send_userless_org(
     monkeypatch, tmp_path: Path
 ) -> None:

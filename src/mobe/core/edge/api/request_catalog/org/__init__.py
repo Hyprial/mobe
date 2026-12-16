@@ -143,6 +143,7 @@ from .network_specs import (
 )
 from .orgfs import BATCH3_ORGFS_BINDINGS, BATCH4_ORGFS_BINDINGS
 from .membership.request_specs import (
+    ACCOUNT_INVITE_ERRORS, ACCOUNT_JOIN_ERRORS,
     ORG_ADDRESS_SPEC, ORG_REQUEST_ERRORS, ORG_REQUEST_PARAMS, ORG_REQUEST_POLICY_SPEC,
     org_address, org_request, org_request_policy_set,
 )
@@ -287,6 +288,10 @@ _CREATE_PARAMS = {
 _INVITE_PARAMS = {
     "type": "object",
     "properties": {
+        "verifyAccount": {
+            "type": "boolean",
+            "description": "Issue a one-use v4 invitation that requires an issuer-verified account and device. Omit or pass false for an ordinary v3 invitation.",
+        },
         "org": {"type": "string", "minLength": 1},
     },
     "required": ["org"],
@@ -798,7 +803,7 @@ ORG_INVITE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_INVITE_PARAMS,
     result_schema=_ORG_INVITE_RESULT,
-    errors=_ORG_INVITE_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
+    errors=_ORG_INVITE_ERRORS + ACCOUNT_INVITE_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",
@@ -814,7 +819,7 @@ ORG_JOIN_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_JOIN_PARAMS,
     result_schema=_ORG_JOIN_RESULT,
-    errors=_ORG_JOIN_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
+    errors=_ORG_JOIN_ERRORS + ACCOUNT_JOIN_ERRORS + (ORG_ACTOR_TIMEOUT_ERROR,),
     mode="unary",
     mutates=True,
     retry="never",
@@ -869,7 +874,9 @@ def org_join(
 ) -> JsonObject:
     from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_join
 
-    return ipc_org_join(app, dict(params), declared_errors=ORG_JOIN_SPEC.errors)
+    return ipc_org_join(
+        app, dict(params), declared_errors=ORG_JOIN_SPEC.errors, deadline_seconds=ORG_JOIN_SPEC.call_timeout_seconds,
+    )
 
 
 

@@ -561,7 +561,12 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         owner_rt.facade.write_text(space_id, ORG_META_DOC, json.dumps(restored))
         legacy = issue_for_account(owner_app, ORG)
         owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
-        private_invites = [legacy, issue_for_account(owner_app, ORG)]
+        from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+
+        private_invites = [
+            legacy,
+            METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
+        ]
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
         assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]
