@@ -141,3 +141,26 @@ def test_restart_after_approval_requires_original_actor(service, monkeypatch):
         s.execute("beta")
     assert s.execute()["members"][-1]["memberId"] == "user:guest"
     assert s.review()[0]["state"] == "consumed"
+
+
+@pytest.mark.parametrize("failure", ["channel", "application", "delivery"])
+def test_unconfirmed_admission_uses_registered_transient_error(service, monkeypatch, failure):
+    from mobe.kernel import ipc_errors
+
+    if failure == "channel":
+        monkeypatch.setattr(service.boot.app, "_direct_messages", None)
+        invoke = service.review
+    elif failure == "application":
+        monkeypatch.setattr(service.second.channel, "send", lambda *args: False)
+        invoke = service.apply
+    else:
+        service.apply()
+        monkeypatch.setattr(service.boot.app._local_delivery, "deliver", lambda message: False)
+
+        def invoke():
+            return service.review("approve")
+
+    with pytest.raises(ipc_errors.DaemonUnavailableError) as caught:
+        invoke()
+    assert caught.value.code == ipc_errors.DAEMON_UNAVAILABLE
+    assert not service.first.local().read_status(service.root).state.member("user:guest")

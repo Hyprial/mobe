@@ -18,7 +18,7 @@ import time
 
 from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
 from mobe.kernel import (
-    DaemonRequestError, canonical_user_uri, ipc_errors, is_group_id_segment, parse_agent_uri,
+    canonical_user_uri, ipc_errors, is_group_id_segment, parse_agent_uri,
 )
 
 from .. import requests
@@ -126,7 +126,7 @@ def _apply(app, exchange, params):
     if not exchange.channel.send(route, root, "application", {
         "title": title, "recipient": recipient, "issued": issued, "request": msg.message_id,
     }):
-        raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "group application unconfirmed")
+        raise ipc_errors.DaemonUnavailableError("group application unconfirmed")
     return {"ok": True, "items": []}
 
 def _review(app, exchange, params, manager):
@@ -170,7 +170,7 @@ def _review(app, exchange, params, manager):
     if release is not None:
         result = app._local_delivery.deliver(release)
         if not result:
-            raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "receptionist delivery unconfirmed")
+            raise ipc_errors.DaemonUnavailableError("receptionist delivery unconfirmed")
     return {"ok": True, "items": items}
 
 
@@ -178,7 +178,7 @@ def handle(app, params, trusted_origin):
     caller = app._history_caller("conversations.admission", params, trusted_origin)
     exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
     if not exchange:
-        raise DaemonRequestError(ipc_errors.DAEMON_UNAVAILABLE, "group channel unavailable")
+        raise ipc_errors.DaemonUnavailableError("group channel unavailable")
     try:
         if (caller.via != "operator" or caller.on_behalf_of is not None
                 or member_id_of(app, caller.subject) != owner_member_id(app)):
