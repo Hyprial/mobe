@@ -7,11 +7,11 @@
  *   drawn.
  * - Opening a row navigates to `chat.conversationId`; the chat page follows the route.
  * - Loading, failure (with retry) and empty states are explicit. Without the chat ports nothing is rendered.
- * - 新对话 in the empty state appears only when the caller passes `onNew`, i.e. when the shell offers chat-new.
+ * - Both populated and empty lists offer the target picker only when the shell supplies onNew.
  */
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { Avatar } from '../../../../components/avatar';
-import { EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
+import { Button, EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
 import type { ConversationPorts } from '../ports';
 import {
   recentAvatarSubject,
@@ -46,7 +46,10 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
   }
   return (
     <nav className="recents" data-recents="ready" aria-label="最近对话">
-      <p className="recents__heading">最近</p>
+      <div className="recents__heading">
+        <span>最近</span>
+        {actions.onNew && <Button variant="ghost" onClick={actions.onNew}>选择对话对象</Button>}
+      </div>
       <ul className="recents__list">
         {model.rows.map(row => (
           <li key={row.conversationId} data-conversation-id={row.conversationId}>
