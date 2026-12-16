@@ -1,4 +1,4 @@
-"""Notifications (通知): declared ahead of their implementation (GUI rework C).
+"""Notifications (通知) for the local operator.
 
 Decision notes (C-methods §2.4, owner #34/#35/#36, confirmed by the GUI
 rework line 2026-12-08):
@@ -23,6 +23,8 @@ rework line 2026-12-08):
 
 from __future__ import annotations
 
+from mobe.kernel import IdempotencySpec, MethodSpec
+
 from ..daemon.declared import (
     AT_MS,
     COUNT,
@@ -31,8 +33,7 @@ from ..daemon.declared import (
     LIMIT,
     STRING,
     UNAVAILABLE_ERROR,
-    declared_bindings,
-    declared_spec,
+    NO_IDENTITY_HTTP,
     obj,
     page,
     text,
@@ -65,7 +66,20 @@ _ERRORS = (INVALID_ERROR, UNAVAILABLE_ERROR)
 
 
 def _spec(name: str, params: dict, result: dict, *, mutates: bool = False):
-    return declared_spec(name, OWNER, params, result, _ERRORS, mutates=mutates, scope="notifications")
+    retry = "never" if mutates else "safe"
+    return MethodSpec(
+        name=name, owner=OWNER, params_schema=params, result_schema=result, errors=_ERRORS,
+        mode="unary", mutates=mutates, retry=retry, audience=("local-operator",),
+        http_exposed=True, http_binding=NO_IDENTITY_HTTP, confirmation="none",
+        idempotency=IdempotencySpec(mode=retry, scope="notifications"),
+    )
+
+
+def _handler(method: str):
+    def handle(app, params, *, trusted_message_origin=None):
+        return app._ipc_notifications(method, params)
+
+    return handle
 
 
 LIST_SPEC = _spec(
@@ -77,6 +91,6 @@ SEEN_SPEC = _spec("notifications.seen", obj(throughSeq=SEQ), UNSEEN, mutates=Tru
 STATUS_SPEC = _spec("notifications.status", obj(), UNSEEN)
 
 SPECS = (LIST_SPEC, SEEN_SPEC, STATUS_SPEC)
-BINDINGS = declared_bindings(*SPECS)
+BINDINGS = tuple((spec, _handler(spec.name)) for spec in SPECS)
 
 __all__ = ["BINDINGS", "NOTIFICATION", "SPECS"]

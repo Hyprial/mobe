@@ -165,7 +165,7 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
               action={actions.onClearFilter ? { label: FEED_COPY.showAll, onClick: actions.onClearFilter } : undefined}
             />
           ) : (
-            <EmptyState title={FEED_COPY.empty} />
+            <EmptyState title={FEED_COPY.empty} description={model.header.list === 'all' ? FEED_COPY.visibility : undefined} />
           )
         ) : null}
         {model.status === 'ready' ? (

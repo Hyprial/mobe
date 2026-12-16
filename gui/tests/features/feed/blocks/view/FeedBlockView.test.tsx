@@ -121,6 +121,7 @@ describe('FeedBlockView', () => {
       />,
     );
     expect(screen.getByText(FEED_COPY.empty)).toBeInTheDocument();
+    expect(screen.getByText('这里只显示本机可读取的对话中已发布的小结。换设备后，请先查看原对话是否可见。')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: FEED_COPY.showAll })).toBeNull();
 
     rerender(
@@ -134,6 +135,7 @@ describe('FeedBlockView', () => {
       />,
     );
     expect(screen.getByText(FEED_COPY.emptyFiltered)).toBeInTheDocument();
+    expect(screen.queryByText(/本机可读取的对话/)).toBeNull();
     await user.click(screen.getByRole('button', { name: FEED_COPY.showAll }));
     expect(onClearFilter).toHaveBeenCalledTimes(1);
 

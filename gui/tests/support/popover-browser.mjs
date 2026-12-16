@@ -112,7 +112,7 @@ export function violations(data, compact) {
   return problems;
 }
 
-export async function inspectPopover(page, name, label, { unavailable = false, signedOut = false } = {}) {
+export async function inspectPopover(page, name, label, { unavailable = false, emptyNotifications = false, signedOut = false } = {}) {
   const sidebar = page.getByRole('navigation', { name: '侧栏' });
   const trigger = sidebar.getByRole('button', { name: triggers[name], exact: true });
   await trigger.press('Enter');
@@ -138,6 +138,10 @@ export async function inspectPopover(page, name, label, { unavailable = false, s
     await layer.getByRole('heading', { name: '通知' }).waitFor();
     await layer.getByRole('button', { name: '全部', exact: true }).waitFor();
     if (unavailable) await layer.getByRole('button', { name: '查看通知' }).waitFor();
+    if (emptyNotifications) {
+      await layer.getByText('暂无通知', { exact: true }).waitFor();
+      assert.equal(await layer.getByRole('button', { name: '查看通知' }).count(), 0, label);
+    }
   }
   await page.evaluate(async () => {
     await document.fonts.ready;

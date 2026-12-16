@@ -4,8 +4,7 @@
  *   `feed.blocks.*`, `conversations.block.edit`, and `conversations.members.publish.set` and retired the
  *   14 legacy `feed.*` and `conversations.recap(s).*` operations.
  * - Verifies that the 14 retired names are absent from `daemon.catalog`, OpenAPI, and `/daemon/session`, and
- *   that `notifications.*` (bell) remain the 3 `DECLARED_ONLY` / `unsupported` operations refused over IPC
- *   and never dispatched by the browser.
+ *   that the bell serves the operator's empty inbox over IPC and HTTP.
  * - Verifies that the 12 live block/feed methods are served and exercises the live group human recap creation,
  *   in-place author edit, publish whitelist switch, publish to feed, live feed view interactions (like, save,
  *   tag filter, reply, `mobe://feed/...` ref resolution), and unpublish against a throwaway daemon and browser.
@@ -25,6 +24,7 @@ const LIVE_METHODS = [
   'feed.blocks.get', 'feed.blocks.like.set', 'feed.blocks.list', 'feed.blocks.publish',
   'feed.blocks.read', 'feed.blocks.ref.resolve', 'feed.blocks.related.list',
   'feed.blocks.replies.list', 'feed.blocks.save.set', 'feed.blocks.status',
+  'notifications.list', 'notifications.seen', 'notifications.status',
 ];
 const RETIRED_METHODS = [
   'conversations.recap.request', 'conversations.recap.status', 'conversations.recap.tags.add',
@@ -32,8 +32,6 @@ const RETIRED_METHODS = [
   'feed.get', 'feed.like.set', 'feed.list', 'feed.publish', 'feed.read',
   'feed.ref.resolve', 'feed.related.list', 'feed.replies.list', 'feed.save.set', 'feed.status',
 ];
-const NOTIFICATION_METHODS = ['notifications.list', 'notifications.seen', 'notifications.status'];
-const FORBIDDEN_CALLS = [...RETIRED_METHODS, ...NOTIFICATION_METHODS];
 const TRACKED_FAMILY = /^(feed\.|notifications\.|conversations\.recaps?\.)/;
 
 const GROUP_TITLE = '联调验收群';
@@ -57,14 +55,7 @@ function checkCatalog(catalog) {
   for (const name of RETIRED_METHODS) {
     assert.equal(byName.has(name), false, `retired method still present in catalog: ${name}`);
   }
-  const unavailableRows = catalog.methods.filter(({ name }) => TRACKED_FAMILY.test(name) && !LIVE_METHODS.includes(name));
-  assert.deepEqual(unavailableRows.map(({ name }) => name).sort(), NOTIFICATION_METHODS);
-  for (const row of unavailableRows) {
-    assert.equal(row.state, 'unsupported', row.name);
-    assert.equal(row.callable, false, row.name);
-    assert.equal(row.reason, 'DECLARED_ONLY', row.name);
-  }
-  return unavailableRows;
+  assert.deepEqual(catalog.methods.filter(({ name }) => TRACKED_FAMILY.test(name) && !LIVE_METHODS.includes(name)), []);
 }
 
 async function toSidebar(page) {
@@ -92,9 +83,11 @@ async function checkBellAndEmptyFeed(page, width, height) {
   await toSidebar(page);
   await sidebar(page).getByRole('button', { name: '新建', exact: true }).waitFor();
   await sidebar(page).getByRole('button', { name: '通知', exact: true }).click();
-  await page.getByRole('button', { name: '查看通知' }).click();
-  await page.getByText('通知暂不可用。', { exact: true }).first().waitFor();
-  await page.keyboard.press('Escape');
+  await page.locator('.notifications-popover').getByText('暂无通知', { exact: true }).waitFor();
+  await page.locator('.notifications-popover').getByRole('button', { name: '全部', exact: true }).click();
+  await page.locator('[data-page="notifications"]').getByText('暂无通知', { exact: true }).waitFor();
+  assert.equal(await page.getByText('通知暂不可用。', { exact: true }).count(), 0);
+  await toSidebar(page);
   await sidebar(page).getByRole('button', { name: /^动态(?:，|$)/ }).click();
   await feedPage(page).waitFor();
   await feedPage(page).getByText('还没有动态。', { exact: true }).waitFor();
@@ -286,9 +279,9 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   return { blockId };
 }
 
-test('real daemon serves live feed.blocks.* with 14 retired names absent and bell unavailable', { timeout: 240_000 }, async t => {
+test('real daemon serves live feed.blocks.* with 14 retired names absent and a working bell', { timeout: 240_000 }, async t => {
   if (!driverEnabled('daemon')) {
-    recordNotRun('live feed.blocks and unavailable notifications', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    recordNotRun('live feed.blocks and system notifications', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
     return;
   }
   await withRoot('gui14-', async root => {
@@ -301,18 +294,10 @@ test('real daemon serves live feed.blocks.* with 14 retired names absent and bel
       for (const name of RETIRED_METHODS) {
         assert.equal(Object.hasOwn(document.paths, '/daemon/request/' + name), false, `retired method in OpenAPI: ${name}`);
       }
-      const notificationRows = checkCatalog(catalog);
-      assert.equal(notificationRows.length, 3);
-      for (const row of notificationRows) {
-        const operation = document.paths['/daemon/request/' + row.name].post;
-        const example = operation['x-mobe-examples'].find(item => item.kind === 'success');
-        await assert.rejects(ipcCall(daemon.socketPath, row.name, example.params), error => {
-          const refusal = JSON.parse(error.message);
-          assert.equal(refusal.code, 'METHOD_NOT_FOUND', row.name);
-          assert.deepEqual(refusal.data, { method: row.name, reason: 'DECLARED_ONLY' });
-          return true;
-        });
-      }
+      checkCatalog(catalog);
+      assert.deepEqual(await ipcCall(daemon.socketPath, 'notifications.list', {}), { items: [], nextCursor: null });
+      assert.deepEqual(await ipcCall(daemon.socketPath, 'notifications.status', {}), { unseenCount: 0 });
+      assert.deepEqual(await ipcCall(daemon.socketPath, 'notifications.seen', { throughSeq: 1 }), { unseenCount: 0 });
       const fixture = await seedLiveGroup(daemon.socketPath);
       gui = await startActualGui({ root, driver: 'daemon' });
       browser = await launchBrowser();
@@ -342,17 +327,15 @@ test('real daemon serves live feed.blocks.* with 14 retired names absent and bel
       for (const name of RETIRED_METHODS) {
         assert.equal(sessionNames.has(name), false, `session catalog still contains retired ${name}`);
       }
-      for (const name of NOTIFICATION_METHODS) {
-        assert.equal(served.has(name), false, `session catalog unexpectedly exposed ${name}`);
-      }
       await checkBellAndEmptyFeed(page, 390, 844);
       await checkBellAndEmptyFeed(page, 1440, 900);
       await t.test('live group human recap creation, edit, whitelist, publish, feed interactions, and unpublish', async () => {
         await runLiveGroupRecapAndFeedFlow(page, gui.origin, fixture);
       });
-      const forbiddenCalls = calls.filter(name => FORBIDDEN_CALLS.includes(name));
-      assert.deepEqual(forbiddenCalls, [], `unexpected retired/notification requests: ${forbiddenCalls.join(', ')}`);
+      const forbiddenCalls = calls.filter(name => RETIRED_METHODS.includes(name));
+      assert.deepEqual(forbiddenCalls, [], `unexpected retired requests: ${forbiddenCalls.join(', ')}`);
       for (const expected of [
+        'notifications.list',
         'conversations.post', 'conversations.block.edit', 'conversations.members.publish.set',
         'feed.blocks.publish', 'feed.blocks.list', 'feed.blocks.like.set',
         'feed.blocks.save.set', 'feed.blocks.replies.list', 'feed.blocks.ref.resolve',
@@ -361,7 +344,7 @@ test('real daemon serves live feed.blocks.* with 14 retired names absent and bel
       }
       assert.deepEqual(errors, []);
       t.diagnostic(
-        '12 live feed/block methods served; 14 retired names absent; 3 declared-only IPC refusals; 0 retired/notification browser calls',
+        '12 live feed/block methods served; 14 retired names absent; 3 live notification methods; 0 retired browser calls',
       );
       await browser.close();
       browser = undefined;

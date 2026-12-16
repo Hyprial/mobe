@@ -24,6 +24,7 @@ export type FeedWriteOutcome<T> =
 
 export const FEED_COPY = {
   empty: '还没有动态。',
+  visibility: '这里只显示本机可读取的对话中已发布的小结。换设备后，请先查看原对话是否可见。',
   emptyFiltered: '暂无符合筛选的动态。',
   showAll: '查看全部动态',
   loadMore: '加载更多',

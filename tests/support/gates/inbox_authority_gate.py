@@ -83,7 +83,7 @@ def scan_bypasses(src_root: Path) -> tuple[Bypass, ...]:
     repo = src_root.parents[1]
     bypasses: set[Bypass] = set()
     for path in sorted(src_root.rglob("*.py")):
-        label = str(path.relative_to(repo))
+        label = path.relative_to(repo).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         parents = {
             child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)

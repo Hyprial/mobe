@@ -54183,27 +54183,6 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
-    },
-    {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
     }
    ],
    "httpBinding": {
@@ -54413,27 +54392,6 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
-    },
-    {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
     }
    ],
    "httpBinding": {
@@ -54520,27 +54478,6 @@
      "code": "DAEMON_UNAVAILABLE",
      "dataSchema": null,
      "description": "the stored state cannot be read or written now; retry the same call"
-    },
-    {
-     "code": "METHOD_NOT_FOUND",
-     "dataSchema": {
-      "additionalProperties": false,
-      "properties": {
-       "method": {
-        "minLength": 1,
-        "type": "string"
-       },
-       "reason": {
-        "const": "DECLARED_ONLY"
-       }
-      },
-      "required": [
-       "method",
-       "reason"
-      ],
-      "type": "object"
-     },
-     "description": "the method is declared but this daemon does not implement it yet"
     }
    ],
    "httpBinding": {

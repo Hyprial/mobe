@@ -103,41 +103,33 @@ _ERRORS_BY_STATUS: Final = MappingProxyType(
 
 STATUS_DESCRIPTIONS: Final = MappingProxyType(
     {
-        200: "Successful invocation: the declared result in the success envelope.",
+        200: "Success envelope with the declared result.",
         400: (
-            "Local schema/framing refusal (not dispatched) or a declared daemon "
-            "argument error after dispatch; read dispatch from the envelope."
+            "Schema/framing rejection before dispatch or daemon argument error after dispatch. "
+            "Check the envelope."
         ),
-        401: "Missing or wrong server-configured bearer token; refused before dispatch.",
+        401: "Missing or invalid server bearer token. No dispatch.",
         403: (
-            "Host/Origin/caller-selector refusal (not dispatched) or a declared "
-            "daemon authorization error after dispatch; read dispatch from the envelope."
+            "Host/Origin/caller-selector rejection before dispatch or daemon authorization "
+            "error after dispatch. Check the envelope."
         ),
-        404: "Unknown or unexposed method; refused before dispatch.",
-        405: "Wrong HTTP method for this path; refused before dispatch.",
-        408: (
-            "Local request budget expired before dispatch, or a daemon timeout; "
-            "read dispatch from the envelope."
-        ),
-        409: "Catalog or version mismatch; refused before dispatch.",
-        411: "Content-Length is required; refused before dispatch.",
-        413: "The request body exceeds the configured budget; refused before dispatch.",
-        414: "The request target is too long; refused before dispatch.",
-        415: "The media type is not supported; refused before dispatch.",
-        429: "The concurrency budget is exhausted; refused before dispatch.",
-        431: "The headers exceed the configured budget; refused before dispatch.",
-        500: (
-            "Internal or undeclared daemon failure; read dispatch from the envelope."
-        ),
-        502: "The daemon response is invalid; dispatch may be unknown.",
+        404: "Unknown or unexposed method. No dispatch.",
+        405: "Wrong HTTP method. No dispatch.",
+        408: "Timeout before dispatch or at daemon. Check envelope dispatch.",
+        409: "Catalog or version mismatch. No dispatch.",
+        411: "Missing Content-Length. No dispatch.",
+        413: "Request body too large. No dispatch.",
+        414: "Request target too long. No dispatch.",
+        415: "Unsupported media type. No dispatch.",
+        429: "Concurrency limit reached. No dispatch.",
+        431: "Headers too large. No dispatch.",
+        500: "Internal or undeclared daemon failure. Check envelope dispatch.",
+        502: "Invalid daemon response. Dispatch may be unknown.",
         503: (
-            "Method or daemon not ready; local readiness is not dispatched and a "
-            "daemon failure may be unknown; read dispatch from the envelope."
+            "Local readiness failure prevents dispatch. Daemon failure may leave "
+            "dispatch unknown. Check envelope dispatch."
         ),
-        504: (
-            "The daemon did not answer in time; read dispatch from the envelope, "
-            "which may be unknown."
-        ),
+        504: "Daemon timeout. Check envelope dispatch, which may be unknown.",
     }
 )
 
