@@ -276,7 +276,7 @@ describe('org request mailbox: request join flow', () => {
     const cases: readonly [string, RegExp][] = [
       ['ORG_REQUESTS_CLOSED', /已关闭加入申请/],
       ['REQUEST_EXPIRED', /已过期/],
-      ['MEMBER_CONFLICT', /已是该组织成员/],
+      ['MEMBER_CONFLICT', /组织无法确认当前账号与原成员记录一致/],
       ['INVALID_ARGUMENT', /地址无效|格式错误/],
       ['invalid-argument', /地址无效|格式错误/],
       ['MEMBERSHIP_NOT_INITIALIZED', /组织网络尚未就绪/],
@@ -318,6 +318,10 @@ describe('org request mailbox: request join flow', () => {
       expect(alert, code).toHaveTextContent(expected);
       expect(alert, code).not.toHaveTextContent(`raw-${code}`);
       expect(within(alert).queryByRole('button', { name: '重试' }), code).toBeNull();
+      if (code === 'MEMBER_CONFLICT') {
+        expect(alert).toHaveTextContent('请核对登录账号，并联系组织所有者核实原成员身份。请勿在原设备上退出组织');
+        expect(alert).not.toHaveTextContent(/刷新组织列表|无需重复申请|已是该组织成员/);
+      }
       if (code.toLowerCase() === 'invalid-argument') {
         expect(alert).toHaveTextContent('mobe-org:v2:');
       }
