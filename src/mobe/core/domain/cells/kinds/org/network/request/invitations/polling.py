@@ -1,0 +1,74 @@
+"""Keep public application and private invitation mailboxes separate, including their cursors."""
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from ..policy import _NON_ACTIVE_STATES, _read_org_meta, read_accept_requests, read_request_mailbox_ref
+from ..store import MailboxStoreError, mailbox_space_lock, read_private_mailbox, write_private_mailbox
+from .ledger import invitation_box
+
+
+@dataclass(frozen=True, slots=True)
+class PollTarget:
+    issuer: str
+    mailbox_id: str
+    cursor: str | None
+    invitation_only: bool
+
+    def active(self, home: Path, space_id: str, now_ms: int) -> bool:
+        public = read_private_mailbox(home, space_id)
+        box = invitation_box(home, space_id)
+        if self.invitation_only:
+            return bool(
+                box and box.address.issuer == self.issuer and box.address.mailbox_id == self.mailbox_id
+                and box.active(now_ms) and (not public or public["mailboxId"] != self.mailbox_id)
+            )
+        return bool(
+            public and public["state"] == "active" and public["issuer"] == self.issuer
+            and public["mailboxId"] == self.mailbox_id and (not box or box.address.mailbox_id != self.mailbox_id)
+        )
+
+    def advance(self, home: Path, org: str, space_id: str, cursor: str | None, now_ms: int) -> None:
+        with mailbox_space_lock(home, space_id):
+            if not self.active(home, space_id, now_ms):
+                return
+            if self.invitation_only:
+                box = invitation_box(home, space_id)
+                if box and box.cursor == self.cursor:
+                    box.cursor = cursor
+                    box.save(home)
+            else:
+                write_private_mailbox(
+                    home, org=org, space_id=space_id, issuer=self.issuer, mailbox_id=self.mailbox_id,
+                    state="active", now_ms=now_ms, cursor=cursor,
+                )
+
+
+def has_active_invitations(home: Path, space_id: str, now_ms: int) -> bool:
+    try:
+        box = invitation_box(home, space_id)
+        return bool(box and box.active(now_ms))
+    except MailboxStoreError:
+        return False
+
+
+def poll_targets(home: Path, fs: Any, space_id: str, now_ms: int) -> list[PollTarget]:
+    meta = _read_org_meta(fs, space_id)
+    if not meta or meta.get("state") in _NON_ACTIVE_STATES:
+        return []
+    public_ref = read_request_mailbox_ref(fs, space_id) if read_accept_requests(fs, space_id) else None
+    if not public_ref and not has_active_invitations(home, space_id, now_ms):
+        return []
+    try:
+        with mailbox_space_lock(home, space_id):
+            targets = []
+            public = read_private_mailbox(home, space_id)
+            if public_ref and public:
+                targets.append(PollTarget(*public_ref, public.get("cursor"), False))
+            box = invitation_box(home, space_id)
+            if box and meta.get("state") == "active":
+                targets.append(PollTarget(box.address.issuer, box.address.mailbox_id, box.cursor, True))
+            return [target for target in targets if target.active(home, space_id, now_ms)]
+    except MailboxStoreError:
+        return []

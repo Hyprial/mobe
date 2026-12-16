@@ -44,7 +44,7 @@ from ..binding import store_org_invite
 from ..create.sub_org import sub_org_binding, walk_parent_chain
 from ..lifecycle.binding import refuse_deleted_or_unbound
 from .address import validate_nodekey, validate_org_id
-from .ports import IssuedCredentialReply
+from .ports import InvitationProof, IssuedCredentialReply
 from .store import (
     MailboxStoreError,
     REPLY_BINDING_VERSION,
@@ -227,6 +227,7 @@ def issue_bound_credential(
     preferred_username: str,
     device_public_key: str,
     request_id: str,
+    invitation: InvitationProof | None = None,
     seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None,
 ) -> IssuedCredentialReply:
     """Issue a P1 org invite bound to ``(preferred_username, verified_sub, device_public_key)`` and seal it."""
@@ -279,6 +280,8 @@ def issue_bound_credential(
     workflow_sha256 = hashlib.sha256(workflow_yaml.encode("utf-8")).hexdigest()
     now_dt = service._now()
     now_ms = int(now_dt.timestamp() * 1000)
+    if invitation and invitation.expires_at_ms <= now_ms:
+        raise OrgNetworkError(ipc_errors.REQUEST_EXPIRED, "Invitation expired.")
 
     try:
         with mailbox_space_lock(service._home, space.space_id):
@@ -295,6 +298,10 @@ def issue_bound_credential(
                     preferred_username=checked_owner,
                     device_public_key=checked_dev,
                 )
+                if saved.get("invitationNonce") != (invitation.nonce if invitation else None):
+                    raise OrgNetworkError("OPERATION_CONFLICT", "Invitation proof changed.")
+                if invitation and saved["expiresAtMs"] > invitation.expires_at_ms:
+                    raise OrgNetworkError("OPERATION_CONFLICT", "Invitation deadline changed.")
                 if saved.get("seatWithdrawal"):
                     raise OrgNetworkError("OPERATION_CONFLICT", "The seat invitation was withdrawn.")
                 if saved.get("replyBindingVersion") != REPLY_BINDING_VERSION:
@@ -316,6 +323,8 @@ def issue_bound_credential(
             if saved is None:
                 ttl_seconds = min(_MAX_INVITE_TTL_SECONDS, float(service._invite_ttl_seconds))
                 expires_at_ms = int((now_dt + timedelta(seconds=ttl_seconds)).timestamp() * 1000)
+                if invitation:
+                    expires_at_ms = min(expires_at_ms, invitation.expires_at_ms)
                 token = service._new_token()
                 token_digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
                 saved = write_issuance_state(
@@ -323,6 +332,7 @@ def issue_bound_credential(
                     {
                         "operationId": operation_id,
                         "replyBindingVersion": REPLY_BINDING_VERSION,
+                        **({"invitationNonce": invitation.nonce} if invitation else {}),
                         "org": org,
                         "spaceId": space.space_id,
                         "aclSpaceId": acl_space.space_id,
@@ -400,6 +410,8 @@ def issue_bound_credential(
         raise OrgNetworkError("AUTHORITY_UNREACHABLE", str(error)) from error
 
     payload = encode_invite(link)
+    if invitation:
+        payload = invitation.grant_prefix + payload
     sealed = sidecar_mailbox.mailbox_seal(
         binding={
             "requestId": request_id,
@@ -456,6 +468,7 @@ class OrgCredentialIssuer:
         preferred_username: str,
         device_public_key: str,
         request_id: str,
+        invitation: InvitationProof | None = None,
     ) -> IssuedCredentialReply:
         service = self._service_factory()
         sidecar = self._sidecar_mailbox() if callable(self._sidecar_mailbox) else self._sidecar_mailbox
@@ -472,6 +485,7 @@ class OrgCredentialIssuer:
             device_public_key=device_public_key,
             request_id=request_id,
             seat_version=self._seat_version,
+            invitation=invitation,
         )
 
 
