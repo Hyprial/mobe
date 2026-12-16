@@ -289,7 +289,7 @@ def tree_digest(root: Path) -> dict[str, str]:
     digests: dict[str, str] = {}
     for path in sorted(root.rglob("*")):
         if path.is_file() and not path.is_symlink():
-            digests[str(path.relative_to(root))] = hashlib.sha256(
+            digests[path.relative_to(root).as_posix()] = hashlib.sha256(
                 path.read_bytes()
             ).hexdigest()
     return digests
