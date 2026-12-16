@@ -18,7 +18,7 @@ from mobe.identity import (
 from mobe.identity import (
     AgentRuntimeContext,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, canonical_agent_uri, member_actor_uri
 from mobe.kernel import Logger
 
 from mobe.core.runtime.harness.protocol.common  import (
@@ -83,6 +83,29 @@ from mobe.core.edge.adapters.harness.codex.carrier import (
 )
 
 
+def _matches_runtime_actor(
+    spec: HarnessLaunchSpec,
+    context: AgentRuntimeContext,
+    channel: WorkerChannel | None,
+    actor: str,
+) -> bool:
+    """The Agent owns the home. A named worker needs its exact daemon-issued channel."""
+    if channel is not None and channel.actor != actor:
+        return False
+    if spec.member == spec.name:
+        return context.actor == actor
+    if (
+        channel is None or not spec.member or not context.authority_prepared
+        or not context.launch_token
+        or spec.harness != context.harness or context.harness != "codex"
+    ):
+        return False
+    owner = spec.pinned_owner or channel.owner
+    if not context.matches_registered_home(owner, channel.node_id, spec.name):
+        return False
+    return actor == canonical_agent_uri(owner, channel.node_id, member_actor_uri(spec.name, spec.member))
+
+
 class CodexAppServerClient(
     CodexTurnObservationMixin,
     _CodexSpawnEnvironmentMixin,
@@ -136,7 +159,9 @@ class CodexAppServerClient(
                     "Codex worker channel and child launch disagree on runtime context"
                 )
             if runtime_context is not None:
-                if complete_launch is None or runtime_context.actor != complete_launch.actor:
+                if complete_launch is None or not _matches_runtime_actor(
+                    spec, runtime_context, worker_channel, complete_launch.actor,
+                ):
                     raise CodexAgentHomeError(
                         "Codex runtime context actor does not match the child launch"
                     )

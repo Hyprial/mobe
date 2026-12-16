@@ -59,6 +59,7 @@ export {
   type AgentEditPorts,
   type AgentEditShell,
 } from './impl/edit/use-agent-edit-controller';
+export { readTrialEntry } from './impl/launch/online-entry';
 export { createAgentPorts, type AgentPortInput, type AgentPorts } from './impl/ports/agent-ports';
 export { AgentPanelView, type AgentPanelViewProps } from './impl/panel/AgentPanelView';
 export type { AgentPanelActions, AgentPanelViewModel } from './impl/panel/agent-panel-view-model';

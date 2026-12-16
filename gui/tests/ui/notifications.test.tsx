@@ -69,6 +69,20 @@ describe('unavailableNotice', () => {
 });
 
 describe('useNotifyUnavailable', () => {
+  it('expires the old trial refusal even when a status poll rerenders the shell', () => {
+    vi.useFakeTimers();
+    const dispatch = vi.fn();
+    const notice = { ...unavailableNotice('试聊'), id: 23 };
+    const view = render(<ToastHost notices={[notice]} dispatch={dispatch} />);
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(1000);
+      view.rerender(<ToastHost notices={[notice]} dispatch={dispatch} />);
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1000);
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ type: 'dismiss-notice', id: 23 });
+  });
+
   it('raises one warning toast that leaves after the usual delay', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });

@@ -6,20 +6,22 @@
  * - jsdom evidence with hand-written ports only; proves neither a real daemon nor Contract Mock runtime.
  */
 import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import type { MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import {
   ConnectedRecents,
   MobeCard,
+  useSharedConnectedChat,
   createConversationPorts,
   recentAvatarSubject,
   recentRows,
   type ConversationPorts,
   type ConversationUnreadItem,
 } from '../../../src/features/chat';
-import type { MessageReadApi } from '../../../src/features/chat-channels';
+import type { AgentDirectoryRow } from '../../../src/features/agents';
+import { createChatSendApi, type MessageReadApi } from '../../../src/features/chat-channels';
 
 const OWNER = 'user:owner';
 const WORKER = 'agent:owner:node:worker';
@@ -287,5 +289,144 @@ describe('ConnectedRecents and MobeCard', () => {
     const { container } = render(<MobeCard />);
     expect(screen.getByText('mobe')).toBeInTheDocument();
     expect(container.querySelector('button, a, [role="button"], [tabindex]')).toBeNull();
+  });
+});
+
+describe('home question', () => {
+  const personal: AgentDirectoryRow = {
+    actor: 'worker', agentId: WORKER_ID, uri: WORKER, displayName: 'mobe', owner: 'owner', host: 'node',
+    provider: null, model: null, harness: 'codex', preferredHarness: null, capabilities: [],
+    runState: { runtime: 'online' }, cwd: '/work', homeMtimeMs: null, createdAtMs: null,
+    hasLastSessionId: null, lastActiveAtMs: null,
+  };
+
+  function openQuestion(list: () => Promise<readonly AgentDirectoryRow[]>, generation = 'one') {
+    const navigate = vi.fn();
+    const send = vi.fn(async () => { throw new Error('unexpected send'); });
+    const capabilities: GuiCapabilities = {
+      ...directoryCapabilities(), chatTargets: vi.fn(directoryCapabilities().chatTargets!), agents: { list }, chatSession: { actor: OWNER, generation },
+      chatSend: createChatSendApi({ send, keyLookup: async () => ({ status: 'unknown', reason: 'not-found' }) }),
+    };
+    const probe = renderHook(() => useSharedConnectedChat(capabilities));
+    const view = (value: GuiCapabilities) => <GuiCapabilitiesProvider value={value}>
+      <MobeCard navigate={navigate} />
+    </GuiCapabilitiesProvider>;
+    const { rerender } = renderWithNotifications(view(capabilities));
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    const type = () => fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '还书和买菜' } });
+    const pick = () => fireEvent.click(screen.getByRole('button', { name: '选择接收人' }));
+    type();
+    return { navigate, send, chat: probe.result.current!, pick, view, rerender, capabilities };
+  }
+
+  it.each([false, true])('stages a new draft for a chosen personal Agent only, prior chat %s', async (prior) => {
+    const { navigate, send, chat, pick } = openQuestion(async () => [personal]);
+    await act(() => chat.start());
+    if (prior) {
+      act(() => chat.select(WORKER, 'new'));
+      act(() => chat.setDraft(WORKER, '原草稿'));
+      act(() => chat.setRecapDraft(WORKER, { enabled: true, tags: '旧标签' }));
+    }
+    pick();
+    const choice = await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ });
+    expect(screen.queryByText('Helper')).not.toBeInTheDocument();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(choice);
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith({ page: 'chat', targetUri: WORKER, draftId: expect.any(String) }));
+    const id = navigate.mock.calls[0][0].draftId;
+    act(() => chat.select(WORKER, 'new', id));
+    expect(chat.getSnapshot().drafts[WORKER]).toBe('还书和买菜');
+    expect(chat.getSnapshot().recapDrafts[WORKER]?.enabled).toBeFalsy();
+    if (prior) {
+      act(() => chat.select(WORKER, 'new'));
+      expect(chat.getSnapshot().drafts[WORKER]).toBe('原草稿');
+      expect(chat.getSnapshot().recapDrafts[WORKER]).toEqual({ enabled: true, tags: '旧标签' });
+    }
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('points an empty directory to setup, preserves the question and clears it on account generation change', async () => {
+    const { pick, navigate, send, view, rerender, capabilities } = openQuestion(async () => []);
+    pick();
+    expect(await screen.findByText(/先创建个人 Agent/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '创建 Agent' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'agent-create' });
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('还书和买菜');
+    rerender(view({ ...capabilities, chatSession: { actor: OWNER, generation: 'two' } }));
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('keeps a recap and tags on the chosen new tab', async () => {
+    const { navigate, chat, pick } = openQuestion(async () => [personal]);
+    fireEvent.click(screen.getByRole('button', { name: '发小结' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '小结标签' }), { target: { value: '生活, 清单' } });
+    pick();
+    fireEvent.click(await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    act(() => chat.select(WORKER, 'new', navigate.mock.calls[0][0].draftId));
+    expect(chat.getSnapshot().recapDrafts[WORKER]).toEqual({ enabled: true, tags: '生活, 清单' });
+  });
+
+  it('cancels the final check when the question is reopened for editing', async () => {
+    let defer = false;
+    let resolve!: (rows: readonly AgentDirectoryRow[]) => void;
+    const pending = new Promise<readonly AgentDirectoryRow[]>(done => { resolve = done; });
+    const { send, navigate, chat, pick } = openQuestion(async () => defer ? pending : [personal]);
+    pick();
+    const choice = await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ });
+    defer = true;
+    fireEvent.click(choice);
+    await screen.findByText('正在核对 Agent');
+    fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
+    await act(async () => { resolve([personal]); await pending; });
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('还书和买菜');
+    expect(chat.tabDrafts.ids(WORKER)).toHaveLength(0);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('rejects a replaced Agent even when its address and display name are reused', async () => {
+    let row = personal;
+    const { pick, navigate, send, chat } = openQuestion(async () => [row]);
+    pick();
+    const choice = await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ });
+    row = { ...personal, agentId: 'a.replacement' };
+    fireEvent.click(choice);
+    expect(await screen.findByText(/已变化/)).toBeVisible();
+    expect(chat.tabDrafts.ids(WORKER)).toHaveLength(0);
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '返回修改' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('还书和买菜');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not use cached targets after a refresh fails during selection', async () => {
+    const { send, navigate, chat, pick, capabilities } = openQuestion(async () => [personal]);
+    pick();
+    const choice = await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ });
+    vi.mocked(capabilities.chatTargets!).mockRejectedValue(new Error('lost connection'));
+    fireEvent.click(choice);
+    expect(await screen.findByText(/无法读取个人 Agent/)).toBeVisible();
+    expect(chat.tabDrafts.ids(WORKER)).toHaveLength(0);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not offer stale recipients on read failure, and retries without sending', async () => {
+    let fail = true;
+    const { pick, send } = openQuestion(async () => {
+      if (fail) throw new Error('unavailable');
+      return [personal];
+    });
+    pick();
+    const retry = await screen.findByRole('button', { name: '重试' });
+    expect(screen.queryByRole('button', { name: /mobe.*个人 Agent.*worker/ })).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByRole('button', { name: /mobe.*个人 Agent.*worker/ })).toBeVisible();
+    expect(send).not.toHaveBeenCalled();
   });
 });
