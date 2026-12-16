@@ -43,7 +43,6 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
-from mobe.kernel import process_birth_identity, terminate_fenced_process
 from tests.daemon.forwarding.launch_home import direct_sidecar_home
 from tests.support.windows_suite.host import pid_alive
 
@@ -199,9 +198,9 @@ def _wait_recovery(
 def _terminate_sidecar(app: DaemonApplication) -> int:
     pid = app._forwarding_status_json()["pid"]
     assert isinstance(pid, int)
-    birth = process_birth_identity(pid)
-    assert birth is not None
-    assert terminate_fenced_process(pid, birth_marker=birth)
+    process = app._forwarding_supervisor.endpoints()._controller._controller._process
+    assert process.pid == pid and process.poll() is None
+    process.kill()
     return pid
 
 
@@ -274,7 +273,7 @@ def test_wedged_child_that_recovers_reports_recovery_once(
     supervisor.close()
 
 
-def test_relaunch_reuses_the_dialed_slots_after_child_termination(
+def test_sigkill_relaunch_keeps_the_fixed_slot_set_dialed(
     tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     """Relaunch preserves Unix paths and successfully reclaims requested TCP ports."""
@@ -344,7 +343,7 @@ def test_go_shaped_first_up_error_is_start_failed_then_recovers(
         app._close()
 
 
-def test_child_termination_and_relaunch_are_silent_after_recovery(
+def test_real_sigkill_relaunch_is_silent_after_recovery(
     tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     app = _app(tmp_path, monkeypatch)
