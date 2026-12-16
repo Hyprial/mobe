@@ -537,6 +537,8 @@ def configure(config: pytest.Config) -> None:
         )
         config.add_cleanup(lambda: shutdown.write("shutdown", stage="worker-cleanup"))
     else:
+        if shutdown is not None:
+            shutdown.write("shutdown", stage="controller-start", parent_pid=os.getppid())
         stacks = DumpFile(ledger_dir / f"stacks-{worker}.txt")
         dumps.append(stacks)
         seconds = _env_seconds(STACK_ENV) or DEFAULT_STACK_SECONDS

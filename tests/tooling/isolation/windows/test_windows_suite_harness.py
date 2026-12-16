@@ -338,7 +338,7 @@ def test_a_worker_records_outcomes_failures_and_collection_errors(tmp_path: Path
     ]
     controller = _events(ledger / "shutdown", "controller")
     assert [event["stage"] for event in controller] == [
-        "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
     ]
     assert not list(ledger.glob("hang-*.txt"))
     assert not list(ledger.glob("stacks-*.txt"))
@@ -439,9 +439,10 @@ def pytest_runtestloop(session):
 
     controller = _events(shutdown_path, "controller")
     assert [event["stage"] for event in controller] == [
-        "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
+        "controller-start", "controller-nodedown", "controller-sessionfinish-start", "controller-sessionfinish-end",
     ]
-    down, begin, end = controller
+    started, down, begin, end = controller
+    assert started["pid"] == down["pid"] and started["parent_pid"] > 0
     assert down["node"] == "gw0" and down["error"] is False
     assert down["mono"] <= begin["mono"] <= end["mono"]
     assert crash["wall"] <= begin["wall"]
