@@ -25,21 +25,25 @@ def _plan(root: Path, *, waves: list[list[str]] | None = None) -> Path:
     return path
 
 
-def _case(name: str, outcome: str, phase: str = "call", exception: str = "builtins.ValueError", message: str = ""):
-    xml = {"classname": "tests.a", "name": name, "outcome": outcome, "message": message}
-    event: dict[str, object] = {"event": "end", "nodeid": f"{FILE}::{name}", "phase": phase, "outcome": outcome}
+def _case(name: str, outcome: str, phase: str = "call", exception: str = "builtins.ValueError", message: str = "", *, file=FILE):
+    xml = {"classname": file.removesuffix(".py").replace("/", "."), "name": name, "outcome": outcome, "message": message}
+    event: dict[str, object] = {"event": "end", "nodeid": f"{file}::{name}", "phase": phase, "outcome": outcome}
     if outcome in {"failed", "error"}:
         event["excinfo"] = {"type": exception, "message": message}
     return xml, event
 
 
-def _run(root: Path, cases, *, status=None, attempt=1, wave=1, ledger=True):
+def _run(root: Path, cases, *, status=None, attempt=1, wave=1, ledger=True, collection_skips=()):
     leg = root / "windows-suite-shard-0"
     results = leg / "suite-results"
     results.mkdir(parents=True, exist_ok=True)
     cases = list(cases)
     junit = f"shard-0-wave-{wave}-run-{attempt}.xml"
-    write_junit(results / junit, [case[0] for case in cases])
+    skips = [
+        {"classname": "", "name": file.removesuffix(".py").replace("/", "."), "outcome": "skipped"}
+        for file in collection_skips
+    ]
+    write_junit(results / junit, [case[0] for case in cases] + skips)
     if ledger:
         directory = leg / "suite-ledger" / f"wave-{wave}-run-{attempt}"
         directory.mkdir(parents=True)
@@ -47,16 +51,18 @@ def _run(root: Path, cases, *, status=None, attempt=1, wave=1, ledger=True):
             {"event": "collect", "collected": len(cases), "errors": []},
             *(case[1] for case in cases),
         ])
+    has_red = any(case[0]["outcome"] in {"failed", "error"} for case in cases)
     return {
         "wave": wave, "run": attempt, "junit": f"D:\\private-host\\{junit}",
-        "status": status or ("failed" if any(case[0]["outcome"] != "passed" for case in cases) else "passed"),
+        "status": status or ("failed" if has_red else "passed"),
+        "returncode": 5 if not cases and collection_skips else int(has_red),
     }
 
 
-def _manifest(root: Path, runs, *, planned=(FILE,), status=None):
+def _manifest(root: Path, runs, *, planned=(FILE,), status=None, wave_count=1):
     results = root / "windows-suite-shard-0" / "suite-results"
     manifest = {
-        "shard": 0, "tier": "2", "waveCount": len(planned), "runs": runs,
+        "shard": 0, "tier": "2", "waveCount": wave_count, "runs": runs,
         "status": status or ("passed" if all(run["status"] == "passed" for run in runs) else "failed"),
         "selfCheck": {"passed": True}, "plannedFiles": list(planned), "reportedFiles": list(planned),
     }
@@ -233,6 +239,122 @@ def test_synthetic_unreported_file_does_not_become_a_per_node_red(tmp_path, caps
     assert code == 2 and not result["complete"]
     assert result["red_counts"]["new"] == 0
     assert result["candidate"]["issues"] == [{"kind": "synthetic-unreported", "shard": 0}]
+
+
+@pytest.mark.parametrize(
+    ("source", "hard_state"),
+    [("crash", "worker-crash"), ("hang", "test-watchdog-timeout"), ("interceptor", "worker-self-terminated")],
+)
+def test_late_hard_evidence_overrides_clean_manifest(tmp_path, capsys, source, hard_state):
+    baseline, candidate = _roots(tmp_path)
+    case = _case("test_ok", "passed")
+    _manifest(baseline, [_run(baseline, [case])])
+    _manifest(candidate, [_run(candidate, [case])])
+    ledger = candidate / "windows-suite-shard-0/suite-ledger/wave-1-run-1"
+    if source == "crash":
+        with (ledger / "gw0.jsonl").open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"event": "crash", "reason": "leak-timeout", "exit_code": 97}) + "\n")
+    elif source == "hang":
+        (ledger / "hang-gw0.txt").write_text("private-host.example\n", encoding="utf-8")
+    else:
+        write_events(ledger / "interceptor-hits.jsonl", [{"pid": 123}])
+    code, result, stdout = _compare(baseline, candidate, capsys)
+    assert code == 2 and not result["complete"]
+    assert result["candidate"]["hard_states"] == [{"shard": 0, "wave": 1, "attempt": 1, "status": hard_state}]
+    assert result["candidate"]["observed"] == 1
+    assert "private-host.example" not in stdout
+
+
+@pytest.mark.parametrize("returncode", [None, True, "0", 1, 5, 97])
+def test_invalid_or_contradictory_returncode_refuses_clean_manifest(tmp_path, capsys, returncode):
+    baseline, candidate = _roots(tmp_path)
+    case = _case("test_ok", "passed")
+    _manifest(baseline, [_run(baseline, [case])])
+    run = _run(candidate, [case])
+    if returncode is None:
+        del run["returncode"]
+    else:
+        run["returncode"] = returncode
+    _manifest(candidate, [run])
+    code, result, _ = _compare(baseline, candidate, capsys)
+    assert code == 2 and not result["complete"]
+    kind = "attempt-status-mismatch" if type(returncode) is int else "invalid-returncode"
+    assert {issue["kind"] for issue in result["candidate"]["issues"]} == {kind}
+
+
+def test_retry_classifies_only_files_still_pending_after_hard_attempt(tmp_path, capsys):
+    before, after = tmp_path / "before", tmp_path / "after"
+    second_file = "tests/b.py"
+    files = (FILE, second_file)
+    for root in (before, after):
+        _plan(root, waves=[list(files)])
+    first, second = _case("test_a", "passed"), _case("test_b", "passed", file=second_file)
+    _manifest(before, [_run(before, [first, second])], planned=files)
+    aborted = _run(after, [first], status="controller-hang")
+    aborted.update(returncode=1, details=["forced:controller-hang"])
+    resumed = _run(after, [second], attempt=2)
+    _manifest(after, [aborted, resumed], planned=files, status="controller-hang")
+    args = after / "windows-suite-shard-0/suite-results/shard-0-wave-1-run-2.args"
+    args.write_text(second_file + "\n", encoding="utf-8")
+    code, result, _ = _compare(before, after, capsys)
+    assert code == 2 and not result["complete"]
+    assert result["candidate"]["issues"] == []
+    assert result["candidate"]["observed"] == 2
+    assert result["candidate"]["hard_states"] == [
+        {"shard": 0, "wave": 1, "attempt": 1, "status": "controller-hang"},
+    ]
+    args.unlink()
+    code, result, _ = _compare(before, after, capsys)
+    assert code == 2 and result["candidate"]["issues"] == []
+
+
+def test_attempt_selection_conflicting_with_plan_is_incomplete(tmp_path, capsys):
+    baseline, candidate = _roots(tmp_path)
+    case = _case("test_ok", "passed")
+    _manifest(baseline, [_run(baseline, [case])])
+    _manifest(candidate, [_run(candidate, [case])])
+    args = candidate / "windows-suite-shard-0/suite-results/shard-0-wave-1-run-1.args"
+    args.write_text("tests/outside_plan.py\n", encoding="utf-8")
+    code, result, stdout = _compare(baseline, candidate, capsys)
+    assert code == 2 and not result["complete"]
+    assert result["candidate"]["issues"] == [
+        {"kind": "invalid-attempt-selection", "shard": 0, "wave": 1, "attempt": 1},
+    ]
+    assert "outside_plan.py" not in stdout
+
+
+def test_shard_hard_status_survives_clean_attempts(tmp_path, capsys):
+    baseline, candidate = _roots(tmp_path)
+    case = _case("test_ok", "passed")
+    _manifest(baseline, [_run(baseline, [case])])
+    _manifest(candidate, [_run(candidate, [case])], status="job-deadline")
+    code, result, _ = _compare(baseline, candidate, capsys)
+    assert code == 2 and not result["complete"]
+    assert result["candidate"]["hard_states"] == [{"shard": 0, "status": "job-deadline"}]
+
+
+@pytest.mark.parametrize(
+    ("transition", "expected_code", "newly_skipped", "lost"),
+    [("restored", 0, 0, 0), ("blocked", 1, 1, 2), ("removed", 1, 0, 1)],
+)
+def test_module_collection_skip_coverage(tmp_path, capsys, transition, expected_code, newly_skipped, lost):
+    before, after = tmp_path / "before", tmp_path / "after"
+    other_file = "tests/b.py"
+    files = (FILE, other_file)
+    candidate_files = (other_file,) if transition == "removed" else files
+    _plan(before, waves=[list(files)])
+    _plan(after, waves=[list(candidate_files)])
+    other = _case("test_b", "passed", file=other_file)
+    named = [_case("test_a_one", "passed"), _case("test_a_two", "passed"), other]
+    before_cases = named if transition == "blocked" else [other]
+    before_skips = () if transition == "blocked" else (FILE,)
+    after_cases = named if transition == "restored" else [other]
+    after_skips = (FILE,) if transition == "blocked" else ()
+    _manifest(before, [_run(before, before_cases, collection_skips=before_skips)], planned=files)
+    _manifest(after, [_run(after, after_cases, collection_skips=after_skips)], planned=candidate_files)
+    code, result, _ = _compare(before, after, capsys)
+    assert code == expected_code and result["complete"]
+    assert result["coverage_counts"] == {"newly_skipped": newly_skipped, "lost": lost}
 
 
 @pytest.mark.parametrize("selection", ["targets", "arm-next"])
