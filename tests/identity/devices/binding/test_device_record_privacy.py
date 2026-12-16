@@ -20,18 +20,12 @@ from mobe.kernel import (
     read_private_file,
     secure_private_directory,
 )
+from mobe.kernel.impl.manysys.fs import private_access
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 from . import support
 
 
-@pytest.fixture
-def windows_record_writer(monkeypatch):
-    if posix_metadata_enforced():
-        monkeypatch.setattr(store, "posix_metadata_enforced", lambda: False)
-
-
-@pytest.mark.usefixtures("windows_record_writer")
 @pytest.mark.parametrize("existing_parent", [False, True], ids=["new-parent", "existing-parent"])
 def test_device_records_are_private_before_publication(tmp_path, monkeypatch, existing_parent):
     record = support.device_record(uuid4().hex)
@@ -94,11 +88,14 @@ def test_transport_refuses_existing_nonprivate_device_records(tmp_path, filename
     assert not (tmp_path / "state" / "transport").exists()
 
 
-@pytest.mark.usefixtures("windows_record_writer")
-def test_device_record_write_keeps_existing_unsafe_directory_untouched(tmp_path):
+def test_device_record_write_keeps_existing_unsafe_directory_untouched(tmp_path, monkeypatch):
     directory = tmp_path / "state" / "tailcat"
     mkdir_private_directory(directory, parents=True)
-    make_nonprivate(directory)
+    if posix_metadata_enforced():
+        foreign_uid = private_access.current_uid() + 1
+        monkeypatch.setattr(private_access, "current_uid", lambda: foreign_uid)
+    else:
+        make_nonprivate(directory)
 
     with pytest.raises(PermissionError, match="^device record storage is unsafe$") as caught:
         write_device_record(tmp_path, support.device_record(uuid4().hex))

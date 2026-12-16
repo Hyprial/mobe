@@ -6,9 +6,8 @@ record and a P1 identity sibling.  All four
 live under the mobe home so a wiped home is a wiped device identity —
 the same locality rule the rest of the home follows.
 
-Both writers preserve the rollback-compatible JSON serialization. POSIX
-keeps the existing atomic 0600 write. Windows verifies the new file's ACL
-before publishing it.
+The existing parent may be shared for reading on POSIX. Each new record is
+private before publication and retains the rollback-compatible JSON encoding.
 """
 
 from __future__ import annotations
@@ -20,9 +19,7 @@ from pathlib import Path
 from mobe.core.domain.cells.kinds.user.device.models import DeviceRecord
 from mobe.kernel import (
     PrivateAccessUnsupported,
-    atomic_json_write,
     mkdir_private_directory,
-    posix_metadata_enforced,
     write_private_file_atomic,
 )
 
@@ -121,12 +118,9 @@ def write_device_record(home: Path, record: DeviceRecord) -> None:
 
 
 def _write_private_record(path: Path, value: object) -> None:
-    if posix_metadata_enforced():
-        atomic_json_write(path, value)
-        return
     data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
     try:
         mkdir_private_directory(path.parent, parents=True, exist_ok=True)
-        write_private_file_atomic(path, data, create_parent=False)
+        write_private_file_atomic(path, data, create_parent=False, parent_mode=None)
     except PrivateAccessUnsupported as error:
         raise PermissionError("device record storage is unsafe") from error
