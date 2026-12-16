@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import stat
 
 import pytest
 
@@ -15,6 +14,14 @@ from mobe.gui.request.request_http.config import (
     prepare_runtime_dir,
     write_server_json,
 )
+from mobe.kernel import (
+    harden_private_path,
+    posix_metadata_enforced,
+    private_metadata_violation,
+    secure_private_directory,
+    write_private_file_atomic,
+)
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 OWNER = "h01-owner"
 ACTOR = "user:h01-owner"
@@ -25,7 +32,7 @@ def _config(tmp_path: Path, **overrides: object) -> Path:
     state = tmp_path / "state"
     runtime = tmp_path / "runtime"
     for directory in (home, state, runtime):
-        directory.mkdir(mode=0o700, exist_ok=True)
+        secure_private_directory(directory, create=True)
     payload = {
         "schemaVersion": 1,
         "backend": {"kind": "local-daemon", "socket": str(state / "daemon.sock")},
@@ -39,8 +46,7 @@ def _config(tmp_path: Path, **overrides: object) -> Path:
     }
     payload.update(overrides)
     path = tmp_path / "request-http.json"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-    path.chmod(0o600)
+    write_private_file_atomic(path, json.dumps(payload).encode("utf-8"))
     return path
 
 
@@ -122,10 +128,13 @@ def test_native_host_block_is_refused_as_an_unknown_key(tmp_path: Path, gui: boo
 
 def test_config_must_be_regular_private_and_not_a_symlink(tmp_path: Path) -> None:
     path = _config(tmp_path)
-    path.chmod(0o666)
-    with pytest.raises(ConfigFailure, match="group/world writable"):
+    make_nonprivate(path, writable=True)
+    message = "group/world writable" if posix_metadata_enforced() else "writable by other principals"
+    with pytest.raises(ConfigFailure, match=message) as raised:
         load_config(path)
-    path.chmod(0o600)
+    assert raised.value.code == "CONFIG_INVALID"
+    harden_private_path(path, mode=0o600)
+    load_config(path)
     link = tmp_path / "link.json"
     link.symlink_to(path)
     with pytest.raises(ConfigFailure, match="symlink"):
@@ -148,16 +157,18 @@ def test_runtime_lock_is_single_instance_and_releases(tmp_path: Path) -> None:
 def test_runtime_dir_requires_private_mode(tmp_path: Path) -> None:
     config = load_config(_config(tmp_path))
     prepare_runtime_dir(config)
-    config.runtime_dir.chmod(0o755)
-    with pytest.raises(ConfigFailure, match="0700"):
+    make_nonprivate(config.runtime_dir)
+    message = "0700" if posix_metadata_enforced() else "writable by other principals"
+    with pytest.raises(ConfigFailure, match=message) as raised:
         prepare_runtime_dir(config)
+    assert raised.value.code == "RUNTIME_UNAVAILABLE"
 
 
 def test_server_json_is_private_and_atomic(tmp_path: Path) -> None:
     config = load_config(_config(tmp_path))
     prepare_runtime_dir(config)
     target = write_server_json(config.runtime_dir, {"schemaVersion": 1, "token": "x"})
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    assert private_metadata_violation(target, target.lstat(), mode=0o600) is None
     assert json.loads(target.read_text(encoding="utf-8"))["token"] == "x"
     assert not list(config.runtime_dir.glob(".server.json.*"))
 
