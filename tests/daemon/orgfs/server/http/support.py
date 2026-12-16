@@ -2,7 +2,7 @@
 
 Every test talks to the REAL server: a throwaway self-signed certificate in
 tmp, the service's own TLS termination, and a fake daemon speaking the real
-version-1 newline-delimited JSON IPC protocol on a real unix socket.  Nothing
+version-1 newline-delimited JSON protocol over local IPC.  Nothing
 here touches the production daemon or ``~/.mobe`` (the suite-wide conftest
 isolates ``MOBE_HOME``/``HARNESS_STATE_DIR`` per test).
 
@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from mobe.kernel import LocalIpcStream, listen_local_ipc
 from mobe.core.edge.services.orgfs_web.webserver import (
     CLIENT_ADDRESS_PROXY_V2,
     CLIENT_ADDRESS_SOCKET,
@@ -130,20 +131,14 @@ def _orgfs_handlers() -> dict:
 
 
 class _FakeDaemon:
-    """A real unix-socket server speaking the daemon's NDJSON v1 IPC."""
+    """A local IPC server speaking the daemon's NDJSON v1 IPC."""
 
     def __init__(self, socket_path: Path, handlers: dict) -> None:
         self.socket_path = socket_path
         self.handlers = handlers
         self.calls: list[tuple[str, dict]] = []
         self._stop = threading.Event()
-        self._listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            self._listener.bind(str(socket_path))
-        except OSError:
-            self._listener.close()
-            raise
-        self._listener.listen(16)
+        self._listener = listen_local_ipc(socket_path, backlog=16)
         self._listener.settimeout(0.1)
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
@@ -152,7 +147,7 @@ class _FakeDaemon:
         while not self._stop.is_set():
             try:
                 conn, _ = self._listener.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 return
@@ -163,7 +158,7 @@ class _FakeDaemon:
             finally:
                 conn.close()
 
-    def _handle(self, conn: socket.socket) -> None:
+    def _handle(self, conn: LocalIpcStream) -> None:
         conn.settimeout(5.0)
         data = bytearray()
         while b"\n" not in data:
@@ -193,13 +188,14 @@ class _FakeDaemon:
         self._stop.set()
         self._listener.close()
         self._thread.join(timeout=5)
+        assert not self._thread.is_alive()
 
 
 @pytest.fixture
 def sock_dir():
-    """A short /tmp dir: pytest's tmp_path exceeds the AF_UNIX path limit."""
+    """Keep endpoints short on transports with a path limit."""
 
-    with tempfile.TemporaryDirectory(prefix="ow-", dir="/tmp") as directory:
+    with tempfile.TemporaryDirectory(prefix="ow-") as directory:
         yield Path(directory)
 
 
@@ -338,12 +334,7 @@ def _https_request(
     proxy_source: str | None = None,
     proxy_tlvs: bytes = b"",
 ) -> tuple[int, dict[str, str], bytes]:
-    endpoint = server.server_address
-    if server.address_family == socket.AF_UNIX:
-        raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        raw.connect(endpoint)
-    else:
-        raw = socket.create_connection((endpoint[0], endpoint[1]), timeout=10)
+    raw = _raw_connect(server)
     try:
         if proxy_source is not None:
             raw.sendall(build_proxy_v2_header(proxy_source, tlvs=proxy_tlvs))
@@ -409,7 +400,7 @@ def _nodekey_tlv(nodekey: str) -> bytes:
 
 
 def _raw_connect(server) -> socket.socket:
-    if server.address_family == socket.AF_UNIX:
+    if not isinstance(server.server_address, tuple):
         raw = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         raw.settimeout(10)
         raw.connect(server.server_address)
