@@ -19481,19 +19481,19 @@
           {
             "device": "bob/device-b",
             "name": "magpie",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443,
             "protocol": "http"
           },
           {
             "device": "bob/device-b",
             "name": "magpie",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443
           },
           {
             "device": "bob/device-b",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 9999
           }
         ],
@@ -19560,7 +19560,7 @@
           "params": {
             "device": "bob/device-b",
             "name": "magpie",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443,
             "protocol": "http"
           },
@@ -19572,7 +19572,7 @@
               "grantedAtMs": 1700000000000,
               "grantor": "alice",
               "hasCredential": false,
-              "org": "group-acme",
+              "org": "group-12345678-1234-4234-8234-123456789abc",
               "recipient": {
                 "deviceId": "device-b",
                 "owner": "bob"
@@ -19605,7 +19605,7 @@
           "params": {
             "device": "bob/device-b",
             "name": "magpie",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443
           }
         },
@@ -19620,7 +19620,7 @@
           "params": {
             "device": "@members",
             "extra": true,
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443
           }
         },
@@ -19634,7 +19634,7 @@
           "name": "domain-error",
           "params": {
             "device": "bob/device-b",
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 9999
           }
         }
@@ -19646,11 +19646,11 @@
         "additionalProperties": false,
         "examples": [
           {
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443
           },
           {
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           {
             "org": "group-missing"
@@ -19692,12 +19692,12 @@
           "kind": "success",
           "name": "success",
           "params": {
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "port": 8443
           },
           "result": {
             "documentCount": {
-              "group-acme": 1
+              "group-12345678-1234-4234-8234-123456789abc": 1
             },
             "documentLimit": 256,
             "granted": [
@@ -19708,7 +19708,7 @@
                 "grantedAtMs": 1700000000000,
                 "grantor": "alice",
                 "hasCredential": false,
-                "org": "group-acme",
+                "org": "group-12345678-1234-4234-8234-123456789abc",
                 "recipient": {
                   "deviceId": "device-b",
                   "owner": "bob"
@@ -19737,7 +19737,7 @@
                 "grantor": "alice",
                 "hasCredential": false,
                 "keyStored": false,
-                "org": "group-acme",
+                "org": "group-12345678-1234-4234-8234-123456789abc",
                 "recipient": {
                   "deviceId": "device-b",
                   "owner": "bob"
@@ -19763,12 +19763,12 @@
           "kind": "empty",
           "name": "empty",
           "params": {
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "reason": "No effective service grants exist for caller.",
           "result": {
             "documentCount": {
-              "group-acme": 0
+              "group-12345678-1234-4234-8234-123456789abc": 0
             },
             "documentLimit": 256,
             "granted": [],
@@ -19786,7 +19786,7 @@
           "kind": "invalid-params",
           "name": "invalid-params",
           "params": {
-            "org": "group-acme",
+            "org": "group-12345678-1234-4234-8234-123456789abc",
             "unknown": true
           }
         },
@@ -19957,15 +19957,15 @@
         "examples": [
           {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         ],
         "properties": {
@@ -19997,7 +19997,7 @@
           "name": "success",
           "params": {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "result": {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -20010,7 +20010,7 @@
           "name": "empty",
           "params": {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           },
           "reason": "Grant was already revoked or absent under caller.",
           "result": {
@@ -20027,7 +20027,7 @@
           "kind": "invalid-params",
           "name": "invalid-params",
           "params": {
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         },
         {
@@ -20040,7 +20040,7 @@
           "name": "domain-error",
           "params": {
             "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "org": "group-acme"
+            "org": "group-12345678-1234-4234-8234-123456789abc"
           }
         }
       ]
