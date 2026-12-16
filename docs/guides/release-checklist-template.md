@@ -143,7 +143,7 @@ real-environment paths; `BLOCKED` is a disclosed release risk, not `PASS`.
   onboarding, scope, media, rich-message, adapter-restore, and history-recovery
   paths.
 - [ ] Harness, Agent, model, or lifecycle changes run the applicable resident
-  Claude/Pi/Codex, Claude TUI, Codex app-server, Squire setup, and all-harness
+  Claude/Pi/Codex, Claude TUI, Codex app-server, clean first run (E2E-009), and all-harness
   lifecycle scenarios.
 - [ ] Every production-defect fix includes a red-to-green regression and a
   release-boundary reproduction of the original failure mode where practical.

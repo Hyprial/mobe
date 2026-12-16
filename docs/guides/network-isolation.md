@@ -104,7 +104,7 @@ Each check is listed separately:
   <!-- feishu-exempt-scenarios:start -->
   | Scenario | Test Apps it may load at boot | Reaches Feishu? |
   |---|---|---|
-  | `run-all-harness-lifecycle.py` (E2E-013) | The fabricated pin probe `isolated_e2e013_probe` (never started), and the dedicated test App when the Lark prerequisites hold | Yes, when the test App is included |
+  | `run-all-harness-lifecycle.py` (E2E-013) | The fabricated binding probe `isolated_e2e013_probe` (never started), and the dedicated test App when the Lark prerequisites hold | Yes, when the test App is included |
   | `run-lark-app-onboarding.py` (E2E-011) | The synthetic Apps `cli_env_app`, `cli_e2e011_created_app` and `cli_existing_app`, registered through its loopback stub and loaded at boot by step A8 | Their adapters load at boot with synthetic credentials |
   <!-- feishu-exempt-scenarios:end -->
 
@@ -142,7 +142,11 @@ That search returns 60 files. Each contract and script file was then sorted into
 `IsolatedDaemon` / own environment / inherits. The test files inherit the
 conftest switch.
 
-## Inventory of network paths
+## Historical inventory of network paths
+
+This inventory records the isolation audit before the standalone tsnet sidecar
+was retired. Its old module paths are retained for comparison. Current wheels
+bundle Tailcat. See the [retirement decision](../reference/decisions.md#d-tsnet).
 
 Search, over the daemon source:
 
