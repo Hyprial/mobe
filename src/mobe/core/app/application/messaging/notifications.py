@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from datetime import datetime
 from hashlib import sha256
+import json
 import re
 import sqlite3
 from typing import Any
@@ -17,7 +18,10 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 def _inbox(app: Any) -> Iterator[sqlite3.Connection]:
     if not app.owner:
         raise ipc_errors.DaemonUnavailableError("no notification owner")
-    with closing(sqlite3.connect(app.state_dir / "notifications.sqlite3", timeout=1)) as db, db:
+    account = (app.owner, getattr(app, "user_issuer", ""), getattr(app, "user_id", None))
+    scope = sha256(json.dumps(account, separators=(",", ":")).encode()).hexdigest()
+    path = app.state_dir / f"notifications-{scope}.sqlite3"
+    with closing(sqlite3.connect(path, timeout=1)) as db, db:
         db.execute(
             "CREATE TABLE IF NOT EXISTS joins ("
             "seq INTEGER PRIMARY KEY, event TEXT NOT NULL UNIQUE, org TEXT NOT NULL, "

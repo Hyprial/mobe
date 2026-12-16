@@ -3,6 +3,7 @@
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.core.app.application.netendpoints import org_admission
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.org.cell_actor.member_admit.test_member_admit_callback import (
@@ -83,3 +84,37 @@ def test_bad_cursor_and_unavailable_storage_never_look_empty(authority):
     with pytest.raises(DaemonRequestError) as failed:
         reader.request("list")
     assert failed.value.code == ipc_errors.DAEMON_UNAVAILABLE
+
+
+@pytest.mark.parametrize("field", ["owner", "user_id", "user_issuer"])
+def test_account_switch_cannot_list_or_acknowledge_another_inbox(authority, field):
+    join(authority, "group-private")
+    other = Reader(authority)
+    setattr(other, field, "another-" + getattr(other, field))
+    assert other.request("list") == {"items": [], "nextCursor": None}
+    assert other.request("status") == {"unseenCount": 0}
+    assert other.request("seen", throughSeq=99) == {"unseenCount": 0}
+    original = Reader(authority)
+    assert original.request("status") == {"unseenCount": 1}
+    assert original.request("list")["items"][0]["unseen"]
+
+
+def test_failed_completion_is_silent_and_successful_retry_notifies_once(authority, monkeypatch):
+    reader = Reader(authority)
+    space, _ = _create_bound_org(authority, "group-retry")
+    fields = dict(tailnet_id=space, space_id=space, invite_id="retry",
+                  owner=BOB_UID, device_id="dev-1", peer=PEER_1)
+    write = org_admission.write_redemption_record
+
+    def fail_completion(path, record):
+        if record["state"] == "completed":
+            raise OSError("completion unavailable")
+        write(path, record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(org_admission, "write_redemption_record", fail_completion)
+        assert admit_org_member(authority, **fields) == "AUTHORITY_UNREACHABLE"
+    assert reader.request("list")["items"] == []
+    assert admit_org_member(authority, **fields) == ""
+    assert admit_org_member(authority, **fields) == ""
+    assert len(reader.request("list")["items"]) == 1
