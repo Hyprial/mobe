@@ -401,6 +401,14 @@
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
   },
+  "conversations.group.create": {
+   "covered": false,
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
+  },
+  "conversations.group.list": {
+   "covered": false,
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
+  },
   "conversations.history": {
    "covered": false,
    "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read"
@@ -427,7 +435,7 @@
   },
   "conversations.read.mark": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
   },
   "conversations.title.set": {
    "covered": false,
@@ -435,7 +443,7 @@
   },
   "conversations.unread.list": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
   },
   "daemon.catalog": {
    "covered": false,
@@ -725,6 +733,10 @@
   "network.exposures": {
    "covered": false,
    "reason": "Forwarding sidecar surface; network must not import cells/conversations (boundary rule B1) and is not touched."
+  },
+  "network.modelGateway": {
+   "covered": false,
+   "reason": "New verified local gateway discovery has no previous result to replay. Identity, stale receipt and exposure matching are covered by tests/daemon/network/catalog/test_model_gateway.py and tests/integration/request_http/network_sharing."
   },
   "network.peerKey": {
    "covered": false,

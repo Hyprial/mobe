@@ -25,7 +25,8 @@ from typing import Any, Literal
 from jsonschema import Draft202012Validator, FormatChecker
 from jsonschema.exceptions import SchemaError
 
-from .http_params import project_http_params_schema, validate_call_timeout
+from .http_params import http_example_params, project_http_params_schema, validate_call_timeout
+from .http_params.results import project_http_result
 from .examples.echo import freeze_mock_echo, validate_mock_echo
 from .examples import MethodExampleSet, example_to_json, validate_method_example_sets
 from .legacy_error_codes import is_declared_error_code
@@ -631,23 +632,6 @@ def _http_binding_json(binding: HttpBinding | None) -> dict[str, Any] | None:
     return document
 
 
-def _http_example_params(value: Any, schema: Mapping[str, Any]) -> Any:
-    """Project example params through the same HTTP identity boundary."""
-
-    if not isinstance(value, Mapping):
-        return value
-    properties = schema.get("properties")
-    if not isinstance(properties, Mapping):
-        return dict(value)
-    forbidden = {
-        str(name)
-        for name, declaration in properties.items()
-        if isinstance(declaration, Mapping)
-        and declaration.get("x-mobe-http-forbidden") is True
-    }
-    return {name: item for name, item in value.items() if name not in forbidden}
-
-
 def validate_method_spec(spec: MethodSpec, *, metaschema: bool = True) -> None:
     """Raise :class:`MethodSpecError` when one declaration is incomplete.
 
@@ -882,7 +866,11 @@ def export_openapi(
         binding = spec.effective_http_binding
         constraints = binding.params_constraints if binding is not None else None
         http_params_schema = project_http_params_schema(params_schema, constraints)
-        result_schema = _thaw(spec.result_schema)
+        try:
+            projection = project_http_result(spec.result_schema) if spec.http_exposed else None
+        except ValueError as error:
+            raise MethodSpecError(f"{spec.name}: {error}") from error
+        result_schema = projection.schema if projection else _thaw(spec.result_schema)
         operation: dict[str, Any] = {
             "operationId": spec.name,
             "summary": f"{spec.owner}: {spec.name}",
@@ -912,7 +900,9 @@ def export_openapi(
         if example_set is not None:
             projected = [example_to_json(case) for case in example_set.cases]
             for item in projected:
-                item["params"] = _http_example_params(item["params"], params_schema)
+                item["params"] = http_example_params(item["params"], params_schema)
+                if projection and "result" in item:
+                    item["result"] = projection.filter(item["result"])
                 if constraints is not None and item["kind"] != "invalid-params":
                     from ..json_schema import SchemaValidator
                     if not SchemaValidator(http_params_schema, format_checker=FormatChecker()).is_valid(item["params"]):

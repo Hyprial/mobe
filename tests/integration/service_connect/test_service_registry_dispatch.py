@@ -47,7 +47,7 @@ def test_service_specs_are_local_mutating_and_handler_validated():
     for suffix in ("connect", "disconnect", "guide", "list"):
         spec = METHOD_REGISTRY.get(f"service.{suffix}").spec
         assert (spec.mutates, spec.retry, spec.http_exposed, spec.ipc_param_validation) == (
-            True, "never", False, "handler"
+            True, "never", True, "handler"
         )
 
 
@@ -96,6 +96,7 @@ def test_list_fallback_keeps_error_as_success_payload(tmp_path, monkeypatch):
     result = app.handle("service.list", {})
     assert result["services"] == []
     assert result["registry"]["error"] == "catalog unavailable"
+    assert result["registry"]["failed"] is True
 
 
 @pytest.mark.parametrize("code", [

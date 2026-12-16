@@ -66,6 +66,10 @@ def test_connect_persists_intent_maps_then_persists_actual_port(actor_host, tmp_
         assert controller.calls[0][0] == "map"
         assert result["service"]["state"] == "listening"
         assert result["service"]["localPort"] == 18080
+        assert result["safeGuide"] == "Use local port 18080 while the mapping is listening."
+        guide = manager.handle("service.guide", {"name": "subapi"})
+        assert guide["entry"]["guide"] == CATALOG_ENTRY_PAYLOAD.guide
+        assert guide["safeGuide"] == "Connect the service, then use the assigned local port."
         assert result["env"] == {
             "ANTHROPIC_BASE_URL": "http://127.0.0.1:18080"
         }
@@ -117,6 +121,7 @@ def test_failed_bind_remains_visible_and_disconnect_removes_before_unmap(actor_h
         assert disconnected == {"name": "subapi", "removed": True}
         assert state.calls[-1] == ("remove", "subapi")
         assert controller.calls[-1] == ("unmap", "subapi")
+        assert manager.handle("service.disconnect", {"name": "subapi"})["removed"] is False
     finally:
         manager.close(1.0)
 

@@ -219,7 +219,9 @@ test('long text stays inside the shell and page actions remain reachable', { tim
         await open('new', button('新建'));
         await check();
         await page.keyboard.press('Escape');
-        await open('services', button('服务'), ['user.provider.list']);
+        await open('services', button('服务'), [
+          'user.provider.list', 'network.modelGateway', 'network.exposures', 'service.list', 'service.grants',
+        ]);
         await page.getByRole('tab', { name: '本机服务' }).waitFor();
         await check();
         await back();

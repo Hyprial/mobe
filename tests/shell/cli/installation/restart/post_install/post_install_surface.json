@@ -162,7 +162,7 @@
     "mobe.kernel.impl.contracts.daemon.daemon_launch",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 483,
+  "primedModuleCount": 484,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -581,6 +581,7 @@
     "mobe.kernel.impl.contracts.daemon.examples",
     "mobe.kernel.impl.contracts.daemon.examples.echo",
     "mobe.kernel.impl.contracts.daemon.http_params",
+    "mobe.kernel.impl.contracts.daemon.http_params.results",
     "mobe.kernel.impl.contracts.daemon.ipc_errors",
     "mobe.kernel.impl.contracts.daemon.legacy_error_codes",
     "mobe.kernel.impl.contracts.daemon.lifecycle_budgets",

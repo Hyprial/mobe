@@ -79,6 +79,11 @@ class MagpieProvider:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
 
+    def verified_gateway(self) -> tuple[str, int]:
+        gateway = discover(require_receipt=True)
+        gateway.verify()
+        return gateway.host, gateway.port
+
     def list_models(self) -> tuple[str, ...]:
         return _catalog()[1]
 
