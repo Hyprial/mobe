@@ -1,6 +1,5 @@
 """Independent local IPC clients over a real daemon and OrgFS, without maintenance ticks."""
 
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -8,7 +7,8 @@ import pytest
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.service_grants import service
-from mobe.kernel import RequestPortError, daemon_request_once, ipc_errors
+from mobe.kernel import RequestPortError, ipc_errors
+from tests.daemon.network.catalog._ipc import serving_ipc
 from tests.daemon.service_grants.binding import commit_login
 from tests.daemon.service_grants.enforcement._support import ALICE_NODE, ORG, PORT, Harness
 from tests.daemon.service_grants.enforcement.wiring._app import Daemon
@@ -24,26 +24,10 @@ def serving(tmp_path, monkeypatch):
     daemon = Daemon(tmp_path, harness)
     app = daemon.app
     app._restore_done.set()
-    monkeypatch.setattr(app, "_start_maintenance_scheduler", lambda: None)
-    app._start_server()
-    thread = threading.Thread(target=app._serve, daemon=True)
-    thread.start()
-
-    def call(method, params):
-        return daemon_request_once(method, params, socket_path=app.socket_path, timeout=10)
-
     try:
-        yield app, call
+        with serving_ipc(app, monkeypatch) as call:
+            yield app, call
     finally:
-        app.stop_event.set()
-        app._server.close()
-        thread.join(timeout=5)
-        app._close_ipc_clients()
-        if app._accept_reserve_fd is not None:
-            os.close(app._accept_reserve_fd)
-            app._accept_reserve_fd = None
-        app._ipc_request_owner.close(1.0)
-        app._dispatch_diagnostics.close(1.0)
         daemon.close()
         harness.close()
 
