@@ -26,7 +26,7 @@ export interface ContactRow {
   readonly subtitle: string;
   readonly avatarKey: AvatarKey;
   readonly panel: ObjectPanelSubject;
-  readonly messageTarget: string | null;
+  readonly messageTarget: string | null | undefined;
 }
 
 export interface ContactsGroup {
@@ -121,7 +121,7 @@ function memberRows(detail: OrgDetail, names: ReadonlyMap<string, string> | null
       subtitle: parts.filter((part): part is string => part !== null).join(' · '),
       avatarKey: avatarKey({ kind: 'user', owner }),
       panel: { kind: 'person', userId: owner },
-      messageTarget: person.isMe ? null : (person.chatTargetId ?? person.id),
+      messageTarget: person.isMe ? null : person.chatTargetId,
     };
   });
 }

@@ -213,7 +213,7 @@ describe('chat-new controller and view', () => {
     render(<ChatNewHarness capabilities={capabilities} navigate={navigate} />);
     const target = await screen.findByRole('button', { name: /New member/ });
     expect(screen.queryByRole('button', { name: /Worker|Malformed/ })).toBeNull();
-    expect(targets).toHaveBeenCalledTimes(2);
+    expect(targets.mock.calls).toEqual([['agent'], ['user'], ['agent'], ['user']]);
     expect(query).toHaveBeenCalledTimes(2);
     expect(conversations).toHaveBeenCalledTimes(1);
     expect(navigate).not.toHaveBeenCalled();
@@ -240,7 +240,7 @@ describe('chat-new controller and view', () => {
     expect(screen.queryByRole('button', { name: /Worker/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /重试/ }));
     await screen.findByRole('button', { name: /Worker/ });
-    expect(targets).toHaveBeenCalledTimes(3);
+    expect(targets.mock.calls).toEqual([['agent'], ['user'], ['agent'], ['user'], ['agent'], ['user']]);
     expect(conversations).toHaveBeenCalledTimes(1);
   });
 

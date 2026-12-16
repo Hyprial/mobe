@@ -22,6 +22,7 @@ export type TargetAvailability =
 
 export interface SessionTarget {
   readonly id: string;
+  readonly orgs?: readonly string[];
   readonly agentId?: string | null;
   readonly kind: 'agent' | 'human' | 'group';
   readonly displayName: string;
