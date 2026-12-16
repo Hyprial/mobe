@@ -29,9 +29,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from mobe.identity import TransportCredentialError
 from mobe.kernel import (
     PrivateAccessUnsupported,
-    current_uid,
     fsync_directory,
     inspect_private_file,
+    private_metadata_violation,
     read_private_file,
     secure_private_directory,
 )
@@ -106,12 +106,13 @@ def _preflight_directories(
         if not parts or any(part in {"", ".", ".."} for part in parts):
             raise _unsafe("transport storage directory escapes its root")
         root_metadata = root.lstat()
-        if (
-            stat.S_ISLNK(root_metadata.st_mode)
-            or not stat.S_ISDIR(root_metadata.st_mode)
-            or (require_owner and root_metadata.st_uid != current_uid())
-        ):
+        if not stat.S_ISDIR(root_metadata.st_mode):
             raise _unsafe("transport storage directory is unsafe")
+        try:
+            if require_owner and private_metadata_violation(root, root_metadata, mode=None) is not None:
+                raise _unsafe("transport storage directory is unsafe")
+        except (OSError, PrivateAccessUnsupported) as error:
+            raise _unsafe("transport storage directory is unsafe") from error
         current = root
         for index, part in enumerate(parts):
             current = current / part
