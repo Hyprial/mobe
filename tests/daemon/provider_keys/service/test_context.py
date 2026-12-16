@@ -1,8 +1,6 @@
 """Owner context: gate, store resolver, owner identity, owner anchor and agent resolution [security]."""
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 import base64
 import os
 
@@ -13,6 +11,7 @@ from mobe.core.edge.adapters.provider.provider_key_management.service import Own
 from mobe.core.app.user_key.verifier import Lookup
 from mobe.identity import ProviderKeys
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.identity.incarnations import create_foreign_agent
 
 from .conftest import OWNER, SUB
 
@@ -139,12 +138,12 @@ def test_resolve_agent_checks_expected_incarnation(world):
         ipc_errors.AGENT_INCARNATION_MISMATCH
 
 
-def test_resolve_agent_missing_and_guest_are_not_found(world):
+def test_resolve_agent_missing_and_foreign_owner_are_not_found(world):
     assert _code(lambda: context.resolve_agent(world.app, "ghost", None)) == ipc_errors.AGENT_NOT_FOUND
     assert _code(lambda: context.resolve_agent(world.app, "a." + "b" * 26, None)) == ipc_errors.AGENT_NOT_FOUND
-    guest = seed_legacy_guest(world.registry, "guest", owner="bob@test.invalid")
-    assert _code(lambda: context.resolve_agent(world.app, guest.actor, None)) == ipc_errors.AGENT_NOT_FOUND
-    assert _code(lambda: context.resolve_agent(world.app, guest.agent_id, None)) == ipc_errors.AGENT_NOT_FOUND
+    foreign = create_foreign_agent(world.registry, world.home)
+    assert _code(lambda: context.resolve_agent(world.app, foreign.actor, None)) == ipc_errors.AGENT_NOT_FOUND
+    assert _code(lambda: context.resolve_agent(world.app, foreign.agent_id, None)) == ipc_errors.AGENT_NOT_FOUND
 
 
 def test_injected_agent_resolver_is_honored(world):

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from tests.support.identity.incarnations import seed_legacy_guest
-
 from tests.support.runtime.environment import home_with_node_id
 import json
 import sqlite3
@@ -80,17 +78,6 @@ def _seed_agent_with_grant(state: Path, home: Path, *, owner: str = OLD) -> None
             environment_names=("OPENAI_API_KEY",),
             revision=1,
         )
-    finally:
-        registry.close()
-
-
-def _seed_hosted_collision(state: Path, home: Path, hosted_owner: str) -> None:
-    registry = AgentRegistry(
-        state / "agents.sqlite3", owner=OLD, machine="node", mobe_home=home,
-    )
-    try:
-        registry.create("native")
-        seed_legacy_guest(registry, "visitor", owner=hosted_owner)
     finally:
         registry.close()
 

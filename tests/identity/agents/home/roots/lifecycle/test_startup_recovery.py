@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from mobe.core.domain.cells.kinds.agent import (
     Agent,
+    AgentError,
     AgentExistsError,
     AgentHomeError,
     AgentRegistry,
@@ -15,6 +16,8 @@ from mobe.core.domain.cells.kinds.agent import (
     SecretResolutionError,
     SecretSource,
 )
+
+from mobe.core.domain.cells.kinds.agent.registry._base import RetiredHostingError
 
 from .support import (
     _agents_table_facts,
@@ -83,7 +86,9 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
     to a fresh incarnation and the stale grant refuses to resolve.
     """
 
-    _nullable_token_database(tmp_path / "state", tokens={"worker": None})
+    _nullable_token_database(
+        tmp_path / "state", tokens={"worker": None, "stable": "stable-native-token"}
+    )
     db = sqlite3.connect(tmp_path / "state" / "agents.sqlite3")
     with db:
         # A grant row the NULL-writing binary could have left behind: its
@@ -93,8 +98,6 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
             "('worker', NULL, 'shared', 'user-provider', 'shared', 'key', "
             "'[\"DEEPSEEK_API_KEY\"]', 1)"
         )
-        # A hosted agent from the pre-entity-token era: its hosting authority
-        # must survive the rebuild byte-for-byte.
         db.execute(
             "INSERT INTO agents (actor, owner, machine, uri, entity_token, "
             "hosted_by, capabilities, harness_args, created_at_ms) VALUES "
@@ -105,11 +108,22 @@ def test_t01_mixed_version_null_token_rows_heal_and_never_deliver(
 
     registry = _registry(tmp_path)
     healed = registry.require("worker")
-    assert healed.entity_token  # fresh incarnation, not "None"
+    assert healed.entity_token
     assert healed.entity_token != "None"
-    hosted = registry.require("hosted")
-    assert hosted.entity_token == "stable-token"
-    assert hosted.hosted_by == "host-invite"
+    assert registry.require("stable").entity_token == "stable-native-token"
+    with pytest.raises(RetiredHostingError) as retired:
+        registry.require("hosted")
+    assert retired.value.code == "INVALID_ARGUMENT"
+    assert "hosted" not in {agent.actor for agent in registry.list()}
+    with pytest.raises(AgentError, match="save cannot authorize"):
+        registry.save(Agent(
+            actor="hosted", owner="old-owner", machine="node",
+            uri="agent:old-owner:node:hosted", entity_token="stable-token", created_at_ms=2,
+        ))
+    stored = registry._db.execute(
+        "SELECT entity_token, hosted_by FROM agents WHERE actor = 'hosted'"
+    ).fetchone()
+    assert tuple(stored) == ("stable-token", "host-invite")
     resolver = SecretResolver(tmp_path / "home", registry)
     resolver.create_user_provider("shared", {"key": "sentinel"})
     with pytest.raises(SecretResolutionError) as stale:

@@ -1,6 +1,5 @@
 """Provider login is the only default designation surface; synthetic values only."""
 
-from tests.support.identity.incarnations import seed_legacy_guest
 import base64
 import json
 import secrets
@@ -14,7 +13,10 @@ from mobe.kernel import DaemonRequestError
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 from mobe.cli.runtime import entry as cli
-from tests.daemon.harnesses.providers.test_daemon_provider_login import provider_app as provider_app
+from tests.daemon.harnesses.providers.test_daemon_provider_login import (
+    foreign_provider_app as foreign_provider_app,
+    provider_app as provider_app,
+)
 from tests.daemon.harnesses.providers.test_native_auth_imports import import_times
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -138,17 +140,16 @@ def test_setup_token_replace_is_explicit_and_existing_grant_survives(provider_ap
 
 
 @pytest.mark.parametrize("native", [False, True])
-def test_default_excludes_visitors_and_other_harnesses(provider_app, native):
-    app = provider_app
+def test_default_excludes_foreign_owners_and_other_harnesses(foreign_provider_app, native):
+    app = foreign_provider_app
     if native:
         app.handle("agent.provider.login", {"actor": "worker", "provider": "claude",
             "files": [{"filename": ".credentials.json", "contentBase64": base64.b64encode(b'{}').decode()}],
             "makeDefault": True})
     else:
         login(app)
-    seed_legacy_guest(app.agents, "visitor", owner="visitor-owner", preferred_harness="claude")
     app.handle("agent.create", {"name": "pi-user", "preferredHarness": "pi"})
-    for actor in ("visitor", "pi-user"):
+    for actor in ("foreign", "pi-user"):
         assert not app._agent_registry.secret_inventory(actor)
         assert not (Path(app._agent_registry.home_receipt(actor).path) / "secrets/native/claude").exists()
 

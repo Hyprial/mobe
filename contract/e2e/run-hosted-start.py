@@ -111,7 +111,6 @@ def _next_model_action(messages, *, round_nonce, expected, driver):
 
 
 class HostedPiScenario(base.Scenario):
-    uses_org_fixture = True
     scope = "local-owner real Pi worker, identity and restart; synthetic loopback model, L0 only"
 
     def run(self):
@@ -178,9 +177,6 @@ class HostedPiScenario(base.Scenario):
             assert "native" in names and "hosted" not in names, names
             driver = self.cli("agent", "create", "--name", "driver")["agent"]["uri"]
             assert driver == f"agent:host-owner:host-node:{base.agent_id_for(base.token_of(self.root, 'driver'))}", driver
-            # Hard cut (send links): driver -> hosted worker is agent-to-agent,
-            # so this node needs a writable org space before the rounds.
-            self.ensure_org_space("driver", prefix="hosted-start")
             created = self.cli("agent", "create", "--name", "worker")["agent"]
             worker_uri = created["uri"]
             expected = worker_uri

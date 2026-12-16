@@ -40,7 +40,7 @@ const TARGETS = {
     },
     {
       targetKind: 'agent', targetUri: `agent:bob:node-a:${GUEST}`, actor: `agent:bob:node-a:${GUEST}`,
-      status: 'offline', deliverable: true, hosted: true, hostedBy: 'host-invite', agentId: GUEST,
+      status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: GUEST,
       displayName: 'guest', orgs: [ORG],
     },
     {
@@ -101,7 +101,7 @@ describe('org Agent ownership under the owner rule', () => {
     expect(agent).toMatchObject({ mine: true, machineLabel: 'node-b', ownerLabel: 'user:alice' });
   });
 
-  it("(iii) another user's Agent hosted on this device is not mine", async () => {
+  it("(iii) the same device label does not make another user's Agent mine", async () => {
     const { state } = await refreshed(SELF_ALICE_NODE_A);
     const agents = state.details[ORG]?.agents ?? [];
     expect(agents.find((row) => row.id === GUEST)).toMatchObject({
