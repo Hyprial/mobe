@@ -84,7 +84,7 @@ from mobe.core.app.application.messaging.delivery.sends import (
 class _MessageReplyMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
-    def _entry_reply_address(self, actor: str) -> str | None:
+    def _entry_reply_scope(self, actor: str) -> tuple[str, str, str] | None:
         """Return the registered Agent for a supervised turn, preserving other sessions."""
         address = parse_agent_uri(actor)
         if address is None:
@@ -98,7 +98,7 @@ class _MessageReplyMixin:
                 return None
             if self._harness_entry_member(agent) != actor:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
-            return None if actor in self._interactive_member_actors() else actor
+            return None if actor in self._interactive_member_actors() else (actor, agent.cell_id, actor)
         name, _ = member
         agent = self.agents.get(name)
         if (
@@ -107,21 +107,21 @@ class _MessageReplyMixin:
             or self._harness_consumer_read_keys(name) != (agent.uri, actor)
         ):
             raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
-        return agent.uri
+        return agent.uri, agent.cell_id, member[1]
 
-    def _check_entry_conversation(self, original: InboxMessage) -> None:
-        """A dispatched question also admits earlier questions in its exact conversation."""
-        active = self._harnesses.pending_result_delivery_ids()
+    def _check_entry_conversation(self, original: InboxMessage, active: tuple[str, ...]) -> None:
+        """An active turn also admits earlier questions in its exact conversation."""
         if original.message_id in active:
             return
-        if original.conversation_id and any(
-            item.message_id in active
-            and item.sender == original.sender
-            and item.conversation_id == original.conversation_id
-            and item.thread_id == original.thread_id
-            for item in self._inbox.pending_messages(original.recipient)
-        ):
-            return
+        for message_id in active:
+            item = self._inbox.harness_failure_original(message_id)
+            if (
+                item is not None and original.conversation_id
+                and item.recipient == original.recipient and item.sender == original.sender
+                and item.conversation_id == original.conversation_id
+                and item.thread_id == original.thread_id
+            ):
+                return
         raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
 
     def _ipc_message_reply(self, method, params, _trusted_message_origin: str | None = None) -> Any:
@@ -157,13 +157,14 @@ class _MessageReplyMixin:
                 ipc_errors.INVALID_ARGUMENT,
                 "mentions must be an array of member ids",
             )
-        entry_address = self._entry_reply_address(actor) if caller.via == "session" else None
-        if entry_address is not None:
-            caller = replace(caller, sender=entry_address)
-        original_key = entry_address or actor
+        scope = self._entry_reply_scope(actor) if caller.via == "session" else None
+        original_key = actor
         original = None
         original_is_pending = True
-        consumer_keys = self._message_consumer_keys(params, actor=original_key)
+        confirmed_retry = False
+        consumer_keys = self._message_consumer_keys(params, actor=actor)
+        if scope is not None and scope[0] != actor:
+            consumer_keys = (scope[0], actor)
         for key in consumer_keys:
             original = next(
                 (
@@ -214,11 +215,17 @@ class _MessageReplyMixin:
             original = retained
             original_key = retained.recipient
             original_is_pending = False
-        if entry_address is not None:
-            self._check_entry_conversation(original)
+            confirmed_retry = not group_retry and existing is not None and existing.accepted and not existing.queued
+        if scope is not None:
+            address, cell, member = scope
+            active = self._harnesses.active_delivery_ids(cell, member, params["sessionRef"])
+            if active or not confirmed_retry:
+                self._check_entry_conversation(original, active)
             self._fence_live_principal_session(actor, params)
-            if self._entry_reply_address(actor) != original.recipient:
+            if self._entry_reply_scope(actor) != scope:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "pending message was not found")
+            if original.recipient == address:
+                caller = replace(caller, sender=address)
         if is_group_id_segment(original.conversation_id):
             from ..groups.messages import group_reply_answer, reply_in_group
 

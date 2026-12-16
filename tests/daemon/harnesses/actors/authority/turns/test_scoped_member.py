@@ -136,3 +136,34 @@ def test_a_recreated_cell_cannot_deliver_to_a_previous_process(workers):
     assert not runtime.steer(_command(replacement, "harness", steer=True))
     assert not any(p.enqueued for p in launcher.processes.values())
     assert launcher.steered == []
+
+def test_reply_projection_reads_only_the_live_members_current_turn():
+    from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
+    from mobe.core.runtime.harness.streaming.base import BaseTurnProcess
+
+    class Process(BaseTurnProcess):
+        running = True
+        worker_channel = SimpleNamespace(session_ref="ref")
+        _turn_runtime = SimpleNamespace(read_in_flight=lambda: active)
+
+    projection = HarnessProjection()
+    record = _Record(
+        HarnessLaunchSpec("pi", "worker", True, member="front"),
+        process=Process(), delivery_member=("cell", "front"), generation=1,
+    )
+    projection.publish({"pi:front": record}, 1)
+    active = None
+    read = projection.read_active_delivery_ids
+    assert not read("cell", "front", "ref")
+    active = HarnessDelivery("q1", "dm", "sender", "agent", "message", message_ids=("q1", "q2"))
+    assert read("cell", "front", "ref") == ("q1", "q2")
+    assert not read("cell", "other", "ref")
+    assert not read("other", "front", "ref")
+    assert not read("cell", "front", "stale")
+
+    def restart():
+        projection.publish({"pi:front": replace(record, generation=2)}, 2)
+        return active
+
+    record.process._turn_runtime = SimpleNamespace(read_in_flight=restart)
+    assert not read("cell", "front", "ref")

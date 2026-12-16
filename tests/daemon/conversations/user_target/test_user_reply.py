@@ -316,27 +316,35 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
     ):
         assert app._inbox.receive(item).accepted
 
-    active = {question_id}
-    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset(active), raising=False)
+    active = {"first": (question_id,), "second": ()}
+
+    def deliveries(cell, member, ref):
+        assert (cell, ref) == (agent.cell_id, f"ref-{member}")
+        return active[member]
+
+    monkeypatch.setattr(app._harnesses, "active_delivery_ids", deliveries, raising=False)
+    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({question_id}), raising=False)
     entry = "first"
     refuse("second", question_id)
     with pytest.raises(DaemonRequestError) as superseded:
         _reply(app, question_id)
     assert superseded.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
     if replacement:
-        def switch_entry():
+        def switch_entry(*args):
             nonlocal current
             current = replace(current, entry_member="second", revision=2, effective_revision=2)
-            return frozenset(active)
+            return deliveries(*args)
 
         with monkeypatch.context() as scope:
-            scope.setattr(app._harnesses, "pending_result_delivery_ids", switch_entry)
+            scope.setattr(app._harnesses, "active_delivery_ids", switch_entry)
             refuse("first", question_id)
         entry = "second"
-        active.clear()
         refuse("second", question_id)
-        active.add(operator_send(app, ALPHA, "followup", sender=BOUND_TARGET)["messageId"])
+        followup = operator_send(app, ALPHA, "followup", sender=BOUND_TARGET)["messageId"]
+        active["second"] = (followup,)
         refuse("first", question_id)
+        assert reply("second", followup)["acknowledged"]
+        assert followup not in {item.message_id for item in app._inbox.pending_messages(ALPHA)}
 
     for other in ("different", "foreign", "peer"):
         refuse(entry, other)
@@ -344,12 +352,26 @@ def test_cell_entry_replies_as_agent_only_in_the_active_conversation(
     assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {question_id, "different", "peer"}
     answer = reply(entry, question_id)
     assert answer["replied"] and answer["acknowledged"]
+    active[entry] = ()
     assert reply(entry, question_id)["replyMessageId"] == answer["replyMessageId"]
-    sent, = app._inbox.pending_messages(BOUND_TARGET)
+    conflict = app.handle("message.reply", {
+        "from": members[entry], "sessionRef": f"ref-{entry}",
+        "messageId": question_id, "message": "changed", "summary": "answer",
+    })
+    assert conflict["code"] == "REPLY_ALREADY_SUBMITTED"
+    sent, = (item for item in app._inbox.pending_messages(BOUND_TARGET)
+             if item.message_id == answer["replyMessageId"])
     assert (sent.sender, sent.recipient, sent.conversation_id) == (ALPHA, BOUND_TARGET, original.conversation_id)
     assert json.loads(sent.payload)["replyTo"] == question_id
     assert {m.message_id for m in app._inbox.pending_messages(ALPHA)} >= {"different", "peer"}
     assert [m.message_id for m in app._inbox.pending_messages(BETA)] == [booted.control, "foreign"]
+    personal = replace(original, recipient=members["first"], message_id="personal", idempotency_key="private")
+    assert app._inbox.receive(personal).accepted
+    active[entry] = ("personal",)
+    if replacement:
+        refuse(entry, "personal")
+    else:
+        assert reply(entry, "personal")["acknowledged"]
     settle(booted)
     assert record_ends(app, sent.message_id) == {
         ("inbox", ALPHA, BOUND_TARGET), ("sender_copies", ALPHA, BOUND_TARGET),
@@ -388,7 +410,8 @@ def test_registered_cell_reply_preserves_device_return_and_refuses_another_conve
     )
     assert app._inbox.receive(original).accepted
     assert app._inbox.receive(replace(original, message_id="other", conversation_id="another")).accepted
-    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({"remote"}), raising=False)
+    monkeypatch.setattr(app._harnesses, "active_delivery_ids", lambda *args: ("remote",), raising=False)
+    monkeypatch.setattr(app._harnesses, "pending_result_delivery_ids", lambda: frozenset({"remote", "other"}), raising=False)
 
     def reply(message_id):
         return app.handle("message.reply", {
