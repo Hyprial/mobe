@@ -26,28 +26,10 @@ from mobe.core.edge.adapters.harness.pi.loader import (
     PiProjectTrustReceipt,
     pi_sdk_launch_from_public_projection,
 )
+from tests.daemon.harnesses.pi.connections.support import sdk_root
 
 NODE = shutil.which("node")
-PI = shutil.which("pi")
-
-
-def _pi_package_root() -> Path | None:
-    if PI is None:
-        return None
-    for parent in (Path(PI).resolve(), *Path(PI).resolve().parents):
-        manifest = parent / "package.json"
-        if manifest.is_file():
-            try:
-                if json.loads(manifest.read_text(encoding="utf-8")).get("name") == (
-                    "@earendil-works/pi-coding-agent"
-                ):
-                    return parent
-            except (OSError, json.JSONDecodeError):
-                continue
-    return None
-
-
-PI_ROOT = _pi_package_root()
+PI_ROOT = sdk_root(required=False)
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or PI_ROOT is None):
     # CI installs the pinned SDK; a missing one there is a broken guard, not a skip.
