@@ -519,6 +519,30 @@ def test_a_close_during_the_retry_window_never_recomposes(
         close_cell_runtime(app)
 
 
+def test_early_retry_rearms_only_the_remaining_backoff(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mobe.core.app.composition.cells import wiring
+
+    app = SimpleNamespace()
+    app._cell_runtime_failed_at = 100.0
+    app._cell_runtime_retry_timer = threading.current_thread()
+    monkeypatch.setattr(wiring, "time", SimpleNamespace(monotonic=lambda: 102.0))
+    monkeypatch.setattr(wiring, "COMPOSE_RETRY_S", 30.0)
+    monkeypatch.setattr(wiring, "_compose", lambda _: pytest.fail("retried before deadline"))
+    try:
+        wiring._compose_retry_now(app)
+        pending = app._cell_runtime_retry_timer
+        assert pending is not None
+        assert pending.interval == 28.0
+        assert cell_runtime(app) is None
+        assert app._cell_runtime_retry_timer is pending
+    finally:
+        close_cell_runtime(app)
+    assert app._cell_runtime_retry_timer is None
+    assert not pending.is_alive()
+
+
 def test_repeated_failures_never_arm_two_timers(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

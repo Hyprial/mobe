@@ -261,8 +261,11 @@ def cell_runtime(app: Any) -> CellRuntime | None:
         if getattr(app, "_cell_runtime_closed", False):
             return None
         failed_at = getattr(app, "_cell_runtime_failed_at", None)
-        if failed_at is not None and time.monotonic() - failed_at < COMPOSE_RETRY_S:
-            return None
+        if failed_at is not None:
+            remaining = COMPOSE_RETRY_S - (time.monotonic() - failed_at)
+            if remaining > 0:
+                _arm_compose_retry(app, remaining)
+                return None
         try:
             runtime = _compose(app)
         except Exception as error:  # noqa: BLE001 - composition never raises to a caller
