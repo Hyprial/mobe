@@ -27,6 +27,7 @@ from mobe.core.edge.adapters.harness.pi.loader import (
     pi_sdk_launch_from_public_projection,
 )
 from tests.daemon.harnesses.pi.connections.support import sdk_root
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 
 NODE = shutil.which("node")
 PI_ROOT = sdk_root(required=False)
@@ -93,13 +94,12 @@ def test_p2_pi_launch_resolves_mobes_canonical_deepseek_model(
         launch.argv,
         input='{"id":"state","type":"get_state"}\n',
         cwd=roots["repo"],
-        env={
+        env=node_environment(roots["home"], {
             **launch.environment,
-            "PATH": os.environ.get("PATH", ""),
             "PI_OFFLINE": "1",
             "PI_TELEMETRY": "0",
-        },
-        text=True,
+        }),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=60,
@@ -203,13 +203,12 @@ def test_p2_pi_canonical_deepseek_model_completes_a_turn(tmp_path: Path) -> None
         with subprocess.Popen(
             launch.argv,
             cwd=roots["repo"],
-            env={
+            env=node_environment(roots["home"], {
                 **launch.environment,
-                "PATH": os.environ.get("PATH", ""),
                 "PI_OFFLINE": "1",
                 "PI_TELEMETRY": "0",
-            },
-            text=True,
+            }),
+            encoding="utf-8",
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

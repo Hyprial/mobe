@@ -3,7 +3,7 @@
 The extension is TypeScript and runs inside pi's extension runtime, so pytest
 cannot import it directly.  Instead these tests:
 
-* stand up a fake daemon on a temporary unix socket speaking the real
+* stand up a fake daemon on a temporary local IPC endpoint speaking the real
   version-1 newline-delimited JSON IPC (the same wire the MCP proxy speaks),
 * load the shipped ``pi_mobe.ts`` under plain ``node`` (>= 23 strips
   types natively) with a stubbed ``ExtensionAPI`` that captures the registered
@@ -20,16 +20,16 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import socket
 import subprocess
 import tempfile
-import threading
 from pathlib import Path
 
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
+from mobe.kernel import link_directory
 from tests.daemon.harnesses.pi.connections.support import sdk_root
+from tests.daemon.harnesses.pi.extension._pi_test_support import RecordingDaemon, node_environment
 
 PI_DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")
 PI_LOCAL_IPC = PI_MOBE_EXTENSION.with_name("pi_local_ipc.ts")
@@ -50,127 +50,77 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-class FakeDaemon:
-    """A recording unix-socket daemon speaking version-1 IPC."""
-
-    def __init__(self, state_dir: Path) -> None:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        self.socket_path = state_dir / "daemon.sock"
-        self.frames: list[dict[str, object]] = []
-        self._server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self._server.bind(str(self.socket_path))
-        self._server.listen(4)
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-        self._thread.start()
-
-    def _serve(self) -> None:
-        while True:
-            try:
-                connection, _ = self._server.accept()
-            except OSError:
-                return
-            with connection:
-                line = b""
-                while b"\n" not in line:
-                    chunk = connection.recv(64 * 1024)
-                    if not chunk:
-                        break
-                    line += chunk
-                if not line.strip():
-                    continue
-                frame = json.loads(line.partition(b"\n")[0])
-                self.frames.append(frame)
-                connection.sendall(
-                    json.dumps(self._respond(frame), separators=(",", ":")).encode()
-                    + b"\n"
-                )
-
-    @staticmethod
-    def _respond(frame: dict[str, object]) -> dict[str, object]:
-        request_id = frame.get("id")
-        method = frame.get("method")
-        params = frame.get("params") or {}
-        result: dict[str, object]
-        if method == "identity.whoami":
-            result = {
-                "ok": True,
-                "actor": params.get("actor"),
-                "sessionRef": params.get("sessionRef"),
-                "nodeId": "node-1",
-                "sessionRegistered": True,
-            }
-        elif method == "message.send":
-            result = {"ok": True, "deliveries": [{"to": params.get("to")}]}
-        elif method == "message.pending.list":
-            result = {
-                "ok": True,
-                "messages": [
-                    {
-                        "messageId": "m-1",
-                        "deliveryId": "m-1",
-                        "conversationId": "c-1",
-                        "from": "hq-adjutant",
-                        "intent": "request",
-                        "message": "status?",
-                    }
-                ],
-            }
-        elif method == "message.pending.batch":
-            result = {
-                "ok": True,
-                "schemaVersion": 1,
-                "format": "inbox-batch-v1",
-                "cursor": "cursor-pi-bridge",
-                "daemonEpoch": "epoch-1",
-                "actor": params.get("actor"),
-                "itemCount": 1,
-                "totalBodyBytes": 7,
-                "inlineLimitBytes": 16384,
-                "items": [{"messageId": "m-1", "deliveryId": "m-1"}],
-                "delivery": {
-                    "mode": "inline",
-                    "text": BATCH_TEXT,
-                    "spillPath": None,
-                    "spillBytes": None,
-                    "spillSha256": None,
-                },
-            }
-        elif method == "progress.list":
-            result = {"ok": True, "events": []}
-        elif method in {"message.ack", "message.reply"}:
-            result = {"ok": True, "messageId": params.get("messageId")}
-        elif method == "message.read_body":
-            result = {
-                "ok": True,
-                "messageId": params.get("messageId"),
-                "body": "hello body",
-                "bodyBytes": 10,
-            }
-        elif method == "targets":
-            result = {"targets": []}
-        elif method == "conversations.history":
-            result = {"ok": True, "conversationId": params.get("conversationId"), "entries": []}
-        else:
-            return {
-                "version": 1,
-                "id": request_id,
-                "error": {"code": "METHOD_NOT_FOUND", "message": str(method)},
-            }
-        return {"version": 1, "id": request_id, "result": result}
-
-    def close(self) -> None:
-        # close() alone does not wake another thread blocked in accept() on
-        # Linux: that thread can still serve the next request after "down".
-        # Establish the unavailable-daemon precondition before invoking Pi.
-        if self._server.fileno() >= 0:
-            try:
-                self._server.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        self._server.close()
-        self._thread.join(timeout=1)
-        assert not self._thread.is_alive(), "fake daemon listener did not stop"
-        self.socket_path.unlink(missing_ok=True)
+def _respond(frame: dict[str, object]) -> dict[str, object]:
+    request_id = frame.get("id")
+    method = frame.get("method")
+    params = frame.get("params") or {}
+    result: dict[str, object]
+    if method == "identity.whoami":
+        result = {
+            "ok": True,
+            "actor": params.get("actor"),
+            "sessionRef": params.get("sessionRef"),
+            "nodeId": "node-1",
+            "sessionRegistered": True,
+        }
+    elif method == "message.send":
+        result = {"ok": True, "deliveries": [{"to": params.get("to")}]}
+    elif method == "message.pending.list":
+        result = {
+            "ok": True,
+            "messages": [
+                {
+                    "messageId": "m-1",
+                    "deliveryId": "m-1",
+                    "conversationId": "c-1",
+                    "from": "hq-adjutant",
+                    "intent": "request",
+                    "message": "status?",
+                }
+            ],
+        }
+    elif method == "message.pending.batch":
+        result = {
+            "ok": True,
+            "schemaVersion": 1,
+            "format": "inbox-batch-v1",
+            "cursor": "cursor-pi-bridge",
+            "daemonEpoch": "epoch-1",
+            "actor": params.get("actor"),
+            "itemCount": 1,
+            "totalBodyBytes": 7,
+            "inlineLimitBytes": 16384,
+            "items": [{"messageId": "m-1", "deliveryId": "m-1"}],
+            "delivery": {
+                "mode": "inline",
+                "text": BATCH_TEXT,
+                "spillPath": None,
+                "spillBytes": None,
+                "spillSha256": None,
+            },
+        }
+    elif method == "progress.list":
+        result = {"ok": True, "events": []}
+    elif method in {"message.ack", "message.reply"}:
+        result = {"ok": True, "messageId": params.get("messageId")}
+    elif method == "message.read_body":
+        result = {
+            "ok": True,
+            "messageId": params.get("messageId"),
+            "body": "hello body",
+            "bodyBytes": 10,
+        }
+    elif method == "targets":
+        result = {"targets": []}
+    elif method == "conversations.history":
+        result = {"ok": True, "conversationId": params.get("conversationId"), "entries": []}
+    else:
+        return {
+            "version": 1,
+            "id": request_id,
+            "error": {"code": "METHOD_NOT_FOUND", "message": str(method)},
+        }
+    return {"version": 1, "id": request_id, "result": result}
 
 
 DRIVER = """
@@ -193,49 +143,45 @@ process.stdout.write(JSON.stringify(result) + "\\n");
 
 @pytest.fixture()
 def rig(tmp_path: Path):
-    # Unix socket paths are length-limited (104 bytes on macOS); the pytest
-    # tmp_path is far deeper than that, so the fake daemon lives in /tmp.
-    state_dir = Path(tempfile.mkdtemp(prefix="mobe-pi-ext-"))
-    daemon = FakeDaemon(state_dir)
-    # Node resolves the extension's runtime `typebox` import from the copy's
-    # own directory tree; link pi's bundled copy in.
+    assert NODE is not None and TYPEBOX is not None
     (tmp_path / "node_modules").mkdir()
-    os.symlink(TYPEBOX, tmp_path / "node_modules" / "typebox")
-    shutil.copy(PI_MOBE_EXTENSION, tmp_path / "pi_mobe.ts")
-    # The bridge imports the shared daemon IPC wire by relative path.
-    shutil.copy(PI_DAEMON_IPC, tmp_path / "pi_daemon_ipc.ts")
-    shutil.copy(PI_LOCAL_IPC, tmp_path / "pi_local_ipc.ts")
+    link_directory(TYPEBOX, tmp_path / "node_modules" / "typebox")
+    for source in (PI_MOBE_EXTENSION, PI_DAEMON_IPC, PI_LOCAL_IPC):
+        shutil.copy(source, tmp_path / source.name)
     (tmp_path / "driver.ts").write_text(DRIVER, encoding="utf-8")
 
-    def invoke(
-        tool: str, args: dict[str, object], *, env: dict[str, str] | None = None
-    ) -> dict[str, object]:
-        environment = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(tmp_path),
-            "MOBE_WORKER_ACTOR": "agent:allen:node-1:pi-worker",
-            "MOBE_WORKER_SESSION_REF": "sess-pi-1",
-            "MOBE_HOME": str(tmp_path),
-            "HARNESS_STATE_DIR": str(state_dir),
-            "HARNESS_SOCKET_PATH": str(daemon.socket_path),
-            "MOBE_NETWORK_ISOLATED": "1",
-            **(env or {}),
-        }
-        completed = subprocess.run(
-            [NODE, "driver.ts", tool, json.dumps(args)],
-            cwd=tmp_path,
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
-        assert completed.returncode == 0, completed.stderr
-        return json.loads(completed.stdout.strip())
+    with tempfile.TemporaryDirectory(prefix="mobe-pi-ext-") as state_dir:
+        endpoint = Path(state_dir) / "daemon.sock"
+        daemon = RecordingDaemon(endpoint, _respond)
 
-    yield daemon, invoke
-    daemon.close()
-    shutil.rmtree(state_dir, ignore_errors=True)
+        def invoke(
+            tool: str, args: dict[str, object], *, env: dict[str, str] | None = None
+        ) -> dict[str, object]:
+            environment = node_environment(tmp_path, {
+                "MOBE_WORKER_ACTOR": "agent:allen:node-1:pi-worker",
+                "MOBE_WORKER_SESSION_REF": "sess-pi-1",
+                "MOBE_HOME": str(tmp_path),
+                "HARNESS_STATE_DIR": state_dir,
+                "HARNESS_SOCKET_PATH": str(endpoint),
+                "MOBE_NETWORK_ISOLATED": "1",
+                **(env or {}),
+            })
+            completed = subprocess.run(
+                [NODE, "driver.ts", tool, json.dumps(args)],
+                cwd=tmp_path,
+                env=environment,
+                capture_output=True,
+                encoding="utf-8",
+                timeout=60,
+                check=False,
+            )
+            assert completed.returncode == 0, completed.stderr
+            return json.loads(completed.stdout.strip())
+
+        try:
+            yield daemon, invoke
+        finally:
+            daemon.close()
 
 
 def _result_text(result: dict[str, object]) -> str:
