@@ -123,13 +123,15 @@ def append_message(
         raise _invalid("the message is too large for the group document")
     try:
         read = _write_read(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
+    except GroupLog.MembershipChanged:
+        raise _not_member(entry.conversation_id) from None
     except FeedReplyUnavailable:
         raise DaemonRequestError(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
             {"conversationId": entry.conversation_id, "blockId": feed_block_id},
         ) from None
     written = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
-    if not read.pending:
+    if not read.pending and (not read.group_id or written.mention_joins):
         deliver_written(app, written, read.state)
     return written
 
@@ -201,7 +203,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         raise _invalid("message is required")
     author = member_id_of(app, sender)
     log = group_log(app)
-    read, state = _existing_read(log, group_id)
+    read, state = _existing_read(log, group_id, complete=True)
     entries = read.entries
     require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
     operation_id = str(params.get("idempotencyKey") or uuid4())
@@ -284,7 +286,7 @@ def reply_in_group(
 
     group_id = str(row.conversation_id)
     log = group_log(app)
-    read, state = _existing_read(log, group_id)
+    read, state = _existing_read(log, group_id, complete=True)
     entries = read.entries
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)

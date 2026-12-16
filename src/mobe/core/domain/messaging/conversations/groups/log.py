@@ -9,7 +9,7 @@ from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
-    ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
+    ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
 )
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
 from mobe.core.domain.messaging.conversations.record.kinds import (
@@ -70,18 +70,13 @@ def _group_entries(group_id: str, values: dict[str, str]) -> list[GroupEntry]:
     return entries
 
 
-def _check_continuation(
-    entry: GroupEntry, root: str, other: GroupRead, values: dict[str, str],
-) -> None:
-    entries = ordered((*other.entries, *_group_entries(entry.conversation_id, values)))
-    membership = other.state if other.group_id else fold_group(entries)
-    if membership.member(entry.sender) is None:
+def _check_continuation(entry: GroupEntry, root: str, live: GroupRead) -> None:
+    if live.state.member(entry.sender) is None:
         raise FeedReplyUnavailable
-    overlays = merge_overlays((other.overlays, parse_block_overlays(values)))
-    publication = overlays.publishes.get(root)
+    publication = live.overlays.publishes.get(root)
     if publication is None or not publication.published:
         raise FeedReplyUnavailable
-    by_id = {row.entry_id: row for row in entries if row.message_class == CLASS_INTERACTION}
+    by_id = {row.entry_id: row for row in live.entries if row.message_class == CLASS_INTERACTION}
     parent = entry.reply_to
     seen = set()
     while parent is not None and parent.message_id not in seen:
@@ -99,6 +94,9 @@ def _check_continuation(
 
 class GroupLog:
     """Appends to and reads group documents over a ``GroupPlacement``."""
+
+    class MembershipChanged(Exception):
+        """The sender left the root before a child write committed."""
 
     def __init__(self, *, placement: GroupPlacement) -> None:
         self._placement = placement
@@ -131,7 +129,16 @@ class GroupLog:
                 raise RecordUnavailable("no-owner-home-space")
             metadata = json.dumps({"groupId": group_id, "title": title, "createdBy": creator,
                                    "createdAtMs": at}, sort_keys=True)
-            append_blocks(self._placement.fs(), space, conversation_id, {"group": metadata})
+            fs = self._placement.fs()
+            spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
+
+            def commit(values: dict[str, str]) -> None:
+                root = self._read_files(fs, spaces, group_id, root_only=True)
+                if root.pending or root.state.created_by != creator:
+                    raise RecordUnavailable("unresolved-group-root")
+                values.setdefault("group", metadata)
+
+            update_blocks(fs, space, conversation_id, commit)
             return self.read_status(conversation_id)
         except RecordUnavailable:
             raise
@@ -168,7 +175,7 @@ class GroupLog:
             raise ValueError("an entry would not read back from its own line")
         try:
             return self._append(group_id, entries, feed_block_id)
-        except (RecordUnavailable, FeedReplyUnavailable):
+        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise _unavailable(error) from error
@@ -182,8 +189,6 @@ class GroupLog:
             raise RecordUnavailable("no-owner-home-space")
         spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
         existing = self._read_files(fs, spaces, group_id)
-        if feed_block_id is not None and not existing.group_id and not existing.pending:
-            existing = self._read_files(fs, tuple(other for other in spaces if other != space), group_id)
         if existing.pending:
             raise RecordUnavailable(ORGFS_CONTENT_PENDING)
         present = {entry.entry_id: entry for entry in existing.entries}
@@ -192,16 +197,31 @@ class GroupLog:
             if entry.entry_id not in present:
                 fresh.setdefault(entry.entry_id, entry.to_line().rstrip())
         if fresh:
-            if feed_block_id is None:
+            if feed_block_id is None and not existing.group_id:
                 stored = append_blocks(fs, space, group_id, fresh)
             else:
-                def continue_feed(values: dict[str, str]) -> None:
+                def commit(values: dict[str, str]) -> None:
+                    live = self._read_files(fs, spaces, group_id, snapshot=(space, values))
+                    if live.pending or live.group_id != existing.group_id:
+                        raise RecordUnavailable("unresolved-group-association")
                     for entry in entries:
-                        if entry.entry_id in fresh and entry.entry_id not in values:
-                            _check_continuation(entry, feed_block_id, existing, values)
-                            values[entry.entry_id] = fresh[entry.entry_id]
+                        if entry.entry_id not in fresh or entry.entry_id in values:
+                            continue
+                        if live.group_id:
+                            if live.state.member(entry.sender) is None:
+                                raise self.MembershipChanged
+                            joins = dict(live.state.join_ids)
+                            if any(mid not in joins for mid in entry.mentions):
+                                raise RecordUnavailable("group-mentions-changed")
+                            entry = replace(entry, mention_joins=tuple(joins[mid] for mid in entry.mentions))
+                        if feed_block_id is not None:
+                            _check_continuation(entry, feed_block_id, live)
+                        line = entry.to_line().rstrip()
+                        if len(line.encode("utf-8")) > ENTRY_MAX_BYTES:
+                            raise RecordUnavailable("group-entry-too-large")
+                        values[entry.entry_id] = line
 
-                stored = update_blocks(fs, space, group_id, continue_feed)
+                stored = update_blocks(fs, space, group_id, commit)
             for key in fresh:
                 item = GroupEntry.from_line(stored[key])
                 if item is None or item.conversation_id != group_id or item.entry_id != key:
@@ -209,14 +229,17 @@ class GroupLog:
                 present[key] = item
         return {entry.entry_id: present[entry.entry_id] for entry in entries}
 
-    def _read_files(self, fs: Any, spaces: Sequence[str], group_id: str, *, root_only: bool = False) -> GroupRead:
+    def _read_files(
+        self, fs: Any, spaces: Sequence[str], group_id: str, *, root_only: bool = False,
+        snapshot: tuple[str, dict[str, str]] | None = None,
+    ) -> GroupRead:
         links = set()
         found: list[GroupEntry] = []
         overlay_sets: list[BlockOverlays] = []
         pending = False
         for space in spaces:
             try:
-                values = read_blocks(fs, space, group_id)
+                values = snapshot[1] if snapshot and snapshot[0] == space else read_blocks(fs, space, group_id)
             except StorageError as error:
                 if error.code != ORGFS_CONTENT_PENDING:
                     raise

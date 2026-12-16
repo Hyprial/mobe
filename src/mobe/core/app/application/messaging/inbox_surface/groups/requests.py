@@ -106,8 +106,10 @@ def _write_read(
         raise _unavailable() from None
 
 
-def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]:
+def _existing_read(log: GroupLog, group_id: str, *, complete: bool = False) -> tuple[GroupRead, GroupState]:
     read = _read(log, group_id)
+    if complete and read.pending:
+        raise _unavailable()
     state = read.state
     if state.created_by is None:
         raise DaemonRequestError(
@@ -118,9 +120,7 @@ def _existing_read(log: GroupLog, group_id: str) -> tuple[GroupRead, GroupState]
 
 
 def read_for_member(app: Any, cid: str, viewer: str | None) -> GroupRead:
-    read, state = _existing_read(group_log(app), cid)
-    if read.pending:
-        raise _unavailable()
+    read, state = _existing_read(group_log(app), cid, complete=True)
     if viewer is None or state.member(viewer) is None:
         raise _not_member(cid)
     return read
@@ -129,9 +129,7 @@ def read_for_member(app: Any, cid: str, viewer: str | None) -> GroupRead:
 def read_group_for_blocks(app: Any, group_id: str) -> tuple[GroupRead, GroupState]:
     """Return a complete group and its membership for block operations."""
 
-    read, state = _existing_read(group_log(app), group_id)
-    if read.pending:
-        raise _unavailable()
+    read, state = _existing_read(group_log(app), group_id, complete=True)
     return replace(read, entries=read.timeline), state
 
 
@@ -276,13 +274,11 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     caller = caller_member_id(app, method, params, trusted_origin)
     gid = params["groupId"]
     log = group_log(app)
-    root, state = _existing_read(log, gid)
-    if caller is None or state.member(caller, pending=root.pending) is None:
+    root, state = _existing_read(log, gid, complete=True)
+    if caller is None or state.member(caller) is None:
         raise _not_member(gid)
     if root.group_id:
         raise _invalid("groupId must name the root conversation")
-    if root.pending:
-        raise _unavailable()
     if method == "conversations.group.list":
         def summary(cid: str, view: GroupState) -> dict[str, Any]:
             return {"groupId": gid, "conversationId": cid, "title": view.title,
@@ -346,7 +342,7 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)
-    read, state = _existing_read(log, group_id)
+    read, state = _existing_read(log, group_id, complete=True)
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
@@ -376,7 +372,7 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     group_id = str(params["conversationId"])
     target = str(params["memberId"])
     log = group_log(app)
-    read, state = _existing_read(log, group_id)
+    read, state = _existing_read(log, group_id, complete=True)
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
@@ -405,9 +401,17 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
 
 
 def fold_group_values(
-    group_id: str, values: Mapping[str, str], base_entries: tuple[GroupEntry, ...] = ()
+    group_id: str, values: Mapping[str, str], base_entries: tuple[GroupEntry, ...], *, app: Any
 ) -> tuple[tuple[GroupEntry, ...], GroupState]:
-    """Purely fold live group entries from a ``.blocks`` map and prior other-space entries."""
+    """Refresh child membership inside each serialized block commit attempt."""
+
+    root_id = next((row.conversation_id for row in base_entries if row.conversation_id != group_id), None)
+    if root_id is not None:
+        root = _read(group_log(app), root_id)
+        if root.pending or root.group_id or root.state.created_by is None:
+            raise _unavailable()
+        local = tuple(row for row in base_entries if row.conversation_id == group_id)
+        base_entries = local + tuple(row for row in root.entries if row.system)
 
     merged: dict[str, GroupEntry] = {entry.entry_id: entry for entry in base_entries}
     for key, raw in values.items():
@@ -415,7 +419,7 @@ def fold_group_values(
         if entry is not None and entry.entry_id == key and entry.conversation_id == group_id:
             merged[key] = entry
     entries = tuple(merged.values())
-    return entries, fold_group(entries)
+    return entries, root.state if root_id is not None else fold_group(entries)
 
 
 __all__ = ["add_member", "create_group", "fold_group_values", "get_group", "group_log", "read_group_for_blocks", "remove_member", "within_group"]
