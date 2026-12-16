@@ -39,5 +39,22 @@
   使用 `MOBE_STAGING_ACCOUNTS_JSON`。
 - `.github/workflows/staging-org-network-e2e.yml`（`workflow_dispatch`）：E2E-034 网络成员隔离、加入与退组断网验收（N1a/N1b/N2），
   使用 `MOBE_STAGING_ACCOUNTS_JSON`。
+- `.github/workflows/staging-user-dm-e2e.yml` 手动验收 KP-463 同组织站内私信。
+  只从 `dev` 派发，与 E2E-034 共用并发组 `staging-org-network-e2e`。按 E2E-034 规则校验
+  `MOBE_STAGING_ACCOUNTS_JSON`，只使用槽位 0 和 1。任一账号已有默认组织即以
+  `DEFAULT_ORG_LEFTOVER` 阻断，保留原状态。派发前注意 [KP-462](../reference/known-problems.md)
+  的滚动配额，并发互斥不能恢复配额。
 
 新增消费者时在此表追加一行。
+
+## KP-463 证据
+
+`contract/e2e/run-staging-user-dm.py` 为两个账号分别登录隔离 home，创建一个临时组织。
+两端名册与可发送目标一致后，浏览器从名册发起私信。分别核对双方各一次发送和对方实际读到的消息。
+保留两个 home，重启两个 daemon，核对设备与运行代次，再从新的 GUI 会话验证原文、作者和消息编号。
+移除成员后检查 GUI 拒绝或目标不可用，再用独立标记向原收件人发送一次，要求 daemon 明确拒绝，
+并复查两端收件、待发队列与历史。发送结果未知时停止，不重发。
+
+只上传过滤后的 `result.json`。退出码 0、1、3 分别表示 `PASS`、`FAIL`、`BLOCKED`。
+账号环境或浏览器缺失时查看 `code`。只有完整通过并确认清理才算验收成功。
+若清理未确认，先核对 staging 状态，禁止盲目重跑或删除已有组织。隔离夹具结果和真实账号结果分别记录。
