@@ -18,6 +18,8 @@ covered by ``test_hosted_owner_unclaimed_name_is_unresolved``.
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 from types import SimpleNamespace
 
 import pytest
@@ -249,7 +251,7 @@ def _guest_uri(segment: str) -> str:
 
 
 def _hosted(flipped: DaemonApplication):
-    return flipped.agents.create_transfer_hosted("visitor", pinned_owner=GUEST)
+    return seed_legacy_guest(flipped.agents, "visitor", owner=GUEST)
 
 
 def _boundary_refusal(app: DaemonApplication, target: str) -> DaemonRequestError:

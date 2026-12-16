@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import json
 from types import SimpleNamespace
 
@@ -120,11 +122,9 @@ def test_replaying_an_awaiting_grant_without_a_key_stays_a_no_op(bridged):
     assert [(state["state"], state["seq"]) for state in states] == [("awaiting-key", 1)]
 
 
-@pytest.mark.parametrize("create", ["transfer_hosted"])
-def test_an_actor_scoped_list_of_a_non_local_agent_keeps_its_legacy_rows(bridged, create):
+def test_an_actor_scoped_list_of_a_non_local_agent_keeps_its_legacy_rows(bridged):
     world = bridged
-    factory = getattr(world.registry, "create_" + create)
-    guest = factory("guest", pinned_owner="carol@test.invalid")
+    guest = seed_legacy_guest(world.registry, "guest", owner="carol@test.invalid")
     world.registry.grant_secret("guest", grant_id="routes", source=SecretSource.AGENT_PRIVATE,
                                 entry_id="routes.json", field_name="key", environment_names=("ROUTES_KEY",),
                                 revision=1)

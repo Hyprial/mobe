@@ -29,4 +29,21 @@ def rotate_incarnation(app: Any, name: str) -> Any:
     return rotated
 
 
-__all__ = ["rotate_incarnation"]
+def seed_legacy_guest(target: Any, name: str, *, owner: str, **fields: Any) -> Any:
+    """Seed a pre-existing hosted identity for access and ownership tests."""
+
+    from mobe.core.domain.cells.kinds.agent import Agent, AgentRegistry
+    from mobe.core.domain.cells.kinds.agent.actor._base import _refresh_projection
+
+    actor = None if isinstance(target, AgentRegistry) else target._domains.agent
+    registry = target if actor is None else actor._registry
+    record = registry._create_record(Agent.minted(
+        actor=name, owner=owner, machine=registry.machine, hosted_by="host-invite",
+        created_at_ms=registry.now_ms(), **fields,
+    ))
+    if actor is not None:
+        _refresh_projection(actor._projection, registry, actor._liveness, actor._version.bump())
+    return record
+
+
+__all__ = ["rotate_incarnation", "seed_legacy_guest"]

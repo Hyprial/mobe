@@ -1500,7 +1500,6 @@
        "mode": "p2",
        "preferredHarness": "claude",
        "residentOrDsh": false,
-       "transferReceived": false,
        "uri": "agent:acme:node-1:worker"
       }
      ],
@@ -1544,7 +1543,6 @@
        "mode": "p2",
        "preferredHarness": "claude",
        "residentOrDsh": false,
-       "transferReceived": false,
        "uri": "agent:acme:node-1:worker"
       }
      ],
@@ -18167,7 +18165,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -18889,7 +18886,6 @@
          "hostedBy": {
           "enum": [
            null,
-           "transfer-receive",
            "host-invite"
           ],
           "type": [
@@ -19069,7 +19065,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -19980,7 +19975,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -21463,7 +21457,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -22168,7 +22161,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -23106,7 +23098,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [
@@ -23890,9 +23881,6 @@
         "residentOrDsh": {
          "type": "boolean"
         },
-        "transferReceived": {
-         "type": "boolean"
-        },
         "uri": {
          "minLength": 1,
          "type": "string"
@@ -23909,7 +23897,6 @@
         "configInsideHome",
         "cwdInsideHome",
         "residentOrDsh",
-        "transferReceived",
         "mode",
         "legacyReason"
        ],
@@ -24380,7 +24367,6 @@
         "hostedBy": {
          "enum": [
           null,
-          "transfer-receive",
           "host-invite"
          ],
          "type": [
@@ -28184,7 +28170,6 @@
        "hostedBy": {
         "enum": [
          null,
-         "transfer-receive",
          "host-invite"
         ],
         "type": [

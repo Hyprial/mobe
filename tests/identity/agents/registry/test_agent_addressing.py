@@ -33,7 +33,7 @@ class Row:
 
 ROWS = (
     Row("foo", f"agent:{OWNER}:{NODE}:foo", OWNER, NODE, FOO_ID),
-    Row("guest", f"agent:alice:{NODE}:guest", "alice", NODE, HOSTED_ID, "transfer-receive"),
+    Row("guest", f"agent:alice:{NODE}:guest", "alice", NODE, HOSTED_ID, "host-invite"),
 )
 
 

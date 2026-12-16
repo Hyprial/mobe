@@ -1,4 +1,6 @@
 """Default references create explicit grants, never consumer value copies."""
+
+from tests.support.identity.incarnations import seed_legacy_guest
 from pathlib import Path
 import hmac
 import secrets
@@ -40,8 +42,8 @@ def test_default_creates_shared_grant_without_copy(custody):
     assert not (home / "secrets").exists()
     registry.create("pi-worker", preferred_harness="pi")
     assert registry.secret_inventory("pi-worker") == ()
-    transferred = registry.create_transfer_hosted("transferred", pinned_owner="owner", preferred_harness="claude")
-    assert registry.secret_inventory(transferred.actor) == ()
+    guest = seed_legacy_guest(registry, "guest", owner="owner", preferred_harness="claude")
+    assert registry.secret_inventory(guest.actor) == ()
 
 
 def test_default_does_not_modify_existing_agents_or_regrant(custody):

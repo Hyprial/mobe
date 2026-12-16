@@ -6,11 +6,8 @@ carry exactly NULL in both, mirroring the lifecycle_receipts fence carve-out.
 Configured model service grants add route_required=0 to legacy rows; compare
 the other fields exactly and reject a changed default.
 
-The host-invite deletion (owner ruling 2026-11-21, round 2) leaves the
-stored schema untouched, so this pre-host-invite fixture is still upgraded to
-the three-value ``hosted_by`` CHECK exactly as before: fresh and existing
-databases keep one shape, and ``'host-invite'`` remains a legal stored value
-that no writer mints anymore.
+Retired hosted identities keep their original URI and home on disk.
+Only supported identities are visible in the directory.
 SQLite's generated index names may change after a table swap, so schema facts
 compare index properties rather than depending on those generated names.
 """
@@ -25,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.identity import agent_id_for_entity_token
+from mobe.identity import AgentError, agent_id_for_entity_token
 from mobe.kernel import canonical_agent_uri, parse_agent_uri
 from tests.daemon.organizations.invite.support import (
     TABLES,
@@ -88,7 +85,7 @@ def agents_rows_projected(database: Path) -> list[tuple]:
 
     The open adds only nullable/derived columns (``last_active_at_ms``,
     ``agent_id``, ``display_name`` — wherever the legacy column order leaves
-    them) and re-mints ``uri`` into id form under the row's own owner and
+    them) and re-mints active rows' ``uri`` into id form under their own owner and
     node; everything else must compare exactly, whatever order the ALTERs
     appended the new columns in.
     """
@@ -105,7 +102,7 @@ def agents_rows_projected(database: Path) -> list[tuple]:
         assert named["display_name"] is None
         assert named["agent_id"] == agent_id_for_entity_token(named["entity_token"])
         owner, node, leaf = parse_agent_uri(named["uri"])
-        assert leaf == named["agent_id"]
+        assert leaf == (named["actor"] if named["hosted_by"] == "transfer-receive" else named["agent_id"])
         named["uri"] = canonical_agent_uri(owner, node, named["actor"])
         projected.append(tuple(named[name] for name in FIXTURE_AGENT_COLUMNS))
     return sorted(projected)
@@ -198,9 +195,12 @@ def test_preserves_old_database_rows(tmp_path, app_factory):
     app = app_factory()
     assert_rows_equal(before, database_rows(database), database)
     assert home_files(app.mobe_home) == files
-    for actor in ("native", "hosted"):
-        receipt = app._agent_registry.home_receipt(actor)
-        assert receipt.entity_token == app.agents.require(actor).entity_token
+    receipt = app._agent_registry.home_receipt("native")
+    assert receipt.entity_token == app.agents.require("native").entity_token
+    assert app.agents.get("hosted") is None
+    with pytest.raises(AgentError) as caught:
+        app._agent_registry.require("hosted")
+    assert caught.value.code == "INVALID_ARGUMENT"
     assert app._agent_registry._db.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert app._agent_registry._db.execute("PRAGMA foreign_key_check").fetchall() == []
     with sqlite3.connect(database) as connection:

@@ -6,6 +6,8 @@ synthetic sentinels; the owner-key service is a recording fake injected through
 """
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -122,7 +124,7 @@ class Harness:
         return {"grantId": grant_id, "provider": grant_id, "state": state, "environmentNames": [env]}
 
     def foreign_hosted(self, name: str = "guest") -> object:
-        return self.registry.create_transfer_hosted(name, pinned_owner="owner-b")
+        return seed_legacy_guest(self.registry, name, owner="owner-b")
 
     def close(self) -> None:
         self.registry.close()

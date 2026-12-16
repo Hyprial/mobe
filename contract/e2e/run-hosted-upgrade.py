@@ -73,8 +73,8 @@ assert source.is_relative_to(Path(os.environ['AT01_SOURCE']) / 'src')
 home, state = Path(os.environ['MOBE_HOME']), Path(os.environ['HARNESS_STATE_DIR'])
 registry = AgentRegistry(state/'agents.sqlite3', owner='host-owner', machine='host-node', mobe_home=home)
 registry.create('native')
-registry.create_transfer_hosted('hosted', pinned_owner='host-owner')
-for name in ('native', 'hosted'):
+registry.create('second')
+for name in ('native', 'second'):
     root = Path(registry.home_receipt(name).path)
     registry.ensure_workspace(name).joinpath('keep.txt').write_text('synthetic workspace '+name)
     (root/'secrets/fixture.json').write_text(json.dumps({'key': 'synthetic-only'}))

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import sqlite3
 from dataclasses import replace
 from pathlib import Path
@@ -55,7 +57,7 @@ def registry(tmp_path: Path, request: pytest.FixtureRequest):
 def hosted_record(*, owner: str = "source-owner", machine: str = "target-node") -> Agent:
     return Agent(
         actor="worker", owner=owner, machine=machine,
-        uri=f"agent:{owner}:{machine}:worker", hosted_by="transfer-receive",
+        uri=f"agent:{owner}:{machine}:worker", hosted_by="host-invite",
         created_at_ms=123,
     )
 
@@ -86,7 +88,7 @@ def test_explicit_migration_defaults_native_rows_to_null(registry: AgentRegistry
         reopened.close()
 
 
-@pytest.mark.parametrize("authority", ["transfer-receive"])
+@pytest.mark.parametrize("authority", ["host-invite"])
 def test_hosting_authority_persists_in_real_database(
     registry: AgentRegistry, authority: str,
 ) -> None:
@@ -142,18 +144,6 @@ def test_create_rejects_foreign_uri_without_minting_a_native_alias(
     assert registry.local_actor("agent:source-owner:target-node:worker") is None
 
 
-def test_receive_authority_creation_is_insert_only(registry: AgentRegistry) -> None:
-    from mobe.core.domain.cells.kinds.agent.registry._base import AgentExistsError
-
-    record = registry.create_transfer_hosted("worker", pinned_owner="source-owner")
-    assert record.uri == f"agent:source-owner:target-node:{record.agent_id}"
-    assert record.hosted_by == "transfer-receive"
-    assert registry.require(record.uri) == record
-    with pytest.raises(AgentExistsError):
-        registry.create_transfer_hosted("worker", pinned_owner="other-owner")
-    assert registry.require(record.uri) == record
-
-
 def test_native_name_resolution_is_unchanged(registry: AgentRegistry) -> None:
     uri = "agent:target-owner:target-node:worker"
     assert registry.local_actor(uri) == "worker"
@@ -172,15 +162,6 @@ def test_native_creation_uses_uri_leaf_parser_at_runtime(
     assert native.uri == f"agent:target-owner:target-node:{native.agent_id}"
 
 
-def test_transfer_hosted_creation_uses_uri_leaf_composer_at_runtime(
-    registry: AgentRegistry,
-) -> None:
-    hosted = registry.create_transfer_hosted("worker", pinned_owner="source-owner")
-
-    assert hosted.actor == "worker"
-    assert hosted.uri == f"agent:source-owner:target-node:{hosted.agent_id}"
-
-
 def test_uri_for_keeps_stored_hosted_address_before_canonical_fallback(
     registry: AgentRegistry,
 ) -> None:
@@ -197,7 +178,7 @@ def test_uri_for_keeps_stored_hosted_address_before_canonical_fallback(
 def test_destroy_hosted_row_and_rejects_other_uris(
     registry: AgentRegistry,
 ) -> None:
-    record = registry.create_transfer_hosted("worker", pinned_owner="source-owner")
+    record = seed_legacy_guest(registry, "worker", owner="source-owner")
     assert not registry.destroy("agent:unrelated:target-node:worker")
     assert registry.get("worker") is not None
     assert registry.destroy(record.uri)
@@ -218,26 +199,25 @@ def test_save_is_not_a_hosting_authority(registry: AgentRegistry) -> None:
     with pytest.raises(AgentError, match="save cannot authorize"):
         registry.save(record)
     assert registry.get("worker") is None
-    rehosted = registry.create_transfer_hosted("worker", pinned_owner="source-owner")
+    rehosted = seed_legacy_guest(registry, "worker", owner="source-owner")
     assert rehosted.agent_id != native.agent_id
     assert rehosted.entity_token != native.entity_token
     assert rehosted.uri not in {native.uri, record.uri}
-    assert (rehosted.owner, rehosted.hosted_by) == ("source-owner", "transfer-receive")
+    assert (rehosted.owner, rehosted.hosted_by) == ("source-owner", "host-invite")
     assert registry.local_actor(native.uri) is None
-    for stale in (record, native, replace(native, hosted_by="transfer-receive")):
+    for stale in (record, native, replace(native, hosted_by="host-invite")):
         with pytest.raises(AgentError, match="save cannot"):
             registry.save(stale)
     assert registry.require("worker") == rehosted
-    hosted =registry.create_transfer_hosted("hosted-worker", pinned_owner="source-owner")
+    hosted = seed_legacy_guest(registry, "hosted-worker", owner="source-owner")
     for changed in (
         replace(hosted, hosted_by=None),
-        replace(hosted, hosted_by="host-invite"),
         replace(hosted, owner="another-owner"),
     ):
         with pytest.raises(AgentError, match="save cannot authorize"):
             registry.save(changed)
     assert registry.require(hosted.uri) == hosted
-    assert registry.save(replace(hosted, cwd="/updated")).hosted_by == "transfer-receive"
+    assert registry.save(replace(hosted, cwd="/updated")).hosted_by == "host-invite"
 
 
 def test_legacy_json_is_not_a_hosting_authority(tmp_path: Path) -> None:

@@ -1,4 +1,6 @@
 """Provider login is the only default designation surface; synthetic values only."""
+
+from tests.support.identity.incarnations import seed_legacy_guest
 import base64
 import json
 import secrets
@@ -144,7 +146,7 @@ def test_default_excludes_visitors_and_other_harnesses(provider_app, native):
             "makeDefault": True})
     else:
         login(app)
-    app.agents.create_transfer_hosted("visitor", pinned_owner="visitor-owner", preferred_harness="claude")
+    seed_legacy_guest(app.agents, "visitor", owner="visitor-owner", preferred_harness="claude")
     app.handle("agent.create", {"name": "pi-user", "preferredHarness": "pi"})
     for actor in ("visitor", "pi-user"):
         assert not app._agent_registry.secret_inventory(actor)

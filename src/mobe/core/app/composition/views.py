@@ -32,7 +32,6 @@ from mobe.identity import (
     BlockAgentCommand,
     ClearRestoreDispositionCommand,
     CreateAgentCommand,
-    CreateTransferHostedAgentCommand,
     DestroyAgentCommand,
     SettleAgentDestroyCommand,
     SetHarnessArgsCommand,
@@ -223,22 +222,6 @@ class AgentDirectoryFacade:
             preferred_harness=preferred_harness,
         )
         event = self._domains.call_agent(command, AgentMutationCompleted)
-        assert event.agent is not None
-        return _agent(event.agent)
-
-    def create_transfer_hosted(
-        self, actor: str, *, pinned_owner: str, cwd: str | None = None,
-        harness_args: object = None, preferred_harness: str | None = None,
-    ) -> Agent:
-        event = self._domains.call_agent(
-            CreateTransferHostedAgentCommand(
-                correlation_id=f"agent-command:transfer-hosted:{uuid.uuid4().hex}",
-                name=actor, pinned_owner=pinned_owner, cwd=cwd,
-                harness_args=_harness_pairs(harness_args),
-                preferred_harness=preferred_harness,
-            ),
-            AgentMutationCompleted,
-        )
         assert event.agent is not None
         return _agent(event.agent)
 

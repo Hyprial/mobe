@@ -257,27 +257,6 @@ def test_agent_create_reuse_preserves_default_config_and_workspace(
     assert current.cwd == original.cwd
 
 
-def test_transfer_received_identity_keeps_legacy_config_and_cwd(
-    app: DaemonApplication,
-) -> None:
-    agent = app.agents.create_transfer_hosted(
-        "received",
-        pinned_owner="remote-owner",
-    )
-
-    assert agent.hosted_by == "transfer-receive"
-    assert agent.config is None
-    assert agent.cwd is None
-    for harness in ("claude", "codex", "pi"):
-        assert resolve_agent_runtime_context(
-            registry=app._agent_registry,
-            agent_name=agent.actor,
-            harness=harness,
-            cwd=agent.cwd,
-            tool_profile=TEST_TOOL_PROFILE,
-        ) is None
-
-
 def test_agent_create_with_user_cwd_never_initializes_it(
     app: DaemonApplication, tmp_path: Path
 ) -> None:

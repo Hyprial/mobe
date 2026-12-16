@@ -79,7 +79,6 @@ _CENSUS_ROW = {
     "configInsideHome": True,
     "cwdInsideHome": True,
     "residentOrDsh": False,
-    "transferReceived": False,
     "mode": "p2",
     "legacyReason": None,
 }

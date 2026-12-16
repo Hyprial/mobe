@@ -125,6 +125,15 @@ the declared code and `dispatch=dispatched`; GUI maps the code to an installatio
 and daemon `PATH` hint without displaying raw backend error text or local paths.
 A missing HTTP reply remains an unknown outcome and is never automatically retried.
 
+### Agent directory and home census
+
+`agent.home-census` reports home and configuration facts for supported agents.
+The directory uses a null `hostedBy` for local agents and retains `host-invite`
+for existing guests. A row with a retired hosting authority stays on disk and
+reserves its name. It does not appear in the directory or census. A lookup
+through `agent.get` returns `AGENT_NOT_FOUND` and creating an agent over the
+reserved row returns `INVALID_ARGUMENT`. Other agents remain available.
+
 ### Confirmed Agent destruction
 
 `agent.destroy.preview({name})` and `agent.destroy({operationId})` are a paired

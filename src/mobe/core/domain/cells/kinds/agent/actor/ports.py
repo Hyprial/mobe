@@ -81,16 +81,6 @@ class CreateAgentCommand:
 
 
 @dataclass(frozen=True, slots=True)
-class CreateTransferHostedAgentCommand:
-    correlation_id: str
-    name: str
-    pinned_owner: str
-    cwd: str | None = None
-    harness_args: tuple[tuple[str, tuple[str, ...]], ...] = ()
-    preferred_harness: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class DestroyAgentCommand:
     correlation_id: str
     name: str
@@ -380,7 +370,6 @@ class RevokeAgentSecretCommand:
 
 AgentCommand: TypeAlias = (
     CreateAgentCommand
-    | CreateTransferHostedAgentCommand
     | UpdateAgentCommand
     | SetHarnessArgsCommand
     | RenameAgentCommand

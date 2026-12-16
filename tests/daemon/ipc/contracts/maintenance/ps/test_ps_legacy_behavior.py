@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.identity.incarnations import seed_legacy_guest
+
 import os
 from pathlib import Path
 from typing import Any
@@ -313,7 +315,7 @@ def test_caller_visibility_and_transport_isolation_boundaries(
     app = base_application(tmp_path / "serving")
     try:
         worker = app.agents.create("worker")
-        visitor = app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
+        visitor = seed_legacy_guest(app.agents, "visitor", owner="guest")
         bring_member_online(app, "visitor", "visitor-session", cwd=str(tmp_path))
 
         operator_view = app.handle("ps", {}, _trusted_message_origin="ipc")
