@@ -7,24 +7,26 @@ stop request. Closing the confirmation is cancellation with no effects.
 
 `management.adapter.remove` accepts only that `operationId`. The daemon binds it
 to the authenticated operator/session/epoch and the exact configuration,
-credential digest, Agent incarnation, registration, pin and runtime version.
+credential digest, registration, runtime generation, version and running state.
 Direct `{name}` execution is no longer accepted. Parameter schemas are checked
 before operator admission; no state is read or changed until both succeed. Both methods are published via
 MethodSpec and HTTP for the local operator. Browser-supplied caller claims are
 never authority. No credential bytes, filesystem paths or digest leave the API.
 
 An active or starting integration must be explicitly stopped and previewed
-again. Confirmation reserves its registry, pin and lifecycle against concurrent
-start/rebind. A changed or expired preview cannot delete anything. Deletion
-removes the local gateway (including routes), registration and pin; it preserves
-the bound Agent and the remote provider app. Only `lark-<name>` credentials not
-referenced by another gateway are removed. External/shared credentials remain.
+again. Confirmation reserves the registration and runtime lifecycle during
+removal. A changed or expired preview cannot delete anything. Deletion removes
+the local gateway (including routes) and registration. The Agent, its
+[cell binding](../adapter-pins/README.md) and the remote provider app remain.
+The daemon deletes the integration's `lark-<name>` credential only if no other
+gateway references it. External and shared credentials remain.
 
-A bound integration is not refused: the preview's `boundAgent` names the Agent
-that receives on it, else the owner's user agent when only the user agent cell
-names it (I7a, 2026-11-24). Removing such an integration goes through; the
-owner's copies that used it then end `TARGET_UNRESOLVED` (`adapter-unconfigured`)
-until it is added back. A user agent cell that cannot be read names nobody.
+The preview's `boundAgent` identifies the Agent that receives on this adapter.
+If only the owner's user agent cell names the adapter, the preview identifies
+that user agent (I7a, 2026-11-24). A binding does not prevent removal. The
+owner's copies that used this adapter then end `TARGET_UNRESOLVED`
+(`adapter-unconfigured`) until it is added back. An unreadable user agent
+cell contributes no binding.
 
 The existing shared lifecycle database stores a removal intent before effects,
 including configuration and registry preimages, but only a credential digest.
@@ -48,8 +50,8 @@ recovery responsibility.
 `mobe adapter remove` keeps its existing flags, uses preview followed by
 confirmation while connected, and returns the safe removal result plus
 `daemonReload`. Its connected JSON result has `name`, `provider`, `removed: true`,
-`unboundAgent` and `credentialRemoved`, rather than the offline file-level
-`removed` object. It never returns `channelsPath`, `secretPath` or `secretKept`.
+`unboundAgent: null` and `credentialRemoved`. The offline file-level result uses
+a `removed` object. Connected results omit `channelsPath`, `secretPath` and `secretKept`.
 The daemon operation already removes its runtime entry; the subsequent reload
 is an observation of remaining changes and does not repeat that removal.
 `--force` retains its explicit stop-before-preview behavior.
