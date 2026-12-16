@@ -1,5 +1,7 @@
 # WP5-B：interactive codex 的 mobe MCP 面（裁定 57）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 版本：v2，2026-10-14（从 [wp5.md](wp5.md) v2 拆出；并入评审 A4）。总览与禁区见 wp5.md §1。
 - 分支：`wp5b/send-links`。前置：WP5-C 合入（codex 结算与 turn 上报已按契约）。集成分支在本包合入前不合 dev。
 - 目标：interactive codex 会话里的模型能用 `harness_reply`、`harness_ack`、`harness_read_body`、`harness_send`（含 summary），身份与 headless 同样受 `(actor, sessionRef)` fence；`capabilities.py` 中 `("codex", False)` 的 `PROACTIVE_SEND`、`TOOL_INJECTION` 改为 native，且每项 native 都有线程工具调用证明。

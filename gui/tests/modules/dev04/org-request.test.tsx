@@ -1,5 +1,7 @@
 import { render, screen } from '@testing-library/react';
-import { openRail } from './org-render';
+import { App } from '../../../src/App';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
+import { AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
 import userEvent from '@testing-library/user-event';
 import {
   DomainError,
@@ -9,7 +11,7 @@ import {
 } from '../../../src/client';
 import { FixtureApp } from '../../../src/dev/FixtureApp';
 import type { OrgStore } from '../../../src/features/org/impl/domain/context';
-import { OrgDomainProvider, UNWIRED_SOURCE } from '../../../src/features/org/impl/domain/context';
+import { UNWIRED_SOURCE } from '../../../src/features/org/impl/domain/context';
 import { ORG_COPY } from '../../../src/features/org/impl/domain/copy';
 import type { OrgDomainSnapshot } from '../../../src/features/org/impl/domain/types';
 import {
@@ -524,7 +526,7 @@ describe('org live source', () => {
       if (method === 'org.list') return LIST_RESULT;
       if (method === 'targets') return { targets: [{
         targetKind: 'agent', targetUri: 'agent:bob:node:' + id, actor: 'agent:bob:node:' + id,
-        status: 'offline', deliverable: true, hosted: false, hostedBy: null, agentId: id, displayName: 'b',
+        status: 'offline', deliverable: true, agentId: id, displayName: 'b',
       }] };
       return {};
     });
@@ -621,13 +623,8 @@ describe('org page first read failure', () => {
     });
     const source = createOrgLiveSourceForPort(port);
     const user = userEvent.setup();
-    render(
-      <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" />
-      </OrgDomainProvider>,
-    );
-
-    await openRail(user, '组织');
+    const initialState = appReducer(createEmptyState(), { type: 'navigate', page: 'org', tab: 'invites' });
+    render(<App initialState={initialState} capabilities={{ ...AUTHENTICATED_TEST_CAPABILITIES, orgSource: source }} />);
     expect(await screen.findByText('组织读取失败')).toBeTruthy();
     expect(screen.getByText('组织网络请求失败。')).toBeTruthy();
 
@@ -654,13 +651,8 @@ describe('org page first read failure', () => {
     });
     const source = createOrgLiveSourceForPort(port);
     const user = userEvent.setup();
-    render(
-      <OrgDomainProvider source={source}>
-        <FixtureApp dataMode="fixture" />
-      </OrgDomainProvider>,
-    );
-
-    await openRail(user, '组织');
+    const initialState = appReducer(createEmptyState(), { type: 'navigate', page: 'org', tab: 'invites' });
+    render(<App initialState={initialState} capabilities={{ ...AUTHENTICATED_TEST_CAPABILITIES, orgSource: source }} />);
     expect(await screen.findByText('组织读取失败')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: '重新读取' }));

@@ -2,23 +2,27 @@
 
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
-_EXPOSURE = {"port": 8443, "target": "tcp:127.0.0.1:9443", "proxyProtocol": "none"}
+_EXPOSURE = {"port": 8443, "target": "tcp:127.0.0.1:8443", "proxyProtocol": "none", "kind": "model-gateway"}
 
 
 def _examples(method, params, result, *, empty=None, semantic=None, domain_code="FORWARDING_UNAVAILABLE"):
+    unavailable = "forwarding sidecar is not configured"
+    if domain_code == "FORWARD_PROTOCOL":
+        unavailable = "desired network exposures have an unsupported format"
+    elif method == "network.expose":
+        unavailable = "model gateway unavailable or port conflict"
     cases = [
         MethodExample(name="result", kind="success", description="Existing forwarding operation result.",
                       params=params, result=result),
         MethodExample(name="non-object", kind="invalid-params", description="IPC params must be an object.",
                       params=[], error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "params must be an object")),
         MethodExample(name="unavailable", kind="domain-error", description="Forwarding state is unavailable.",
-                      params=params, error=MethodExampleError(domain_code,
-                          "desired network exposures have an unsupported format"
-                          if method == "network.exposures" else "forwarding sidecar is not configured")),
+                      params=params, error=MethodExampleError(domain_code, unavailable)),
     ]
     if empty is not None:
-        cases.append(MethodExample(name="empty", kind="empty", description="No desired or rejected exposures.",
-                                   params={}, result=empty, reason="The exposure store can be empty."))
+        description = "No verified gateway." if method == "network.modelGateway" else "No desired or rejected exposures."
+        cases.append(MethodExample(name="empty", kind="empty", description=description,
+                                   params={}, result=empty, reason=description))
     if semantic is not None:
         cases.append(MethodExample(name="missing-field", kind="semantic-param-error", description="Handler validates required fields.",
                                    params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, semantic)))
@@ -27,7 +31,9 @@ def _examples(method, params, result, *, empty=None, semantic=None, domain_code=
 
 
 NETWORK_EXAMPLES = (
-    _examples("network.expose", _EXPOSURE, {"exposure": _EXPOSURE}, semantic="port must be between 1 and 65535"),
+    _examples("network.modelGateway", {}, {"ready": True, "port": 8443, "exposurePort": 8443},
+              empty={"ready": False, "port": None, "exposurePort": None}, domain_code="FORWARD_PROTOCOL"),
+    _examples("network.expose", {"port": 8443}, {"exposure": _EXPOSURE}),
     _examples("network.unexpose", {"port": 8443}, {"port": 8443, "removed": True, "unrevoked": []},
               semantic="port must be between 1 and 65535"),
     _examples("network.exposures", {}, {"exposures": [_EXPOSURE], "rejected": []},

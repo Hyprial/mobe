@@ -28,7 +28,6 @@
 | service | 0/4 | 0–4 | 0–2 | 1–3 | 2–5 | 1–6 | 无违规 import 边，但当前 `service.*` 4 个与 `network.*` 4 个 legacy 无同名真实绑定。网络暴露/撤销和错误码需验；不能以 E=0 判完成。 |
 | socialware | 1/2 | 1–2 | 0 | 0 | 1–2 | 1–6 | 保留 COMING_SOON 与失败退出，不造假 handler。 |
 | squire | 2/3 | 2–3 | 1–3 | 1–3 | 2–6 | 1–6 | 依赖 agent/adapter/identity；`management.squire.ensure` 当前无同名真实绑定，`management.squire.prepare` 虽有 SPEC 源但未绑定，不能算可用。聚合 operation 的字段/幂等待决。 |
-| transfer | 1/2 | 1–2 | 0–2 | 0–1 | 1–4 | 1–6 | 当前仅 `runtime.py` 与 `__init__.py`，旧表 19 入口已失效。downgrade-state 操作 durable runtime intent，需单独停机/锁边界审查；当前迁移职责按现有入口核实，旧 transfer.* 候选不复活。 |
 | upgrade | 2/3 | 2–3 | 1–4 | 0–2 | 3–8 | 1–6 | B05 安装替换/退出证明/失败恢复；`autoupdate.trigger/notify` 当前无同名真实绑定。`upgrade.steps.*` 已声明。KP-039 旧进程显式 forwarding target 仍未验，后置。 |
 | user | 1/4 | 1–4 | 0–2 | 1–2 | 2–5 | 1–6 | identity 可信 caller、绑定发布/撤回；当前 `identity.binding.publish/withdraw/whoami` 无同名真实绑定。保留 handler 参数 admission 与错误先后顺序。 |
 | work | 0/2 | 0–2 | 0–2 | 0–2 | 1–4 | 1–6 | 无违规边；旧 `work.collect/finish` 候选须先核当前命令是否仍可达及是否已有权威替代，不因历史表新增。 |
@@ -50,7 +49,7 @@
 1. W0 design-only：完成 417 条边的人工分类、当前注册树与 138 个真实 MethodSpec/88 项无同名绑定的 legacy/7 前缀的双向矩阵，先定 b 类类型/常量端口及精确 bootstrap 清单，列旧 CLI 输出字节样本。owner 确认 WIP 设计后才实施。
 2. W1 最薄切片：link 协议余边、socialware 占位错误词汇；meta/version 等 owner 本地例外裁决；log 保留筛选缺口移至 W2，另以 service 的 4 个 legacy 方法作为“无 import 边但仍须声明”样板。host 在真实回调核定后决定是否有产品修改。每组独立 PR。
 3. W2 普通领域：user/identity、fs/orgfs、message、workflow、routine、config、log；fs→work、workflow→routine 的业务依赖先满足。写请求的重复/未知结果和 cursor 另建明确证据。
-4. W3 复合领域：adapter、agent、org，随后 squire。org 等相关组织线落定，agent 先有 preview/终端/会话契约；transfer runtime 与其他迁移入口分别审，不扩大历史任务归属。
+4. W3 复合领域：adapter、agent、org，随后 squire。org 等相关组织线落定，agent 先有 preview/终端/会话契约。
 5. W4 高风险生命周期后置：daemon/doctor/profile/init/login/upgrade；daemon→init/upgrade，user+profile+daemon→login。B01–B09 只按“命令路径+公开能力+运行条件”允许，不整组豁免。KP-005、KP-039 等真实场景未验保持 BLOCKED。
 6. W5 收口：内部非 CLI 方法声明/handler 补齐，`CliServices`/入口消费者退场，import ledger 只减至零非白名单，最终 intg head 和安装产物验证。当前不安排会修改 `packaging/`、`clients/` 或 GUI 的物理目录/入口搬迁；若确需，另行范围裁决。
 
@@ -84,7 +83,6 @@
 | service | 不变：connect/disconnect/guide/list及网络结果 | 不变：网络拒绝与解除失败 | 不变：旧handler的错误code/data；零import仍需声明测试 |
 | socialware | 不变：现有占位错误对象 | 不变：COMING_SOON非零退出 | 不变：保留COMING_SOON，不能伪造成功 |
 | squire | 不变：跨agent/adapter聚合结果 | 不变：offline lease/设置失败 | 不变：授权、冲突和部分失败；去掉离线fallback需先裁决 |
-| transfer | 不变：当前runtime probe/downgrade结果 | 不变：探测失败与停机不满足 | 不变：durable intent与锁拒绝，不复活历史命令 |
 | upgrade | 不变：安装、步骤、状态及重启结果 | 不变：失败恢复/旧进程退出证明 | 不变：安装/服务/auto-update错误，保留恢复提示 |
 | user | 不变：identity/绑定查询和写结果 | 不变：trusted caller/权限拒绝 | 不变：handler admission和错误顺序 |
 | work | 不变：现有可达入口结果，先核注册/消费者 | 不变：零边不代表无需退出码回归 | 不变：既有契约；旧候选方法名不自动新增 |

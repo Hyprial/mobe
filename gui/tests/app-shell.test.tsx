@@ -83,29 +83,19 @@ describe('app shell', () => {
     expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).toBe('settings');
   });
 
-  it('lists only reachable destinations in the 新建 menu and opens the chosen page', async () => {
+  it('keeps contacts out of global creation when only a directory is available', async () => {
     const user = userEvent.setup();
     render(<ShellHarness />);
-
-    await user.click(screen.getByRole('button', { name: '新建' }));
-    const menu = screen.getByRole('menu', { name: '新建' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['通讯录Agent · 成员']);
-    await user.click(within(menu).getByRole('menuitem', { name: /通讯录/ }));
+    expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    await user.click(screen.getByRole('menuitem', { name: '通讯录' }));
     expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
   });
 
   describe('a placeholder page offers no entry until its slice takes it over', () => {
-    const PLACEHOLDERS = ['新对话', '新建群聊', '创建 Agent'] as const;
-
-    it('so the 新建 menu lists only destinations that lead somewhere', async () => {
-      const user = userEvent.setup();
+    it('hides unavailable entity actions even with a contacts source', () => {
       render(<ShellHarness />);
-
-      await user.click(screen.getByRole('button', { name: '新建' }));
-      const menu = screen.getByRole('menu', { name: '新建' });
-      const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
-      for (const label of PLACEHOLDERS) expect(labels.some((offered) => offered?.startsWith(label))).toBe(false);
-      expect(labels.some((offered) => offered?.startsWith('通讯录'))).toBe(true);
+      expect(screen.queryByRole('button', { name: '新建' })).toBeNull();
     });
 
     it('and offers no 新建 button at all when nothing reachable remains', () => {
@@ -127,16 +117,11 @@ describe('app shell', () => {
     });
   });
 
-  it('offers contacts in the 新建 menu when a source can serve it', async () => {
+  it('omits contacts from the account without a directory', async () => {
     const user = userEvent.setup();
-    render(<ShellHarness />);
-
-    await user.click(screen.getByRole('button', { name: '新建' }));
-    const menu = screen.getByRole('menu', { name: '新建' });
-    const labels = within(menu).getAllByRole('menuitem').map((item) => item.textContent);
-    expect(labels).toContain('通讯录Agent · 成员');
-    await user.click(within(menu).getByRole('menuitem', { name: /通讯录/ }));
-    expect(document.querySelector('[data-page="contacts"]')).not.toBeNull();
+    render(<ShellHarness agentSource={false} />);
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+    expect(screen.queryByRole('menuitem', { name: '通讯录' })).toBeNull();
   });
 
   it('with chat hidden too, shows the first available page for a route that is hidden', () => {
@@ -229,7 +214,7 @@ describe('app shell', () => {
     const user = userEvent.setup();
     render(<App initialState={demoFixtureState()} capabilities={{ ...SIGNED_IN, agents: AGENT_DIRECTORY }} />);
 
-    await user.click(screen.getByRole('button', { name: '新建' }));
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
     await user.click(screen.getByRole('menuitem', { name: /通讯录/ }));
     expect(screen.getByRole('heading', { level: 1, name: '通讯录' })).toBeInTheDocument();
     expect(await screen.findByText('还没有 Agent')).toBeInTheDocument();

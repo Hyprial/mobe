@@ -458,11 +458,6 @@ _AGENT_ROW_SCHEMA = _open_object(
             **_NULLABLE_STRING,
             "description": "Configured default harness for the agent (Lark agent directory).",
         },
-        "hosted": _BOOLEAN,
-        "hostedBy": {
-            **_NULLABLE_STRING,
-            "description": "Explicit hosting authority or null for local agents (blackbox).",
-        },
         "status": {
             **_STRING,
             "description": "Single liveness/restore status verdict (Lark agent directory, blackbox).",

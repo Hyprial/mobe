@@ -605,3 +605,40 @@ def test_controller_expose_without_a_mode_is_refused_before_the_wire() -> None:
             }
         )
     assert sent == []
+
+
+@pytest.mark.parametrize("operation", ["set", "remove"])
+def test_exposure_writes_only_replace_the_selected_port(tmp_path: Path, operation: str) -> None:
+    path = tmp_path / "exposures.json"
+    selected = {"port": 1, "target": "tcp:127.0.0.1:8443", "proxyProtocol": "none"}
+    other = {**selected, "port": 8444}
+    stale = {**selected, "kind": "unknown"}
+    rejected = [
+        {**stale, "port": 8445}, {"port": True}, {"port": "1"}, {"port": []},
+        {"missing": "port"}, [1], "raw", 1, False, None, "raw",
+    ]
+    original = {**other, "proxyProtocol": "", "extra": "preserve"}
+    rows = [original, other, stale, *rejected]
+    if operation == "remove":
+        rows.append(selected)
+    path.write_text(json.dumps({"version": 1, "exposures": rows}))
+    store = ExposureStore(path)
+    if operation == "set":
+        assert store.set(selected) == selected
+    else:
+        assert store.remove(1)
+
+    reopened = ExposureStore(path)
+    assert reopened.list() == ([selected, other] if operation == "set" else [other])
+    assert [row["exposure"] for row in reopened.rejected()] == rejected
+    persisted = json.loads(path.read_text())["exposures"]
+    assert [row for row in persisted if isinstance(row, dict) and row.get("port") == 8444] == [original, other]
+
+
+def test_exposure_write_preserves_malformed_proxy_field(tmp_path: Path) -> None:
+    path = tmp_path / "exposures.json"
+    malformed = {"port": 8444, "target": "tcp:127.0.0.1:8444", "proxyProtocol": []}
+    path.write_text(json.dumps({"version": 1, "exposures": [malformed]}))
+    ExposureStore(path).set({"port": 8443, "target": "tcp:127.0.0.1:8443", "proxyProtocol": "none"})
+    [row] = ExposureStore(path).rejected()
+    assert row["exposure"] == malformed

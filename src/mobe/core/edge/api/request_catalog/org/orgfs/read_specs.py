@@ -24,7 +24,7 @@ from .wire import (
     CHANGE_EVENT,
     MEMBER,
     NODE,
-    ORG_CONTEXT_ERRORS,
+    SESSION_ERRORS,
     READ_ERRORS,
     SESSION_PROPERTIES,
     SPACE,
@@ -124,7 +124,17 @@ _READ_RESULT = {
 }
 
 _WATCH_RESULT = _object({"events": {"type": "array", "items": CHANGE_EVENT}})
-_MEMBERS_RESULT = _object({"members": {"type": "array", "items": MEMBER}})
+_MEMBER_VIEW = {
+    **MEMBER,
+    "properties": {
+        **MEMBER["properties"],
+        "uidRef": {
+            "type": "string",
+            "pattern": r"^u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+        },
+    },
+}
+_MEMBERS_RESULT = _object({"members": {"type": "array", "items": _MEMBER_VIEW}})
 _SPACES_RESULT = _object({"spaces": {"type": "array", "items": SPACE}})
 
 
@@ -260,10 +270,7 @@ def _spec(
     )
 
 
-#: The application enforces org-context on exactly these reads.  The session
-#: fence can also answer STALE_SESSION / SESSION_SUPERSEDED before the grant
-#: check, so those two are declared here rather than on every orgfs method.
-_ORG_CONTEXT_READ_ERRORS = READ_ERRORS + ORG_CONTEXT_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
+_ORG_CONTEXT_READ_ERRORS = READ_ERRORS + SESSION_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 _SPACE_READ_ERRORS = READ_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
 
 ORGFS_SPACES_SPEC = _spec("orgfs.spaces", _SPACES_PARAMS, _SPACES_RESULT)

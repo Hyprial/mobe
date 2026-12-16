@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -411,16 +414,460 @@ def test_isolated_environment_keeps_the_scenario_off_the_host() -> None:
     assert '"PYTHONPATH"' in leaks
 
 
-def test_upgrade_scenarios_publish_tag_only_contracts() -> None:
+def test_upgrade_scenarios_distinguish_wheel_and_legacy_installations() -> None:
     inventory = json.loads(SCENARIO_INVENTORY.read_text(encoding="utf-8"))
     scenarios = {item["id"]: item for item in inventory["scenarios"]}
 
-    for scenario_id in ("E2E-005", "E2E-010"):
-        assertions = " ".join(scenarios[scenario_id]["assertions"])
-        assert "v0.4.0 tag" in assertions
-        assert "dev commit" not in assertions
+    install = " ".join(scenarios["E2E-005"]["assertions"])
+    for expected in ("install.sh", "SHA256SUMS", "install.json", "no-op", "UPGRADE_CHECK_FAILED"):
+        assert expected in install
+    assert "tag" not in install.split()
 
     upgrade_assertions = " ".join(scenarios["E2E-010"]["assertions"])
+    assert "v0.4.0 tag" in upgrade_assertions
+    assert "dev commit" not in upgrade_assertions
+    assert "install.sh" in upgrade_assertions and "SHA256SUMS" in upgrade_assertions
     assert "automatically restarts" in upgrade_assertions
     assert "before and after restart" in upgrade_assertions
     assert "without restarting" not in upgrade_assertions
+
+
+def _host_wheel_name(version: str) -> str:
+    system, machine = platform.system(), platform.machine()
+    if system == "Darwin" and machine in ("arm64", "x86_64"):
+        tag = f"macosx_13_0_{machine}"
+    elif system == "Linux" and machine in ("x86_64", "aarch64"):
+        tag = f"manylinux_2_17_{machine}"
+    else:
+        pytest.skip(f"install.sh is unavailable on {system}/{machine}")
+    return f"mobe-{version}-cp312-abi3-{tag}.whl"
+
+
+def test_post_cutover_scenario_uses_wheel_channel_instead_of_git_track_tags() -> None:
+    entry = RUNNER_PATH.read_text(encoding="utf-8")
+    scenario = (RUNNER_PATH.parent / "_upgrade_continuity" / "scenario.py").read_text(encoding="utf-8")
+    doc = (RUNNER_PATH.parent / "10-upgrade-continuity.md").read_text(encoding="utf-8")
+
+    assert "from _runner_shared.wheel_channel import" in entry
+    assert "INSTALL_SCRIPT = ROOT / \"install.sh\"" in entry
+    assert "'verify_post_cutover_wheel_track': verify_post_cutover_wheel_track," in entry
+
+    assert "refs/tags/stable" not in scenario
+    assert '"updateTrack":"stable"' not in scenario
+    assert '"updateTrack":"nightly"' not in scenario
+    assert '"XDG_CONFIG_HOME":' in scenario
+    leaks = scenario[scenario.index("for leak in ("): scenario.index("env.pop(leak, None)")]
+    assert '"MOBE_DL_BASE"' in leaks
+    assert '"MOBE_TRACK"' in leaks
+    assert "_entry['verify_post_cutover_wheel_track'](" in scenario
+    for preserved_check in (
+        "upgrade-auto-restart",
+        "registry-identity-continuity",
+        "track-resolution",
+        "old-channel-rejected",
+        "connectors-recovered",
+        "session-agent-quiescent",
+        "session-reregistered",
+        "legacy-rows-readable",
+        "messages-no-loss",
+        "post-upgrade-driver-send",
+    ):
+        assert f'"{preserved_check}"' in scenario
+
+    assert "install.sh" in doc
+    assert "MOBE_DL_BASE" in doc
+    assert "install.json" in doc
+    assert "mobe daemon upgrade status" in doc
+    assert "mobe config set updateTrack" in doc
+
+
+def test_wheel_channel_environment_isolates_dl_base_proxy_and_python_path(tmp_path: Path) -> None:
+    runner = load_runner()
+    host = runner.loopback_host()
+    base_url = f"http://{host}:43210"
+    py_bin = tmp_path / "py312-bin"
+    py_bin.mkdir()
+    base_env = {
+        "PATH": "/usr/bin:/bin",
+        "NO_PROXY": f"retained,{host}",
+        "no_proxy": "retained",
+    }
+
+    channel_env = runner._installation_impl.wheel_channel_environment(
+        base_env,
+        base_url=base_url,
+        track="stable",
+        loopback_host=host,
+        python_bin_dir=py_bin,
+    )
+
+    assert "MOBE_DL_BASE" not in base_env
+    assert channel_env["MOBE_DL_BASE"] == base_url
+    assert channel_env["MOBE_TRACK"] == "stable"
+    for key in ("NO_PROXY", "no_proxy"):
+        items = [part for part in channel_env[key].split(",") if part]
+        assert {"retained", host}.issubset(items)
+        assert len(items) == len(set(items))
+    path_parts = channel_env["PATH"].split(os.pathsep)
+    assert path_parts[0] == "/usr/bin"
+    assert str(py_bin) in path_parts
+
+
+def _valid_receipt(tool_dir: Path, *, track: str = "stable", sha256: str | None = None) -> dict[str, object]:
+    digest = sha256 or ("a" * 64)
+    return {
+        "schema": 1,
+        "install": {
+            "track": track,
+            "method": "wheel",
+            "installed_at": "2026-12-16T00:00:00Z",
+            "selected_version": "0.4.0",
+            "installed_version": "0.4.0",
+            "wheel_version": "0.4.0",
+            "wheel_asset_name": "mobe-0.4.0-cp312-abi3-macosx_13_0_arm64.whl",
+            "wheel_sha256": digest,
+            "wheel_sha256_index": digest,
+            "wheel_sha256_match": "true",
+            "digest_verification": "pass",
+            "degraded": "false",
+            "tool_dir": str(tool_dir),
+        },
+    }
+
+
+def test_verify_install_receipt_accepts_valid_schema_and_rejects_drift(tmp_path: Path) -> None:
+    runner = load_runner()
+    tool_dir = tmp_path / "tools"
+    tool_dir.mkdir()
+    receipt_path = tmp_path / "install.json"
+    digest = "a" * 64
+    wheel_name = "mobe-0.4.0-cp312-abi3-macosx_13_0_arm64.whl"
+
+    valid = _valid_receipt(tool_dir, sha256=digest)
+    receipt_path.write_text(json.dumps(valid), encoding="utf-8")
+    observed = runner._installation_impl.verify_install_receipt(
+        receipt_path,
+        track="stable",
+        version="0.4.0",
+        wheel_name=wheel_name,
+        wheel_sha256=digest,
+        tool_dir=tool_dir,
+    )
+    assert observed == valid
+
+    mutations = [
+        ("schema", 2),
+        ("install.method", "git"),
+        ("install.track", "nightly"),
+        ("install.installed_version", "0.3.9"),
+        ("install.wheel_asset_name", "mobe-0.4.0-py3-none-any.whl"),
+        ("install.wheel_sha256", "b" * 64),
+        ("install.wheel_sha256_index", "b" * 64),
+        ("install.wheel_sha256_match", "false"),
+        ("install.digest_verification", "fail"),
+        ("install.degraded", "true"),
+        ("install.tool_dir", str(tmp_path / "other")),
+    ]
+    for path, bad_value in mutations:
+        broken = _valid_receipt(tool_dir, sha256=digest)
+        if path == "schema":
+            broken["schema"] = bad_value
+        else:
+            _, field = path.split(".", 1)
+            broken["install"][field] = bad_value  # type: ignore[index]
+        receipt_path.write_text(json.dumps(broken), encoding="utf-8")
+        with pytest.raises(AssertionError):
+            runner._installation_impl.verify_install_receipt(
+                receipt_path,
+                track="stable",
+                version="0.4.0",
+                wheel_name=wheel_name,
+                wheel_sha256=digest,
+                tool_dir=tool_dir,
+            )
+
+
+def test_verify_channel_status_noop_and_missing_track_contracts() -> None:
+    runner = load_runner()
+    host = runner.loopback_host()
+    source = f"http://{host}:43210/wheel/stable"
+    nightly_source = f"http://{host}:43210/wheel/nightly"
+    wheel_name = "mobe-0.4.0-cp312-abi3-macosx_13_0_arm64.whl"
+    digest = "c" * 64
+
+    status = {
+        "ok": True,
+        "installKind": "script",
+        "track": "stable",
+        "source": source,
+        "currentVersion": "0.4.0",
+        "availableVersion": "0.4.0",
+        "availableWheel": wheel_name,
+        "availableDecision": "current",
+    }
+    runner._installation_impl.verify_channel_status(
+        status,
+        track="stable",
+        source=source,
+        current_version="0.4.0",
+        available_version="0.4.0",
+        available_wheel=wheel_name,
+        available_decision="current",
+    )
+    for key, value in (
+        ("installKind", "developer-vcs"),
+        ("track", "nightly"),
+        ("availableDecision", "upgrade"),
+        ("availableError", "HTTP 500"),
+    ):
+        with pytest.raises(AssertionError):
+            runner._installation_impl.verify_channel_status(
+                {**status, key: value},
+                track="stable",
+                source=source,
+                current_version="0.4.0",
+                available_version="0.4.0",
+                available_wheel=wheel_name,
+                available_decision="current",
+            )
+
+    runner._installation_impl.verify_channel_status(
+        {
+            "ok": True,
+            "installKind": "script",
+            "track": "nightly",
+            "source": nightly_source,
+            "currentVersion": "0.4.0",
+            "availableVersion": None,
+            "availableError": "SHA256SUMS missing for track nightly (HTTP 404)",
+        },
+        track="nightly",
+        source=nightly_source,
+        current_version="0.4.0",
+        available_version=None,
+        require_error_track="nightly",
+    )
+
+    noop = {
+        "ok": True,
+        "upgraded": False,
+        "installKind": "script",
+        "track": "stable",
+        "source": source,
+        "installedVersion": "0.4.0",
+        "resolvedVersion": "0.4.0",
+        "resolvedWheel": wheel_name,
+        "resolvedSha256": digest,
+        "restartRequired": False,
+        "restart": {"attempted": False, "restarted": False},
+    }
+    runner._installation_impl.verify_track_noop(
+        noop,
+        track="stable",
+        source=source,
+        version="0.4.0",
+        wheel_name=wheel_name,
+        wheel_sha256=digest,
+    )
+    for bad_noop in (
+        {**noop, "skipped": True},
+        {**noop, "upgraded": True},
+        {**noop, "installKind": "developer-vcs"},
+        {**noop, "resolvedSha256": "d" * 64},
+        {**noop, "restartRequired": True},
+        {**noop, "restart": {"attempted": True, "restarted": False}},
+    ):
+        with pytest.raises(AssertionError):
+            runner._installation_impl.verify_track_noop(
+                bad_noop,
+                track="stable",
+                source=source,
+                version="0.4.0",
+                wheel_name=wheel_name,
+                wheel_sha256=digest,
+            )
+
+    missing = {
+        "ok": False,
+        "code": "UPGRADE_CHECK_FAILED",
+        "error": "SHA256SUMS missing for track nightly (HTTP 404)",
+        "data": {"track": "nightly"},
+    }
+    runner._installation_impl.verify_missing_track_failure(missing, track="nightly", forbidden_version="0.4.0")
+    for bad_missing in (
+        {**missing, "code": "UPGRADE_FAILED"},
+        {**missing, "error": "SHA256SUMS missing for track stable (HTTP 404)"},
+        {**missing, "error": "SHA256SUMS missing for track nightly (HTTP 500)"},
+        {**missing, "error": "SHA256SUMS missing for track nightly (HTTP 404) fallback 0.4.0"},
+        {**missing, "data": {"track": "stable"}},
+        {**missing, "resolvedVersion": "0.4.0"},
+    ):
+        with pytest.raises(AssertionError):
+            runner._installation_impl.verify_missing_track_failure(bad_missing, track="nightly", forbidden_version="0.4.0")
+
+
+def test_post_cutover_wheel_track_exercises_real_install_sh_and_loopback_channel(
+    tmp_path: Path,
+) -> None:
+    from mobe.core.app import updates
+
+    runner = load_runner()
+    root = tmp_path / "scenario"
+    uv_home = root / "uh"
+    xdg_config = uv_home / ".config"
+    tool_dir = root / "ut"
+    stub_bin = root / "stub-bin"
+    for directory in (root, uv_home, xdg_config, tool_dir, stub_bin):
+        directory.mkdir(parents=True, exist_ok=True)
+    tool_python = tool_dir / "mobe" / "bin" / "python"
+    tool_python.parent.mkdir(parents=True, exist_ok=True)
+    tool_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool_python.chmod(0o755)
+
+    uv_log = root / "uv-argv.log"
+    stub_uv = stub_bin / "uv"
+    stub_uv.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{uv_log}"\n'
+        'if [ "$1 $2" = "tool list" ]; then echo "mobe v0.4.0"; exit 0; fi\n'
+        'if [ "$1 $2" = "tool dir" ]; then printf "%s\\n" "$UV_TOOL_DIR"; exit 0; fi\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    stub_uv.chmod(0o755)
+
+    fake_wheel_dir = root / "built"
+    fake_wheel_dir.mkdir()
+    wheel_path = fake_wheel_dir / _host_wheel_name("0.4.0")
+    wheel_path.write_bytes(b"disposable-wheel-bytes-for-e2e010-boundary-test")
+    wheel_sha256 = hashlib.sha256(wheel_path.read_bytes()).hexdigest()
+
+    curl = shutil.which("curl")
+    assert curl is not None
+    base_env = {
+        "HOME": str(uv_home),
+        "XDG_CONFIG_HOME": str(xdg_config),
+        "TMPDIR": str(tmp_path),
+        "UV_TOOL_DIR": str(tool_dir),
+        "UV_TOOL_BIN_DIR": str(root / "ub"),
+        "UV_CACHE_DIR": str(root / "uc"),
+        "PATH": f"{stub_bin}{os.pathsep}{Path(curl).parent}{os.pathsep}/usr/bin:/bin",
+    }
+
+    def fake_build_wheel(_uv: str, _seed: Path, _out_dir: Path, _env: dict[str, str]) -> tuple[Path, str]:
+        return wheel_path, wheel_sha256
+
+    def fake_mobe(_executable: Path, args: list[str], call_env: dict[str, str], *, exits: tuple[int, ...] = (0,)) -> dict[str, object]:
+        receipt = updates.read_install_receipt(call_env)
+        assert receipt is not None
+        installation = updates.Installation(
+            version=receipt.installed_version,
+            url=f"file:///tmp/{receipt.wheel_asset_name}",
+            archive=True,
+            archive_sha256=receipt.wheel_sha256,
+        )
+        kind = updates.installation_kind(installation, receipt)
+        if args == ["daemon", "upgrade", "status", "--json"]:
+            status: dict[str, object] = {
+                "ok": True,
+                "installKind": kind,
+                "track": receipt.track,
+                "source": updates.track_url(receipt.track, call_env),
+                "currentVersion": installation.version,
+                "availableVersion": None,
+            }
+            try:
+                wheel = updates.resolve_channel_wheel(receipt.track, environ=call_env)
+            except updates.UpdateProbeError as error:
+                status["availableError"] = str(error)
+            else:
+                status["availableVersion"] = wheel.version
+                status["availableWheel"] = wheel.name
+                status["availableDecision"] = updates.channel_decision(installation, receipt, wheel)
+            return status
+        if args == ["daemon", "upgrade", "--json"]:
+            try:
+                wheel = updates.resolve_channel_wheel(receipt.track, environ=call_env)
+            except updates.UpdateProbeError as error:
+                assert 1 in exits
+                return {
+                    "ok": False,
+                    "code": "UPGRADE_CHECK_FAILED",
+                    "error": str(error),
+                    "data": {"track": receipt.track},
+                }
+            decision = updates.channel_decision(installation, receipt, wheel)
+            assert decision == updates.DECISION_CURRENT
+            return {
+                "ok": True,
+                "upgraded": False,
+                "reason": "already at the track's wheel",
+                "installKind": kind,
+                "track": receipt.track,
+                "source": updates.track_url(receipt.track, call_env),
+                "installedVersion": installation.version,
+                "resolvedVersion": wheel.version,
+                "resolvedWheel": wheel.name,
+                "resolvedSha256": wheel.sha256,
+                "restartRequired": False,
+                "restart": {
+                    "attempted": False,
+                    "restarted": False,
+                    "supervision": "unsupervised",
+                    "reason": "upgrade was a no-op; restart not needed",
+                },
+            }
+        if args[:3] == ["config", "set", "updateTrack"]:
+            updated = updates.write_receipt_track(args[3], environ=call_env)
+            return {
+                "ok": True,
+                "key": "updateTrack",
+                "value": updated.track,
+                "path": str(updated.path),
+            }
+        raise AssertionError(f"unexpected CLI invocation: {args}")
+
+    entry = {
+        "INSTALL_SCRIPT": runner.INSTALL_SCRIPT,
+        "LoopbackWheelChannel": runner.LoopbackWheelChannel,
+        "build_wheel": fake_build_wheel,
+        "loopback_host": runner.loopback_host,
+        "mobe": fake_mobe,
+        "ps": lambda _env: {"daemon": {"epoch": "e-new"}},
+        "run": runner.run,
+        "sys": sys,
+    }
+
+    facts = runner._installation_impl.verify_post_cutover_wheel_track(
+        entry,
+        uv=str(stub_uv),
+        seed=root / "seed",
+        root=root,
+        tool_dir=tool_dir,
+        executable=root / "ub" / "mobe",
+        env=base_env,
+        new_version="0.4.0",
+        new_epoch="e-new",
+    )
+
+    assert facts == {"wheel": wheel_path.name, "sha256": wheel_sha256, "track": "stable"}
+    final_receipt = updates.read_install_receipt(base_env)
+    assert final_receipt is not None
+    assert final_receipt.track == "stable"
+    assert final_receipt.wheel_asset_name == wheel_path.name
+    assert final_receipt.wheel_sha256 == wheel_sha256
+    assert "tool install --force --python 3.12" in uv_log.read_text(encoding="utf-8")
+
+    epochs = iter(["e-new", "e-disturbed"])
+    with pytest.raises(AssertionError, match="disturbed|restarted"):
+        runner._installation_impl.verify_post_cutover_wheel_track(
+            {**entry, "ps": lambda _env: {"daemon": {"epoch": next(epochs, "e-disturbed")}}},
+            uv=str(stub_uv),
+            seed=root / "seed",
+            root=root,
+            tool_dir=tool_dir,
+            executable=root / "ub" / "mobe",
+            env=base_env,
+            new_version="0.4.0",
+            new_epoch="e-new",
+        )

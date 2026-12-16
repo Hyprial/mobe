@@ -1,5 +1,7 @@
 # PR 6b 交接：最简原生壳（在 Linux 开发机上实现）
 
+> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。
+
 日期：2026-11-15。状态：交接给独立开发者；工作分支 `feat/native-shell-minimal`，
 PR 保持 WIP 直到本文第 5 节的验收完成。审查与合并由 GUI 单一启动线负责。
 

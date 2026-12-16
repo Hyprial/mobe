@@ -2,13 +2,6 @@
 
 The user target inventory reads local inbox availability. Agent directory
 requests also consult worker state and the organization directory.
-
-Decision (T1b, 2026-11-21): ``top`` keeps reading the link service's window
-fields (``capacityW``, ``outboundInFlight``) through ``link_top_fields``, a
-read of service state that never asks the gate; the fields stay published
-until T1c.  ``inboundAwaitingInjection`` is no longer computed: it counted
-governed rows the gate had not yet admitted, and with dispatch no longer
-asking the gate no row is held, so the field reports 0.
 """
 
 from __future__ import annotations
@@ -23,9 +16,6 @@ from mobe.core.app.configuration.identity import (
     DELIVERABLE_TARGET_KINDS,
     classify_target_identity,
     normalize_agent_recipient,
-)
-from mobe.identity import (
-    visible_targets,
 )
 from mobe.kernel import (
     TARGET_KIND_AGENT,
@@ -629,8 +619,6 @@ class _StatusViewsMixin:
                     agent = local_agents.get(actor)
                     if agent is not None:
                         rows[actor].update(
-                            hosted=agent.hosted_by is not None,
-                            hostedBy=agent.hosted_by,
                             agentId=agent.to_json()["agentId"],
                             displayName=agent.display,
                         )
@@ -657,23 +645,21 @@ class _StatusViewsMixin:
                     "status": "local-inbox",
                     "deliverable": True,
                 }
+                if getattr(self, "_direct_messages", None) is not None:
+                    from ..direct_users.peer import user_targets
+
+                    rows.update(user_targets(self))
         targets = [rows[uri] for uri in sorted(rows)]
         if kind is not None:
             targets = [item for item in targets if item["targetKind"] == kind]
-        caller = self._visibility_caller(params)
-        if caller is not None and caller.hosted:
-            targets = visible_targets(
-                targets,
-                caller=caller,
-                grants=self._visibility_grants(caller.uri),
-            )
+        if "sessionRef" in params:
+            self._mcp_actor(params)
         return {
             "targets": targets,
             **(
                 {"orgDirectoryStatus": chat_directory["orgDirectoryStatus"]}
                 if kind in (None, TARGET_KIND_AGENT)
                 and chat_directory["orgDirectoryStatus"]
-                and (caller is None or not caller.hosted)
                 else {}
             ),
         }

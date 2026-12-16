@@ -162,10 +162,11 @@ pushed or opened as a PR automatically, so plan the integration as a normal node
 `mobe routine templates [--json]` lists packaged templates without contacting a
 daemon; `mobe routine templates show selfdrive` prints the YAML. The selfdrive
 source defaults to PAC's own journal; taskwarrior remains an optional source.
-Register a derived routine with an explicit coordinator and escalation owner:
+Use the bound UID from `mobe message targets --kind user --json` for local
+escalation. Replace `user:u.<sub>` below with the full returned address.
 
 ```bash
-mobe routine add --template selfdrive --for agent:<owner>:<machine>:<actor> --escalate-to user:<owner> --json
+mobe routine add --template selfdrive --for agent:<owner>:<machine>:<actor> --escalate-to user:u.<sub> --json
 # Optional: --name <name> --interval 15m --idle-threshold 30m
 # Optional taskwarrior source: --source taskwarrior --filter "+selfdrive -blocked"
 ```

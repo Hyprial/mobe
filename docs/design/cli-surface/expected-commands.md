@@ -1,5 +1,7 @@
 # mobe CLI 目标命令结构（expected commands）
 
+> **状态**　[任务专用写入、图审计与自动关联](../../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **Work commands superseded (#2214, 2026-11-08).** For the work-related rows
 > below, the current surface is only `org work ls [--org NAME] [--json]` and
 > `org work show PATH [--org NAME] [--wait SECONDS] [--json]`, both ordinary
@@ -38,7 +40,7 @@
 | 2026-10-14 | R5（daemon + upgrade）落地：一级 `restart` → `daemon restart`；新增 `daemon start`（后台拉起，复用 `init` 的启动原语；`daemon run` 为前台进程本身，help 标注调试/进程管理器用）；`autoupdate status|restart|run` → `upgrade status|apply|run`（`upgrade run` 隐藏，daemon 调度器与遗留 launchd/systemd 模板改 spawn `upgrade run`）；`upgrade --source/--ref` 从 help 隐藏（功能保留）；`upgrade` 安装成功后顺带解包配套 GUI，`gui upgrade` 保留作修复路径。**本单偏差**：F8（删遗留定时器）未在本分支基线，`autoupdate install/uninstall` 仍在，`autoupdate` 一级待 F8 一并删除；本单不做 A8 行为改动（R 系列只改命令面）。 |
 | 2026-10-08 | work items（替代 kanban，设计 owner org-improver）挂在 `org work` 下（§2.8），一级仍为 23 个；用 `--org` 选组织，work 存在该组织的目录 space（`group-<NAME>`）的 `work/` 下，用户不接触 space id。`workflow missions collect\|finish\|check` 并入 `org work`（work item 即扩展后的 mission），旧路径不留别名 |
 | 2026-10-07 | `workflow`/`routine` 二级定稿（§2.9、§2.10）：`status` 并入 `inspect`；`gc` 留组级做唯一回收入口（worker + 已关闭 graph + 节点 worktree，后两者 TODO）；`history`/`migration` 迁移期隐藏、迁移后删除；`routine rm` → `remove` |
-| 2026-10-14 | R1（agent 命令面）落地：`start`/`down` → `agent start`/`agent stop`（`agent stop` 只停 agent，不再接受适配器）；`top` → `agent top`；transfer 家族 → `agent move` + 隐藏 `agent transfer …`；`restore-policy`/`restore-threshold` → `agent restore`；`home-census`/`migrate` → `agent home …`；`grant` 动词化并删除 `revoke`、`grants <ACTOR>`、一级 `grants-check`/`grants-visibility`。**本单偏差**：`agent start` 仍为 `agent start <HARNESS> --name <NAME>`（§2.1 的 name-first `agent start <NAME> --harness` 未随本单落地，留待后续切片）；`agent grant <ACTOR> check\|visibility` 保留 `--caller` 作为 what-if 身份，ACTOR 只作位置词。 |
+| 2026-10-14 | R1（agent 命令面）落地：`start`/`down` → `agent start`/`agent stop`（`agent stop` 只停 agent，不再接受适配器）；`top` → `agent top`；`restore-policy`/`restore-threshold` → `agent restore`；`home-census`/`migrate` → `agent home …`；`grant` 动词化并删除 `revoke`、`grants <ACTOR>`、一级 `grants-check`/`grants-visibility`。**本单偏差**：`agent start` 仍为 `agent start <HARNESS> --name <NAME>`（§2.1 的 name-first `agent start <NAME> --harness` 未随本单落地，留待后续切片）；`agent grant <ACTOR> check\|visibility` 保留 `--caller` 作为 what-if 身份，ACTOR 只作位置词。 |
 
 尚待裁定：`agent` 以外各组的二级形态（组标题标"二级待逐组确认"）；`user` 组子命令形态（A2）；
 D3（`agent grants` 只留全局审计，本文按建议写入）；D7（`grant … check/visibility --live`，本轮不加）。
@@ -56,7 +58,7 @@ D3（`agent grants` 只留全局审计，本文按建议写入）；D7（`grant 
 | `socialware` | `install` → `socialware install` | 只保留结构和入口（恒 `COMING_SOON`） |
 | `user` | `adapter identities upsert`、`squire setup --owner-open-id` 的登记职能（A2）；`user-proxy` → `user proxy` | 本机唯一的"谁是谁"库，以及"人"的收件端；本地签名 key 在 `user key` 下 |
 | `adapter` | `lark-auth` → `adapter user-auth` | 适配器的完整生命周期；停适配器只走 `adapter stop` |
-| `agent` | `start`/`down` → `agent start/stop`；`transfer` 家族 14 个入口 → `agent move` + 隐藏 `agent transfer …`；`top` → `agent top`；`ps` 的 connector/session 段 → `agent list` 运行状态列；`grants-check/-visibility` → `agent grant <ACTOR> check/visibility`；`dispatch matrix` → `agent tiers`；`squire probe` → `agent tiers probe` | agent 的完整生命周期；connector 就是 agent 的运行态；模型档位选择 |
+| `agent` | `start`/`down` → `agent start/stop`；`top` → `agent top`；`ps` 的 connector/session 段 → `agent list` 运行状态列；`grants-check/-visibility` → `agent grant <ACTOR> check/visibility`；`dispatch matrix` → `agent tiers`；`squire probe` → `agent tiers probe` | agent 的完整生命周期；connector 就是 agent 的运行态；模型档位选择 |
 | `message` | `send` `ack` `reply` `targets`；`delivery status/trajectory`、`outbox`、`query … inbox/outbox`；合并读取 `batch` | 消息的完整生命周期 |
 | `org` | — | 组织与成员（`member` / `context` 子组）；`org network` 留在 org 下 |
 | `fs` | — | OrgFS 空间与文件，保留一级（Allen 2026-10-06 改判）；内部 `space` / `member` / `trash` / `purge` 子组 |
@@ -86,8 +88,7 @@ D3（`agent grants` 只留全局审计，本文按建议写入）；D7（`grant 
 | `restore <NAME> active\|always\|never` | `restore-policy`、`keep add/remove` | 重启恢复策略只有这一组、一份存储 |
 | `restore --threshold <DURATION>` | `restore-threshold` | 阈值即 §3.1 的闲置阈值 |
 | `restore --list` | `keep list`、`restore-policy` 的读 | 列出每个 agent 的策略与阈值 |
-| `move <NAME> --to <HOST>` | 一级 `transfer` | 人用的迁移入口；目标是 `host` 组管理的主机 |
-| `transfer …`（**整组隐藏**） | `transfer-bundle-export/validate/receive/land/complete`、`transfer-credential-seal/open`、`transfer-runtime probe/downgrade-state`、隐藏 `transfer-precheck/receive/cred-stage/container-home/session-path` | 协议级命令，由两端 daemon 与脚本调用；持久化值 `hosted_by='transfer-receive'` 是数据，不随命令改名 |
+| `teleport <NAME> --to <HOST>` | — | 在同一用户的设备之间迁移 Agent |
 | `home census` / `home migrate preflight\|execute\|rollback` | `home-census`、`migrate …` | 纯移动 |
 | `home provision <NAME>` | 新增（Allen 2026-10-07，卡 905a6523） | 为 home 出现之前创建的旧 agent 补建 agent home 目录与注册回执：保留 row、entity_token、pin 与 inbox，不改 config/运行时，幂等（已有就绪 home 返回 `provisioned:false`；home 存在但未就绪报 `AGENT_HOME_CONFLICT`）。与 `home migrate` 的关系：provision 只建 home，不切 P2；migrate 以 home 存在为前提并切到 P2 |
 | `ensure-home [<NAME>… \| --all-legacy]` | daemon readiness batch | 为既有 agent 批量补建 P2 home；默认推迟运行中的 agent，支持 dry-run 与数量上限 |
@@ -125,7 +126,7 @@ R2 把投递观察面迁到 `message` 下（改名不改签名）。`send`/`repl
 |---|---|---|
 | `list` | 一级 `hosts` | 网络上的在线节点，标出本机 |
 | `status` | 新增 | 本机网络状态：Tailcat 边车、对外暴露的端口、到其它主机的可达性（数据已有，合并展示） |
-| `create` | **预留，TODO** | 添加本地或云端虚拟机作为新 host（`agent move` 的目标）；先注册入口并标 TODO，暂不实现 |
+| `create` | **预留，TODO** | 添加本地或云端虚拟机作为新 host；先注册入口并标 TODO，暂不实现 |
 
 R4 对 `status` 与 `create` 采用可见的 `COMING_SOON` 入口：两者在功能实现前均以退出码 1
 明确失败，JSON 返回 `code: "COMING_SOON"`，不读写 host 或 daemon 状态。这样既锁定目标命令形态，
@@ -353,8 +354,6 @@ see-actors / send-to 授权**会被强制执行**（`daemon/impl/application/mes
 | `lark-auth check/complete` | `adapter user-auth check/complete` |
 | `mcp claude-channel/agent-channel/claude-channel-recover` | 已删除；`daemon upgrade`/`doctor --fix` 迁移旧 launcher JSON，活会话需 relaunch |
 | `mcp claude-turn-ended` | 删除（无调用者） |
-| `transfer <NAME> --to` | `agent move <NAME> --to` |
-| `transfer-bundle-*`、`transfer-credential-*`、`transfer-runtime`、隐藏 `transfer-precheck/receive/cred-stage/container-home/session-path` | 隐藏 `agent transfer …` |
 | `start <harness> --name <NAME>` | `agent start <NAME> --harness/--tier` |
 | `start user-proxy` | `user proxy setup` |
 | `down <NAME>` / `down --all` | `agent stop <NAME>` / `agent stop --all` |

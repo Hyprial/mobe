@@ -474,7 +474,7 @@ def stored_key(home: Path, origin: ServiceGrantOrigin) -> str | None:
 
     ledger = Ledger(Path(home) / LEDGER_RELPATH)
     row = ledger.rows.get(origin)
-    if row is None:
+    if row is None or row.entry_id != entry_id_for_grant(origin.org, origin.grantor, origin.grant_id):
         return None
     state = _inspect(entry_path(Path(home), row.entry_id))
     return row.entry_id if state.info is not None else None

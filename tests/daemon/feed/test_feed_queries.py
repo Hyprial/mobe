@@ -136,26 +136,3 @@ def test_can_reply_uses_send_authorization_independently_of_publish(monkeypatch)
     for who, allowed in ((REVIEWER_ID, False), (WORKER_ID, True)):
         item = _call(app, "get", who, conversationId=GROUP_ID, blockId=RECAP_PUB_ID)["item"]
         assert item["canReply"] is allowed
-
-
-def test_direct_reply_obeys_the_hosted_send_grant(monkeypatch):
-    app, _, _ = _wired_app()
-    original = app._authenticated_message_caller
-    peer = "user:u.ou_11111111111111111111111111111111"
-    app.conversations[DIRECT_ID].entries[0]["to"] = peer
-    checks = []
-
-    def session(*args, **kwargs):
-        caller = original(*args, **kwargs)
-        caller.via = "session"
-        return caller
-
-    def deny(caller, targets):
-        checks.append((caller, targets))
-        raise DaemonRequestError(ipc_errors.TARGET_NOT_AUTHORIZED, "send denied")
-
-    monkeypatch.setattr(app, "_authenticated_message_caller", session)
-    monkeypatch.setattr(app, "_visibility_identity", str, raising=False)
-    monkeypatch.setattr(app, "_enforce_send_to", deny, raising=False)
-    item = _call(app, "get", WORKER_ID, conversationId=DIRECT_ID, blockId=DIRECT_RECAP_ID)["item"]
-    assert not item["canReply"] and checks == [(WORKER_ID, (peer,))]

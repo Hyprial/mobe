@@ -15,7 +15,7 @@ const agentEntity = {
   actor: 'worker', owner: 'owner@example.test', machine: 'test-node',
   uri: 'agent:owner@example.test:test-node:worker', capabilities: {},
   config: null, createdAtMs: 10, cwd: null, harness: null, harnessArgs: {},
-  heartbeatAgeSeconds: null, hosted: false, hostedBy: null, lastActiveAtMs: null,
+  heartbeatAgeSeconds: null, lastActiveAtMs: null,
   lastHarness: null, lastSessionId: null, model: null,
   preferredHarness: null, provider: null, runtime: null, sessionId: null, status: 'created',
   activityHints: { agentHomeMtimeMs: null, createdAtMs: 10, hasLastSessionId: false },

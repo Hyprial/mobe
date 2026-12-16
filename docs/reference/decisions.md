@@ -1,0 +1,134 @@
+# 决策索引
+
+在这里查找现行决定和变更历史。修改决定时保留原行和锚点，标出继任决定，另加新行。在旧设计标题下写明失效范围，链接到对应行。局部变化只取代注明的条款。
+
+日期记录决定生效或退役的时间。只有合入或发布日期时另作标注。UNKNOWN 表示原始记录无法确定日期。来源优先链接负责人裁定，缺少直接原文时链接可追溯的变更、迁移说明或契约。
+
+仓库规则原行号对应 `238f2a39c6` 的 AGENTS.md。残留栏以 2026-12-16 对 `c45ef8ac2b` 的静态核查为起点，列出需要复查的入口及保留边界。决策状态不表示代码、发布或验收已经完成。
+
+## 仓库工作规则
+
+| 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
+|---|---|---|---|---|---|
+| <a id="d-index"></a>设计或改变行为前先查本表，决策变动随同一 PR 登记 | 2026-12-16 | [仓库入口](../../AGENTS.md#决策)（负责人） | 生效中 | AGENTS.md、CLAUDE.md | 后者只导入前者 |
+| <a id="d-comments"></a>代码注释限文件头，保留文档字符串与工具指令 | 2026-10-17 | [负责人裁定 L210](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L210) | 生效中 | scripts/ci/check_inline_comments.py | 增量检查，不要求改写旧记录 |
+| <a id="d-architecture"></a>手写差异超预算时按 PR 的 Architecture 节审查 | 2026-12-08 | [负责人裁定 L138](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L138) | 生效中 | scripts/ci/architecture_review.py | 不因预算强制拆 PR |
+| <a id="d-waits"></a>actor turn 等待账本只减，新增例外由负责人确认 | 2026-12-07 | [负责人裁定 L157](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L157) | 生效中 | scripts/ci/actor-turn-waits-baseline.json | KP-213，保留合并前确认 |
+| <a id="d-auth-backend"></a>登录服务端改动归独立 BetterAuth 仓库 | 2026-12-14 | [负责人裁定 L234](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L234) | 生效中 | 跨仓契约、客户端 | 本仓不复制服务端实现 |
+| <a id="d-e2e-policy"></a>PR 正文的 E2E 影响逐项声明 | 2026-11-10 | [迁移与操作](../guides/e2e-impact.md) | 已退役 | PR 模板、周期任务 | 保留周期结构校验，核对技能中旧要求 |
+| <a id="d-e2e-glibc"></a>仅本地 Linux 场景可显式选择按实测 glibc 下限标记临时 wheel | 2026-12-16 | [协调者裁定与实测](../notes/kp-428-local-wheel-2026-12-16/README.md) | 生效中 | KP-428 的共享构建函数 | 默认、CI 与发布仍严格校验 manylinux_2_17，临时包不得发布 |
+| <a id="d-batch-claim-ci"></a>登记观察排队批次的单次派发计数失败 | 2026-12-16 | [协调者裁定与作业证据](known-problems.md#kp-466-排队批次的首次派发计数在-ci-中为-0) | 生效中 | KP-466，批次占用测试 | 原因 UNKNOWN，保留原断言与超时，继续收集证据 |
+
+## 发送、会话与身份
+
+| 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
+|---|---|---|---|---|---|
+| <a id="d-send-link"></a>发送许可、首发 hold 与窗口指标 | 2026-11-19 | [迁移与操作](../guides/send-link-and-thread-removal.md) | 已退役 | inbox、top、E2E | 已由 #994 清理单机前置与计数，另查 hosted |
+| <a id="d-link-api"></a>agent link、link.* 请求及事件 | 2026-11-22 | [变更记录 L180](../../CHANGELOG.md#L180) | 已退役 | CLI、请求目录、hooks | 不移除网络层 link |
+| <a id="d-thread"></a>thread 作为独立会话层与公开查询入口 | 2026-11-17 | [术语表 L127](../../GLOSSARY.md#L127) | 被 [消息归属与记录统一称 conversation](#d-conversation) 取代 | message thread、threads.* | 保留持久化归属戳和外部协议标识 |
+| <a id="d-conversation"></a>消息归属与记录统一称 conversation | 2026-11-17 | [设计记录](../design/conversation-implementation-plan-2026-11-17.md) | 生效中 | conversations、术语表 | 检查旧分层图和导航 |
+| <a id="d-host-invite"></a>跨用户的 agent host-invite 创建与写入 | 2026-11-21 | [变更记录 L879](../../CHANGELOG.md#L879) | 已退役 | agent 注册、CLI、契约 | 检查枚举、约束和旧行读取 |
+| <a id="d-host-read"></a>host-invite 旧行读取例外 | 2026-12-16 复核 | [变更记录 L886](../../CHANGELOG.md#L886) | 被 [删除旧功能时不增加迁移和兼容逻辑](#d-no-compat) 取代 | registry、hosted 测试 | 旧发布记录保留。#1017 拒绝带标记的身份，历史记录不转成本机身份 |
+| <a id="d-hosted-results"></a>Agent、targets 与进程结果中的 `hosted` 和 `hostedBy` | 2026-12-16 | [收件与目录契约](../../contract/daemon-request/README.md#agent-directory-and-home-census) | 已退役 | 注册表投影、请求目录、GUI 客户端 | 同一用户迁移无需代持。旧行继续隔离，GUI 的 dataMode 不变 |
+| <a id="d-guest-policy"></a>代持访客专用策略和 grant 模拟的 `--hosted` | 2026-12-16 | [CLI 契约](../../contract/cli/README.md) | 已退役 | grant、可见性、发送和组织读取 | 保留普通授权模拟、跨用户限制和会话校验 |
+| <a id="d-org-context-error"></a>访客拒绝码 `ORG_CONTEXT_NOT_AUTHORIZED` | 2026-12-16 | [读取契约](../../contract/daemon-request/README.md#organization-content-reads) | 已退役 | IPC 冻结词表、HTTP 映射和 OrgFS 方法 | 唯一发出点随访客策略移除。三个读取方法和导出保留会话错误 |
+| <a id="d-no-compat"></a>删除旧功能时不增加迁移和兼容逻辑 | 2026-11-21 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 生效中 | 删除 PR、迁移说明 | 12-16 复核适用于旧邀请行，不自动改写用户库 |
+| <a id="d-move"></a>旧 agent move、transfer 与容器迁移 | 2026-11-12 | [设计记录](../design/agent-teleport-handoff.md) | 被 [同一用户在不同 host 之间迁移，目标端保持停止状态](#d-teleport) 取代 | 迁移命令、worker | 旧设计失效，注册表清理独立核对 |
+| <a id="d-teleport"></a>同一用户在不同 host 之间迁移，目标端保持停止状态 | 2026-12-07 | [现行契约](../../contract/agent-teleport/README.md) | 生效中 | teleport、启动绑定 | D5，移除随迁凭据及接收公钥 |
+| <a id="d-squire"></a>Squire 专用 setup 与启动提醒 | 2026-11-21 | [迁移与操作](../guides/migration-remove-squire.md) | 已退役 | CLI、首启、验收清单 | 保留作为普通 agent 的模板 |
+| <a id="d-squire-dm"></a>经 Squire 私信 owner 的专用路径 | 2026-11-23 | [变更记录 L184](../../CHANGELOG.md#L184) | 已退役 | 投递与唤醒 | 旧说明和预检术语待清 |
+| <a id="d-proxy"></a>user-proxy 进程、转发帧和 setup | 2026-11-24 | [变更记录 L352](../../CHANGELOG.md#L352) | 已退役 | harness、CLI、desired state | I7b，保留 KP-132 旧版本清理说明 |
+| <a id="d-user-agent"></a>本机用户 Agent 收件和兜底推送 | 2026-12-08 合入 | [现行契约](../../contract/daemon-request/README.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | 用户目录、消息收件和 IM 教程 | 旧记录可查，不据此选择收件路由 |
+| <a id="d-display"></a>按显示名构造收件人 | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 被 [本机收件使用已绑定的 `user:u.<sub>`](#d-uid) 取代 | message.send、routine、PAC | 查操作指南和技能，保留历史发送身份 |
+| <a id="d-uid"></a>本机收件使用已绑定的 `user:u.<sub>` | 2026-12-08 合入 | [现行契约](../../contract/identity/user-cell.md) | 生效中 | User Cell、本机 inbox | 队列受理、外部推送和已读取分别核实 |
+| <a id="d-pin-dm"></a>由固定机器人决定用户私信路径 | 2026-10-27 | [设计记录](../design/design-agent-bot-dm-2026-10-08.md) | 已退役 | 外部副本投递 | 核对实际回执，不推断固定路径 |
+| <a id="d-adapter-twin"></a>adapter.route-config.* 孪生请求 | 2026-11-23 | [迁移与操作](../guides/migration-adapter-route-config-retired.md) | 已退役 | adapter route | adapter.routes.* 有效，保留拒绝测试 |
+| <a id="d-route"></a>route: 地址和 channel_route 目标 | 2026-11-24 | [迁移与操作](../guides/migration-route-uri-retired.md) | 已退役 | 端点分类、消息发送 | 保留 adapter 命名路由 |
+| <a id="d-channel"></a>channel 授权能力与 CHANNEL_NOT_AUTHORIZED | 2026-11-24 | [迁移与操作](../guides/migration-channel-capability-retired.md) | 已退役 | 授权词表、请求错误 | 不影响 send-to 与协议频道 |
+| <a id="d-irc"></a>IRC channel join、part、list 与空 IPC | 2026-08-28 发布 | [变更记录 L1164](../../CHANGELOG.md#L1164) | 已退役 | CLI、IPC | 保留旧入口拒绝测试 |
+| <a id="d-mirror"></a>room mirror 原型和未接线的 Squire 原型 | 2026-08-28 发布 | [变更记录 L1166](../../CHANGELOG.md#L1166) | 已退役 | 协议与 CLI | 普通模板不受影响 |
+| <a id="d-pin"></a>adapter.pin、pins、unpin 和独立 pin 表 | 2026-11-23 | [现行契约](../../contract/adapter-pins/README.md) | 已退役 | 平台接入、绑定预览 | 按 cell 成员核对，清掉旧术语 |
+| <a id="d-channel-pins"></a>desired state 的 channel_pins | UNKNOWN | [变更记录 L187](../../CHANGELOG.md#L187) | 已退役 | 状态文档 | 旧键不读写，保留负测 |
+| <a id="d-authority-set"></a>独立 AuthoritySet 存储、应用循环和审计 | UNKNOWN | [变更记录 L225](../../CHANGELOG.md#L225) | 已退役 | 成员策略、cell 观测 | 底层策略值对象保留 |
+| <a id="d-receivers"></a>org.receivers.* 和 receivers.json | 2026-11-24 | [变更记录 L185](../../CHANGELOG.md#L185) | 已退役 | 组织目录、公开方法 | 契约已标明删除 |
+| <a id="d-profile"></a>state/users.json 与专用 owner 档案 | 2026-11-24 | [参考记录](p4-squire.md) | 已退役 | 旧档案、channel: 端点 | 移除术语表里的临时读取说明 |
+| <a id="d-identity"></a>平台身份绑定解析和覆盖写入 | 2026-11-21 合入 | [设计记录](../design/user-im-binding-removal-tier2-2026-11-18.md) | 已退役 | identity.resolve、GUI 身份表 | R3，旧技能仍指向查询入口 |
+| <a id="d-lark-proof"></a>登录和加入组织依赖 Lark 绑定证明 | 2026-11-18 | [设计记录](../design/login-without-adapter-binding-2026-11-18.md) | 已退役 | 登录进度、平台授权 | 保留独立平台接入 |
+
+## 生命周期、登录和模型
+
+| 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
+|---|---|---|---|---|---|
+| <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
+| <a id="d-login"></a>init 不登录，登录统一由 daemon 托管 | 2026-11-18 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | init、login、auth.relogin | 检查历史 CLI 和 HTTP 登录说明 |
+| <a id="d-no-daemon"></a>login --no-daemon 和进程内登录 | 2026-11-18 | [变更记录 L358](../../CHANGELOG.md#L358) | 被 [init 不登录，登录统一由 daemon 托管](#d-login) 取代 | 登录选项 | 保留 Codex 和构建工具同名选项 |
+| <a id="d-switch"></a>login --switch-account 与 owner 自动改写 | 2026-11-23 | [参考记录](known-problems.md) | 被 [一个 home 永久绑定单一账号，换账号换 home](#d-one-home) 取代 | CLI、owner_migration | KP-112，检查旧稿的跨账号流程 |
+| <a id="d-switch-rehearsal"></a>登录 switch 预演与 --dry-run | 2026-11-23 | [变更记录 L355](../../CHANGELOG.md#L355) | 已退役 | scripts/archived、隔离指南 | 仅作归档，不执行旧态演练 |
+| <a id="d-one-home"></a>一个 home 永久绑定单一账号，换账号换 home | 2026-11-23 | [迁移与操作](../guides/migration-account-binding.md) | 生效中 | settings.homeAccount、登录 | 保留冲突拒绝测试 |
+| <a id="d-oidc"></a>Casdoor 旧 home 登录与复用 | 2026-12-05 合入 | [迁移与操作](../guides/migration-casdoor-to-oidc.md) | 已退役 | 登录、旧 home | 切换到 OIDC，保留明确拒绝 |
+| <a id="d-interactive"></a>交互会话自登记、旧启动方法与会话 effect 表 | 2026-12-09 | [迁移与操作](../guides/migration-interactive-sessions-retired.md) | 被 [交互成员由 daemon 创建和监督，载体经成员 relay 上报](#d-member) 取代 | session.*、交互场景 | 四个跑者仍读恒空数组，升级老端断言保留 |
+| <a id="d-member"></a>交互成员由 daemon 创建和监督，载体经成员 relay 上报 | 2026-12-09 | [现行契约](../../contract/daemon-lifecycle/interactive-turn-refresh.md) | 生效中 | 成员启动、turn 回执 | S10 终端驱动迁移另验，KP-307 不恢复旧数组 |
+| <a id="d-pty"></a>旧 PTY 连接器与 ConPTY 传输 | UNKNOWN | [变更记录 L394](../../CHANGELOG.md#L394) | 已退役 | HarnessLauncher | 保留现有成员终端与真实终端测试 |
+| <a id="d-frozen-name"></a>已销毁 agent 的名字冻结账本 | 2026-11-19 | [变更记录 L356](../../CHANGELOG.md#L356) | 已退役 | 注册表、命名 | 名字可复用，身份不可继承 |
+| <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
+| <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |
+| <a id="d-worker-proxy"></a>workerProxy 上游代理设置 | 2026-11-27 | [设计记录](../design/provider-magpie-2026-11-27.md) | 已退役 | 设置和启动环境 | 不移除本机 daemon 代理 |
+| <a id="d-provider-key"></a>旧 provider-key 写入、授权、撤销、状态与登出 | 2026-12-11 发布 | [变更记录 L73](../../CHANGELOG.md#L73) | 已退役 | provider_key_management、请求目录 | 核对独立测试契约，保留有效登录 |
+| <a id="d-provider-test"></a>旧 provider-configure、provider-test 与原生授权清单 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | 模型服务配置与凭据测试 | 旧路由读取须单独判断 |
+| <a id="d-message-history"></a>message.history 请求 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | 聊天读取 | 改用 conversations.history，CLI 同名命令另核 |
+| <a id="d-org-execute"></a>org.execute 请求别名 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | org.join | 同名日志不代表请求仍可用 |
+| <a id="d-first-run"></a>onboarding.firstRun.* 五个向导请求 | 2026-12-10 | [变更记录 L109](../../CHANGELOG.md#L109) | 已退役 | 首次设置 | 保留设备初始化与状态字段 |
+| <a id="d-routine"></a>创建普通 agent 时自动登记默认 routine | 2026-12-04 合入 | [设计记录](../design/routine-detach/implementation-tracker.md) | 已退役 | 创建、home、调度 | 显式模板、用户改写项和已接纳操作仍有用 |
+| <a id="d-pac-model"></a>普通 workflow 和 routine 编译时拦截不兼容模型 | 2026-12-05 合入 | [现行契约](../../contract/cli/README.md) | 已退役 | PAC 编译和启动 | 保留形状校验、扩展准入和 tier 上限 |
+| <a id="d-pac-owner"></a>以短名指派 PAC owner | 2026-09-14 | [设计记录](../design/design-pac-owner-full-uri.md) | 已退役 | PAC 编排 | 使用完整 URI |
+| <a id="d-pac"></a>声明式 workflow 统一编译到 PAC 图 | 2026-09-23 | [设计记录](../design/spec-pac-workflow-unification.md) | 生效中 | workflow、routine | 旧概念稿只追溯原意 |
+
+## GUI、发布与运行环境
+
+| 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
+|---|---|---|---|---|---|
+| <a id="d-legacy-gui"></a>独立 src/gui 和旧 app 桌面壳 | 2026-10-27 | [设计记录](../design/gui-retirement-restore-ledger-2026-10-27.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | 旧前端和打包路径 | 旧目录已移除，工具测试中的假路径保留 |
+| <a id="d-shell"></a>第一版原生壳和配套打包线 | 2026-11-14 | [设计记录](../design/core-power-pack-architecture-2026-10-19.md) | 被 [共享网页 UI 配合最小原生壳](#d-single-gui) 取代 | clients/native、packaging/clients | 后续最小壳复用目录，不恢复旧实现 |
+| <a id="d-single-gui"></a>共享网页 UI 配合最小原生壳 | 2026-11-15 | [设计记录](../design/gui-single-launch-2026-11-14.md) | 生效中 | gui、clients/native | 核对共享页面入口与启动记录 |
+| <a id="d-gui-scoped"></a>全局新建仅含 Agent 和群组，对话在对象内以带名称的下划线标签切换。组织列表齿轮进名册，侧栏底部进服务，服务按本机与收到的共享分栏 | 2026-12-16 | 负责人对 #996 的裁定，见[共享入口](../../gui/docs/shared-ui-entry.zh-CN.md#scoped-conversations) | 生效中 | #913、KP-463、#1023–#1033 | 仅指定群内新对话、成员私信与服务待接线动作以禁用加「待实现」说明，接入后撤下。能力仍以当次会话为准 |
+| <a id="d-gui-v4"></a>改用新版原型完整替换旧界面 | 2026-12-08 | [设计记录](../design/gui-v4-handoff-2026-12-05/rework-plan.md) | 生效中 | GUI 页面和交互 | 新建、标签、名册和服务入口由[对象内对话](#d-gui-scoped)取代。旧原型中已取消的面板只作历史 |
+| <a id="d-gui-tabs"></a>旧 Agent 列表、详情、表单和逐 Agent 凭据页签 | 2026-12-10 发布 | [变更记录 L108](../../CHANGELOG.md#L108) | 被 [改用新版原型完整替换旧界面](#d-gui-v4) 取代 | GUI 设备页、Agent 入口 | 界面退役不推导后台方法退役 |
+| <a id="d-request"></a>GUI 业务数据只经 daemon request | 2026-11-14 | [负责人裁定 L112](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L112) | 生效中 | GUI 传输、请求路径检查 | 例外与待删清单只减 |
+| <a id="d-mock"></a>模拟数据来自 OpenAPI 示例，复用单一引擎 | 2026-11-15 | [负责人裁定 L118](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L118) | 生效中 | gui/contract-mock、契约 | 不得添加手写业务应答 |
+| <a id="d-node-host"></a>Node GUI host 和 npm start | 2026-11-16 | [现行契约](../../contract/gui-session/README.md) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI 开发与安装 | 保留 Vite 和 Contract Mock |
+| <a id="d-file-auth"></a>GUI 通过文件交接 authority 和启动配置 | 2026-11-20 | [负责人裁定 L72](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L72) | 被 [Python 会话 host 内嵌 daemon driver 的 request_http](#d-python-host) 取代 | GUI launcher、会话 host | MOBE_GUI_AUTHORITY_PATH 已删，独立运维服务另核 |
+| <a id="d-python-host"></a>Python 会话 host 内嵌 daemon driver 的 request_http | 2026-11-20 | [现行契约](../../contract/gui-session/README.md) | 生效中 | GUI host、启动回执 | 默认路径无独立 HTTP 子进程 |
+| <a id="d-swagger"></a>bearer Swagger 页 | UNKNOWN | [负责人裁定 L51](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L51) | 被 [由会话 host 在 --with-dev-tools 下提供 API 文档](#d-dev-docs) 取代 | 独立 HTTP 服务 | 旧开关拒绝用例保留 |
+| <a id="d-dev-docs"></a>由会话 host 在 --with-dev-tools 下提供 API 文档 | 2026-11-16 | [现行契约](../../contract/gui-session/README.md) | 生效中 | 会话路由、静态资源 | 默认不开放文档 |
+| <a id="d-windows"></a>解除 Windows 不排期的旧限制 | 2026-11-21 | [负责人裁定 L33](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L33) | 生效中 | GUI 可移植性、KP-080 | 托管检查与 Windows 真机分别报告 |
+| <a id="d-git-upgrade"></a>daemon upgrade 的 Git 来源、标签和提交选择 | 2026-12-10 | [变更记录 L110](../../CHANGELOG.md#L110) | 被 [正式安装和升级使用脚本轨道及安装回执](#d-installer) 取代 | 升级命令、E2E-005 | 旧参数与 Git 回执断言待清 |
+| <a id="d-installer"></a>正式安装和升级使用脚本轨道及安装回执 | 2026-12-10 | [迁移与操作](../guides/upgrade-tracks.md) | 生效中 | 安装脚本、daemon upgrade | 开发者安装单独验证 |
+| <a id="d-macos"></a>macOS 原生壳与 CLI 共用脚本安装 | 2026-12-11 | [设计记录](../design/gui-single-launch-plans-2026-11-15/shell-6.md) | 生效中 | 安装回执、原生壳 | 旧内置解释器安装方案失效 |
+| <a id="d-socialware"></a>旧应用安装、manifest 命令挂载及升级 | 2026-10-03 | [设计记录](../design/design-app-manifest-commands.md) | 已退役 | 安装、GUI 内建命令 | 不恢复旧一级 install |
+
+## 网络、存储和模块
+
+| 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
+|---|---|---|---|---|---|
+| <a id="d-tsnet"></a>独立 tsnet 边车及 E2E-022 | UNKNOWN | [变更记录 L894](../../CHANGELOG.md#L894) | 已退役 | 打包和组网 | 改用随 wheel 分发的 Tailcat |
+| <a id="d-orgfs-history"></a>OrgFS 历史列表、按历史版本读与查状态 | 2026-11-25 | [变更记录 L173](../../CHANGELOG.md#L173) | 已退役 | orgfs.history、read_at、stat_at | 当前视图正常读取 |
+| <a id="d-orgfs-purge"></a>历史内容全网清除和封禁 | 2026-11-25 | [变更记录 L171](../../CHANGELOG.md#L171) | 已退役 | OrgFS 删除语义 | 保留当前状态删除 |
+| <a id="d-orgfs-serve"></a>常驻持有方与 orgfs.serve | 2026-11-25 | [变更记录 L172](../../CHANGELOG.md#L172) | 已退役 | OrgFS 服务入口 | 保留当前同步 |
+| <a id="d-orgfs-doc"></a>结构化文档 open_doc 接口 | 2026-11-25 | [变更记录 L174](../../CHANGELOG.md#L174) | 已退役 | OrgFS 文档 | 不删除现用的文本和二进制文件 |
+| <a id="d-work"></a>任务专用写入、图审计与自动关联 | 2026-11-08 | [现行契约](../../contract/work-items/README.md) | 已退役 | work/、org work | 按 #2214 保留普通文档和读取捷径 |
+| <a id="d-personal"></a>个人专用邮箱和独立担保模型 | 2026-12-14 | [设计记录](../design/personal-tailnet-mailbox-contract-2026-12-13.md) | 被 [默认个人组织采用普通组织模型](#d-ordinary-org) 取代 | 个人 Tailnet、申请邮箱 | 旧方案不实施，保留普通组织申请 |
+| <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
+| <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
+| <a id="d-uuid"></a>UUID 寻址初稿的迁移安排 | 2026-10-15 | [设计记录](../design/uuid-addressing-migration-draft-v0.1-2026-10-15.md) | 已退役 | 寻址草案 | 后续稿见 [迁移路径](../design/uuid-addressing-migration-path.md)，草案不作实施授权 |
+| <a id="d-pykka"></a>保留 Pykka 作为可切换后端 | 2026-10-24 选型 | [设计记录](../design/actor-rustify-runtime-decision-2026-10-24.md) | 已退役 | actor 后端 | P8 已删，reference-abi 是独立后端 |
+| <a id="d-actor-plan"></a>早期 actor 替换线的 release 搬运安排 | 2026-11-08 | [设计记录](../design/actor-rustify-python-line-handoff-2026-11-07.md) | 已退役 | actor 集成流程 | 旧交接只记录当期分支 |
+| <a id="d-shell-exports"></a>Shell facade 的七个 Python 转发导出 | 2026-12-05 合入 | [迁移与操作](../guides/migration-shell-facade-retirement.md) | 已退役 | shell、CLI | 仅对应导出退役 |
+| <a id="d-pac-exports"></a>Kernel 的五个 PAC dispatch 导出与旧 pickle 路径 | 2026-12-04 合入 | [迁移与操作](../guides/migration-kernel-pac-dispatch-vocabulary.md) | 已退役 | kernel、PAC 词表 | 定义归 PAC |
+| <a id="d-org-membership"></a>创建 agent 必须指定组织和公开归属写入 | 2026-11-20 | [设计记录](../design/agent-org-membership-2026-11-18.md) | 已退役 | agent.create、组织目录 | 不把归属当作创建或启动前置 |
+| <a id="d-actor-spec"></a>Rust handler v0.1 接口草案 | 2026-10-24 | [设计记录](../design/actor-rustify-handler-contract-draft-2026-10-24.md) | 已退役 | actor 接口草案 | 设计讨论转入 v0.2 |
+| <a id="d-chat-switch"></a>在聊天页切换应用内和平台沟通 | 2026-11-11 | [设计记录](../design/lifecycle/message-connection.md) | 已退役 | 聊天目标选择 | 保留原旅程作分析 |
+| <a id="d-service-sharing-http"></a>GUI 服务共享由 daemon 校验本机模型网关，HTTP 过滤仅供 IPC 的结果字段 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#service-sharing-http) · #1023–#1032 | 生效中 | 服务授权、转发与 GUI | 沿用设备或全员授权，检查运行时及契约示例脱敏 |
+| <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
+| <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
+| <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |

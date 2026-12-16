@@ -125,6 +125,28 @@ the declared code and `dispatch=dispatched`; GUI maps the code to an installatio
 and daemon `PATH` hint without displaying raw backend error text or local paths.
 A missing HTTP reply remains an unknown outcome and is never automatically retried.
 
+### Agent directory and home census
+
+`agent.home-census` reports home and configuration facts for supported agents.
+Agent, target and process results no longer include `hosted` or `hostedBy`.
+A retired hosting marker reserves its original name on disk. It is excluded
+from the directory and census. The old row cannot be used to create a new
+local identity. An `agent.get` lookup returns `AGENT_NOT_FOUND`. Creating an
+agent over the reserved row returns `INVALID_ARGUMENT`.
+
+The `agent.grant.check` and `agent.grant.visibility` simulations reject the
+removed `scenario.hosted` parameter. Visibility results omit `hosted`.
+Neither simulation authenticates an actual caller.
+
+### Organization content reads
+
+The guest-only refusal `ORG_CONTEXT_NOT_AUTHORIZED` has been retired from
+the IPC registry, request declarations and HTTP mappings. The `org-context`
+grant remains available for hypothetical checks. A caller presenting a
+session to `orgfs.ls`, `orgfs.stat`, `orgfs.read` or `orgfs.export` must still
+own that session. The daemon rejects stale or superseded sessions before
+reading content. Organization membership and file access rules still apply.
+
 ### Confirmed Agent destruction
 
 `agent.destroy.preview({name})` and `agent.destroy({operationId})` are a paired
@@ -180,13 +202,15 @@ by the authenticated HTTP host according to the identity binding.
 and request-http catalog assembly. Invalid constraints fail assembly; rejected
 requests are `INVALID_ARGUMENT` / `not-dispatched`. Constraints affect declaration
 and HTTP digests, so changing them requires the usual listener restart/catalog
-pin handling. There is no method-name special case or retry policy override.
+pin handling. The projection preserves the method's retry policy.
 Non-invalid-params examples must satisfy the narrowed HTTP schema; Contract Mock
 and generated clients consume this same projection. Legacy IPC-only success
 examples that omit an HTTP-required field must not be published as HTTP success.
 
-`message.send` is the current opt-in: its HTTP body requires one canonical agent
-target, a nonblank `message`/`summary`, a 22-128 character URL-safe
+`message.send` over HTTP requires a single recipient in `to`, either a canonical
+agent URI or a verified remote member's `user:u.<sub>` address under
+[UC11](#bound-uid-recipients-uc11). It requires a nonblank `message` and
+`summary`, a 22-128 character URL-safe
 `idempotencyKey`, and a nonblank `conversationId` only when the caller names one
 (optional since 2026-11-18, see below). Its invalid-params example proves the HTTP-only
 rejection while handler tests pin the unchanged raw IPC compatibility and
@@ -219,10 +243,10 @@ change omits it. The derivation is
 `mobe.core.domain.messaging.conversations.ids`; clients must
 read the id from the response and must not re-derive it.
 
-Over HTTP the authenticated operator is the server-injected `user:<owner>` (the
-`local-owner-user-selector` binding); a browser-supplied `from` or a different
-`actor` is refused before dispatch, so the browser cannot choose which default
-conversation a send joins. An HTTP `conversationId` that is present stays
+Over HTTP the host injects `user:<owner>` through the
+`local-owner-user-selector` binding. It refuses a browser-supplied `from`,
+`actor`, `sessionRef` or `onBehalfOf` before dispatch, even if the supplied
+identity matches the operator. An HTTP `conversationId` that is present stays
 nonblank-string-only and is used verbatim, as before. `message.send.lookup`
 still takes the original `conversationId` as a selector, so a caller that
 omitted it and lost the response reconciles with `message.send.key_lookup`
@@ -241,9 +265,33 @@ to reconcile outstanding operations before replacing a deployment.
 
 #### Bound UID recipients (UC11)
 
-`message.send` to this node's bound `user:u.<sub>` records the canonical
-recipient in the durable inbox. `accepted` and `queued` describe local custody,
-not an IM post. A legacy user Agent is neither an inbox nor a fallback route.
+For an HTTP direct message to a person, take the stable `uidRef` from the
+[verified organization member](#verified-organization-member-identity) and
+prefix it with `user:`. The UID is `u.ou_` followed by 16–64 lowercase hex
+digits or `u.` followed by a lowercase hyphenated UUID. Display names and
+owner labels cannot select a recipient. Malformed addresses or multiple
+recipients return `INVALID_ARGUMENT` before dispatch.
+
+Before forwarding each such write, the HTTP host reads `targets({kind:"user"})`
+through the same admitted daemon binding, within the original request budget.
+Exactly one row must identify the recipient. Its `actor` and `targetUri` must
+both equal the requested address, with `targetKind: "user"`, `status: "unknown"`,
+`deliverable: true` and a nonempty list of organization IDs in `orgs`.
+Missing, ambiguous or unreadable evidence and the local `local-inbox` row
+yield `TARGET_UNRESOLVED` with `dispatch: "not-dispatched"` for the write.
+The mobile RPC profile keeps its existing agent-only direct recipient rule.
+
+The daemon independently verifies the current shared organization and
+admitted devices at send time. A remote direct message uses the durable
+in-app path. An unverified recipient cannot fall back to an external push.
+Acceptance records local custody. A transport acknowledgement confirms
+receipt by the destination inbox. Each participant opens history using
+the document ID from their own `conversations.list` and uses the listed
+`legacyConversationId` for a subsequent send.
+
+Over IPC, `message.send` to this node's bound `user:u.<sub>` still records
+the canonical recipient in the durable inbox. `accepted` and `queued`
+describe local custody. A legacy user Agent cannot act as a fallback route.
 A `role` on a user target is refused with `DISPATCH_ROLE_MISMATCH` before
 any target receives the message.
 
@@ -277,8 +325,8 @@ Each chat receives the text followed by those bytes in request order;
 `resourceDeliveries` lists only confirmed resource posts. A repeat of the same
 operation reads the push receipt, including partial results. If the receipt
 was lost after reservation, the push stays unknown. Neither case reposts to
-the old chat or to a newly configured route. Cross-owner sends remain push-only
-and do not accept local attachment paths.
+the old chat or to a newly configured route. Cross-owner sends do not accept
+local attachment paths.
 `message.reply` to the bound `user:u.<sub>` is delivered to this node, recorded and
 acknowledged, but never pushed to the owner (UA2b decision: before UA2 a
 reply to the owner never reached Lark either); `message.send` with `replyTo`
@@ -300,6 +348,28 @@ home has a verified binding, Messaging records new operator sends under the
 bound `user:u.<sub>`. History retains the original sender and recipient of
 each message, including messages recorded before binding. An operator reading
 history can therefore see both addresses in the same conversation.
+
+#### Agent Cell replies
+
+For a managed headless turn, the daemon authenticates the live member
+session and checks that the member is the current entry of the receiving
+Agent Cell. `message.reply` uses the registered Agent address to find and
+acknowledge the original and as the sender of the reply. Replacing the
+entry lets the new entry answer an earlier pending question in a conversation
+it is handling, with the same peer and conversation attribution. Local
+inbox arrival order excludes later messages outside the active turn. The
+original message fixes the return route. An unrelated message, another
+Cell's message or a displaced entry gets `MESSAGE_REPLY_UNAVAILABLE`
+without acknowledgement. The session fence still applies. This grants no
+additional inbox reads or standalone acknowledgement rights to the member.
+
+Conversation scope comes from the current turn of this Cell, entry and
+live worker session. Queued work and another process's pending results
+grant no access. Acknowledging one question does not end the turn. An
+already submitted direct reply can rejoin its deterministic receipt after
+the turn, subject to the current entry and command digest checks. Messages
+explicitly addressed to a member retain their separate recipient and
+cannot be claimed by a successor.
 
 #### Display-name recipients (before UC11)
 
@@ -411,6 +481,16 @@ evictions. If all slots hold executions, issuing another preview returns
 must declare that refusal. A repeated running claim returns
 `OPERATION_IN_PROGRESS`; no automatic write replay follows expiry. This remains
 an epoch-local protocol: durable business recovery belongs to the domain.
+
+## Verified organization member identity
+
+`orgfs.members` may add `uidRef` (`u.<sub>`) to a member of an organization
+directory. The value is available only for a unique, current seat in the
+requested organization verified by its fixed authority. Missing, stale,
+revoked, ambiguous and other-organization evidence leaves the field absent.
+Clients keep `user` for display. They must not infer a recipient from that
+label. This read projection does not modify admission descriptors, stored
+membership or the result of `orgfs.invite`.
 
 ## Org membership receiver and binding semantics
 
@@ -719,3 +799,52 @@ callability and verified writes for that host and generation.
 Only the two send methods mutate state. No target discovery, inbox query, group
 creation, membership changes or attachment reads are admitted. A catalog
 without the group detail read still supports existing direct conversations.
+
+<a id="service-sharing-http"></a>
+## Service sharing over HTTP
+
+The session host binds the admitted local principal. The browser cannot
+choose a caller or supply an arbitrary forwarding target. The daemon verifies
+the local model gateway again when exposing it. A grant still selects one member
+device or `@members` and uses the existing absolute expiry, with no expiry for a permanent grant. A listening
+local mapping alone does not establish that a model request succeeded.
+
+A property marked `x-mobe-http-forbidden: true` belongs to IPC. On a request
+the HTTP projection omits the marked top-level parameter and rejects input
+that supplies it. On a successful response the host validates the full daemon
+result before removing marked properties, including properties of nested
+objects and array elements. The HTTP schema omits those properties and their
+required entries. The generated HTTP examples and Contract Mock expose the
+same filtered shape. The full IPC declaration remains in `x-mobe-methods`.
+Transport filtering grants no authority to perform an operation.
+
+For `service.grant`, the host injects `confirmedBy` using the admitted owner's
+user URI. Supplying that field in the HTTP request body is forbidden.
+IPC and HTTP accept the same business fields, including a saved credential
+reference and a note. Neither accepts raw key material. The GUI share dialog
+omits both fields. The daemon applies the same [renewal rules](../service-grants/README.md#renewal)
+to either transport. HTTP responses omit notes and all credential values.
+The CLI keeps its existing grant view, including the note and the
+`hasCredential` flag.
+
+<a id="group-conversations"></a>
+## Conversations inside one group
+
+The original group conversation ID is the stable `groupId`. An owner creates
+a conversation with `conversations.group.create` using `groupId`, `title` and
+`idempotencyKey`. Reusing a key in the group returns the same conversation.
+A different title with that key is refused. A member can call
+`conversations.group.list` with the root ID to see the root first and the
+associated conversations after it. Equal titles do not establish identity.
+
+Use `conversationId` for posting, replies, history and read positions. The
+root document remains the only authority for membership, including removal.
+Only the root accepts membership changes. Group heads and `conversations.get`
+carry both IDs. The underlying message IDs and mention rules stay the same.
+
+`conversations.unread.list` accepts group conversation IDs, omits groups
+unavailable to the caller and defaults to all their groups. A read through
+`conversations.read.mark` uses the same viewer state as `feed.blocks.read`.
+Marking a message from another conversation is refused with
+`MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
+return the existing declared-only refusal.

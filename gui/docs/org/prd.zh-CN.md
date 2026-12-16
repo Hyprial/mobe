@@ -44,14 +44,14 @@ Casdoor 退役后，身份认证使用 OIDC；GUI 中的组织邀请仅保留生
 | S2 | 组织成员模型 #2078：`design/org-membership-model` @2dd2227fb，`docs/design/org-membership-model-2026-10-29.md` | 在途，WIP，未经 Allen 确认 |
 | S3 | 研发负责人 emergent-org-structure-refactor 2026-10-29 17:1x 答复 | 设计稿 WIP，未经 Allen 确认 |
 | S4 | hq-adjutant 2026-10-29 答复（org-context 字段、link、OrgFS 实测） | 实测与代码核对 |
-| S5 | agent 迁移 R4.2：`design/agent-transfer-refactor-plan-20261027` @37ae1cfec，`docs/design/agent-move-refactor-proposal-20261028.md` | 在途，用户已选方案，未批准实施，目标 0.5.5.2 |
+| S5 | [Agent 跨设备迁移](../../../docs/design/agent-teleport-handoff.md) | 使用 `teleport.run`，目标设备保存停止态 |
 | S6 | 网络统计：`feat/network-inspect-20261012` @d1ea0aa35、`feat/network-monitor-20261012` @7560059f6、`feat/network-html-20261012` @1f245a65c、`feat/network-check-v1` @301b2c735 | 在途，未合入，落后 `dev` 2400 多个提交 |
 | S7 | 邀请短链接：`feat/org-invite-short-link` @64b5b1e67 | 在途，未合入 |
 | S8 | 链接原语：`docs/design/design-send-links-2026-10-14.md`、`docs/design/send-links-impl/` | 已实现一部分；WP2（link 表落 OrgFS）在途 |
 | S9 | GUI 任务登记 `docs/design/gui-init-tracks.md` 第 7 节 | 已合入 `intg/gui-init` |
 | S10 | daemon request 公共契约：`intg/cli-command-surface` @e0b75e324 | 在途，未合入 `dev`；只有 link.add/drop/list/stats 迁入 |
 | S11 | 姚升悦 2026-10-29 的决定：<br>- 对 Q03、Q04、Q05、Q07、Q09、Q10、Q12、Q14、Q17 的答复。<br>- 群聊约定：跨 tab 的组织交互想到就改上去，之后由陈瑞华合并。<br>- 配置发布只做好交互，不区分后端是否已经支持。<br>- 今天这一版的实现范围：全部设计，包括跨 tab 的部分。<br>- 集成人负责的文件按任务登记处理：壳层和开发定位层都不改，需要的改动写成接口提案 | 用户决定 |
-| S12 | mobe-cli-developer 2026-10-29 答复：<br>- 组织配置没有单一负责人，也没有设计与用户旅程文档。<br>- 结构与部门归 emergent-org-structure-refactor 线。<br>- 权限与 ACL 归 #1982（`feat/zenoh-credentials-dev-0552` @a855bc155，0.5.5.2）。<br>- CLI 与数据面归 mobe-cli-developer（#2006 `intg/move-cmd-complete` @9cc74ec4a）。<br>- 设备记录读到的是本机副本 | 答复，未复核 |
+| S12 | mobe-cli-developer 2026-10-29 答复：<br>- 设备记录读到的是本机副本 | 答复，未复核 |
 
 ## 1. 背景与目标
 
@@ -76,7 +76,7 @@ Casdoor 退役后，身份认证使用 OIDC；GUI 中的组织邀请仅保留生
 | B6 | GUI 从 OrgFS 读取成员列表；邀请和移除由 daemon 执行，不再同步外部身份提供方的分组 | `gui/src/features/org/impl/domain/selectors.ts`、`src/mobe/core/domain/cells/kinds/org/network/service.py` |
 | B7 | 组织配置文件描述结构、通信拓扑与权限（S1）。现有承载是 org-context（`meta`、`lines`、`members`、`routing`、`norms`、`residents`），由各节点 owner 采信，候选稿发到 OrgFS `context` 空间。部门没有承载；姚升悦要求部门等配置作为 OrgFS 文件，由组织所有者设置，可从模板导入（S11） | org-context〔已实现〕`daemon/impl/org/document.py`；部门〔缺口〕；S4、S11、S12 |
 | B8 | 通信权限由 link 原语控制：agent 只能向持有 link 的对端发送；link 文件在各组织空间的 `link/` 下；当前 bypass 默认开、窗口为观察模式 | 〔已实现〕`daemon/impl/links/`；WP2〔在途〕S8 |
-| B9 | 组织内的 agent 可以迁移到组织内的机器。现状：`agent teleport` 经 daemon 网络跨机迁移；规划：迁移单 + 双方握手，必须同组织同一获准空间，迁移后 owner 不变 | 〔已实现〕`shell/impl/cli/commands/agent/teleport/`；〔在途〕S5 |
+| B9 | Agent 可以迁移到同一主人的另一台设备 | [teleport](../../../docs/design/agent-teleport-handoff.md) |
 | B10 | 离线设备重试有预算，用完进入休眠，有明确需求时唤醒 | 〔在途〕S2 R7 |
 | B11 | 组织文件对整个组织网络可读，不应存放秘密；移除成员后其后续写入被拒，已合并内容保留；彻底清除只有 owner 能做，需两步 | 〔已实现〕OrgFS（`mobe fs`）；设计见 `design/org-shared-folder-2026-09-26` |
 
@@ -128,7 +128,7 @@ GUI 按推荐值设计，并标“待确认”。
 | F14 | 统计：某 agent 视角下的通信量、任务、时间窗口 | 没有聚合统计；`link list` 有在途 taskIds，`agent top` 有 turnCount 等，`workflow overview --window-days` 按 actor 推断任务线 | S6：`org network inspect --window 1d/7d/30d`、`monitor`、`--html` | 没有 | 在途（任务维度为缺口） |
 | F15 | 组织配置：结构与部门、通信权限、规范、版本、改名 | org-context：`org context validate`、import（版本递增）、show、status；候选发到 `context` 空间 | S8 WP2（link 表落 OrgFS）；所有者设置、模板导入、改名（S11，GUI 先设计） | 没有 | 部分；部门、改名后端未支持，GUI 先设计 |
 | F16 | OrgFS 内容查看与编辑 | `mobe org fs`：ls、resolve、read、write、mkdir、mv、rm、history、watch、import、export、member、trash、purge；已有文本用 read 返回的 version 配合 write --expect-version 条件编辑 | OrgFS 修复：重新发布（S4） | 没有 | 已实现（当前空间历史层待修复） |
-| F17 | 把 agent 迁移到组织内机器 | `agent teleport <name> --to <nodeId> --yes`：经 daemon 网络迁移，失败时源 agent 原样重启（`TELEPORT_UNRESOLVED` 除外） | S5：迁移单、双方握手、7 项展示、状态机 | 没有 | 已实现；对端除传输层外不做认证；组织条件在途 |
+| F17 | 把 Agent 迁移到同一主人的另一台设备 | `mobe agent teleport <name> --to <nodeId> --yes` | S5 | 取决于入口能力 | CLI 已接入 |
 | F18 | 通信被拒原因与修复入口 | link 拒绝码（如 `LINK_UNKNOWN`）；bypass 下按组织成员放行 | S2：`org.admission.refused`（NO_SHARED_ORG、ORG_POLICY_DENIED） | 聊天只有三种不可发送原因 | 在途 |
 | F19 | 离开组织、删除组织 | `org leave --yes` 两段确认；`org delete` 两步确认（预览→确认，OC7），只在 tailnet authority 设备上执行 | — | 有：打开时展示预览，输入组织名后确认 | 离开、删除均已实现 |
 | F20 | 组织变化的刷新与事件 | 没有面向 GUI 的事件 | S2 第 7 节 6 个事件，经 S10 公共契约暴露，目标 0.5.5.3 | 没有 | 在途 |
@@ -193,17 +193,7 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 - 当前状态（S4，2026-10-29 实测 `group-internal`）：内容完整，但历史层为空（frontier 全零）；修复方式为重新发布，由该空间 owner 执行。这是该空间的问题，不代表所有空间；GUI 按所选空间的反馈显示状态。
 
 **F17 迁移**
-- 现状：`agent teleport` 要求 `--yes`（交互终端可确认；`--dry-run` 只预检）；本机停止并导出、目标恢复同一会话、成功后本机移除；失败时源 agent 重启，`TELEPORT_UNRESOLVED` 时源 agent 刻意保持停止，按 `data.manualCheck` 人工核对。
-- 规划（S5）：
-  - 迁移单绑定不可变计划；要改条件只能取消后重建，双方重新同意。
-  - 源端有权操作者执行检查、请求、开始；目标端有权接收者发出邀请；参与方可查看、取消；有恢复权限者可重试。
-  - 同意前展示 7 项：主人证明、旧/新 URI 与机器变化、harness 版本、凭据处置、旧 URI 去向、回滚条件、预计停机；缺项显示未知、原因与责任方。
-  - 意向状态：pending-source、pending-target、pending-verification、plan-conflict、ready；终态：withdrawn、rejected、expired、cancelled、complete。
-  - 执行阶段：admitting → quiesced/transferring → prepared → execution-granted → published → resumed → network-ready/source-retired → complete；异常：cancel-requested、blocked-target-proof、landed-unverified、agentReport missing。
-  - 回滚：execution-granted 之前可恢复源；resumed 之后不能回退，迁回要另建迁移单。
-  - 进度：字节数、文件数、速率、最近进展、重试原因；不编造剩余时间；ok 不等于完成。
-  - 组织条件：同组织、同一获准空间；跨组织拒绝；迁移后 owner 不变。
-  - 源端和目标端核对的是同一份计划（编号、版本、7 项）。目标方同意后，计划仍可能处于待验证或计划冲突；能否开始以后端返回 ready 为准，前端不自行推进状态。
+- 使用 `--dry-run` 预检。确认执行后，目标设备保存停止态，源端收到确认后删除 Agent。凭据留在源设备。
 
 ## 5. GUI 需要展示的实体
 
@@ -217,7 +207,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | 组织配置 | org-context 六段、版本、发布者、采信状态、候选；部门与汇报关系（字段待对齐）；模板（名称、说明、包含内容） | org-context〔已实现〕；部门、模板见 S11，schema 归属见 S12 |
 | link | 对端、是否持有、在途数、最近使用时间、bypass 状态 | `link list`〔已实现〕 |
 | OrgFS 节点 | 路径、类型、版本、最后修改人与时间、历史 | 〔已实现〕 |
-| 迁移单 | moveId、源与目标、7 项、意向状态、执行阶段、进度、证据 | 〔在途〕S5 |
 | 通信统计 | 节点、边、时间线、总计、覆盖度 | 〔在途〕S6 |
 | 准入事件 | 发送方、接收方、共同组织、原因 | 〔在途〕S2 |
 
@@ -235,7 +224,7 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | agent 归属审批 | 申请中、已批准、已拒绝 | 〔待确认〕Q06，未设计 |
 | 准入 | 观察期“将被拒绝”、强制期“已拒绝”；原因 NO_SHARED_ORG、ORG_POLICY_DENIED | 〔在途〕S2 |
 | 组织配置 | 已采信版本、待采信候选；校验错误、警告 | 〔已实现〕 |
-| 迁移 | 见 4.2 F17 | 〔已实现〕+〔在途〕S5 |
+| 迁移 | 见 4.2 F17 | S5 |
 
 ## 7. GUI 需要处理的主要错误
 
@@ -251,7 +240,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | `LAST_AUTHORITY_REFUSED` | 移除、离开 | 说明当前不能执行 |
 | `AUTHORITY_REQUIRED`、`OPERATION_CONFLICT` | 删除 | 说明只能在管理设备上删除；有子组织时先删子组织 |
 | `TRANSFER_OWNER_MISMATCH`、`TRANSFER_CONFIRMATION_REQUIRED` | 迁移 | 说明只能迁移自己的 agent；迁移需要明确确认 |
-| `ORG_CONTEXT_NOT_AUTHORIZED` | agent 读取组织配置 | 说明该 agent 没有组织配置读取权限 |
 | stale-write、not-a-member | OrgFS 写入 | 展示冲突差异或只读原因 |
 
 ## 8. 约束
@@ -269,7 +257,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | 工作 | 负责人 | 分支或文档 | 状态 | 对 GUI 的影响 |
 | --- | --- | --- | --- | --- |
 | 组织成员模型 | emergent-org-structure-refactor（研发负责人） | S2 | WIP，6 项待决未确认 | 当前组织、agent 归属、事件 |
-| agent 迁移 R4.2 | codex-sw | S5 | 未批准实施，目标 0.5.5.2 | 迁移向导与状态机 |
 | 网络统计 | codex-network | S6 | 未合入，需要在新 `dev` 上重做 | 统计页、拓扑通信层、健康探测 |
 | 邀请短链接 | — | S7 | 未合入 | 邀请结果中的短链接 |
 | link 表落 OrgFS（WP2） | link 线（问题报告作者 emergent-org-structure-refactor） | S8 | 在途 | 通信权限展示 |
@@ -277,7 +264,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | daemon request 公共契约 | A 线 | S10 | 未合入 `dev` | 全部 GUI 接线的前提 |
 | 组织配置 schema：部门、结构、权限落在哪些 OrgFS 路径与字段 | emergent-org-structure-refactor 线（S12） | 没有设计文档，只有问题报告 `org-structure-constrain-problem-report-2026-10-14.md` | 未立 | 设置页“结构与部门”、模板 |
 | 权限语义与 ACL | #1982 负责人（S12） | `feat/zenoh-credentials-dev-0552` @a855bc155 | 在途，0.5.5.2 | 通信权限展示；ACL 不在 GUI 呈现 |
-| CLI 与数据面契约、迁移命令 | mobe-cli-developer（S12） | #2006 `intg/move-cmd-complete` @9cc74ec4a | 在途 | 迁移、设备记录 |
 
 ## 10. 已决与待确认问题
 
@@ -304,7 +290,6 @@ GUI 网关前提：`dev` 上的 GUI 适配层只有 capabilities.get、sessions.
 | Q02 | S2 第 8 节的 6 项待决 | Allen 均未确认（S3）；GUI 按推荐值设计 | Allen |
 | Q06 | agent 加入工作组织的审批状态与事件 | S3：未设计。初步想法是在 agent 详情中发起，在组织成员页中审批 | #2078 负责人 |
 | Q11 | 第二台电脑如何加入已是成员的组织 | 邀请 1 小时过期；拾取读取网页上已接受的邀请 | #2078 负责人 |
-| Q18 | 迁移目标端先发邀请（pending-source）时的 GUI 入口 | S5 允许目标端先发出邀请；交互设计目前只设计了源端发起的路径 | R4.2 负责人 codex-sw |
 
 Q08（按任务统计）和 Q16（跨节点统计）属于缺口，见第 11 节。
 

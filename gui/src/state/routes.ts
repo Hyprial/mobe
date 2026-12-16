@@ -39,7 +39,7 @@ export type FeedFilter =
 export type AgentEditTab = 'basics' | 'members' | 'flow' | 'run';
 export type OrgTab = 'overview' | 'members' | 'sub-orgs' | 'machines' | 'topology' | 'files' | 'invites';
 export type OrgManageTab = 'basics' | 'roster' | 'sub-orgs';
-export type DeviceSection = 'overview' | 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
+export type DeviceSection = 'overview' | 'services' | 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
 export type SettingsSection = 'profile' | 'display-name' | 'appearance' | 'language' | 'account';
 
 export interface FeedBlockRef {
@@ -51,6 +51,8 @@ export type ChatRoute = {
   readonly page: 'chat';
   readonly conversationId?: string;
   readonly targetUri?: string;
+  readonly orgId?: string;
+  readonly draftId?: string;
   readonly focusMessageId?: string;
 };
 
@@ -64,7 +66,7 @@ export type GuiRoute =
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
   | { readonly page: 'feed'; readonly filter?: FeedFilter; readonly block?: FeedBlockRef; readonly shareLink?: string }
   | { readonly page: 'notifications' }
-  | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection; readonly providerSetup?: 'api-key' | 'subscription' }
+  | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection; readonly returnToProviders?: true; readonly providerSetup?: 'api-key' | 'subscription' }
   | { readonly page: 'settings'; readonly section?: SettingsSection }
   | { readonly page: 'org'; readonly orgId?: string; readonly tab?: OrgTab }
   | { readonly page: 'org-manage'; readonly orgId?: string; readonly tab?: OrgManageTab };

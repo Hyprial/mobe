@@ -713,6 +713,8 @@ class InboxServiceRetryMixin:
         if row is None:
             return False
         message = self._row_message(row)
+        if message.direct_user:
+            return False
         confirmed_at_ms = self._now_ms() if now_ms is None else now_ms
         with self._db:
             self._record_terminal(

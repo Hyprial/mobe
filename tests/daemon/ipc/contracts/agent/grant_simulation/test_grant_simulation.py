@@ -71,7 +71,7 @@ def test_visibility_scope_error_keeps_old_cli_code(online):
 def test_operator_ignores_unused_bad_scope_and_revision(online):
     result = CliRunner().invoke(cli.app, ['agent', 'grant', 'ignored', 'check',
         '--capability', 'tool-surface', '--resource', 'shell', '--scope', 'not-json',
-        '--revision', '0', '--hosted', '--unverified', '--json'])
+        '--revision', '0', '--unverified', '--json'])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)['allowed'] is True
 
@@ -80,7 +80,7 @@ def test_restore_gate_precedes_simulation(server):
     server._restore_done.clear()
     try:
         with pytest.raises(ipc_errors.DaemonRestoringError):
-            daemon_request('agent.grant.visibility', {'scenario': {'caller': None, 'hosted': False,
+            daemon_request('agent.grant.visibility', {'scenario': {'caller': None,
                 'unverified': False, 'seeActors': None, 'sendTo': None, 'targets': []}},
                 socket_path=server.socket_path, timeout=10.0, restore_wait=0)
     finally:
@@ -108,12 +108,57 @@ def test_published_examples_match_real_daemon(server):
 
 def test_visibility_without_caller_ignores_invalid_grants(online):
     result = CliRunner().invoke(cli.app, ['agent', 'grant', 'ignored', 'visibility',
-        '--see-actors', 'bad', '--send-to', 'bad', '--hosted', '--unverified', '--target', 'user:other', '--json'])
+        '--see-actors', 'bad', '--send-to', 'bad', '--unverified', '--target', 'user:other', '--json'])
     assert result.exit_code == 0, result.output
     body = json.loads(result.stdout)
     assert body['caller'] is None
-    assert body['hosted'] is True and body['verified'] is False
+    assert 'hosted' not in body and body['verified'] is False
     assert body['visible'] == ['user:other']
+
+
+def test_unverified_caller_is_refused_in_cli_simulations(online):
+    check = CliRunner().invoke(cli.app, ['agent', 'grant', 'ignored', 'check',
+        '--capability', 'tool-surface', '--resource', 'shell',
+        '--caller', 'user:other', '--scope', '["shell"]', '--unverified', '--json'])
+    assert check.exit_code == 0, check.output
+    check_body = json.loads(check.stdout)
+    assert check_body['allowed'] is False
+    assert 'not verified' in check_body['reason']
+
+    visibility = CliRunner().invoke(cli.app, ['agent', 'grant', 'ignored', 'visibility',
+        '--caller', 'user:other', '--see-actors', '["user:owner"]', '--unverified',
+        '--target', 'user:other', '--target', 'user:owner', '--json'])
+    assert visibility.exit_code == 0, visibility.output
+    vis_body = json.loads(visibility.stdout)
+    assert 'hosted' not in vis_body
+    assert vis_body['verified'] is False
+    assert vis_body['visible'] == []
+
+
+@pytest.mark.parametrize(('verb', 'extra'), [
+    ('check', ['--capability', 'tool-surface', '--resource', 'shell']),
+    ('visibility', ['--target', 'user:other']),
+])
+def test_cli_rejects_removed_hosted_flag(online, verb, extra):
+    result = CliRunner().invoke(cli.app, ['agent', 'grant', 'ignored', verb, *extra, '--hosted', '--json'])
+    assert result.exit_code == 2
+    assert '--hosted' in result.output
+
+
+@pytest.mark.parametrize(('method', 'scenario'), [
+    ('agent.grant.check', {'caller': None, 'unverified': False, 'capability': 'tool-surface',
+                           'resource': 'shell', 'scope': [], 'revision': 1, 'write': False}),
+    ('agent.grant.visibility', {'caller': None, 'unverified': False,
+                                'seeActors': None, 'sendTo': None, 'targets': []}),
+])
+@pytest.mark.parametrize('flag_value', [False, True])
+def test_ipc_rejects_removed_hosted_field(server, method, scenario, flag_value):
+    from mobe.kernel import RequestPortError
+
+    with pytest.raises(RequestPortError) as error:
+        daemon_request(method, {'scenario': {**scenario, 'hosted': flag_value}},
+                       socket_path=server.socket_path, timeout=10.0, restore_wait=0)
+    assert error.value.code == ipc_errors.INVALID_ARGUMENT
 
 
 def test_offline_simulation_reports_daemon_unavailable(monkeypatch):
@@ -124,7 +169,7 @@ def test_offline_simulation_reports_daemon_unavailable(monkeypatch):
 
 
 @pytest.mark.parametrize(('name', 'args'), [
-    ('check', ['check', '--capability', 'tool-surface', '--resource', 'shell', '--caller', 'user:visitor', '--hosted']),
+    ('check', ['check', '--capability', 'tool-surface', '--resource', 'shell', '--caller', 'user:visitor']),
     ('visibility', ['visibility', '--caller', 'user:visitor', '--target', 'user:other']),
     ('constructor', ['check', '--capability', 'tool-surface', '--resource', 'shell', '--caller', ' ']),
     ('scope', ['visibility', '--caller', 'user:owner', '--see-actors', 'bad', '--target', 'user:other']),

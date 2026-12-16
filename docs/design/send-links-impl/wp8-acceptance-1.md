@@ -1,5 +1,7 @@
 REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 WP8 第一次验收，2026-10-15。
 候选：67fdcf0e9e5c1c3bf01a42be5e3590b135d25adf。
 产品基线：88c24e0a273c430a546a1285b9639ed24e0c0641。

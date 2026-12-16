@@ -74,7 +74,7 @@ it('shares login and logout receipts with navigation without retaining protected
   await user.click(screen.getByRole('button', { name: '我的账号' }));
   expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).not.toBeInTheDocument();
   await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: '新建' }));
+  await user.click(screen.getByRole('button', { name: '我的账号' }));
   await user.click(screen.getByRole('menuitem', { name: /^通讯录/ }));
   expect(await screen.findByText('请先登录')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();

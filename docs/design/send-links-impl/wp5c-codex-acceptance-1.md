@@ -1,5 +1,7 @@
 # WP5-C codex interactive 第一次验收
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 结论：ACCEPTED
 
 - 分支 `wp5c-codex/send-links`，HEAD cd4397fea，base ba6ae30dc（WP5-A）。提交：585c65a1e（先红测试）→ 2370a2a04（实现）→ cd4397fea（证据）。

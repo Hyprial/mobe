@@ -1,5 +1,7 @@
 # mobe App Core 最小聊天方案与环境评估
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 日期：2026-10-08。交付对象：黄佳佳与后续实施 worker。状态：方案及只读评估完成；独立 worker 正在进行残留核查、CLI 对照及 Core 首切片，尚未完成真实聊天验收。
 
 本会话已明确回到官方 mobe 主线，采用 tailnet；libp2p 仅作对照。最小目标是 Windows 客户端与 Android App 共用聊天能力，桌面可选安装 Power Pack 管理本地 Agent。iOS 提前准备构建环境，在 Android 闭环之后验收。

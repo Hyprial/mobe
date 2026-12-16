@@ -1,5 +1,7 @@
 # A 层边界与门禁（2026-11-13）
 
+> **状态**　[第一版原生壳和配套打包线](../../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 本文件把三层拆分中的 A 层从“文字约定”变成**可执行边界**。它回应 Codex review 的
 第 1、5 条；机器可读清单见 `A-BOUNDARY.json`，CI 入口是
 `scripts/ci/check_packaging_host_boundary.py`。主方案见

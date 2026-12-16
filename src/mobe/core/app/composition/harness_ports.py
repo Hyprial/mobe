@@ -576,6 +576,9 @@ class HarnessPortClient:
             HarnessResultSettled,
         ).settled
 
+    def active_delivery_ids(self, cell: str, member: str, session_ref: str) -> tuple[str, ...]:
+        return self.actor.projection.read_active_delivery_ids(cell, member, session_ref)
+
     def pending_result_delivery_ids(self) -> frozenset[str]:
         return self.actor.read_pending_result_delivery_ids()
 

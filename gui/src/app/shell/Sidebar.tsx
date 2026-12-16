@@ -19,7 +19,7 @@
  */
 import type { ReactNode } from 'react';
 import { Avatar, type MobeLook } from '../../components/avatar';
-import { Button, Icon, IconButton, Menu, type MenuItem } from '../../components/primitives';
+import { Button, Icon, IconButton, Menu, TruncatedText, type MenuItem } from '../../components/primitives';
 import type { ShellPopover } from '../../state/routes';
 import type { ResolvedTheme } from '../theme';
 import { Anchored } from './Anchored';
@@ -32,6 +32,7 @@ export interface SidebarAccount {
   readonly image?: string | null;
   readonly look?: MobeLook | null;
   readonly orgLine: string | null;
+  readonly onContacts?: () => void;
   readonly onSettings: () => void;
   readonly onLogout?: () => void;
 }
@@ -54,6 +55,7 @@ export interface SidebarProps {
   readonly recents?: ReactNode;
   readonly account: SidebarAccount;
   readonly feed: { readonly shown: boolean; readonly current: boolean; readonly unread: Unread; readonly onOpen: () => void };
+  readonly services?: { readonly current: boolean; readonly onOpen: () => void };
   readonly device: { readonly shown: boolean; readonly label: string | null; readonly current: boolean; readonly onOpen: () => void };
 }
 
@@ -111,9 +113,9 @@ export function Sidebar(props: SidebarProps) {
   }
 
   const account = props.account;
-  const accountMenuItems: MenuItem[] = account.onLogout
-    ? [{ id: 'logout', label: '退出本机登录', icon: 'sign-out', onSelect: account.onLogout }]
-    : [];
+  const accountMenuItems: MenuItem[] = [];
+  if (account.onContacts) accountMenuItems.push({ id: 'contacts', label: '通讯录', icon: 'user', onSelect: account.onContacts });
+  if (account.onLogout) accountMenuItems.push({ id: 'logout', label: '退出本机登录', icon: 'sign-out', onSelect: account.onLogout });
   const feedName = unreadName('动态', props.feed.unread, '有未读动态');
   const deviceName = props.device.label ? `设备：${props.device.label}` : '设备';
 
@@ -140,8 +142,8 @@ export function Sidebar(props: SidebarProps) {
             <div className="app-account-menu__head">
               <Avatar subject={{ kind: 'person', name: account.name, image: account.image ?? null, look: account.look ?? null }} size={36} decorative />
               <div className="app-account-menu__who">
-                <span className="app-account-menu__name">{account.name}</span>
-                {account.orgLine ? <span className="app-account-menu__line">{account.orgLine}</span> : null}
+                <TruncatedText className="app-account-menu__name">{account.name}</TruncatedText>
+                {account.orgLine ? <TruncatedText className="app-account-menu__line">{account.orgLine}</TruncatedText> : null}
               </div>
               <Button variant="ghost" size="compact" className="app-account-menu__settings" aria-label="用户设置" onClick={account.onSettings}>
                 <Icon name="gear" size="sm" />
@@ -172,6 +174,8 @@ export function Sidebar(props: SidebarProps) {
             ) : props.feed.unread === true ? <span className="app-sidebar__dot" aria-hidden="true" /> : null}
           </Button>
         ) : null}
+        {props.services && <IconButton icon="plugs-connected" label="服务" current={props.services.current}
+          onClick={props.services.onOpen} className="app-sidebar__round" />}
         {hasPopover('devices') ? (
           <Anchored open={popover === 'devices'} onClose={close} placement="above-start" trigger={
             <IconButton icon="devices" label={deviceName} expanded={popover === 'devices'}

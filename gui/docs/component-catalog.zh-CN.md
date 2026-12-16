@@ -69,6 +69,8 @@ import {
 
 旧 token（`--ink`、`--paper`、`--line`、`--green`、`--btn-*` 等）已退役。2026-11-11 起主题文件之外不再写颜色、阴影或字体族字面量，`tokens.css` 之外不写 z-index 字面量；前者由 `theme-contract` 测试强制，体系外的值由 [提示性检查](refactoring-ui-advisory.zh-CN.md) 提醒。
 
+[`tokens.css`](../src/styles/tokens.css) 让布局容器可收缩，正文默认允许连续字符串在任意位置换行。错误详情和需要复制的链接保留完整文本。固定为单行的槽位使用下方的 TruncatedText。
+
 ## 3. Primitives
 
 Primitive 样式主要在 [`src/styles/primitives.css`](../src/styles/primitives.css)。Button/Card 的基础样式由 [`src/styles/shadcn.css`](../src/styles/shadcn.css) 生成，复用现有 `--ui-*` token；图标、spinner、StatusCard 及其他组件样式仍在 primitives.css。组件行为测试在 [`tests/primitives.test.tsx`](../tests/primitives.test.tsx)，shadcn 适配回归见 [`tests/shadcn-example.test.tsx`](../tests/shadcn-example.test.tsx)。
@@ -413,6 +415,14 @@ if (view.status === 'error') {
 
 何时使用：只放可选的补充解释。错误、状态、操作结果以及完成操作所必需的信息必须直接显示在页面上，不放入 Tooltip。
 
+### 3.10c TruncatedText
+
+[`TruncatedText`](../src/components/primitives/Controls.tsx) 用于组织切换、对话标题、引用、列表行等单行槽位。传入完整文字或带高亮的文字片段。组件用 CSS 显示省略号，保留原文作为可访问内容和 `title`。按钮另有操作名称时，用 `aria-description` 或 `aria-describedby` 关联完整文字。
+
+`ListRow` 的标题和副标题已使用此组件。当前设备标记等固定内容放在 `titleSuffix`，操作放在 `trailing`。原生标题需要保留标签时可配合 `ui-truncate` 和完整 `title`。
+
+构建 GUI 后运行 `npm --prefix gui run test:long-text`。该检查通过会话 host 和 Contract Mock 在 Chrome 中检查页面、滚动容器、文字、弹层和操作按钮。
+
 ### 3.11 类型与工具
 
 源码：[`primitives/types.ts`](../src/components/primitives/types.ts)
@@ -537,6 +547,7 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 | --- | --- | --- |
 | 开始 | [`pages/StartPage.tsx`](../src/pages/StartPage.tsx) | 保持现有共享页面；未知状态不显示虚构计数 |
 | 聊天 | [`features/agent-chat/impl/AgentChatSection.tsx`](../src/features/agent-chat/impl/AgentChatSection.tsx) | `ChatPage`/`LiveChatPage` 分别适配模拟会话与真实控制器；展示层一致，草稿、结果未知、失败重试分开。正式组合只在目录可调用 `targets` 与至少一个消息读取方法时下发聊天端口，否则没有聊天导航项、路由回到开始页；`message.send`、历史读取被拒时控件保持可用，只发通知，不留页面文字；启动期读取被拒不写成“暂无”，目录被拒的对象不声称有无会话（`unread`） |
+| 服务 | [`features/settings/impl/services/ServicesView.tsx`](../src/features/settings/impl/services/ServicesView.tsx) | 设备路由组合，侧栏底部与模型服务商页共用。按本机服务与共享给我分栏，授权范围取自组织域。接线状态见[共享入口](shared-ui-entry.zh-CN.md#scoped-conversations) |
 | 通讯录 | [`features/account/impl/contacts/ContactsView.tsx`](../src/features/account/impl/contacts/ContactsView.tsx) | 合并本机与组织 Agent，分组展示组织成员和本地用户，按会话能力提供创建、登记和聊天入口 |
 | 组织 | [`features/org/impl/workspace/OrgWorkspace.tsx`](../src/features/org/impl/workspace/OrgWorkspace.tsx) | 通过数据源适配，统一八个子页签；不再切换旧组织页面 |
 | Agent 设置 | [`pages/ConnectionsPage.tsx`](../src/pages/ConnectionsPage.tsx) | 凭据与平台接入两个模块；没有对应能力端口的模块不渲染；两个端口都没有时本页、账号菜单的「Agent 设置」项和开始页的「查看 Agent 设置」都不渲染 |

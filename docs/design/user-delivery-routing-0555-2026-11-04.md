@@ -1,5 +1,7 @@
 # `user:` 投递与多 daemon 可见性（0.5.5.5 WIP）
 
+> **状态**　[本机用户 Agent 收件和兜底推送](../reference/decisions.md#d-user-agent)。旧用户 Agent 作为收件路由的说明已失效。
+
 状态：调查与方案，未实施。目标集成线：`intg/cell-model-phase-a`，最终发版目标 `release/v0.5.5.5`。本稿核对该集成线 `0b6415f2b` 与 [PR #2351](https://code.hyprial.com/HyprialOS/harness-bridge/pulls/2351) 的 `5fad3fe4d`；PR #2351 只实现外部 custody agent attach/detach，其 phase B brief 描述的 S10 普通 agent 化尚不在该 PR 内。这里不把 brief 当成已落地行为。
 
 ## 结论

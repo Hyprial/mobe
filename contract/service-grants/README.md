@@ -97,11 +97,16 @@ Meaning:
   grantor's own document could not be parsed at revocation, the tombstone keeps
   each field that still validates; `service`, `recipient` and `grantedAtMs` may
   then be null. A tombstone is never effective and is listed as revoked.
-- **One effective grant per (exposing device, port, kind, recipient)**: granting
-  again while one of the same kind is effective rewrites that document in place (same
-  `grantId`; new `credential`, `expiresAtMs`, `service.name`,
-  `service.protocol`, `service.note`; `grantedAtMs` kept; `updatedAtMs` set).
-  Otherwise a new `grantId` is minted.
+- <a id="renewal"></a>**One effective grant per organization, exposing device,
+  port, kind and recipient.** A renewal retains `grantId` and `grantedAtMs`
+  and sets `updatedAtMs`. Omit `credential` to keep the same sealed envelope.
+  Omit `note` to keep the existing note. Supplying either field replaces it
+  independently. Explicit JSON null clears that field. A credential reference
+  is resolved and sealed by the daemon. A grant with a credential must have
+  a name, so a renewal that retains or sets a credential and omits `name`
+  uses the current name. An explicit null name with a credential is invalid.
+  Other fields retain their existing request defaults. With no effective
+  match the daemon mints a new ID and inherits no data from an earlier grant.
 - **Specific recipient**: creation and in-place renewal require an eligible
   device row under the recipient owner and that owner's current membership in
   the org. A device row whose owner is no longer a member is refused with

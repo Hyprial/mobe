@@ -12,9 +12,6 @@
 }
 
 .org-pill__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-weight: var(--ui-weight-medium);
 }
 
@@ -69,7 +66,14 @@
   text-align: start;
 }
 
+@media (width > 820px) {
+  .app-popover:has(.org-switcher__list) {
+    width: var(--ui-popover-max-width);
+  }
+}
+
 .org-switcher__row .org-switcher__select {
+  justify-content: flex-start;
   border-radius: var(--ui-menu-item-radius);
 }
 
@@ -79,9 +83,6 @@
 }
 
 .org-switcher__name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--ui-ink-1);
   font-size: var(--ui-text-sm);
 }

@@ -1,5 +1,7 @@
 # WP5-A 第二次验收：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 验收：opus（claude-opus-5-5），2026-10-15
 - 对象：分支 `wp5/send-links`，worktree `/private/tmp/hf-wp5-send-links`，HEAD `ba6ae30dc`；返工提交 `0b2bcfab6`（先红测试）→ `18c7e266f`（修复、authority 表、wp5.md §1.4）→ `ba6ae30dc`（证据）；比较基 `e043d4a06`
 - 依据：wp5a-acceptance-1.md 第八节 9 条返工清单与探针 P4/P5/P6；README 裁定 56–66、71、72、74（启动结算扫描）、75（预算不是门）；wp5.md §1.4、§2–§5、§7、§8

@@ -18,7 +18,6 @@ import { createBackendConnection } from '../../src/app/backend';
 import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { createDeviceApis } from '../../src/features/settings';
 import { createEmptyState } from '../../src/state/appReducer';
-import { openFromPlus } from '../support/shell-navigation';
 import { HttpError } from '../../src/client';
 
 const DESCRIPTOR = {
@@ -45,9 +44,6 @@ function resultFor(method: string, params: Record<string, unknown>): unknown {
     case 'agent.provider.default': return { provider: null };
     case 'agent.provider.login': return { actor: params.actor, provider: params.provider };
     case 'agent.secret.list': return { grants: [] };
-    case 'agent.secret.provider-write': return {
-      ok: true, entryId: params.entryId, fieldNames: [params.fieldName],
-    };
     case 'adapter.list': return { ok: true, adapters: [] };
     case 'adapter.start': return {
       ok: true,
@@ -91,7 +87,6 @@ function callableComposition() {
       { name: 'agent.provider.login', callable: true, state: 'available', mutates: true },
       { name: 'agent.provider.default', callable: true, state: 'available', mutates: true },
       { name: 'agent.secret.list', callable: true, state: 'available', mutates: false },
-      { name: 'agent.secret.provider-write', callable: true, state: 'available', mutates: true },
       { name: 'adapter.list', callable: true, state: 'available', mutates: false },
       { name: 'adapter.start', callable: true, state: 'available', mutates: true },
       { name: 'adapter.stop', callable: true, state: 'available', mutates: true },
@@ -325,7 +320,8 @@ describe('ordinary App composition', () => {
         backend={{ status: 'connected', connection }}
       />,
     );
-    await openFromPlus(user, 'invite');
+    await user.click(await screen.findByRole('button', { name: '加入 / 创建组织' }));
+    expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
     await waitFor(() => expect(calls.some((call) => call.method === 'org.list')).toBe(true));
     expect(screen.queryByText(/演示组织|模拟数据/)).not.toBeInTheDocument();
   });

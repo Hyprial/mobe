@@ -1,5 +1,7 @@
 # WP4 第三次验收（opus，2026-10-15）：REJECTED，返工 1 条
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp4/send-links @ 4ffecd292（返工 2 提交 133b31666 测试先红 → 1df8fae05 修复 → 4ffecd292 证据）。
 返工基点：c6a03e83d（合入集成 856bf5389 的 merge）。
 清单：wp4-acceptance-2.md「集成者补充（README 裁定 63）：返工清单最终版」4 条。
@@ -17,7 +19,7 @@
 2. 只读属性 — PASS。`internal_actors`、`gate` 在 `bound` 之后；`setattr` 两者均报 `property ... has no setter`；各一条测试（test_internal_actors_property_exposes_the_reserved_names、test_gate_property_exposes_the_bound_gate）。
 3. 保留名注册守卫 — FAIL。
    - 守卫本身正确：`native_actor`（_core.py:126-156）在 `normalize_actor` 之前精确比对，裸名与本节点 URI 形式均拒，`dispatch-coordinator2`/`Dispatch-Coordinator`/`turn-hooks` 放行；抛现有 `InvalidAgentNameError`，code `INVALID_AGENT_NAME`；IPC `agent.create` 实测返回 `DaemonRequestError INVALID_AGENT_NAME`。历史行 require/destroy 有测试。`git grep mobe.daemon -- src/mobe/identity` 只命中两处注释，identity 不 import daemon。
-   - AgentRegistry 的全部创建路径（create、create_transfer_hosted、create_host_invited、prepare_create_command 三分支，以及 agent.create IPC、`_ensure_agent`、lifecycle steps 的 CreateAgentCommand、transfer landing）都经 `native_actor`。`save()` 对新 actor 会直接 INSERT 不校验名，但现有调用方都从已有行派生；`_import_legacy_files` 是一次性导入 pre-sqlite 历史 JSON，属「历史行」，接受。
+   - AgentRegistry 的全部创建路径（create、create_host_invited、prepare_create_command 三分支，以及 agent.create IPC、`_ensure_agent`、lifecycle steps 的 CreateAgentCommand、transfer landing）都经 `native_actor`。`save()` 对新 actor 会直接 INSERT 不校验名，但现有调用方都从已有行派生；`_import_legacy_files` 是一次性导入 pre-sqlite 历史 JSON，属「历史行」，接受。
    - 绕过：`session.register` 不要求 registry 行。application/actors/sessions/registry.py:361 `manage_agent=self.agents.get(actor) is not None`，`_prepare_session_registration` 调 `_ensure_agent`（agents_registry.py:492），后者经 `_agent_name_for` → `local_actor`，名不合 `ACTOR_NAME_PATTERN`（`_turn-hooks`）或 owner/node 非本机时返回 None（agents_registry.py:516），会话照常落库；随后带 `sessionRef` 的 `message.send` 经 `_canonical_interactive_actor`（messaging/visibility.py:425-448，只校验 URI 形状）以该身份发出。实测（scratch 测试，MOBE_SENDER_AUTH_MODE=enforce，gate 绑定为 `ScriptedLinkGate(known=set(), default_admit=False)`，接收方 reader 为已注册 agent）：
      - 对照 `writer`（已注册）：gate 调用 `sender_known`，投递 queued（TARGET_UNRESOLVED）。
      - `session.register {"actor":"_turn-hooks"}` → ok；`message.send` → accepted、queued False，gate 零调用。

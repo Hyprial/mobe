@@ -1,5 +1,7 @@
 # WP2-B3 第二次验收 —— ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-15
 - 验收者：opus 验收角色（集成者委派）
 - 对象：分支 wp2b3/send-links，HEAD de7ce5592（d81f8a203 首验 REJECTED → 7f142eec5 先红测试 → 3c9b52360 修复 → b420bd78b 测试 lint → de7ce5592 证据）

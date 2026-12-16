@@ -1,5 +1,7 @@
 # WP1：link 的模型、控制器与准入策略（实施规格）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-14
 - 段：设计（claude / claude-opus-5-5）
 - 分支：`wp1/send-links`，base `refactor/org-structure-constrain`

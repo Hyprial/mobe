@@ -387,7 +387,6 @@ class _GenerationOpsMixin:
                 last_session_id=command.last_session_id,
                 last_active_at_ms=existing.last_active_at_ms,
                 created_at_ms=existing.created_at_ms,
-                hosted_by=existing.hosted_by,
                 display_name=existing.display_name,
             ),
             preserve_harness_args=command.preserve_harness_args,

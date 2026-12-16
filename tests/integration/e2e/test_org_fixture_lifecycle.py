@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
-import runpy
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -44,49 +43,18 @@ def test_no_e2e_fixture_fabricates_an_org_as_a_bare_fs_space() -> None:
     assert offenders == {}
 
 
-def test_shared_local_org_helper_returns_org_create_space_id() -> None:
-    helper = runpy.run_path(str(E2E / "_runner_shared" / "org.py"))
-    calls: list[tuple[str, ...]] = []
-
-    class Daemon:
-        def command(self, *args: str, **_kwargs: object) -> dict[str, object]:
-            calls.append(args)
-            if args[:2] == ("org", "create"):
-                return {"ok": True, "org": args[2], "spaceId": "space-real-org"}
-            if args[:3] == ("org", "acl", "grant"):
-                return {"ok": True}
-            if args[:3] == ("org", "fs", "mkdir"):
-                return {"ok": True}
-            raise AssertionError(args)
-
-    result = helper["ensure_local_org"](
-        Daemon(), "driver", prefix="fixture", timeout=0.1
-    )
-
-    assert result == "space-real-org"
-    assert calls[0][:2] == ("org", "create")
-    assert calls[0][2].startswith("group-fixture-")
-
-
-def test_hosted_org_helper_returns_org_create_space_id() -> None:
-    runner = runpy.run_path(str(E2E / "run-hosted-registry.py"))
-    scenario_type = runner["Scenario"]
-    scenario = scenario_type.__new__(scenario_type)
-    calls: list[tuple[str, ...]] = []
-
-    def cli(*args: str, **_kwargs: object) -> dict[str, object]:
-        calls.append(args)
-        if args[:2] == ("org", "create"):
-            return {"ok": True, "org": args[2], "spaceId": "space-hosted-org"}
-        if args[:3] == ("org", "acl", "grant"):
-            return {"ok": True}
-        if args[:3] == ("org", "fs", "mkdir"):
-            return {"ok": True}
-        raise AssertionError(args)
-
-    scenario.cli = cli
-    result = scenario.ensure_org_space("driver", prefix="hosted")
-
-    assert result == "space-hosted-org"
-    assert calls[0][:2] == ("org", "create")
-    assert calls[0][2].startswith("group-hosted-")
+def test_direct_message_probes_do_not_provision_orgs() -> None:
+    offenders = []
+    for runner in (
+        "run-agy-acp-lifecycle.py", "run-codex-worker.py", "run-resident-providers.py",
+        "_two_machine/local.py", "run-hosted-start.py", "run-hosted-upgrade.py", "run-hosted-registry.py",
+    ):
+        tree = ast.parse((E2E / runner).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            method = getattr(node.func, "attr", None)
+            prefix = [_literal_prefix(arg) for arg in node.args[:2]]
+            if method in {"ensure_local_org", "ensure_org_space", "use_test_org_registry"} or prefix == ["org", "create"]:
+                offenders.append((runner, node.lineno))
+    assert offenders == []

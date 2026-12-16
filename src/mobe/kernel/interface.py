@@ -109,6 +109,7 @@ from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
     is_declared_error_code,
 )
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
+from mobe.kernel.impl.contracts.daemon.http_params.results import project_http_result
 from mobe.kernel.impl.contracts.daemon.method_spec import (
     HttpBinding,
     HttpIdentityMode,
@@ -335,22 +336,12 @@ from mobe.kernel.impl.primitives.git_environment import (
     git_subprocess_environment,
 )
 from mobe.kernel.impl.primitives.managed_harness import (
-    MANAGED_HARNESS_ACTIVATION_RECEIPT,
-    MANAGED_HARNESS_INSTALL_RECEIPT,
-    MANAGED_HARNESS_PACKAGE,
-    MANAGED_HARNESS_VERSION,
-    activated_managed_harness_command,
-    find_managed_harness_binary,
     hc_bin_root,
     hc_core_root,
     hc_core_socket_path,
     hc_session_name,
     hc_state_root,
     hc_version_root,
-    managed_harness_activation_path,
-    managed_harness_binary,
-    managed_harness_root,
-    managed_harness_version_root,
 )
 from mobe.kernel.impl.primitives.node_identity import (
     DEVICE_ID_MAX_LENGTH,
@@ -518,6 +509,7 @@ __all__ = [
     "ExampleSpecError",
     "HttpBinding",
     "project_http_params_schema",
+    "project_http_result",
     "HttpIdentityMode",
     "IdentityBinding",
     "IdempotencySpec",
@@ -582,22 +574,12 @@ __all__ = [
     "HarnessArgValidationError",
     "HarnessLaunchSpec",
     "MemberLaunchKey",
-    "MANAGED_HARNESS_ACTIVATION_RECEIPT",
-    "MANAGED_HARNESS_INSTALL_RECEIPT",
-    "MANAGED_HARNESS_PACKAGE",
-    "MANAGED_HARNESS_VERSION",
-    "activated_managed_harness_command",
-    "find_managed_harness_binary",
     "hc_bin_root",
     "hc_core_root",
     "hc_core_socket_path",
     "hc_session_name",
     "hc_state_root",
     "hc_version_root",
-    "managed_harness_activation_path",
-    "managed_harness_binary",
-    "managed_harness_root",
-    "managed_harness_version_root",
     "harden_private_path",
     "mkdir_private_directory",
     "managed_harness_args_supported",

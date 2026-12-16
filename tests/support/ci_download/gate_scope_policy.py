@@ -136,6 +136,8 @@ from tests.support.ci_download.github_gate_policy import (
 
 GATE_PR_TYPES = frozenset({"opened", "synchronize", "reopened"})
 PR_HYGIENE_PR_TYPES = GATE_PR_TYPES | {"edited"}
+HYGIENE_IF = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
+HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'pr-hygiene' || 'ignored PR edit' }}"
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
 PR_BASE_BRANCHES = frozenset({"dev", "main"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
@@ -215,18 +217,19 @@ def owned_job_offenders(document: dict[str, Any], name: str) -> list[Finding]:
             continue
         job_name = matching[0]
         job = jobs[job_name]
-        if "name" in job:
-            found.append(Finding(name, 0, f"job {job_name} overrides its check name with name: {job['name']!r}"))
+        valid_name = "name" not in job if check == "gate" else job.get("name") == HYGIENE_NAME
+        if not valid_name:
+            found.append(Finding(name, 0, f"job {job_name} overrides its check name with name: {job.get('name')!r}"))
         if "strategy" in job:
             found.append(Finding(name, 0, f"job {job_name} has a strategy: a matrix renames the required check"))
-        expected_if = "always()" if check == "gate" else ""
+        expected_if = "always()" if check == "gate" else HYGIENE_IF
         if _condition(job.get("if")) != expected_if:
-            found.append(Finding(name, 0, f"job {job_name} if is {job.get('if')!r}, must be {expected_if or 'absent'!r}"))
+            found.append(Finding(name, 0, f"job {job_name} if is {job.get('if')!r}, must be {expected_if!r}"))
         if check != "gate" and "needs" in job:
             found.append(Finding(name, 0, f"job {job_name} has needs: {job['needs']!r}; a skipped dependency skips it"))
         if "environment" in job:
             found.append(Finding(name, 0, f"job {job_name} has environment: {job['environment']!r}"))
-        if "concurrency" in job:
+        if check == "gate" and "concurrency" in job:
             found.append(Finding(name, 0, f"job {job_name} has job-level concurrency"))
         for override in _shell_overrides(job, document):
             found.append(Finding(name, 0, f"job {job_name} runs under a {override} override"))
@@ -313,12 +316,22 @@ def concurrency_group(block: Any) -> str:
 
 def concurrency_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
-    group = concurrency_group(document.get("concurrency"))
+    block = document.get("concurrency")
+    job_blocks = {key: job["concurrency"] for key, job in jobs_of(document).items() if "concurrency" in job}
+    if name == PR_HYGIENE_FILE:
+        if "concurrency" in document:
+            found.append(Finding(name, 0, "workflow-level concurrency can cancel validation on an ignored edit"))
+        block = job_blocks.pop("pr-hygiene", None)
+        if not isinstance(block, dict) or block.get("cancel-in-progress") is not True:
+            found.append(Finding(name, 0, "pr-hygiene job requires cancel-in-progress: true"))
+    group = concurrency_group(block)
     expected = REQUIRED_CONCURRENCY_GROUPS.get(name)
     if expected is not None and group != expected:
         found.append(Finding(name, 0, f"concurrency group is {group!r}, must be exactly {expected!r}"))
     prefixes = {owner: f"{check}-" for check, owner in REQUIRED_CHECK_OWNERS.items()}
-    groups = ([] if expected is not None else [("workflow", group.casefold())]) + [(f"job {job_name}", concurrency_group(job["concurrency"]).casefold()) for job_name, job in jobs_of(document).items() if "concurrency" in job]
+    groups = [(f"job {key}", concurrency_group(value).casefold()) for key, value in job_blocks.items()]
+    if expected is None:
+        groups.append(("workflow", group.casefold()))
     for where, value in groups:
         for owner, prefix in prefixes.items():
             if value.startswith(prefix):
@@ -330,7 +343,12 @@ def cancel_policy_offenders(documents: dict[str, dict[str, Any]]) -> list[Findin
     gate = documents.get(GATE_FILE) or {}
     block = gate.get("concurrency")
     cancel = block.get("cancel-in-progress") if isinstance(block, dict) else None
-    return [] if cancel == GATE_CANCEL_IN_PROGRESS else [Finding(GATE_FILE, 0, f"concurrency.cancel-in-progress is {cancel!r}, must be {GATE_CANCEL_IN_PROGRESS!r}")]
+    found = []
+    if cancel != GATE_CANCEL_IN_PROGRESS:
+        found.append(Finding(GATE_FILE, 0, f"concurrency.cancel-in-progress is {cancel!r}, must be {GATE_CANCEL_IN_PROGRESS!r}"))
+    if isinstance(block, dict) and block.get("queue", "single") != "single":
+        found.append(Finding(GATE_FILE, 0, "concurrency.queue must keep only one pending push"))
+    return found
 
 
 def environment_name(job: dict[str, Any]) -> str | None:
@@ -530,7 +548,21 @@ def event_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:
 
 
 def hygiene_event_offenders(document: dict[str, Any], name: str) -> list[Finding]:
-    return [Finding(name, 0, f"reaches the event outside github.event.pull_request.number: {match.group(0)!r} in {text!r}") for text in strings_of(document) for pattern in _HYGIENE_EVENT_READS for match in pattern.finditer(_ALLOWED_EVENT_READ.sub("", text))]
+    """Allow the exact edit expressions only in the job's condition and display name."""
+
+    jobs = dict(document.get("jobs") or {})
+    job = dict(jobs_of(document).get("pr-hygiene") or {})
+    for key, expected in (("if", HYGIENE_IF), ("name", HYGIENE_NAME)):
+        if job.get(key) == expected:
+            del job[key]
+    jobs["pr-hygiene"] = job
+    remaining = {**document, "jobs": jobs}
+    return [
+        Finding(name, 0, f"reaches the event outside github.event.pull_request.number: {match.group(0)!r} in {text!r}")
+        for text in strings_of(remaining)
+        for pattern in _HYGIENE_EVENT_READS
+        for match in pattern.finditer(_ALLOWED_EVENT_READ.sub("", text))
+    ]
 
 
 def live_body_offenders(document: dict[str, Any], name: str) -> list[Finding]:

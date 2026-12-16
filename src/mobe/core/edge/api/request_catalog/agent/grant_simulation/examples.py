@@ -3,7 +3,7 @@
 from mobe.identity import CAPABILITY_ENTRY_POINTS
 from mobe.kernel import MethodExample, MethodExampleError, MethodExampleSet, ipc_errors
 
-COMMON = {'caller': None, 'hosted': False, 'unverified': False}
+COMMON = {'caller': None, 'unverified': False}
 CHECK = {**COMMON, 'capability': 'tool-surface', 'resource': 'shell', 'scope': [], 'revision': 1, 'write': False}
 VISIBILITY = {**COMMON, 'seeActors': None, 'sendTo': None, 'targets': []}
 
@@ -32,12 +32,12 @@ EXAMPLES = (
     MethodExampleSet(method='agent.grant.visibility', cases=(
         MethodExample(name='target', kind='success', description='Simulate the operator for one target.',
             params={'scenario': {**VISIBILITY, 'targets': ['user:owner']}},
-            result={'caller': None, 'hosted': False, 'verified': True,
+            result={'caller': None, 'verified': True,
                     'decisions': [{'target': 'user:owner', 'seeActors': _decision('see-actors'),
                                    'sendTo': _decision('send-to')}], 'visible': ['user:owner']}),
         MethodExample(name='empty', kind='empty', description='There are no target candidates.',
             reason='A simulation can have no candidate targets.', params={'scenario': VISIBILITY},
-            result={'caller': None, 'hosted': False, 'verified': True, 'decisions': [], 'visible': []}),
+            result={'caller': None, 'verified': True, 'decisions': [], 'visible': []}),
         MethodExample(name='non-object', kind='invalid-params', description='IPC params must be an object.',
             params=[], error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, 'params must be an object')),
         MethodExample(name='invalid-scope', kind='domain-error', description='The visibility scope must be JSON.',

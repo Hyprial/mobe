@@ -415,6 +415,21 @@ class TailnetService:
             deadline=deadline,
         )
 
+    def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:
+        if not isinstance(target, Binding) or not target.local_scope_id or not target.tailnet_id:
+            raise ValueError("Expected a bound scope")
+        return self._rpc.request(
+            "dm-roster",
+            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
+            deadline=deadline,
+        )
+
+    def dm_seal(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        return self._rpc.request("dm-seal", params, deadline=deadline)
+
+    def dm_open(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]:
+        return self._rpc.request("dm-open", params, deadline=deadline)
+
     def retry_degraded_redemption(
         self,
         *,

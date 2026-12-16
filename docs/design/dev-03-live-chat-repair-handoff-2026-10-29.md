@@ -1,5 +1,7 @@
 # dev-03 真实聊天接线修复交接
 
+> **状态**　[GUI 业务数据只经 daemon request](../reference/decisions.md#d-request)。前端自定后端契约的旧安排已取消。
+
 2026-10-29。GUI HEAD `3e7d0ec4d`；重新 fetch 的 `origin/intg/gui-init` 仍为
 `e703c6690`，`origin/dev` 为 `e228d4ae4`。PR #2062 的目标保持 `intg/gui-init`。
 

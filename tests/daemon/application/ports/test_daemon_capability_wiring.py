@@ -1,29 +1,10 @@
-"""AT10 wiring: capability entry points answer to a verified caller's ledger.
+"""Daemon capability grants, retired channel rows and OrgFS session checks.
 
-Card 359 asks the frozen capability enum (``tool-surface``/
-``shared-path``/``org-context``/``isolation``) to be bound to the real entry
-points that must consult it.  This file drives the two entry points that
-already exist in the daemon:
-
-* ``message.send`` to a retired ``route:<adapter>:<route>`` target is refused
-  with ``UNSUPPORTED_TARGET`` (I4b); the ``channel`` capability is retired
-  (2026-11-24) and a stored ``channel`` row changes no answer;
-* the org shared folder reads (``orgfs.read``/``ls``/``stat``/``history``/
-  ``export``) are the **org-context** entry point.
-
-The rules mirror the AT09 wiring (``test_daemon_visibility_wiring``): a hosted
-visitor is fenced and default-denied when the ledger names no grant; a grant
-whose scope names the resource allows it; a withdrawal takes effect on the very
-next call; and the host-local path plus a verified NATIVE caller keep today's
-behaviour (no caller identity is imposed).  ``tool-surface``/``shared-path``/
-``isolation`` have no daemon entry point in this build -- they stay decision
-layer + CLI, which the module docstring of ``mobe.agents.enforcement``
-states.
+The registry keeps grants separate by actor and incarnation. A member must
+present its own current session to send or read organization files.
 """
 
 from __future__ import annotations
-
-from tests.support.runtime._owned_applications import close_application, owned_applications as owned_applications
 
 import json
 import re
@@ -34,8 +15,6 @@ from typing import Any
 
 import pytest
 
-from tests.support.members import bring_member_online
-
 from mobe.core.app.application import (
     DaemonApplication,
     DaemonRequestError,
@@ -45,16 +24,14 @@ from mobe.core.app.application.messaging.orgfs_bridge import (
     _ORG_CONTEXT_READ_METHODS,
 )
 from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTransport
-
-
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from mobe.kernel import canonical_agent_uri
+from tests.support.members import bring_member_online
+from tests.support.runtime._owned_applications import close_application, owned_applications as owned_applications
 
 NODE = "node-1"
 OWNER = "op"
-NATIVE_URI = "agent:op:node-1:native"
-VISITOR_URI = "agent:guest:node-1:visitor"
 ROUTE = "route:lark:ops"
-OTHER_ROUTE = "route:lark:alerts"
 
 
 class _StubPresence:
@@ -152,27 +129,8 @@ def _application(
     return app
 
 
-def _official(app: DaemonApplication, name: str) -> str:
-    """The address agent ``name`` hosted here is reached at: its record's URI."""
-
-    agent = app.agents.get(name)
-    assert agent is not None
-    return agent.uri
-
-
-def _hosted_visitor(
-    app: DaemonApplication, *, session_ref: str = "visitor-session"
-) -> str:
-    """Host the visitor and bring it online as a member under its pinned owner.
-
-    Its harness row canonicalizes to the record's official address, which is
-    what every later call and verdict names.
-    """
-
-    app.handle("agent.create", {"name": "native"})
-    app.agents.create_transfer_hosted("visitor", pinned_owner="guest")
-    bring_member_online(app, "visitor", session_ref, cwd="/work", create=False, pinned_owner="guest")
-    return _official(app, "visitor")
+def _native_agent(app: DaemonApplication, name: str = "native") -> str:
+    return app.handle("agent.create", {"name": name})["agent"]["uri"]
 
 
 def _grant(
@@ -224,34 +182,19 @@ def _send(
     return app.handle("message.send", params)
 
 
-
-
-def test_a_hosted_route_send_is_unsupported(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    app = _application(request, tmp_path, routes=True)
-    visitor = _hosted_visitor(app)
-    gateway = _offline_route_gateway(app)
-
-    with pytest.raises(DaemonRequestError) as failure:
-        _send(app, sender=visitor, target=ROUTE, session="visitor-session")
-
-    assert failure.value.code == "UNSUPPORTED_TARGET"
-    assert gateway.calls == []
-
-
 def test_a_stored_retired_channel_grant_changes_no_answer(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     """A ``channel`` row left from before the retirement is skipped on read."""
 
     app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    native = _official(app, "native")
+    native = bring_member_online(app, "native", "native-session", cwd="/work")
+    peer = _native_agent(app, "peer")
+    caller = {"actor": native, "sessionRef": "native-session"}
     space_id = _create_space(app)
-    _grant(app, actor=visitor, capability="send-to", scope=_array_scope(native))
-    _grant(app, actor=visitor, capability="org-context", scope="accepted", grant_id="g2")
-    _grant(app, actor=visitor, capability="see-actors", scope=_array_scope(native), grant_id="g3")
+    _grant(app, actor=native, capability="send-to", scope=_array_scope(peer))
+    _grant(app, actor=native, capability="org-context", scope="accepted", grant_id="g2")
+    _grant(app, actor=native, capability="see-actors", scope=_array_scope(peer), grant_id="g3")
     with closing(sqlite3.connect(app._agent_registry.database)) as db, db:
         db.execute(
             "INSERT INTO agent_capability_grants SELECT actor, entity_token, 'old', "
@@ -259,24 +202,32 @@ def test_a_stored_retired_channel_grant_changes_no_answer(
             (_array_scope("lark:ops"),),
         )
 
-    assert _send(app, sender=visitor, target=native, session="visitor-session")["ok"] is True
-    assert native in _targets(app, {"actor": visitor, "sessionRef": "visitor-session"})
-    read = app.handle("orgfs.read", {
-        "actor": visitor, "sessionRef": "visitor-session",
-        "spaceId": space_id, "path": "readme.md",
-    })
+    capabilities = {
+        grant.capability
+        for grant in app._agent_session_domains.agent.read_capability_grants(native)
+    }
+    assert capabilities == {"send-to", "org-context", "see-actors"}
+    assert app.handle("agent.grants", {"actor": peer})["grants"] == []
+    assert _send(app, sender=native, target=peer, session="native-session")["ok"] is True
+    assert peer in _targets(app, caller)
+    read = app.handle("orgfs.read", {**caller, "spaceId": space_id, "path": "readme.md"})
     assert read["text"] == "hello"
     with pytest.raises(DaemonRequestError) as failure:
-        _send(app, sender=visitor, target=ROUTE, session="visitor-session")
+        _send(app, sender=native, target=ROUTE, session="native-session")
     assert failure.value.code == "UNSUPPORTED_TARGET"
 
+    for grant_id in ("g1", "g2", "g3"):
+        assert app.handle("agent.revoke", {"actor": native, "grantId": grant_id})["revoked"]
+        remaining = app.handle("agent.grants", {"actor": native})["grants"]
+        assert all(grant["grantId"] != grant_id for grant in remaining)
+    assert remaining == []
 
-def test_a_native_route_send_is_unsupported_too(
+
+def test_a_native_route_send_is_unsupported(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     app = _application(request, tmp_path, routes=True)
-    _hosted_visitor(app)
-    native = _official(app, "native")
+    native = _native_agent(app)
     gateway = _offline_route_gateway(app)
 
     with pytest.raises(DaemonRequestError) as failure:
@@ -285,39 +236,6 @@ def test_a_native_route_send_is_unsupported_too(
     assert failure.value.code == "UNSUPPORTED_TARGET"
     assert failure.value.data == {"target": ROUTE}
     assert gateway.calls == []
-
-
-def test_removing_the_send_to_gate_lets_the_same_send_through(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    """Sensitivity check: the TARGET_NOT_AUTHORIZED refusal comes from the gate."""
-
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    native = _official(app, "native")
-
-    with pytest.raises(DaemonRequestError) as failure:
-        _send(app, sender=visitor, target=native, session="visitor-session")
-    assert failure.value.code == "TARGET_NOT_AUTHORIZED"
-
-    app._enforce_send_to = lambda caller, targets: None  # type: ignore[method-assign]
-
-    assert _send(app, sender=visitor, target=native, session="visitor-session")["ok"] is True
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# -- org-context: org shared folder reads -----------------------------------
 
 
 def _create_space(app: DaemonApplication) -> str:
@@ -329,76 +247,11 @@ def _create_space(app: DaemonApplication) -> str:
     return space_id
 
 
-def test_a_hosted_orgfs_read_without_an_org_context_grant_is_refused(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle(
-            "orgfs.read",
-            {
-                "actor": visitor,
-                "sessionRef": "visitor-session",
-                "spaceId": "space-1",
-                "path": "readme.md",
-            },
-        )
-
-    assert failure.value.code == "ORG_CONTEXT_NOT_AUTHORIZED"
-    assert failure.value.data["caller"] == app.agents.uri_for("visitor")
-    assert failure.value.data["caller"] != VISITOR_URI
-
-
-def test_an_org_context_grant_lets_the_read_through(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    space_id = _create_space(app)
-    _grant(app, actor=visitor, capability="org-context", scope="accepted")
-
-    read = app.handle(
-        "orgfs.read",
-        {
-            "actor": visitor,
-            "sessionRef": "visitor-session",
-            "spaceId": space_id,
-            "path": "readme.md",
-        },
-    )
-
-    assert read["text"] == "hello"
-
-
-def test_org_context_withdrawal_takes_effect_on_the_next_call(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    space_id = _create_space(app)
-    _grant(app, actor=visitor, capability="org-context", scope="accepted")
-    read_params = {
-        "actor": visitor,
-        "sessionRef": "visitor-session",
-        "spaceId": space_id,
-        "path": "readme.md",
-    }
-    assert app.handle("orgfs.read", read_params)["text"] == "hello"
-
-    app.handle("agent.revoke", {"actor": visitor, "grantId": "g1"})
-
-    with pytest.raises(DaemonRequestError) as failure:
-        app.handle("orgfs.read", read_params)
-    assert failure.value.code == "ORG_CONTEXT_NOT_AUTHORIZED"
-
-
 def test_the_host_local_orgfs_read_path_is_not_fenced(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     app = _application(request, tmp_path)
-    _hosted_visitor(app)
+    _native_agent(app)
     space_id = _create_space(app)
 
     read = app.handle(
@@ -412,13 +265,13 @@ def test_a_made_up_session_binding_cannot_read_the_org_folder(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> None:
     app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
+    native = _native_agent(app)
 
     with pytest.raises(DaemonRequestError) as failure:
         app.handle(
             "orgfs.read",
             {
-                "actor": visitor,
+                "actor": native,
                 "sessionRef": "made-up",
                 "spaceId": "space-1",
                 "path": "readme.md",
@@ -428,7 +281,28 @@ def test_a_made_up_session_binding_cannot_read_the_org_folder(
     assert failure.value.code in ("STALE_SESSION", "SESSION_SUPERSEDED")
 
 
-# -- drift guards -----------------------------------------------------------
+def test_a_foreign_owner_cannot_reuse_a_local_members_grants_and_session(
+    request: pytest.FixtureRequest, tmp_path: Path
+) -> None:
+    app = _application(request, tmp_path)
+    native = bring_member_online(app, "native", "native-session", cwd="/work")
+    peer = _native_agent(app, "peer")
+    _grant(app, actor=native, capability="send-to", scope=_array_scope(peer))
+    _grant(app, actor=native, capability="org-context", scope="accepted", grant_id="g2")
+    space_id = _create_space(app)
+    foreign = canonical_agent_uri("other-owner", NODE, "native")
+    assert app._canonical_interactive_actor(foreign) == foreign
+    with pytest.raises(DaemonRequestError) as read:
+        app.handle("orgfs.read", {
+            "actor": foreign, "sessionRef": "native-session",
+            "spaceId": space_id, "path": "readme.md",
+        })
+    assert read.value.code == "STALE_SESSION"
+    with pytest.raises(DaemonRequestError) as send:
+        _send(app, sender=foreign, target=peer, session="native-session")
+    assert send.value.code == "STALE_SESSION"
+    assert app._inbox.outbox_count() == 0
+    assert not app._inbox.pending_messages(peer)
 
 
 def test_the_org_context_read_set_covers_the_methods_it_names() -> None:
@@ -439,72 +313,3 @@ def test_the_org_context_read_set_covers_the_methods_it_names() -> None:
     assert served, "the source scan found no orgfs dispatch comparisons"
     assert _ORG_CONTEXT_READ_METHODS <= served
     assert {"orgfs.read", "orgfs.ls", "orgfs.stat"} <= _ORG_CONTEXT_READ_METHODS
-
-
-# -- two tenants on one host: separate ledgers, and gates that matter --------
-
-
-def _second_visitor(
-    app: DaemonApplication, name: str, session_ref: str, owner: str = "guest2"
-) -> str:
-    app.agents.create_transfer_hosted(name, pinned_owner=owner)
-    bring_member_online(app, name, session_ref, cwd="/work", create=False, pinned_owner=owner)
-    return _official(app, name)
-
-
-def test_two_hosted_visitors_keep_separate_target_views(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    """A see-actors grant to one tenant never widens another's view.
-
-    The first visitor calls with its pinned-owner name URI, so the hosted
-    name-to-id canonicalization at the targets boundary stays exercised; the
-    second calls with its id address.
-    """
-
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    native = _official(app, "native")
-    other = _second_visitor(app, "visitor2", "visitor2-session")
-    _grant(
-        app,
-        actor=visitor,
-        capability="see-actors",
-        scope=_array_scope(native),
-    )
-
-    assert visitor != VISITOR_URI
-    rows = _targets(app, {"actor": VISITOR_URI, "sessionRef": "visitor-session"})
-    assert rows == sorted([native, visitor])
-
-    other_rows = _targets(app, {"actor": other, "sessionRef": "visitor2-session"})
-    assert other_rows == [other]
-    assert native not in other_rows
-
-
-def test_a_send_to_grant_does_not_cross_tenants(
-    request: pytest.FixtureRequest, tmp_path: Path
-) -> None:
-    app = _application(request, tmp_path)
-    visitor = _hosted_visitor(app)
-    native = _official(app, "native")
-    other = _second_visitor(app, "visitor2", "visitor2-session")
-    _grant(
-        app,
-        actor=visitor,
-        capability="send-to",
-        scope=_array_scope(native),
-    )
-
-    assert _send(
-        app, sender=visitor, target=native, session="visitor-session"
-    )["ok"] is True
-
-    with pytest.raises(DaemonRequestError) as failure:
-        _send(app, sender=other, target=native, session="visitor2-session")
-    assert failure.value.code == "TARGET_NOT_AUTHORIZED"
-    assert failure.value.data["caller"] == other
-
-
-
-

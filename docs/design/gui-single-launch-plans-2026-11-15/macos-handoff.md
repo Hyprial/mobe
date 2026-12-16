@@ -1,5 +1,7 @@
 # 交接：macOS arm64 上的验收、原生壳与打包
 
+> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。
+
 日期：2026-11-16。发起：GUI 单一启动线。状态：进行中（WIP）。对象：有 macOS arm64 机器的独立开发者。
 
 ## 为什么需要一台 Mac

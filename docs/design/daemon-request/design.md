@@ -1,15 +1,11 @@
 # daemon request / CLI 拆分设计（A 公共基础与 C / 0.5.6，待审）
 
-> 2026-10-28 执行更新：用户已批准 A 开工；五卡已建、DeepSeek Flash Max 开发、协调者验收。最新状态以 [执行记录](execution-2026-10-28.md) 为准；下文原审批描述保留作来源，B/C 审批边界不变。
+> 2026-10-28 执行更新：用户已批准 A 开工；五卡已建、DeepSeek Flash Max 开发、协调者验收。最新状态以 [执行记录](execution-2026-10-28.md) 为准；下文原审批描述保留作来源，C 审批边界不变。
 
 - 状态：**设计提案；A 留档后由用户明确批准开工，C 保留 Allen 设计审阅要求。尚无实施授权。**
-- 2026-10-28 协调状态：用户认可先统一梳理 CLI 命令面，再协调 daemon request / agent move 两线。
-  codex-sw 已转达用户选择 R4 不可变迁移单/八动作，活动命令表已同步；具体方法契约继续对齐。
-  A 的 5 卡/5 PR 任务提案见 A 文档 §7，尚未建卡或获得产品实施批准。
-  见[跨线协调记录](coordination-2026-10-28.md)。
-- A 的范围、与 B/C 的依赖和具体开工门见 [CLI 命令面与最小公共基础提案](cli-surface.md)。
+- A 的范围、与 C 的依赖和具体开工门见 [CLI 命令面与最小公共基础提案](cli-surface.md)。
 - 日期：2026-10-27。
-- C 集成目标：`intg/daemon-request` → `dev`，目标版本 0.5.6；A/B 面向 0.5.5.2，分别交付公共基础和 move。
+- C 集成目标为 `intg/daemon-request` → `dev`，目标版本 0.5.6。A 交付公共基础。
 - 源码盘点基线：`4a51775186e3e6087bde7c5826980d195333ed65`。
 - 本次交付：总体设计、A 提案、两份逐项清单与协调记录；不改产品代码、不实施命令迁移。
 - 入口：[CLI 逐项清单](cli-inventory.md)、[IPC 逐项清单](ipc-inventory.md)。
@@ -29,26 +25,25 @@ Allen 的拆分要求：把现在 CLI 里的子模块拆成 daemon request 实�
 3. **严格单向依赖。** backend 不 import CLI，不调用留在 CLI 里的业务函数；
    CLI 不绕过 request 直接消费领域实现。引导/离线操作仅按第 5 节的逐项白名单开放。
 4. **先拆职责，最后搬目录。** 现在不冻结全仓；最后为 CLI 及相关入口安排一次短冻结。
-5. **每任务一个 PR，按 A/B/C 的归属汇入对应 intg。** A 先接入 import 棘轮和契约 CI，
+5. **每任务一个 PR，按 A/C 的归属汇入对应 intg。** A 先接入 import 棘轮和契约 CI，
    现有违规只减不增；新迁移部分零违规，C 最终将剩余违规清零。
    棘轮不提供产品兼容面，也不能变成永久豁免；失败继续修代码。
 
-本线不重写 actor runtime、mailbox 或 durable inbox；命令树的改变在 A/B 设计中逐项审定。
+本线不重写 actor runtime、mailbox 或 durable inbox；命令树的改变在 A 的设计中逐项审定。
 未经明确审定的业务语义和用户输出保持不变。删除内部兼容面与改变用户命令行为分开记录。
 
 ## 2. 基线事实、盘点口径与缺口
 
-基线的 CLI 有 **25 个源码命令族**，不是 25 个顶层 Typer 组。
-完整注册树有 **223 个叶子命令、4 个可无子命令执行的组 callback**，共 227 个盘点入口。
-其中 `gui` 的 1 个入口标记为本批范围外；其余 24 个源码命令族进入本批任务。
+[CLI 附录](cli-inventory.md) 保留 24 个源码命令族。
+这些命令族共 208 个盘点入口。
+其中 `gui` 的 1 个入口在本批范围外。
 
-例如 `work` 注册在 `org work`，`transfer` 注册在 `agent move` 和隐藏的
-`agent transfer`，`upgrade` 注册在 `daemon upgrade`，`squire` 还包含 `user-proxy`。
+例如 `work` 注册在 `org work`，`upgrade` 注册在 `daemon upgrade`。
 不能只枚举顶层 help，或把文件夹名直接当用户命令名。
 
-现有 **195 个 IPC 方法名**已经按 router 比较分支、前缀家族的下游分发、
+原始基线的 **195 个 IPC 方法名**已经按 router 比较分支、前缀家族的下游分发、
 常量及 org 分发表交叉核对。统计集合 `_IPC_STATS_METHODS` 只作为交叉检查：
-182 个名字有方法比较分支，另外 13 个由 org network/ACL 分发表路由；
+附录保留其中 186 个方法的分发信息。
 逐项来源见 [IPC 清单](ipc-inventory.md)。这是静态路由覆盖证据，不是 195 个方法的运行验收。
 
 主要缺口：
@@ -60,7 +55,6 @@ Allen 的拆分要求：把现在 CLI 里的子模块拆成 daemon request 实�
 - 现有 socket 协议为一次请求、一份 JSON 响应；CLI 的循环输出不等于 socket 已支持流式协议。
 - `message read` 会记录 fetched，不能当作无副作用查询；read 后仍需 reply/ack 才结算。
 - 交接举例的 `adapter downgrade-state`、`org repin` 在此基线没有注册。
-  实际注册的是隐藏的 `agent transfer runtime downgrade-state`，不能照抄旧名字放行。
 
 PR #1967 的候选提交为 `aa014fd80db9ac1e69fd626fc7bef23ab1264ca2`，原 base 是
 `intg/daemon-ipc-client`。只复用其中已审查的传输实现；新方案不继承旧 CLI 的兼容包装。
@@ -155,7 +149,6 @@ DR-31 才进行物理搬迁：
 | B06 | `doctor` 中的离线只读检查 | daemon 不可用时读取诊断事实 | 在线检查走 request；本行不批准修复/写状态选项 |
 | B07 | `profile list/show/use/create` | 启动前发现、选择或创建 home/profile | 四个路径逐项登记；use 只返回 export，不持久化第二个全局 selector |
 | B08 | `version` | 读取安装版本、来源、依赖锁等本机安装事实 | 只读，无网络升级探测，不要求 daemon 在线 |
-| B09 | 隐藏 `agent transfer runtime downgrade-state` | 停机后的状态降级/导出 | 校验 daemon 确实停止和目标归属；不能与在线写操作并发 |
 
 `help`、裸 `service` 的帮助，以及明确的 `COMING_SOON` 占位错误属于纯前端行为 P，
 不需要虚构 IPC，也不是业务直调白名单。
@@ -241,7 +234,7 @@ request id、幂等 key、确认 operationId、工作流 requestId 各有语义�
 导出排序、schema 名称及引用稳定，不包含时钟、绝对路径、真实 home 或运行中身份。
 
 完整 IPC catalog 包含全部方法；HTTP 投影只包含显式 `http_exposed=True` 的方法。
-worker channel、内部 session/transfer 等入口不能因“有 schema”被自动发布给浏览器。
+worker channel、内部 session 等入口不能因“有 schema”被自动发布给浏览器。
 本批不决定 HTTP 服务运行进程、浏览器登录或部署位置，也不把导出文件当已上线网关。
 未来接线必须维持可信身份边界，不能从 HTTP body 接受 operator/peer PID 等权威字段。
 
@@ -322,7 +315,7 @@ DR-18 必须覆盖 Ctrl-C、EOF、异常断连、退出码和无遗留子进程�
 
 ## 9. 逐项迁移清单
 
-[CLI 清单](cli-inventory.md) 对 227 个入口逐项列出：源码命令族、真实命令路径、
+[CLI 清单](cli-inventory.md) 对 208 个入口逐项列出：源码命令族、真实命令路径、
 可见性、已有 IPC 调用线索、目标分类、拟新增方法/处理方式、任务号和 callback 来源。
 
 分类：I = 已有 IPC 可复用；N = 需要新增 IPC 或把本地业务编排迁入 request；
@@ -330,15 +323,15 @@ B = 精确引导白名单；P = 纯前端帮助/占位；D = GUI 本批不迁。
 I+N 表示已有 IPC 加上仍需移走的本地业务，不能算已完成。
 所有拟新增方法均是待审提案，不是已注册的能力。
 
-[IPC 清单](ipc-inventory.md) 覆盖 195 个已存在的方法，不把无 CLI 直接调用的方法丢掉。
+[IPC 清单](ipc-inventory.md) 列出 186 个已存在的方法，不把无 CLI 直接调用的方法丢掉。
 每项标注分发来源和负责迁移/契约收口的任务；内部方法也必须声明，不能依赖未登记的字符串分支。
 
 ## 10. 旧版任务索引与重新规划的边界
 
 下表保留首版 33 项的编号，供附录追溯；**已不作为当前联合实施台账或实际 PR 总数承诺**。
-2026-10-28 用户确定 A/C 由本线负责，A/B 面向 0.5.5.2、C 面向 0.5.6。
+2026-10-28 用户确定 A/C 由本线负责。
 前置 a/b/c 归入 A 的公共基础交付，b 同时保留本线的总体设计，具体对应见 [A 提案](cli-surface.md)。
-DR-01/03 和 DR-05 的样板、DR-32 的早期门禁不得继续全部留到 C；B 的 move 业务及其薄 CLI 不在 C 重做。
+DR-01/03 和 DR-05 的样板、DR-32 的早期门禁由 A 交付。
 
 当前只交付设计，未执行 #1967 移植、产品迁移、OrgFS 登记或 PAC 派工。
 顺序是设计 PR 留档 → 用户确认 A → 明确任务/依赖并登记 Kanban 与 OrgFS → PAC 实施；
@@ -377,7 +370,6 @@ DR-01/03 和 DR-05 的样板、DR-32 的早期门禁不得继续全部留到 C�
 | DR-25 | upgrade | DR-21；B05、安装替换、退出证明和失败恢复 | 待实施 |
 | DR-26 | socialware | 保持现有 COMING_SOON，无假成功或兼容入口 | 待实施 |
 | DR-27 | org | 相关工作线落定后迁；DR-04；context 与成员操作 | 待实施 |
-| DR-28 | transfer | 最后迁；相关工作线落定；内部进程/状态/凭据入口 | 待实施 |
 | DR-29 | 其余 IPC 契约收口 | 所有内部、非 CLI 方法也有声明/语料，无漏登记分发 | 待实施 |
 | DR-30 | 共享 helper 与入口清理 | 24 组完成；清理 services/entry、重导出及全部仓内消费者 | 待实施 |
 | DR-31 | CLI 目录和安装入口搬迁 | DR-30；短冻结；源码与安装产物一致，旧路径不存在 | 待实施 |

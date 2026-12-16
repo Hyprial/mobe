@@ -11,8 +11,8 @@ login, never an ambient operator path.
 
 Creating a local Claude agent adds `default-claude` revision 1 to
 `agent_secret_grants` in the same transaction as its agent record. CLI, lifecycle
-and PAC creation use this rule. Non-Claude, hosted visitor and transfer records
-do not. A native default instead seeds the new agent's private native root using
+and PAC creation use this rule. Only local agents belonging to the current
+owner qualify. A native default instead seeds the new agent's private native root using
 the existing installer and the fenced owner's private login. It does not inject
 an env grant. Copying refreshable logins can cause refresh interference; prefer
 setup-token for shared defaults.

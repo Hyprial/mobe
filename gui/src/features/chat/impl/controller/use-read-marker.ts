@@ -29,12 +29,12 @@ function workFor(port: MarkPort, id: string): ReadWork {
 }
 
 export function useReadMarker(
-  ports: Pick<ConversationPorts, 'markRead' | 'unread'> | undefined,
+  ports: Pick<ConversationPorts, 'markRead' | 'unread' | 'groupReadStateOnly'> | undefined,
   id: string | null,
   through: string | undefined,
   report: Report,
 ): (() => void) | undefined {
-  const mark = ports?.markRead;
+  const mark = ports?.groupReadStateOnly && !id?.startsWith('g.') ? undefined : ports?.markRead;
   const unread = ports?.unread;
   return useMemo(() => {
     if (!mark || !id || !through) return undefined;

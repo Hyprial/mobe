@@ -35,6 +35,7 @@ from tests.daemon.harnesses.providers.test_daemon_provider_login import (
     PAYLOAD,
     _files,
     _target,
+    foreign_provider_app as foreign_provider_app,
     provider_app as provider_app,
 )
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -669,25 +670,17 @@ def test_a_worker_cannot_write_the_default_but_can_read_it(
     assert read["provider"] is None
 
 
-def test_unknown_and_hosted_targets_keep_the_registry_boundary(
-    provider_app: Any, provider_registry: MethodRegistry, tmp_path: Path
+def test_unknown_and_foreign_owner_targets_keep_the_registry_boundary(
+    foreign_provider_app: Any, provider_registry: MethodRegistry,
 ) -> None:
-    for method, params in (
-        ("agent.provider.login", {"actor": "ghost", "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}),
+    for actor, expected in (
+        ("ghost", ipc_errors.AGENT_NOT_FOUND),
+        ("foreign", ipc_errors.TARGET_NOT_AUTHORIZED),
     ):
-        with pytest.raises(DaemonRequestError) as missing:
-            provider_registry.invoke(provider_app, method, params)
-        assert missing.value.code == ipc_errors.AGENT_NOT_FOUND
-
-    provider_app.agents.create_transfer_hosted(
-        "guest", pinned_owner="visitor", cwd=str(tmp_path / "guest")
-    )
-    for method, params in (
-        ("agent.provider.login", {"actor": "guest", "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}),
-    ):
-        with pytest.raises(DaemonRequestError) as hosted:
-            provider_registry.invoke(provider_app, method, params)
-        assert hosted.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
+        params = {"actor": actor, "provider": "claude", "files": _files((".credentials.json", PAYLOAD))}
+        with pytest.raises(DaemonRequestError) as refused:
+            provider_registry.invoke(foreign_provider_app, "agent.provider.login", params)
+        assert refused.value.code == expected
 
 
 def test_other_agent_methods_still_reach_the_legacy_handler(provider_app: Any) -> None:

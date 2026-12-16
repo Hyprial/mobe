@@ -1,5 +1,7 @@
 # GUI 后续迁移总方案
 
+> **状态**　[GUI 业务数据只经 daemon request](../reference/decisions.md#d-request)。前端自定后端契约的旧安排已取消。
+
 决策 ID：GUI-MIGRATION-20261028。更新：GUI-CONTRACT-CANCEL-20261028 取消本侧契约线；其余迁移范围不因此改变。具体完成情况以任务与验收记录为准。
 
 ## 1. 已确认方向

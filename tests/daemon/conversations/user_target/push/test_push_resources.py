@@ -201,18 +201,21 @@ def test_local_selection_is_revalidated_before_reading_attachments(golden_daemon
     booted, posts = _bound_posts(golden_daemon, monkeypatch)
     app = booted.app
     _sender_binds(app)
-    authorize = app._enforce_send_to
+    from mobe.core.app.application.messaging.inbox_surface import send
+
+    authorize = send._require_targets
     authorized = []
 
-    def lose_recipient_after_authorization(caller, targets):
-        authorize(caller, targets)
+    def lose_recipient_after_authorization(application, caller, targets):
+        users = authorize(application, caller, targets)
         authorized.append(targets)
         if unavailable == "binding":
             (app.mobe_home / "settings.json").unlink()
         else:
             monkeypatch.setattr(app, "_local_delivery", None)
+        return users
 
-    monkeypatch.setattr(app, "_enforce_send_to", lose_recipient_after_authorization)
+    monkeypatch.setattr(send, "_require_targets", lose_recipient_after_authorization)
     before = {table: queue_rows(app, table) for table in QUEUE_TABLES}
     with pytest.raises(DaemonRequestError) as error:
         app._send_local_user_message(BOUND_TARGET, _message_params(

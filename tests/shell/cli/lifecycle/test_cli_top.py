@@ -366,3 +366,10 @@ def test_top_text_old_daemon_fails_without_local_sampling(monkeypatch):
     assert result.exit_code == 1
     assert "unknown daemon method top.inspect" in result.output
     assert calls == ["top.inspect"]
+
+
+def test_top_help_omits_retired_window_metrics() -> None:
+    result = CliRunner().invoke(_cli_root_app, ["agent", "top", "--help"])
+    assert result.exit_code == 0
+    for key in ("capacityW", "outboundInFlight", "inboundAwaitingInjection"):
+        assert key not in result.stdout

@@ -60,7 +60,11 @@ function measure(layer) {
     bottomGap: innerHeight - bounds.bottom,
     triggerGap: Math.max(trigger.top - bounds.bottom, bounds.top - trigger.bottom),
     gapToken: length('popover-gap'),
-    accountFits: accountText.every(el => el.scrollWidth <= el.clientWidth + 1),
+    accountFits: accountText.every(el => {
+      const text = getComputedStyle(el);
+      return el.clientWidth > 0 && (el.scrollWidth <= el.clientWidth + 1 ||
+        (text.overflowX === 'hidden' && text.textOverflow === 'ellipsis' && el.title === el.textContent));
+    }),
     width: bounds.width,
     height: bounds.height,
     radius: radii(surface),
@@ -118,7 +122,7 @@ export async function inspectPopover(page, name, label, { unavailable = false, s
     const items = layer.getByRole('menuitem');
     if (signedOut) {
       await layer.getByRole('button', { name: '用户设置' }).waitFor();
-      assert.equal(await items.count(), 0);
+      assert.deepEqual(await items.allTextContents(), ['通讯录']);
     } else {
       const first = items.first();
       await first.and(layer.locator(':focus-visible')).describe(label + ' first menu item with keyboard focus').waitFor();

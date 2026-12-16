@@ -78,7 +78,7 @@ def test_normal_worker_calls_preserve_wire_result_shapes_through_outer_request(
         (
             "agent.grant.visibility",
             {"scenario": dict(MINIMAL_VISIBILITY_SCENARIO)},
-            {"caller", "hosted", "verified", "decisions", "visible"},
+            {"caller", "verified", "decisions", "visible"},
         ),
         ("message.pending.list", {"fetched": False}, {"ok", "messages", "daemonEpoch"}),
         (

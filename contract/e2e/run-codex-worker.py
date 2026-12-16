@@ -37,7 +37,6 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _diagnostic_text import clip, one_line
-from _runner_shared import org as _org
 from _daemon_runner import (desired_state_document, 
     IsolatedDaemon,
     mobe_executable,
@@ -547,7 +546,6 @@ def main() -> int:
     ) as temporary:
         root = Path(temporary)
         daemon = IsolatedDaemon(executable, root, "codex-e2e012-node")
-        daemon.use_test_org_registry()
         daemon.env.update(provider_environment)
         try:
             daemon.start()
@@ -564,9 +562,6 @@ def main() -> int:
         # resolve-or-reject (Allen b): the CLI probe sender must be a
         # registered identity — no more bare node_id as sender.
         daemon.command("agent", "create", "--name", DRIVER, "--json")
-        # Hard cut (send links, 2026-10-15): the worker probe below is
-        # agent-to-agent, so this node needs a writable org space.
-        _org.ensure_local_org(daemon, DRIVER, prefix="codex-worker")
 
         def _down_all() -> None:
             try:

@@ -430,8 +430,8 @@ class _OrgFsBridgeMixin:
                     {"method": method, "org": org, "use": replacement},
                 )
 
-        if method in _ORG_CONTEXT_READ_METHODS:
-            self._enforce_org_context(self._capability_caller(params))
+        if method in _ORG_CONTEXT_READ_METHODS and "sessionRef" in params:
+            self._fence_interactive_session(self._mcp_actor(params), params)
 
         def required(name: str) -> str:
             return _required_string(params.get(name), name)
@@ -670,7 +670,9 @@ class _OrgFsBridgeMixin:
                 fs.remove_member(required("spaceId"), required("user"))
                 return {"ok": True}
             if method == "orgfs.members":
-                return {"members": self._orgfs_json(fs.members(required("spaceId")))}
+                from .direct_users import member_rows
+
+                return {"members": member_rows(self, fs, required("spaceId"))}
             if method == "orgfs.join":
                 info = fs.join(required("spaceId"))
                 from mobe.core.domain.cells.kinds.org.orgfs_migration import ORG_CONTEXT_SPACE_NAME

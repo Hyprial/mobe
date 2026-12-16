@@ -41,6 +41,7 @@ PI_MODEL_CONNECTION_LINES = (
     ('core/app/application/model_binding/facts.py', '        model_provider=connection_provider(config),'),
     ('core/app/composition/cells/own_member/effects.py', '            target = replace(found, model=spec.model, model_provider=spec.model_vendor,'),
     ('core/app/composition/cells/reconcile.py', '            model_provider=spec.model_vendor,'),
+    ('core/domain/cells/reconcile/effects.py', '            model_provider=self.model_vendor,'),
     ('core/edge/adapters/harness/pi/bindings/__init__.py', 'from legacy provider arguments or environment.'),
     ('core/edge/adapters/harness/pi/bindings/__init__.py', 'def connection_provider_id(connection_ref: str, config_revision: int) -> str:'),
     ('core/edge/adapters/harness/pi/bindings/__init__.py', '        return connection_provider_id(self.connection.connection_ref, self.connection.config_revision)'),

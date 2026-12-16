@@ -85,6 +85,7 @@ from mobe.kernel import (
     daemon_request_declarations,
     daemon_request_once,
     ipc_errors,
+    parse_user_uri,
 )
 
 from .catalog import (
@@ -819,6 +820,16 @@ class RequestHttpServer:
         if route.timeout_seconds is not None:
             request_budget = min(route.timeout_seconds, CALL_TIMEOUT_RANGE[1])
         timeout = request_budget - (time.monotonic() - started)
+        if timeout > 0 and name == "message.send" and parse_user_uri(params["to"][0]) is not None:
+            target = params["to"][0]
+            verified = _remote_user_target(admitted, view.routes.get("targets"), target, timeout)
+            try:
+                self._still(admitted)
+                if not verified:
+                    raise HttpFailure(ipc_errors.TARGET_UNRESOLVED, "no verified remote user target")
+            except HttpFailure as failure:
+                return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
+            timeout = request_budget - (time.monotonic() - started)
         if timeout <= 0:
             failure = HttpFailure(
                 "HTTP_TIMEOUT",
@@ -832,7 +843,12 @@ class RequestHttpServer:
             )
         except Exception as error:  # classified below; never logs params
             return self._daemon_failure(error, route, request_id, name)
-        if _first_schema_error(route.result_schema, result) is not None:
+        invalid = False
+        if route.result_filter is not None:
+            invalid = _first_schema_error(route.ipc_result_schema, result) is not None
+            if not invalid:
+                result = route.result_filter(result)
+        if invalid or _first_schema_error(route.result_schema, result) is not None:
             failure = HttpFailure(
                 "INVALID_RESPONSE",
                 "daemon returned a result outside the declared schema",
@@ -906,6 +922,29 @@ _NOT_READY_MESSAGES = {
     "ACCOUNT_REQUIRED": "no account on this home yet; sign in first",
     "BOOTSTRAP_ONLY": "this method is only available before an account is initialized",
 }
+
+
+def _remote_user_target(admitted: _Binding, route: Route | None, target: str, timeout: float) -> bool:
+    if route is None or route.state != "available" or not route.callable:
+        return False
+    try:
+        result = admitted.request_once(
+            "targets", {"kind": "user"}, socket_path=admitted.config.socket_path, timeout=timeout
+        )
+    except Exception:
+        return False
+    if _first_schema_error(route.result_schema, result) is not None:
+        return False
+    matches = [row for row in result["targets"] if target in (row["targetUri"], row["actor"])]
+    if len(matches) != 1:
+        return False
+    row = matches[0]
+    orgs = row.get("orgs")
+    return (
+        row["targetKind"] == "user" and row["targetUri"] == row["actor"] == target
+        and row["status"] == "unknown" and row["deliverable"] is True
+        and bool(orgs) and all(org.strip() for org in orgs)
+    )
 
 
 def _superseded() -> HttpFailure:

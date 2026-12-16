@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { withOrgApp } from './acceptance/org/org-page.mjs';
+import { withContractMockView } from './support/contract-mock-gui.mjs';
 import { browserExecutable } from './support/browser.mjs';
 import { openParityPage, parityUrl, startParityServers } from './support/dev-parity-browser.mjs';
 import { inspectPopover, inspectSidebar } from './support/popover-browser.mjs';
@@ -61,4 +62,63 @@ test('short notification panel and account surface in preview and dist-parity', 
     }
   }
   assert.deepEqual(problems, []);
+});
+
+test('contacts and chat stay usable in the narrowest desktop column with a panel open', async t => {
+  const browser = await chromium.launch({ executablePath: browserExecutable(), headless: true });
+  t.after(() => browser.close());
+  const cases = {
+    targets: 'multi-org-directory',
+    'org.list': 'multi-org-with-sub-org',
+    'conversations.list': 'with-groups',
+    'conversations.history': 'group-page',
+  };
+  await withContractMockView({ cases }, async view => {
+    const page = await browser.newPage({ viewport: { width: 821, height: 900 }, reducedMotion: 'reduce' });
+    const button = name => page.getByRole('button', { name, exact: true });
+    page.setDefaultTimeout(15_000);
+    const main = page.getByRole('main');
+    const issues = [];
+    async function inspect(name) {
+      await page.locator('.app-frame--panel').waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const failures = await main.evaluate(root => [root, ...root.querySelectorAll(
+        '.contacts__row, .ui-list-row, .chat-view__head, .chat-composer-float__row, .ui-shell-page__header',
+      )].filter(el => el.scrollWidth > el.clientWidth + 1).map(el => [el.className, el.scrollWidth, el.clientWidth]));
+      if (failures.length) issues.push({ name, failures });
+      const labels = main.locator('.contacts__row .ui-list-row__title, .chat-view__subject-name, .chat-composer-float__input');
+      const widths = await labels.evaluateAll(els => els.map(el => el.clientWidth));
+      if (!widths.length || widths.some(width => width === 0)) issues.push({ name, widths });
+      if (process.env.MOBE_LAYOUT_SHOTS) {
+        const box = await main.boundingBox();
+        const height = name === 'chat' ? 200 : 400;
+        const y = name === 'chat' ? box.y + box.height - height : box.y;
+        await page.screenshot({ path: process.env.MOBE_LAYOUT_SHOTS + '/' + name + '.png', clip: { ...box, y, height } });
+      }
+    }
+    await page.goto(view.launchUrl());
+    await page.locator('.recents .ui-list-row').first().waitFor();
+    await button('我的账号').click();
+    await page.getByRole('menuitem', { name: '通讯录' }).click();
+    await main.locator('[data-contacts-group="local-users"] .ui-list-row').first().waitFor();
+    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().waitFor();
+    await main.locator('.contacts__row:not(:has(.ui-button)) .ui-list-row').filter({ hasText: 'worker' }).click();
+    await button('关闭面板').waitFor();
+    await inspect('contacts');
+    await button('新增本地用户').click({ trial: true });
+    await main.getByRole('button', { name: /^给 .* 发消息$/ }).first().click({ trial: true });
+    await button('关闭面板').click();
+    await button('返回对话').click();
+    await page.locator('.recents .ui-list-row').first().click();
+    await button('打开对象面板').click();
+    await button('关闭面板').waitFor();
+    await main.locator('.chat-message__bubble').first().waitFor();
+    await inspect('chat');
+    assert.deepEqual(issues, []);
+    const input = main.getByRole('textbox', { name: '发消息' });
+    await input.fill('测试');
+    await button('发送').click({ trial: true });
+    await button('关闭面板').click();
+    await page.close();
+  });
 });

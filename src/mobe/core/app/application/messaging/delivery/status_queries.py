@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
+from dataclasses import replace
 import json
-from typing import TYPE_CHECKING
+
 from mobe.core.domain.messaging.inbox import (
     DeliveryStatus,
     InboxMessage,
@@ -18,10 +18,11 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.kernel import (
     canonical_agent_uri,
+    canonical_user_uri,
+    is_user_id_segment,
     parse_agent_uri,
+    parse_user_uri,
 )
-if TYPE_CHECKING:
-    pass
 
 from mobe.core.app.application.actors.agents_admin.registry_ops import (
     _canonical_holder_name,
@@ -85,6 +86,23 @@ def _status_query_timeout(params: JsonObject) -> float:
     if isinstance(raw, int | float) and not isinstance(raw, bool) and raw > 0:
         return min(float(raw), 10.0)
     return 2.0
+
+
+def _private_status(record: DeliveryStatus) -> bool:
+    return (
+        record.sender != record.recipient
+        and is_user_id_segment(parse_user_uri(record.sender) or "")
+        and is_user_id_segment(parse_user_uri(record.recipient) or "")
+    )
+
+
+def _outbox_hold(inbox, message_id: str) -> OutboxItem | None:
+    """Use the facade's indexed read or the service's single-row lookup."""
+    lookup = getattr(inbox, "outbox_item_for_message", None)
+    try:
+        return lookup(message_id) if callable(lookup) else inbox.outbox_item(message_id)
+    except KeyError:
+        return None
 
 
 class _DeliveryStatusMixin:
@@ -194,6 +212,16 @@ class _DeliveryStatusMixin:
             if raw_message_id is None
             else _required_string(raw_message_id, "messageId")
         )
+        private_ids: set[str] = set()
+        hold = None
+        if message_id is not None:
+            hold = _outbox_hold(self._inbox, message_id)
+            if hold is not None and hold.message.direct_user:
+                private_ids.add(message_id)
+        elif self._transport is not None and parse_user_uri(sender) is not None:
+            private_ids.update(
+                item.message.message_id for item in self._inbox.outbox_items() if item.message.direct_user
+            )
         local_by_id: dict[str, DeliveryStatus] = {}
         for key in sender_keys:
             for record in self._inbox.delivery_status_records(
@@ -214,13 +242,22 @@ class _DeliveryStatusMixin:
                 if received is not None:
                     local_by_id[received.message_id] = received
                     break
-        local = self._project_cell_refusals(tuple(local_by_id.values()))
+        private_ids.update(key for key, record in local_by_id.items() if _private_status(record))
+        reader = None
+        if private_ids and caller.via == "operator" and caller.on_behalf_of is None:
+            uid = self._bound_inbox_uid()
+            if uid and (address := canonical_user_uri(uid)) in sender_keys:
+                reader = address
+        local = self._project_cell_refusals(tuple(
+            record for record in local_by_id.values()
+            if record.message_id not in private_ids or reader in (record.sender, record.recipient)
+        ))
         received_locally = bool(local) and all(
             record.recipient in sender_keys for record in local
         )
         mesh = StatusQueryReport()
         mesh_error: str | None = None
-        if self._transport is not None and not received_locally:
+        if self._transport is not None and not received_locally and message_id not in private_ids:
             try:
                 mesh = query_delivery_status(
                     self._transport,
@@ -239,6 +276,8 @@ class _DeliveryStatusMixin:
                     sender=sender,
                     detail=mesh_error,
                 )
+        if private_ids and mesh.records:
+            mesh = replace(mesh, records=tuple(row for row in mesh.records if row.message_id not in private_ids))
         records: list[DeliveryStatus] = [*local, *mesh.records]
         conflicts = conflicting_message_ids(records)
         if conflicts:
@@ -374,7 +413,12 @@ class _DeliveryStatusMixin:
         # No terminal record yet.  These two are deliberately NOT terminal
         # states: "pending" means this node still holds it and will itself
         # write the verdict, "unknown" means no reachable holder has one.
-        held_expiry = self._inbox.held_expiry_ms(message_id)
+        held_expiry = None
+        if hold is not None:
+            if not hold.message.direct_user or reader == hold.message.sender:
+                held_expiry = hold.expires_at_ms
+        elif self._inbox.has_custody(message_id):
+            held_expiry = self._inbox.held_expiry_ms(message_id)
         result["state"] = "pending" if held_expiry is not None else "unknown"
         if held_expiry is not None:
             result["holdExpiresAtMs"] = held_expiry

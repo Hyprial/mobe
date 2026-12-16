@@ -1,5 +1,7 @@
 # AT10 能力枚举 → 真实入口映射（SPEC 修订，卡 359 item 0）
 
+> **状态**　[channel 授权能力与 CHANNEL_NOT_AUTHORIZED](../reference/decisions.md#d-channel)。旧 channel 能力条目已退役。[访客专用读取策略及错误码](../reference/decisions.md#d-org-context-error)已于 2026-12-16 退役。
+
 - 日期：2026-10-01
 - 作者：codex-sw（本线维护者）
 - 状态：**SPEC 修订，待 cc-sw-review 评审合入**；评审通过并合入之前，实现不得以本文件之外的解释扩大执行面
@@ -9,16 +11,16 @@
 
 ## 0. 一句话
 
-冻结的五个 capability 里，**只有一个在 daemon 真实入口上有执行点**：`org-context`（组织共享目录读）。`channel` 已退役（§2）。`tool-surface` / `shared-path` / `isolation` 三项**当前没有执行接口**，只有台账；`agent-home` 是固有项，永不授给访客。台账不冒充执行，没有入口的三项按 §4 显式豁免。
+授权台账与模拟仍支持下表中的能力。访客专用执行入口已退出，组织文件读取仍要求当前会话。
 
 ## 1. 枚举与入口对照
 
-下表由代码单一真相源 `src/mobe/agents/enforcement.py::CAPABILITY_ENTRY_POINTS` 与 `GRANTABLE_CAPABILITIES` 固定；`tests/test_at10_capability_entry_map_doc.py` 是防漂移守卫（本表与代码对不上会红）。
+下表由代码单一真相源 `src/mobe/core/domain/cells/kinds/agent/runtime/enforcement.py::CAPABILITY_ENTRY_POINTS` 与 `GRANTABLE_CAPABILITIES` 固定；`tests/tooling/documentation/test_at10_capability_entry_map_doc.py` 是防漂移守卫（本表与代码对不上会红）。
 
 | capability | 可授予 | 冻结 scope | 真实执行入口 | 本次状态 |
 |---|---|---|---|---|
 | `agent-home` | 否（固有） | — | agent 自己的 home，天然可写；不是授权对象 | 固有，不变 |
-| `org-context` | 是 | 固定 `accepted` | 组织共享目录读 | **已接线**（#1074） |
+| `org-context` | 是 | 固定 `accepted` | 无 | 保留台账和模拟（§3） |
 | `tool-surface` | 是 | tool 名单 | 无 | 台账 only，豁免（§4） |
 | `shared-path` | 是 | 路径 | 无 | 台账 only，豁免（§4） |
 | `isolation` | 是 | `directory` / `container` | 无（创建时声明的值） | 台账 only，豁免（§4） |
@@ -33,10 +35,8 @@
 ## 3. `org-context`：组织共享目录读
 
 - 作用域固定为 `accepted`（只对已接受的组织文档），**不按空间逐项授予**；scope 形状不对时按 `EnforcementScopeError` 拒绝写入。
-- 入口先 fence 再判是否 hosted（`_capability_caller`）：**带了 `sessionRef` 的调用者一律先验证**，带伪造/过期 binding 的 native agent 读内容会以 `STALE_SESSION` / `SESSION_SUPERSEDED` 被拒。只有 binding 有效的 native 调用者、以及完全不带 binding 的 host-local（operator/CLI）调用者不需要 grant。⚠️ 这一点与 `targets` 的「native 保持原有视图」**不同**：native 名字豁免只覆盖 targets 的只读列表，不授权拿伪造/过期 `sessionRef` 读组织内容。
-- 每次调用重读台账；撤回下次即判。
-- 拒绝码：`ORG_CONTEXT_NOT_AUTHORIZED`（grow-only）。
-- 代码：`src/mobe/daemon/application.py::_enforce_org_context`、`src/mobe/agents/enforcement.py::check_org_context`。
+- 通过 `orgfs.ls`、`orgfs.stat`、`orgfs.read` 和 `orgfs.export` 提交会话引用时，daemon 校验其是否仍属于该调用者。失效和被替换的引用分别得到 `STALE_SESSION` 和 `SESSION_SUPERSEDED`。
+- 删除访客策略不改变组织、路径和文件权限。模拟结果不授予权限。
 
 ## 4. 没有执行入口的三项：显式豁免
 
@@ -46,7 +46,7 @@
 - **`shared-path`**：当前没有跨出 agent home 的挂载/读写入口被本线接线（容器挂载属 AT08 范围）；本线只记账。
 - **`isolation`**：`directory` / `container` 是创建/邀请时写入的声明值；本线不把它当运行时强制闸。真实隔离效果由 AT08 的容器边界与冒烟判定，不在本文件承诺范围。
 
-豁免不等于安全：上述三项在没有执行入口期间**不构成越权防线**，对外承诺以支持矩阵（卡 361 / `docs/guides/transfer-at12-cross-machine-runbook.md`）为准。
+豁免不等于安全：上述三项在没有执行入口期间**不构成越权防线**。
 
 ## 5. 已知限制声明（卡 359 item 3）
 
@@ -56,4 +56,4 @@
 
 - 本文件是 SPEC 改版，须经 cc-sw-review 评审合入后，实现才可据此扩大或收窄执行面。
 - 新增第二个执行入口（例如把 `tool-surface` 或 `shared-path` 接到真实调用点）必须先改本文件并重新评审，再写实现。
-- 防漂移：本文件 §1 的表必须与 `CAPABILITY_ENTRY_POINTS` / `GRANTABLE_CAPABILITIES` 逐项一致，守卫测试 `tests/test_at10_capability_entry_map_doc.py`。
+- 防漂移：本文件 §1 的表必须与 `CAPABILITY_ENTRY_POINTS` / `GRANTABLE_CAPABILITIES` 逐项一致，守卫测试 `tests/tooling/documentation/test_at10_capability_entry_map_doc.py`。

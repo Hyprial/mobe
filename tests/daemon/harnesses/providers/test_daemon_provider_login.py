@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import base64
 import stat
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
 from mobe.core.app.application import DaemonApplication
+from mobe.identity import AgentRegistry
 from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _daemon_dependencies,
@@ -55,9 +57,18 @@ class _Presence:
 def provider_app(tmp_path: Path) -> DaemonApplication:
     """A real application with one provisioned agent home and nothing else."""
 
+    return _provider_application(tmp_path)
+
+
+def _provider_application(tmp_path: Path, *, foreign: bool = False) -> DaemonApplication:
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     state = tmp_path / "state"
+    if foreign:
+        with closing(AgentRegistry(
+            state / "agents.sqlite3", owner="other-owner", machine="node", mobe_home=home,
+        )) as registry:
+            registry.create("foreign", cwd=str(tmp_path / "foreign"), preferred_harness="claude")
     app = DaemonApplication(
         state_dir=state,
         socket_path=tmp_path / "daemon.sock",
@@ -369,22 +380,25 @@ def test_a_worker_caller_cannot_change_the_machine_default(
     assert read["provider"] is None
 
 
-def test_a_hosted_visitor_is_not_seeded_with_this_users_login(
-    provider_app: DaemonApplication, tmp_path: Path
+@pytest.fixture
+def foreign_provider_app(tmp_path: Path) -> DaemonApplication:
+    app = _provider_application(tmp_path, foreign=True)
+    foreign = app.agents.require("foreign")
+    assert foreign.owner != app.owner
+    return app
+
+
+def test_a_foreign_owner_agent_is_not_seeded_with_this_users_login(
+    foreign_provider_app: DaemonApplication,
 ) -> None:
-    provider_app.agents.create_transfer_hosted(
-        "guest", pinned_owner="visitor", cwd=str(tmp_path / "guest")
-    )
+    app = foreign_provider_app
+    foreign_home = Path(app._agent_registry.home_receipt("foreign").path)
 
     with pytest.raises(DaemonRequestError) as refused:
-        _login(provider_app, actor="guest")
+        _login(app, actor="foreign")
 
     assert refused.value.code == ipc_errors.TARGET_NOT_AUTHORIZED
-    guest = provider_app.agents.require(provider_app.agents.native_actor("guest"))
-    guest_home = Path(
-        provider_app._agent_registry.home_receipt(guest.actor, require_ready=False).path
-    )
-    assert not (guest_home / "secrets" / "native").exists()
+    assert not (foreign_home / "secrets" / "native").exists()
 
 
 def test_unowned_provider_methods_are_left_to_the_agent_handler(

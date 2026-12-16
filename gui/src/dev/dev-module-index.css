@@ -1,7 +1,7 @@
 /*
  * Dev tools floating layer CSS (WP2, gui-dev-product-parity-2026-11-09):
- * - The layer is position:fixed at the bottom-right corner with safe-area
- *   insets and portals outside the product root; it never changes product
+ * - The fixed layer bounds the safe area. The toggle starts bottom-right
+ *   and yields to product controls (#919, KP-439) without changing product
  *   layout. The resident dev chrome selectors (preview frame, toolbar and
  *   footer) are removed with that chrome and must not return.
  * - The panel is non-modal, capped in width/height with internal scrolling,
@@ -26,11 +26,14 @@
  */
 .dev-tools-layer {
   position: fixed;
+  top: calc(var(--ui-space-2) + env(safe-area-inset-top, 0px));
+  left: calc(var(--ui-space-2) + env(safe-area-inset-left, 0px));
   right: calc(10px + env(safe-area-inset-right, 0px));
   bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   z-index: calc(var(--ui-z-toast) + 100);
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
@@ -41,6 +44,7 @@
 }
 
 .dev-tools-fab {
+  flex: none;
   min-width: 44px;
   height: 44px;
   padding: 0 14px;
@@ -257,6 +261,7 @@
 
 @media (max-width: 375px) {
   .dev-tools-layer {
+    left: calc(6px + env(safe-area-inset-left, 0px));
     right: calc(6px + env(safe-area-inset-right, 0px));
     gap: 6px;
   }

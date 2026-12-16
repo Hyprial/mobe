@@ -56,8 +56,8 @@ Cargo 的详细输出；构建时间取决于 Cargo 缓存和机器，首次构�
   `crates/target` 猜路径。相对路径按
   checkout 根解析，且不使用外层嵌套 Git 仓库的根目录；源码目录不是 Git checkout 时也必须能按
   脚本自身所在的 checkout 根运行。
-- 保持 wheel、sdist、worker 镜像和多平台发布路径不变。
-- 开关格式校验在所有 Hatch build target 入口执行，因此 wheel、sdist 和 worker 构建也会拒绝非 `1`
+- 保持 wheel、sdist和多平台发布路径不变。
+- 开关格式校验在所有 Hatch build target 入口执行，因此 wheel 和 sdist 构建也会拒绝非 `1`
   的 `MOBE_BUILD_NATIVE` 以及两个开关同时为 `1`；正常未设置变量时这些发布路径不变。
 - `uv` cache key 必须包含 `MOBE_BUILD_NATIVE`、native 输入和暂存产物，避免变量切换后复用错误
   editable 环境。uv 只记录 hook 运行前的 key 状态并取最新 mtime，所以暂存产物被删除后会回到
@@ -147,13 +147,6 @@ stamp 的 `source_sha256` 由 `5cd19e812eb1…` 变为 `e5eec874beac…`；还�
 **非 Git 副本**（`git archive HEAD | tar -x` 到临时目录，无 `.git`）：
 `MOBE_BUILD_NATIVE=1 uv sync --python 3.12`，6.3 s（含新建 venv，共享已构建的 target 目录），暂存模块
 SHA-256 与 target 中的库相同，可导入，`ENGINE_ABI_VERSION=1`。
-
-**wheel 不受影响**：worker wheel 按 `.forgejo/workflows/kp027-native-candidate.yml` 的方式
-`MOBE_BUILD_WORKER_WHEEL=1 MOBE_TAILCAT_TARGET=linux/amd64 MOBE_BUILD_ALLOW_GLIBC_RAISE=1 uv build --wheel --python 3.12`
-分别在不设与设置 `MOBE_BUILD_NATIVE=1` 下构建（各约 11 s）：两个 wheel 都是
-`cp312-abi3-manylinux_2_34_x86_64`，文件清单逐项相同（1836 项，不含 epoch 与暂存文件），
-`mobe/_core/actors.abi3.so` SHA-256 均为
-`e8cda8eb0ac7f1b78a0ed93894ddebd9b995a426f0416361041626daa88f8651`。
 
 测试：`uv run --python 3.12 --with libcst==1.9.0 --with pytest-timeout pytest tests/shell/packaging/native_engine -n 2 --timeout=300 -q -p no:cacheprovider`
 为 73 passed；`tests/shell/packaging` 为 210 passed（PR 正文旧数字 88 不是这两个命令的结果）。

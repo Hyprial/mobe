@@ -1,5 +1,7 @@
 # WP5-B 第二次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 评审：opus 验收角色，2026-10-15。
 - 对象：分支 `wp5b/send-links`，worktree `/private/tmp/hf-wp5b-send-links`，HEAD `50f882e93`。开工时 `git status` 干净。
   第一次验收 `be607e8bf`（REJECTED，4 项）之后的提交：`3e58b5508` 红测 → `86af3231c` 启动修复 →

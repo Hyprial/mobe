@@ -37,6 +37,23 @@ filenames and updates the notice index, METADATA and RECORD. License text
 and the input wheel stay unchanged. The Windows NSIS hooks keep live status
 and progress without adding a details row for every resource.
 
+## Replacing an existing desktop install
+
+On Windows the NSIS installer moves a recognized previous runtime to an
+unused `mobe-previous-N` directory under the install directory before writing
+the new runtime. This keeps stale GUI assets and unpacked SDKs out of the
+new Python environment. After installation the bundled interpreter compares
+the displaced files with their old manifest and removes unchanged managed
+files. Inspect the backup for modified, unknown or locked files. If cleanup
+cannot validate the old manifest it leaves the backup in place. The hooks
+do not touch the user's mobe home. Packaging tests an overlay install with
+an extra asset before the runtime and desktop checks.
+
+On macOS choose Replace when copying `mobe.app` from the DMG. Merging the
+contents can leave files outside the signed resource set. Replacing the
+app changes its offline seed. A valid shared CLI installation continues to
+take precedence as described above.
+
 ## Verification status
 
 The commands below are operator procedures, not claims of completed real-world

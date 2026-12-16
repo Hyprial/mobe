@@ -1,5 +1,7 @@
 # PR 6 plan — the minimal native shell (macOS arm64 first)
 
+> **状态**　[macOS 原生壳与 CLI 共用脚本安装](../../reference/decisions.md#d-macos)。macOS 内置运行环境方案已被脚本安装取代。
+
 > **SUPERSEDED for the current macOS launch/install model (owner-approved
 > 2026-12-11).** This file remains the historical record of the 2026-11-15
 > planning and its then-current evidence; it is not the current packaging

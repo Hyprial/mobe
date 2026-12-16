@@ -1,5 +1,7 @@
 # App CLI、daemon API 与身份能力审计（2026-10-08）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 审计基线：官方 dev `53de6496adaa9000cbdf179cd97fcb71645aa3fa`。
 交接：PR #1311，分支 `docs/gui-app-handoff` 的
 `206c3b10a26cfa4b64640ed0aaa795c23670c241`。
@@ -17,7 +19,7 @@
 其 start/status/stop/upgrade 动作不额外计成 Typer 子命令。
 PR #1126 已合并，但最初的 193 叶子、37 一级目标不是当前数字；
 基线 `docs/design/cli-surface/expected-commands.md` 的目标已变为 **22 一级**。目标设计不代表已实现：
-实际仍有 `send`/`reply`/`query`、`transfer-*`、`autoupdate` 等旧一级命令。
+实际仍有 `send`/`reply`/`query`、`autoupdate` 等旧一级命令。
 
 判定：有 = 当前 GUI 接线覆盖该命令；部分 = 只有相关入口/局部动作；无 = 无对应真实入口。
 Mock 展示不算“有”。本次没有任何一项获得真实 backend/E2E 完整等价验收。
@@ -57,19 +59,6 @@ Shell 账户 worker 动作为 `status/login/device/forward`
 | `grants-visibility` | — | 无 | `commands/agent.grant` |
 | `start` | — | 无 | `commands/agent.runtime.start` |
 | `down` | — | 无 | `commands/agent.runtime.down` |
-| `transfer` | — | 无 | `commands/transfer.move` |
-| `transfer-bundle-export` | — | 无 | `commands/transfer.bundle` |
-| `transfer-bundle-validate` | — | 无 | `commands/transfer.bundle` |
-| `transfer-bundle-receive` | — | 无 | `commands/transfer.bundle` |
-| `transfer-bundle-land` | — | 无 | `commands/transfer.bundle` |
-| `transfer-credential-seal` | — | 无 | `commands/transfer.credentials` |
-| `transfer-credential-open` | — | 无 | `commands/transfer.credentials` |
-| `transfer-bundle-complete` | — | 无 | `commands/transfer.bundle` |
-| `transfer-precheck`（隐藏） | — | 无 | `commands/transfer.internal` |
-| `transfer-receive`（隐藏） | — | 无 | `commands/transfer.internal` |
-| `transfer-cred-stage`（隐藏） | — | 无 | `commands/transfer.internal` |
-| `transfer-container-home`（隐藏） | — | 无 | `commands/transfer.internal` |
-| `transfer-session-path`（隐藏） | — | 无 | `commands/transfer.internal` |
 | `upgrade` | 外壳 payload 更新/状态；不等于全部 CLI 升级语义 | 部分 | `commands/upgrade.commands` |
 | `restart` | — | 无 | `commands/daemon.restart` |
 | `gui` | Tauri 启停自己的 GUI server；无完整 CLI 管理页 | 部分 | `commands/gui.commands` |
@@ -203,8 +192,6 @@ Shell 账户 worker 动作为 `status/login/device/forward`
 | `network unexpose` | — | 无 | `commands/host.network` |
 | `network exposures` | — | 无 | `commands/host.network` |
 | `network peer-key` | — | 无 | `commands/host.network` |
-| `transfer-runtime downgrade-state` | — | 无 | `commands/transfer.runtime` |
-| `transfer-runtime probe` | — | 无 | `commands/transfer.runtime` |
 | `workflow plan` | — | 无 | `commands/workflow.run` |
 | `workflow run` | — | 无 | `commands/workflow.run` |
 | `workflow status` | — | 无 | `commands/workflow.inspect` |

@@ -14,16 +14,9 @@
 #   (docs/notes/runbook-agent-transfer-mvp-2026-09-25.md) tells operators to.
 # - The old build started on the migrated rows is kept only as a negative
 #   witness: it must refuse to start (fail closed), never serve them.
-# - The invited real-worker destroy journey this scenario once ran was
-#   deleted with the host-invite feature (owner ruling 2026-11-21); the
-#   custody witness now plants a legacy foreign-owner hosted row by SQL, the
-#   only shape that can still collide with an owner change.
 # - P4_STORES covers the other rewritten state databases (adapter reply routes,
 #   routine actors, PAC owners, and daemon stored_agent_uris); a store absent
 #   at backup time must remain absent after restore.
-# - After witnessing the failed direct downgrade, resume the new build from its
-#   own last state before restoring the backup; the synthetic legacy row remains
-#   only as setup and is removed by that backup restoration.
 """AT04: the one supported downgrade after P4 (backup rollback).
 
 Use --old-tree pointing to a clean bd6eb960 checkout with its own .venv.
@@ -73,8 +66,8 @@ assert source.is_relative_to(Path(os.environ['AT01_SOURCE']) / 'src')
 home, state = Path(os.environ['MOBE_HOME']), Path(os.environ['HARNESS_STATE_DIR'])
 registry = AgentRegistry(state/'agents.sqlite3', owner='host-owner', machine='host-node', mobe_home=home)
 registry.create('native')
-registry.create_transfer_hosted('hosted', pinned_owner='host-owner')
-for name in ('native', 'hosted'):
+registry.create('second')
+for name in ('native', 'second'):
     root = Path(registry.home_receipt(name).path)
     registry.ensure_workspace(name).joinpath('keep.txt').write_text('synthetic workspace '+name)
     (root/'secrets/fixture.json').write_text(json.dumps({'key': 'synthetic-only'}))
@@ -109,22 +102,16 @@ def id_form_uris(root):
     return found
 
 
-def plant_legacy_foreign_hosted_row(root):
-    """Insert by SQL the one row shape an owner change must still refuse.
+def plant_foreign_owner(root):
+    """The old custody check reads distinct owners while live grants exist."""
 
-    A foreign-owner hosted agent cannot be created through any public path
-    since the host-invite deletion (teleport landing refuses cross-owner), so
-    the negative witness plants the legacy residue directly: this is setup
-    for the old build's custody gate, exactly like the old invite CLI left
-    behind.
-    """
     token = uuid.uuid4().hex
     uri = f"agent:visitor@example.test:host-node:{base.agent_id_for(token)}"
     with sqlite3.connect(root / "state/agents.sqlite3") as db:
         db.execute(
             "INSERT INTO agents(actor, owner, machine, uri, entity_token, cwd, "
-            "capabilities, harness_args, created_at_ms, hosted_by, agent_id) "
-            "VALUES (?, ?, ?, ?, ?, ?, '{}', '{}', ?, 'host-invite', ?)",
+            "capabilities, harness_args, created_at_ms, agent_id) "
+            "VALUES (?, ?, ?, ?, ?, ?, '{}', '{}', ?, ?)",
             ("legacy-guest", "visitor@example.test", "host-node", uri, token,
              "/synthetic/legacy", 1700000000999, base.agent_id_for(token)),
         )
@@ -208,7 +195,6 @@ class DestroyScenario(hosted.HostedPiScenario):
 
 
 class RollbackScenario(base.Scenario):
-    uses_org_fixture = True
     scope = "AT04 isolated old/new builds, P4 backup rollback (the only supported downgrade); L0 only"
 
     def use_build(self, tree):
@@ -284,9 +270,9 @@ class RollbackScenario(base.Scenario):
         migrated = {row[0]: row[3] for row in upgraded["rows"]["agents"]}
         assert all(ID_FORM_URI.fullmatch(uri) for uri in migrated.values()), migrated
         assert not any(ID_FORM_URI.fullmatch(agent["uri"]) for agent in original_list), original_list
-        plant_legacy_foreign_hosted_row(self.root)
         self.stop()
         candidate = self.save("before-bad-downgrade")
+        plant_foreign_owner(self.root)
         # Unsupported downgrade (ruling 2026-11-07): the old build on the
         # migrated state is started only to witness that it fails closed.
         self.use_build(old)
@@ -303,7 +289,7 @@ class RollbackScenario(base.Scenario):
             assert refusal["data"]["old"] == "visitor@example.test", refusal
             base.write_json(self.root / "direct-downgrade.json", {"exitCode": code, "stdout": output, "stderr": error})
         else:
-            raise AssertionError("old daemon accepted a remaining foreign-owner hosted row")
+            raise AssertionError("old daemon accepted a foreign owner with active grants")
         self.restore(candidate)
         self.use_build(base.ROOT)
         self.start()
@@ -311,7 +297,6 @@ class RollbackScenario(base.Scenario):
         # message stores retain current data. Explicitly witness an orphaned
         # pending message.
         late = self.cli("agent", "create", "--name", "late-native")["agent"]["uri"]
-        self.ensure_org_space("native", prefix="hosted-upgrade")
         self.cli(
             "message", "send", "--from", "native", "--to", late,
             "--summary", "AT04_PENDING_SENTINEL", "AT04_PENDING_SENTINEL",

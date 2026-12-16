@@ -6133,24 +6133,6 @@
         },
         {
           "opts": [
-            "--hosted"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "With check/visibility: treat the caller as a hosted visitor.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
             "--unverified"
           ],
           "secondaryOpts": [],
@@ -6363,7 +6345,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.daemon.top",
-      "help": "Show scoped cell run state, plus legacy turn and queue diagnostics.\n\nRUN STATE comes only from the daemon's shared runState projection, not\nlogs or process sampling. Missing runState is unsupported/unknown.\nThe reason, measured turn age, scope, certainty and permission capability\nremain explicit; suspected-stuck is not proof of deadlock or a kill policy.\nLEGACY is the prior log/contact heuristic (JSON state/stateDetail), not\na current run-state claim. Presence, queue and permission coverage differ.\n\nHeadless legacy turn fields come from the current worker-generation JSONL log and\nstay null when that generation boundary cannot be proven.\nInteractive Claude ``turnCount`` and ``lastTurnEndedAtMs`` come from fenced\nStop-hook receipts held by this daemon generation; ``turnCountSinceMs``\nmarks when that partial count began. The end timestamp is daemon receipt\ntime, so reconnect/poll delay can make table IDLE understate model idle.\n``recentTurnDurationsMs``, ``recentTurnOutcomes``, ``recentFailureRatio``,\nand ``openTurnStartedAtMs`` stay null for interactive Claude because no\ntrustworthy start or outcome signal exists.\nAfter a daemon restart or for a session launched before turn reporting,\ncounts stay null with ``turnStatsUnavailableReason`` until a reporting\nsession registers or its next Stop pulse arrives; relaunch for a known zero.\nQueue fields always come from the durable inbox and are independent of turn\nreporting.\n``W`` (``capacityW``), ``OUT`` (``outboundInFlight``) and ``INJQ``\n(``inboundAwaitingInjection``) are the send-link window readings supplied by\nthe daemon (WP2 provides the first two, WP4 the third); a field the daemon\ndoes not send renders as an em dash, never as a recomputed or zero value.",
+      "help": "Show scoped cell run state, plus legacy turn and queue diagnostics.\n\nRUN STATE comes only from the daemon's shared runState projection, not\nlogs or process sampling. Missing runState is unsupported/unknown.\nThe reason, measured turn age, scope, certainty and permission capability\nremain explicit; suspected-stuck is not proof of deadlock or a kill policy.\nLEGACY is the prior log/contact heuristic (JSON state/stateDetail), not\na current run-state claim. Presence, queue and permission coverage differ.\n\nHeadless legacy turn fields come from the current worker-generation JSONL log and\nstay null when that generation boundary cannot be proven.\nInteractive Claude ``turnCount`` and ``lastTurnEndedAtMs`` come from fenced\nStop-hook receipts held by this daemon generation; ``turnCountSinceMs``\nmarks when that partial count began. The end timestamp is daemon receipt\ntime, so reconnect/poll delay can make table IDLE understate model idle.\n``recentTurnDurationsMs``, ``recentTurnOutcomes``, ``recentFailureRatio``,\nand ``openTurnStartedAtMs`` stay null for interactive Claude because no\ntrustworthy start or outcome signal exists.\nAfter a daemon restart or for a session launched before turn reporting,\ncounts stay null with ``turnStatsUnavailableReason`` until a reporting\nsession registers or its next Stop pulse arrives; relaunch for a known zero.\nQueue fields always come from the durable inbox and are independent of turn\nreporting.",
       "params": [
         {
           "opts": [

@@ -31,7 +31,7 @@ function Title({ org }: { readonly org: OverviewOrg }) {
     <div className="org-overview__title">
       <Avatar subject={{ kind: 'org', name: org.name }} size={40} decorative />
       <div className="org-overview__title-text">
-        <h1 className="org-overview__name">{org.name}</h1>
+        <h1 className="org-overview__name ui-truncate" title={org.name}>{org.name}</h1>
       </div>
     </div>
   );

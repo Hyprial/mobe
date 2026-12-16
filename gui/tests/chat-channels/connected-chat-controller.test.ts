@@ -1,10 +1,8 @@
 /**
  * Decision record (connected chat controller, layout increment 2026-11-05)
-- These tests pin the method projection that the ordinary chat layout consumes:
-  `targets` is the only directory authority, `message.query` only discovers an
-  already-existing conversation, `message.history` is requested only for that
-  conversation, and the frozen `message.send` adapter keeps the #2441 dispatch and
-  recovery invariants.
+- The ordinary chat layout reads the directory from `targets`. It uses
+  `conversations.history` for a document named by `conversations.list` and
+  keeps the #2441 dispatch and recovery invariants for `message.send`.
 - They are jsdom/API evidence. They do not replace a browser journey against the
   Contract Mock or an isolated daemon.
 - Slice G1 (2026-11-18): history is the conversation document. A conversation
@@ -61,8 +59,7 @@ test('a picker opened after the first targets read does not miss a new Agent whi
     targets, query: async () => { await delay; return []; }, history: async () => ({ entries: [], nextCursor: null }),
   });
   const first = controller.start();
-  await Promise.resolve();
-  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([TARGET]);
+  await vi.waitFor(() => expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([TARGET]));
   const picker = controller.refreshTargets();
   finish();
   await Promise.all([first, picker]);
@@ -74,7 +71,10 @@ test('a later picker visit wins even when the first refresh returns last', async
   const slow = new Promise<ReturnType<typeof row>[]>(resolve => { settle = resolve; });
   const targets = vi.fn(async () => [row(TARGET)]).mockResolvedValueOnce([row(TARGET)])
     .mockReturnValueOnce(slow).mockResolvedValueOnce([row(OTHER)]);
-  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  const controller = new ConnectedChatController({
+    targets: kind => kind === 'agent' ? targets() : Promise.resolve([]),
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
   await controller.start();
   controller.setDraft(TARGET, '尚未发送');
   const first = controller.refreshTargets();
@@ -90,7 +90,10 @@ test('a previous picker refresh cannot replace a retried directory with an error
   let fail!: (reason: Error) => void;
   const slow = new Promise<ReturnType<typeof row>[]>((_, reject) => { fail = reject; });
   const targets = vi.fn(async () => [row(OTHER)]).mockResolvedValueOnce([row(TARGET)]).mockReturnValueOnce(slow);
-  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  const controller = new ConnectedChatController({
+    targets: kind => kind === 'agent' ? targets() : Promise.resolve([]),
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
   await controller.start();
   const pending = controller.refreshTargets();
   await controller.retry();

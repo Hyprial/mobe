@@ -1,7 +1,7 @@
 /**
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §1.3, §1.5, §2.6, layer A):
  * - The one chat view. It renders `{model, actions}` only; the Contract Mock and the daemon entry differ in data,
- *   never in structure. Every control whose action is undefined is absent.
+ *   never in structure. The group tab action remains visible pending group conversation support.
  * - The page does not use `ShellPage` (its padding would break the edge-to-edge stream, F §9.4). The title row is
  *   the shell's back button (shown when the shell has a back target; the shell then hides its own back bar) and
  *   the centred subject pill, which opens the object panel when one exists for the subject.
@@ -12,11 +12,11 @@
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
  */
 import './chat.css';
-import { useId, useRef } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
-import { Button, Chip, EmptyState, ErrorState, LoadingState } from '../../../components/primitives';
+import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
 import { ShellBackButton } from '../../../components/shell';
-import type { ChatActions, ChatViewModel } from './chat-view-model';
+import type { ChatActions, ChatTabs, ChatViewModel } from './chat-view-model';
 import { Composer } from './composer/Composer';
 import { MessageList } from './message/MessageList';
 
@@ -29,9 +29,9 @@ function SubjectPill({ model, onOpenPanel }: { readonly model: ChatViewModel; re
   const subject = model.subject;
   if (!subject) return null;
   const avatar = <Avatar subject={subject.avatar} size={28} decorative />;
-  const name = <span className="chat-view__subject-name">{subject.title}</span>;
+  const name = <TruncatedText className="chat-view__subject-name">{subject.title}</TruncatedText>;
   return onOpenPanel && subject.panel
-    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" leadingIcon={avatar} onClick={onOpenPanel}>{name}</Button>
+    ? <Button variant="ghost" className="chat-view__subject" aria-label="打开对象面板" aria-description={subject.title} leadingIcon={avatar} onClick={onOpenPanel}>{name}</Button>
     : <div className="chat-view__subject">{avatar}{name}</div>;
 }
 
@@ -62,7 +62,7 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
 function Body({ model, actions }: { readonly model: ChatViewModel; readonly actions: ChatActions }) {
   switch (model.status) {
     case 'landing':
-      return <EmptyState title="选择一个对话" description="从最近对话里打开一个，或开始新对话。" />;
+      return <EmptyState title="选择一个对话" description="从最近对话里打开一个，或从通讯录选择对象。" />;
     case 'loading':
       return <LoadingState title="正在读取消息" />;
     case 'error':
@@ -102,6 +102,66 @@ function Body({ model, actions }: { readonly model: ChatViewModel; readonly acti
   }
 }
 
+function ConversationStrip({ subject, tabs, closed }: {
+  subject: NonNullable<ChatViewModel['subject']>; tabs: ChatTabs; closed: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [title, setTitle] = useState('');
+  const [waiting, setWaiting] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const fieldId = useId();
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tabs.selected]);
+  const pending = useRef(false);
+  const group = subject.kind === 'group';
+  const add = group && tabs.create ? () => setOpen(true) : tabs.add;
+  const close = () => {
+    if (pending.current) return;
+    setOpen(false);
+    setTitle('');
+    setUnknown(false);
+  };
+  async function create() {
+    if (!title.trim() || !tabs.create || tabs.blocked || pending.current || unknown) return;
+    pending.current = true;
+    setWaiting(true);
+    try {
+      if (await tabs.create(title.trim())) {
+        setOpen(false);
+        setTitle('');
+      }
+    } catch {
+      setUnknown(true);
+    } finally {
+      pending.current = false;
+      setWaiting(false);
+    }
+  }
+  return <>
+    <div ref={strip} className="chat-tabs">
+      <Tabs label={`${subject.title} 的对话`} items={tabs.items} value={tabs.selected} onChange={tabs.select} />
+      {!closed && (add || group) && <>
+        <IconButton icon="plus" label={`${group ? '在' : '与'} ${subject.title} 新建对话${add ? '' : ' · 待实现'}`}
+          disabled={!add || tabs.blocked} onClick={add} />
+        {!add && <span role="note">待实现</span>}
+      </>}
+    </div>
+    {!open && tabs.error && <div className="chat-view__line" role="alert">
+      {tabs.error}{tabs.retry && <Button size="sm" onClick={tabs.retry}>重新读取</Button>}
+    </div>}
+    {open && !closed && <Dialog open title="新建群内对话" description={subject.title} onClose={close} closeOnBackdrop
+      actions={[{ label: '取消', disabled: waiting, onClick: close }, { label: '创建对话', variant: 'primary',
+        disabled: !tabs.create || !title.trim() || tabs.blocked || waiting || unknown, loading: waiting, onClick: create }]}>
+      <Field htmlFor={fieldId} label="对话标题">
+        <input id={fieldId} value={title} disabled={waiting} onChange={event => setTitle(event.target.value)} />
+      </Field>
+      {unknown ? <p role="alert">结果未确认，请重新读取对话列表。</p> : tabs.error && <p role="alert">{tabs.error}</p>}
+    </Dialog>}
+  </>;
+}
+
 export interface ChatViewProps {
   readonly model: ChatViewModel;
   readonly actions: ChatActions;
@@ -125,6 +185,7 @@ export function ChatView({ model, actions }: ChatViewProps) {
         <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
+      {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={Boolean(closed)} />}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {model.staleNotice && (
         <div className="chat-view__line chat-view__line--stale">

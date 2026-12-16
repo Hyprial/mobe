@@ -118,7 +118,8 @@ def test_a_sidecar_start_replays_the_wire_shape_and_skips_unknown_kinds(
 def test_the_catalog_declares_the_kinds_the_store_accepts():
     assert EXPOSURE_KINDS == {MODEL_GATEWAY_KIND}
     declared = EXPOSE.params_schema["properties"]["kind"]
-    assert list(declared) == ["enum"] and tuple(declared["enum"]) == tuple(sorted(EXPOSURE_KINDS))
+    assert declared["x-mobe-http-forbidden"] is True
+    assert tuple(declared["enum"]) == tuple(sorted(EXPOSURE_KINDS))
     item = EXPOSURES.result_schema["properties"]["exposures"]["items"]
     assert tuple(item["properties"]["kind"]["enum"]) == tuple(sorted(EXPOSURE_KINDS))
     assert "kind" not in item["required"]

@@ -1,5 +1,7 @@
 # `mobe login` 设计定稿：用户身份来自 Casdoor，与 host 分离
 
+> **状态**　[login --switch-account 与 owner 自动改写](../reference/decisions.md#d-switch)。跨账号预演和改写方案已被单账号绑定规则取代。
+
 > 状态：设计定稿候选；不含实现。
 >
 > 本文收编 PR #293 的 tsnet 登录草案，并接上 #352 已落地的单一 owner 落点。除第 7 节列出的 Allen 决策外，不再保留平行方案。

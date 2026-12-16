@@ -14,8 +14,8 @@
   "request_methods/pac-gc-preview uses a real PacGc, GraphWorkflowService and AgentRegistry, with the PAC GC test Application and Runtime ports instead of production cell observation composition; production projection revision is covered separately."
  ],
  "snapshots": {
-  "control/agents.json": "0e90dee9cb898499f7ccfd7eb85b03396dcc93fd0d65e13d14c6dd7d9c9c0dcf",
-  "control/routines.json": "f0aa1dac7b22ad49dbc10a48c236d62781b7e95fe7e39be2a2f82b141b375379",
+  "control/agents.json": "67ba11954b7a34d4bdec99149902a1dae2b9ee685e4c71dc6d906379cb03cf5b",
+  "control/routines.json": "181925f7df13358cb9ea6562fde78c51174df68fe924b511744bd23b4b4c037e",
   "control/workflows-live.json": "ce38cfb7267a463b68358b1c88776764a4472af032749a32f0a694a79ab99315",
   "control/workflows.json": "56d0ec6a9f40b9130aeee6be5605d23908cd0353b36d762f3de977f93e8b9bcf",
   "convergence/top-inspect.json": "4482bbf6a4679c413e67c5080380aba09c25d2ba3159e586db3415e80e43c368",
@@ -25,7 +25,7 @@
   "message/operator.json": "a307f73cd4bde62ff4a73ee7f4a76b0a193afe5b58c6a1a5f98edc79c2480e07",
   "message/refusals.json": "303faf5bad43cf840681f57b02998690e7e0f75f10df6727bc3cb1eed295ae22",
   "message/user-and-route.json": "fad405b264e239dbd6a2cdaa5103055c3033150c123c9dbb9892808daffee93d",
-  "request_methods/grant-simulations.json": "89241b36264bd0fc711129aa3c3085b464a83a61d581fcf4ecb7c77f88c0d271",
+  "request_methods/grant-simulations.json": "007baa753728ff54ee52ecb63770c476ae2ffec6c1747d2ecb62dbb563098374",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "c587a0a79491b514ab55e1faee9132ea059324c8d7ef51907bf7c96b7f4dfde6",
   "request_methods/workflow-history-list.json": "41b8b49b4f23786520998fbb610fe4eeecf0c5a832ad87cdb3f5c81e79097902",
@@ -401,6 +401,14 @@
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
   },
+  "conversations.group.create": {
+   "covered": false,
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
+  },
+  "conversations.group.list": {
+   "covered": false,
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
+  },
   "conversations.history": {
    "covered": false,
    "reason": "phase B S6-read new read method (no pre-change behaviour to record); pinned by tests/daemon/conversations/read"
@@ -427,7 +435,7 @@
   },
   "conversations.read.mark": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
   },
   "conversations.title.set": {
    "covered": false,
@@ -435,7 +443,7 @@
   },
   "conversations.unread.list": {
    "covered": false,
-   "reason": "Declared only: the daemon answers every call with METHOD_NOT_FOUND (reason DECLARED_ONLY) until the method is implemented; tests/daemon/ipc/contracts/declared_only pins that refusal."
+   "reason": "Group association and per-conversation read state are exercised in tests/daemon/conversations/group_sharing and tests/integration/request_http/group_sharing. Direct conversation read state remains declared only."
   },
   "daemon.catalog": {
    "covered": false,
@@ -725,6 +733,10 @@
   "network.exposures": {
    "covered": false,
    "reason": "Forwarding sidecar surface; network must not import cells/conversations (boundary rule B1) and is not touched."
+  },
+  "network.modelGateway": {
+   "covered": false,
+   "reason": "New verified local gateway discovery has no previous result to replay. Identity, stale receipt and exposure matching are covered by tests/daemon/network/catalog/test_model_gateway.py and tests/integration/request_http/network_sharing."
   },
   "network.peerKey": {
    "covered": false,

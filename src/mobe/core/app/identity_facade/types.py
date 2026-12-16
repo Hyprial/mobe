@@ -106,7 +106,7 @@ if TYPE_CHECKING:
         AgentDestroyReservationCompleted as AgentDestroyReservationCompleted, AgentDestroySettled as AgentDestroySettled,
     )
     from mobe.core.domain.cells.kinds.agent.registry._base import (
-        AgentError as AgentError, HOSTED_BY_VALUES as HOSTED_BY_VALUES,
+        AgentError as AgentError,
     )
     from mobe.core.domain.cells.kinds.agent.actor.ports import AgentEvent as AgentEvent
     from mobe.core.runtime.agent.home.provisioner import AgentHomeError as AgentHomeError
@@ -144,7 +144,6 @@ if TYPE_CHECKING:
     from mobe.core.runtime.agent.home.config import ConfigProjectionReceipt as ConfigProjectionReceipt
     from mobe.core.domain.cells.kinds.agent.actor.ports import (
         ConfirmAgentLifecycleReceiptCommand as ConfirmAgentLifecycleReceiptCommand, CreateAgentCommand as CreateAgentCommand,
-        CreateTransferHostedAgentCommand as CreateTransferHostedAgentCommand,
     )
     from mobe.core.domain.cells.kinds.user.device import (
         DEVICE_KEY_RELPATH as DEVICE_KEY_RELPATH, DEVICE_RECORD_RELPATH as DEVICE_RECORD_RELPATH,
@@ -447,9 +446,9 @@ __all__ = [
     'BOOTSTRAP_STEP_KINDS', 'BindAgentCommand', 'BindAgentConfigCommand', 'BlockAgentCommand', 'BlockingFailureAuthority', 'BootstrapStep',
     'CAPABILITY_ENTRY_POINTS', 'CREDENTIAL_ARTIFACT_LABEL', 'CREDENTIAL_VERSION', 'CallerIdentity', 'CapabilityRecord', 'CasbinOrgPolicy', 'ChildEnvironmentLaunch', 'CleanupRevokedAgentHomeCommand',
     'ClearRestoreDispositionCommand', 'CommitPermit', 'ConfigProjectionReceipt', 'ConfirmAgentLifecycleReceiptCommand', 'CreateAgentCommand',
-    'CreateTransferHostedAgentCommand', 'DEVICE_KEY_RELPATH', 'DEVICE_RECORD_RELPATH', 'DIFFERENT_ACCOUNT_REASON', 'DIRECTORY_DIR', 'DefaultClaudeCredentialCommand', 'DefaultClaudeCredentialCompleted', 'DestroyAgentCommand',
+    'DEVICE_KEY_RELPATH', 'DEVICE_RECORD_RELPATH', 'DIFFERENT_ACCOUNT_REASON', 'DIRECTORY_DIR', 'DefaultClaudeCredentialCommand', 'DefaultClaudeCredentialCompleted', 'DestroyAgentCommand',
     'DeviceRecord', 'DirectoryDevice', 'DirectoryStore', 'EXPECTED_IDENTITY_GENERATION_ENV', 'EnforcementError', 'FingerprintUnavailable', 'GRANTABLE_CAPABILITIES', 'GitAuthorUnresolvedError',
-    'GrantAgentCapabilityCommand', 'GrantAgentSecretCommand', 'GrantRecord', 'HOME_ACCOUNT_MIGRATION_GUIDE', 'HOSTED_BY_VALUES', 'HandoverNotice', 'HomeBinding', 'HomeOperationConflict', 'HomeOperationUnknown', 'HomePayloadFile',
+    'GrantAgentCapabilityCommand', 'GrantAgentSecretCommand', 'GrantRecord', 'HOME_ACCOUNT_MIGRATION_GUIDE', 'HandoverNotice', 'HomeBinding', 'HomeOperationConflict', 'HomeOperationUnknown', 'HomePayloadFile',
     'HomeRuntimePreparer', 'HttpTransport', 'IDENTITY_RESIDUE_FIELDS', 'INVITES_DIR', 'INVITE_SCHEME', 'IdentityAdmission', 'IdentityBegin', 'IdentityCredential', 'IdentityCredentialPort',
     'IdentityCredentialService', 'IdentityError', 'IdentityPublicState', 'IdentityRecordError', 'IdentitySnapshot', 'IdentityTransactionBusy', 'IdentityTransactionLock', 'IdentityWorkerError',
     'IdentityWorkerProtocolError', 'IdentityWorkerUnavailable', 'OnboardingSubject', 'InvalidAgentNameError', 'InviteError', 'InviteLink', 'LEAVES_DIR', 'LEGACY_BUSINESS_DATABASES', 'LEGACY_BUSINESS_TEXT_FILES', 'LEGACY_DEVICE_STATE_FILES', 'LEGACY_UNBOUND_REASON', 'LEGACY_USER_KEYS_DIR', 'LOGIN_ARTIFACT_LABELS', 'LOGIN_FILENAME', 'LOGIN_SETTINGS_FIELDS',

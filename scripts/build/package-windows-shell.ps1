@@ -414,15 +414,18 @@ function Invoke-SilentUninstall {
     }
 }
 
+function Invoke-InstallForVerification([System.IO.FileInfo]$Installer) {
+    $proc = Start-Process -FilePath $Installer.FullName -ArgumentList "/S /D=$INSTALL_DIR" -WindowStyle Hidden -Wait -PassThru
+    if ($proc.ExitCode -ne 0) {
+        throw "NSIS silent install failed (exit $($proc.ExitCode)): $($Installer.FullName)"
+    }
+}
+
 function Stage-VerifyBundle {
     $installer = Get-SingleFile (Join-Path $BUNDLE 'nsis') '*-setup.exe'
     Invoke-SilentUninstall
     New-Item -ItemType Directory -Path $INSTALL_DIR -Force | Out-Null
-
-    $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$INSTALL_DIR" -Wait -PassThru
-    if ($proc.ExitCode -ne 0) {
-        throw "NSIS silent install failed (exit $($proc.ExitCode)): $($installer.FullName)"
-    }
+    Invoke-InstallForVerification $installer
     $desktopExe = Join-Path $INSTALL_DIR 'mobe-desktop.exe'
     if (-not (Test-Path -LiteralPath $desktopExe -PathType Leaf)) {
         throw "missing installed binary: $desktopExe"
@@ -431,6 +434,16 @@ function Stage-VerifyBundle {
     $runtimeManifest = Join-Path $installedRuntime 'runtime-manifest.json'
     if (-not (Test-Path -LiteralPath $runtimeManifest -PathType Leaf)) {
         throw "missing installed runtime-manifest.json: $runtimeManifest"
+    }
+
+    $probe = 'Lib\site-packages\mobe\_gui\assets\previous-gui.js'
+    $previous = Join-Path $INSTALL_DIR 'mobe-previous-1'
+    Write-Utf8NoBom (Join-Path $installedRuntime $probe) 'previous'
+    Invoke-InstallForVerification $installer
+    if ((Test-Path -LiteralPath (Join-Path $installedRuntime $probe)) -or
+        (Test-Path -LiteralPath (Join-Path $previous 'python.exe')) -or
+        -not (Test-Path -LiteralPath (Join-Path $previous $probe) -PathType Leaf)) {
+        throw 'Overlay install failed to isolate the previous runtime or preserve untracked files'
     }
 
     $tempParent = Join-Path ([System.IO.Path]::GetTempPath()) ("hsv-" + [System.Guid]::NewGuid().ToString('N').Substring(0, 8))

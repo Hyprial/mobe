@@ -146,11 +146,8 @@
       一律不当作 owner 的授权。
 - [ ] 验证:`mobe user show <KEY>` 显示登记的人;需要时用
       `mobe adapter identities find <ADAPTER> --id <OPEN_ID>` 查看平台身份记录。
-- [ ] 飞书副本(可选):发给 `user:<owner>` 的消息默认只留在 GUI 与 CLI，不会同步到飞书。
-      需要飞书副本时，给这个 owner 单独建一个飞书 adapter(不要复用其他用途的 adapter)，
-      把本机用户 agent(`mobe-user`)的 cell 绑定到它和目标聊天，见
-      `docs/guides/migration-im-push-by-agent-binding.md` 第 4 节；
-      用 `mobe agent cell show mobe-user` 确认绑定。
+- [ ] 运行 `mobe message targets --kind user --json`，核对本机 `local-inbox` 条目的 `user:u.<sub>`。
+      如需飞书副本，按[推送指南](migration-im-push-by-agent-binding.md)核对平台回执。
 
 ## 6. 组织层:org-context 采信
 

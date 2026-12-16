@@ -58,7 +58,6 @@ class AgentLaunchInProgress(AgentError):
 _AGENT_COST_TYPES = (
     "LifecycleMutationRequest",
     "CreateAgentCommand",
-    "CreateTransferHostedAgentCommand",
     "UpdateAgentCommand",
     "SetHarnessArgsCommand",
     "RenameAgentCommand",
@@ -464,7 +463,6 @@ def _agent_projection(
         last_session_id=agent.last_session_id,
         last_active_at_ms=agent.last_active_at_ms,
         created_at_ms=agent.created_at_ms,
-        hosted_by=agent.hosted_by,
         display_name=agent.display_name,
         restore_disposition=(
             None

@@ -94,6 +94,8 @@ _GROUP_WHY = (
     "resolves to the owner and is never administered"
 )
 GROUP_NOT_A_TARGET = {
+    "conversations.group.create": "adds a conversation to a group; " + _GROUP_WHY,
+    "conversations.group.list": "lists conversations within a group; " + _GROUP_WHY,
     "conversations.create": "creates a group; " + _GROUP_WHY,
     "conversations.get": "reads a group; " + _GROUP_WHY,
     "conversations.members.add": "adds a group member; " + _GROUP_WHY,

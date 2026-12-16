@@ -64,6 +64,11 @@ from _upgrade_continuity import installation as _installation_impl  # noqa: E402
 from _upgrade_continuity import inbox as _inbox_impl  # noqa: E402
 from _upgrade_continuity import identity as _identity_impl  # noqa: E402
 from _upgrade_continuity import scenario as _scenario_impl  # noqa: E402
+from _runner_shared.wheel_channel import (  # noqa: E402
+    LoopbackWheelChannel as LoopbackWheelChannel,
+    build_wheel as build_wheel,
+    loopback_host as loopback_host,
+)
 
 from _diagnostic_text import clip, one_line
 from _daemon_runner import (
@@ -76,6 +81,7 @@ from _daemon_runner import (
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION as CHANNEL_PROTOCOL_VERSION
 
 ROOT = Path(__file__).resolve().parents[2]
+INSTALL_SCRIPT = ROOT / "install.sh"
 GIT_SOURCE = "ssh://git@git.internal.hyprial.com/HyprialOS/harness-bridge.git"
 OFFICIAL_GIT_SOURCE = "https://github.com/Hyprial/mobe.git"
 NODE_ID = "e2e-upgrade-continuity"
@@ -366,6 +372,39 @@ def push_upgrade(
 ) -> str:
     return _installation_impl.push_upgrade({'materialize_revision': materialize_revision, 'run': run, 'write_project_version': write_project_version}, seed, candidate_revision, new, env)
 
+
+def verify_post_cutover_wheel_track(
+    *,
+    uv: str,
+    seed: Path,
+    root: Path,
+    tool_dir: Path,
+    executable: Path,
+    env: dict[str, str],
+    new_version: str,
+    new_epoch: str,
+) -> dict[str, str]:
+    return _installation_impl.verify_post_cutover_wheel_track(
+        {
+            'INSTALL_SCRIPT': INSTALL_SCRIPT,
+            'LoopbackWheelChannel': LoopbackWheelChannel,
+            'build_wheel': build_wheel,
+            'loopback_host': loopback_host,
+            'mobe': mobe,
+            'ps': daemon_ps,
+            'run': run,
+            'sys': sys,
+        },
+        uv=uv,
+        seed=seed,
+        root=root,
+        tool_dir=tool_dir,
+        executable=executable,
+        env=env,
+        new_version=new_version,
+        new_epoch=new_epoch,
+    )
+
 def write_channels(home: Path) -> None:
     return _inbox_impl.write_channels({'ADAPTER_NAMES': ADAPTER_NAMES, 'SECRET_MARKER': SECRET_MARKER, 'json': json}, home)
 
@@ -555,6 +594,7 @@ def main() -> int:
         'verify_restart_identity': verify_restart_identity,
         'restart_blocked_by_isolation': restart_blocked_by_isolation,
         'verify_runner_restart': verify_runner_restart,
+        'verify_post_cutover_wheel_track': verify_post_cutover_wheel_track,
         'message_summary_args': message_summary_args,
         'message_send_command': message_send_command,
         'wait_for_adapters': wait_for_adapters,

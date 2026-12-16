@@ -199,7 +199,3 @@ uv run python contract/e2e/run-feishu-roundtrip.py
 MOBE_E2E_LARK_CHAT_ID=REPLACE_WITH_PRIVATE_CHAT_ID \
   uv run python contract/e2e/run-feishu-roundtrip.py
 ```
-
-## send-links 硬切：组织空间前置（WP8 返工 2-E，2026-10-15）
-
-agent→agent 段在硬切后需要同一组织空间；真实 Lark 用户/route 目标不受 link 约束。若场景含 agent→agent 段，前置需建 `group-` 空间并在发送后等 hold 放行。本条为前置说明；未在本轮实测。

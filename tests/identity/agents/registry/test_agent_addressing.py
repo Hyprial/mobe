@@ -18,7 +18,7 @@ from mobe.core.domain.cells.kinds.agent.addressing import (
 OWNER = "op"
 NODE = "node-1"
 FOO_ID = "a." + "c" * 26
-HOSTED_ID = "a." + "d" * 26
+FOREIGN_ID = "a." + "d" * 26
 
 
 @dataclass(frozen=True)
@@ -28,12 +28,11 @@ class Row:
     owner: str
     machine: str
     agent_id: str
-    hosted_by: str | None = None
 
 
 ROWS = (
     Row("foo", f"agent:{OWNER}:{NODE}:foo", OWNER, NODE, FOO_ID),
-    Row("guest", f"agent:alice:{NODE}:guest", "alice", NODE, HOSTED_ID, "transfer-receive"),
+    Row("guest", f"agent:alice:{NODE}:guest", "alice", NODE, FOREIGN_ID),
 )
 
 
@@ -58,18 +57,19 @@ def test_names_and_name_uris_resolve_as_before() -> None:
 def test_bare_ids_and_id_uris_resolve_to_the_record() -> None:
     assert _resolve(FOO_ID) == "foo"
     assert _resolve(f"agent:{OWNER}:{NODE}:{FOO_ID}") == "foo"
-    assert _resolve(f"agent:alice:{NODE}:{HOSTED_ID}") == "guest"
     assert _resolve("a." + "e" * 26) is None
     assert _resolve(f"agent:{OWNER}:{NODE}:{'a.' + 'e' * 26}") is None
 
 
 def test_an_id_under_the_wrong_owner_or_node_is_not_ours() -> None:
+    assert _resolve(FOREIGN_ID) is None
+    assert _resolve(f"agent:alice:{NODE}:{FOREIGN_ID}") is None
     assert _resolve(f"agent:alice:{NODE}:{FOO_ID}") is None
     assert _resolve(f"agent:{OWNER}:node-2:{FOO_ID}") is None
 
 
-def test_hosted_name_uri_still_requires_the_exact_stored_uri() -> None:
-    assert _resolve(f"agent:alice:{NODE}:guest") == "guest"
+def test_foreign_name_uri_never_resolves_locally() -> None:
+    assert _resolve(f"agent:alice:{NODE}:guest") is None
     assert _resolve(f"agent:mallory:{NODE}:guest") is None
 
 

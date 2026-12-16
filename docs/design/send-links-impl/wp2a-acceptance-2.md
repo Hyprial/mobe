@@ -1,5 +1,7 @@
 # WP2-A 第二次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 分支：`wp2/send-links`，worktree `/private/tmp/hf-wp2-send-links`，HEAD `3d41e7703`（返工 2：`a02b5c286` 测试、`7820af5cc` 修复、`3d41e7703` 证据）。
 - 上次验收：`0c7c9baa3`（wp2a-acceptance-1.md，REJECTED）。集成分支 `refactor/org-structure-constrain` 在 `290f64e3a`；`wp2b/send-links` 在 `1484449bd`。
 - 验收者：opus 角色。所有命令由验收者在本 worktree 用 `uv run`（worktree 自带 `.venv`）亲自执行。开工时 `git status` 干净。探针只放在 scratchpad，没有提交。

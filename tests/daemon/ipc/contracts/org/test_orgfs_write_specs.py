@@ -280,21 +280,7 @@ def test_orgfs_write_payload_matrix(
     assert (not errors) is accepted, (payload, errors)
 
 
-def test_export_declares_org_context_and_both_writes_declare_session_errors() -> None:
-    export_errors = {error.code: error for error in _spec("orgfs.export").errors}
-    org_context = export_errors[ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED]
-    assert org_context.data_schema is not None
-    assert not list(
-        Draft202012Validator(_plain(org_context.data_schema)).iter_errors(
-            {
-                "caller": "agent:owner:node:visitor",
-                "capability": "org-context",
-                "entryPoint": "orgfs.export",
-                "resource": "accepted",
-                "reason": "no grant",
-            }
-        )
-    )
+def test_import_and_export_keep_the_session_fence_errors() -> None:
     for name in ("orgfs.export", "orgfs.import"):
         codes = {error.code for error in _spec(name).errors}
         assert {
@@ -302,8 +288,7 @@ def test_export_declares_org_context_and_both_writes_declare_session_errors() ->
             ipc_errors.SESSION_SUPERSEDED,
         } <= codes, name
 
-    import_codes = {error.code for error in _spec("orgfs.import").errors}
-    assert ipc_errors.ORG_CONTEXT_NOT_AUTHORIZED not in import_codes
+        assert "ORG_CONTEXT_NOT_AUTHORIZED" not in codes
 
 
 def test_mcp_session_envelope_reaches_the_write_bridge_unchanged() -> None:

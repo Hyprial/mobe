@@ -1,9 +1,9 @@
-"""Conversation unread state, group title and direct lookup (GUI rework C, declared only).
+"""Group read positions. Group title and direct lookup remain declared only.
 
 Decision notes (C-methods §2.2, decisions D02, owner #2, P1 R5/R7/R10, 2026-12-08):
 
-- Read state is one record per person and message.  ``conversations.read.mark``
-  and ``feed.read`` write the same record (D02), so a comment or recap read in
+- Read state is a watermark per viewer and conversation.  ``conversations.read.mark``
+  and ``feed.blocks.read`` write the same record (D02), so a comment or recap read in
   the feed is read in its conversation too.
 - ``conversations.unread.list`` leaves ``conversations.list`` unchanged: the
   GUI asks for the counts of the heads it shows.  Ids the caller cannot read
@@ -19,10 +19,13 @@ Decision notes (C-methods §2.2, decisions D02, owner #2, P1 R5/R7/R10, 2026-12-
 
 from __future__ import annotations
 
-from mobe.kernel import ipc_errors
+from functools import partial
+
+from mobe.kernel import ipc_errors, is_group_id_segment
 
 from ...daemon.declared import (
     COUNT,
+    DeclaredOnly,
     IDEMPOTENCY_KEY,
     OPERATION_ID,
     REPLAYED,
@@ -70,7 +73,7 @@ UNREAD = obj(
     preview=nullable(PREVIEW),
 )
 NOT_IN_CONVERSATION = domain_error(
-    "MESSAGE_NOT_IN_CONVERSATION", "the message does not belong to this conversation",
+    ipc_errors.MESSAGE_NOT_IN_CONVERSATION, "the message does not belong to this conversation",
     conversationId=STRING, messageId=STRING,
 )
 NOT_AUTHORIZED = domain_error(
@@ -85,7 +88,8 @@ UNREAD_LIST_SPEC = _spec(
     "conversations.unread.list",
     _params(
         "conversationIds",
-        conversationIds={"type": "array", "items": CONVERSATION_ID, "minItems": 1, "maxItems": 200},
+        conversationIds={"description": "Group conversations only. Omit for all groups. Direct ids are unsupported.",
+                         "type": "array", "items": CONVERSATION_ID, "minItems": 1, "maxItems": 200},
     ),
     obj(items={"type": "array", "items": UNREAD}),
 )
@@ -112,6 +116,19 @@ FIND_SPEC = _spec(
 )
 
 SPECS = (UNREAD_LIST_SPEC, READ_MARK_SPEC, TITLE_SET_SPEC, FIND_SPEC)
-BINDINGS = declared_bindings(*SPECS)
+
+
+def _group_read(method, app, params, *, trusted_message_origin=None):
+    ids = [params["conversationId"]] if "conversationId" in params else params.get("conversationIds", ())
+    if any(not is_group_id_segment(cid) for cid in ids):
+        return DeclaredOnly(method)(app, params, trusted_message_origin=trusted_message_origin)
+    return app._ipc_group_request(method, dict(params), _trusted_message_origin=trusted_message_origin)
+
+
+BINDINGS = (
+    (UNREAD_LIST_SPEC, partial(_group_read, UNREAD_LIST_SPEC.name)),
+    (READ_MARK_SPEC, partial(_group_read, READ_MARK_SPEC.name)),
+    *declared_bindings(TITLE_SET_SPEC, FIND_SPEC),
+)
 
 __all__ = ["BINDINGS", "SPECS"]

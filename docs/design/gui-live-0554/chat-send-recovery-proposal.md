@@ -1,5 +1,7 @@
 # Chat C1 发送操作键查询设计（待复审）
 
+> **状态**　[Node GUI host 和 npm start](../../reference/decisions.md#d-node-host)。旧宿主与启动方式已被取代，操作以当前会话契约为准。
+
 状态：原设计头 `1cac106467473e26adff0cc21a316d4929cc8e50` 获设计 REWORK。本稿补齐协议和验收边界，仍须独立复审；未获 PASS 前不登记、生成客户端或启用发送。基线已 merge-forward 至 `intg/gui-live-0554@524ee9685c160b5e90d20db2a599668ea9c7c96b`，前移未改变 Chat send/lookup 权威。公共 legacy 顶层未知参数兼容 B 仍 OPEN。
 
 ## 现有事实与范围
