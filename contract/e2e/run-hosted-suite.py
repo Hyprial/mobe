@@ -20,6 +20,10 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from contract.e2e._mobe_resolution import venv_site_packages, worktree_python  # noqa: E402
+
 BOOTSTRAP_MODULES = ("cli.runtime.entry", "core.app.application", "core.domain.cells.kinds.agent.registry")
 PRE_CORE_BOOTSTRAP_MODULES = ("shell.impl.cli.runtime.entry", "daemon.impl.application", "identity.impl.agents.registry")
 LEGACY_BOOTSTRAP_MODULES = ("cli", "daemon.application", "daemon.owner_migration", "agents.registry")
@@ -171,14 +175,14 @@ print(json.dumps({
 def precompile_targets(tree):
     """The trees whose first import would otherwise compile inside a readiness budget."""
     root = tree.resolve()
-    targets = [tree / "src", *sorted((tree / ".venv").glob("lib/python*/site-packages"))]
+    targets = [tree / "src", *venv_site_packages(tree / ".venv")]
     return [target for target in targets if target.is_dir() and target.resolve().is_relative_to(root)]
 
 
 def pyc_census(tree):
     """Counts .py/.pyc under src, site-packages and lark_oapi, for the evidence record."""
     census = {}
-    sites = sorted((tree / ".venv").glob("lib/python*/site-packages"))
+    sites = venv_site_packages(tree / ".venv")
     for key, roots in (("src", [tree / "src"]), ("site", sites), ("larkOapi", [s / "lark_oapi" for s in sites])):
         census[key] = {suffix: sum(1 for root in roots if root.is_dir() for _ in root.rglob("*." + suffix))
                        for suffix in ("py", "pyc")}
@@ -264,10 +268,10 @@ def daemon_env(tree, scratch):
 
 def import_probe(tree):
     """Imports BOOTSTRAP's modules in a fresh interpreter with the daemon's env."""
-    scratch = Path(tempfile.mkdtemp(prefix="at04-warm-", dir="/tmp")).resolve()
+    scratch = Path(tempfile.mkdtemp(prefix="at04-warm-")).resolve()
     try:
         env = daemon_env(tree, scratch)
-        ran = run_bounded([str(tree / ".venv/bin/python"), "-c", IMPORT_PROBE, str(tree), *bootstrap_modules(tree)],
+        ran = run_bounded([str(worktree_python(tree)), "-c", IMPORT_PROBE, str(tree), *bootstrap_modules(tree)],
                           env, tree, PROBE_TIMEOUT)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -301,7 +305,7 @@ def warm_tree(tree):
     are recorded and never change a scenario verdict -- except an unconfirmed reap
     (``infraAbort``), after which nothing else may run on this host.
     """
-    report = {"tree": str(tree), "python": str(tree / ".venv/bin/python")}
+    report = {"tree": str(tree), "python": str(worktree_python(tree))}
     try:
         report["before"] = pyc_census(tree)
         targets = precompile_targets(tree)
@@ -311,7 +315,7 @@ def warm_tree(tree):
         else:
             # A clean env: an inherited PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE would write
             # bytecode the daemon (clean env too) never reads.
-            compiled = run_bounded([str(tree / ".venv/bin/python"), "-m", "compileall", "-q", "-j", "0",
+            compiled = run_bounded([str(worktree_python(tree)), "-m", "compileall", "-q", "-j", "0",
                                     *map(str, targets)],
                                    {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"}, tree,
                                    COMPILE_TIMEOUT)
@@ -686,7 +690,7 @@ def main():
         try:
             report = json.loads((args.evidence / f"{name}.stdout").read_text())
             root = Path(report["root"]).resolve()
-            assert root.parent == Path("/tmp").resolve() and root.name.startswith("at01-e2e-")
+            assert root.parent == Path(tempfile.gettempdir()).resolve() and root.name.startswith("at01-e2e-")
             shutil.copytree(root, args.evidence / name, symlinks=True)
             row.update(result=report["result"], sourceRoot=str(root))
         except Exception as error:

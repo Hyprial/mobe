@@ -21,7 +21,10 @@ import json
 import os
 import shutil
 import subprocess
+import sysconfig
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 # Defined here rather than imported from _daemon_runner: that module imports THIS one, so the dependency
 # must not run the other way.  Same expression against the same layout (contract/e2e/ -> repository root).
@@ -90,6 +93,26 @@ def _tree_head(src_dir: Path | None) -> str | None:
     return completed.stdout.strip() or None
 
 
+def _venv_script(venv: Path, name: str) -> Path:
+    scripts = sysconfig.get_path("scripts", "venv", vars={"base": str(venv)})
+    suffix = sysconfig.get_config_var("EXE") or ""
+    return Path(scripts) / (name + suffix)
+
+
+def worktree_python(tree: Path) -> Path:
+    return _venv_script(tree.resolve() / ".venv", "python")
+
+
+def venv_site_packages(venv: Path) -> list[Path]:
+    """Find the target venv's package directories even if it uses another Python minor."""
+    variables = {"base": str(venv), "platbase": str(venv), "py_version_short": "*"}
+    patterns = {
+        Path(sysconfig.get_path(kind, "venv", vars=variables)).relative_to(venv)
+        for kind in ("purelib", "platlib")
+    }
+    return sorted({path for pattern in patterns for path in venv.glob(str(pattern)) if path.is_dir()})
+
+
 def _installed_source_tree(executable: Path) -> tuple[Path | None, str]:
     """Which tree ``executable``'s mobe package was installed from, and how known.
 
@@ -109,7 +132,7 @@ def _installed_source_tree(executable: Path) -> tuple[Path | None, str]:
     """
 
     venv = executable.parent.parent
-    site_packages = sorted(venv.glob("lib/python*/site-packages"))
+    site_packages = venv_site_packages(venv)
     if not site_packages:
         return None, f"no site-packages under {venv}"
     # The project version is rewritten in-place by ``_bump_disposable_version``
@@ -139,9 +162,15 @@ def _installed_source_tree(executable: Path) -> tuple[Path | None, str]:
             f"{record} records a non-editable install from {url}; its tree's "
             "HEAD would not describe the code being executed"
         )
-    tree = Path(url[len("file://") :])
-    if not tree.is_dir():
-        return None, f"{record} names {tree}, which is not a directory"
+    try:
+        location = urlsplit(url)
+        if location.netloc or location.query or location.fragment:
+            return None, f"{record} does not name a local directory (url={url!r})"
+        tree = Path(url2pathname(location.path))
+        if not tree.is_absolute() or tree.drive.startswith("\\\\") or not tree.is_dir():
+            return None, f"{record} names {tree}, which is not a local absolute directory"
+    except (OSError, ValueError):
+        return None, f"{record} does not name a local directory (url={url!r})"
     return tree, f"editable install recorded by {record}"
 
 
@@ -163,7 +192,8 @@ def resolve_mobe() -> MOBEResolution:
     candidates: list[tuple[Path, str]] = []
     if configured:
         candidates.append((Path(configured), "MOBE_BIN"))
-    candidates.append((ROOT / ".venv" / "bin" / "mobe", "tree .venv"))
+    worktree_launcher = _venv_script(ROOT / ".venv", "mobe")
+    candidates.append((worktree_launcher, "tree .venv"))
     for candidate, source in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             resolved = candidate.resolve()
@@ -179,7 +209,7 @@ def resolve_mobe() -> MOBEResolution:
     raise AssertionError(
         "mobe executable not found. Candidates tried, in order: "
         f"$MOBE_BIN ({configured or 'unset'}), "
-        f"{ROOT / '.venv' / 'bin' / 'mobe'}. "
+        f"{worktree_launcher}. "
         "PATH is deliberately NOT a candidate: it resolves to the installed "
         f"build ({located or 'none on PATH'}), which is not the tree under "
         "test. Create the tree's .venv, or set MOBE_BIN explicitly."

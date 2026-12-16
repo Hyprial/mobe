@@ -29,33 +29,14 @@ from pathlib import Path
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION
+from tests.daemon.harnesses.pi.connections.support import sdk_root
 
 PI_DAEMON_IPC = PI_MOBE_EXTENSION.with_name("pi_daemon_ipc.ts")
 PI_LOCAL_IPC = PI_MOBE_EXTENSION.with_name("pi_local_ipc.ts")
 BATCH_TEXT = "[Harness Network inbox batch cursor=pi-bridge]\nBYTE-EXACT-秘密"
 
 NODE = shutil.which("node")
-
-
-def _pi_package_root() -> Path | None:
-    pi = shutil.which("pi")
-    if pi is None:
-        return None
-    candidate = Path(pi).resolve()
-    for parent in (candidate, *candidate.parents):
-        manifest = parent / "package.json"
-        if not manifest.is_file():
-            continue
-        try:
-            name = json.loads(manifest.read_text(encoding="utf-8")).get("name")
-        except json.JSONDecodeError:
-            continue
-        if name == "@earendil-works/pi-coding-agent":
-            return parent
-    return None
-
-
-PI_ROOT = _pi_package_root()
+PI_ROOT = sdk_root(required=False)
 TYPEBOX = PI_ROOT / "node_modules" / "typebox" if PI_ROOT else None
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or TYPEBOX is None or not TYPEBOX.is_dir()):

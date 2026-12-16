@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import sysconfig
 import time
 from typing import Any
 
@@ -71,6 +72,31 @@ def _pyc(source: Path) -> Path:
 
 
 # ---------- targets and census ----------
+
+def test_hosted_preparation_uses_windows_venv_layout(tmp_path, monkeypatch):
+    suite = _load_suite()
+    registry = _load(INVITE, "hosted_registry_windows_layout")
+    tree = tmp_path / "worktree"
+    monkeypatch.setattr(registry, "ROOT", tree)
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "unrelated"))
+    monkeypatch.setitem(sysconfig._INSTALL_SCHEMES, "venv", sysconfig._INSTALL_SCHEMES["nt_venv"])
+    monkeypatch.setitem(sysconfig.get_config_vars(), "EXE", ".exe")
+    venv = tree / ".venv"
+    interpreter = venv / "Scripts" / "python.exe"
+    interpreter.parent.mkdir(parents=True)
+    interpreter.touch(mode=0o755)
+    site_packages = venv / "Lib" / "site-packages"
+    site_packages.mkdir(parents=True)
+    (site_packages / "sample_dep.py").write_text("VALUE = 1\n")
+    scratch = tmp_path / "scenario"
+    scratch.mkdir()
+
+    scenario = registry.Scenario(scratch, tmp_path / "no-production.sock")
+
+    assert Path(scenario.python) == interpreter
+    assert suite.precompile_targets(tree) == [site_packages]
+    assert suite.pyc_census(tree)["site"] == {"py": 1, "pyc": 0}
+
 
 def test_targets_cover_src_and_site_packages(tmp_path: Path) -> None:
     suite = _load_suite()
