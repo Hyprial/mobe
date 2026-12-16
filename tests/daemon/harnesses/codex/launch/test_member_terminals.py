@@ -7,7 +7,8 @@ from mobe.core.edge.adapters.harness.codex.interface import (
     CodexInteractiveResumePending, connect_codex_member, prepare_codex_terminals,
 )
 from mobe.core.edge.adapters.harness.codex.process import CodexAppServerRpcError
-from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported
+from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported, link_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def prepare(root, *, resume=None, args=(), channel=None):
@@ -80,11 +81,14 @@ def test_public_or_redirected_generation_directory_is_refused(tmp_path):
     private = tmp_path / 'private'
     private.mkdir(mode=0o700)
     link = tmp_path / 'link'
-    link.symlink_to(private)
-    for unsafe in (link, tmp_path):
-        tmp_path.chmod(0o755)
-        with pytest.raises((PrivateAccessUnsupported, ValueError)):
-            prepare(unsafe)
+    link_directory(private, link)
+    with pytest.raises((PrivateAccessUnsupported, ValueError)):
+        prepare(link)
+    public = tmp_path / "public"
+    public.mkdir(mode=0o700)
+    make_nonprivate(public)
+    with pytest.raises((PrivateAccessUnsupported, ValueError)):
+        prepare(public)
 
 
 def test_existing_generation_never_spawns_or_unlinks(tmp_path, monkeypatch):

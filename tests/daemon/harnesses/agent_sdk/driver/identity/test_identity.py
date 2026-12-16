@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import os
 import sys
 from pathlib import Path
 import pytest
 import mobe.core.edge.adapters.harness.agent_sdk as agent_sdk_module
 from mobe.core.runtime.agent.home.environment import CompleteChildEnvironment
 from mobe.core.domain.cells.kinds.agent.runtime.context import resolve_agent_runtime_context
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, harden_private_path, posix_metadata_enforced
+from tests.support.windows_suite.private_paths import make_nonprivate
 from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, ClaudeAgentSdkProcess, IsolatedAgentSdkClient, create_claude_sdk_client
 from mobe.core.edge.adapters.harness.claude.runtime import ClaudeRuntimeError, prepare_claude_runtime_context, validate_claude_auth_environment
 from mobe.kernel import ipc_errors
@@ -248,7 +248,7 @@ def test_claude_runtime_rejects_file_and_explicit_auth_conflict(
     try:
         credentials = context.roots.native_root / ".credentials.json"
         credentials.write_text("P23_AUTH_SENTINEL_NOT_A_SECRET\n", encoding="utf-8")
-        os.chmod(credentials, 0o600)
+        harden_private_path(credentials, mode=0o600)
         environment = launch.environment.for_exec()
         environment["ANTHROPIC_API_KEY"] = "P23_API_SENTINEL_NOT_A_SECRET"
         conflicting = dataclasses.replace(
@@ -311,7 +311,7 @@ def test_claude_runtime_treats_shared_oauth_token_as_explicit_auth(
     try:
         credentials = context.roots.native_root / ".credentials.json"
         credentials.write_text("fake-native-credential\n", encoding="utf-8")
-        os.chmod(credentials, 0o600)
+        harden_private_path(credentials, mode=0o600)
         environment = launch.environment.for_exec()
         environment.pop("ANTHROPIC_API_KEY", None)
         environment["CLAUDE_CODE_OAUTH_TOKEN"] = token
@@ -417,7 +417,7 @@ def test_claude_runtime_rejects_missing_p2_credential(tmp_path: Path) -> None:
 
     credentials = native_root / ".credentials.json"
     credentials.touch()
-    os.chmod(credentials, 0o600)
+    harden_private_path(credentials, mode=0o600)
     with pytest.raises(ClaudeRuntimeError) as empty:
         validate_claude_auth_environment(native_root, {})
     assert empty.value.code == ipc_errors.HARNESS_CREDENTIAL_MISSING
@@ -430,7 +430,7 @@ def test_claude_runtime_accepts_each_supported_credential_source(
     native_root.mkdir()
     credentials = native_root / ".credentials.json"
     credentials.write_text("P23_FILE_SENTINEL_NOT_A_SECRET\n", encoding="utf-8")
-    os.chmod(credentials, 0o600)
+    harden_private_path(credentials, mode=0o600)
 
     validate_claude_auth_environment(native_root, {})
 
@@ -448,9 +448,10 @@ def test_claude_runtime_preserves_credential_shape_rejections(
     native_root.mkdir()
     credentials = native_root / ".credentials.json"
     credentials.write_text("P23_FILE_SENTINEL_NOT_A_SECRET\n", encoding="utf-8")
-    os.chmod(credentials, 0o644)
+    make_nonprivate(credentials)
+    reason = "mode must be 0600" if posix_metadata_enforced() else "unsafe-acl"
 
-    with pytest.raises(ClaudeRuntimeError, match="mode must be 0600") as wrong_mode:
+    with pytest.raises(ClaudeRuntimeError, match=reason) as wrong_mode:
         validate_claude_auth_environment(native_root, {})
     assert wrong_mode.value.code is None
 
