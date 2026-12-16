@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import sqlite3
-import stat
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.domain.cells.kinds.agent.secret_store import store as store_module
+
+from mobe.kernel import harden_private_path, inspect_private_file, secure_private_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 from mobe.identity import (
     AgentSecretStore,
     FingerprintUnavailable,
@@ -145,8 +150,8 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     )
 
     assert store.path == agent_home / "secrets.sqlite"
-    assert stat.S_IMODE(agent_home.stat().st_mode) == 0o700
-    assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
+    secure_private_directory(agent_home, mode=0o700)
+    inspect_private_file(store.path, mode=0o600)
     assert stored.fingerprint == hashlib.sha256(value.encode()).hexdigest()[:16]
     assert _database_rows(store.path, "secrets") == [
         ("forgejo", "FORGEJO_TOKEN", value, stored.fingerprint, 101)
@@ -220,6 +225,35 @@ def test_acceptance_1_set_stores_value_but_never_puts_it_in_events(
     assert triggers == {"secret_events_no_update", "secret_events_no_delete"}
 
 
+def test_fingerprint_key_round_trips_binary_bytes_without_text_conversion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, store = _store(tmp_path)
+    key = b"\n\r\n\x1a" * 8
+    text_descriptors = set()
+
+    def descriptor(path, flags, *args, **kwargs):
+        fd = os.open(path, flags, *args, **kwargs)
+        if Path(path) == store.key_path and not flags & binary:
+            text_descriptors.add(fd)
+        return fd
+
+    def write(fd, data):
+        if fd not in text_descriptors:
+            return os.write(fd, data)
+        os.write(fd, bytes(data).replace(b"\n", b"\r\n"))
+        return len(data)
+
+    binary = getattr(os, "O_BINARY", 1 << 29)
+    monkeypatch.setattr(store_module, "secrets", SimpleNamespace(token_bytes=lambda size: key[:size]))
+    monkeypatch.setattr(store_module, "os", SimpleNamespace(**(vars(os) | {
+        "open": descriptor, "write": write, "O_BINARY": binary,
+    })))
+    store.set(service="door", field="DOOR_PIN", value="test", actor="user:test", via="cli", at_ms=1)
+    assert store.key_path.read_bytes() == key
+    assert AgentSecretStore(store.agent_home, read_only=True).fingerprint_available
+
+
 def test_a3_low_entropy_fingerprint_uses_private_hmac_key(tmp_path: Path) -> None:
     agent_home, store = _store(tmp_path)
     value = "9182"
@@ -236,7 +270,7 @@ def test_a3_low_entropy_fingerprint_uses_private_hmac_key(tmp_path: Path) -> Non
     key_path = agent_home / ".secret-hmac-key"
     key = key_path.read_bytes()
     assert len(key) == 32
-    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    inspect_private_file(key_path, mode=0o600)
     assert stored.fingerprint == "hmac16:" + hmac.new(
         key, value.encode("utf-8"), hashlib.sha256
     ).hexdigest()[:16]
@@ -308,7 +342,7 @@ def test_a3_missing_or_invalid_key_refuses_value_write_without_a_row(
     ]
 
     key_path.write_bytes(b"x" * 32)
-    key_path.chmod(0o644)
+    make_nonprivate(key_path)
     with pytest.raises(FingerprintUnavailable, match="fingerprint_unavailable"):
         store.rotate(
             service="door",
@@ -393,7 +427,7 @@ def test_a4_legacy_store_bootstraps_one_key_event_then_requires_key(
 
     replacement = b"x" * 32
     store.key_path.write_bytes(replacement)
-    store.key_path.chmod(0o600)
+    harden_private_path(store.key_path, mode=0o600)
     with pytest.raises(
         FingerprintUnavailable, match=r"fingerprint_unavailable\{key_mismatch\}"
     ):
