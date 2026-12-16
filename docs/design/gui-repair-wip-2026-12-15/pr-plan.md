@@ -1,8 +1,8 @@
-# 分卡与 PR 排期
+# 分卡与 PR 记录
 
 [统筹与根因调查规则](README.md) · [原操作及复测](../../notes/gui-repair-2026-12-15/README.md)
 
-[首批复现与验证](../../notes/gui-repair-2026-12-15/first-batch.md) · [合并交接](#交给主协调者合入-dev)
+[首批复现与验证](../../notes/gui-repair-2026-12-15/first-batch.md) · [逐卡合入与审查记录](../../notes/gui-repair-2026-12-15/first-batch.md#pr-audit) · [合并交接](#交给主协调者合入-dev)
 
 ## 取卡顺序
 
@@ -15,7 +15,7 @@
 | 卡 | 优先级与交付目标 | #891 操作 | 前置卡 | 计划分支 | 进度 / 实际 PR |
 | --- | --- | --- | --- | --- | --- |
 | [GUI17](#gui17) | P0 · 把跨机 Agent 回信送回提问人 | [C07.2](../../notes/gui-repair-2026-12-15/README.md#op-c07-2)、[C08.2](../../notes/gui-repair-2026-12-15/README.md#op-c08-2)、[C09.2](../../notes/gui-repair-2026-12-15/README.md#op-c09-2) | 无 | `intg/gui-agent-return` | #969 合入 `d5057d910`。双机五组问答及合后 762 项通过，旧包互通 2 项跳过。dev CI 49632705687 首次分片 4 命中 KP-199，重跑该分片通过，已归档。 |
-| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | GUI43 | `feat/gui-user-direct` | 页面卡住由 #970 修正，合入 `a2c1c4746`。两台测试机在同一组织双向实发，重启后两端原文、作者与消息号一致。联系人重开有时缺输入框，反向消息已收仍在重试。C01.1 待正式组合复验。 |
+| [GUI18](#gui18) | P0 · 从组织名册给另一位用户发私信 | [C01.1](../../notes/gui-repair-2026-12-15/README.md#op-c01-1) | GUI43 | `feat/gui-user-direct` | #970 修复持续加载，合入 `a2c1c4746`。在 #1008 合入的 `c59869c9e` 上，所有者能打开私聊，另一端的名册缺少 `uidRef`，点击仍无法输入。C01.1 失败，见 [KP-463 双机实测](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev)。 |
 | [GUI19](#gui19) | P0 · 按所属 Agent 解析和启动指定成员 | [A13.1](../../notes/gui-repair-2026-12-15/README.md#op-a13-1) | 无 | `fix/agent-member-start` | 已归档 · #905 合入 `519241ab1`，两端 CLI 复验和 dev CI 通过 |
 | [GUI20](#gui20) | P0 · 按显式选择启动并核实模型写入 | [A02.1](../../notes/gui-repair-2026-12-15/README.md#op-a02-1)、[A03.2](../../notes/gui-repair-2026-12-15/README.md#op-a03-2) | GUI19 | `fix/gui-agent-launch` | 已归档 · #938 合入 `7c7b43cda`，合后 398 过、浏览器、真实 Pi 和 dev CI 通过 |
 | [GUI21](#gui21) | P0 · 让入口成员变更可见且可发布 | [A11.1](../../notes/gui-repair-2026-12-15/README.md#op-a11-1)、[A12.2](../../notes/gui-repair-2026-12-15/README.md#op-a12-2) | 无 | `fix/gui-cell-entry-diff` | 已归档 · #907 合入 `164ea4f29`，两种宽度实测、dev CI 与 Windows 冒烟通过 |
@@ -40,8 +40,8 @@
 | [GUI40](#gui40) | P0 · 恢复失败要记到实际成员 | GUI38 的失败对照发现 | 无 | `fix/member-failure-persistence` | #984 已合入 `ee91d6000`。分支 CI 49679563656 和独审通过，分片 1 发现的停止记录误删已修。合入后 227 过，跨机重启与实际成员告警复验通过。同名替换另列 GUI42。 合后 CI 49687586549 分片 2 重跑通过。 |
 | [GUI41](#gui41) | P0 · 恢复失败成员仍对外显示在线 | GUI40 的两节点复验发现 | GUI38 | `fix/retire-failed-member-route` | #985 已合入 `355821083`，独审与分支 CI 通过。分片 4 漏登记告警已补。合入后定向 658 过、1 项不适用。Mac 上实际恢复 1 成功、1 失败，Linux 连读两次均只列本体和健康成员。合后 CI 49682827093 分片 1 重跑通过。 |
 | [GUI42](#gui42) | P0 · 旧告警不得指向新成员 | GUI40 的告警复验发现 | GUI40 | `fix/late-failure-alarm` | #986 合入 `619990d6f`。同名替换等 12 红转绿，独审、分支与 dev CI 49696625612 通过。合后 538 过，两次双节点试验均命中正确指引。 |
-| [GUI43](#gui43) | P0 · 两位用户站内私信与共享历史 | GUI18 的 C01.1 | 无 | `feat/user-direct-conversation` | 撤回重复方案。#989 在 `c0319673b` 留存对照证据，已留言并关闭。改验 #999、#1003、#1006、#1008、#1013、#1014，#1016 补 #1006 的结构登记。回执、目录和转发恢复分别核验。 |
-| [GUI44](#gui44) | P0 · 转发进程卡住后能自动恢复 | GUI18 复验发现的 KP-160，另计 | 无 | `fix/forwarding-busy-restart` | #1022 `462a0cdfc`。满队列关停、超时和重复关闭 4 红转绿，835 项通过。冻结真实 v8 侧车 180 秒后第一次重启即恢复。见[故障复现](../../notes/gui-repair-2026-12-15/first-batch.md#kp160)。 |
+| [GUI43](#gui43) | P0 · 两位用户站内私信与共享历史 | GUI18 的 C01.1 | 无 | `feat/user-direct-conversation` | #989 在 `c0319673b` 留存对照，已留言关闭。#999、#1003、#1006、#1016、#1014、#1013、#1008 均已合入。双方各读回 6 条历史，回程仍为 `pending`。与 GUI18 共用 [C01.1 失败记录](../../notes/gui-repair-2026-12-15/first-batch.md#dm-dev)，不重复计数。 |
+| [GUI44](#gui44) | P0 · 转发进程卡住后能自动恢复 | GUI18 复验发现的 KP-160，另计 | 无 | `fix/forwarding-busy-restart` | #1022 `462a0cdfc` 合入 `13ef071bb`。满队列关停、超时和重复关闭 4 项先失败后通过，分支 835 项通过。合入后 67 项通过，真实 v8 侧车停顿 180 秒后第一次重启即恢复。见 [KP-160 复验](../../notes/gui-repair-2026-12-15/first-batch.md#post-1022)。 |
 
 ## 各批交付要求
 
