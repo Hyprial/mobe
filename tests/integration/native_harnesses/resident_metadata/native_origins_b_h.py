@@ -412,6 +412,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/direct_users/__init__.py": ("resident", ("new-module: project verified user identifiers onto current organization seats",)),
     "core/app/application/messaging/direct_users/peer.py": ("resident", ("new-module: deliver sealed messages and authenticate receipts for current user devices",)),
     "core/app/application/messaging/inbox_surface/groups/remote/__init__.py": ("resident", ("new-module: organization-bound group exchange",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/admission.py": ("resident", ("new-module: check scoped group applications before admission",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/authority.py": ("resident", ("new-module: serialize verified group application decisions",)),
     "core/app/application/messaging/inbox_surface/groups/remote/channel.py": ("resident", ("new-module: authenticated group frames and receipts",)),
     "core/app/application/messaging/inbox_surface/groups/remote/exchange.py": ("resident", ("new-module: project root groups and verify return posts",)),
     "core/app/application/messaging/inbox_surface/groups/remote/seats.py": ("resident", ("new-module: resolve group members against organization seats",)),

@@ -8,6 +8,7 @@
  *   cross-owner refusal alert markup, and separate ordinary-member application vs manager approval buttons.
  */
 import './panels.css';
+import { ReviewApplications } from '../admission/Admission';
 import { useId } from 'react';
 import { MemberSelection } from '../members/MemberSelection';
 import { Avatar } from '../../../../components/avatar';
@@ -120,6 +121,7 @@ export function GroupPanel({ model, actions }: Props) {
                 {row.publishError && <p className="chat-panel__controls" role="alert">{row.publishError}</p>}
               </li>)}
             </ul>
+            {actions.review && <ReviewApplications key={model.id} root={model.id} review={actions.review} />}
             {(actions.onAdd || actions.onReviewApplications || actions.onApplyAgent) && (
               <div className="chat-panel__role-actions">
                 {actions.onAdd && <Button variant="secondary" onClick={actions.onAdd}>＋ 添加成员</Button>}

@@ -344,6 +344,10 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
 def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.members.add``: the owner adds an agent; a current member is a no-op."""
 
+    if str(params.get("member", "")).startswith("application:"):
+        from .remote import authority
+
+        return authority.execute(app, params, trusted_origin)
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)

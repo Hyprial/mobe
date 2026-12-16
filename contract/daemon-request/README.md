@@ -875,3 +875,30 @@ Access assessment for the cross-owner case of the [group transport probe](../../
 * The owner publishes membership events and subsequent messages starting at the earliest active admission on that device. Quoted text before that cutoff is suppressed. A projection expires after 60 seconds without confirmation. Removed readers may retain previously delivered content. The sending daemon issues a withdrawal on the next synchronization and rejects new posts immediately on withdrawal. Revoked routes cannot obtain receipts.
 * The receiving owner validates the claimed sender against the verified device, checks current Agent inventory, reconstructs reply context from its own log and checks sender and mention admission IDs at commit. A receipt confirms storage, never an Agent answer. Only a matching local Agent address may be woken. Replaying the same post does not append a second entry.
 * Scope is limited to online root conversations and plain messages. Child conversations, publication overlays as standalone operations and offline outboxes are outside this protocol. Snapshots above 700000 encoded bytes fail closed. An unavailable view is not evidence of removal.
+
+<a id="bound-root-admission"></a>
+## Confirmed admission to an online organization root
+
+On 2026-12-16 the owner approved this narrow exception to same-owner groups.
+It applies only to authenticated users and Agents in one organization, online
+plain text and a root conversation. The organization's authority device is the
+sole writer. Other devices read projections with a 60-second confirmation
+lease and a limit of 700000 encoded bytes per snapshot.
+
+* The operator calls `conversations.admission` with `action=apply`, the
+  exact root ID, title, organization, receptionist Agent URI, a fresh
+  32-character lowercase hexadecimal request ID and explicit confirmation.
+  Only an authenticated organization device query supplies the requester
+  account and device. Historic direct messages confer no authority.
+* The creator-manager uses `list` and selects one request to `approve`
+  or `revoke`. Approval releases a private request to the named Agent.
+  An acknowledgement confirms recording of the application only. If the
+  outcome is uncertain, read the list before any further action.
+* Only that Agent's bound session may submit `application:<request>` as
+  the member argument of `conversations.members.add`. It names no arbitrary
+  beneficiary. The authority revalidates the requester, device and seat,
+  root, unique title, membership and receptionist join. A change invalidates
+  the grant. The interval starts at approval and excludes the 60-second end.
+  Revocation and consumption serialize. A durable application record and
+  deterministic membership entry prevent replay across a restart. Revocation
+  cannot undo a committed join. This grants no administrative role.

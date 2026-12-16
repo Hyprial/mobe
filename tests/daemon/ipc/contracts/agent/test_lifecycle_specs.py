@@ -942,6 +942,7 @@ def test_http_exposure_is_explicit() -> None:
         "conversations.list",
         "conversations.create",
         "conversations.get",
+        "conversations.admission",
         "conversations.members.add",
         "conversations.members.remove",
         "conversations.post",

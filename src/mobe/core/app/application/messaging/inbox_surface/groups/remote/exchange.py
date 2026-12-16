@@ -192,6 +192,12 @@ class GroupExchange:
     def receive(self, route, cid, action, data):
         from ..delivery import deliver_written
 
+        if action == "application":
+            if not _owns(self.app, route, self.app.owner):
+                return False
+            from . import authority
+
+            return authority.receive(self, route, cid, data)
         if action == "post":
             return self._accept(route, cid, data)
         if action == "withdraw":
