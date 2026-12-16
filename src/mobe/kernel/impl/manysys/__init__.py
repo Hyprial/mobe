@@ -35,6 +35,7 @@ from mobe.kernel.impl.manysys.interface import (
     executable_filename as executable_filename,
     file_modes_are_significant as file_modes_are_significant,
     user_service_manager as user_service_manager,
+    exchange_directories as exchange_directories,
     fsync_directory as fsync_directory,
     harden_private_path as harden_private_path,
     hidden_subprocess_kwargs as hidden_subprocess_kwargs,

@@ -13,6 +13,7 @@ import pytest
 
 import mobe.core.app.updates as updates
 from mobe.cli.commands.common import pending_restart
+from tests.support.upgrade_channel import stub_tool_activation
 
 ROOT = next(parent for parent in Path(__file__).resolve().parents if (parent / "install.sh").is_file())
 
@@ -177,6 +178,7 @@ def test_changing_the_track_needs_a_receipt_and_a_known_track(tmp_path: Path) ->
 def test_successful_upgrade_rewrites_the_guarded_tool_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    stub_tool_activation(monkeypatch)
     tool_dir = tmp_path / "uv" / "tools"
     wheel = SimpleNamespace(
         track="stable",

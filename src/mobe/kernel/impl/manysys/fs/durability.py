@@ -24,7 +24,10 @@ the rename reached the disk check the return value.
 
 from __future__ import annotations
 
+import ctypes
+import errno
 import os
+import sys
 from pathlib import Path
 
 
@@ -46,3 +49,20 @@ def fsync_directory(path: str | os.PathLike[str]) -> bool:
     finally:
         os.close(descriptor)
     return True
+
+
+def exchange_directories(first: Path, second: Path) -> None:
+    """Atomically exchange two populated directories or leave both unchanged."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    left, right = os.fsencode(first), os.fsencode(second)
+    if sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rename_swap = 0x00000002
+        result = libc.renamex_np(left, right, rename_swap)
+    elif sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        at_fdcwd, rename_exchange = -100, 2
+        result = libc.renameat2(at_fdcwd, left, at_fdcwd, right, rename_exchange)
+    else:
+        raise OSError(errno.ENOTSUP, "directory exchange unavailable")
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))

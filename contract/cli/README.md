@@ -362,6 +362,14 @@ home is created. With an initialized home, both it and
 `mobe config set autoUpgrade true|false` use `autoupdate.configure`.
 Developer installs reject both settings with `INVALID_CONFIGURATION`.
 
+A matching wheel digest or an exact full version match (including the local
+build suffix) gives `availableDecision: current`. Scheduled and manual upgrades
+skip installation in that case unless the operator explicitly passes `--force`.
+Distinct local builds with the same public version and different digests remain
+eligible. The downloaded wheel must match the manifest SHA-256. The installer
+checks the staged executable's `version --json` before switching and restores
+the previous tool if the active check or receipt publication fails.
+
 For a developer installation the command exits successfully, including before
 `mobe init`. The JSON result includes `ok: true`, `upgraded: false`,
 `skipped: true`, `installKind` and a human-readable `skipReason`. For package

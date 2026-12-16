@@ -228,7 +228,7 @@ def _perform_upgrade(
             "restartRequired": False,
             "restart": _no_restart("upgrade was a no-op; restart not needed"),
         }
-    changed = decision != updates.DECISION_CURRENT
+    changed = decision != updates.DECISION_CURRENT or receipt.wheel_sha256 != wheel.sha256
     before = (
         services._running_daemon_before_upgrade(installation.version or "unknown")
         if changed
@@ -246,7 +246,7 @@ def _perform_upgrade(
         )
     services._prime_post_install_restart_imports()
     completed, installed = _install_channel_wheel(
-        uv=uv, wheel=wheel, resolved=resolved, tool_dir=tool_guard["toolDir"]
+        uv=uv, wheel=wheel, resolved=resolved, tool_dir=tool_guard["toolDir"], receipt=receipt
     )
     installed_version = installed.version or wheel.version
     result: JsonObject = {
