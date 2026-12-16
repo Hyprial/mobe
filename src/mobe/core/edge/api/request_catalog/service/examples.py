@@ -10,7 +10,7 @@ ROW = {"name": "subapi", "deviceId": "host", "remotePort": 8080,
        "path": "unknown", "pathDetail": None, "observedAtMs": None,
        "lastDialState": "unknown", "lastDialMs": None, "lastError": None,
        "lastErrorAtMs": None, "state": "listening", "errorCode": None}
-REGISTRY = {"source": "discovery", "spaceId": None, "owner": None, "error": None}
+REGISTRY = {"source": "discovery", "spaceId": None, "owner": None, "error": None, "failed": False}
 
 
 def case(name, kind, params, result=None, error=None, reason=""):
@@ -34,7 +34,7 @@ def examples(method, result, *, empty=None, domain=None):
                           error=MethodExampleError(code, message)))
     return MethodExampleSet(method=method, cases=tuple(cases),
                             empty_not_applicable="A service is required for this result." if empty is None else "",
-                            domain_errors_not_applicable="Catalog failures are represented in registry.error." if domain is None else "")
+                            domain_errors_not_applicable="Catalog failures are represented by registry.failed." if domain is None else "")
 
 
 GRANT_ID = "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -48,6 +48,7 @@ GRANT_VIEW = {
         "port": 8447,
         "name": "magpie",
         "protocol": "http",
+        "kind": "model-gateway",
         "note": None,
     },
     "recipient": {"owner": "bob", "deviceId": "device-b"},
@@ -55,18 +56,20 @@ GRANT_VIEW = {
     "expiresAtMs": None,
     "revokedAtMs": None,
     "updatedAtMs": None,
-    "hasCredential": True,
+    "hasCredential": False,
     "effective": True,
 }
 
 
 SERVICE_EXAMPLES = (
-    examples("service.connect", {"service": ROW, "env": {}, "auth": "API key", "guide": "Use the local port."},
+    examples("service.connect", {"service": ROW, "safeGuide": "Use local port 18080 while the mapping is listening.",
+                                 "env": {}, "auth": "API key", "guide": "Use the local port."},
              domain=("missing", ipc_errors.SERVICE_NOT_REGISTERED, "service is not registered")),
     examples("service.disconnect", {"name": "subapi", "removed": True},
              empty={"name": "subapi", "removed": False},
              domain=("subapi", ipc_errors.SERVICE_UNAVAILABLE, "service teardown failed")),
-    examples("service.guide", {"entry": ENTRY, "source": "discovery"},
+    examples("service.guide", {"entry": ENTRY, "source": "discovery",
+                               "safeGuide": "Connect the service, then use the assigned local port."},
              domain=("missing", ipc_errors.SERVICE_NOT_REGISTERED, "service is not registered")),
     examples("service.list", {"services": [ROW], "registry": REGISTRY},
              empty={"services": [], "registry": REGISTRY}),
@@ -82,7 +85,6 @@ SERVICE_EXAMPLES = (
                     "device": "bob/device-b",
                     "name": "magpie",
                     "protocol": "http",
-                    "credential": {"entryId": "magpie", "fieldName": "API_KEY"},
                 },
                 result={"grant": GRANT_VIEW, "updated": False},
             ),
@@ -155,8 +157,8 @@ SERVICE_EXAMPLES = (
                     "received": [
                         {
                             **GRANT_VIEW,
-                            "keyStored": True,
-                            "entryId": "grant.nunjecumgxrxrzsi4yvtpumadcmx7cp6nqogk5jjsegiwbp2kmha",
+                            "keyStored": False,
+                            "entryId": None,
                             "connected": False,
                             "serviceName": "magpie",
                         }

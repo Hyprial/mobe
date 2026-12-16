@@ -4,15 +4,12 @@ from functools import partial
 
 from mobe.core.edge.services.service_connect import ServiceConnectError
 from mobe.core.domain.cells.service_grants import handle_service_grants
-from mobe.kernel import DaemonRequestError, IdempotencySpec, MethodError, MethodSpec, ipc_errors
+from mobe.kernel import DaemonRequestError, HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
-from .schemas import GRANT_PARAMS, RESULTS
+from .schemas import GRANT_PARAMS, MAPPING_ERRORS, NAME, RESULTS
 
 _ERRORS = tuple(MethodError(code) for code in (
-    ipc_errors.INVALID_ARGUMENT, ipc_errors.SERVICE_INVALID_TARGET, ipc_errors.SERVICE_PORT_IN_USE,
-    ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.SERVICE_NOT_REGISTERED,
-    ipc_errors.SERVICE_SIDECAR_UNSUPPORTED, ipc_errors.SERVICE_REGISTRY_INVALID,
-    ipc_errors.SERVICE_DEVICE_UNAVAILABLE, ipc_errors.SERVICE_NOT_AUTHORIZED,
+    *MAPPING_ERRORS,
     ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_NOT_READY, ipc_errors.DAEMON_ERROR,
 ))
 _GRANT_ERRORS = {
@@ -59,7 +56,11 @@ def _spec(name):
         params_schema={"type": "object", "properties": {"name": {"type": "string"}} if named else {},
                        "required": ["name"] if named else [], "additionalProperties": False},
         result_schema=RESULTS[name], errors=_ERRORS, mode="unary", mutates=True,
-        retry="never", audience=("local-operator",), http_exposed=False,
+        retry="never", audience=("local-operator",), http_exposed=True,
+        http_binding=HttpBinding(
+            IdentityBinding("none"),
+            params_constraints={"type": "object", "properties": {"name": NAME}} if named else None,
+        ),
         confirmation="none", idempotency=IdempotencySpec(mode="never", scope=name),
         ipc_param_validation="handler",
     )
@@ -77,7 +78,8 @@ def _grant_spec(name):
         mutates=not readonly,
         retry="safe" if readonly else "never",
         audience=("local-operator",),
-        http_exposed=False,
+        http_exposed=True,
+        http_binding=HttpBinding(IdentityBinding("none")),
         confirmation="none",
         idempotency=IdempotencySpec(mode="safe" if readonly else "never", scope=name),
         ipc_param_validation="schema",

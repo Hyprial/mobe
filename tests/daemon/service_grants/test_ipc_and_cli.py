@@ -110,8 +110,8 @@ def _json_out(result) -> dict[str, Any]:
     return data
 
 
-def test_ipc_specs_have_local_operator_audience_and_http_disabled() -> None:
-    """All three new methods are local-operator only and not HTTP-exposed."""
+def test_ipc_specs_have_local_operator_audience_and_http_enabled() -> None:
+    """All three new methods are local-operator only and HTTP-exposed."""
 
     for name in ("service.grant", "service.revoke", "service.grants"):
         assert name in METHOD_REGISTRY
@@ -119,7 +119,8 @@ def test_ipc_specs_have_local_operator_audience_and_http_disabled() -> None:
         assert binding is not None
         spec = binding.spec
         assert spec.audience == ("local-operator",)
-        assert spec.http_exposed is False
+        assert spec.http_exposed is True
+        assert spec.mutates is (name != "service.grants")
 
 
 def test_ipc_router_rejects_unknown_fields_and_plaintext_secret_params(
@@ -204,6 +205,9 @@ def test_ipc_router_end_to_end_grant_list_revoke(tmp_path: Path) -> None:
             {"org": ORG, "port": 8447, "device": "@members", "name": "gateway", "protocol": "http"},
         )
         grant_id = created["grant"]["grantId"]
+        assert created["grant"]["recipient"] == "@members"
+        assert created["grant"]["expiresAtMs"] is None
+        assert created["grant"]["effective"] is True
 
         listed = app.handle("service.grants", {"org": ORG, "port": 8447})
         assert [item["grantId"] for item in listed["granted"]] == [grant_id]

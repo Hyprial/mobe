@@ -11795,6 +11795,424 @@
     }
    }
   ],
+  "service.connect": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "subapi"
+    },
+    "result": {
+     "safeGuide": "Use local port 18080 while the mapping is listening.",
+     "service": {
+      "errorCode": null,
+      "localPort": 18080,
+      "name": "subapi",
+      "state": "listening"
+     }
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "service is not registered"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "missing"
+    }
+   }
+  ],
+  "service.disconnect": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "subapi"
+    },
+    "result": {
+     "name": "subapi",
+     "removed": true
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "name": "subapi"
+    },
+    "reason": "No matching mapping exists.",
+    "result": {
+     "name": "subapi",
+     "removed": false
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_UNAVAILABLE",
+     "message": "service teardown failed"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "subapi"
+    }
+   }
+  ],
+  "service.grant": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "device": "bob/device-b",
+     "name": "magpie",
+     "org": "group-acme",
+     "port": 8447,
+     "protocol": "http"
+    },
+    "result": {
+     "grant": {
+      "effective": true,
+      "expiresAtMs": null,
+      "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "grantedAtMs": 1700000000000,
+      "grantor": "alice",
+      "hasCredential": false,
+      "org": "group-acme",
+      "recipient": {
+       "deviceId": "device-b",
+       "owner": "bob"
+      },
+      "revokedAtMs": null,
+      "schemaVersion": 1,
+      "service": {
+       "deviceId": "device-a",
+       "kind": "model-gateway",
+       "name": "magpie",
+       "port": 8447,
+       "protocol": "http"
+      },
+      "updatedAtMs": null
+     },
+     "updated": false
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.grant params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "device": "@members",
+     "extra": true,
+     "org": "group-acme",
+     "port": 8447
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "port 9999 is not currently exposed on this device"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "device": "bob/device-b",
+     "org": "group-acme",
+     "port": 9999
+    }
+   }
+  ],
+  "service.grants": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "org": "group-acme",
+     "port": 8447
+    },
+    "result": {
+     "documentCount": {
+      "group-acme": 1
+     },
+     "documentLimit": 256,
+     "granted": [
+      {
+       "effective": true,
+       "expiresAtMs": null,
+       "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "grantedAtMs": 1700000000000,
+       "grantor": "alice",
+       "hasCredential": false,
+       "org": "group-acme",
+       "recipient": {
+        "deviceId": "device-b",
+        "owner": "bob"
+       },
+       "revokedAtMs": null,
+       "schemaVersion": 1,
+       "service": {
+        "deviceId": "device-a",
+        "kind": "model-gateway",
+        "name": "magpie",
+        "port": 8447,
+        "protocol": "http"
+       },
+       "updatedAtMs": null
+      }
+     ],
+     "limitedGrantors": [],
+     "received": [
+      {
+       "connected": false,
+       "effective": true,
+       "entryId": null,
+       "expiresAtMs": null,
+       "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "grantedAtMs": 1700000000000,
+       "grantor": "alice",
+       "hasCredential": false,
+       "keyStored": false,
+       "org": "group-acme",
+       "recipient": {
+        "deviceId": "device-b",
+        "owner": "bob"
+       },
+       "revokedAtMs": null,
+       "schemaVersion": 1,
+       "service": {
+        "deviceId": "device-a",
+        "kind": "model-gateway",
+        "name": "magpie",
+        "port": 8447,
+        "protocol": "http"
+       },
+       "serviceName": "magpie",
+       "updatedAtMs": null
+      }
+     ],
+     "unreadableOrgs": []
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "org": "group-acme"
+    },
+    "reason": "No effective service grants exist for caller.",
+    "result": {
+     "documentCount": {
+      "group-acme": 0
+     },
+     "documentLimit": 256,
+     "granted": [],
+     "limitedGrantors": [],
+     "received": [],
+     "unreadableOrgs": []
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.grants params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "org": "group-acme",
+     "unknown": true
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "org directory space is not available"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "org": "group-missing"
+    }
+   }
+  ],
+  "service.guide": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "name": "subapi"
+    },
+    "result": {
+     "entry": {
+      "localPort": 18080,
+      "name": "subapi"
+     },
+     "safeGuide": "Connect the service, then use the assigned local port.",
+     "source": "discovery"
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {}
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_REGISTERED",
+     "message": "service is not registered"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "name": "missing"
+    }
+   }
+  ],
+  "service.list": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {},
+    "result": {
+     "registry": {
+      "failed": false,
+      "source": "discovery"
+     },
+     "services": [
+      {
+       "errorCode": null,
+       "localPort": 18080,
+       "name": "subapi",
+       "state": "listening"
+      }
+     ]
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service request is invalid"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "name": "subapi"
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No matching mapping exists.",
+    "result": {
+     "registry": {
+      "failed": false,
+      "source": "discovery"
+     },
+     "services": []
+    }
+   }
+  ],
+  "service.revoke": [
+   {
+    "description": "success",
+    "kind": "success",
+    "name": "success",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-acme"
+    },
+    "result": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "revoked": true
+    }
+   },
+   {
+    "description": "empty",
+    "kind": "empty",
+    "name": "empty",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-acme"
+    },
+    "reason": "Grant was already revoked or absent under caller.",
+    "result": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "revoked": false
+    }
+   },
+   {
+    "description": "invalid params",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "service.revoke params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-params",
+    "params": {
+     "org": "group-acme"
+    }
+   },
+   {
+    "description": "domain error",
+    "error": {
+     "code": "SERVICE_NOT_AUTHORIZED",
+     "message": "cannot revoke a service grant owned by another member"
+    },
+    "kind": "domain-error",
+    "name": "domain-error",
+    "params": {
+     "grantId": "sg.aaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "org": "group-acme"
+    }
+   }
+  ],
   "targets": [
    {
     "description": "the daemon lists alice's two deliverable agents, ordered by address; they are the members of the group examples",
@@ -83025,8 +83443,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -83048,15 +83481,22 @@
     "additionalProperties": false,
     "properties": {
      "auth": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      },
      "env": {
       "additionalProperties": {
        "type": "string"
       },
-      "type": "object"
+      "type": "object",
+      "x-mobe-http-forbidden": true
      },
      "guide": {
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "safeGuide": {
+      "pattern": "^Use local port [0-9]{1,5} while the mapping is listening\\.$",
       "type": "string"
      },
      "service": {
@@ -83064,18 +83504,28 @@
       "properties": {
        "activeConnections": {
         "minimum": 0,
-        "type": "integer"
+        "type": "integer",
+        "x-mobe-http-forbidden": true
        },
        "deviceId": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "errorCode": {
-        "type": [
-         "string",
-         "null"
+        "enum": [
+         null,
+         "INVALID_ARGUMENT",
+         "SERVICE_INVALID_TARGET",
+         "SERVICE_PORT_IN_USE",
+         "SERVICE_UNAVAILABLE",
+         "SERVICE_NOT_REGISTERED",
+         "SERVICE_SIDECAR_UNSUPPORTED",
+         "SERVICE_REGISTRY_INVALID",
+         "SERVICE_DEVICE_UNAVAILABLE",
+         "SERVICE_NOT_AUTHORIZED"
         ]
        },
        "lastDialMs": {
@@ -83083,27 +83533,31 @@
         "type": [
          "number",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastDialState": {
         "enum": [
          "unknown",
          "ok",
          "error"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastError": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "lastErrorAtMs": {
         "minimum": 0,
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "localPort": {
         "type": [
@@ -83112,6 +83566,7 @@
         ]
        },
        "name": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
         "type": "string"
        },
        "observedAtMs": {
@@ -83119,32 +83574,37 @@
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "path": {
         "enum": [
          "direct",
          "relay",
          "unknown"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "pathDetail": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "recordGeneration": {
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "remotePort": {
         "type": [
          "integer",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "state": {
         "enum": [
@@ -83177,7 +83637,8 @@
      "service",
      "env",
      "auth",
-     "guide"
+     "guide",
+     "safeGuide"
     ],
     "type": "object"
    },
@@ -83250,8 +83711,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -83344,8 +83820,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": true,
    "name": "service.grant",
@@ -83378,7 +83860,8 @@
         ],
         "type": "object"
        }
-      ]
+      ],
+      "x-mobe-http-forbidden": true
      },
      "device": {
       "minLength": 1,
@@ -83402,7 +83885,8 @@
       "type": [
        "string",
        "null"
-      ]
+      ],
+      "x-mobe-http-forbidden": true
      },
      "org": {
       "minLength": 1,
@@ -83517,6 +84001,7 @@
             ]
            },
            "name": {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
             "type": [
              "string",
              "null"
@@ -83526,7 +84011,8 @@
             "type": [
              "string",
              "null"
-            ]
+            ],
+            "x-mobe-http-forbidden": true
            },
            "port": {
             "maximum": 65535,
@@ -83634,8 +84120,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": false,
    "name": "service.grants",
@@ -83766,6 +84258,7 @@
              ]
             },
             "name": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
              "type": [
               "string",
               "null"
@@ -83775,7 +84268,8 @@
              "type": [
               "string",
               "null"
-             ]
+             ],
+             "x-mobe-http-forbidden": true
             },
             "port": {
              "maximum": 65535,
@@ -83868,6 +84362,7 @@
          "type": "boolean"
         },
         "entryId": {
+         "pattern": "^grant\\.[a-z2-7]{52}$",
          "type": [
           "string",
           "null"
@@ -83956,6 +84451,7 @@
              ]
             },
             "name": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
              "type": [
               "string",
               "null"
@@ -83965,7 +84461,8 @@
              "type": [
               "string",
               "null"
-             ]
+             ],
+             "x-mobe-http-forbidden": true
             },
             "port": {
              "maximum": 65535,
@@ -83991,6 +84488,7 @@
          ]
         },
         "serviceName": {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
          "type": [
           "string",
           "null"
@@ -84112,8 +84610,23 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "properties": {
+      "name": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
+       "type": "string"
+      }
+     },
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -84138,19 +84651,23 @@
       "additionalProperties": false,
       "properties": {
        "auth": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "deviceId": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "env": {
         "additionalProperties": {
          "type": "string"
         },
-        "type": "object"
+        "type": "object",
+        "x-mobe-http-forbidden": true
        },
        "guide": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "localPort": {
         "type": [
@@ -84159,19 +84676,23 @@
         ]
        },
        "name": {
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
         "type": "string"
        },
        "protocol": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        },
        "remotePort": {
-        "type": "integer"
+        "type": "integer",
+        "x-mobe-http-forbidden": true
        },
        "usage": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
@@ -84187,13 +84708,21 @@
       ],
       "type": "object"
      },
+     "safeGuide": {
+      "const": "Connect the service, then use the assigned local port."
+     },
      "source": {
-      "type": "string"
+      "enum": [
+       "discovery",
+       "orgfs",
+       "cache"
+      ]
      }
     },
     "required": [
      "entry",
-     "source"
+     "source",
+     "safeGuide"
     ],
     "type": "object"
    },
@@ -84266,8 +84795,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
@@ -84289,29 +84824,40 @@
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
+       },
+       "failed": {
+        "type": "boolean"
        },
        "owner": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        },
        "source": {
-        "type": "string"
+        "enum": [
+         "discovery",
+         "orgfs",
+         "cache"
+        ]
        },
        "spaceId": {
         "type": [
          "string",
          "null"
-        ]
+        ],
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
        "source",
        "spaceId",
        "owner",
-       "error"
+       "error",
+       "failed"
       ],
       "type": "object"
      },
@@ -84321,18 +84867,28 @@
        "properties": {
         "activeConnections": {
          "minimum": 0,
-         "type": "integer"
+         "type": "integer",
+         "x-mobe-http-forbidden": true
         },
         "deviceId": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "errorCode": {
-         "type": [
-          "string",
-          "null"
+         "enum": [
+          null,
+          "INVALID_ARGUMENT",
+          "SERVICE_INVALID_TARGET",
+          "SERVICE_PORT_IN_USE",
+          "SERVICE_UNAVAILABLE",
+          "SERVICE_NOT_REGISTERED",
+          "SERVICE_SIDECAR_UNSUPPORTED",
+          "SERVICE_REGISTRY_INVALID",
+          "SERVICE_DEVICE_UNAVAILABLE",
+          "SERVICE_NOT_AUTHORIZED"
          ]
         },
         "lastDialMs": {
@@ -84340,27 +84896,31 @@
          "type": [
           "number",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastDialState": {
          "enum": [
           "unknown",
           "ok",
           "error"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastError": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "lastErrorAtMs": {
          "minimum": 0,
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "localPort": {
          "type": [
@@ -84369,6 +84929,7 @@
          ]
         },
         "name": {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,62}(?![\\s\\S])",
          "type": "string"
         },
         "observedAtMs": {
@@ -84376,32 +84937,37 @@
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "path": {
          "enum": [
           "direct",
           "relay",
           "unknown"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "pathDetail": {
          "type": [
           "string",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "recordGeneration": {
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "remotePort": {
          "type": [
           "integer",
           "null"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "state": {
          "enum": [
@@ -84492,8 +85058,14 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "mode": "unary",
    "mutates": true,
    "name": "service.revoke",

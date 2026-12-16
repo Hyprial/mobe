@@ -131,6 +131,15 @@ def test_a_key_entry_left_for_a_grant_that_became_a_gateway_is_withdrawn(world: 
     with as_author(world["runtime"], "alice"):
         world["store"].put_service_grant(ORG, "alice", made["grantId"], raw)
 
+    recipient = ServiceGrantService(
+        store=world["store"], home=world["bob_home"], owner="bob", local_device_id="device-b",
+        lookup_exposure=lambda port: None, now_ms=world["clock"],
+    )
+    [received] = recipient.grants(org=ORG)["received"]
+    assert received["entryId"] is None
+    assert received["keyStored"] is False
+    assert provider_ids(world["bob_home"]) == [entry_id_for_grant(ORG, "alice", made["grantId"])]
+
     source.refresh()
 
     assert provider_ids(world["bob_home"]) == []
@@ -314,3 +323,21 @@ def test_a_grant_row_shows_its_kind_only_when_it_has_one() -> None:
     assert _render_grant_row(gateway).endswith("\tkind=model-gateway")
     received = {**gateway, "keyStored": False, "entryId": None, "connected": True, "serviceName": "models"}
     assert _render_received_grant_row(received).endswith("\tservice=models\tkind=model-gateway")
+
+
+@pytest.mark.parametrize("cause", ["expiry", "revoke"])
+def test_stale_gateway_guide_cannot_authorize_connect(world, cause):
+    clock = world["clock"]
+    origin = gateway_grant(world, expires_at_ms=clock() + 1000)
+    service = manager(world, consumer(world))
+    assert service.handle("service.guide", {"name": "models"})["entry"]["name"] == "models"
+    if cause == "expiry":
+        clock.value += 1000
+    else:
+        assert alice(world).revoke(org=ORG, grant_id=origin.grant_id)["revoked"] is True
+        assert alice(world).revoke(org=ORG, grant_id=origin.grant_id)["revoked"] is False
+    with pytest.raises(ServiceConnectError) as denied:
+        service.handle("service.connect", {"name": "models"})
+    assert denied.value.code == "SERVICE_NOT_REGISTERED"
+    assert world["controller"].calls == []
+    assert world["state"].calls == []
