@@ -712,3 +712,32 @@ def test_a_leftover_probe_directory_is_ignored_by_an_ordinary_collection(tmp_pat
             assert "collected 0 items" in result.stdout, result.stdout + result.stderr
         finally:
             shutil.rmtree(directory, ignore_errors=True)
+
+
+def test_nested_pytest_cannot_report_cases_to_the_parent_wave(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "test_probe.py": """
+            import subprocess
+            import sys
+
+            def test_outer(tmp_path):
+                nested = tmp_path / "test_nested.py"
+                nested.write_text("def test_inner(): pass\\n", encoding="utf-8")
+                completed = subprocess.run(
+                    [sys.executable, "-m", "pytest", "-p", "tests.conftest",
+                     "-q", "--confcutdir", str(tmp_path), str(nested)],
+                    capture_output=True, text=True, timeout=40,
+                )
+                assert completed.returncode == 0, completed.stdout + completed.stderr
+                assert "1 passed" in completed.stdout
+            """,
+        },
+        workers=1,
+        env=_ledger_env(ledger),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len(_of(_events(ledger, "gw0"), "end", "test_outer")) == 1
+    assert not (ledger / "controller.jsonl").exists()
