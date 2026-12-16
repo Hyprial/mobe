@@ -180,7 +180,7 @@ def test_t_id_3_a_matching_cache_is_kept_with_its_cells(tmp_path: Path) -> None:
 def test_t_id_4_only_the_create_flow_writes_cache_meta() -> None:
     writes = re.compile(r"(INSERT|UPDATE|REPLACE|DELETE)[^\n]*cache_meta", re.IGNORECASE)
     hits = sorted(
-        f"{path.relative_to(SRC)}"
+        path.relative_to(SRC).as_posix()
         for path in SRC.rglob("*.py")
         if writes.search(path.read_text(encoding="utf-8"))
     )
