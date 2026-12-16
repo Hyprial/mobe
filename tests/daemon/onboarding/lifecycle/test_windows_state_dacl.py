@@ -165,7 +165,9 @@ def _install(monkeypatch: pytest.MonkeyPatch, acls: _WindowsAcls) -> None:
     )
     modules = private_access._WindowsSecurity(
         types.SimpleNamespace(GetCurrentProcess=lambda: 1),
-        types.SimpleNamespace(GENERIC_ALL=0x10000000, TOKEN_QUERY=0x8),
+        types.SimpleNamespace(GENERIC_ALL=0x10000000, TOKEN_QUERY=0x8,
+                              FILE_SHARE_READ=1, FILE_SHARE_WRITE=2, CREATE_NEW=1,
+                              GENERIC_WRITE=0x40000000, FILE_ATTRIBUTE_NORMAL=128),
         security,
     )
     real_mkdir = os.mkdir
@@ -366,6 +368,60 @@ def test_new_onboarding_key_and_http_directories_have_inheritable_protected_dacl
         assert owner == creator
         assert protected
         assert [(flags, sid) for (_kind, flags), _mask, sid in dacl.aces] == [(_OICI, _CURRENT)]
+
+
+def test_first_lock_is_born_private_before_a_second_opener_can_observe_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acls = _WindowsAcls(profile=(_SYSTEM, _ADMINISTRATORS), creator=_ADMINISTRATORS)
+    _install(monkeypatch, acls)
+    lock = tmp_path / "new.lock"
+    seen = []
+    closed = []
+
+    def create(path, access, sharing, attributes, disposition, flags, template):
+        assert (path, disposition, template) == (str(lock), 1, None)
+        assert sharing & 3 == 3
+        descriptor = attributes.SECURITY_DESCRIPTOR
+        assert descriptor.protected
+        assert [sid for _flags, _mask, sid in descriptor.dacl.aces] == [_CURRENT]
+        lock.touch(exist_ok=False)
+        acls.entries[path] = (_ADMINISTRATORS, descriptor.dacl, True)
+        seen.append(kernel.prepare_private_lock_file(lock))
+        return types.SimpleNamespace(Close=lambda: closed.append(True))
+
+    monkeypatch.setattr(sys.modules["win32file"], "CreateFile", create, raising=False)
+    first = kernel.prepare_private_lock_file(lock)
+    assert len(seen) == 1 and os.path.samestat(seen[0], first)
+    assert closed == [True]
+
+
+def test_failed_private_lock_creation_leaves_the_name_available_for_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    acls = _WindowsAcls(profile=(_SYSTEM, _ADMINISTRATORS), creator=_ADMINISTRATORS)
+    _install(monkeypatch, acls)
+    path = tmp_path / "not-published.lock"
+    real_dacl = private_access._current_user_dacl
+    calls = []
+
+    def unavailable(windows):
+        calls.append(path.exists())
+        raise OSError("simulated DACL failure")
+
+    def create(name, _access, _sharing, attributes, _disposition, _flags, _template):
+        path.touch(exist_ok=False)
+        acls.entries[name] = (_ADMINISTRATORS, attributes.SECURITY_DESCRIPTOR.dacl, True)
+        return types.SimpleNamespace(Close=lambda: None)
+
+    monkeypatch.setattr(sys.modules["win32file"], "CreateFile", create, raising=False)
+    monkeypatch.setattr(private_access, "_current_user_dacl", unavailable)
+    with pytest.raises(OSError):
+        kernel.prepare_private_lock_file(path)
+    assert calls == [False]
+    assert not path.exists()
+    monkeypatch.setattr(private_access, "_current_user_dacl", real_dacl)
+    assert os.path.samestat(kernel.prepare_private_lock_file(path), path.lstat())
 
 
 def test_a_raced_windows_directory_is_only_validated(
