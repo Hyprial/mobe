@@ -87,6 +87,17 @@ describe('fields that carry a pattern', () => {
     expect(accepts('agent:\ufeff:b:c')).toBe(true);
     expect(accepts('agent:a:b:c\n\n')).toBe(false);
   });
+
+  it('admits exactly one canonical user address or agent for message.send', () => {
+    const peer = `user:u.ou_${'a'.repeat(32)}`;
+    const accepts = (...to: string[]) => fieldAccepts('message.send', 'to', to);
+    expect(accepts(peer)).toBe(true);
+    expect(accepts('user:u.00000000-0000-4000-8000-000000000001')).toBe(true);
+    expect(accepts('user:owner')).toBe(false);
+    expect(accepts('user:u.owner')).toBe(false);
+    expect(accepts(peer + '\n')).toBe(false);
+    expect(accepts(peer, 'agent:a:b:c')).toBe(false);
+  });
 });
 
 describe('translation', () => {
