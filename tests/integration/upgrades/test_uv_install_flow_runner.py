@@ -76,6 +76,7 @@ def test_build_isolated_environment_scrubs_leaks_and_keeps_uv_and_loopback(
         "PYTHONPATH": "/tmp/leaked-pythonpath",
         "MOBE_TAILCAT_BINARY": "/tmp/leaked-tailcat",
         "MOBE_BUILD_SKIP_NATIVE": "1",
+        "MOBE_BUILD_ALLOW_GLIBC_RAISE": "1",
         "MOBE_TAILCAT_ALLOW_MISSING": "1",
         "MOBE_TRACK": "internal",
         "MOBE_DL_BASE": "/tmp/leaked-base",
@@ -98,6 +99,7 @@ def test_build_isolated_environment_scrubs_leaks_and_keeps_uv_and_loopback(
     assert env["UV_CACHE_DIR"] == str(run_root / "cache")
     assert env["UV_PYTHON_DOWNLOADS"] == "never"
     assert env["MOBE_NETWORK_ISOLATED"] == "1"
+    assert "MOBE_BUILD_ALLOW_GLIBC_RAISE" not in env
     assert env["MOBE_OWNER"] == "e2e"
     assert env["MOBE_NODE_ID"] == "e2e-uv-install-flow"
     mandatory = resolve_proxy("off", None, (), environ={}, system=lambda: {}).no_proxy
@@ -134,6 +136,55 @@ def test_check_install_prerequisites_requires_uv_curl_sh_git_and_hash_tool(
     )
     with pytest.raises(AssertionError, match="sha256sum or shasum"):
         runner.check_install_prerequisites()
+
+
+@pytest.mark.parametrize(
+    ("platform_name", "opt_in", "marker", "expected"),
+    [
+        ("linux", "1", None, "1"),
+        ("linux", "0", None, None),
+        ("linux", None, None, None),
+        ("linux", "1", "CI", None),
+        ("linux", "1", "GITHUB_ACTIONS", None),
+        ("linux", "1", "FORGEJO_ACTIONS", None),
+        ("linux", "1", "MOBE_BUILD_SOURCE_REMOTE", None),
+        ("darwin", "1", None, None),
+    ],
+)
+def test_only_explicit_local_linux_builds_can_tag_the_actual_glibc_floor(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    platform_name: str,
+    opt_in: str | None,
+    marker: str | None,
+    expected: str | None,
+) -> None:
+    _load_runner()
+    channel = sys.modules["_runner_shared.wheel_channel"]
+    flag = "MOBE_BUILD_ALLOW_GLIBC_RAISE"
+    for key in (flag, "CI", "GITHUB_ACTIONS", "FORGEJO_ACTIONS", "MOBE_BUILD_SOURCE_REMOTE"):
+        monkeypatch.delenv(key, raising=False)
+    if opt_in:
+        monkeypatch.setenv(flag, opt_in)
+    if marker:
+        monkeypatch.setenv(marker, "1")
+    monkeypatch.setattr(sys, "platform", platform_name)
+    runtime = {"HOME": str(tmp_path), "MOBE_CARGO": "cargo"}
+    if marker:
+        runtime[flag] = "1"
+    before = runtime.copy()
+    out = tmp_path / "wheels"
+
+    def build(*command: str, env: dict[str, str]) -> str:
+        assert command[:2] == ("uv", "build")
+        assert env.get(flag) == expected
+        assert env["MOBE_CARGO"] == "cargo"
+        (out / "mobe-test.whl").write_bytes(b"local")
+        return ""
+
+    monkeypatch.setattr(channel, "run", build)
+    channel.build_wheel("uv", tmp_path, out, runtime)
+    assert runtime == before
 
 
 def test_loopback_channel_interoperates_with_updates_and_refusals(

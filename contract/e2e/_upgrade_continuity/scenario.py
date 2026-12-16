@@ -206,6 +206,7 @@ def main(_entry: dict[str, Any], /):
             "PYTHONPATH",
             "MOBE_DL_BASE",
             "MOBE_TRACK",
+            "MOBE_BUILD_ALLOW_GLIBC_RAISE",
         ):
             env.pop(leak, None)
         # The old build predates MOBE_NETWORK_ISOLATED: judged on the exact
