@@ -9,6 +9,7 @@ which takes no timeout yet; its case is left out until that changes.
 
 from __future__ import annotations
 
+import os
 import time
 
 import pytest
@@ -55,28 +56,25 @@ def test_the_default_lock_wait_is_unchanged_and_the_short_wait_gives_up_at_the_t
     assert store.ensure() == first
 
 
-def test_new_lock_is_hardened_before_it_is_validated(tmp_path, monkeypatch) -> None:
+def test_new_lock_is_private_before_acquisition_and_reused(tmp_path, monkeypatch) -> None:
     store = _signing_store(tmp_path)
     path = store.root / ".lock"
-    hardened = []
-    inspect = store_module.inspect_private_file
+    validated = []
+    inspect = private_access.inspect_private_file
 
-    def harden(target, *, mode):
-        harden_private_path(target, mode=mode)
-        hardened.append(target)
-
-    def inspect_needing_account_grant(target):
+    def check_before_acquire(target):
         metadata = inspect(target)
-        if target == path and not hardened:
-            raise PrivateAccessUnsupported("unsafe-acl")
+        if target == path:
+            assert ProcessFileLock(target).probe() == "free"
+            validated.append(metadata)
         return metadata
 
-    monkeypatch.setattr(store_module, "harden_private_path", harden, raising=False)
-    monkeypatch.setattr(store_module, "inspect_private_file", inspect_needing_account_grant)
+    monkeypatch.setattr(private_access, "inspect_private_file", check_before_acquire)
     with store.locked(timeout=0.0):
         assert ProcessFileLock(path).probe() == "self-owned"
     with store.locked(timeout=0.0):
-        assert hardened == [path]
+        assert len(validated) == 2
+        assert os.path.samestat(*validated)
     assert ProcessFileLock(path).probe() == "free"
 
 
