@@ -80,7 +80,11 @@ wrapper unwinds, after xdist sends ``workerfinished`` on its normal path.
 pytest still runs unconfigure and config cleanup. The execnet gateway can then
 wait for termination while the controller processes other workers. xdist calls
 ``Group.terminate(10)`` in controller sessionfinish, so its join budget starts
-later and on a different process. A ``leak`` event shows live non-daemon
+later and on a different process. Once an early worker has closed its
+pytest channel, the controller can tell its local gateway to exit. It
+leaves one gateway registered because execnet 2.1.2 Group.terminate joins
+the retired gateways inside its loop over live ones. The worker keeps
+its shutdown watchdog armed throughout. A ``leak`` event shows live non-daemon
 threads at one checkpoint. A shutdown timeout also occurs with no such threads.
 
 Decision (2026-11-26): only one faulthandler timer exists per
@@ -414,6 +418,8 @@ class ControllerStacks:
         self._seconds = seconds
         self._shutdown = shutdown
         self._active = True
+        self._gateway_lock = threading.Lock()
+        self._joining = False
         self._arm()
 
     def _arm(self) -> None:
@@ -432,11 +438,31 @@ class ControllerStacks:
             self._shutdown.write(
                 "shutdown", stage="controller-nodedown", node=node.gateway.id, error=error is not None
             )
+            if error is None:
+                group = node.nodemanager.group
+                if len(group) > 1 and all(gw.spec.popen and not gw.spec.via for gw in group):
+                    threading.Thread(
+                        target=self._release_finished_worker, args=(node,),
+                        name="windows-suite-finished-worker", daemon=True,
+                    ).start()
+
+    def _release_finished_worker(self, node: Any) -> None:
+        """End an idle local gateway after the remote pytest task has returned."""
+        try:
+            node.channel.waitclose()
+        except (EOFError, OSError, node.channel.RemoteError):
+            return
+        with self._gateway_lock:
+            group = node.nodemanager.group
+            if not self._joining and len(group) > 1 and node.gateway in group:
+                node.gateway.exit()
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_sessionfinish(self) -> Generator[None, object, object]:
         if self._shutdown is None:
             return (yield)
+        with self._gateway_lock:
+            self._joining = True
         self._shutdown.write("shutdown", stage="controller-sessionfinish-start")
         result = yield
         self._shutdown.write("shutdown", stage="controller-sessionfinish-end")
