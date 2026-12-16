@@ -16,7 +16,7 @@ import { useNotifyUnavailable } from '../../../../components/notifications';
 import { useAgentDirectory, directoryRowToView, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { isCanonicalAgentUri } from '../../../chat-channels';
-import { useJoinOrCreate, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
+import { useJoinOrCreate, useMemberChat, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { memberDisplayNames, type AddLocalUser, type ContactUsersPort, type LocalUser } from './contact-users';
 import { contactsModel, type ContactRow, type ContactsModel } from './contacts-view-model';
@@ -48,7 +48,7 @@ export interface ContactsController {
   readonly model: ContactsModel;
   readonly avatars: ReadonlyMap<AvatarKey, ResolvedAvatar>;
   readonly onOpen: (subject: ObjectPanelSubject) => void;
-  readonly onMessage?: (row: ContactRow, targetUri: string) => void;
+  readonly onMessage?: (row: ContactRow, targetUri: string | undefined) => void;
   readonly onCreateAgent?: () => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRetryAgents: () => void;
@@ -131,6 +131,7 @@ export function useContactsController(
   const directory = useAgentDirectory(sources.agents?.list ? sources.agents : undefined);
   const { snapshot } = useOrgDomain();
   const viewed = useViewedOrgDetail(shell, undefined);
+  const openMemberChat = useMemberChat(shell, viewed);
   const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined);
   const localUsers = useLocalUsers(sources.users);
   const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;
@@ -143,12 +144,13 @@ export function useContactsController(
     return orgAgents === undefined ? local : mergeOrganizationAgents(local, orgAgents);
   }, [directory.rows, orgAgents]);
 
-  function message(row: ContactRow, targetUri: string) {
-    const openChat = () => shell.navigate({ page: 'chat', targetUri });
+  function message(row: ContactRow, targetUri: string | undefined) {
     if (row.kind === 'person') {
-      unavailable('成员私聊');
+      openMemberChat(targetUri);
       return;
     }
+    if (!targetUri) return;
+    const openChat = () => shell.navigate({ page: 'chat', targetUri });
     if (!views.some((view) => view.remote && (view.agentId ?? view.id) === row.id)) {
       openChat();
       return;

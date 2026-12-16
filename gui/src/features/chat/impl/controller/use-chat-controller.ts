@@ -65,7 +65,7 @@ import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
 import { useRecapController } from './use-recap-controller';
 import { useReadMarker } from './use-read-marker';
-import { useTargetConversation } from './use-target-conversation';
+import { useMemberDirectory, useTargetConversation } from './use-target-conversation';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
 
@@ -97,7 +97,7 @@ function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefi
 
 export interface ChatControllerInput {
   readonly capabilities: GuiCapabilities;
-  readonly route: ChatRouteRef & { readonly focusMessageId?: string };
+  readonly route: ChatRouteRef & { readonly focusMessageId?: string; readonly orgId?: string };
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel?: (subject: ObjectPanelSubject) => void;
   readonly avatar?: AvatarPorts;
@@ -181,7 +181,7 @@ function useChatProjection({
   const trusted = typeof identity === 'string' && identity.length > 0;
   const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
 
-  const participant = state.participant ?? identity;
+  const participant = identity?.startsWith('u.') ? state.participant ?? identity : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
       ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
@@ -210,7 +210,9 @@ function useChatProjection({
   const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
 
   const target = route.conversationId ? undefined : route.targetUri;
-  const { resolution, retry: retryFind } = useTargetConversation(findConversation, target, reportUnavailable);
+  const member = target?.startsWith('user:') ? target : undefined;
+  const memberDirectory = useMemberDirectory(controller, member, route.orgId);
+  const { resolution, retry: retryFind } = useTargetConversation(member ? undefined : findConversation, target, reportUnavailable);
   const foundId = resolution.kind === 'found' ? resolution.id : undefined;
   const startNew = resolution.kind === 'new';
   const recipient = startNew ? state.targets.find(row => row.id === target || row.agentId === target)?.id : undefined;
@@ -218,12 +220,14 @@ function useChatProjection({
     targetUri: foundId ? undefined : recipient ?? route.targetUri }),
     [route.conversationId, foundId, route.targetUri, recipient]);
   const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
-  const targetIds = useMemo(() => state.targets.map(row => row.id), [state.targets]);
+  const targetIds = useMemo(() => state.targets
+    .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
+    .map(row => row.id), [state.targets, member, route.orgId]);
   const selection: ChatSelection = useMemo(() => (
-    resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
+    memberDirectory.pending || resolution.kind === 'loading' || resolution.kind === 'error' || (startNew && !recipient)
       ? { kind: 'unresolved' }
       : selectionForRoute(ref, { targetIds, sessions: state.sessions, groupIds })
-  ), [resolution.kind, startNew, recipient, ref, targetIds, state.sessions, groupIds]);
+  ), [memberDirectory.pending, resolution.kind, startNew, recipient, ref, targetIds, state.sessions, groupIds]);
   const activeGroupId = groupState.activeGroupId;
   const activeTargetId = state.activeTargetId;
   const activeEntry = activeTargetId ? state.entries[activeTargetId] : undefined;
@@ -438,7 +442,7 @@ function useChatProjection({
   const directoryFailed = state.status === 'error';
   const targetMissing = state.status === 'ready' && selection.kind === 'unresolved'
     && target && (resolution.kind === 'legacy' || startNew);
-  const missingReason = !targetMissing || state.targetRefresh?.status === 'loading' ? null
+  const missingReason = !targetMissing || memberDirectory.pending || state.targetRefresh?.status === 'loading' ? null
     : state.targetRefresh?.status === 'error' ? state.targetRefresh.error
     : target.startsWith('user:') ? '当前无法给这位成员发私信。' : '没有找到可对话的对象。';
   const model = chatViewModel({
@@ -514,6 +518,7 @@ function useChatProjection({
         else if (state.status === 'error') void controller.retry();
         else if (resolution.kind === 'error') retryFind();
         else if (foundId && selection.kind === 'unresolved') void controller.refreshDirectory();
+        else if (targetMissing && member) memberDirectory.retry();
         else if (targetMissing) void controller.refreshTargets();
         else void controller.refresh(true);
       }

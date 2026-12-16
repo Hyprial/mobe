@@ -13,6 +13,8 @@
  * - Avatars come from the shared loader through the route's ports; no `avatar.*` request is made here.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNotifyUnavailable } from '../../../../components/notifications';
+import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { avatarKey, useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
 import { resolveViewedOrgId } from '../domain/selectors';
@@ -39,7 +41,7 @@ export interface OrgOverviewController {
   readonly onGenerateInvite?: () => void;
   readonly onCloseInvite: () => void;
   readonly onManage?: () => void;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onOpenOrg: (orgId: string, tab?: OrgTab) => void;
   readonly onJoinOrCreate?: () => void;
   readonly onRequestJoin?: () => void;
@@ -116,6 +118,19 @@ export function useViewedOrgDetail(
   };
 }
 
+export function useMemberChat(shell: OrgEntryShell, { viewedId, retry, detailError }: ViewedOrgDetail) {
+  const { snapshot } = useOrgDomain();
+  const unavailable = useNotifyUnavailable();
+  return (targetUri: string | undefined) => {
+    if (!viewedId || snapshot.status !== 'ready' || detailError || !isCanonicalUserUri(targetUri)) {
+      unavailable('成员私聊');
+      retry();
+      return;
+    }
+    shell.navigate({ page: 'chat', targetUri, orgId: viewedId });
+  };
+}
+
 export function useOrgOverview(
   shell: OrgEntryShell,
   route: OrgOverviewRoute,
@@ -124,7 +139,9 @@ export function useOrgOverview(
 ): OrgOverviewController {
   const domain = useOrgDomain();
   const { snapshot } = domain;
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
+  const viewed = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'overview');
+  const { viewedId, detailError, retry } = viewed;
+  const openMemberChat = useMemberChat(shell, viewed);
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const model = orgOverviewModel({
@@ -157,7 +174,10 @@ export function useOrgOverview(
     onManage: owner && access.manage && model.org
       ? () => shell.navigate({ page: 'org-manage', orgId: model.org!.id })
       : undefined,
-    onMessage: access.chat ? (targetUri) => shell.navigate({ page: 'chat', targetUri }) : undefined,
+    onMessage: access.chat ? (targetUri) => {
+      if (targetUri?.startsWith('agent:')) shell.navigate({ page: 'chat', targetUri });
+      else openMemberChat(targetUri);
+    } : undefined,
     onOpenOrg: (orgId, tab) => shell.navigate(tab === undefined ? { page: 'org', orgId } : { page: 'org', orgId, tab }),
     onJoinOrCreate: joinOrCreate,
     onRequestJoin: domain.gateway.requestJoin && domain.refusal('requestJoin') === null

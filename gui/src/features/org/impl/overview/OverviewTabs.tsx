@@ -16,8 +16,8 @@ type Avatars = ReadonlyMap<AvatarKey, ResolvedAvatar>;
 
 function MessageButton({ name, target, onMessage }: {
   readonly name: string;
-  readonly target: string | null;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly target: string | null | undefined;
+  readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   if (target === null || !onMessage) return null;
   return (
@@ -30,7 +30,7 @@ function MessageButton({ name, target, onMessage }: {
 function PersonRows({ people, avatars, onMessage }: {
   readonly people: readonly PersonRow[];
   readonly avatars: Avatars;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   return (
     <>
@@ -54,7 +54,7 @@ function PersonRows({ people, avatars, onMessage }: {
 function AgentRows({ agents, avatars, onMessage }: {
   readonly agents: readonly AgentRow[];
   readonly avatars: Avatars;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   return (
     <>
@@ -90,7 +90,7 @@ export function OverviewTab({ stats, people, agents, avatars, onMessage }: {
   readonly people: readonly PersonRow[] | null;
   readonly agents: readonly AgentRow[] | null;
   readonly avatars: Avatars;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
 }) {
   const empty = (people?.length ?? 0) + (agents?.length ?? 0) === 0;
   return (
@@ -118,7 +118,7 @@ export function OverviewTab({ stats, people, agents, avatars, onMessage }: {
 export function MembersTab({ people, avatars, onMessage, onManage, onInvite }: {
   readonly people: readonly PersonRow[];
   readonly avatars: Avatars;
-  readonly onMessage?: (targetUri: string) => void;
+  readonly onMessage?: (targetUri: string | undefined) => void;
   readonly onManage?: () => void;
   readonly onInvite?: () => void;
 }) {

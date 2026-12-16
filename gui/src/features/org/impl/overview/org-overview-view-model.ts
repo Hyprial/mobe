@@ -11,7 +11,7 @@
  *   text and 刷新, because an empty list there would claim the space is empty.
  * - Invitations: an owner gets the generate entry when the method is offered; anyone else reads that only owners
  *   can invite (§1.6). The pending/accepted lists wait for the daemon (owner #20) and are not drawn.
- * - A person's chat target is their `user:<owner>` id; an agent's is its directory target when the source gives it.
+ * - A person's chat target comes only from the verified roster UID. An unverified seat can retry the roster read.
  * - A failed list re-read keeps the old rows (§1). When those rows lack the viewed organisation, the page is the read
  *   failure with 重新读取, not 未加入组织: a create whose follow-up list read failed must not look like nothing.
  */
@@ -48,7 +48,7 @@ export interface PersonRow {
   readonly name: string;
   readonly subtitle: string;
   readonly isMe: boolean;
-  readonly target: string | null;
+  readonly target: string | null | undefined;
 }
 
 export interface AgentRow {
@@ -145,7 +145,7 @@ export function personRow(person: OrgPerson): PersonRow {
     name: person.displayName,
     subtitle: person.role === 'owner' ? '所有者' : '成员',
     isMe: person.isMe,
-    target: person.isMe ? null : (person.chatTargetId ?? person.id),
+    target: person.isMe ? null : person.chatTargetId,
   };
 }
 
