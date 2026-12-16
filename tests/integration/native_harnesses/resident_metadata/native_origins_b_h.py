@@ -14,6 +14,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/composition/conversations/direct/__init__.py": ("resident", ("new-module: explicit two-user conversations",)),
     "core/app/composition/conversations/direct/channel.py": ("resident", ("new-module: explicit two-user conversations",)),
     "core/app/composition/conversations/direct/endpoint.py": ("resident", ("new-module: explicit two-user conversations",)),
+    "core/app/composition/conversations/direct/proofs.py": ("resident", ("new-module: explicit two-user conversations",)),
     "core/app/composition/conversations/direct/rooms.py": ("resident", ("new-module: explicit two-user conversations",)),
     "core/edge/adapters/storage/replicated_spaces/document/blocks.py": ("resident", ("new-module: CRDT file block storage",)),
     "core/domain/messaging/conversations/record/blocks/__init__.py": ("resident", ("new-module: conversation block document writes and reads",)),

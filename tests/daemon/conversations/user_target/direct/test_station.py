@@ -4,6 +4,7 @@ from contextlib import closing
 from dataclasses import replace
 import json
 import sqlite3
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +21,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_surfaces.surface_support import http_call, http_server
 from tests.daemon.orgfs.mesh.replication.state_support import open_state_peers, shared_space
 from tests.daemon.onboarding.wire.wire_support import commit_test_account
+from tests.identity.provider_keys.user_key.conftest import issuer as issuer
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 
@@ -37,7 +39,7 @@ def _device(root, app, peer, name):
 
 
 @pytest.fixture
-def pair(mesh, golden_daemon, tmp_path, monkeypatch):
+def pair(mesh, golden_daemon, tmp_path, monkeypatch, issuer):
     left = mesh.add("d." + "a" * 32, "user:op")
     right = mesh.add("d." + "b" * 32, "user:reader")
     third = mesh.add("d." + "c" * 32, "user:other")
@@ -62,6 +64,14 @@ def pair(mesh, golden_daemon, tmp_path, monkeypatch):
         source = "user:" + app._bound_inbox_uid()
         routes[app] = Channel("group-" + shared, shared, app.user_issuer, source, device, remote, store)
         start(app, session, KeySpace())
+        instant = int(time.time())
+        values = dict(iss=app.user_issuer, sub=app.user_id, iat=instant, exp=instant + 3600)
+        binding = dict(issuer.binding, **values, nbf=instant, name=app.owner, deviceUid=device.uid)
+        revoked = dict(issuer.revocations, **values)
+        signed = {"binding": issuer.token(binding),
+                  "revocations": issuer.token(revoked, "mobe-user-key-revocations+jwt")}
+        monkeypatch.setattr(app._direct_users.proofs, "_keys", lambda link: issuer.keys)
+        monkeypatch.setattr(app._direct_users.proofs, "public", lambda link, doc=signed: doc)
         app._local_delivery._inner = stamped_network_transport(
             session, presence, origin_node=peer.node_id, direct=app._direct_users.deliver,
         )
@@ -273,3 +283,50 @@ def test_the_two_recorders_share_one_document_before_writing(pair, mesh, reverse
         submit(a.app, routes[b.app].source, right.author, "no-regrant")
     assert denied.value.code == ipc_errors.TARGET_UNRESOLVED
     assert [m.user for m in left.fs.members(space)] == [left.author]
+
+
+@pytest.mark.parametrize("direction", ["request", "response"])
+@pytest.mark.parametrize("change", ["other-user", "missing-binding", "missing-revocations"])
+def test_discovery_requires_both_device_bindings(pair, monkeypatch, direction, change):
+    a, b, _, left, right, _, _ = pair
+    seal = Channel.seal
+
+    def altered(link, body, *, request):
+        frame = dict(body)
+        if request == (direction == "request"):
+            if change == "other-user":
+                frame["source" if request else "user"] = "user:u.ou_" + "c" * 32
+            elif change == "missing-binding":
+                frame.pop("binding", None)
+            else:
+                frame.pop("revocations", None)
+        return seal(link, frame, request=request)
+
+    monkeypatch.setattr(Channel, "seal", altered)
+    assert targets(a.app, right.author) == []
+    assert all(space.name != "mobe-chat" for peer in (left, right) for space in peer.fs.spaces())
+    assert not a.user_delivery.requests and not b.user_delivery.requests
+
+
+@pytest.mark.parametrize("action", ["open", "send"])
+def test_every_step_checks_the_signed_identity_before_committing(pair, monkeypatch, action):
+    a, b, routes, left, right, _, _ = pair
+    sender, receiver = a.app, b.app
+    target = targets(sender, right.author)[0]["targetUri"]
+    seal = Channel.seal
+
+    def altered(link, body, *, request):
+        frame = dict(body)
+        if request and frame["action"] == action:
+            frame.pop("binding", None)
+        return seal(link, frame, request=request)
+
+    monkeypatch.setattr(Channel, "seal", altered)
+    if action == "open":
+        with pytest.raises(DaemonRequestError):
+            submit(sender, target, right.author, "must-not-open")
+        assert receiver._direct_users.rooms.known_owner(routes[sender].source) is None
+    else:
+        assert submit(sender, target, right.author, "must-not-arrive")["deliveries"][0]["queued"]
+        assert not receiver._inbox.pending_messages(target)
+    assert not a.user_delivery.requests and not b.user_delivery.requests

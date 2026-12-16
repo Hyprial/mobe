@@ -12,6 +12,7 @@ from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
 from mobe.kernel import is_device_id_segment, is_user_id_segment, parse_user_uri
 
 from .channel import Channel, channels, encode
+from .proofs import MemberProofs
 from .rooms import Peer, conversation
 
 MAX_TEXT_BYTES = 64 * 1024
@@ -56,6 +57,7 @@ class DirectUsers:
         self.app = app
         self.session = session
         self.keys = keys
+        self.proofs = MemberProofs(app)
         self.closed = False
         self.listener = session.declare_query_handler(self.keys.direct_user(app.node_id), self._receive)
 
@@ -71,9 +73,10 @@ class DirectUsers:
         self.app._log("warn", "daemon", "direct_user.unavailable", action=action, errorType=type(error).__name__)
 
     def _query(self, link: Channel, action: str, **params: Any) -> dict:
+        evidence = self.proofs.public(link)
         challenge = os.urandom(16).hex()
         request = {"action": action, "source": link.source, "nonce": challenge,
-                   "time": int(time.time()), **params}
+                   "time": int(time.time()), **params, **evidence}
         header = encode([link.org, link.local.node])
         packet = header + b"\n" + link.seal(request, request=True)
         samples = self.session.query(
@@ -85,6 +88,7 @@ class DirectUsers:
         response = link.open(samples[0].payload, request=False)
         if response.get("nonce") != challenge or response.get("action") != action:
             raise ValueError("mismatched direct conversation receipt")
+        self.proofs.confirm(link, response["user"], response)
         return response
 
     def _receive(self, key: str, payload: bytes | None):
@@ -99,15 +103,17 @@ class DirectUsers:
             request = link.open(cipher, request=True)
             if type(request["time"]) is not int or abs(time.time() - request["time"]) > 60:
                 return ()
+            self.proofs.confirm(link, request["source"], request)
             peer = _peer(link, request["source"])
             if self.closed or not self.rooms.compatible(peer):
                 return ()
             action = request["action"]
-            result = {"nonce": request["nonce"], "action": action, "user": link.source}
+            if action not in {"resolve", "open", "send"} or (action != "resolve" and request.get("target") != link.source):
+                return ()
+            result = {"nonce": request["nonce"], "action": action, "user": link.source,
+                      **self.proofs.public(link)}
             if action == "resolve":
                 return [(key, link.seal(result, request=False))]
-            if request.get("target") != link.source:
-                return ()
             if action == "open":
                 result["space"] = self.rooms.ensure(peer)
                 result["document"] = self.rooms.document(peer, result["space"])
@@ -118,8 +124,6 @@ class DirectUsers:
                 if not self.app._receive_member_message(message):
                     return ()
                 result["messageId"] = message.message_id
-            else:
-                return ()
             return [(key, link.seal(result, request=False))]
         except Exception as error:
             self._error("receive", error)

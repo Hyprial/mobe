@@ -162,6 +162,10 @@ class JwksSource:
         self._keys, self._loaded_at = None, None
         self._lock = threading.RLock()
 
+    @classmethod
+    def from_transport(cls, *, issuer: str, transport: HttpTransport, timeout: float) -> JwksSource:
+        return cls(issuer=issuer, request_json=_build_jwks_requester(transport, timeout=timeout))
+
     def __call__(self, *, refresh=False):
         with self._lock:
             now = self.monotonic()
