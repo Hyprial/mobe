@@ -102,6 +102,7 @@ def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path
         published = server_json_path(server.config.runtime_dir)
         assert private_metadata_violation(published, published.lstat(), mode=0o600) is None
         _refused_everywhere(server, bearer0)
+        after_rebind_tick(server)
         status, catalog = get(server, "/daemon/request")
         assert status == 200 and catalog["catalogDigest"] == digest
         assert catalog["principal"]["owner"] == OWNER
@@ -119,6 +120,7 @@ def test_initialize_and_logout_keep_the_listener_and_reissue_the_bearer(tmp_path
         assert "transport" not in third
         _refused_everywhere(server, bearer1)
         _refused_everywhere(server, bearer0)
+        after_rebind_tick(server)
         status, catalog = get(server, "/daemon/request")
         assert status == 200 and catalog["catalogDigest"] == digest
         assert catalog["principal"]["owner"] is None
