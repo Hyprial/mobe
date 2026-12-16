@@ -9,6 +9,7 @@ import { Avatar } from '../../../../components/avatar';
 import { EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
 import { ShellPage } from '../../../../components/shell';
 import type { ChatNewActions, ChatNewViewModel } from './new-view-model';
+import { ApplyForGroup } from '../admission/Admission';
 import './new.css';
 
 export interface ChatNewViewProps {
@@ -37,7 +38,9 @@ export function ChatNewView({ model, actions }: ChatNewViewProps) {
           ) : (
             <div className="chat-new__section">
               <ul className="chat-new__list">
-                {model.targets.map((target) => (
+                {model.targets.map((target) => {
+                  const via = actions.applicationFor?.(target.id);
+                  return (
                   <li key={target.id} data-target-id={target.id}>
                     <ListRow
                       title={target.title}
@@ -45,8 +48,10 @@ export function ChatNewView({ model, actions }: ChatNewViewProps) {
                       leading={<Avatar subject={target.avatar} size={36} decorative />}
                       onClick={() => actions.onPickTarget(target.id)}
                     />
+                    {via && <ApplyForGroup key={via.org} via={via} recipient={target.id} name={target.title} />}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </div>
           )}

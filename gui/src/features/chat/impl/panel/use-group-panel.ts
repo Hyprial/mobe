@@ -317,7 +317,13 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onApplyAgent: status === 'ready' && membershipRole === 'member'
       ? () => report('申请带入 Agent', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-request' })
       : undefined,
-    onReviewApplications: status === 'ready' && membershipRole === 'manager'
+    review: status === 'ready' && membershipRole === 'manager' && capabilities.groupAdmin?.admission
+      && canCall('conversations.admission') ? {
+        send: capabilities.groupAdmin.admission,
+        label: uri => members.find(row => row.address === uri)?.displayName || uri,
+        refresh: () => { void controller?.loadMembers(id); },
+      } : undefined,
+    onReviewApplications: status === 'ready' && membershipRole === 'manager' && (!canCall('conversations.admission') || !capabilities.groupAdmin?.admission)
       ? () => report('审批入群申请', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-approval' })
       : undefined,
     onSearchCandidates: setAddQuery,

@@ -75,6 +75,7 @@ export interface GroupMemberCandidate {
 }
 
 export interface GroupAdminApi {
+  readonly admission?: GeneratedClient['conversations']['admission'];
   createGroup(params: {
     readonly title: string;
     readonly members: readonly string[];
@@ -278,6 +279,11 @@ export function createGroupAdminApiFromClient(
   access?: MethodAccess,
 ): GroupAdminApi {
   return {
+    async admission(params, options) {
+      if (!client.conversations?.admission) throw new MethodRefusedError('conversations.admission', 'GUI_CAPABILITY_UNAVAILABLE');
+      assertMethodAvailable(access, 'conversations.admission', params);
+      return client.conversations.admission(params, options);
+    },
     async createGroup(params) {
       const title = params.title.trim();
       if (!title || !nonempty(params.idempotencyKey)) throw new Error('群聊名称或操作键缺失');

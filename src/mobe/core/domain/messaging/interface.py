@@ -1,7 +1,7 @@
 """Public messaging services and conversation block operations."""
 
 from .conversations.groups import (
-    EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER, fold_group, ordered,
+    EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER, SystemEvent, fold_group, ordered,
 )
 from .conversations import (
     BlockCoverage,
@@ -47,6 +47,8 @@ from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
     "EVENT_CREATED",
+    "EVENT_MEMBER_ADDED",
+    "SystemEvent",
     "GroupEntry",
     "GroupLog",
     "GroupRead",

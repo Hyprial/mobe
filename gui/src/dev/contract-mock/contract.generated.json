@@ -7141,6 +7141,141 @@
         }
       ]
     },
+    "conversations.admission": {
+      "path": "/daemon/request/conversations.admission",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "action": "list",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          {
+            "action": "list",
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "action": "approve",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "request": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "properties": {
+          "action": {
+            "enum": [
+              "apply",
+              "list",
+              "approve",
+              "revoke"
+            ],
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean"
+          },
+          "conversationId": {
+            "description": "The group conversation: its g. id, also the id message.send takes.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "org": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "recipient": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "request": {
+            "minLength": 1,
+            "pattern": "^[0-9a-f]{32}$",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "action"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "recipient",
+        "request",
+        "title"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "a verified application awaits manager review",
+          "kind": "success",
+          "name": "pending",
+          "params": {
+            "action": "list",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          },
+          "result": {
+            "items": [
+              {
+                "applicant": "user:guest",
+                "expiresAt": 0,
+                "recipient": "agent:alice:node:worker",
+                "request": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "state": "pending",
+                "title": "release"
+              }
+            ],
+            "ok": true
+          }
+        },
+        {
+          "description": "no applications",
+          "kind": "empty",
+          "name": "empty",
+          "params": {
+            "action": "list",
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          "reason": "no member has applied",
+          "result": {
+            "items": [],
+            "ok": true
+          }
+        },
+        {
+          "description": "missing action",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "action is required"
+          },
+          "kind": "invalid-params",
+          "name": "missing-action",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
+        },
+        {
+          "description": "not the manager",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "only the manager can review"
+          },
+          "kind": "domain-error",
+          "name": "wrong-manager",
+          "params": {
+            "action": "approve",
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "request": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        }
+      ]
+    },
     "conversations.block.edit": {
       "path": "/daemon/request/conversations.block.edit",
       "paramsSchema": {
@@ -8633,7 +8768,7 @@
             "type": "string"
           },
           "member": {
-            "description": "Local member or org/<percent-encoded organization>/<user URI or full agent URI> verified against current organization seats. Only group managers may add members.",
+            "description": "Local member or org/<percent-encoded organization>/<user URI or full agent URI> verified against current organization seats. Managers add directly. A bound receptionist may execute an approved application:<request> once.",
             "minLength": 1,
             "type": "string"
           }

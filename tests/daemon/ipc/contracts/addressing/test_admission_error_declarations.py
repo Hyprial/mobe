@@ -69,6 +69,7 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.group.list": frozenset({RETIRED, SUPERSEDED}),
     "conversations.create": frozenset({RETIRED, SUPERSEDED}),
     "conversations.get": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.admission": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.add": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.remove": frozenset({RETIRED, SUPERSEDED}),
     "conversations.post": frozenset({RETIRED, SUPERSEDED}),

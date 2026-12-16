@@ -77,6 +77,7 @@ export interface ChatNewViewModel {
 }
 
 export interface ChatNewActions {
+  readonly applicationFor?: (id: string) => import('../admission/Admission').Apply | undefined;
   readonly onPickTarget: (targetId: string) => void;
   readonly onRetry?: () => void;
   readonly onBack?: () => void;

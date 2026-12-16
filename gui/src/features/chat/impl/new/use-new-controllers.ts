@@ -32,7 +32,7 @@ import {
   isCanonicalAgentUri,
   type ConnectedChatPort,
 } from '../../../chat-channels';
-import { useOrgDomain } from '../../../org';
+import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
@@ -149,6 +149,7 @@ function useDeliverableTargets(capabilities: GuiCapabilities, reportUnavailable:
 }
 
 export interface ChatNewControllerInput {
+  readonly currentOrgId?: string | null;
   readonly capabilities: GuiCapabilities;
   readonly navigate: (route: GuiRoute) => void;
   readonly backToChat?: () => void;
@@ -162,6 +163,7 @@ export interface ChatNewController {
 
 /** Controller for the `chat-new` target-picker page. */
 export function useChatNewController({
+  currentOrgId,
   capabilities,
   navigate,
   backToChat,
@@ -185,7 +187,17 @@ export function useChatNewController({
     [capabilities.chatSend, feed.source, avatars],
   );
 
+  const { snapshot } = useOrgDomain();
+  const org = resolveViewedOrgId(currentOrgId ?? null, snapshot);
+  const send = capabilities.groupAdmin?.admission;
   const actions: ChatNewActions = {
+    applicationFor: id => {
+      if (!org || !send) return;
+      const target = targets.find(row => row.id === id && row.kind === 'agent');
+      const agent = snapshot.orgAgentDirectory?.[org]?.find(row => row.id === target?.agentId && row.chatTargetId === id);
+      if (!agent || agent.mine) return;
+      return { send, org, owner: agent.ownerLabel, machine: agent.machineLabel };
+    },
     onPickTarget: (targetId) => navigate({ page: 'chat', targetUri: targetId }),
     onRetry: feed.retry,
     onBack: backToChat,
