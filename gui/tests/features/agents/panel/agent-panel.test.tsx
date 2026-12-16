@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { HttpTransport } from '../../../../src/client';
 import type { GeneratedClient } from '../../../../src/client/generated';
 import type { AgentCellGetResult, AgentDestroyPreviewResult } from '../../../../src/client/generated/types';
+import { readTrialEntry } from '../../../../src/features/agents';
 import { agentsModule } from '../../../../src/app/routes/agents';
 import { connectContractMock, type Selection } from '../../../../src/dev/contract-mock/index';
 import type { AgentDirectoryRow } from '../../../../src/features/agents/impl/api';
@@ -259,6 +260,29 @@ describe('Agent panel against the Contract Mock', () => {
 });
 
 describe('Agent panel on fake ports', () => {
+  it('resolves only the published entry of the exact registered Agent, including encoded member names', async () => {
+    const agent = row('offline');
+    const result = cellResult();
+    result.cell.members.push({ role: 'harness', ref: 'copy editor' });
+    result.cell.params['cell.entry'] = 'copy editor';
+    const ports = { list: async () => [agent], cellGet: async () => result };
+    const entry = await readTrialEntry(ports, 'a.worker');
+    expect(entry?.uri).toBe(agent.uri);
+    expect(entry?.matches(agent.uri + '@copy%20editor')).toBe(true);
+    for (const address of [agent.uri, agent.uri + '@review', agent.uri + '@bad%', 'agent:acme:node-2:worker@copy%20editor',
+      'agent:other:node-1:worker@copy%20editor', 'agent:acme:node-1:other@copy%20editor']) {
+      expect(entry?.matches(address)).toBe(false);
+    }
+    expect(await readTrialEntry(ports, agent.actor)).toBeNull();
+    expect(await readTrialEntry({ ...ports, list: async () => [agent, agent] }, 'a.worker')).toBeNull();
+    expect(await readTrialEntry({ ...ports, cellGet: async () => { throw new Error('gone'); } }, 'a.worker')).toBeNull();
+    result.cell.params['cell.entry'] = 'lark';
+    expect(await readTrialEntry(ports, 'a.worker')).toBeNull();
+    result.cell.members = [{ role: 'harness', ref: agent.uri }];
+    result.cell.params['cell.entry'] = agent.uri;
+    expect((await readTrialEntry(ports, 'a.worker'))?.matches(agent.uri)).toBe(true);
+  });
+
   it('shows the cell rows: harness and adapter counts, responsibility and the adapter it holds', async () => {
     const ports: AgentPanelPorts = { list: async () => [row('online')], cellGet: async () => cellResult() };
     const onOpenMembers = vi.fn();

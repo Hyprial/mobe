@@ -182,6 +182,66 @@ describe('target entry into the connected chat', () => {
     expect(calls.sent).toEqual([]);
   });
 
+  it('rechecks offline and online targets at each trial without clearing drafts or trusting a failed read', async () => {
+    const { capabilities, calls } = world();
+    let status = 'offline';
+    const chatTargets: NonNullable<GuiCapabilities['chatTargets']> = async () => {
+      if (status === 'failure') throw new Error('offline');
+      return [{ targetKind: 'agent', targetUri: WORKER, actor: WORKER, agentId: WORKER_ID, deliverable: true, status }];
+    };
+    const changed = { ...capabilities, chatTargets };
+    const chat = renderHook(() => useSharedConnectedChat(changed)).result.current!;
+    await chat.start();
+    expect(await prepareTrialChat(chat, WORKER_ID)).toBeNull();
+    status = 'online';
+    expect(await prepareTrialChat(chat, WORKER_ID)).toBe(WORKER);
+    chat.setDraft(WORKER, '在这里接着写');
+    status = 'failure';
+    expect(await prepareTrialChat(chat, WORKER_ID)).toBeNull();
+    status = 'offline';
+    expect(await prepareTrialChat(chat, WORKER_ID)).toBeNull();
+    status = 'online';
+    expect(await prepareTrialChat(chat, WORKER_ID)).toBe(WORKER);
+    expect(chat.getSnapshot().drafts[WORKER]).toBe('在这里接着写');
+    expect(calls.sent).toEqual([]);
+  });
+
+  it('opens only the original Agent thread for an online named entry with no Agent id', async () => {
+    const { capabilities, calls } = world();
+    let endpoint = WORKER + '@review';
+    const chatTargets: NonNullable<GuiCapabilities['chatTargets']> = async () => [
+      { targetKind: 'agent', targetUri: WORKER, actor: WORKER, agentId: WORKER_ID, deliverable: true, status: 'offline' },
+      { targetKind: 'agent', targetUri: endpoint, actor: endpoint, deliverable: true, status: 'online' },
+    ];
+    const changed = { ...capabilities, chatTargets };
+    const chat = renderHook(() => useSharedConnectedChat(changed)).result.current!;
+    const entry = { uri: WORKER, matches: (address: string) => address === WORKER + '@review' };
+    await chat.start();
+    const attempt = () => prepareTrialChat(chat, WORKER_ID, () => true, async () => entry);
+    expect(await attempt()).toBe(WORKER);
+    expect(Object.keys(chat.getSnapshot().drafts)).toEqual([WORKER]);
+    endpoint = WORKER + '@other';
+    expect(await attempt()).toBeNull();
+    expect(await prepareTrialChat(chat, WORKER_ID, () => true, async () => null)).toBeNull();
+    expect(calls.sent).toEqual([]);
+  });
+
+  it('rejects a stale published entry, even if the parent is online or the route changed during lookup', async () => {
+    const { capabilities, calls } = world();
+    const chat = renderHook(() => useSharedConnectedChat(capabilities)).result.current!;
+    await chat.start();
+    const entry = { uri: WORKER, matches: () => false };
+    expect(await prepareTrialChat(chat, WORKER_ID, () => true, async () => entry)).toBeNull();
+    expect(await prepareTrialChat(chat, WORKER_ID, () => true, async () => ({ uri: 'elsewhere', matches: () => true }))).toBeNull();
+    let active = true;
+    expect(await prepareTrialChat(chat, WORKER_ID, () => active, async () => {
+      active = false;
+      return { uri: WORKER, matches: () => true };
+    })).toBeNull();
+    expect(chat.getSnapshot().drafts).toEqual({});
+    expect(calls.sent).toEqual([]);
+  });
+
   it('opens the id returned by find even when the route target differs from the peer', async () => {
     const { capabilities, calls } = world();
     const navigate = vi.fn();

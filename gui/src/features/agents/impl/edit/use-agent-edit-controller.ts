@@ -15,6 +15,7 @@ import type {
   AgentCellUpdateResult,
 } from '../../../../client/generated/types';
 import type { AgentEditTab, GuiRoute } from '../../../../state/routes';
+import { directoryRow, useOnlineMembers, type ReadTargets } from '../launch/online-entry';
 import { UNKNOWN_AGENT_HOST, type AgentDirectoryRow } from '../api';
 import {
   CELL_GET_DECLARED_ERROR_TEXT,
@@ -93,6 +94,7 @@ export interface CreatedAgent extends LaunchIdentity {
 }
 
 export interface AgentEditPorts {
+  readonly targets?: ReadTargets;
   readonly cellGet?: (name: string) => Promise<AgentCellGetResult>;
   readonly cellUpdate?: (params: AgentCellUpdateParams) => Promise<AgentCellUpdateResult>;
   readonly create?: (input: { readonly name: string; readonly cwd: string | null }) => Promise<CreatedAgent>;
@@ -173,10 +175,6 @@ const NEED_MORE_MEMBERS = '先在「成员」里再加一个 harness 成员或�
 const CELL_NOT_WRITTEN = '成员、连接与职责没有写入。';
 const EMPTY_NAME_TEXT = '名字不能为空，未发布改动。';
 const RENAME_UNKNOWN: AgentEditPublish = { state: 'unknown', message: RENAME_DECLARED_ERROR_TEXT.AGENT_ERROR };
-
-function directoryRow(rows: readonly AgentDirectoryRow[] | null, agentId: string): AgentDirectoryRow | null {
-  return rows?.find((row) => row.agentId === agentId || row.actor === agentId) ?? null;
-}
 
 function pendingName(state: EditState): string | null {
   const name = state.displayName.trim();
@@ -870,6 +868,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     tab: state.tab,
     base: state.base,
     snapshot: state.snapshot,
+    onlineMembers: useOnlineMembers(agentId ? directoryRow(state.agentDirectory, agentId) : null, state.base, ports?.targets),
     draft: state.draft,
     overlaps: state.overlaps,
     agentId,
