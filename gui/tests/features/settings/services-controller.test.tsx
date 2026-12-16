@@ -186,15 +186,17 @@ describe('service operation confirmation', () => {
   });
 });
 
-it('directs protected renewals to the CLI and leaves the dialog open', async () => {
-  const { result, client } = await setup({ 'service.grant': 'manage-in-cli' });
+it('omits credential and note on renewal and checks the returned generation', async () => {
+  const { result, client } = await setup({ 'service.grant': 'renew' });
   const grant = vi.spyOn(client.service, 'grant');
   await act(async () => {
     expect(await result.current.actions!.onShareGateway!(selection)).toBe(false);
   });
   expect(grant).toHaveBeenCalledTimes(1);
-  expect(result.current.model?.error).toContain('请通过 CLI 管理此授权');
+  expect(grant.mock.calls[0][0]).not.toHaveProperty('credential');
+  expect(grant.mock.calls[0][0]).not.toHaveProperty('note');
   expect(result.current.model?.notice).toBeUndefined();
+  expect(result.current.model?.error).toContain('未能确认');
 });
 
 it('uses the organization shown by the share dialog before any shell selection', async () => {

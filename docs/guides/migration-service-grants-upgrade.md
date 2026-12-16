@@ -117,7 +117,8 @@ mobe org service grant <PORT> --org group-<name> --device '<owner>/<deviceId>' \
 要点：
 
 - **`@members` 只放行该 org 的成员设备。** 升级前同 tailnet 的成员都能连；升级后，一条 `@members` 授权只放行写它的那个 org 的在册成员设备。同一端口被几个 org 的成员使用时，每个 org 各写一条。子 org 继承父 org 的 tailnet 时，子 org 的 `@members` 不放行只在父 org 里的设备。
-- **`--name` 决定接收方能不能自动得到服务条目。** 不带 `--name` 的授权只放行；已经有 `service-access.json` 的接收方够用，只靠授权的接收方什么也得不到。带 `--credential` 时必须带 `--name`，否则授权被拒绝（`INVALID_ARGUMENT`）。
+- **`--name` 决定接收方能不能自动得到服务条目。** 首次授权不带 `--name` 时只放行。已经有 `service-access.json` 的接收方够用，只靠授权的接收方什么也得不到。有凭据的授权必须有服务名。续授保留或设置凭据而省略名称时沿用原名，缺少可用名称时返回 `INVALID_ARGUMENT`。
+- 对同一有效授权续授时，省略 `--credential` 和 `--note` 会保留原值。各字段独立更新，服务请求中显式传 JSON 的 `null` 可清除对应字段。
 - 授权写下后**立即**触发一次准入派生，不用等周期（准入派生周期默认至多每 30 秒一次）。
 - 刚启动时暴露方自己的设备行可能还没发布，`service.grant` 会以 `SERVICE_DEVICE_UNAVAILABLE`（“this device has not published its row …”）失败；等几秒（设备行发布周期）后重试。
 - 暴露方同时是 org owner 时，第 3 步与第 5 步是同一台设备：先确认父目录已建，再补发授权。

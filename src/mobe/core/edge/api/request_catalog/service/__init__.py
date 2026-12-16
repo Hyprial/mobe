@@ -13,10 +13,7 @@ _ERRORS = tuple(MethodError(code) for code in (
     ipc_errors.DAEMON_RESTORING, ipc_errors.DAEMON_NOT_READY, ipc_errors.DAEMON_ERROR,
 ))
 _GRANT_ERRORS = {
-    "service.grant": tuple(MethodError(code, data_schema={
-        "type": "object", "properties": {"manageFrom": {"const": "cli"}},
-        "required": ["manageFrom"], "additionalProperties": False,
-    } if code == ipc_errors.SERVICE_NOT_AUTHORIZED else None) for code in (
+    "service.grant": tuple(MethodError(code) for code in (
         ipc_errors.INVALID_ARGUMENT,
         ipc_errors.PAYLOAD_INVALID,
         ipc_errors.SERVICE_NOT_REGISTERED,

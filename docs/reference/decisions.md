@@ -127,6 +127,7 @@
 | <a id="d-actor-spec"></a>Rust handler v0.1 接口草案 | 2026-10-24 | [设计记录](../design/actor-rustify-handler-contract-draft-2026-10-24.md) | 已退役 | actor 接口草案 | 设计讨论转入 v0.2 |
 | <a id="d-chat-switch"></a>在聊天页切换应用内和平台沟通 | 2026-11-11 | [设计记录](../design/lifecycle/message-connection.md) | 已退役 | 聊天目标选择 | 保留原旅程作分析 |
 | <a id="d-service-sharing-http"></a>GUI 服务共享由 daemon 校验本机模型网关，HTTP 过滤仅供 IPC 的结果字段 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#service-sharing-http) · #1023–#1032 | 生效中 | 服务授权、转发与 GUI | 沿用设备或全员授权，检查运行时及契约示例脱敏 |
-| <a id="d-grant-http-renewal"></a>HTTP 更新碰到含凭据或备注的现有授权时拒绝并提示从 CLI 管理 | 2026-12-16 | [服务共享契约](../../contract/daemon-request/README.md#service-sharing-http) · #1025 | 生效中 | service.grant | 拒绝发生在重复授权清理和写入之前。保留 CLI 整条替换语义 |
+| <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
+| <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理 |

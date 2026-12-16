@@ -525,22 +525,35 @@ def test_pure_query_helpers_handle_revoked_expired_mismatch_and_members(
     assert loaded == ()
 
 
-@pytest.mark.parametrize("private", ["credential", "note"])
-def test_http_renewal_leaves_private_grants_intact(harness, private):
+@pytest.mark.parametrize("caller", [{}, {"confirmed_by": "user:alice"}], ids=["ipc", "gui"])
+def test_regrant_keeps_stored_credential_and_note_until_explicitly_replaced(harness, caller):
     service = harness["service"]
     store = harness["store"]
-    params = dict(org=ORG, port=8447, device="bob/device-b", name="models", protocol="http")
-    if private == "credential":
-        _write_user_provider(harness["home"], "gateway", {"API_KEY": SYNTHETIC_SECRET})
-        extra = {"credential": {"entryId": "gateway", "fieldName": "API_KEY"}}
-    else:
-        extra = {"note": "private grant note"}
-    grant_id = service.grant(**params, **extra)["grant"]["grantId"]
-    before = store.read_service_grant(ORG, "alice", grant_id)
-    assert before is not None
+    params = dict(org=ORG, port=8447, device="bob/device-b")
+    _write_user_provider(harness["home"], "gateway", {"API_KEY": SYNTHETIC_SECRET})
+    ref = {"entryId": "gateway", "fieldName": "API_KEY"}
+    first = service.grant(**params, name="models", credential=ref, note="saved")
+    grant_id = first["grant"]["grantId"]
+
+    def stored():
+        return store.read_service_grant(ORG, "alice", grant_id)
+
+    before = stored()["credential"]
+    renewed = service.grant(**params, **caller, name="models")
+    assert renewed["updated"] and renewed["grant"]["grantId"] == grant_id
+    assert stored()["credential"] == before and stored()["service"]["note"] == "saved"
+    service.grant(**params, **caller, note="changed")
+    assert stored()["credential"] == before and stored()["service"]["note"] == "changed"
+    assert stored()["service"]["name"] == "models"
+    service.grant(**params, **caller, name="models", credential=ref)
+    replaced = stored()
+    assert replaced["credential"] != before and replaced["service"]["note"] == "changed"
     with pytest.raises(DaemonRequestError) as denied:
-        service.grant(**params, confirmed_by="user:alice")
-    assert denied.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
-    assert denied.value.data == {"manageFrom": "cli"}
-    assert store.read_service_grant(ORG, "alice", grant_id) == before
-    assert service.grant(**params)["updated"] is True
+        service.grant(**params, **caller, name=None)
+    assert denied.value.code == ipc_errors.INVALID_ARGUMENT
+    assert stored() == replaced
+    service.grant(**params, **caller, name="models", note=None)
+    assert stored()["service"]["note"] is None and stored()["credential"] == replaced["credential"]
+    service.grant(**params, **caller, credential=None)
+    assert stored()["credential"] is None
+    assert SYNTHETIC_SECRET not in json.dumps(renewed)

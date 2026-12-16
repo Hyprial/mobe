@@ -14,9 +14,10 @@ def test_service_admission_and_redaction(http_server):
         assert (status, error["dispatch"]) == (401, "not-dispatched")
 
     for field, value in (
-        ("credential", {"entryId": "private-value"}),
-        ("credential", None),
-        ("note", "private-value"),
+        ("credential", {"raw": "private-value"}),
+        ("credential", "private-value"),
+        ("note", ["private-value"]),
+        ("confirmedBy", "private-value"),
         ("owner", "private-value"),
     ):
         status, error = call("grant", {**grant, field: value})
@@ -37,7 +38,8 @@ def test_service_admission_and_redaction(http_server):
     assert status == 200
     schemas = document["components"]["schemas"]
     params = schemas["params.service.grant"]["properties"]
-    assert {"credential", "note"}.isdisjoint(params)
+    assert {"credential", "note"} <= params.keys()
+    assert "confirmedBy" not in params
     connect = schemas["result.service.connect"]["properties"]
     assert set(connect) == {"service", "safeGuide"}
     mapping = {"name", "state", "localPort", "errorCode"}

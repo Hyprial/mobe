@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useState } from 'react';
-import { ClientError, DomainError } from '../../../../client';
+import { ClientError } from '../../../../client';
 import { createServiceApi, hasReceived, type Snapshot } from './service-api';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import type { DeviceApisInput } from '../api/device-apis';
@@ -56,11 +56,6 @@ export interface ServicesController {
 type Operation = (signal: AbortSignal) => Promise<((after: Snapshot) => string | undefined) | undefined>;
 
 function failure(error: unknown) {
-  if (error instanceof DomainError && error.code === 'SERVICE_NOT_AUTHORIZED'
-    && error.dispatch === 'dispatched' && error.data && typeof error.data === 'object'
-    && 'manageFrom' in error.data && error.data.manageFrom === 'cli') {
-    return '请通过 CLI 管理此授权。原授权未更改。';
-  }
   if (error instanceof ClientError && error.dispatch !== 'unknown' && error.code !== 'SUBMIT_OUTCOME_UNKNOWN'
       && (error.kind === 'domain' || error.dispatch === 'not-dispatched')) return '操作未完成，请刷新后核对。';
   return '操作结果未知，请刷新核对，避免重复提交。';

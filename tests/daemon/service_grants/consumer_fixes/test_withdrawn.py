@@ -83,7 +83,7 @@ def test_an_expired_grant_is_withdrawn_as_expired(world: dict[str, Any]) -> None
 def test_a_key_cleared_by_an_in_place_update_is_withdrawn_as_credential_cleared(world: dict[str, Any]) -> None:
     source, grant_id = _started(world, credential=CREDENTIAL)
 
-    assert _grant(world) == grant_id
+    assert _grant(world, credential=None) == grant_id
 
     _withdrawn(world, source, grant_id, "credential-cleared")
     assert [grant.grant_id for grant in source._snapshot.grants] == [grant_id]

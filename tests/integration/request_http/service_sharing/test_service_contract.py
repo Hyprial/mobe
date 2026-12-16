@@ -28,8 +28,13 @@ def test_examples_and_http_parameters():
             assert validator.is_valid(params) == (case.kind != "invalid-params")
             assert not validator.is_valid({**params, "actor": "untrusted"})
         if spec.name == "service.grant":
-            assert {"credential", "note"}.isdisjoint(schema["properties"])
-            assert {"credential", "note"} <= spec.params_schema["properties"].keys()
+            assert "confirmedBy" not in schema["properties"]
+            assert {"credential", "note"} <= schema["properties"].keys()
+            common = {"org": "group-demo", "device": "bob/device-b", "port": 8447, "name": "models"}
+            assert validator.is_valid({**common, "credential": {"entryId": "saved"}, "note": "label"})
+            assert validator.is_valid({**common, "credential": None, "note": None})
+            assert not validator.is_valid({**common, "confirmedBy": "user:other"})
+            assert not validator.is_valid({**common, "credential": {"value": "not-a-reference"}})
             assert validator.is_valid({"org": "group-demo", "device": "@members", "port": 8447})
         elif spec.name in {"service.connect", "service.disconnect", "service.guide"}:
             assert not validator.is_valid({"name": "private/value"})

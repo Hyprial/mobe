@@ -90,12 +90,10 @@ SERVICE_EXAMPLES = (
                 result={"grant": GRANT_VIEW, "updated": False},
             ),
             case(
-                "manage-in-cli",
-                "domain-error",
-                {"org": EXAMPLE_ORG, "port": 8443, "device": "bob/device-b", "name": "magpie"},
-                error=MethodExampleError(
-                    ipc_errors.SERVICE_NOT_AUTHORIZED, "manage this grant from the CLI", {"manageFrom": "cli"},
-                ),
+                "renew",
+                "success",
+                {"org": EXAMPLE_ORG, "port": 8443, "device": "bob/device-b", "name": "magpie", "protocol": "http"},
+                result={"grant": {**GRANT_VIEW, "updatedAtMs": 1700000001000}, "updated": True},
             ),
             case(
                 "invalid-params",

@@ -115,8 +115,11 @@ GRANT_PARAMS = {
             "expiresAtMs": {"type": ["integer", "null"], "minimum": 0},
             "name": {"type": ["string", "null"], "minLength": 1},
             "protocol": {"enum": ["tcp", "http", None]},
-            "note": ipc_only(NSTR),
-            "credential": ipc_only(CREDENTIAL_REF),
+            "note": {**NSTR, "description": "Omit to keep the current note on renewal. Null clears it."},
+            "credential": {
+                **CREDENTIAL_REF,
+                "description": "A saved credential reference. Omit to keep the sealed value on renewal. Null clears it.",
+            },
         },
         "required": ["org", "port", "device"],
         "additionalProperties": False,
