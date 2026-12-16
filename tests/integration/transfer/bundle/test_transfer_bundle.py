@@ -162,7 +162,7 @@ def test_private_transcript_round_trips_with_a_sealed_owner_mode(tmp_path: Path)
 
 
 def test_private_payload_verifies_acl_if_mode_bits_are_synthetic(tmp_path, monkeypatch):
-    from mobe.core.engine.transfer.archive.bundle import _base as bundle
+    from mobe.kernel.impl.manysys.fs import private_access as bundle
 
     name = "state/teleport-transcript.jsonl"
     _, directory, _ = _export(tmp_path, extra_files={name: (b"data", 0o600)})

@@ -76,6 +76,7 @@ from mobe.kernel.interface import (
     private_access_supported as private_access_supported,
     private_config_file_violation as private_config_file_violation,
     PrivateAccessUnsupported as PrivateAccessUnsupported,
+    file_metadata_matches_mode as file_metadata_matches_mode,
     private_metadata_violation as private_metadata_violation,
     private_tree_violation as private_tree_violation,
     read_private_file as read_private_file,
