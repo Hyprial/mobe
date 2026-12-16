@@ -4,8 +4,7 @@ Allen, 2026-09-17: 「不应该对额度耗尽的agent做单独处理，保持�
 应该在修复top之后上线看门狗及时提醒用户切换」.  So this module only NOTIFIES;
 it never changes how an exhausted agent's turns are settled.
 
-Two signals, one recipient (the daemon owner, through the Squire user-delivery
-path):
+Two signals, one recipient (the daemon owner, through the user-delivery path):
 
 - **Readings** -- every ``UsageCache`` refresh.  Per account window
   (``source/window id``) the watchdog moves between ``normal``, ``warning``
@@ -28,8 +27,8 @@ own home -- the only accounts the usage cache sees.
 State lives in one JSON file next to the daemon state so a daemon restart
 (autoupdate restarts it daily) neither repeats nor forgets an alert.  A
 delivery that did not go through is retried on the next evaluation with a
-fresh idempotency key: the Squire ledger records failures too, so reusing
-the key would replay the failure instead of retrying.
+fresh idempotency key: the user-delivery ledger records failures too, so
+reusing the key would replay the failure instead of retrying.
 """
 
 from __future__ import annotations
