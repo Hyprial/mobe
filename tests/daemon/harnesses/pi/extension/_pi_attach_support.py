@@ -43,6 +43,7 @@ from mobe.kernel import (
     listen_local_ipc,
 )
 from tests.daemon.harnesses.pi.connections.support import sdk_root
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 
 NODE = shutil.which("node")
 ATTACH_EXTENSION = PI_MOBE_EXTENSION.with_name("pi_harness_attach.ts")
@@ -467,18 +468,13 @@ class Carrier:
         ):
             shutil.copy(source, tmp_path / source.name)
         (tmp_path / "driver.ts").write_text(DRIVER, encoding="utf-8")
-        env = {
-            "PATH": os.environ.get("PATH", ""),
-            "HOME": str(tmp_path),
+        env = node_environment(tmp_path, {
             "MOBE_HOME": str(tmp_path),
             "HARNESS_STATE_DIR": str(self.state_dir),
             "HARNESS_SOCKET_PATH": str(self.daemon.socket_path),
             "MOBE_NETWORK_ISOLATED": "1",
             "MOBE_PI_ATTACH_POLL_MS": str(POLL_MS),
-        }
-        if "SYSTEMROOT" in os.environ:
-            env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-            env["USERPROFILE"] = str(tmp_path)
+        })
         if managed:
             env["MOBE_WORKER_ACTOR"] = ACTOR
             env["MOBE_WORKER_SESSION_REF"] = SESSION_REF
@@ -498,7 +494,7 @@ class Carrier:
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
+            encoding="utf-8",
         )
 
     def command(self, cmd: dict[str, Any], *, timeout: float = 10.0) -> dict[str, Any]:
