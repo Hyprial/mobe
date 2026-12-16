@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -223,7 +225,7 @@ def _agent() -> Agent:
     )
 
 
-def _nonquiescent_rebind_error() -> BaseException:
+def _nonquiescent_rebind_error(_tmp_path: Path) -> BaseException:
     proof = config_rebind_quiescence(
         _agent(),
         desired_state=None,
@@ -238,7 +240,7 @@ def _nonquiescent_rebind_error() -> BaseException:
     return reconstructed(producer.value)
 
 
-def _unfenceable_rebind_error() -> BaseException:
+def _unfenceable_rebind_error(tmp_path: Path) -> BaseException:
     with pytest.raises(ConfigRebindError) as producer:
         bind_config_quiescent(
             _agent(),
@@ -246,17 +248,17 @@ def _unfenceable_rebind_error() -> BaseException:
             liveness=_Liveness(),
             runtime_launches=_RuntimeLaunches(),
             registry=None,
-            config=AgentConfig("/tmp/config"),
+            config=AgentConfig(str(tmp_path / "config")),
             expected_current_config_digest="a" * 64,
         )
     return reconstructed(producer.value)
 
 
 @pytest.mark.parametrize(
-    ("producer_error", "expected_data"),
+    ("make_error", "expected_data"),
     [
         (
-            _nonquiescent_rebind_error(),
+            _nonquiescent_rebind_error,
             {
                 "quiescent": False,
                 "desired": False,
@@ -271,18 +273,19 @@ def _unfenceable_rebind_error() -> BaseException:
             },
         ),
         (
-            _unfenceable_rebind_error(),
+            _unfenceable_rebind_error,
             {
                 "proofSource": "identity-owner/durable-desired-state",
                 "fenceAvailable": False,
             },
         ),
     ],
+    ids=("nonquiescent", "unfenceable"),
 )
 def test_rebind_quiescence_dictionaries_are_not_erased(
-    producer_error: BaseException, expected_data: dict[str, Any]
+    tmp_path: Path, make_error: Callable[[Path], BaseException], expected_data: dict[str, Any]
 ) -> None:
-    app = LegacyApp(error=producer_error)
+    app = LegacyApp(error=make_error(tmp_path))
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(
             app, "agent.config.rebind", params_for("agent.config.rebind")
