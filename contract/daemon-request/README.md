@@ -827,6 +827,19 @@ to either transport. HTTP responses omit notes and all credential values.
 The CLI keeps its existing grant view, including the note and the
 `hasCredential` flag.
 
+### Adding a member in a shared organization
+
+On an existing root, a manager may pass `org/<encoded-org>/<address>` to
+`conversations.members.add`. Encode the selected organization as a URI component.
+The address is a canonical user address or a complete, device-qualified Agent URI.
+An unscoped reference retains local resolution. Remote names alone are insufficient.
+The daemon matches both current organization seats and, for an Agent, the live
+directory entry on the named peer device. The first remote admission fixes the
+organization for the lifetime of the group. Neither directory visibility nor
+membership grants management rights. Unverified identities and changed seats
+return `UNSUPPORTED_TARGET`. Reusing an add key for another target returns
+`INVALID_ARGUMENT`. Retrying the same add never undoes removal.
+
 <a id="group-conversations"></a>
 ## Conversations inside one group
 

@@ -132,6 +132,7 @@ export function chatNewViewModel(
 }
 
 export interface GroupCandidateSeed {
+  readonly reference?: string;
   readonly id: string;
   readonly name: string;
   readonly kind: 'agent' | 'user';

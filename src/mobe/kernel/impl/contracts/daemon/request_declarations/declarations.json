@@ -38046,7 +38046,7 @@
       ],
       "type": "object"
      },
-     "description": "the member belongs to another owner"
+     "description": "the member cannot be verified for this group and organization"
     },
     {
      "code": "DAEMON_UNAVAILABLE",
@@ -40344,7 +40344,7 @@
       ],
       "type": "object"
      },
-     "description": "the member belongs to another owner"
+     "description": "the member cannot be verified for this group and organization"
     },
     {
      "code": "DAEMON_UNAVAILABLE",
@@ -40388,7 +40388,7 @@
       "type": "string"
      },
      "member": {
-      "description": "An agent of this owner: its name, its a.<id>, or its address.",
+      "description": "Local member or org/<percent-encoded organization>/<user URI or full agent URI> verified against current organization seats. Only group managers may add members.",
       "minLength": 1,
       "type": "string"
      },

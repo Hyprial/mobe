@@ -19,7 +19,7 @@ import { useNotifyUnavailable, type Notify } from '../../../../components/notifi
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupMember } from '../../../chat-channels';
-import { useOrgDomain } from '../../../org';
+import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import { formatAgentAttribution, matchesMemberQuery, parseAgentUriAttribution } from '../new/group-draft';
 import { candidateAvatarKey } from '../new/new-view-model';
@@ -33,6 +33,7 @@ type Reporter = Parameters<ReturnType<typeof useNotifyUnavailable>>;
 
 export interface GroupPanelInput {
   readonly startAdding?: boolean;
+  readonly currentOrgId?: string | null;
   readonly conversationId: string;
   readonly capabilities: GuiCapabilities;
   readonly ports: ConversationPorts | undefined;
@@ -102,7 +103,8 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       ? 'member'
       : 'unknown';
 
-  const candidates = useGroupCandidates(capabilities, report, ports?.people, true);
+  const groupOrg = resolveViewedOrgId(input.currentOrgId ?? null, org.snapshot);
+  const candidates = useGroupCandidates(capabilities, report, ports?.people, true, groupOrg);
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
   const remaining = selected.filter(member => !present.has(member));
   const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
@@ -212,7 +214,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const add = snapshot.addMember;
   const ownAdd = add.status !== 'idle' && add.groupId === id ? add : null;
-  const failedId = ownAdd?.status === 'unknown' ? ownAdd.member : ownAdd?.status === 'rejected' ? stoppedAt : null;
+  const failedId = ownAdd?.status === 'unknown'
+    ? openSeeds.find(seed => seed.reference === ownAdd.member)?.id ?? ownAdd.member
+    : ownAdd?.status === 'rejected' ? stoppedAt : null;
   const failedCode = ownAdd?.status === 'rejected' ? ownAdd.code : undefined;
   const failed = ownAdd && failedId && (ownAdd.status === 'unknown' || ownAdd.status === 'rejected')
     ? { id: failedId, code: failedCode, notice: ownAdd.message, crossOwner: failedCode === 'UNSUPPORTED_TARGET' }
@@ -244,8 +248,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     try {
       const membersToAdd = retryMember ? [retryMember, ...queue.filter(member => member !== retryMember)] : queue;
       for (const member of membersToAdd) {
+        const seed = openSeeds.find(row => row.id === member);
+        if (!seed && member !== retryMember) return;
         setStoppedAt(member);
-        const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, member);
+        const result = member === retryMember ? await controller.retryAddMember() : await controller.addMember(id, seed?.reference ?? member);
         if (addView.current !== scope || !result) return;
         setSelected(current => current.filter(row => row !== member));
       }
@@ -327,7 +333,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       leaveAdd('members');
     },
     onRetryCandidates: candidates.retry,
-    onRetryMember: ownAdd?.status === 'unknown' ? () => { void runAdds(remaining, ownAdd.member); } : undefined,
+    onRetryMember: ownAdd?.status === 'unknown' ? () => { void runAdds(remaining, failedId ?? ownAdd.member); } : undefined,
     onDismissMember: controller && failed ? () => {
       controller.dismissAddMemberState();
       const rest = selected.filter(row => row !== failed.id);

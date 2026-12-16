@@ -126,7 +126,7 @@ function Recents({ ctx }: { readonly ctx: Ctx }) {
 
 function GroupPanelRoute({ ctx, conversationId, startAdding }: { ctx: Ctx; conversationId: string; startAdding?: boolean }) {
   const avatarShown = usePageAvailable('avatar');
-  const view = useGroupPanel({ conversationId, startAdding, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
+  const view = useGroupPanel({ conversationId, startAdding, currentOrgId: ctx.shell.currentOrgId, capabilities: ctx.capabilities, ports: ctx.ports, canCall: ctx.canCall,
     canChangeAvatar: avatarShown, navigate: ctx.shell.navigate, openPanel: ctx.shell.openPanel, notify: ctx.shell.notify });
   return <GroupPanel {...view} />;
 }
