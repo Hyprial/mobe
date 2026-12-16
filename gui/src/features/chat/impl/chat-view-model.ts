@@ -216,7 +216,7 @@ export function chatViewModel(input: ChatModelInput): ChatViewModel {
     outgoing,
     recovery: input.recovery ?? null,
     focusMessageId: subject ? input.focusMessageId ?? null : null,
-    suggestions: capability === 'ready' && subject?.kind === 'direct' && history?.status === 'new'
+    suggestions: capability === 'ready' && subject?.kind === 'direct' && subject.avatar.kind === 'agent' && history?.status === 'new'
       ? DIRECT_STARTERS : [],
   };
 }

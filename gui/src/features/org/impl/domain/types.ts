@@ -48,7 +48,6 @@ export interface OrgPerson {
   readonly isMe: boolean;
   readonly machineIds: readonly string[];
   readonly agentIds: readonly string[];
-  /** 聊天页中对应的会话对象；没有时“发消息”只切换到聊天页。 */
   readonly chatTargetId?: string;
 }
 

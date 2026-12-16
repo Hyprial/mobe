@@ -59,8 +59,7 @@ test('a picker opened after the first targets read does not miss a new Agent whi
     targets, query: async () => { await delay; return []; }, history: async () => ({ entries: [], nextCursor: null }),
   });
   const first = controller.start();
-  await Promise.resolve();
-  expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([TARGET]);
+  await vi.waitFor(() => expect(controller.getSnapshot().targets.map(item => item.id)).toEqual([TARGET]));
   const picker = controller.refreshTargets();
   finish();
   await Promise.all([first, picker]);
@@ -72,7 +71,10 @@ test('a later picker visit wins even when the first refresh returns last', async
   const slow = new Promise<ReturnType<typeof row>[]>(resolve => { settle = resolve; });
   const targets = vi.fn(async () => [row(TARGET)]).mockResolvedValueOnce([row(TARGET)])
     .mockReturnValueOnce(slow).mockResolvedValueOnce([row(OTHER)]);
-  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  const controller = new ConnectedChatController({
+    targets: kind => kind === 'agent' ? targets() : Promise.resolve([]),
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
   await controller.start();
   controller.setDraft(TARGET, '尚未发送');
   const first = controller.refreshTargets();
@@ -88,7 +90,10 @@ test('a previous picker refresh cannot replace a retried directory with an error
   let fail!: (reason: Error) => void;
   const slow = new Promise<ReturnType<typeof row>[]>((_, reject) => { fail = reject; });
   const targets = vi.fn(async () => [row(OTHER)]).mockResolvedValueOnce([row(TARGET)]).mockReturnValueOnce(slow);
-  const controller = new ConnectedChatController({ targets, history: async () => ({ entries: [], nextCursor: null }) });
+  const controller = new ConnectedChatController({
+    targets: kind => kind === 'agent' ? targets() : Promise.resolve([]),
+    history: async () => ({ entries: [], nextCursor: null }),
+  });
   await controller.start();
   const pending = controller.refreshTargets();
   await controller.retry();

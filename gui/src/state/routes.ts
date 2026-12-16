@@ -51,6 +51,7 @@ export type ChatRoute = {
   readonly page: 'chat';
   readonly conversationId?: string;
   readonly targetUri?: string;
+  readonly orgId?: string;
   readonly focusMessageId?: string;
 };
 
