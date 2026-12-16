@@ -26,28 +26,11 @@ from mobe.core.edge.adapters.harness.pi.loader import (
     PiProjectTrustReceipt,
     pi_sdk_launch_from_public_projection,
 )
+from tests.daemon.harnesses.pi.connections.support import sdk_root
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 
 NODE = shutil.which("node")
-PI = shutil.which("pi")
-
-
-def _pi_package_root() -> Path | None:
-    if PI is None:
-        return None
-    for parent in (Path(PI).resolve(), *Path(PI).resolve().parents):
-        manifest = parent / "package.json"
-        if manifest.is_file():
-            try:
-                if json.loads(manifest.read_text(encoding="utf-8")).get("name") == (
-                    "@earendil-works/pi-coding-agent"
-                ):
-                    return parent
-            except (OSError, json.JSONDecodeError):
-                continue
-    return None
-
-
-PI_ROOT = _pi_package_root()
+PI_ROOT = sdk_root(required=False)
 
 if os.environ.get("MOBE_REQUIRE_PI_SDK") and (NODE is None or PI_ROOT is None):
     # CI installs the pinned SDK; a missing one there is a broken guard, not a skip.
@@ -111,13 +94,12 @@ def test_p2_pi_launch_resolves_mobes_canonical_deepseek_model(
         launch.argv,
         input='{"id":"state","type":"get_state"}\n',
         cwd=roots["repo"],
-        env={
+        env=node_environment(roots["home"], {
             **launch.environment,
-            "PATH": os.environ.get("PATH", ""),
             "PI_OFFLINE": "1",
             "PI_TELEMETRY": "0",
-        },
-        text=True,
+        }),
+        encoding="utf-8",
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         timeout=60,
@@ -221,13 +203,12 @@ def test_p2_pi_canonical_deepseek_model_completes_a_turn(tmp_path: Path) -> None
         with subprocess.Popen(
             launch.argv,
             cwd=roots["repo"],
-            env={
+            env=node_environment(roots["home"], {
                 **launch.environment,
-                "PATH": os.environ.get("PATH", ""),
                 "PI_OFFLINE": "1",
                 "PI_TELEMETRY": "0",
-            },
-            text=True,
+            }),
+            encoding="utf-8",
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

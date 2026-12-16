@@ -620,7 +620,9 @@ def test_lock_holder_reports_the_thread_age_and_stack(opener: _Opener) -> None:
     holder, _ = _run(sit_on_the_lock, name="lock-holder-y")
     try:
         assert held.wait(5)
-        time.sleep(0.1)
+        deadline = time.monotonic() + 0.1
+        while (remaining := deadline - time.monotonic()) > 0:
+            time.sleep(remaining)
         report = transport.lock_holder()
         assert report is not None
         assert report["thread"] == "lock-holder-y"

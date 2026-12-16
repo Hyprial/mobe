@@ -44,11 +44,29 @@ passed status into failed, so skipping them cannot turn the run green.  The
 files still pending are reported through unreported.xml as in every other
 case.  Only a duplicate-result error is caught here; any other ValueError is
 raised as it is inside the wave loop.
+
+Decision (2026-12-16, tier 2 full suite).  When an attempt's own child, the
+pytest controller, exits with 0xC0000005 on Windows, the runner asks
+crash_event.py for the Application Error event of the verified controller PID inside the attempt's wall-clock window.  The budget is at
+most FAULT_EVENT_BUDGET_SECONDS and never more than what is left of the wave and
+job deadlines.  The sanitized record (module basename, version, relative offset,
+or UNKNOWN with a fixed reason) must pass crash_event.is_valid_record, else it
+becomes UNKNOWN internal-error.  _run_one returns it in memory as a sixth value
+and that attempt's run entry carries it as faultEvent; the manifest never reads
+a record back from disk.  A copy is written best effort to
+shard-S-wave-W-run-R.fault-event.json in the results directory, one file per
+attempt, so both crashing attempts of one wave keep their own record.  Status,
+return code, offsettable flag, details, timeouts, teardown and the ledger
+directory are left exactly as before.  Any error inside attribution becomes an
+UNKNOWN record, and a failure to remove a stale copy or to write the new one is
+ignored, so diagnostics can never replace the crash or stop the run.  Other exit
+codes and other hosts make no query and get no faultEvent.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import ctypes
 import importlib
 import json
@@ -89,6 +107,11 @@ except ModuleNotFoundError:
     read_jsonl = _wave_state.read_jsonl
     synthesize_unreported = _wave_state.synthesize_unreported
 
+try:
+    from scripts.ci.windows import crash_event
+except ModuleNotFoundError:
+    crash_event = importlib.import_module("crash_event")
+
 __all__ = [
     "CONTRACT_TEST_FILE",
     "EXPECTED_CONTRACT_SKIPS",
@@ -110,6 +133,7 @@ JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 CREATE_SUSPENDED = 0x00000004
 CREATE_NEW_PROCESS_GROUP = 0x00000200
+FAULT_EVENT_BUDGET_SECONDS = 10.0
 
 
 class _JobObjectBasicLimitInformation(ctypes.Structure):
@@ -275,9 +299,12 @@ class _ManagedChild:
         self._win_process: Any = None
         self._winapi: Any = None
         self.returncode: int | None = None
+        self.pid: int | None = None
+        self.started_wall: float | None = None
         if getattr(os, "name", "") == "nt":
             self._launch_windows(command, env=env, cwd=cwd)
         else:
+            self.started_wall = time.time()
             self._process = subprocess.Popen(
                 list(command),
                 cwd=cwd,
@@ -287,6 +314,7 @@ class _ManagedChild:
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
             )
+            self.pid = self._process.pid
 
     def _launch_windows(
         self,
@@ -315,7 +343,8 @@ class _ManagedChild:
             self._job_handle = job_handle
             self._kernel32 = kernel32
             cmdline = subprocess.list2cmdline(list(command))
-            hp, ht, _, _ = winapi.CreateProcess(
+            self.started_wall = time.time()
+            hp, ht, pid, _ = winapi.CreateProcess(
                 None,
                 cmdline,
                 None,
@@ -327,6 +356,7 @@ class _ManagedChild:
                 startupinfo,
             )
             self._win_process = hp
+            self.pid = int(pid)
             if not kernel32.AssignProcessToJobObject(job_handle, hp):
                 error = getattr(ctypes, "get_last_error")()
                 kernel32.TerminateProcess(hp, 1)
@@ -426,6 +456,88 @@ def _wait_with_watchdogs(
         return int(child.returncode if child.returncode is not None else 1), forced_status
     finally:
         child.close()
+
+
+def _on_windows() -> bool:
+    return getattr(os, "name", "") == "nt"
+
+
+def _shard_tag(args: argparse.Namespace) -> int:
+    if getattr(args, "plan_manifest", None) is not None:
+        return int(getattr(args, "shard", 0))
+    return 1
+
+
+def _fault_event_path(results: Path, shard_tag: int, wave_number: int, run_number: int) -> Path:
+    return results / f"shard-{shard_tag}-wave-{wave_number}-run-{run_number}.fault-event.json"
+
+
+def _controller_pid(child: Any, ledger: Path, ended_wall: float) -> int | None:
+    """A Windows venv launcher may wait for a separate Python controller.
+
+    Only trust a controller recorded in this attempt whose PID or direct
+    parent matches the process launched by the wave runner. Before pytest
+    configuration, the only available observation is the launch PID.
+    """
+    launched = getattr(child, "pid", None)
+    started = getattr(child, "started_wall", None)
+    if type(launched) is not int or launched <= 0:
+        return None
+    try:
+        with (ledger / "shutdown" / "controller.jsonl").open(encoding="utf-8") as stream:
+            record = json.loads(stream.readline(4096))
+    except FileNotFoundError:
+        return launched
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    pid, parent, wall = record.get("pid"), record.get("parent_pid"), record.get("wall")
+    if (
+        record.get("event") == "shutdown" and record.get("worker") == "controller"
+        and record.get("stage") == "controller-start"
+        and type(pid) is int and pid > 0 and type(parent) is int
+        and launched in (pid, parent)
+        and type(wall) in (int, float) and type(started) in (int, float)
+        and started <= wall <= ended_wall
+    ):
+        return pid
+    return None
+
+
+def _record_fault_event(
+    child: Any,
+    *,
+    returncode: int,
+    ended_wall: float,
+    ledger: Path,
+    path: Path,
+    wave_deadline: float,
+    job_deadline: float,
+) -> dict[str, str] | None:
+    if not _on_windows() or not crash_event.is_access_violation(returncode):
+        return None
+    try:
+        now = time.monotonic()
+        record = crash_event.attribute_access_violation(
+            pid=_controller_pid(child, ledger, ended_wall),
+            started_wall=getattr(child, "started_wall", None),
+            ended_wall=ended_wall,
+            budget_seconds=min(FAULT_EVENT_BUDGET_SECONDS, wave_deadline - now, job_deadline - now),
+        )
+        if not crash_event.is_valid_record(record):
+            record = crash_event.unknown_record("internal-error")
+    except Exception:
+        record = crash_event.unknown_record("internal-error")
+    with contextlib.suppress(OSError):
+        path.write_text(json.dumps(record, sort_keys=True) + "\n", encoding="utf-8")
+    return record
+
+
+def _with_fault_event(entry: dict[str, Any], record: dict[str, str] | None) -> dict[str, Any]:
+    if record is not None:
+        entry["faultEvent"] = record
+    return entry
 
 
 def _parent_alive(ppid: int) -> bool:
@@ -538,18 +650,17 @@ def _run_one(
     wave_deadline: float,
     job_deadline: float,
     root: Path,
-) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
-    shard_tag = (
-        int(getattr(args, "shard", 0))
-        if getattr(args, "plan_manifest", None) is not None
-        else 1
-    )
+) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
+    shard_tag = _shard_tag(args)
     argsfile = args.results / f"shard-{shard_tag}-wave-{wave_number}-run-{run_number}.args"
     argsfile.parent.mkdir(parents=True, exist_ok=True)
     argsfile.write_text("\n".join(files) + "\n", encoding="utf-8")
     junit = args.results / f"shard-{shard_tag}-wave-{wave_number}-run-{run_number}.xml"
     log = args.results / f"shard-{shard_tag}-wave-{wave_number}-run-{run_number}.log"
     snapshot_path = args.results / f"hang-snapshot-wave-{wave_number}-run-{run_number}.json"
+    fault_path = _fault_event_path(args.results, shard_tag, wave_number, run_number)
+    with contextlib.suppress(OSError):
+        fault_path.unlink(missing_ok=True)
     ledger = args.ledger_root / f"wave-{wave_number}-run-{run_number}"
     ledger.mkdir(parents=True, exist_ok=True)
     base = args.basetemp_root / f"b{shard_tag}w{wave_number}r{run_number}"
@@ -583,8 +694,18 @@ def _run_one(
         snapshot_path=snapshot_path,
         process_needles=needles,
     )
+    ended_wall = time.time()
     leaked_processes = _query_windows_processes(needles)
-    return returncode, junit, ledger, forced_status, leaked_processes
+    fault_event = _record_fault_event(
+        child,
+        returncode=returncode,
+        ended_wall=ended_wall,
+        ledger=ledger,
+        path=fault_path,
+        wave_deadline=wave_deadline,
+        job_deadline=job_deadline,
+    )
+    return returncode, junit, ledger, forced_status, leaked_processes, fault_event
 
 
 def _emit_manifest(manifest: dict[str, Any], *, report: Path, log_path: Path) -> None:
@@ -649,7 +770,7 @@ def run_waves(args: argparse.Namespace, root: Path) -> dict[str, Any]:
                 for nodeid in completed_nodeids_by_file.get(file_name, ())
             )
             started = time.monotonic()
-            returncode, junit, ledger, forced_status, survivors = _run_one(
+            returncode, junit, ledger, forced_status, survivors, fault_event = _run_one(
                 files=wave_pending,
                 deselect=deselect,
                 args=args,
@@ -679,16 +800,19 @@ def run_waves(args: argparse.Namespace, root: Path) -> dict[str, Any]:
                 )
                 final_status = "unreported-files"
                 runs.append(
-                    {
-                        "wave": wave_number,
-                        "run": attempt,
-                        "status": "unreported-files",
-                        "offsettable": False,
-                        "returncode": returncode,
-                        "junit": str(junit),
-                        "duration": round(time.monotonic() - started, 3),
-                        "details": [str(error)],
-                    }
+                    _with_fault_event(
+                        {
+                            "wave": wave_number,
+                            "run": attempt,
+                            "status": "unreported-files",
+                            "offsettable": False,
+                            "returncode": returncode,
+                            "junit": str(junit),
+                            "duration": round(time.monotonic() - started, 3),
+                            "details": [str(error)],
+                        },
+                        fault_event,
+                    )
                 )
                 continue
             for file_name, nodeids in outcome.nodeids_by_file.items():
@@ -697,16 +821,19 @@ def run_waves(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             collection_skipped_files.update(outcome.collection_skipped_files)
             leaks.extend(outcome.leaks)
             runs.append(
-                {
-                    "wave": wave_number,
-                    "run": attempt,
-                    "status": outcome.status,
-                    "offsettable": outcome.offsettable,
-                    "returncode": returncode,
-                    "junit": str(junit),
-                    "duration": round(time.monotonic() - started, 3),
-                    "details": list(outcome.details),
-                }
+                _with_fault_event(
+                    {
+                        "wave": wave_number,
+                        "run": attempt,
+                        "status": outcome.status,
+                        "offsettable": outcome.offsettable,
+                        "returncode": returncode,
+                        "junit": str(junit),
+                        "duration": round(time.monotonic() - started, 3),
+                        "details": list(outcome.details),
+                    },
+                    fault_event,
+                )
             )
             final_status = merge_wave_status(final_status, outcome.status)
             wave_pending = sorted(set(wave_files) - completed_files)

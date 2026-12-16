@@ -297,15 +297,6 @@ def test_top_renders_with_zero_connectors(monkeypatch: pytest.MonkeyPatch) -> No
     assert "ACTOR" in result.output
 
 
-def test_parse_ps_duration_formats() -> None:
-    assert daemon_top._parse_ps_duration("0:02.65") == pytest.approx(2.65)
-    assert daemon_top._parse_ps_duration("07:35:34") == pytest.approx(7 * 3600 + 35 * 60 + 34)
-    assert daemon_top._parse_ps_duration("2-03:04:05") == pytest.approx(
-        2 * 86400 + 3 * 3600 + 4 * 60 + 5
-    )
-    assert daemon_top._parse_ps_duration("not-a-time") is None
-
-
 def test_top_omits_removed_link_columns_in_table_and_json(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

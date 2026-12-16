@@ -27,6 +27,7 @@ import sys
 import threading
 from typing import Any, Protocol
 
+from mobe.kernel.impl.manysys.fs.private_access import secure_private_directory
 from mobe.kernel.impl.manysys.ipc.posix import peer_process_id
 from mobe.kernel.impl.manysys.ipc.servers import local_ipc_stream_server_base
 from mobe.kernel.impl.manysys.ipc.streams import (
@@ -54,7 +55,8 @@ class LocalIpcBackend(Protocol):
     """The transport contract behind the seam's entry points."""
 
     def listen(
-        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None
+        self, endpoint: Path, *, backlog: int, gui_write_sid: str | None,
+        exclusive: bool = False,
     ) -> LocalIpcListener: ...
 
     def connect(
@@ -108,12 +110,23 @@ def local_ipc_backend(
 
 
 def listen_local_ipc(
-    endpoint: Path, *, backlog: int = 32, gui_write_sid: str | None = None
+    endpoint: Path, *, backlog: int = 32, gui_write_sid: str | None = None,
+    exclusive: bool = False,
 ) -> LocalIpcListener:
-    """Listen at ``endpoint``: fresh ``0700`` parent, no stale endpoint."""
+    """Listen at ``endpoint`` and replace a stale entry by default.
+
+    Exclusive listeners use a caller-provisioned private directory, refuse
+    existing entries, and remove only their own endpoint on close.
+    """
+    backend = active_local_ipc_backend()
+    if exclusive:
+        secure_private_directory(endpoint.parent)
+        return backend.listen(
+            endpoint, backlog=backlog, gui_write_sid=gui_write_sid, exclusive=True,
+        )
     endpoint.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     endpoint.unlink(missing_ok=True)
-    return active_local_ipc_backend().listen(
+    return backend.listen(
         endpoint, backlog=backlog, gui_write_sid=gui_write_sid
     )
 

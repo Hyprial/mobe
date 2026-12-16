@@ -256,3 +256,39 @@ def test_the_gate_no_longer_recommends_psutil() -> None:
     assert "psutil" not in (GATE.__doc__ or "")
     assert not [rule for rule, (_name, remedy) in GATE.RULES.items() if "psutil" in remedy]
     assert "psutil" not in (ROOT / GATE.BASELINE_RELATIVE_PATH).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "opener",
+    [
+        "open(staging, 'rb')", "open(staging)", "open(file=staging, mode='rt')",
+        "path.open('rb')", "path.open(mode='r')", "path.open()",
+    ],
+)
+def test_fsync_requires_a_writable_stream(opener: str) -> None:
+    source = f"from os import fsync as flush\nwith {opener} as stream:\n    flush(stream.fileno())\n"
+    assert rules(source) == ["W022"]
+    assert rules(source, SEAM) == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "with open(p, 'r+b') as f:\n    os.fsync(f.fileno())",
+        "with p.open('ab') as f:\n    os.fsync(f.fileno())",
+        "with open(p, mode=mode) as f:\n    os.fsync(f.fileno())",
+        "with open(p, 'rb') as f:\n    os.fsync(other.fileno())",
+        "with open(p, 'rb') as f:\n    f = destination\n    os.fsync(f.fileno())",
+        "with p.open('rb') as f:\n    with q.open('wb') as f:\n        os.fsync(f.fileno())",
+        "with open(p) as f:\n    def sync(f):\n        os.fsync(f.fileno())",
+        "with open(p) as f:\n    f.read()\nos.fsync(f.fileno())",
+    ],
+)
+def test_writable_or_unproven_stream_does_not_raise_w022(source: str) -> None:
+    assert "W022" not in rules("import os\n" + source + "\n")
+
+
+def test_readonly_fsync_cannot_be_grandfathered() -> None:
+    document = {"version": 2, "entries": {PROBE: {"W022": {"count": 1}}}}
+    with pytest.raises(GATE.GateFormatError, match="admits no baseline"):
+        GATE.parse_baseline(json.dumps(document), "test")

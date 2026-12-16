@@ -7,10 +7,8 @@
 #   64-hex digest, an optional leading '*', a safe mobe wheel name with the full
 #   platform suffix, exactly one match.  The parity test runs both on one fixture.
 # - A wheel is installed only after its SHA-256 matches the manifest.
-# - Change detection follows the manifest: the receipt digest equal to the
-#   manifest digest means current.  Otherwise the public version (X.Y.Z.N,
-#   local "+g<sha>" ignored) decides: higher or equal-with-new-digest upgrades,
-#   lower is a downgrade that only an explicit request installs.
+# - A matching digest or full installed version needs no reinstall. Different
+#   local builds of the same public version remain upgrade candidates.
 """The wheel update channel: manifest, platform selection, download and version decision."""
 
 from __future__ import annotations
@@ -334,7 +332,9 @@ def channel_decision(
 ) -> str:
     """Is the track's wheel the installed one, newer, or older?"""
 
-    if receipt is not None and receipt.wheel_sha256 == wheel.sha256:
+    if receipt is not None and (
+        receipt.wheel_sha256 == wheel.sha256 or installation.version == wheel.version
+    ):
         return DECISION_CURRENT
     installed = _public_version(installation.version)
     offered = _public_version(wheel.version)

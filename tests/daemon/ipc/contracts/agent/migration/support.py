@@ -20,6 +20,7 @@ from mobe.core.domain.cells.kinds.agent.registry import Agent
 from mobe.core.domain.cells.user_agent import USER_AGENT_NAME
 from mobe.core.runtime.agent.home.config import AgentConfig
 from mobe.core.runtime.agent.home.provisioner import HomeReceipt
+from mobe.kernel import harden_private_path
 
 MIGRATION_METHODS = (
     "agent.config.rebind",
@@ -86,14 +87,16 @@ def migration_result(phase: str = "complete") -> dict[str, Any]:
 
 def _private_tree(root: Path, relative: str, body: bytes) -> None:
     root.mkdir(mode=0o700)
+    harden_private_path(root, mode=0o700)
     target = root / relative
-    target.parent.mkdir(mode=0o700, parents=True)
-    target.write_bytes(body)
-    target.chmod(0o600)
-    for parent in (target.parent, *target.parent.parents):
-        if parent == root.parent:
-            break
-        parent.chmod(0o700)
+    directory = root
+    for part in target.parent.relative_to(root).parts:
+        directory /= part
+        directory.mkdir(mode=0o700)
+        harden_private_path(directory, mode=0o700)
+    with target.open("xb") as stream:
+        stream.write(body)
+    harden_private_path(target, mode=0o600)
 
 
 class _DryRunOwner:

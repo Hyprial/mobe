@@ -4,6 +4,7 @@
 BOOTSTRAP_MODULES mirrors the isolated daemon imports in run-hosted-registry.py.
 """
 import argparse
+import asyncio
 import hashlib
 import importlib.util
 from datetime import datetime
@@ -20,6 +21,10 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from contract.e2e._mobe_resolution import venv_site_packages, worktree_python  # noqa: E402
+
 BOOTSTRAP_MODULES = ("cli.runtime.entry", "core.app.application", "core.domain.cells.kinds.agent.registry")
 PRE_CORE_BOOTSTRAP_MODULES = ("shell.impl.cli.runtime.entry", "daemon.impl.application", "identity.impl.agents.registry")
 LEGACY_BOOTSTRAP_MODULES = ("cli", "daemon.application", "daemon.owner_migration", "agents.registry")
@@ -171,14 +176,14 @@ print(json.dumps({
 def precompile_targets(tree):
     """The trees whose first import would otherwise compile inside a readiness budget."""
     root = tree.resolve()
-    targets = [tree / "src", *sorted((tree / ".venv").glob("lib/python*/site-packages"))]
+    targets = [tree / "src", *venv_site_packages(tree / ".venv")]
     return [target for target in targets if target.is_dir() and target.resolve().is_relative_to(root)]
 
 
 def pyc_census(tree):
     """Counts .py/.pyc under src, site-packages and lark_oapi, for the evidence record."""
     census = {}
-    sites = sorted((tree / ".venv").glob("lib/python*/site-packages"))
+    sites = venv_site_packages(tree / ".venv")
     for key, roots in (("src", [tree / "src"]), ("site", sites), ("larkOapi", [s / "lark_oapi" for s in sites])):
         census[key] = {suffix: sum(1 for root in roots if root.is_dir() for _ in root.rglob("*." + suffix))
                        for suffix in ("py", "pyc")}
@@ -213,6 +218,13 @@ def run_bounded(command, env, cwd, timeout):
     REAP_TIMEOUT deadline. compileall -j 0 forks a worker pool, so the whole group is
     killed and verified empty; unknown or non-empty means reap-failed.
     """
+    if os.name == "nt":
+        child_env = dict(env, SYSTEMROOT=os.environ["SYSTEMROOT"])
+        return asyncio.run(_run_bounded_windows(command, child_env, cwd, timeout))
+    return _run_bounded_posix(command, env, cwd, timeout)
+
+
+def _run_bounded_posix(command, env, cwd, timeout):
     started = clock()
     deadline = started + timeout
     try:
@@ -253,6 +265,55 @@ def run_bounded(command, env, cwd, timeout):
             "stderr": (stderr or "")[-2000:], "survivors": members, "seconds": round(clock() - started, 3)}
 
 
+async def _run_bounded_windows(command, env, cwd, timeout):
+    from mobe.kernel import create_owned_process_group
+
+    started = clock()
+    deadline = started + timeout
+    owner = create_owned_process_group(label="hosted warm-up")
+    process, output = None, None
+    status, error = "spawn-error", None
+    stdout, stderr = b"", b""
+    try:
+        if shutil.which(command[0], path=env.get("PATH", "")) is None:
+            raise FileNotFoundError(command[0])
+        process = await owner.spawn(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        output = asyncio.create_task(process.communicate())
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise TimeoutError
+        stdout, stderr = await asyncio.wait_for(asyncio.shield(output), remaining)
+        status = "timeout" if clock() > deadline else ("ok" if process.returncode == 0 else "nonzero")
+    except TimeoutError:
+        status = "timeout"
+    except OSError as failure:
+        error = f"{type(failure).__name__}: {failure}"
+    finally:
+        reap_deadline = clock() + REAP_TIMEOUT
+        if process is not None:
+            owner.signal(process.pid, signal.SIGTERM)
+        if output is not None:
+            try:
+                stdout, stderr = await asyncio.wait_for(asyncio.shield(output), max(0, reap_deadline - clock()))
+            except (OSError, TimeoutError):
+                output.cancel()
+                await asyncio.gather(output, return_exceptions=True)
+                status = "reap-failed"
+        stopped = owner.stopped()
+        while not stopped and (remaining := reap_deadline - clock()) > 0:
+            await asyncio.sleep(min(0.05, remaining))
+            stopped = owner.stopped()
+        if not stopped:
+            status = "reap-failed"
+    report = {"status": status, "returncode": None if process is None else process.returncode,
+              "stdout": stdout.decode("utf-8", "replace"), "stderr": stderr.decode("utf-8", "replace")[-2000:],
+              "survivors": [] if stopped else None, "seconds": round(clock() - started, 3)}
+    if error is not None:
+        report["error"] = error
+    return report
+
+
 def daemon_env(tree, scratch):
     """The isolated daemon's exact env (run-hosted-registry Scenario + use_build), under scratch."""
     spec = importlib.util.spec_from_file_location("hosted_suite_registry", ROOT / "contract/e2e/run-hosted-registry.py")
@@ -264,10 +325,10 @@ def daemon_env(tree, scratch):
 
 def import_probe(tree):
     """Imports BOOTSTRAP's modules in a fresh interpreter with the daemon's env."""
-    scratch = Path(tempfile.mkdtemp(prefix="at04-warm-", dir="/tmp")).resolve()
+    scratch = Path(tempfile.mkdtemp(prefix="at04-warm-")).resolve()
     try:
         env = daemon_env(tree, scratch)
-        ran = run_bounded([str(tree / ".venv/bin/python"), "-c", IMPORT_PROBE, str(tree), *bootstrap_modules(tree)],
+        ran = run_bounded([str(worktree_python(tree)), "-c", IMPORT_PROBE, str(tree), *bootstrap_modules(tree)],
                           env, tree, PROBE_TIMEOUT)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
@@ -301,7 +362,7 @@ def warm_tree(tree):
     are recorded and never change a scenario verdict -- except an unconfirmed reap
     (``infraAbort``), after which nothing else may run on this host.
     """
-    report = {"tree": str(tree), "python": str(tree / ".venv/bin/python")}
+    report = {"tree": str(tree), "python": str(worktree_python(tree))}
     try:
         report["before"] = pyc_census(tree)
         targets = precompile_targets(tree)
@@ -311,7 +372,7 @@ def warm_tree(tree):
         else:
             # A clean env: an inherited PYTHONPYCACHEPREFIX/PYTHONOPTIMIZE would write
             # bytecode the daemon (clean env too) never reads.
-            compiled = run_bounded([str(tree / ".venv/bin/python"), "-m", "compileall", "-q", "-j", "0",
+            compiled = run_bounded([str(worktree_python(tree)), "-m", "compileall", "-q", "-j", "0",
                                     *map(str, targets)],
                                    {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8"}, tree,
                                    COMPILE_TIMEOUT)
@@ -553,7 +614,7 @@ def collect_readiness(evidence, trees, scenarios, echo, planned=None):
             report["scenarios"][scenario] = "ok"
             for relative in listed:
                 ledger = evidence / scenario / relative
-                reference = str(ledger.relative_to(evidence)) if ledger.is_relative_to(evidence) else str(ledger)
+                reference = ledger.relative_to(evidence).as_posix() if ledger.is_relative_to(evidence) else ledger.as_posix()
                 if reference in referenced:
                     report["duplicate"].append(f"ledger referenced twice: {reference}")
                     continue
@@ -569,12 +630,12 @@ def collect_readiness(evidence, trees, scenarios, echo, planned=None):
                     report["emptyLedgers"].append(reference)
                     report["scenarios"][scenario] = "incomplete"
                 base = ledger.parent.relative_to(evidence)
-                keys = [str(base / label) for label in labels]
+                keys = [(base / label).as_posix() for label in labels]
                 report["duplicate"].extend(sorted({key for key in keys if keys.count(key) > 1}))
                 expected.extend(keys)
         observed = {}
         for path in records:
-            key = str(path.relative_to(evidence)).removesuffix("-attempt.json")
+            key = path.relative_to(evidence).as_posix().removesuffix("-attempt.json")
             try:
                 record = json.loads(path.read_text())
             except (OSError, ValueError) as error:
@@ -686,7 +747,7 @@ def main():
         try:
             report = json.loads((args.evidence / f"{name}.stdout").read_text())
             root = Path(report["root"]).resolve()
-            assert root.parent == Path("/tmp").resolve() and root.name.startswith("at01-e2e-")
+            assert root.parent == Path(tempfile.gettempdir()).resolve() and root.name.startswith("at01-e2e-")
             shutil.copytree(root, args.evidence / name, symlinks=True)
             row.update(result=report["result"], sourceRoot=str(root))
         except Exception as error:

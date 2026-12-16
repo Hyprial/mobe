@@ -539,3 +539,49 @@ def read_base_snapshot(
             return None
         raise
     return parsed, extract_seeded_rules(completed.stdout, parsed)
+
+
+def _readonly_open(call: ast.AST) -> bool:
+    if not isinstance(call, ast.Call) or any(isinstance(arg, ast.Starred) for arg in call.args):
+        return False
+    if isinstance(call.func, ast.Name) and call.func.id == "open":
+        index = 1
+    elif isinstance(call.func, ast.Attribute) and call.func.attr == "open":
+        index = 0
+    else:
+        return False
+    if any(kw.arg is None for kw in call.keywords):
+        return False
+    mode = next((kw.value for kw in call.keywords if kw.arg == "mode"), None)
+    if mode is None:
+        if len(call.args) <= index:
+            return True
+        mode = call.args[index]
+    return isinstance(mode, ast.Constant) and mode.value in {"r", "rb", "rt", "br", "tr"}
+
+
+def readonly_fsync(chain: list[ast.AST], call: ast.Call) -> bool:
+    """Recognise fsync(stream.fileno()) for a directly bound read-only context."""
+    if len(call.args) != 1 or not isinstance(descriptor := call.args[0], ast.Call):
+        return False
+    method = descriptor.func
+    if not (isinstance(method, ast.Attribute) and method.attr == "fileno"
+            and isinstance(method.value, ast.Name)):
+        return False
+    name = method.value.id
+    for parent in reversed(chain[:-1]):
+        if isinstance(parent, (*FUNCTIONS, ast.Lambda, ast.ClassDef)):
+            return False
+        if not isinstance(parent, ast.With):
+            continue
+        for item in reversed(parent.items):
+            if isinstance(item.optional_vars, ast.Name) and item.optional_vars.id == name:
+                if not _readonly_open(item.context_expr):
+                    return False
+                return not any(
+                    isinstance(node, ast.Name) and node.id == name
+                    and isinstance(node.ctx, (ast.Store, ast.Del))
+                    and (node.lineno, node.col_offset) < (call.lineno, call.col_offset)
+                    for statement in parent.body for node in ast.walk(statement)
+                )
+    return False

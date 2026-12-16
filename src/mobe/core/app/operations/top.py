@@ -20,8 +20,6 @@ daemon samples process metrics for the text inspection projection.
 from __future__ import annotations
 
 import json
-import re
-import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -29,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.identity import is_inactive
-from mobe.kernel import route_path
+from mobe.kernel import manysys, route_path
 
 from mobe.kernel import canonical_agent_uri, short_actor_name
 
@@ -543,61 +541,7 @@ def build_top_snapshot(
     }
 
 
-def _parse_ps_duration(value: str) -> float | None:
-    """Parse ps ``time=``/``etime=`` values ([[dd-]hh:]mm:ss[.cc]) to seconds."""
-
-    match = re.fullmatch(
-        r"(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)(?:\.(\d+))?", value.strip()
-    )
-    if match is None:
-        return None
-    days, hours, minutes, seconds, fraction = match.groups()
-    total = int(minutes) * 60 + int(seconds)
-    total += int(hours) * 3600 if hours else 0
-    total += int(days) * 86400 if days else 0
-    if fraction:
-        total += int(fraction) / (10 ** len(fraction))
-    return float(total)
-
-
-def _sample_process_table() -> dict[int, tuple[int, float, int, float, float]]:
-    """One ``ps`` sweep: pid -> (ppid, cpu%, rss kb, cpu seconds, etime seconds).
-
-    These harnesses are I/O-bound, so instantaneous %cpu is normally 0.0 and
-    carries almost no diagnostic weight; it is sampled anyway (one fork total)
-    and only rendered under ``--wide``.
-    """
-
-    try:
-        result = subprocess.run(
-            ["ps", "-eo", "pid=,ppid=,etime=,%cpu=,rss=,time="],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {}
-    if result.returncode != 0:
-        return {}
-    table: dict[int, tuple[int, float, int, float, float]] = {}
-    for line in result.stdout.splitlines():
-        fields = line.split(None, 5)
-        if len(fields) != 6:
-            continue
-        try:
-            pid = int(fields[0])
-            ppid = int(fields[1])
-            cpu_percent = float(fields[3])
-            rss_kb = int(fields[4])
-        except ValueError:
-            continue
-        etime = _parse_ps_duration(fields[2])
-        cputime = _parse_ps_duration(fields[5])
-        if etime is None or cputime is None:
-            continue
-        table[pid] = (ppid, cpu_percent, rss_kb, cputime, etime)
-    return table
+_sample_process_table = manysys.sample_process_table
 
 
 def _subtree_totals(

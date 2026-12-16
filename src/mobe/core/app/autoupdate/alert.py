@@ -304,6 +304,7 @@ def installed_executable() -> Path:
 def run_self_check(
     *,
     executable: Path | None = None,
+    expected_version: str | None = None,
     timeout: float = 30.0,
     runner: Callable[[list[str]], "subprocess.CompletedProcess[str]"] | None = None,
 ) -> SelfCheckResult:
@@ -315,10 +316,8 @@ def run_self_check(
     shallowest thing that would have caught that: run the installed binary and
     require a well-formed answer.
 
-    ⚠️ It never raises. A self-check that can fail an upgrade would turn "we
-    could not verify" into "the upgrade failed", and those are different facts
-    with different responses -- the upgrade did complete, and saying otherwise
-    would send someone to re-run an install that already worked.
+    Staging requires the exact candidate version before publication. The
+    independent outcome report remains observational and never raises.
     """
 
     binary = installed_executable() if executable is None else executable
@@ -347,6 +346,8 @@ def run_self_check(
     version = payload.get("packageVersion")
     if not isinstance(version, str) or not version:
         return SelfCheckResult(False, "`mobe version` reported no packageVersion")
+    if expected_version is not None and version != expected_version:
+        return SelfCheckResult(False, "unexpected packageVersion")
     return SelfCheckResult(True, f"mobe {version} answers `version --json`")
 
 

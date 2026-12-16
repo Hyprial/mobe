@@ -286,7 +286,7 @@ def create_cell_cache(path: Path, *, authority: str, issuer: str, writer: str) -
             connection.execute("COMMIT")
         finally:
             connection.close()
-        with open(staging, "rb") as stream:
+        with open(staging, "r+b") as stream:
             os.fsync(stream.fileno())
         if path.exists():
             raise FileExistsError(str(path))

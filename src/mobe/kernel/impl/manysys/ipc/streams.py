@@ -17,12 +17,36 @@ polls, no blind whole-frame retry, zero-byte writes are a broken pipe.
 
 from __future__ import annotations
 
+import os
 import select
 import socket
+import stat
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
+
+from ..fs.private_access import path_is_reparse
+
+
+def unlink_owned_endpoint(path: Path, expected: os.stat_result) -> None:
+    """Remove the recorded entry in the listener's private directory."""
+    try:
+        current = path.lstat()
+        if (
+            expected.st_ino
+            and stat.S_IFMT(expected.st_mode) == stat.S_IFMT(current.st_mode)
+            and not stat.S_ISLNK(current.st_mode)
+            and not path_is_reparse(current)
+            and os.path.samestat(expected, current)
+            and getattr(expected, "st_birthtime_ns", None)
+            == getattr(current, "st_birthtime_ns", None)
+        ):
+            path.unlink()
+    except FileNotFoundError:
+        pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,10 +171,13 @@ class LocalIpcListener:
     """One listening endpoint: a backend listener plus its peer reader."""
 
     def __init__(
-        self, listener: Any, peer_factory: Callable[[Any], LocalIpcPeer]
+        self, listener: Any, peer_factory: Callable[[Any], LocalIpcPeer], *,
+        remove_endpoint: Callable[[], None] | None = None,
     ) -> None:
         self._listener = listener
         self._peer_factory = peer_factory
+        self._remove_endpoint = remove_endpoint
+        self._close_lock = threading.Lock()
 
     def accept(self) -> tuple[LocalIpcStream, LocalIpcPeer]:
         connection, _address = self._listener.accept()
@@ -165,4 +192,10 @@ class LocalIpcListener:
         self._listener.settimeout(timeout)
 
     def close(self) -> None:
-        self._listener.close()
+        with self._close_lock:
+            try:
+                if self._remove_endpoint is not None:
+                    self._remove_endpoint()
+            finally:
+                self._remove_endpoint = None
+                self._listener.close()

@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+import sysconfig
 from pathlib import Path
 
 import pytest
@@ -140,17 +141,42 @@ def _plant_editable_install(venv: Path, tree: Path, *, python: str = "3.12") -> 
     nothing about the installer.
     """
 
-    binary = venv / "bin" / "mobe"
+    paths = sysconfig.get_paths("venv", vars={"base": str(venv), "py_version_short": python})
+    binary = Path(paths["scripts"]) / ("mobe" + (sysconfig.get_config_var("EXE") or ""))
     binary.parent.mkdir(parents=True, exist_ok=True)
-    binary.write_text("#!/bin/sh\nexit 0\n")
-    binary.chmod(0o755)
-    dist_info = venv / "lib" / f"python{python}" / "site-packages" / "mobe-0.4.2.dist-info"
+    binary.touch(mode=0o755)
+    dist_info = Path(paths["purelib"]) / "mobe-0.4.2.dist-info"
     dist_info.mkdir(parents=True, exist_ok=True)
     (dist_info / "direct_url.json").write_text(
         json.dumps({"url": tree.as_uri(), "dir_info": {"editable": True}}),
         encoding="utf-8",
     )
     return binary
+
+
+def test_discovers_windows_worktree_launcher_and_editable_source(tmp_path, monkeypatch):
+    runner = _runner()
+    tree = tmp_path / "worktree #1"
+    monkeypatch.setattr(_resolution(), "ROOT", tree)
+    monkeypatch.delenv("MOBE_BIN", raising=False)
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "unrelated"))
+    monkeypatch.setitem(sysconfig._INSTALL_SCHEMES, "venv", sysconfig._INSTALL_SCHEMES["nt_venv"])
+    monkeypatch.setitem(sysconfig.get_config_vars(), "EXE", ".exe")
+    venv = tree / ".venv"
+    launcher = venv / "Scripts" / "mobe.exe"
+    launcher.parent.mkdir(parents=True)
+    launcher.touch(mode=0o755)
+    dist_info = venv / "Lib" / "site-packages" / "mobe-0.4.2.dist-info"
+    dist_info.mkdir(parents=True)
+    (dist_info / "direct_url.json").write_text(
+        json.dumps({"url": tree.as_uri(), "dir_info": {"editable": True}}), encoding="utf-8"
+    )
+
+    chosen = runner.resolve_mobe()
+
+    assert chosen.path == launcher.resolve()
+    assert chosen.source == "tree .venv"
+    assert chosen.src_dir == tree.resolve()
 
 
 def test_mobe_bin_pointing_into_a_checkout_is_given_its_tree(
@@ -197,7 +223,7 @@ def test_a_non_editable_install_is_not_treated_as_the_tree(
     tree.mkdir()
     venv = tmp_path / "elsewhere" / ".venv"
     binary = _plant_editable_install(venv, tree)
-    record = next(venv.glob("lib/python*/site-packages/mobe-*.dist-info/direct_url.json"))
+    record, = venv.rglob("direct_url.json")
     record.write_text(
         json.dumps({"url": tree.as_uri(), "dir_info": {}}), encoding="utf-8"
     )

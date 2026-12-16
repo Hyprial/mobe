@@ -14,10 +14,8 @@ replaced by the shared registry hierarchy (contracts/ipc_errors.py); the
 fixtures below construct registry instances, mirroring what
 ``transient_cli_error`` really returns (stub shapes follow the seam).
 
-Decision (2026-11-26): ``fcntl`` is imported inside the two tests that take
-a real ``flock`` of ``daemon.lock`` themselves, not at module level, so the
-file is collectable on Windows.  Those two carry ``posix_only("fcntl")``;
-every other test here needs no lock and runs unmarked on every platform.
+The daemon and the teardown probe use the same process lock on all hosts.
+The in-memory IPC backend has no native Unix socket.
 """
 
 from __future__ import annotations
@@ -38,7 +36,7 @@ from typing import Any
 
 import pytest
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import ProcessFileLock, ipc_errors, listen_local_ipc
 from mobe.kernel.impl.contracts.daemon.ipc_errors import TransientDaemonError
 
 REPO = Path(__file__).resolve().parents[5]
@@ -149,19 +147,61 @@ def test_wait_propagates_non_transient_assertions_immediately() -> None:
     assert time.monotonic() - started < 5.0
 
 
-@pytest.mark.posix_only("fcntl")
+def test_real_runner_requests_use_the_kernel_transport(tmp_path: Path) -> None:
+    from mobe.kernel.impl.manysys.ipc import local_ipc_backend
+    from tests.kernel.ipc.local_ipc.memory_backend import MemoryPipeBackend
+
+    daemon = runner.IsolatedDaemon(Path(sys.executable), tmp_path, "test-node")
+    observed = []
+    with local_ipc_backend(MemoryPipeBackend()):
+        listener = listen_local_ipc(tmp_path / "state" / "daemon.sock")
+        listener.settimeout(2.0)
+
+        def reply():
+            for _ in range(3):
+                try:
+                    stream, _peer = listener.accept()
+                except OSError:
+                    return
+                with stream:
+                    frame = json.loads(stream.recv(8192))
+                    observed.append(frame["method"])
+                    message = {"id": frame["id"], "result": {"observed": frame["method"]}}
+                    stream.sendall(json.dumps(message).encode() + b"\n")
+
+        worker = threading.Thread(target=reply)
+        worker.start()
+        try:
+            assert daemon.ps() == {"ok": True, "observed": "ps"}
+            assert daemon.request("ping", {}) == {"observed": "ping"}
+        finally:
+            listener.close()
+            worker.join(timeout=5)
+        assert not worker.is_alive()
+        assert observed == ["ping", "ps", "ping"]
+
+
+def test_wait_stopped_does_not_require_posix_locking(tmp_path, monkeypatch):
+    daemon = runner.IsolatedDaemon(Path(sys.executable), tmp_path, "test-node")
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    lock = ProcessFileLock(state / "daemon.lock")
+    with monkeypatch.context() as control:
+        control.setitem(sys.modules, "fcntl", None)
+        daemon.wait_stopped(timeout=0.0)
+    assert lock.probe() == "free"
+
+
 def test_wait_stopped_waits_for_complete_daemon_lock_release(tmp_path: Path) -> None:
-    import fcntl
     daemon = runner.IsolatedDaemon(Path("/bin/echo"), tmp_path, "test-node")
     lock_path = tmp_path / "state" / "daemon.lock"
     lock_path.parent.mkdir(parents=True)
-    holder = lock_path.open("a+", encoding="utf-8")
-    fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    holder = ProcessFileLock(lock_path)
+    holder.acquire(timeout=0.0)
 
     def release() -> None:
         time.sleep(0.2)
-        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
-        holder.close()
+        holder.release()
 
     thread = threading.Thread(target=release)
     thread.start()
@@ -174,13 +214,11 @@ def test_wait_stopped_waits_for_complete_daemon_lock_release(tmp_path: Path) -> 
     assert not thread.is_alive()
 
 
-@pytest.mark.posix_only("fcntl")
 def test_wait_stopped_timeout_emits_bounded_daemon_evidence(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    import fcntl
     daemon = runner.IsolatedDaemon(Path("/bin/echo"), tmp_path, "test-node")
     state = tmp_path / "state"
     lock_path = state / "daemon.lock"
@@ -203,14 +241,13 @@ def test_wait_stopped_timeout_emits_bounded_daemon_evidence(
         encoding="utf-8",
     )
     monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner-temp"))
-    holder = lock_path.open("a+", encoding="utf-8")
-    fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    holder = ProcessFileLock(lock_path)
+    holder.acquire(timeout=0.0)
     try:
         with pytest.raises(AssertionError, match="did not finish teardown"):
             daemon.wait_stopped(timeout=0.0)
     finally:
-        fcntl.flock(holder.fileno(), fcntl.LOCK_UN)
-        holder.close()
+        holder.release()
 
     line = capsys.readouterr().out.strip()
     assert line.startswith("DAEMON_TIMEOUT_EVIDENCE=")

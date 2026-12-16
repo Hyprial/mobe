@@ -1,5 +1,6 @@
 from .support import request_count, request_hash
 from dataclasses import replace
+from threading import Event
 from uuid import uuid4
 
 import pytest
@@ -85,19 +86,37 @@ def test_fresh_send_gate_prevents_real_http(tmp_path, case):
 
 
 def test_unknown_replay_gate_keeps_unknown_and_original_client(tmp_path):
-    with LoopbackAuthority(
-        [lambda _: None, lambda _: None], max_sessions=2, accept_timeout=0.3
+    prepared = Event()
+    tls_ready = Event()
+
+    class ReplayAuthority(LoopbackAuthority):
+        def _context(self):
+            context = super()._context()
+            tls_ready.set()
+            prepared.wait()
+            return context
+
+    with ReplayAuthority(
+        [lambda _: None, lambda _: None], max_sessions=2, followup_accept_timeout=None
     ) as server:
-        c = connect_context(tmp_path, server)
-        w = c.workflow()
-        h = stage(w)
-        with pytest.raises(TransportClientError):
+        try:
+            c = connect_context(tmp_path, server)
+            w = c.workflow()
+            h = stage(w)
+            assert tls_ready.wait(timeout=server.accept_timeout), server.observation.errors
+        finally:
+            prepared.set()
+        with pytest.raises(TransportClientError) as caught:
             w.enroll(h)
+        assert caught.value.code == "TRANSPORT_RESPONSE_UNKNOWN"
+        assert request_count(server) == 1
+        original_client = w._operations[h].client
         assert w.operation_status(h)["remoteOutcome"] == "UNKNOWN"
         c.snapshot = replace(c.snapshot, lease_remaining_seconds=0)
         with pytest.raises(TailnetCredentialError):
             w.enroll(h)
         assert w.operation_status(h)["remoteOutcome"] == "UNKNOWN"
+        assert w._operations[h].client is original_client
         assert request_count(server) == 1
 
 
