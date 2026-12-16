@@ -1,5 +1,6 @@
 """Config rebind uses account privacy, without rewriting caller-owned paths."""
 
+import errno
 import os
 import stat
 from pathlib import Path
@@ -170,3 +171,99 @@ def test_tree_copy_syncs_a_writable_descriptor_before_directory_entries(tmp_path
     assert events == [copied, copied.parent, copied.parent.parent, target]
     assert tree.tree_snapshot(target) == expected
     assert tree.tree_snapshot(source) == expected
+
+
+@pytest.mark.parametrize("entry", ["hardlink", "symlink", "reparse", "foreign-owner", "writable"])
+def test_cleanup_refuses_to_chmod_unsafe_entries(tmp_path, monkeypatch, entry):
+    original = _staging(tmp_path / "original")
+    original.chmod(stat.S_IREAD)
+    mode = original.stat().st_mode
+    retired = tmp_path / "retired-target"
+    retired.mkdir(mode=0o700)
+    harden_private_path(retired, mode=0o700)
+    candidate = retired / "copy.md"
+    if entry == "hardlink":
+        os.link(original, candidate)
+    elif entry == "symlink":
+        candidate.symlink_to(original)
+    else:
+        candidate.write_bytes(b"test file")
+        harden_private_path(candidate, mode=0o600)
+        if entry != "writable":
+            candidate.chmod(stat.S_IREAD)
+    candidate_mode = candidate.lstat().st_mode
+    lstat = Path.lstat
+    chmod = Path.chmod
+
+    def metadata(path):
+        info = lstat(path)
+        if path != candidate or entry == "writable":
+            return info
+        attributes = stat.FILE_ATTRIBUTE_READONLY
+        if entry == "reparse":
+            attributes |= stat.FILE_ATTRIBUTE_REPARSE_POINT
+        return _Metadata(info, st_file_attributes=attributes)
+
+    def inspect(path, info, *, mode):
+        if path == candidate and entry == "foreign-owner":
+            return "wrong-owner"
+        return private_metadata_violation(path, info, mode=mode)
+
+    def forbid_chmod(path, *args, **kwargs):
+        assert path not in {candidate, original}
+        chmod(path, *args, **kwargs)
+
+    unlink = os.unlink
+
+    def deny_unlink(path, *, dir_fd=None):
+        if Path(path).name == candidate.name:
+            raise PermissionError(errno.EACCES, "delete denied", str(path))
+        if dir_fd is None:
+            unlink(path)
+        else:
+            unlink(path, dir_fd=dir_fd)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "unlink", deny_unlink)
+            patch.setattr(Path, "lstat", metadata)
+            patch.setattr(Path, "chmod", forbid_chmod)
+            patch.setattr(tree, "private_metadata_violation", inspect)
+            with pytest.raises(tree.ConfigRebindError) as refused:
+                tree.remove_tree(retired)
+        assert refused.value.code == ipc_errors.AGENT_CONFIG_REBIND_CLEANUP_FAILED
+        assert original.stat().st_mode == mode
+        assert original.read_bytes() == b"Review changes before publishing.\n"
+        assert candidate.lstat().st_mode == candidate_mode
+    finally:
+        original.chmod(stat.S_IREAD | stat.S_IWRITE)
+
+
+def test_cleanup_rejects_a_readonly_path_outside_the_managed_root(tmp_path, monkeypatch):
+    original = _staging(tmp_path / "original")
+    original.chmod(stat.S_IREAD)
+    retired = tmp_path / "retired-target"
+    retired.mkdir(mode=0o700)
+    harden_private_path(retired, mode=0o700)
+    mode = original.stat().st_mode
+    escaped = retired / ".." / original.relative_to(tmp_path)
+    lstat = Path.lstat
+
+    def metadata(path):
+        info = lstat(path)
+        if path == escaped:
+            return _Metadata(info, st_file_attributes=stat.FILE_ATTRIBUTE_READONLY)
+        return info
+
+    def rmtree(_root, *, onexc):
+        onexc(os.unlink, str(escaped), PermissionError(errno.EACCES, "delete denied"))
+
+    try:
+        monkeypatch.setattr(Path, "lstat", metadata)
+        monkeypatch.setattr(tree, "shutil", SimpleNamespace(rmtree=rmtree))
+        with pytest.raises(tree.ConfigRebindError) as refused:
+            tree.remove_tree(retired)
+        assert refused.value.code == ipc_errors.AGENT_CONFIG_REBIND_CLEANUP_FAILED
+        assert original.stat().st_mode == mode
+    finally:
+        original.chmod(stat.S_IREAD | stat.S_IWRITE)

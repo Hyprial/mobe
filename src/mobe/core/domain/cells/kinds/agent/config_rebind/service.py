@@ -113,6 +113,7 @@ def _forward(
         )
     _validate_receipt_root(receipt_root, create=not dry_run)
     if not dry_run:
+        _fsync_directory(receipt_root.parent)
         _cleanup_uncommitted(receipt_root)
     pending = _pending_receipt(receipt_root, agent.actor)
     if pending is not None:
@@ -139,6 +140,8 @@ def _forward(
                 ipc_errors.AGENT_CONFIG_REBIND_IN_PROGRESS,
                 "--dry-run cannot resume an incomplete rebind",
             )
+        if pending.get("phase") == "prepared":
+            _fsync_directory(receipt_root)
         return _resume_forward(owner, agent, home_receipt, receipt_root, pending)
 
     completed = (
@@ -210,6 +213,7 @@ def _forward(
             "configuration tree changed while the durable receipt was prepared",
         )
     _write_receipt(transaction / "receipt.json", receipt)
+    _fsync_directory(receipt_root)
     _crash_point("receipt-prepared")
     return _resume_forward(owner, agent, home_receipt, receipt_root, receipt)
 
@@ -245,24 +249,24 @@ def _resume_forward(
             ipc_errors.AGENT_CONFIG_REBIND_SOURCE_DRIFT,
             "original configuration changed after rebind began",
         )
-    if not target.exists():
+    publish = not os.path.lexists(target)
+    if publish:
         stage = transaction / "new"
-        if not same_tree(stage, after_tree):
+        if not same_tree(stage, after_tree, require_private=True):
             raise ConfigRebindError(
                 ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
-                "durable staged tree does not match its receipt",
+                "durable staged tree is not private or does not match its receipt",
             )
         os.replace(stage, target)
-        _fsync_directory(transaction)
+    if publish or phase == "prepared":
         _fsync_directory(target.parent)
+        _fsync_directory(target.parent.parent)
+        _fsync_directory(transaction)
+    if publish:
         _crash_point("tree-published")
-    if not same_tree(target, after_tree):
-        raise ConfigRebindError(
-            ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
-            "published configuration does not match its receipt",
-        )
-    proof = _require_quiescent(owner, agent.actor)
     if phase == "prepared":
+        _require_published_tree(target, after_tree)
+        proof = _require_quiescent(owner, agent.actor)
         receipt["phase"] = "published"
         receipt["quiescence"] = proof
         _write_receipt(receipt_path, receipt)
@@ -274,6 +278,7 @@ def _resume_forward(
     before_digest = _required_receipt_text(receipt, "beforeConfigDigest")
     after_digest = _required_receipt_text(receipt, "afterConfigDigest")
     current_digest = agent_config_digest(current.config)
+    _require_published_tree(target, after_tree)
     if current_digest == before_digest:
         after_config = AgentConfig.from_json(
             receipt.get("afterConfig"), "config-rebind.afterConfig"
@@ -694,13 +699,18 @@ def _completed_receipt(
         if source.exists() and not same_tree(source, receipt.get("afterTree")):
             continue
         target = Path(_required_receipt_text(receipt, "target"))
-        if not same_tree(target, receipt.get("afterTree")):
-            raise ConfigRebindError(
-                ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
-                "completed rebind target no longer matches its receipt",
-            )
+        _validate_revision_parent(target.parent, create=False)
+        _require_published_tree(target, receipt.get("afterTree"))
         return receipt
     return None
+
+
+def _require_published_tree(target: Path, expected: object) -> None:
+    if not same_tree(target, expected, require_private=True):
+        raise ConfigRebindError(
+            ipc_errors.AGENT_CONFIG_REBIND_TARGET_DRIFT,
+            "published configuration is not private or does not match its receipt",
+        )
 
 
 def _validate_fence(
@@ -790,6 +800,12 @@ def _result(
 
 
 def _read_receipt(path: Path) -> dict[str, object]:
+    _validate_managed_directory(
+        path.parent,
+        create=False,
+        code=ipc_errors.AGENT_CONFIG_REBIND_RECEIPT_INVALID,
+        label="configuration rebind transaction",
+    )
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
@@ -806,7 +822,6 @@ def _read_receipt(path: Path) -> dict[str, object]:
 
 
 def _write_receipt(path: Path, receipt: dict[str, object]) -> None:
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     payload = json.dumps(receipt, sort_keys=True, indent=2, allow_nan=False) + "\n"
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
