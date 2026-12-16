@@ -97495,6 +97495,16 @@
                     "port": 9999
                   }
                 },
+                "manage-in-cli": {
+                  "description": "manage in cli",
+                  "summary": "manage-in-cli",
+                  "value": {
+                    "device": "bob/device-b",
+                    "name": "magpie",
+                    "org": "group-acme",
+                    "port": 8443
+                  }
+                },
                 "success": {
                   "description": "success",
                   "summary": "success",
@@ -97516,6 +97526,12 @@
                     "org": "group-acme",
                     "port": 8443,
                     "protocol": "http"
+                  },
+                  {
+                    "device": "bob/device-b",
+                    "name": "magpie",
+                    "org": "group-acme",
+                    "port": 8443
                   },
                   {
                     "device": "bob/device-b",
@@ -97832,6 +97848,18 @@
                         "code": {
                           "const": "SERVICE_NOT_AUTHORIZED"
                         },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "manageFrom": {
+                              "const": "cli"
+                            }
+                          },
+                          "required": [
+                            "manageFrom"
+                          ],
+                          "type": "object"
+                        },
                         "message": {
                           "type": "string"
                         }
@@ -97980,6 +98008,24 @@
             }
           },
           {
+            "description": "manage in cli",
+            "error": {
+              "code": "SERVICE_NOT_AUTHORIZED",
+              "data": {
+                "manageFrom": "cli"
+              },
+              "message": "manage this grant from the CLI"
+            },
+            "kind": "domain-error",
+            "name": "manage-in-cli",
+            "params": {
+              "device": "bob/device-b",
+              "name": "magpie",
+              "org": "group-acme",
+              "port": 8443
+            }
+          },
+          {
             "description": "invalid params",
             "error": {
               "code": "INVALID_ARGUMENT",
@@ -98011,8 +98057,8 @@
         ],
         "x-mobe-http-binding": {
           "identity": {
-            "mode": "none",
-            "param": null
+            "mode": "local-owner-user-selector",
+            "param": "confirmedBy"
           },
           "readiness": null
         },
@@ -192161,7 +192207,18 @@
         },
         {
           "code": "SERVICE_NOT_AUTHORIZED",
-          "dataSchema": null,
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "manageFrom": {
+                "const": "cli"
+              }
+            },
+            "required": [
+              "manageFrom"
+            ],
+            "type": "object"
+          },
           "description": ""
         },
         {
@@ -192192,8 +192249,8 @@
       ],
       "httpBinding": {
         "identity": {
-          "mode": "none",
-          "param": null
+          "mode": "local-owner-user-selector",
+          "param": "confirmedBy"
         },
         "readiness": null
       },
@@ -192210,6 +192267,11 @@
       "paramsSchema": {
         "additionalProperties": false,
         "properties": {
+          "confirmedBy": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
           "credential": {
             "anyOf": [
               {
@@ -192487,6 +192549,24 @@
               "updatedAtMs": null
             },
             "updated": false
+          }
+        },
+        {
+          "description": "manage in cli",
+          "error": {
+            "code": "SERVICE_NOT_AUTHORIZED",
+            "data": {
+              "manageFrom": "cli"
+            },
+            "message": "manage this grant from the CLI"
+          },
+          "kind": "domain-error",
+          "name": "manage-in-cli",
+          "params": {
+            "device": "bob/device-b",
+            "name": "magpie",
+            "org": "group-acme",
+            "port": 8443
           }
         },
         {

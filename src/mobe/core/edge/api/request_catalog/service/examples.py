@@ -89,6 +89,14 @@ SERVICE_EXAMPLES = (
                 result={"grant": GRANT_VIEW, "updated": False},
             ),
             case(
+                "manage-in-cli",
+                "domain-error",
+                {"org": "group-acme", "port": 8443, "device": "bob/device-b", "name": "magpie"},
+                error=MethodExampleError(
+                    ipc_errors.SERVICE_NOT_AUTHORIZED, "manage this grant from the CLI", {"manageFrom": "cli"},
+                ),
+            ),
+            case(
                 "invalid-params",
                 "invalid-params",
                 {"org": "group-acme", "port": 8443, "device": "@members", "extra": True},

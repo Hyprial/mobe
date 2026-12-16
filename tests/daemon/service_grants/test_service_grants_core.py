@@ -523,3 +523,24 @@ def test_pure_query_helpers_handle_revoked_expired_mismatch_and_members(
 
     loaded = load_org_service_grants(harness["store"], ORG)
     assert loaded == ()
+
+
+@pytest.mark.parametrize("private", ["credential", "note"])
+def test_http_renewal_leaves_private_grants_intact(harness, private):
+    service = harness["service"]
+    store = harness["store"]
+    params = dict(org=ORG, port=8447, device="bob/device-b", name="models", protocol="http")
+    if private == "credential":
+        _write_user_provider(harness["home"], "gateway", {"API_KEY": SYNTHETIC_SECRET})
+        extra = {"credential": {"entryId": "gateway", "fieldName": "API_KEY"}}
+    else:
+        extra = {"note": "private grant note"}
+    grant_id = service.grant(**params, **extra)["grant"]["grantId"]
+    before = store.read_service_grant(ORG, "alice", grant_id)
+    assert before is not None
+    with pytest.raises(DaemonRequestError) as denied:
+        service.grant(**params, confirmed_by="user:alice")
+    assert denied.value.code == ipc_errors.SERVICE_NOT_AUTHORIZED
+    assert denied.value.data == {"manageFrom": "cli"}
+    assert store.read_service_grant(ORG, "alice", grant_id) == before
+    assert service.grant(**params)["updated"] is True

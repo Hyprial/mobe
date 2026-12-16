@@ -14,7 +14,12 @@ def test_examples_and_http_parameters():
         spec = specs[examples.method]
         validate_method_example_set(spec, examples)
         assert spec.audience == ("local-operator",)
-        assert spec.http_exposed and spec.http_binding.identity.mode == "none"
+        assert spec.http_exposed
+        if spec.name == "service.grant":
+            assert spec.http_binding.identity.mode == "local-owner-user-selector"
+            assert spec.http_binding.identity.param == "confirmedBy"
+        else:
+            assert spec.http_binding.identity.mode == "none"
         assert spec.mutates is (spec.name != "service.grants")
         schema = project_http_params_schema(spec.params_schema, spec.http_binding.params_constraints)
         validator = Draft202012Validator(schema)

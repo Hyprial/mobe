@@ -92,7 +92,7 @@ from mobe.identity import (
     org_space_name,
     read_user_provider_value,
 )
-from mobe.kernel import EXPOSURE_KINDS, MODEL_GATEWAY_KIND, DaemonRequestError, ipc_errors
+from mobe.kernel import EXPOSURE_KINDS, MODEL_GATEWAY_KIND, DaemonRequestError, canonical_user_uri, ipc_errors
 
 from .consumer.keys import stored_key
 from .models import (
@@ -273,6 +273,7 @@ class ServiceGrantService:
         protocol: str | None = None,
         note: str | None = None,
         credential: Mapping[str, Any] | None = None,
+        confirmed_by: str | None = None,
     ) -> dict[str, Any]:
         """Authorize one recipient device or ``@members`` to reach an exposed local port."""
 
@@ -385,7 +386,12 @@ class ServiceGrantService:
                     ) from None
 
         grantor = self._require_bound_grantor()
-        current = self._current(org, port=port, kind=endpoint.kind, recipient=recipient, now=now, grantor=grantor)
+        if confirmed_by is not None and confirmed_by != canonical_user_uri(self._owner):
+            raise DaemonRequestError(ipc_errors.SERVICE_NOT_AUTHORIZED, "grantor identity mismatch")
+        current = self._current(
+            org, port=port, kind=endpoint.kind, recipient=recipient, now=now, grantor=grantor,
+            protect_private=confirmed_by is not None,
+        )
         self._clean(org, now, grantor=grantor)
         if current is None:
             self._check_room(org)
@@ -459,7 +465,8 @@ class ServiceGrantService:
         }
 
     def _current(
-        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int]
+        self, org: str, *, port: int, kind: str | None, recipient: GrantRecipient | str, now: int, grantor: tuple[str, str, int],
+        protect_private: bool,
     ) -> ServiceGrant | None:
         """The effective grant to rewrite for this target; extra ones a race left are revoked."""
 
@@ -473,6 +480,13 @@ class ServiceGrantService:
             ),
             key=lambda grant: (grant.granted_at_ms or 0, grant.grant_id),
         )
+        if protect_private and any(
+            grant.credential is not None or (grant.service is not None and grant.service.note is not None)
+            for grant in matches
+        ):
+            raise DaemonRequestError(
+                ipc_errors.SERVICE_NOT_AUTHORIZED, "manage this grant from the CLI", {"manageFrom": "cli"}
+            )
         for extra in matches[1:]:
             self._revoke(org, extra.grant_id, grantor=grantor)
         return matches[0] if matches else None
