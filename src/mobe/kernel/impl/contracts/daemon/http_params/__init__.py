@@ -151,3 +151,20 @@ def validate_call_timeout(name: str, value: Any, error: type[Exception]) -> None
     low, high = CALL_TIMEOUT_RANGE
     if type(value) is not int or not low <= value <= high:
         raise error(f"{name}: call_timeout_seconds must be an integer in {low}..{high}, got {value!r}")
+
+
+def http_example_params(value: Any, schema: Mapping[str, Any]) -> Any:
+    """Project example params through the same HTTP identity boundary."""
+
+    if not isinstance(value, Mapping):
+        return value
+    properties = schema.get("properties")
+    if not isinstance(properties, Mapping):
+        return dict(value)
+    forbidden = {
+        str(name)
+        for name, declaration in properties.items()
+        if isinstance(declaration, Mapping)
+        and declaration.get("x-mobe-http-forbidden") is True
+    }
+    return {name: item for name, item in value.items() if name not in forbidden}

@@ -11,13 +11,13 @@ that is ``not-ready`` only because of the daemon's phase carries one of
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
 import json
 from typing import Any
 
-from mobe.kernel import project_http_params_schema
+from mobe.kernel import project_http_params_schema, project_http_result
 from ..http_contract import confirmation_fields, missing_preview_pairs
 
 DECLARATION_FIELDS = (
@@ -96,6 +96,8 @@ class Route:
     preview: Mapping[str, Any] | None = None
     preview_of: str | None = None
     timeout_seconds: int | None = None
+    ipc_result_schema: Mapping[str, Any] | None = None
+    result_filter: Callable[[Any], Any] | None = None
 
     def public_json(self) -> dict[str, Any]:
         return {
@@ -349,6 +351,10 @@ def build_view(
             )
         except ValueError as error:
             raise CatalogProblem("CATALOG_SHAPE", "HTTP_PARAMS_INVALID", str(error)) from error
+        try:
+            projection = project_http_result(entry["resultSchema"])
+        except ValueError as error:
+            raise CatalogProblem("CATALOG_SHAPE", "HTTP_RESULT_INVALID", str(error)) from error
         routes[entry["name"]] = Route(
             name=entry["name"],
             path=f"/daemon/request/{entry['name']}",
@@ -365,7 +371,9 @@ def build_view(
             timeout_seconds=entry.get("timeoutSeconds"),
             audience=tuple(entry["audience"]),
             params_schema=params_schema,
-            result_schema=entry["resultSchema"],
+            result_schema=projection.schema if projection else entry["resultSchema"],
+            ipc_result_schema=entry["resultSchema"] if projection else None,
+            result_filter=projection.filter if projection else None,
             errors=tuple(entry["errors"]),
             http_forbidden=_http_forbidden_fields(entry["paramsSchema"]),
         )

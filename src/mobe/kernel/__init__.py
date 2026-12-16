@@ -102,6 +102,7 @@ from mobe.kernel.interface import (
     SERVICE_GRANTS_ROOT as SERVICE_GRANTS_ROOT,
     HttpBinding as HttpBinding,
     project_http_params_schema as project_http_params_schema,
+    project_http_result as project_http_result,
     HttpIdentityMode as HttpIdentityMode,
     IdentityBinding as IdentityBinding,
     export_openapi as export_openapi,
