@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from pathlib import Path
+from tempfile import gettempdir
 from uuid import uuid4
 
 import pytest
@@ -53,7 +54,7 @@ def test_service_specs_are_local_mutating_and_handler_validated():
 
 def test_all_four_operations_over_isolated_socket(tmp_path):
     app, _ = _application(tmp_path)
-    app.socket_path = Path("/tmp") / f"sc-{uuid4().hex}.sock"
+    app.socket_path = Path(gettempdir()) / f"sc-{uuid4().hex}.sock"
     app._runtime = _IdleRuntime()
     app._maintenance_generation = 1
     app._start_service_connect()
