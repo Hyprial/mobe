@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import os
 import queue
 import shutil
 import signal
@@ -32,6 +33,7 @@ from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node
 from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore
 from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
+from mobe.kernel import manysys
 
 CLIENT_PATH = Path(__file__).resolve().parents[1] / "pac" / "events" / "client.py"
 spec = importlib.util.spec_from_file_location("public_pac_client", CLIENT_PATH)
@@ -295,6 +297,32 @@ def legacy_boundaries(executable):
             daemon.wait_stopped()
 
 
+def read_follow_output(read, timeout):
+    """Bound a read from a subprocess pipe without using socket-only select."""
+    chunks = queue.Queue()
+
+    def collect():
+        try:
+            chunks.put(read())
+        except OSError as error:
+            chunks.put(error)
+
+    threading.Thread(target=collect, daemon=True).start()
+    try:
+        chunk = chunks.get(timeout=timeout)
+    except queue.Empty:
+        raise AssertionError("follow output timed out") from None
+    if isinstance(chunk, OSError):
+        raise chunk
+    return chunk
+
+
+def read_follow_item(follower):
+    line = read_follow_output(follower.stdout.readline, 20)
+    assert line, "follower closed before the expected item"
+    return json.loads(line)
+
+
 def main() -> int:
     executable = mobe_executable()
     with tempfile.TemporaryDirectory(prefix="pac020c-", dir=short_temp_root()) as tmp:
@@ -507,45 +535,41 @@ def main() -> int:
                     assert json.loads(result.stderr)["code"] == code
             assert comparable(client.snapshot(graph)) == comparable(final)
 
-            # Deliberately inherit SIG_IGN, as a daemon/nohup/CI parent may do.
-            # This invokes the REAL CLI, not a fake follow implementation.
-            follow_command = [sys.executable, "-c",
-                              "import os,signal,sys; signal.signal(signal.SIGINT,signal.SIG_IGN); "
-                              "os.execv(sys.argv[1],sys.argv[1:])",
-                              str(executable), "workflow", "events", graph, "--snapshot", "--follow", "--json"]
-            # Atomic bootstrap/follow handoff. stdout is a pure JSON-line stream.
+            follow_command = [str(executable), "workflow", "events", graph, "--snapshot", "--follow", "--json"]
+            windows = os.name == "nt"
+            if not windows:
+                follow_command = [sys.executable, "-c",
+                                  "import os,signal,sys; signal.signal(signal.SIGINT,signal.SIG_IGN); "
+                                  "os.execv(sys.argv[1],sys.argv[1:])", *follow_command]
             follower = subprocess.Popen(follow_command, env=daemon.env, stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-            lines = queue.Queue()
-            def read_lines():
-                for line in follower.stdout:
-                    lines.put(json.loads(line))
-            reader = threading.Thread(target=read_lines, daemon=True)
-            reader.start()
-            ready = lines.get(timeout=20)
+            ready = read_follow_item(follower)
             assert ready["type"] == "snapshot" and comparable(ready) == comparable(final)
             reset = flag("b", "reset")
-            streamed = lines.get(timeout=20)
+            streamed = read_follow_item(follower)
             assert streamed["seq"] > ready["cursor"] and streamed["type"] == "flag_reset"
             assert streamed["eventId"] == reset["event"]["eventId"]
-            follower.send_signal(signal.SIGINT)
+            assert follower.poll() is None
+            if windows:
+                follower.stdout.close()
+                cancel = "Windows output-eof exits cleanly"
+            else:
+                follower.send_signal(signal.SIGINT)
+                cancel = "inherited SIGINT=SIG_IGN still exits cleanly"
             assert follower.wait(timeout=15) == 0
-            reader.join(timeout=5)
-            assert not reader.is_alive()
-            assert follower.stderr.read() == ""
+            assert read_follow_output(follower.stderr.read, 5) == ""
+            if not windows:
+                for line in read_follow_output(follower.stdout.read, 5).splitlines():
+                    json.loads(line)
             follower.stdout.close()
             follower.stderr.close()
             follower = None
-            print("RESULT PASS E2E-020-C follow bootstrap; inherited SIGINT=SIG_IGN still exits cleanly", flush=True)
+            print(f"RESULT PASS E2E-020-C follow bootstrap; {cancel}", flush=True)
 
-            # Idle consumers must also stop on SIGTERM or a closed OUTPUT pipe,
-            # without a new event/heartbeat. /dev/null stdin is intentionally valid.
-            import select
-            for mode in ("sigterm", "output-eof"):
+            for mode in (("output-eof",) if windows else ("sigterm", "output-eof")):
                 follower = subprocess.Popen(follow_command, env=daemon.env, stdin=subprocess.DEVNULL,
                                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-                assert select.select([follower.stdout], [], [], 20)[0], "follow bootstrap timed out"
-                assert json.loads(follower.stdout.readline())["type"] == "snapshot"
+                assert read_follow_item(follower)["type"] == "snapshot"
                 assert follower.poll() is None
                 if mode == "sigterm":
                     follower.send_signal(signal.SIGTERM)
@@ -553,7 +577,7 @@ def main() -> int:
                     follower.stdout.close()
                 exit_code = follower.wait(timeout=15)
                 assert exit_code == 0, f"idle follow {mode} returned {exit_code}, expected 0"
-                assert follower.stderr.read() == ""
+                assert read_follow_output(follower.stderr.read, 5) == ""
                 follower.stdout.close()
                 follower.stderr.close()
                 follower = None
@@ -568,11 +592,12 @@ def main() -> int:
             print(f"RESULT FAIL E2E-020-C {type(error).__name__}: {error}", flush=True)
             return 1
         finally:
-            if follower is not None and follower.poll() is None:
-                follower.terminate()
-                follower.wait(timeout=15)
-            daemon.stop()
-            daemon.wait_stopped()
+            try:
+                if follower is not None:
+                    manysys.terminate_process_tree(follower, None, stop_timeout=5, kill_timeout=5)
+            finally:
+                daemon.stop()
+                daemon.wait_stopped()
 
 
 if __name__ == "__main__":

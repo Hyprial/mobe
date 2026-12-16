@@ -51,6 +51,7 @@ from mobe.kernel.impl.manysys.ipc import (
     local_ipc_stream_server_base,
     peer_process_id,
 )
+from mobe.kernel.impl.manysys.output_pipe import output_pipe_closed
 from mobe.kernel.impl.manysys.process import (
     ManagedHarnessProcess,
     OwnedProcessGroup,
@@ -194,6 +195,7 @@ __all__ = [
     "unregister_macos_app_bundle",
     "unlink_directory_link",
     "unlock",
+    "output_pipe_closed",
     "windows_process_identity",
     "windows_process_image_path",
     "write_private_file_atomic",
