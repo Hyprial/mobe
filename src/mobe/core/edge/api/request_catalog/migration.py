@@ -150,6 +150,7 @@ MIGRATED_METHODS = frozenset(
         'mobile.pair.status',
         'network.expose',
         'network.exposures',
+        'network.modelGateway',
         'network.peerKey',
         'network.unexpose',
         'auth.login.begin',

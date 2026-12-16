@@ -13,13 +13,13 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 
 
-@pytest.mark.parametrize("name", ["network.expose", "network.unexpose", "network.exposures", "network.peerKey"])
+@pytest.mark.parametrize("name", ["network.expose", "network.unexpose", "network.exposures", "network.modelGateway", "network.peerKey"])
 def test_network_methods_are_bound_to_the_catalog(name):
     binding = METHOD_REGISTRY.get(name)
     assert binding is not None
-    assert binding.spec.ipc_param_validation == "handler"
-    assert binding.spec.http_exposed is False
-    assert binding.spec.mutates is (name != "network.exposures")
+    assert binding.spec.ipc_param_validation == ("schema" if name == "network.modelGateway" else "handler")
+    assert binding.spec.http_exposed is (name in {"network.expose", "network.exposures", "network.modelGateway"})
+    assert binding.spec.mutates is (name not in {"network.exposures", "network.modelGateway"})
 
 class _Supervisor:
     def __init__(self):

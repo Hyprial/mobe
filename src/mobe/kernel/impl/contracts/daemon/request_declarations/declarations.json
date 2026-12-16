@@ -7773,6 +7773,139 @@
     }
    }
   ],
+  "network.expose": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {
+     "port": 8443
+    },
+    "result": {
+     "exposure": {
+      "kind": "model-gateway",
+      "port": 8443,
+      "proxyProtocol": "none"
+     }
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARDING_UNAVAILABLE",
+     "message": "model gateway unavailable or port conflict"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {
+     "port": 8443
+    }
+   }
+  ],
+  "network.exposures": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {},
+    "result": {
+     "exposures": [
+      {
+       "kind": "model-gateway",
+       "port": 8443,
+       "proxyProtocol": "none"
+      }
+     ],
+     "rejected": []
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARD_PROTOCOL",
+     "message": "desired network exposures have an unsupported format"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {}
+   },
+   {
+    "description": "No desired or rejected exposures.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No desired or rejected exposures.",
+    "result": {
+     "exposures": [],
+     "rejected": []
+    }
+   }
+  ],
+  "network.modelGateway": [
+   {
+    "description": "Existing forwarding operation result.",
+    "kind": "success",
+    "name": "result",
+    "params": {},
+    "result": {
+     "exposurePort": 8443,
+     "port": 8443,
+     "ready": true
+    }
+   },
+   {
+    "description": "IPC params must be an object.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "params must be an object"
+    },
+    "kind": "invalid-params",
+    "name": "non-object",
+    "params": []
+   },
+   {
+    "description": "Forwarding state is unavailable.",
+    "error": {
+     "code": "FORWARD_PROTOCOL",
+     "message": "desired network exposures have an unsupported format"
+    },
+    "kind": "domain-error",
+    "name": "unavailable",
+    "params": {}
+   },
+   {
+    "description": "No verified gateway.",
+    "kind": "empty",
+    "name": "empty",
+    "params": {},
+    "reason": "No verified gateway.",
+    "result": {
+     "exposurePort": null,
+     "port": null,
+     "ready": false
+    }
+   }
+  ],
   "notifications.list": [
    {
     "description": "one notification of each first kind, newest first",
@@ -52478,38 +52611,46 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "paramsConstraints": {
+     "required": [
+      "port"
+     ],
+     "type": "object"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": true,
    "name": "network.expose",
    "owner": "daemon.forwarding",
    "paramsSchema": {
-    "additionalProperties": {
-     "type": [
-      "string",
-      "number",
-      "boolean",
-      "null",
-      "array",
-      "object"
-     ]
-    },
+    "additionalProperties": false,
     "properties": {
      "kind": {
       "enum": [
        "model-gateway"
-      ]
+      ],
+      "x-mobe-http-forbidden": true
      },
      "port": {
+      "maximum": 65535,
+      "minimum": 1,
       "type": "integer"
      },
      "proxyProtocol": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      },
      "target": {
-      "type": "string"
+      "type": "string",
+      "x-mobe-http-forbidden": true
      }
     },
     "type": "object"
@@ -52537,7 +52678,8 @@
         ]
        },
        "target": {
-        "type": "string"
+        "type": "string",
+        "x-mobe-http-forbidden": true
        }
       },
       "required": [
@@ -52582,24 +52724,21 @@
      "description": ""
     }
    ],
-   "httpBinding": null,
-   "httpExposed": false,
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
    "ipcParamValidation": "handler",
    "mode": "unary",
    "mutates": false,
    "name": "network.exposures",
    "owner": "daemon.forwarding",
    "paramsSchema": {
-    "additionalProperties": {
-     "type": [
-      "string",
-      "number",
-      "boolean",
-      "null",
-      "array",
-      "object"
-     ]
-    },
+    "additionalProperties": false,
     "properties": {},
     "type": "object"
    },
@@ -52627,7 +52766,8 @@
          ]
         },
         "target": {
-         "type": "string"
+         "type": "string",
+         "x-mobe-http-forbidden": true
         }
        },
        "required": [
@@ -52651,10 +52791,12 @@
           "null",
           "array",
           "object"
-         ]
+         ],
+         "x-mobe-http-forbidden": true
         },
         "reason": {
-         "type": "string"
+         "type": "string",
+         "x-mobe-http-forbidden": true
         }
        },
        "required": [
@@ -52669,6 +52811,82 @@
     "required": [
      "exposures",
      "rejected"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "FORWARD_PROTOCOL",
+     "dataSchema": null,
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "network.modelGateway",
+   "owner": "daemon.forwarding",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "exposurePort": {
+      "maximum": 65535,
+      "minimum": 1,
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "port": {
+      "maximum": 65535,
+      "minimum": 1,
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "ready": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "ready",
+     "port",
+     "exposurePort"
     ],
     "type": "object"
    },

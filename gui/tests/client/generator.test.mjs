@@ -443,3 +443,13 @@ describe('HTTP OpenAPI client generator', () => {
     expect(() => collectMethods(broken)).toThrowError(/MISSING_RESULT_SCHEMA/);
   });
 });
+
+it('limits generated network results to the HTTP exposure fields', async () => {
+  const generated = await readFile(resolve('src/client/generated/types.ts'), 'utf8');
+  for (const method of ['NetworkExpose', 'NetworkExposures']) {
+    const fields = generated.split(`export interface ${method}Result {`)[1]?.split('\n}')[0];
+    expect(fields).toContain('port: number');
+    expect(fields).not.toContain('target:');
+    expect(fields).not.toContain('reason:');
+  }
+});
