@@ -48,3 +48,11 @@
 - 复审发现 `check_cli_help_inventory.py` 未登记新增参数。原检查先失败。用 `uv run --no-sync python scripts/verify/check_cli_help_inventory.py --write` 生成，只改动 `org invite` 和别名 `org group invite` 的选项及 `org join` 帮助。去掉 `--write` 复查 286 个节点一致。清单与命令行相关的 7 个文件、118 项通过。
 - 默认发核验邀请时，预览只有 v3 示例，页面正确拒绝了版本不符的结果。OpenAPI 用例失败，邀请验收等不到结果弹窗，长文本测试的四个视口都等待链接超时。提交 `69ec848fd` 在原契约中补充 v4 成功示例，保留旧例，重新生成客户端与声明。页面仍严格核对组织和链接。双驱动邀请验收 5 项通过，其中 daemon 3 项、契约预览 2 项。运行 `npm --prefix gui run test:long-text`，375、390、760、1440 四种宽度各检查 27 个视图，未发现越界或页面错误。预览链接为不可使用的示例。
 - 在前述组织界面测试上加 `tests/contract-mock/`、`tests/daemon-request-host/contract-mock-loopback.test.ts`，使用 `--maxWorkers=1`，39 个文件、820 项通过。预览和正式页面静态比对、17 项浏览器对照、请求路径与模拟来源检查均通过。
+
+## 集成提交 e9ddcd9d1 的复测和命令快照补正
+
+- 两项 390 像素宽的 Chrome 复验。通过组织地址首次加入的成员，在关闭公开申请后可凭新邀请登记第二台设备。管理端和新设备看到 3 台，原设备 10 秒后也看到 3 台。旧 v3 未核验账号的对照组返回 `MEMBER_CONFLICT`，设备数仍为 2，第二台成员设备的组织数仍为 0。两组原成员与 ACL 均未变化。
+- 使用前述 HTTPS 签名夹具，将每条请求在组织端的可见时间推迟 7 秒，分别通过新邀请加入原设备和第二台设备。两次都先显示等待，倒计时期间保留输入、无法查询且仍未入组。每台设备手动再次查询一次后成功。签发服务只记录到两个请求、两把不同设备公钥，两次重用均返回 `INVITE_CONSUMED`。原设备 4 秒后看到 3 台。此组验证了签名路径，先前合成核验结果的记录保留。上文邀请验收首批 4 项，补上预览示例后为 5 项。
+- 集成 CI 运行 `49879938943` 的第 3 分片中，`tests/shell/cli/surface/test_cli_surface_snapshot.py::test_cli_surface_matches_committed_snapshot` 失败。帮助清单已收录新选项，独立的命令契约仍缺失该选项。用 `uv run --no-sync pytest -q tests/shell/cli/surface/test_cli_surface_snapshot.py::test_cli_surface_matches_committed_snapshot` 复现 1 项失败。
+- 执行 `uv run --no-sync --python 3.12 python scripts/verify/update_cli_surface_snapshot.py`，并用 `--output` 再生成到独立文件。两份文件逐字节相同。逐项比较 287 条路径，只有 `mobe org invite` 和别名 `mobe org group invite` 增加可选的 `--verify-account`，默认关闭。原失败项转为通过，`check_cli_help_inventory.py` 核对 286 个帮助节点通过。命令快照、帮助、组织 CLI 和引用清单的 17 个文件按两次收集结果核对，共 206 项通过。
+- 架构检查运行 `49884499352` 要求补充契约与原生模块证据。上述集成运行的静态任务 `153712502949` 已通过生成物复核和模块边界检查。原生清单 `tests/integration/native_harnesses/resident_metadata/native_origins_b_h.py` 第 494–498 行将邀请接口、登记、轮询、编解码和签发操作分别登记为 `resident`。用 `uv run --no-sync pytest -q` 复核同目录上一级的 `test_native_resident_inventory.py`、`test_native_resident_tripwires.py` 与 `test_native_binding_tripwires.py`，888 项通过。
