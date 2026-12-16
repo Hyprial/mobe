@@ -429,3 +429,15 @@ macOS 用隔离源码、真实 Chrome、daemon 和两个 Pi 进程，Linux 用�
 对照脚本 SHA-256 前 15 位均为 `a417d79838d1cea`，两个树的稳定补丁编号前 10 位与 #985 相同，均为 `5349b93b6e`。复验时用 `npm --prefix gui run build` 构建，正常启动后核对两个不同成员的会话文件。按上文步骤触发故障。第一次恢复结束后以 `targets` 的 `kind=agent` 读取两次，间隔至少 1 秒，按本体的完整目标地址和各自成员地址核对 `status=online` 与 `deliverable=true`。用恢复回执及实际进程状态对照两次名单。自动化的触发和观察通过临时脚本完成，未提交私有测试脚本、地址、账号和会话文件。
 
 这次测试不使用两名真人的账号，不代表真实用户的跨机私信、长时间断网、飞书或升级安装验收。
+
+## 12 月 16 日 · #985 合入与 GUI42 的告警对照
+
+- #985 分支构建 49679346580 及转为 Ready 后的架构检查 49682259640 通过。协调留言 7754437297，合入 `355821083`。在该提交按前一节重新构建，macOS 开两个真实 Pi，Linux 临时测试节点观察。首次重启前远端读到本体和两名成员。移动一份隔离会话文件后重启，实际 1 位恢复、1 位出错。远端两次读取都只有本体与健康成员，检查结束后观察进程退出。这个提交尚未包含 #984，进程状态中明确标为 failed 的数量仍为 0。这一项只签远端名单。
+- #985 合后执行 `uv run pytest -q tests/daemon/routing tests/daemon/attach/custody tests/daemon/ipc/contracts/agent/inventory/test_unified_member_start.py tests/daemon/application/restore tests/daemon/application/supervision/test_daemon_restart_ownership.py tests/daemon/lifecycle/process/manager tests/daemon/application/composition/composition/test_final_composition_lifecycle.py tests/shell/diagnostics/test_ps_status_snapshot.py tests/identity/agents/registry/entity/test_carrier_switch.py tests/daemon/scaling/test_identity_session_cost_contracts.py tests/daemon/restore tests/daemon/harnesses/interactive/recovery tests/daemon/desired_state/state/start tests/daemon/startup/test_startup_event_reconciliation.py -rs`。658 通过、1 跳过，模型回复不适用机制交换的用例。#984 当前提交 `696a5f66b` 分支构建 49679563656、架构检查 49683398913 均通过，已发协调留言 7754598083。
+
+### GUI42 · 告警排队时复用了同名成员
+
+1. 在 `efaa66af2` 加入 #984 `696a5f66b`，树 `64c627df2`。测试 Agent desk 的 Pi 成员 editor 恢复失败，先核对已记录失败。告警还未发出时删除旧启动记录，让另一个 Agent fresh 建立同名 editor。拿到的告警却写 fresh 失败，给出 `--name fresh --member editor` 及新目录。新对象没有参与原来的启动。只捕获日志请求，不向人发送消息，也不执行建议的重启命令。
+2. 第一个丢失身份的地方在运行时记录失败事件时。队列只保存运行时和成员名，维护任务取出后再按这个键去查当前目录及会话。成员名可以复用，所以即便原失败记录正确，告警仍能指向错误对象。故障不依赖操作者登录，和 GUI40 的状态写入不同。
+3. 先用临时探针复现，再把启动失败和运行中退出两条路径接到实际维护回合与告警格式化。执行 `uv run pytest -q tests/daemon/alarms/test_operator_alarm_owner_dm.py -k 'failure_alarm_keeps or budget_alarm_after_learning'`。修前 10 失败、4 通过。覆盖取事件前和取出后更换父 Agent、换成本体、更改目录或会话、已经停止、重新启动和另一位同名成员也失败。另有正常失败、移除和运行后获得会话编号的对照。
+4. 初次实现按启动参数核对，追测时发现成员启动后才得到会话编号，换会话后仍会带上新编号。改为在失败发生时核对当时已知会话和启动信息。告警只对仍匹配的失败记录展示重启指令。14 项均通过。测试使用隔离临时目录、受控进程和实际运行时、存储、维护及告警代码。未在真实用户环境制造冲突。
