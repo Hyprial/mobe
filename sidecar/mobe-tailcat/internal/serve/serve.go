@@ -55,6 +55,7 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 	go scanLines(input, lines, scanErr, descriptions.consume)
 
 	shutdown := func() error {
+		descriptions.stop()
 		eng.Down()
 		return writer.Write(proto.Exited())
 	}
@@ -96,6 +97,9 @@ func Run(ctx context.Context, input io.Reader, output io.Writer, diag io.Writer)
 			}
 			if command.Op == "down" {
 				return shutdown()
+			}
+			if descriptions.dispatchRoster(ctx, eng, command) {
+				continue
 			}
 			if err := handle(ctx, eng, command, writer); err != nil {
 				eng.Down()

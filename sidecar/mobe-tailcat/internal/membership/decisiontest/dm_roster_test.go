@@ -1,0 +1,190 @@
+package decisiontest
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+)
+
+func dmRequest(t *testing.T, space string) membership.Request {
+	t.Helper()
+	return membership.Request{V: 8, Op: "dm-roster", RequestID: "read", Params: mustJSONBytes(t, membership.AdmissionFetchParams{TailnetID: "root", SpaceID: space})}
+}
+
+func TestDMRosterWire(t *testing.T) {
+	data := mustJSONBytes(t, dmRequest(t, "root"))
+	cmd, err := proto.ParseCommand(data)
+	if err != nil || cmd.Membership == nil {
+		t.Fatalf("missing v8 dm-roster: %v", err)
+	}
+	for _, bad := range [][]byte{
+		bytes.Replace(data, []byte(`"v":8`), []byte(`"v":7`), 1),
+		bytes.Replace(data, []byte(`"spaceId"`), []byte(`"owner":"bob","spaceId"`), 1),
+		bytes.Replace(data, []byte(`"spaceId":"root"`), []byte(`"spaceId":""`), 1),
+	} {
+		if _, err := proto.ParseCommand(bad); err == nil {
+			t.Fatal("accepted invalid roster request")
+		}
+	}
+}
+
+func dmPair(t *testing.T, bound, child bool) (*peerFixture, *membership.Manager, *membership.Manager) {
+	t.Helper()
+	f := newPeerFixture(t, bound)
+	raw := f.exchange(t)
+	if child {
+		f.issue(t, "child", "child-issue", bound)
+		raw = f.exchange(t)
+	}
+	var roster membership.Roster
+	if err := json.Unmarshal(raw, &roster); err != nil {
+		t.Fatal(err)
+	}
+	f.store.Close()
+	server, err := membership.Open(f.path, f.authority, f.derive, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(server.Close)
+	client := f.client(t, func(_ context.Context, pin membership.Authority) (net.Conn, error) {
+		if pin != f.invite.Authority {
+			t.Fatal("wrong authority pin")
+		}
+		a, b := net.Pipe()
+		go server.ServeControl(b, f.peer)
+		return a, nil
+	})
+	_, err = client.Execute(t.Context(), membership.Request{V: 8, Op: "membership-init", RequestID: "init", Params: mustJSONBytes(t, membership.InitParams{OperationID: "init", TailnetID: "root", Authority: f.invite.Authority, Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.ApplyRoster(roster, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	return f, server, client
+}
+
+func TestDMRosterUnavailable(t *testing.T) {
+	_, _, client := dmPair(t, true, false)
+	_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	requireCode(t, err, "AUTHORITY_UNREACHABLE")
+}
+
+func dmProof(f *peerFixture, include bool) json.RawMessage {
+	rows := []map[string]string{{"uid": "u.authority", "deviceId": f.authority.DeviceID, "addedAt": "a", "aclAddedAt": "a1"}}
+	if include {
+		rows = append(rows, map[string]string{"uid": "u.uid123", "deviceId": f.sender.DeviceID, "addedAt": "b", "aclAddedAt": "b1"})
+	}
+	raw, _ := json.Marshal(map[string]any{"scopeRevision": string(bytes.Repeat([]byte("c"), 64)), "seats": rows})
+	return raw
+}
+
+func TestDMRosterPinnedReadAndWithdrawal(t *testing.T) {
+	f, server, client := dmPair(t, true, true)
+	before := readFileBytes(t, f.path)
+	server.SetAdmissionDescriptionProvider(func(ctx context.Context, read membership.AdmissionRead, sender membership.Sender) (json.RawMessage, error) {
+		if read.Query == nil || read.Query.TailnetRevision != 2 || read.Query.Authority.DeviceID != f.authority.DeviceID || len(read.Query.Grants) != 2 {
+			return nil, &membership.Error{Value: "BAD_REQUEST"}
+		}
+		return dmProof(f, true), nil
+	})
+	request := dmRequest(t, "child")
+	local, err := server.Execute(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := client.Execute(t.Context(), request)
+	if err != nil || !bytes.Equal(local, peer) {
+		t.Fatalf("peer and authority disagree: %v", err)
+	}
+	if !bytes.Equal(before, readFileBytes(t, f.path)) {
+		t.Fatal("read mutated authority")
+	}
+	var result membership.DMRoster
+	if err := membership.DecodeFields(peer, &result); err != nil || result.TailnetRevision != 2 || len(result.Revision) != 64 || len(result.Members) != 2 || result.Members[1].UID != "u.uid123" || result.Members[1].MasterPublic != f.sender.MasterPublic || result.Members[1].Revision != result.Revision {
+		t.Fatal("wrong roster")
+	}
+	for _, value := range []string{"inviteId", "generation", "boundSubject", f.invite.Token, f.peer, "address"} {
+		if bytes.Contains(peer, []byte(value)) {
+			t.Fatal("private state disclosed")
+		}
+	}
+	_, err = client.Execute(t.Context(), dmRequest(t, "sibling"))
+	requireCode(t, err, "MEMBER_UNKNOWN")
+	transport := f.peer
+	f.peer = newNodeKey()
+	_, err = client.Execute(t.Context(), request)
+	requireCode(t, err, "MEMBER_CONFLICT")
+	f.peer = transport
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+		_, err := server.Withdraw(membership.WithdrawParams{OperationID: "withdraw", TailnetID: "root", InviteID: f.invite.InviteID, Generation: "child-issue"})
+		return dmProof(f, true), err
+	})
+	if _, err := client.Execute(t.Context(), request); err == nil {
+		t.Fatal("withdrawal during read must invalidate reply")
+	}
+	_, err = client.Execute(t.Context(), request)
+	requireCode(t, err, "MEMBER_UNKNOWN")
+}
+
+func TestDMRosterRefusesUnboundAndMissingSeat(t *testing.T) {
+	for _, bound := range []bool{true, false} {
+		f, server, client := dmPair(t, bound, false)
+		server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+			return dmProof(f, !bound), nil
+		})
+		if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err == nil {
+			t.Fatal("admitted without both bound decision and current seat")
+		}
+	}
+}
+
+func TestDMRosterRollbackAndRevocation(t *testing.T) {
+	f, server, client := dmPair(t, true, false)
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+		return dmProof(f, true), nil
+	})
+	req := dmRequest(t, "root")
+	valid, err := client.Execute(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]byte{
+		bytes.Replace(valid, []byte("u.uid123"), []byte("u.someone"), 1),
+		bytes.Replace(valid, []byte(f.sender.ServerPublic), []byte(newNodeKey()), 1),
+		bytes.Replace(valid, []byte(`"tailnetRevision":2`), []byte(`"tailnetRevision":1`), 1),
+		bytes.Replace(valid, []byte(`"active"`), []byte(`"tombstone"`), 1),
+	} {
+		if membership.ValidateResult("dm-roster", bad) == nil {
+			t.Fatal("accepted tampered roster")
+		}
+	}
+	raw, err := server.Execute(t.Context(), membership.Request{V: 8, Op: "roster-fetch", RequestID: "fetch", Params: mustJSONBytes(t, membership.FetchParams{TailnetID: "root"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var local membership.Roster
+	if err = json.Unmarshal(raw, &local); err != nil {
+		t.Fatal(err)
+	}
+	local.Revision++
+	if err = client.ApplyRoster(local, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Execute(t.Context(), req)
+	requireCode(t, err, "ROSTER_ROLLBACK")
+	_, err = server.Execute(t.Context(), membership.Request{V: 8, Op: "member-revoke", RequestID: "revoke", Params: mustJSONBytes(t, membership.RevokeParams{
+		OperationID: "revoke", TailnetID: "root", DeviceIDs: []string{f.sender.DeviceID}, ExpectedRevision: 2, Confirmed: true, Reason: "test",
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.Execute(t.Context(), req)
+	requireCode(t, err, "MEMBER_REVOKED")
+}
