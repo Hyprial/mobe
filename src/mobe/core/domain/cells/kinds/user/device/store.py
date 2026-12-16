@@ -6,9 +6,9 @@ record and a P1 identity sibling.  All four
 live under the mobe home so a wiped home is a wiped device identity —
 the same locality rule the rest of the home follows.
 
-The write itself reuses the kernel's ``atomic_json_write`` (0600, temp file
-plus ``os.replace``) so a crash mid-write can never leave a half record
-that a later ``read_device_record`` would have to guess about.
+Both writers preserve the rollback-compatible JSON serialization. POSIX
+keeps the existing atomic 0600 write. Windows verifies the new file's ACL
+before publishing it.
 """
 
 from __future__ import annotations
@@ -18,7 +18,13 @@ from collections.abc import Callable
 from pathlib import Path
 
 from mobe.core.domain.cells.kinds.user.device.models import DeviceRecord
-from mobe.kernel import atomic_json_write
+from mobe.kernel import (
+    PrivateAccessUnsupported,
+    atomic_json_write,
+    mkdir_private_directory,
+    posix_metadata_enforced,
+    write_private_file_atomic,
+)
 
 __all__ = [
     "ADDRESS_RELPATH",
@@ -106,9 +112,21 @@ def _read_file_if_present(path: Path) -> bytes | None:
 def write_device_record(home: Path, record: DeviceRecord) -> None:
     """Atomically write the rollback-safe record and P1 identity sibling."""
 
-    atomic_json_write(device_record_path(home), record.as_record())
+    _write_private_record(device_record_path(home), record.as_record())
     identity_path = _device_identity_path(home)
     if record.device_uid is None:
         identity_path.unlink(missing_ok=True)
     else:
-        atomic_json_write(identity_path, record.as_identity_record())
+        _write_private_record(identity_path, record.as_identity_record())
+
+
+def _write_private_record(path: Path, value: object) -> None:
+    if posix_metadata_enforced():
+        atomic_json_write(path, value)
+        return
+    data = (json.dumps(value, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    try:
+        mkdir_private_directory(path.parent, parents=True, exist_ok=True)
+        write_private_file_atomic(path, data, create_parent=False)
+    except PrivateAccessUnsupported as error:
+        raise PermissionError("device record storage is unsafe") from error
