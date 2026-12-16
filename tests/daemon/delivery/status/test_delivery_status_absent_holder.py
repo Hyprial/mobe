@@ -4,7 +4,9 @@ from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from typer.testing import CliRunner
@@ -15,11 +17,13 @@ from mobe.core.domain.messaging.inbox import (
     DEFAULT_HOLD_TTL_MS,
     DeliveryLifecycle,
     DeliveryStatus,
+    DeliveryStatusEndpoint,
     HolderReplyCount,
     InboxMessage,
     InboxService,
     MemoryDeliveryTransport,
     TerminalState,
+    decode_status_frame,
     encode_status_frame,
     query_delivery_status,
 )
@@ -31,6 +35,8 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
 
 SENDER = "agent:alice:node-alice:sender"
 RECIPIENT = "agent:bob:node-bob:worker"
+ALICE = "user:u.ou_" + "a" * 32
+BOB = "user:u.ou_" + "b" * 32
 TTL_MS = DEFAULT_HOLD_TTL_MS
 _OPEN_SERVICES: list[InboxService] = []
 _OPEN_APPLICATIONS: list[DaemonApplication] = []
@@ -188,6 +194,120 @@ def _query(
     return app.handle(
         "message.status", {"from": SENDER, "messageId": message_id}
     )
+
+
+def test_private_status_never_leaves_the_holder(tmp_path):
+    service = _service(tmp_path / "inbox.sqlite3")
+    private = replace(_message("private", BOB), sender=ALICE, idempotency_key="private-key")
+    assert service.receive(private).accepted
+    assert service.receive(replace(_message("question"), sender=ALICE)).accepted
+    assert service.receive(_message("return", ALICE)).accepted
+    session, keys = Mock(), KeySpace()
+    endpoint = DeliveryStatusEndpoint(session, service.delivery_status, holder="holder")
+    try:
+        answer = session.declare_queryable.call_args.args[1]
+        frame = answer(keys.message_status(ALICE, private.message_id))
+        assert frame == answer(keys.message_status(ALICE, "unknown"))
+        assert decode_status_frame(frame) == ()
+        listing = answer(keys.message_status_root(ALICE))
+        assert b"private-key" not in listing and BOB.encode() not in listing
+        assert [row.message_id for row in decode_status_frame(listing)] == ["question"]
+        returned, = decode_status_frame(answer(keys.message_status(SENDER, "return")))
+        assert returned.sender == SENDER and returned.recipient == ALICE
+        assert service.delivery_status_records(ALICE, message_id="private")
+    finally:
+        endpoint.close()
+
+
+def test_private_status_filters_mesh_frames_before_counting_records():
+    fetched = _status("private", state=TerminalState.FETCHED, holder="peer", recipient=BOB)
+    private = replace(fetched, sender=ALICE)
+    question = replace(private, message_id="question", recipient=RECIPIENT)
+    transport = _ScriptedStatusTransport(_sample("peer", private, fetched, question))
+    report = query_delivery_status(transport, ALICE)
+    assert report.records == (question,)
+    assert report.holder_reply_counts == (HolderReplyCount("peer", 1, 1),)
+    assert not query_delivery_status(transport, ALICE, message_id="private").records
+    assert query_delivery_status(transport, SENDER, message_id="private").records == (fetched,)
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_private_status_uses_only_local_custody_even_for_relabelled_mesh_rows(tmp_path, monkeypatch, expired):
+    service = _service(tmp_path / "inbox.sqlite3")
+    private = replace(_message("private", BOB), sender=ALICE, reply_device="peer")
+    assert service.submit(private, defer_direct=True, now_ms=0).queued
+    if expired:
+        service.retry_due(now_ms=TTL_MS + 1)
+    spoof = replace(_status("private", state=TerminalState.FETCHED, holder="peer"), sender=ALICE)
+    public = replace(spoof, message_id="question")
+    transport = _ScriptedStatusTransport(_sample("peer", spoof, public))
+    app = _application(tmp_path, service, transport)
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: ALICE.removeprefix("user:"))
+    for principal in (ALICE, f"user:{app.owner}"):
+        result = app.handle("message.status", {"from": principal, "messageId": "private"}, _trusted_message_origin="ipc")
+        assert result["state"] == ("expired" if expired else "pending")
+        assert result["diagnostics"]["meshRecords"] == 0
+    assert not transport.queries
+    listing = app.handle("message.status", {"from": ALICE}, _trusted_message_origin="ipc")
+    expected = {"question": "fetched"}
+    if expired:
+        expected["private"] = "expired"
+    assert {r["messageId"]: r["state"] for r in listing["records"]} == expected
+    assert listing["diagnostics"]["meshRecords"] == 1
+
+
+def test_private_status_requires_the_bound_local_participant(tmp_path, monkeypatch):
+    service = _service(tmp_path / "inbox.sqlite3")
+    assert service.receive(replace(_message("private", BOB), sender=ALICE)).accepted
+    app = _application(tmp_path, service, _ScriptedStatusTransport())
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: BOB.removeprefix("user:"))
+    monkeypatch.setattr(app, "_sender_auth_enforced", False)
+    params = {"from": BOB, "messageId": "private"}
+    assert app.handle("message.status", params, _trusted_message_origin="ipc")["state"] == "fetched"
+    claimed = app.handle("message.status", {**params, "from": ALICE}, _trusted_message_origin="ipc")
+    assert claimed["state"] == "unknown" and not claimed["records"]
+
+
+def test_private_status_stays_local_if_the_hold_expires_during_a_listing(tmp_path, monkeypatch):
+    service = _service(tmp_path / "inbox.sqlite3")
+    private = replace(_message("private", BOB), sender=ALICE, reply_device="peer")
+    assert service.submit(private, defer_direct=True, now_ms=0).queued
+    spoof = replace(_status("private", state=TerminalState.FETCHED, holder="peer"), sender=ALICE)
+    transport = _ScriptedStatusTransport(_sample("peer", spoof))
+    app = _application(tmp_path, service, transport)
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: ALICE.removeprefix("user:"))
+    get = transport.get
+
+    def expire_during_query(*args, **kwargs):
+        service.retry_due(now_ms=TTL_MS + 1)
+        return get(*args, **kwargs)
+
+    monkeypatch.setattr(transport, "get", expire_during_query)
+    listing = app.handle("message.status", {"from": ALICE}, _trusted_message_origin="ipc")
+    assert not listing["records"] and listing["diagnostics"]["meshRecords"] == 0
+
+
+@pytest.mark.parametrize("in_flight", [False, True])
+def test_private_status_does_not_expose_pending_holds_to_an_agent(tmp_path, monkeypatch, in_flight):
+    service = _service(tmp_path / "inbox.sqlite3")
+    private = replace(_message("private", BOB), sender=ALICE, reply_device="peer")
+    transport = _ScriptedStatusTransport()
+
+    def enqueue(*args, **kwargs):
+        assert service.submit(private, defer_direct=True).queued
+        return []
+
+    if in_flight:
+        monkeypatch.setattr(transport, "get", enqueue)
+    else:
+        enqueue()
+    app = _application(tmp_path, service, transport)
+    monkeypatch.setattr(app, "_bound_inbox_uid", lambda: ALICE.removeprefix("user:"))
+    agent = app.agents.create("observer")
+    params = {"from": f"user:{app.owner}", "onBehalfOf": agent.uri, "messageId": private.message_id}
+    result = app.handle("message.status", params, _trusted_message_origin="ipc")
+    assert service.outbox_count() == 1
+    assert result["state"] == "unknown" and "holdExpiresAtMs" not in result
 
 
 def test_recipient_reply_with_commit_still_reports_fetched(tmp_path: Path) -> None:

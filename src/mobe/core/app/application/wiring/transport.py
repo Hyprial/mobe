@@ -518,12 +518,16 @@ class _WiringTransportMixin:
             ),
             DaemonStartupPhase.ACTOR_RUNTIME_ORGFS_TRANSPORT,
         )
+        from mobe.core.app.application.messaging.direct_users.peer import DirectMessages
+
+        self._direct_messages = DirectMessages(self, transport, KeySpace())
         network_delivery = stamped_network_transport(
             transport, presence, origin_node=self.node_id
         )
         # Local delivery retains the network path's terminal-state semantics.
         local_delivery = LocalFirstDeliveryTransport(
             network_delivery,
+            direct_user=self._direct_messages.deliver,
             origin_node=self.node_id,
             local_node_id=self.node_id,
             local_owner=self.owner,
@@ -974,6 +978,10 @@ class _WiringTransportMixin:
         self._duplicate_watch = duplicate_watch
         self._runtime = runtime
         self._start_owner_device_endpoint(graph.transport, user_keys)
+        if callable(getattr(graph.transport, "declare_query_handler", None)):
+            self._direct_messages.start()
+        else:
+            self._direct_messages = None
         self._startup_step(
             lambda: self._start_lifecycle_manager(
                 transport=graph.transport,

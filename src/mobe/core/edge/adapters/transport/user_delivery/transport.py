@@ -8,9 +8,15 @@ from dataclasses import replace
 from typing import Any, Protocol
 from uuid import uuid4
 
-from mobe.core.runtime.ports.interface import Registration, UserDeliveryIngress, UserDeliveryRequest, UserDeliveryResult
-from mobe.kernel import AdmissionResult, ipc_errors
+from mobe.core.runtime.ports.interface import (
+    Registration, UserDeliveryIngress, UserDeliveryRequest, UserDeliveryResult, is_user_target,
+)
+from mobe.kernel import AdmissionResult, ipc_errors, is_user_id_segment
 from .frames import decode_user_delivery, decode_user_result, encode_user_delivery, encode_user_result
+
+
+def _user_sender(sender: str) -> bool:
+    return is_user_target(sender) or is_user_id_segment(sender)
 
 
 class DeliverySample(Protocol):
@@ -69,6 +75,8 @@ class ZenohUserDeliveryEndpoint:
 
     def _on_delivery(self, sample: DeliverySample) -> None:
         request = decode_user_delivery(sample.payload)
+        if _user_sender(request.sender):
+            return
         admission = self._authority.admit(request)
         if admission is not AdmissionResult.ACCEPTED:
             raise RuntimeError(f"user delivery ingress rejected: {admission.value}")
@@ -79,7 +87,7 @@ class ZenohUserDeliveryEndpoint:
             _, sender_segment, attempt_segment = key.rsplit("/", 2)
             sender = self._keys.decode_identity(sender_segment)
             attempt_id = self._keys.decode_identity(attempt_segment)
-            if self._keys.user_receipt(sender, attempt_id) != key:
+            if _user_sender(sender) or self._keys.user_receipt(sender, attempt_id) != key:
                 return None
         except ValueError:
             return None
@@ -110,6 +118,10 @@ class ZenohUserDeliveryTransport:
         self._logger = logger
 
     def deliver(self, request: UserDeliveryRequest) -> UserDeliveryResult:
+        if _user_sender(request.sender):
+            return UserDeliveryResult(
+                request.message_id, False, code=ipc_errors.TARGET_UNRESOLVED, definitely_not_sent=True,
+            )
         self._safe_log(
             "info",
             "user-delivery.attempted",
