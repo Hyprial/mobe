@@ -1,5 +1,7 @@
 # Login without adapter binding — plan
 
+> **状态**　[登录和加入组织依赖 Lark 绑定证明](../reference/decisions.md#d-lark-proof)。登录绑定证明及其后续工作已撤销。
+
 - Base read: `dev` @ `7bd92d5554` (read-only checkout). Date 2026-11-18. Planning only; no product code changed, no test suite run.
 - Owner decision (2026-11-18): login does not need to bind Lark. An adapter's binding must not block any main step and must not appear in the code of login or similar flows at all; adapters come in entirely as plug-ins.
 - Consistent with `z-5.md`; its Q2 is closed: the daemon-side login not obtaining the proof is the end state.

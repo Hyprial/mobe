@@ -1,5 +1,7 @@
 # AT10 能力枚举 → 真实入口映射（SPEC 修订，卡 359 item 0）
 
+> **状态**　[channel 授权能力与 CHANNEL_NOT_AUTHORIZED](../reference/decisions.md#d-channel)。旧 channel 能力条目已退役。
+
 - 日期：2026-10-01
 - 作者：codex-sw（本线维护者）
 - 状态：**SPEC 修订，待 cc-sw-review 评审合入**；评审通过并合入之前，实现不得以本文件之外的解释扩大执行面

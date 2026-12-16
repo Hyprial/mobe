@@ -1,5 +1,7 @@
 # Org 成员模型：0.5.5.3 实施计划（#2078）
 
+> **状态**　[任务专用写入、图审计与自动关联](../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。 [创建 agent 必须指定组织和公开归属写入](../reference/decisions.md#d-org-membership)。显式归属作为创建前置的设计已失效。
+
 > **组织生命周期及 Agent 归属规则已被 [#2883 Draft](https://code.hyprial.com/HyprialOS/hyprial/pulls/2883) J7/J10/J13 取代（2026-11-19）。**
 > 下文关于个人组织、Agent 至少一个组织，以及 D1 必须删除 Casdoor group / 提供 infra delete-group 端口的描述仅保留为历史实施记录，不再作为新开发的前置条件。现行过渡状态见 [Agent 归属修订](agent-org-membership-2026-11-18.md)。
 

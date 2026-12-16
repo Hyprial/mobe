@@ -1,5 +1,7 @@
 # WP4 第四次验收（opus，2026-10-15）：ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：wp4/send-links @ af9ae0f0f（返工 3 提交 f2fe5e0f1 测试先红 → 3d1359f1e 修复 → af9ae0f0f 证据；上一 head 2745e9c42）。
 返工基点：c6a03e83d。
 清单：wp4-acceptance-3.md「集成者补充（2026-10-15）：返工 3 清单」3 条，及本次任务的 5 项核验。

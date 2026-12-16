@@ -1,5 +1,7 @@
 # App 连接、多设备同步与 infra 接口提案
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 日期：2026-10-08。基线：官方 dev `53de6496adaa9000cbdf179cd97fcb71645aa3fa`。
 状态：供 App、daemon/identity 与 infra-ops 对齐的设计提案，**不是已发布 API，也不是现有能力声明**。依据 #1311；其中引用的 `mobile-adapter-sync-brief-2026-10-08.md` 尚未取得，取得后须核对冲突。首轮实现只交付静态 Core 与注入端口；本文件不授权更改其他 owner 的服务。
 

@@ -1,5 +1,7 @@
 # WP5-B 第三次验收（窄验收）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 结论：ACCEPTED
 
 - 分支 `wp5b/send-links`，worktree `/private/tmp/hf-wp5b-send-links`，HEAD `08018c1d3`，工作树干净。

@@ -1,5 +1,7 @@
 # WP5-A 第一次验收：REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 验收：opus（claude-opus-5-5），2026-10-15
 - 对象：分支 `wp5/send-links`，worktree `/private/tmp/hf-wp5-send-links`，HEAD `9438bdf2a`；比较基 `e043d4a06`
 - 依据：wp5.md v2（§9.4/§9.6 优先，§11 已并入）、README 裁定 56–66、71、72，design-send-links-2026-10-14.md §8.1/§8.2，`links/ports.py`

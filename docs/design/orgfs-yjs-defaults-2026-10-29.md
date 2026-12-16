@@ -1,5 +1,7 @@
 # OrgFS: Yjs-default state model (0.5.5.3 design)
 
+> **状态**　[任务专用写入、图审计与自动关联](../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **Work-item section superseded (#2214, 2026-11-08).** Work text no longer
 > depends on work-specific admission, repair, journal replay, or a local approval
 > ledger; see [the current contract](../../contract/work-items/README.md).

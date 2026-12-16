@@ -1,5 +1,7 @@
 # GUI 与 DSH 解耦重构计划：DSH 回归普通 harness，GUI 回归 mobe 能力壳
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 - 日期：2026-10-01
 - 状态：方案（未开始实施）
 - 关系：骑在 [`refactor-plan-deep-modules-2026-10-01.md`](refactor-plan-deep-modules-2026-10-01.md)（深模块五模块重构）之后或并行，只消费其 `shell`/`daemon` 公共面；src/gui 按深模块方案 §0 第 9 条是独立工程，本计划不改变其仓库归属，只改变其运行时宿主。

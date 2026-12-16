@@ -1,5 +1,7 @@
 # Authority set: external apply loop and harness abstraction (2026-11-09)
 
+> **状态**　[独立 AuthoritySet 存储、应用循环和审计](../reference/decisions.md#d-authority-set)。独立授权存储和应用循环已退役。
+
 Status: **approved direction, implementing in a new Draft PR**. The owner decided
 on 2026-11-09 (verified Lark p2p `aeacf811`, 08:45:11Z): close #2607, carry its
 usable content into a new PR, and dispatch a PAC to implement it. The same

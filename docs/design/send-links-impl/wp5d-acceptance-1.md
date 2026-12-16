@@ -1,5 +1,7 @@
 # WP5-D 第一次验收 —— ACCEPTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 验收对象：分支 wp5d/send-links，worktree /private/tmp/hf-wp5d-send-links，HEAD fb0de74c5
 （62459e720 先红测试 S1–S5 + 守护 G6 → 729c0c8c5 实现与现有测试适配 → fb0de74c5 证据；base e043d4a06）。
 验收人：opus 验收角色，2026-10-15。git status 验收开始与结束均为 clean（本文件除外）。

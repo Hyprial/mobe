@@ -1,5 +1,7 @@
 # App CLI、daemon API 与身份能力审计（2026-10-08）
 
+> **状态**　[独立 src/gui 和旧 app 桌面壳](../reference/decisions.md#d-legacy-gui)。旧独立 GUI 与 app 壳的目录和实现方案已退役。
+
 审计基线：官方 dev `53de6496adaa9000cbdf179cd97fcb71645aa3fa`。
 交接：PR #1311，分支 `docs/gui-app-handoff` 的
 `206c3b10a26cfa4b64640ed0aaa795c23670c241`。

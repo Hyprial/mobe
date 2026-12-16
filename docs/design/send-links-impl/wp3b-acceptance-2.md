@@ -1,5 +1,7 @@
 REJECTED
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 WP3-B 返工后二次独立验收
 
 验收对象：wp3b/send-links，dddab588bb1e5e58d3bf32c1ea3b65bbf57e3056。

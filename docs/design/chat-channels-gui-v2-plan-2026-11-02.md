@@ -1,5 +1,7 @@
 # Chat channels GUI v2 follow-up plan
 
+> **状态**　[改用新版原型完整替换旧界面](../reference/decisions.md#d-gui-v4)。界面以新版原型为准，旧版布局与流程仅作对照。
+
 Base: `feat/gui-chat-channels` at `36d12dda6`; target: a stacked PR against that branch while #2279 remains open.
 
 Delivery is split into reviewable PRs, as authorized by the owner. The first v2 PR covers step 4 and the adapter error status. The planned step 1 lookup switch was withdrawn after independent review: the HTTP lookup is bound to `user:<owner>`, while the existing live host can send as a fenced agent. The next message PR must prove that the send and lookup capabilities share the same sender and session authority before switching reconciliation. Message write migration in steps 2 and 3 remains a separate method review because those handlers carry sender fencing, dispatch, consumption and receipt semantics. An external Feishu user authorization method and the agents authority fixture are not yet present in this base.

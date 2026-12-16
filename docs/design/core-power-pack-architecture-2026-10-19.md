@@ -1,5 +1,7 @@
 # Core / Power Pack 当前架构说明
 
+> **状态**　[第一版原生壳和配套打包线](../reference/decisions.md#d-shell)。第一版原生壳和打包安排已被取代，保留当期记录。
+
 > **2026-11-14 已被取代：** 本文描述的原生壳（`clients/native/`）与打包线（`packaging/clients/`）已整体删除，
 > 其安排由 `docs/design/gui-single-launch-2026-11-14.md` 取代。以下内容仅作历史记录保留，文中路径在当前树内不存在。
 

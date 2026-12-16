@@ -2,10 +2,13 @@
 
 面向 AI coding agent 的仓库工作说明。人类贡献者指南见 [CONTRIBUTING.md](CONTRIBUTING.md)；
 产品架构见 [README.md](README.md) 与 [docs/design/design.md](docs/design/design.md)。
-本文件是唯一事实源；`CLAUDE.md` 仅以 `@AGENTS.md` 导入本文件。
-术语以 [GLOSSARY.md](GLOSSARY.md) 为准（写代码、文档、提交信息、契约前先查；新增公开术语先进表）；
-组织与会话模型（presence/link → cell → agent → thread → conversation → department）见
-[docs/design/cell-thread-conversation-model-2026-11-03.md](docs/design/cell-thread-conversation-model-2026-11-03.md)。
+本文件是仓库工作规则的统一入口；`CLAUDE.md` 仅以 `@AGENTS.md` 导入本文件。
+术语以 [GLOSSARY.md](GLOSSARY.md) 为准（写代码、文档、提交信息、契约前先查；新增公开术语先进表）。
+
+## 决策
+
+设计或改变行为前，先读 [决策索引](docs/reference/decisions.md)。新增或变更的决定必须在同一 PR 写入该索引。
+本文件只保留工作规则。决策历史、替代关系和失效范围统一在索引维护。
 
 ## 项目一句话
 
@@ -21,8 +24,7 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
 - **禁止裸跑 `python`/`python3`**（会命中系统解释器、丢锁定依赖）；`.agents/hooks/enforce-uv.py`
   已在 Claude Code（`.claude/settings.json`）与 Codex（用户级配置）强制改写。
 - 跨实现契约测试：`./contract/run-all.sh --isolated-only`。
-- 旧独立 GUI（`src/gui`）与旧 Tauri 外壳（`app`）已退场，仓库里不再有；组件化
-  网页 UI 以根 `gui/` 为唯一主线。CLI 只公开裸
+- 组件化网页 UI 以根 `gui/` 为唯一主线。CLI 只公开裸
   `mobe gui`（可加 `--with-dev-tools`、`--live-source`）和 `mobe gui dev`（即 `mobe gui --with-dev-tools --live-source`，同一条启动路径，不另有实现）；`start|status|stop|upgrade` 返回 `INVALID_ARGUMENT`。
   安装 wheel 的裸 `mobe gui` 校验内置 `mobe/_gui/release.json`（完整 40 位
   sourceCommit、trusted sourceRemote、包/GUI 版本、逐文件 SHA-256）并由仅依赖 Python
@@ -30,8 +32,7 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   `request_http` 接入真实 daemon，不需要源码、Node、npm 或 Git；wheel 未设
   `MOBE_GUI_BACKEND_DRIVER` 时默认 `daemon`，`contract-mock` 返回
   `GUI_MOCK_UNAVAILABLE`；运行时单实例锁走 `kernel.ProcessFileLock`、`--stdin-stop` 按能力投递停止，
-  不因平台缺 `fcntl`/`os.getuid`/`signal.pthread_kill` 返回 `GUI_RUNTIME_UNAVAILABLE`（owner 2026-11-21 解除
-  「Windows 不排期」，Windows 真机验收见 KP-080）；源码 checkout 先 `npm run build`，再由同一个 Python 会话 host 提供 `gui/dist`（不再有 Node host，`npm start` 已删除）。live source（`--live-source` 与 `mobe gui dev`）的源码优先级是 `--gui-home` > `MOBE_DEV_GUI_HOME` >
+  不因平台缺 `fcntl`/`os.getuid`/`signal.pthread_kill` 返回 `GUI_RUNTIME_UNAVAILABLE`（Windows 真机验收见 KP-080）；源码 checkout 先 `npm run build`，再由同一个 Python 会话 host 提供 `gui/dist`。live source（`--live-source` 与 `mobe gui dev`）的源码优先级是 `--gui-home` > `MOBE_DEV_GUI_HOME` >
   可验证源 checkout > wheel 清单精确 `sourceCommit`；安装态（清单 remote 非公开仓库的内部/本地构建）只从清单可信 remote 获取
   精确 SHA（不取 latest/任意分支），使用受管 bare cache 和精确 SHA 稀疏工作树，保留
   dirty/untracked 文件，HEAD 不符即拒绝，不自动 fetch/rebase，并打印真实 path/HEAD/
@@ -48,28 +49,28 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   `POST /daemon/session/attach`、`GET /daemon/openapi.json`）；默认启动与原生壳不传该开关，这些路径一律 404，
   会话体没有 `devTools`，live source 下也由 host 自己回 404、不转发给 dev server。发布 wheel 接受
   `--with-dev-tools`（工具随 wheel 发布、默认不加载不提供），拒绝 `--live-source` 与 `mobe gui dev`。
-  旧的 bearer Swagger 页面已删除，`request_http` 不再提供 `/docs`；API 文档只由 session host 在
+  `request_http` 不提供 `/docs`；API 文档只由 session host 在
   `--with-dev-tools` 下提供。`mobe gui --json` 的启动记录以
   `dev_tools`、`api_docs`、`live_source` 报告实际状态。
   `MOBE_GUI_BACKEND_DRIVER` 未设时默认 `daemon`，`contract-mock` 须显式选择；driver 由 launcher 命名，
   浏览器请求不能选择；`mobe gui --json` 的 `backend_driver` 报告实际 driver。不恢复旧 Python
   Web/backend，也不代表打包或产品验收。操作见 `docs/guides/gui-dev-mode.md`；退场入口
   与恢复责任见 `docs/design/gui-retirement-restore-ledger-2026-10-27.md`。
-- daemon 先行（owner 2026-11-15；`init` 不登录、登录为 daemon 操作为 2026-11-18）：daemon 是唯一常驻后端。`mobe gui` 在 home 的每种状态下都先确保
+- daemon 先行：daemon 是唯一常驻后端。`mobe gui` 在 home 的每种状态下都先确保
   daemon（前提：home 目录已存在且为私有，否则先报 `GUI_HOME_NOT_INITIALIZED` / `GUI_HOME_UNSAFE`），无 owner 的 home 也一样（启动 bootstrap daemon）；关闭 GUI 不停 daemon；principal 变化（登录、登出）
   在原进程内换绑，GUI 进程与它的 origin 不变。`mobe init` 从不登录；无 owner 的 home 上的 `mobe login`
-  是 daemon 的一个操作，CLI 必要时建 home、拉起 bootstrap daemon，其余只负责呈现（显示 URL 与用户码、打开浏览器、等待）；`--no-daemon` 已移除；一个 home
+  是 daemon 的一个操作，CLI 必要时建 home、拉起 bootstrap daemon，其余只负责呈现（显示 URL 与用户码、打开浏览器、等待）；一个 home
   永久绑定一个 uid（`settings.homeAccount`），同一账号的重新登录由 serving daemon 的 `auth.relogin` 驱动，
-  `--switch-account` 已删除，换账号即换 home（见 `docs/guides/migration-account-binding.md`；KP-112 已关闭）。macOS 原生壳与 CLI 共享脚本安装，
+  换账号即换 home（见 `docs/guides/migration-account-binding.md`）。macOS 原生壳与 CLI 共享脚本安装，
   只以用户级 `install.json` 为安装权威。缺回执时运行内嵌的原版 `install.sh`（`/bin/sh -s`，stable 轨道），
   即使留有工具文件也一样。回执无效或解释器不可用时提示修复。有有效回执（包括刚安装生成的回执）时，
   每次为所选 `MOBE_HOME` 先执行幂等的 `mobe init --service --json`，成功后运行
   `mobe gui --no-open --json --port 0 --stdin-stop`。操作约定见 [桌面打包说明](packaging/clients/README.md#launch-install-and-initialization-contract)。
-- 单一 Python host 进程（#2822：步骤 1–4 已合入 #2985、#2995、#2996）：daemon driver 下由会话 host
+- 单一 Python host 进程：daemon driver 下由会话 host
   在自己的进程内提供 `request_http`，`mobe gui` 只起一个 Python 子进程、一个 loopback 监听端口；launcher 不写
   `server.json` 与 `frontend-authority.json`，不给 host 传 bearer。启动记录的 `backend_pid` 为 `null`、
-  `backend_endpoint` 为空串（`record_version` 仍为 1）。`contract-mock` driver 仍另起一个 Node 子进程。文件式 authority 读取与
-  `MOBE_GUI_AUTHORITY_PATH` 已删除（owner 2026-11-20 批准）：host 的 authority 只来自进程内的 `on_rebound` 交接
+  `backend_endpoint` 为空串（`record_version` 仍为 1）。`contract-mock` driver 仍另起一个 Node 子进程。
+  host 的 authority 只来自进程内的 `on_rebound` 交接
   （daemon driver）或启动时固定的 endpoint+token（contract-mock 或一致性测试宿主），
   `python -m mobe.gui.request.request_http serve` 仍存在，但只服务 `local-operator` 配置；给它 `local-gui` 配置时以 `CONFIG_INVALID` 退出码 2 拒绝（GUI 主体只由会话 host 在自己的进程内提供）。
 - 修改产品或测试结构时先执行 `uv run --no-project --python 3.12 python scripts/ci/check_structural_limits.py`
@@ -98,7 +99,7 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
   unit/build 不能替代真实 backend、浏览器或完整功能等价验收，未实测项报告 UNKNOWN/BLOCKED。
 - 前端新增或迁移组件遵循 [前端组件规范与 shadcn/ui 接入](docs/guides/frontend-components.md)。
   以根 `gui/` 的 TypeScript primitives 和 `--ui-*` token 为基础；接入状态以源码及组件目录为准，
-  安装态 `mobe gui` 已由 Python 会话 host 在自己的进程内经 `request_http` 接真实 daemon，不再是占位；
+  安装态 `mobe gui` 已由 Python 会话 host 在自己的进程内经 `request_http` 接真实 daemon；
   源码态以 `docs/guides/gui-dev-mode.md` 为准，不恢复旧 `src/gui/` 或 `app/`。
 
 ## GUI 单套界面约束
@@ -109,13 +110,13 @@ adapter 接入 Lark 等外部平台，PAC 负责声明式派单与跟踪（不�
 按 [UI 交接模板](gui/docs/ui-change-handoff-template.zh-CN.md) 提交共享组件路径、双入口证据和未测范围。
 本节不定义后端接口，也不改变各业务能力的接线状态。
 
-GUI 的数据请求只有 daemon request 一条路径（owner 2026-11-14）。`gui/src` 中只有传输模块可以引用 `fetch` 等网络原语、
+GUI 的数据请求只有 daemon request 一条路径。`gui/src` 中只有传输模块可以引用 `fetch` 等网络原语、
 构造 `HttpTransport` 或书写请求路径；`gui/tests`、`gui/scripts` 与 Vite 配置不得另起提供业务数据的路由、HTTP 服务，
-浏览器测试不得再新增 `route.fulfill` 伪造应答，数据宿主有两个：Python 会话 host（`src/mobe/gui/host`，Node host 已于 2026-11-16 删除）与 Contract Mock 引擎 `gui/contract-mock`。规则与例外登记方式见
+浏览器测试不得再新增 `route.fulfill` 伪造应答，数据宿主有两个：Python 会话 host（`src/mobe/gui/host`）与 Contract Mock 引擎 `gui/contract-mock`。规则与例外登记方式见
 [数据请求只有一条路径](gui/docs/ui-development-standard.zh-CN.md#single-request-path)；门禁是
 `scripts/ci/check_gui_request_paths.mjs`，其 `allowlist`（带理由的例外）与 `pending`（待删存量）都只减不增，
 与基线分支比较，在同一 PR 里新增违规的同时新增清单行会失败；扫描器配置 `scripts/ci/gui-request-paths-scanner.json` 同样与基线分支比较，只许扩大、不许缩小。
-mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contract/daemon-request/openapi.json`，引擎只有 `gui/contract-mock`
+mock 数据只有一个来源：例子只在契约 `contract/daemon-request/openapi.json`，引擎只有 `gui/contract-mock`
 （Node 进程与浏览器内两种形态，`node gui/contract-mock/serve.ts`；Python 不再提供 mock 服务）。`gui/src` 不得手写按方法名分派的应答、
 不得有生成表以外的数据文件、`gui/src/dev` 手写 fixture 登记行数上限；门禁是 `scripts/ci/check_gui_mock_source.mjs`
 （清单 `scripts/ci/gui-mock-source-ledger.json`，同样只减不增并与基线分支比较；自测 `check_gui_mock_source.selftest.mjs` 只在 `gate-gui` 运行）。
@@ -135,7 +136,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。
 - 只在关键节点开 `intg/<line>` → dev 的节点 PR：线的一个里程碑完成、别的线要依赖它、或发版切点。节点 PR
   跑完整 CI，CI 绿后由协调者合入。手写 diff 超过架构评审预算（当前 110,000 个序列化字符）时不再要求拆分，
-  评审改为按 PR 正文的 `## Architecture` 一节审查（owner 2026-12-08）。架构评审使用节点 PR 的实际 base
+  评审改为按 PR 正文的 `## Architecture` 一节审查。架构评审使用节点 PR 的实际 base
   计算差异；改 base 后重新运行评审。
 - 公开 CI（`gate`、`pr-hygiene`）只对 base 为 dev 或 main 的 PR 触发：开到 `intg/*` 或 feature 分支的 PR
   不跑公开 CI、不出架构评审、没有生成物复现核验，这些由线主在节点 PR 上负责。报 PR 不等 CI：本地门过了就报
@@ -154,7 +155,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - 改变已发布字段语义（JSON 键、诊断字段、事件名、错误码）须同步 `contract/`，否则 PR 正文写
   `Contract-Impact: <放行理由>`（CI 门：`scripts/verify/check_contract_impact.py`）。
 - 改变 agent 操作方式须说明 Skill-Impact 并同步相关 skill。不绕分支保护。
-- actor turn 阻塞等待账本 `scripts/ci/actor-turn-waits-baseline.json` 只出不进（KP-213 CI 硬门，owner 2026-12-07）。
+- actor turn 阻塞等待账本 `scripts/ci/actor-turn-waits-baseline.json` 只出不进（KP-213 CI 硬门）。
   PR 新增 override 行时，architecture-review 报告与 `actor-turn-waits` status 置顶标「需 owner 确认」。
   任何会话在合并前看到 override 行或该标记，都要停下转 owner，owner 确认后才合。所有 gh 操作用同一个
   owner 账号，技术上分不出谁是 owner（approve 也一样），所以这是约定，不是技术隔离。合并操作步骤见
@@ -180,7 +181,7 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - Python 源码按 [目标模块结构](docs/design/module-structure-target-2026-12-03.md#3-目标结构) 搬至
   `kernel/`、`core/{app,engine,domain,runtime,edge}/`、`cli/` 与 `gui/`。`daemon` 指运行 `core/app` 的进程。
   `identity/daemon/biz/shell` 的 `interface.py` 暂留作旧公共面的兼容转发；新实现不放回旧包。
-  本次是机械搬迁，不声明 M1–M7 已达标；边界、公共面及结构债后续按模块修复，不复制权威逻辑。
+  按模块核对边界、公共面及结构债，不复制权威逻辑。
   `src/mobe/error/` 存放共享线路错误词汇，不导入产品模块。CLI 入口是 `mobe.cli:main` 与
   `mobe.cli.__main__`；根 `gui_build_hook.py` 负责 tailcat 与 wheel 内置 GUI 资源/清单载荷。
 - 本机 IPC（unix socket 与 Windows named pipe）一律走 kernel 封装
@@ -207,12 +208,9 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
   方案与 C0 证据见 `docs/design/refactor-plan-deep-modules-2026-10-01.md` 与
   `docs/design/refactor-c0-and-tooling-2026-10-01.md`。
 
-## 代码注释纪律（Allen 2026-10-17）
+## 代码注释纪律
 
-「后续不要在代码中添加注释，容易导致决策被之前的注释影响……注释仅限于文件头，列出相关的决策过程，而不是直接将注释写在代码中」
-「可以先加 CI 提醒删去注释，后续在开发过程中逐渐消除注释，不急一次性完成。docstring 注释保留，覆盖范围是所有代码」
-
-- 禁止新增行内注释；决策记录写进文件头决策块（shebang/encoding 之后、第一行代码之前的连续注释块）。
+- 禁止新增行内注释；确需说明的代码背景写进文件头（shebang/encoding 之后、第一行代码之前的连续注释块）。
 - docstring 保留；`# noqa`、`# type:`、`# pragma`、`// eslint-disable` 等工具指令不算注释。
 - 存量注释随开发逐步消除，不要求一次性完成。
 - 提醒：`scripts/ci/check_inline_comments.py` 只看 PR diff 的新增行，默认不阻断；`--strict` 是唯一的升级开关（CI step 里加 `--strict` 并去掉 `continue-on-error`）。测试见 `tests/tooling/ci/hygiene/test_inline_comments.py`。
@@ -225,16 +223,15 @@ mock 数据只有一个来源（owner 2026-11-15）：例子只在契约 `contra
 - `.agents/skills/gui-workflow/`：GUI 业务线分工与工作方式、当前启动与原生壳的指针。
 - GitHub 操作（PR、评审、CI）：用 `gh` CLI，如 `gh pr create`、`gh pr view`、`gh run list`、`gh run watch`；
   分支规则见 `docs/guides/github-branch-rules.md`，合入后核对见 `docs/guides/merge-procedure-pr-merge-guard.md`。
-  Forgejo 已归档，原 Forgejo 操作 skill 已随之移除。
 - `.agents/hooks/`：uv 强制改写 hook，Claude / Codex 双 harness 共用（见该目录 README）。
 
 ## 登录服务（BetterAuth）的改动放在独立仓库
 
 BetterAuth 服务端（登录、签发、org.request 信箱等）不在本仓库，在内部 Forgejo 仓库
-`Infrastructure` 组下的 BetterAuth 服务仓库（仓库名以 `-betterauth` 结尾；owner 2026-12-14）。
+`Infrastructure` 组下的 BetterAuth 服务仓库（仓库名以 `-betterauth` 结尾）。
 
 - 设计需要服务端能力时，先在该仓库查现状（源码、`README.md`、`docs/runbook.md`、已合入 PR），
-  不在本仓库凭空设计一个“新服务端”。例：org.request 信箱已于 2026-12-09 在该仓库实现并上线。
+  不在本仓库凭空设计一个“新服务端”。
 - 服务端代码只改该仓库：PR 合入 `dev` 由 CI 自动部署 staging；合入 `main` 由 CI 自动部署生产。
   不涉及 D1 数据库变更的代码改动，可按此流程直接合入推送。
 - 涉及 D1 schema 或数据迁移、Worker secret、域名或 DNS 的改动不在自动部署内，按该仓库

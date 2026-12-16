@@ -1,5 +1,7 @@
 # 设计稿：mobe 身份命令面与接收方身份边界
 
+> **状态**　[login --switch-account 与 owner 自动改写](../reference/decisions.md#d-switch)。跨账号预演和改写方案已被单账号绑定规则取代。
+
 > 作者：astra-loginid · 2026-09-13 · **待 infra-op 评审；本稿不是实现完成声明，也不授权生产切换。**
 >
 > 目标状态：经 infra-op 评审后合入 `intg/login-identity`，据此切片派实现，最终由集成分支的 WIP PR 合入 dev。

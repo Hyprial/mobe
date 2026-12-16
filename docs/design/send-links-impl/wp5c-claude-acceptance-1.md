@@ -1,5 +1,7 @@
 # WP5-C claude channel 第一次验收
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 ACCEPTED
 
 - 分支：`wp5c-claude/send-links`，HEAD 34b193ded；基线 ba6ae30dc（WP5-A）。提交：7e1d78578（先红测试 + red.txt）→ e955e9187（实现）→ 34b193ded（证据）。

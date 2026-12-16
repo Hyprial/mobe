@@ -1,5 +1,7 @@
 # WP4：接收方兜底——ingress 的 LINK_UNKNOWN 与 dispatch 的互引/W 准入（实施规格）
 
+> **状态**　[发送许可、首发 hold 与窗口指标](../../reference/decisions.md#d-send-link)。发送许可与窗口方案已退役。摘要和正文读取约定仍见消息契约。
+
 - 日期：2026-10-14
 - 段：设计（claude / claude-opus-5-5）
 - 设计依据：[design-send-links-2026-10-14.md](../design-send-links-2026-10-14.md) §3.2、§4.1、§4.5、§4.6、§5.3、§5.6、§6、§14

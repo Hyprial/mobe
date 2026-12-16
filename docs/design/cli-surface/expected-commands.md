@@ -1,5 +1,7 @@
 # mobe CLI 目标命令结构（expected commands）
 
+> **状态**　[任务专用写入、图审计与自动关联](../../reference/decisions.md#d-work)。任务专用接口与写入安排已被普通文档操作取代。
+
 > **Work commands superseded (#2214, 2026-11-08).** For the work-related rows
 > below, the current surface is only `org work ls [--org NAME] [--json]` and
 > `org work show PATH [--org NAME] [--wait SECONDS] [--json]`, both ordinary

@@ -1,5 +1,7 @@
 # Agent 与组织归属写入设计（2026-11-18，2026-11-19 修订）
 
+> **状态**　[创建 agent 必须指定组织和公开归属写入](../reference/decisions.md#d-org-membership)。显式归属作为创建前置的设计已失效。
+
 ## 当前边界
 
 Agent 由人拥有，可以没有显式组织归属。`agent.create` 不接受组织参数；GUI 创建表单不提供组织选择。创建、启动和本机 Agent 列表不应以组织归属成功为前提。OrgFS `agents/<owner>/<agentId>.json` 是显式 Agent 归属的权威记录，Agent registry 不缓存可写组织字段。零归属是合法状态，不是需要自动修复的异常。
