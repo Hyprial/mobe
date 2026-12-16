@@ -8,11 +8,13 @@ spill writer, so no layer re-derives ordering or action guidance.
 
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, replace
 from typing import Literal
 
 from mobe.core.domain.messaging.inbox.contracts.api import InboxMessage
+from mobe.kernel import agent_uri_actor, is_group_id_segment
 
 __all__ = [
     "CLASS_HUMAN",
@@ -141,6 +143,7 @@ class BatchItem:
     #: The raw stored payload, kept only so the application layer can derive
     #: the sender-standing description; never part of the wire projection.
     payload: bytes = b""
+    group_quote: tuple[str, str] | None = None
 
     @classmethod
     def from_row(cls, row: BatchRow) -> BatchItem:
@@ -148,7 +151,8 @@ class BatchItem:
         kind: Literal["message", "notice"] = (
             "notice" if row.source == SOURCE_NOTICE else "message"
         )
-        batch_class, expected = classify(row)
+        quote = _group_followup(row)
+        batch_class, expected = _classify(row, followup=quote is not None)
         return cls(
             message_id=message.message_id,
             delivery_id=message.message_id,
@@ -165,6 +169,7 @@ class BatchItem:
             cls=batch_class,
             expected_action=expected,
             payload=message.payload,
+            group_quote=quote,
         )
 
     def with_origin(self, origin: dict[str, object]) -> BatchItem:
@@ -193,8 +198,46 @@ def _is_workflow(row: BatchRow) -> bool:
     return "pac-wf-" in row.message.conversation_id
 
 
+def _group_followup(row: BatchRow) -> tuple[str, str] | None:
+    """Return the stored quote only for a human addressing its author in this group."""
+
+    message = row.message
+    if (
+        row.source != SOURCE_INBOX
+        or message.intent != "reply"
+        or not message.sender.startswith("user:")
+        or not is_group_id_segment(message.conversation_id)
+    ):
+        return None
+    member = agent_uri_actor(message.recipient)
+    try:
+        payload = json.loads(message.payload)
+    except ValueError:
+        return None
+    if not member or not isinstance(payload, dict):
+        return None
+    entry = payload.get("groupMessageId")
+    if not isinstance(entry, str) or not entry:
+        return None
+    mentions = payload.get("mentions")
+    quote = payload.get("replyTo")
+    if not isinstance(mentions, list) or member not in mentions:
+        return None
+    if not isinstance(quote, dict) or quote.get("from") != member:
+        return None
+    original, excerpt = quote.get("messageId"), quote.get("excerpt")
+    if not isinstance(original, str) or not original or not isinstance(excerpt, str):
+        return None
+    return original, excerpt
+
+
 def classify(row: BatchRow) -> tuple[BatchClass, ExpectedAction]:
-    """Class and expected action from authoritative envelope metadata only."""
+    """Use delivery metadata, never the wording of a message or its quote."""
+
+    return _classify(row, followup=_group_followup(row) is not None)
+
+
+def _classify(row: BatchRow, *, followup: bool) -> tuple[BatchClass, ExpectedAction]:
 
     message = row.message
     if message.sender.startswith(("user:", "adapter:")):
@@ -211,7 +254,7 @@ def classify(row: BatchRow) -> tuple[BatchClass, ExpectedAction]:
         cls = CLASS_SYSTEM
     reply = (
         row.source == SOURCE_INBOX
-        and message.intent == "request"
+        and (message.intent == "request" or followup)
         and cls in (CLASS_HUMAN, CLASS_REQUEST)
     )
     return cls, ("reply" if reply else "ack")

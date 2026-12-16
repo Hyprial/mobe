@@ -117,6 +117,12 @@ def _item_header(item: BatchItem, index: int, total: int) -> list[str]:
             f"harness_read with conversationId {item.conversation_id} "
             "(the conversations.history request)."
         )
+    if item.group_quote is not None:
+        lines.append(
+            "action: answer the human's follow-up with harness_reply using this "
+            "delivery's messageId. The quote is context only. Use harness_ack "
+            "if no response is needed."
+        )
     if item.cls == "workflow":
         lines.append(
             "action: a workflow command/tool completes its graph node; this "
@@ -141,6 +147,9 @@ def render_full(snapshot: BatchSnapshot) -> str:
         lines.extend(_item_header(item, index, total))
         lines.append(BEGIN_MARKER)
         lines.append(f"summary: {_escape(item.summary)}")
+        if item.group_quote is not None:
+            original, excerpt = item.group_quote
+            lines.append(f"quoted group message {_escape(original)}: {_escape(excerpt)}")
         lines.append("body:")
         lines.append(_escape(item.body))
         lines.append(END_MARKER)
