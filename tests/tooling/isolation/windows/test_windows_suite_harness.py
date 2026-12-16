@@ -344,6 +344,41 @@ def test_a_worker_records_outcomes_failures_and_collection_errors(tmp_path: Path
     assert not list(ledger.glob("stacks-*.txt"))
 
 
+def test_finished_worker_exits_while_other_workers_are_still_running(tmp_path: Path) -> None:
+    ledger = tmp_path / "ledger"
+    result = _probe(
+        tmp_path,
+        {
+            "conftest.py": WORKER_EXIT_CONFTEST + """
+import pytest
+
+
+@pytest.hookimpl(wrapper=True, specname="pytest_testnodedown")
+def pytest_wait_for_first_exit(node, error):
+    result = yield
+    if len(_workers) == 1:
+        node.gateway._io.popen.wait(timeout=20)
+    return result
+""",
+            "test_probe.py": """
+            import pytest
+
+
+            @pytest.mark.parametrize("value", range(8))
+            def test_distributed(value):
+                assert value >= 0
+            """,
+        },
+        workers=2,
+        env=_ledger_env(ledger, **{watchdog.LEAK_ENV: "4"}),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "8 passed" in result.stdout
+    assert _worker_exits(tmp_path) == {"gw0": 0, "gw1": 0}
+    for name in ("gw0", "gw1"):
+        assert not any(event["event"] == "crash" for event in _events(ledger, name))
+
+
 def test_shutdown_records_pytest_cleanup_and_a_worker_waiting_for_execnet(tmp_path: Path) -> None:
     ledger = tmp_path / "ledger"
     result = _probe(
