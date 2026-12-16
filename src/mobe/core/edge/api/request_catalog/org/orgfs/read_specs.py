@@ -124,7 +124,17 @@ _READ_RESULT = {
 }
 
 _WATCH_RESULT = _object({"events": {"type": "array", "items": CHANGE_EVENT}})
-_MEMBERS_RESULT = _object({"members": {"type": "array", "items": MEMBER}})
+_MEMBER_VIEW = {
+    **MEMBER,
+    "properties": {
+        **MEMBER["properties"],
+        "uidRef": {
+            "type": "string",
+            "pattern": r"^u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+        },
+    },
+}
+_MEMBERS_RESULT = _object({"members": {"type": "array", "items": _MEMBER_VIEW}})
 _SPACES_RESULT = _object({"spaces": {"type": "array", "items": SPACE}})
 
 

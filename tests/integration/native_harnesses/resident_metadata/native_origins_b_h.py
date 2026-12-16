@@ -409,6 +409,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/harness/pi/interface/__init__.py": ("resident", ("new-module: prepare an interactive Pi SDK launch",)),
     "core/domain/cells/kinds/org/network/join/__init__.py": ("resident", ("new-module: explicit organization ACL join recovery (KP-197)",)),
     "core/domain/messaging/inbox/actor/internal/member_deliveries.py": ("resident", ("new-module: inbox reservation and fenced confirmation of member deliveries",)),
+    "core/app/application/messaging/direct_users/__init__.py": ("resident", ("new-module: project verified user identifiers onto current organization seats",)),
     "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
     "core/app/application/messaging/inbox_surface/send_targets/incoming.py": ("resident", ("split: receive a signed UID delivery and read its original receipt",)),
     "core/app/application/messaging/inbox_surface/send_targets/uid.py": ("resident", ("split: resolve and register bound User Cell inboxes for daemon sends and replies",)),

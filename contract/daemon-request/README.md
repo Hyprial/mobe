@@ -443,6 +443,16 @@ must declare that refusal. A repeated running claim returns
 `OPERATION_IN_PROGRESS`; no automatic write replay follows expiry. This remains
 an epoch-local protocol: durable business recovery belongs to the domain.
 
+## Verified organization member identity
+
+`orgfs.members` may add `uidRef` (`u.<sub>`) to a member of an organization
+directory. The value is available only for a unique, current seat in the
+requested organization verified by its fixed authority. Missing, stale,
+revoked, ambiguous and other-organization evidence leaves the field absent.
+Clients keep `user` for display. They must not infer a recipient from that
+label. This read projection does not modify admission descriptors, stored
+membership or the result of `orgfs.invite`.
+
 ## Org membership receiver and binding semantics
 
 Personal organization receiver storage was removed (OC4 / J21) and S3a deleted
