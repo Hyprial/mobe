@@ -57,7 +57,8 @@ from typing import Any
 
 import pytest
 
-from mobe.kernel import connect_local_ipc
+from mobe.kernel import connect_local_ipc, harden_private_path
+from tests.support.windows_suite.host import is_windows
 from mobe.core.engine.teleport.errors import TELEPORT_CHUNK_BYTES
 from mobe.core.engine.transfer.archive.session_files import claude_project_dir_name
 
@@ -106,13 +107,18 @@ class Worker:
 def _stub_directory(root: Path, calls_log: Path) -> Path:
     directory = root / "bin"
     directory.mkdir()
-    for name in STUBBED:
-        stub = directory / name
-        stub.write_text(
-            f'#!/bin/sh\necho "{name} $*" >> "{calls_log}"\nexit 97\n',
-            encoding="utf-8",
-        )
+    for name in (*STUBBED, "magpie"):
+        status = 1 if name == "magpie" else 97
+        if is_windows():
+            stub = directory / (name + ".cmd")
+            program = f'@echo off\n>>"%~dp0..\\{calls_log.name}" echo {name} %*\nexit /b {status}\n'
+        else:
+            stub = directory / name
+            program = f'#!/bin/sh\necho "{name} $*" >> "{calls_log}"\nexit {status}\n'
+        stub.write_text(program, encoding="utf-8")
         stub.chmod(0o755)
+        resolved = shutil.which(name, path=str(directory))
+        assert resolved and Path(resolved).samefile(stub), name
     return directory
 
 
@@ -156,9 +162,6 @@ def pair() -> Iterator[Pair]:
             addr = f'127.0.0.1:{offline.getsockname()[1]}'
             for daemon in (source, target):
                 daemon.env['MAGPIE_ADDR'] = addr
-            magpie = stubs / 'magpie'
-            magpie.write_text(f'#!/bin/sh\necho "magpie $*" >> "{calls_log}"\nexit 1\n')
-            magpie.chmod(0o755)
             source.start()
             target.start()
             yield Pair(root, source, target, calls_log)
@@ -295,7 +298,7 @@ def tree_digest(root: Path) -> dict[str, str]:
 def _private_dirs(*directories: Path) -> None:
     for directory in directories:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        os.chmod(directory, 0o700)
+        harden_private_path(directory, mode=0o700)
 
 
 def seed_worker(daemon: IsolatedDaemon, name: str, *, payload_bytes: int) -> Worker:
@@ -331,7 +334,7 @@ def seed_worker(daemon: IsolatedDaemon, name: str, *, payload_bytes: int) -> Wor
         + "\n",
         encoding="utf-8",
     )
-    os.chmod(transcript, 0o600)
+    harden_private_path(transcript, mode=0o600)
     started = ok(daemon, "agent.start", {
         "name": name,
         "harness": "claude",
