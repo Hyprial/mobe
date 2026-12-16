@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 
+from mobe.kernel import posix_metadata_enforced
 from mobe.core.engine.transfer.archive.bundle import (
     BUNDLE_SCHEMA_VERSION,
     BundleManifestError,
@@ -150,13 +151,68 @@ def test_unregistered_payload_file_is_refused(tmp_path: Path) -> None:
     assert "stowaway.txt" in str(error.value)
 
 
+def test_private_transcript_round_trips_with_a_sealed_owner_mode(tmp_path: Path) -> None:
+    name = "state/teleport-transcript.jsonl"
+    content = b'{"type":"user"}\n'
+    _, directory, _ = _export(tmp_path, extra_files={name: (content, 0o600)})
+    manifest = validate_bundle(directory)
+    entry = next(item for item in manifest.entries if item.path == name)
+    assert entry.mode == 0o600
+    assert (directory / "payload" / name).read_bytes() == content
+
+
+def test_private_payload_verifies_acl_if_mode_bits_are_synthetic(tmp_path, monkeypatch):
+    from mobe.core.engine.transfer.archive.bundle import _base as bundle
+
+    name = "state/teleport-transcript.jsonl"
+    _, directory, _ = _export(tmp_path, extra_files={name: (b"data", 0o600)})
+    target = directory / "payload" / name
+    original = Path.stat
+    mode = 0o666
+    violation = None
+    calls = []
+
+    def synthetic_stat(path, **kwargs):
+        info = original(path, **kwargs)
+        if path != target:
+            return info
+        fields = list(info)
+        fields[0] = stat.S_IFREG | mode
+        return os.stat_result(fields)
+
+    def verify(path, info, *, mode):
+        calls.append((path, mode))
+        return violation
+
+    monkeypatch.setattr(Path, "stat", synthetic_stat)
+    monkeypatch.setattr(bundle, "posix_metadata_enforced", lambda: False)
+    monkeypatch.setattr(bundle, "private_metadata_violation", verify)
+    validate_bundle(directory)
+    assert calls == [(target, 0o600)]
+    for violation in ("wrong-owner", "unsafe-acl", "unsafe-reparse", "unsupported-private-acl"):
+        with pytest.raises(BundleTamperError):
+            validate_bundle(directory)
+    violation = None
+    mode = 0o444
+    with pytest.raises(BundleTamperError):
+        validate_bundle(directory)
+    mode = 0o666
+    target.write_bytes(b"edit")
+    with pytest.raises(BundleTamperError, match="sha256"):
+        validate_bundle(directory)
+
+
 def test_mode_change_is_refused(tmp_path: Path) -> None:
     _, bundle_dir, _ = _export(tmp_path)
     target = bundle_dir / "payload" / "notes.md"
-    os.chmod(target, stat.S_IMODE(target.stat().st_mode) ^ 0o111)
-
-    with pytest.raises(BundleTamperError):
-        validate_bundle(bundle_dir)
+    original = stat.S_IMODE(target.stat().st_mode)
+    changed = original ^ (0o111 if posix_metadata_enforced() else stat.S_IWUSR)
+    try:
+        os.chmod(target, changed)
+        with pytest.raises(BundleTamperError):
+            validate_bundle(bundle_dir)
+    finally:
+        os.chmod(target, original)
 
 
 def test_symlink_payload_entry_is_refused(tmp_path: Path) -> None:
