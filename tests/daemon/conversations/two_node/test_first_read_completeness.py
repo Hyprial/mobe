@@ -430,6 +430,7 @@ def test_a_group_whose_message_file_is_held_is_enterable_and_says_syncing(pair: 
 
     assert held in pair.gate.refused
     assert _listed(listed, group) == {
+        "groupId": group,
         "conversationId": group, "legacyConversationId": group, "kind": "group", "title": "release",
         "memberCount": 3, "messages": 0, "lastMessageId": None,
         "lastMessageAtMs": AT + 2, "messageClass": "interaction",
