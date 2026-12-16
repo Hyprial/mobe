@@ -163,7 +163,7 @@
 | KP-157 | 加入 OrgFS 空间时，供给方信任加入者自报的作者 | 待加入与身份负责人决定；核实 2026-12-14 |
 | KP-158 | GUI 回收站列表只显示默认上限内的条目 | 已过时（旧回收站入口已删除，#532） |
 | KP-159 | 一个对端被分区时，重启的节点连不上其他对端（不属于 OrgFS 改动） | 待核实 |
-| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 待核实 |
+| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 已修复侧车积压时的重启失败（dev 未发布，#903 GUI44） |
 | KP-161 | `org invite` 返回 `USER_DELIVERY_TIMEOUT` 但成员已经加入（不属于 OrgFS 改动） | 已过时（邀请改为签发链接，#527） |
 | KP-162 | 本机 IPC 请求超过 8 MiB 时直接断开，不回错误（不属于 OrgFS 改动） | 待查；核实 2026-12-14 |
 | KP-163 | 离开组织的请求在等待 owner 确认时没有日志（不属于 OrgFS 改动） | 已过时（离开确认流程已替换，#631） |
@@ -2445,8 +2445,11 @@
 
 ## KP-160 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启
 
-- 决定：待核实
-- 核实依据：当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
+- 决定。已修复侧车积压时的重启失败（dev 未发布，#903 GUI44）。修复 PR 和合入记录见 #903 的 GUI44。保留原重启次数和退避策略。
+- 根因。转发请求超时后，已接收的工作仍占用队列。16 个位置占满时，连续三次状态查询失败会触发重启，但旧进程的关闭请求也被满队列拒绝。旧进程仍持有 `membership.json.lock`，后续两次启动都拿不到锁并报 `MEMBERSHIP_STORE_INVALID`。这个错误也有其他成因，排查时先核实锁的持有者，不要删除成员文件或锁文件。
+- 修复。为关闭操作单留一个位置。关停开始后拒绝新工作，重复关闭等待同一个结果。正常情况按顺序处理，关停超时才终止本次托管的子进程，由原执行者收尾。主动终止不会重复计入崩溃次数。
+- 复验。2026-12-16，`uv run pytest -q tests/daemon/forwarding/controller/test_forwarding_shutdown.py` 修前 4 例失败，修后 4 例通过。在独立目录冻结真实 v8 侧车 180 秒、积压 16 个请求并触发三次状态探测。修前旧进程仍在，重启两次失败。修后第一次重启成功，可读状态，交接时成员文件摘要一致。未验证原三节点拓扑、发布包升级或真正损坏的成员文件。私信回执问题另计。
+- 原核实依据。当前 `src/mobe/core/edge/services/forwarding/supervisor.py:702-737,941-983` 仍保留 `status-unreachable` 计入重启预算、耗尽后停转发至 daemon 重启的逻辑，`sidecar/mobe-tailcat/internal/membership/validation.go` 仍可能报 `MEMBERSHIP_STORE_INVALID`。但原记录未查明冻结约 3 分钟为何导致该存储错误且 sidecar 已升级 v8。需在隔离环境冻结真实 `mobe-tailcat` 约 3 分钟并抓取重启日志与 `membership.json` 状态核实。
 
 - 现象：把一个节点的转发侧车（sidecar）冻结约 3 分钟后，daemon 先报转发应答超时、`forwarding.failed status-unreachable`，随后两次重启侧车都以 `start_failed MEMBERSHIP_STORE_INVALID` 失败，接着报 “sidecar relaunch budget exhausted; forwarding stays down until the daemon restarts”。之后该节点的转发状态为 failed，直到 daemon 重启。冻结不超过 20 秒时没有这个现象。
 - 影响：侧车长时间卡住一次之后，节点长期失联。
