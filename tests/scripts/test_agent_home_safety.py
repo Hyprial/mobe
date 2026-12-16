@@ -105,8 +105,15 @@ def test_migrate_refuses_all_symlink_components(tmp_path, yes, component, target
     assert snapshot(tmp_path) == before
 
 
-@pytest.mark.parametrize("content", [TOKEN, b"gitdir: /repo/worktrees/" + TOKEN,
-                                     b"\xff\xfe" + TOKEN, b"x" * 100000 + TOKEN])
+@pytest.mark.parametrize(
+    "content",
+    [
+        TOKEN,
+        b"gitdir: /repo/worktrees/" + TOKEN,
+        b"\xff\xfe" + TOKEN,
+        pytest.param(b"x" * 100_000 + TOKEN, id="long-git-pointer"),
+    ],
+)
 @pytest.mark.parametrize("yes", [False, True])
 def test_migrate_git_pointer_never_echoes_bytes(tmp_path, content, yes):
     home = tmp_path / "agent"
