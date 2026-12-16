@@ -65352,6 +65352,10 @@
         "space_id": {
          "type": "string"
         },
+        "uidRef": {
+         "pattern": "^u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
+         "type": "string"
+        },
         "user": {
          "type": "string"
         }
