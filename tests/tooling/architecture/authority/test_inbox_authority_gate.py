@@ -39,6 +39,7 @@ def test_raw_inbox_service_construction_is_detected(tmp_path: Path) -> None:
     source.write_text("inbox = InboxService(database, transport)\n", encoding="utf-8")
     found = scan_bypasses(tmp_path / "src" / "mobe")
     assert [item.operation for item in found] == ["construct"]
+    assert [item.path for item in found] == ["src/mobe/daemon/application.py"]
 
 
 def test_raw_alarm_emitter_access_is_detected(tmp_path: Path) -> None:
