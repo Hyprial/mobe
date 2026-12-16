@@ -1,3 +1,4 @@
 # Target test file list for workflow_dispatch with selection=targets.
 # Must remain empty (comments only) on mergeable branches; on a temporary
 # dispatch branch each non-comment line must name a tracked file under tests/.
+tests/shell/cli/installation/restart/post_install/test_post_install_fence.py
