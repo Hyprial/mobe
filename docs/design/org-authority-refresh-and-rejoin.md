@@ -1,6 +1,6 @@
 # 多授权方恢复同步的两个条件
 
-[设计讨论 #1224](https://github.com/Hyprial/mobe/issues/1224) · [实测 #1169](https://github.com/Hyprial/mobe/issues/1169) · [凭据刷新 #1221](https://github.com/Hyprial/mobe/issues/1221) · [复归设备 #1222](https://github.com/Hyprial/mobe/issues/1222)
+设计讨论 #1224 · 实测 #1169 · 凭据刷新 #1221 · 复归设备 #1222
 
 本文提议修复[多授权方方案](org-tailnet-multi-authority-plan.md)的两条实现路径。原有分工不变。OrgFS 文档决定哪些设备是授权方，Tailcat 在本机保存能实际通信的成员记录，凭据层独占登录凭据。沿用[登录与 home 绑定](../reference/decisions.md#d-login)、[单账号约束](../reference/decisions.md#d-one-home)和 [actor 等待约束](../reference/decisions.md#d-waits)。不恢复[已退役的独立 AuthoritySet 存储](../reference/decisions.md#d-authority-set)。
 
