@@ -545,6 +545,10 @@ func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
 func ValidateResult(op string, data []byte) error {
 	var value any
 	switch op {
+	case "replica-offer":
+		value = &replicaReply{}
+	case "replica-allow":
+		value = &Authority{}
 	case "authority-set":
 		value = &AuthoritySetParams{}
 	case "membership-init":
@@ -639,7 +643,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
+	case "replica-offer", "replica-allow", "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
 		return true
 	}
 	return false
@@ -684,7 +688,7 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 			return r, fail("BAD_REQUEST")
 		}
 		switch r.Op {
-		case "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp, dmRosterOp:
+		case "replica-offer", "roster-fetch", "member-announce", "member-revoke", "invite-redeem", admissionFetchOp, dmRosterOp:
 		default:
 			return r, fail("AUTHORITY_REQUIRED")
 		}
@@ -693,6 +697,14 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	}
 	var p any
 	switch r.Op {
+	case "replica-offer":
+		if remote {
+			p = &replicaSnapshot{}
+		} else {
+			p = &replicaOffer{}
+		}
+	case "replica-allow":
+		p = &replicaAllow{}
 	case "authority-set":
 		p = &AuthoritySetParams{}
 	case "membership-init":

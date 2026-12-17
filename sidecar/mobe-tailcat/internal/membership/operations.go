@@ -52,6 +52,12 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	r = parsed
 	switch r.Op {
+	case "replica-allow":
+		var p replicaAllow
+		json.Unmarshal(r.Params, &p)
+		return m.allowReplica(p)
+	case "replica-offer":
+		return m.offerReplica(ctx, r)
 	case "authority-set":
 		var p AuthoritySetParams
 		json.Unmarshal(r.Params, &p)

@@ -65,6 +65,11 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		return
 	}
 	r, err := Parse(frame, true)
+	if err == nil && r.Op == "replica-offer" {
+		data, err := m.acceptReplica(r, peer)
+		_ = json.NewEncoder(conn).Encode(response(r, data, err))
+		return
+	}
 	if err == nil && r.Op == dmRosterOp {
 		ctx, cancel := context.WithDeadline(context.Background(), deadline)
 		defer cancel()
@@ -528,6 +533,14 @@ func (m *Manager) Expire() {
 		return
 	}
 	changes := map[string]uint64{}
+	for id, link := range m.replicaLinks {
+		if !time.Now().Before(link.until) {
+			delete(m.replicaLinks, id)
+			if tn := m.store.Tailnets[id]; tn != nil {
+				changes[id] = tn.Revision
+			}
+		}
+	}
 	for id, end := range m.leases {
 		if !time.Now().Before(end) {
 			delete(m.leases, id)

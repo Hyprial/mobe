@@ -224,6 +224,7 @@ class TailnetRow:
     code: str | None = None
     members: tuple[MemberRecord, ...] = ()
     authority_device_ids: tuple[str, ...] = ()
+    replica_peer: MemberRecord | None = None
 
     def to_dict(self) -> dict[str, Any]:
         row: dict[str, Any] = {

@@ -2,6 +2,7 @@ package membership
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -211,6 +212,9 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 			continue
 		}
 		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: m.valid(tn, time.Now()), Closed: tn.Closed, Members: members(tn)}
+		if link := m.syncLink(key); link != nil && link.member.DeviceID != "" {
+			s.ReplicaPeer = &link.member
+		}
 		if isAuthority(tn.Authority, m.self) {
 			s.Role = "authority"
 		} else {
@@ -433,13 +437,22 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 	if len(p.DeviceIDs) == 0 {
 		return nil, fail("LAST_AUTHORITY_REFUSED")
 	}
+	next := cloneStore(m.store)
+	dest := next.Tailnets[p.TailnetID]
+	link := m.syncLink(p.TailnetID)
+	merging := link != nil && link.member.DeviceID != "" && (len(link.snapshot.Members) > 0 || slices.Contains(p.DeviceIDs, link.member.DeviceID))
+	if merging {
+		if err := m.mergeReplica(dest, link); err != nil {
+			return nil, err
+		}
+	}
 	sort.Strings(p.DeviceIDs)
 	preferred := p.DeviceIDs[0]
 	for i, id := range p.DeviceIDs {
 		if i > 0 && p.DeviceIDs[i-1] == id {
 			return nil, fail("BAD_REQUEST")
 		}
-		row, ok := tn.Members[id]
+		row, ok := dest.Members[id]
 		if !ok || row.State != "active" || !address(row.Address, row.ServerPublic, false) {
 			return nil, fail("DEVICE_NOT_FOUND")
 		}
@@ -447,14 +460,15 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 			preferred = id
 		}
 	}
-	if !reflect.DeepEqual(p.DeviceIDs, tn.authorityIDs()) || preferred != tn.Authority.DeviceID {
-		next := cloneStore(m.store)
-		dest := next.Tailnets[p.TailnetID]
+	if merging || !reflect.DeepEqual(p.DeviceIDs, tn.authorityIDs()) || preferred != tn.Authority.DeviceID {
 		dest.AuthorityDeviceIDs = p.DeviceIDs
 		row := dest.Members[preferred]
 		dest.Authority = Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort}
 		if err := m.commit(next); err != nil {
 			return nil, err
+		}
+		if merging {
+			delete(m.replicaLinks, p.TailnetID)
 		}
 		notify, revision = m.changed, dest.Revision
 		if isAuthority(tn.Authority, m.self) != isAuthority(dest.Authority, m.self) {
@@ -466,4 +480,179 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 		}
 	}
 	return bounded(p)
+}
+
+type replicaAllow struct {
+	TailnetID string `json:"tailnetId"`
+	Owner     string `json:"owner"`
+	Peer      string `json:"peer"`
+}
+
+type replicaOffer struct {
+	TailnetID string    `json:"tailnetId"`
+	Authority Authority `json:"authority"`
+}
+
+type replicaSnapshot struct {
+	TailnetID string   `json:"tailnetId"`
+	Members   []Member `json:"members"`
+	Revision  uint64   `json:"revision"`
+}
+
+type replicaReply struct {
+	TailnetID string `json:"tailnetId"`
+	Peer      string `json:"peer"`
+}
+
+type replicaLink struct {
+	until    time.Time
+	owner    string
+	peer     string
+	member   Member
+	snapshot replicaSnapshot
+}
+
+func (m *Manager) syncLink(id string) *replicaLink {
+	link := m.replicaLinks[id]
+	tn := m.store.Tailnets[id]
+	if link == nil || m.closed || m.poisoned || m.suspended[id] || tn == nil || tn.Closed || !time.Now().Before(link.until) {
+		return nil
+	}
+	return link
+}
+
+func (m *Manager) setSyncLink(id string, link *replicaLink) {
+	if m.replicaLinks == nil {
+		m.replicaLinks = map[string]*replicaLink{}
+	}
+	link.until = time.Now().Add(Lease)
+	m.replicaLinks[id] = link
+	time.AfterFunc(Lease, m.Expire)
+}
+
+func (m *Manager) AllowsSync(peer, address string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id := range m.replicaLinks {
+		if link := m.syncLink(id); link != nil && link.member.DeviceID != "" {
+			if peer != "" && link.peer == peer || address != "" && link.member.Address == address {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *Manager) allowReplica(p replicaAllow) (json.RawMessage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[p.TailnetID]
+	if m.closed || m.poisoned || tn == nil || tn.Closed || !isAuthority(tn.Authority, m.self) || !public(p.Peer) || !ID(p.Owner, 1024) {
+		return nil, fail("AUTHORITY_REQUIRED")
+	}
+	if link := m.syncLink(p.TailnetID); link != nil && link.member.DeviceID != "" {
+		return nil, fail("OPERATION_CONFLICT")
+	}
+	m.setSyncLink(p.TailnetID, &replicaLink{owner: p.Owner, peer: p.Peer})
+	return bounded(tn.Authority)
+}
+
+func (m *Manager) acceptReplica(r Request, peer string) (json.RawMessage, error) {
+	var p replicaSnapshot
+	if Decode(r.Params, &p) != nil || p.Revision == 0 || p.Revision >= MaxNumber-1 || len(p.Members) > 1023 {
+		return nil, fail("BAD_REQUEST")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	link := m.syncLink(p.TailnetID)
+	if link == nil || link.peer != peer || r.Sender.Owner != link.owner || m.derive == nil {
+		return nil, fail("MEMBER_CONFLICT")
+	}
+	for _, row := range p.Members {
+		if row.State == "active" && sameIdentity(row, *r.Sender) && address(row.Address, row.ServerPublic, false) {
+			derived, err := m.derive(row.ServerPublic)
+			if err != nil {
+				return nil, err
+			}
+			if row.ClientPublicByServer == nil {
+				return nil, fail("BAD_REQUEST")
+			}
+			row.ClientPublicByServer[m.self.ServerPublic] = peer
+			link.member = row
+			link.snapshot = p
+			return bounded(replicaReply{p.TailnetID, derived})
+		}
+	}
+	return nil, fail("MEMBER_UNKNOWN")
+}
+
+func (m *Manager) offerReplica(ctx context.Context, r Request) (json.RawMessage, error) {
+	var p replicaOffer
+	if Decode(r.Params, &p) != nil || !validAuthority(p.Authority) {
+		return nil, fail("BAD_REQUEST")
+	}
+	m.mu.Lock()
+	tn := m.store.Tailnets[p.TailnetID]
+	if m.closed || m.poisoned || tn == nil || tn.Closed || m.suspended[p.TailnetID] || tn.Members[m.self.DeviceID].State != "active" || !sameIdentity(tn.Members[m.self.DeviceID], m.self) {
+		m.mu.Unlock()
+		return nil, fail("MEMBER_UNKNOWN")
+	}
+	snapshot := replicaSnapshot{p.TailnetID, members(tn), tn.Revision}
+	r.Params = marshal(snapshot)
+	self := m.self
+	m.mu.Unlock()
+	data, err := m.exchange(ctx, p.Authority, r, self)
+	if err != nil {
+		return nil, err
+	}
+	var reply replicaReply
+	if Decode(data, &reply) != nil || reply.TailnetID != p.TailnetID || !public(reply.Peer) {
+		return nil, fail("MEMBER_CONFLICT")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed || m.store.Tailnets[p.TailnetID] == nil || m.store.Tailnets[p.TailnetID].Revision != snapshot.Revision || m.store.Tailnets[p.TailnetID].Closed {
+		return nil, fail("REVISION_CONFLICT")
+	}
+	a := p.Authority
+	member := Member{Owner: a.Owner, DeviceID: a.DeviceID, MasterPublic: a.MasterPublic, ServerPublic: a.ServerPublic, Address: a.Address, State: "active", Revision: tn.Revision + 1, ClientPublicByServer: map[string]string{self.ServerPublic: reply.Peer}}
+	m.setSyncLink(p.TailnetID, &replicaLink{owner: a.Owner, peer: reply.Peer, member: member})
+	return data, nil
+}
+
+func (m *Manager) mergeReplica(tn *Tailnet, link *replicaLink) error {
+	if m.derive == nil || tn.Revision >= MaxNumber-1 {
+		return fail("MEMBER_CONFLICT")
+	}
+	tn.Revision = max(tn.Revision+1, link.snapshot.Revision+2)
+	if len(link.snapshot.Members) > 0 {
+		if len(tn.Members) != 1 || !isAuthority(tn.Authority, m.self) {
+			return fail("MEMBER_CONFLICT")
+		}
+		for _, row := range link.snapshot.Members {
+			if _, ok := tn.Members[row.DeviceID]; ok {
+				return fail("MEMBER_CONFLICT")
+			}
+			tn.Members[row.DeviceID] = row
+		}
+	} else {
+		if row, exists := tn.Members[link.member.DeviceID]; exists && (row.State != "active" || row.MasterPublic != link.member.MasterPublic || row.ServerPublic != link.member.ServerPublic || row.Owner != link.member.Owner) {
+			return fail("MEMBER_CONFLICT")
+		}
+		tn.Members[link.member.DeviceID] = link.member
+	}
+	local := tn.Members[m.self.DeviceID]
+	for _, member := range tn.Members {
+		if member.State != "active" {
+			continue
+		}
+		derived, err := m.derive(member.ServerPublic)
+		if err != nil {
+			return err
+		}
+		local.ClientPublicByServer[member.ServerPublic] = derived
+	}
+	local.Revision = tn.Revision
+	tn.Members[local.DeviceID] = local
+	return nil
 }

@@ -367,6 +367,7 @@ type Readiness struct {
 	Member  bool `json:"member"`
 }
 type TailnetStatus struct {
+	ReplicaPeer           *Member  `json:"replicaPeer,omitempty"`
 	TailnetID             string   `json:"tailnetId"`
 	Role                  string   `json:"role"`
 	Revision              uint64   `json:"revision"`
@@ -409,6 +410,7 @@ type DecisionStore struct {
 }
 
 type Manager struct {
+	replicaLinks map[string]*replicaLink
 	DecisionStore
 	refreshMu            sync.Mutex
 	derive               Derive

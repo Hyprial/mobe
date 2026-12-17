@@ -132,6 +132,7 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
         code=code if isinstance(code, str) else None,
         members=members,
         authority_device_ids=tuple(sorted(pins)),
+        replica_peer=_decode_member(raw["replicaPeer"]) if isinstance(raw.get("replicaPeer"), Mapping) else None,
     )
 
 
@@ -198,6 +199,11 @@ def candidates(
 ) -> dict[str, str]:
     """Compute deterministically ordered dial candidates from active members."""
     peers: dict[str, str] = {}
+    if isinstance(status, MembershipSnapshot):
+        for row in status.tailnets:
+            peer = row.replica_peer
+            if peer and row.tailnet_id != exclude_tailnet_id and row.role == "authority" and peer.address:
+                peers[peer.device_id] = peer.address
     for member in active_members(status, exclude_tailnet_id=exclude_tailnet_id):
         peer = member["deviceId"]
         if peer == device_id or not member.get("address"):

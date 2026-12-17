@@ -29,7 +29,7 @@ from ..policy import FORWARD_PROTOCOL_VERSION, ForwardingSidecarError, membershi
 
 OPERATIONS = frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
-    "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "org-admission-fetch",
+    "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer", "org-admission-fetch",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
     "dm-roster", "dm-seal", "dm-open",
 })
