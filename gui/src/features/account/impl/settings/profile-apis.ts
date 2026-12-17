@@ -52,7 +52,7 @@ function isRevision(value: unknown): value is number {
 }
 
 function isName(value: unknown): value is string {
-  return typeof value === 'string' && value.length >= 1 && value.length <= DISPLAY_NAME_MAX;
+  return typeof value === 'string' && value.length >= 1 && Array.from(value).length <= DISPLAY_NAME_MAX;
 }
 
 function checkProfile(value: unknown, allowNull: boolean): UserProfile {

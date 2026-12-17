@@ -102,6 +102,21 @@ describe('shell state across an identity change', () => {
     return appReducer(withOrg, { type: 'navigate', page: 'chat', conversationId: 'a' });
   };
 
+  it('limits the return to group creation to the current organisation visit and identity', () => {
+    const before = appReducer(withShell(), { type: 'session-identity', identity: 'account-a' });
+    const form = appReducer(before, { type: 'navigate', page: 'group-new' });
+    const org = appReducer(form, { type: 'navigate', page: 'org' });
+    const members = appReducer(org, { type: 'navigate', page: 'org', tab: 'members' });
+    const manage = appReducer(members, { type: 'navigate', page: 'org-manage', orgId: 'org.x' });
+    const back = appReducer(manage, { type: 'navigate', page: 'org', orgId: 'org.x' });
+    expect(back.shell?.returnToGroupForm).toBe(true);
+    expect(back.shell?.lastChat).toEqual({ page: 'chat', conversationId: 'a' });
+    const other = appReducer(back, { type: 'session-identity', identity: 'account-b' });
+    expect(other.shell?.returnToGroupForm).toBe(false);
+    const contacts = appReducer(back, { type: 'navigate', page: 'contacts' });
+    expect(appReducer(contacts, { type: 'navigate', page: 'org' }).shell?.returnToGroupForm).toBe(false);
+  });
+
   it('records the organisation, the panel and the last chat', () => {
     expect(withShell().shell).toMatchObject({ currentOrgId: 'org.x', panel: { kind: 'agent', agentId: 'a' }, lastChat: { page: 'chat', conversationId: 'a' } });
   });

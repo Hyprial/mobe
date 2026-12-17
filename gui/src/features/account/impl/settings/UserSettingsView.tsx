@@ -73,15 +73,16 @@ function DisplayNameForm({ form, actions }: { readonly form: DisplayNameModel; r
         <input
           id="user-settings-display-name"
           value={form.draft}
-          maxLength={64}
-          disabled={form.saving}
+          disabled={form.saving || form.needsCheck}
           autoComplete="nickname"
           onChange={(event) => actions.onChangeName(event.target.value)}
         />
       </Field>
       {form.notice ? <Notice tone="info" role="status">{form.notice}</Notice> : null}
       <div className="user-settings__actions">
-        <Button type="submit" variant="primary" disabled={form.saving}>{form.saving ? '正在保存…' : '保存'}</Button>
+        {form.needsCheck
+          ? <Button type="button" variant="primary" disabled={form.saving} onClick={actions.onRetryProfile}>重新核对</Button>
+          : <Button type="submit" variant="primary" disabled={form.saving}>{form.saving ? '正在保存…' : '保存'}</Button>}
       </div>
     </form>
   );

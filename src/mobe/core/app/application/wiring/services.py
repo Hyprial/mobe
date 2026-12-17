@@ -26,6 +26,14 @@ from mobe.core.app.application.wiring.graph import (
 class _WiringServicesMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def _ipc_user_profile(self, params, origin):
+        from mobe.core.app.composition.cell_delivery.profile import owner_profile
+        from mobe.kernel import DaemonRequestError, ipc_errors
+
+        if not self._is_local_operator(params, origin):
+            raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Owner profile requires local operator IPC.")
+        return owner_profile(self, params)
+
     def _admit_owner_device(self, params, origin):
         from mobe.kernel import DaemonRequestError, ipc_errors
 

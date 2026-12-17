@@ -36,6 +36,7 @@ if TYPE_CHECKING:
 from mobe.core.edge.adapters.platform.lark.contracts.wire import (
     ActorTarget,
     HarnessDelivery,
+    history_health,
 )
 from mobe.core.edge.adapters.platform.lark.contracts.errors import AdapterStartError
 from mobe.core.edge.adapters.platform.lark.contracts.lifecycle import (
@@ -599,6 +600,7 @@ class AdapterRuntime:
             configured=bool(value["configured"]),
             desired=bool(value["desired"]),
             process_running=bool(value["processRunning"]),
+            history_health=history_health(value.get("historyHealth")) if value["processRunning"] else None,
             pid=(int(value["pid"]) if "pid" in value else None),
             error=(str(value["error"]) if "error" in value else None),
             next_retry_at=(float(value["nextRetryAt"]) if "nextRetryAt" in value else None),

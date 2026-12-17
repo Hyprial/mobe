@@ -962,6 +962,8 @@ def test_http_exposure_is_explicit() -> None:
         "notifications.list",
         "notifications.seen",
         "notifications.status",
+        "user.profile.get",
+        "user.profile.set",
     } | declared_only_names()
     # Negative coverage: internal/owner-gated methods stay out of HTTP.
     assert {

@@ -32,12 +32,13 @@
  *   popovers, so a modal opened directly while its gate page is hidden draws nothing.
  * - The shell owns the way back at every width. It is worded as in the prototype: 「返回对话」 on a desktop,
  *   「返回」 on a phone. The sidebar reaches the chat page only through the recent list, so while that list is
- *   still empty the bar is the only way back, on a desktop too. Three targets (P5 R2, P1-F11):
+ *   still empty the bar is the only way back, on a desktop too. Back targets (P5 R2, P1-F11):
  *     · the chat landing (a chat route naming neither a conversation nor a target) is where every way back
  *       leads and draws no bar at any width;
  *     · another chat route (a conversation, or the empty state of a new one) is a destination: on a desktop it
  *       draws no bar because the sidebar is always there; on a phone it is a screen of its own whose 「返回」
  *       goes to the landing, i.e. the list;
+ *     · returning from organisation setup inside group creation reopens the unsubmitted form;
  *     · every other page returns with `shell.backToChat`: the last conversation route the shell recorded, or
  *       the landing when there is none, so a page reached from a conversation returns to that conversation.
  *   A page framed by `ShellPage` draws its own back control in its title row and the stylesheet then hides the
@@ -362,9 +363,12 @@ function ShellBody({
   const home = compact && chatLanding;
   const welcomeHome = home && loginRequired;
   const onChatRoute = route.page === 'chat' && !chatLanding;
+  const groupReturn = route.page === 'org' && shellState.returnToGroupForm && can('group-new');
   const back = chatLanding || (onChatRoute && !compact) ? null
     : onChatRoute ? () => navigate({ page: 'chat' })
+    : groupReturn ? () => navigate({ page: 'group-new' })
     : shell.backToChat;
+  const backLabel = groupReturn ? '返回建群' : compact ? '返回' : '返回对话';
   const frameClass = [
     'app-frame',
     shellState.sidebarCollapsed && !compact ? 'app-frame--collapsed' : '',
@@ -374,7 +378,7 @@ function ShellBody({
 
   return (
     <PageAvailabilityProvider hiddenPages={hidden}>
-      <ShellLayoutContext.Provider value={{ compact, back, backLabel: compact ? '返回' : '返回对话' }}>
+      <ShellLayoutContext.Provider value={{ compact, back, backLabel }}>
         <ObjectOrgPillContext.Provider value={pillRender}>
           <div className={frameClass} data-shell-page={route.page}>
             <a className="skip-link" href="#main-content">跳到主要内容</a>
@@ -413,7 +417,7 @@ function ShellBody({
             <main className="app-main" id="main-content" tabIndex={-1}>
               {back ? (
                 <div className="app-back-bar">
-                  <IconButton icon="arrow-left" label={compact ? '返回' : '返回对话'} onClick={back} />
+                  <IconButton icon="arrow-left" label={backLabel} onClick={back} />
                 </div>
               ) : null}
               {welcomeHome ? null : page}

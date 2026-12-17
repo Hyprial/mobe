@@ -145,3 +145,52 @@ test('actual CLI Settings reads are wired and read-only for both drivers', { tim
   assert.ok(evidence.length >= 1);
   if (evidence.length === 2) assert.equal(evidence[0].buildDigest, evidence[1].buildDigest);
 });
+
+test('platform details distinguish live events and restricted history in Contract Mock', {
+  timeout: 180_000, skip: !driverEnabled('contract-mock') && 'requires the contract-mock driver',
+}, async () => {
+  await withRoot('mobe-history-', async root => {
+    await prepareRoot(root);
+    const gui = await startActualGui({ root, driver: 'contract-mock', scenario: 'success' });
+    let browser;
+    try {
+      browser = await launchBrowser();
+      const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+      page.setDefaultTimeout(12_000);
+      const methods = [];
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (url.origin === gui.origin && url.pathname.startsWith('/daemon/request/')) {
+          methods.push(decodeURIComponent(url.pathname.split('/').at(-1)));
+        }
+      });
+      await page.goto(gui.launchUrl);
+      await page.locator(CONNECTED_READY).waitFor();
+      await page.getByRole('button', { name: /^设备(?:：|$)/ }).first().click();
+      await page.getByRole('list', { name: '设备列表' }).getByRole('button', { name: / 的设置$/ }).first().click();
+      await page.locator('.device-page').getByRole('button', { name: '平台接入' }).click();
+      const trigger = page.getByRole('button', { name: /飞书 · lark-example/ });
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click();
+        const detail = page.locator('.platform-row__detail');
+        await detail.getByText('在线', { exact: true }).waitFor();
+        await detail.getByText('有会话的历史消息无法读取', { exact: true }).waitFor();
+        await detail.getByText(/机器人是否仍在会话中.*历史消息读取权限/).waitFor();
+        assert.ok(await detail.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+        await trigger.click();
+      }
+      assert.ok(methods.includes('adapter.list'));
+      assert.deepEqual(methods.filter(name => /^adapter\.(start|stop|reload|authorization\.begin)$/.test(name)), []);
+      assert.deepEqual(errors, []);
+      await browser.close();
+      browser = null;
+      await terminateGuiAndCheck(gui, { daemon: null });
+    } finally {
+      await browser?.close();
+      if (gui.child.exitCode === null) await stopChild(gui.child);
+    }
+  });
+});

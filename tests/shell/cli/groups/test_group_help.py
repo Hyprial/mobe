@@ -45,7 +45,7 @@ SNAPSHOT: dict[tuple[str, ...], tuple[str, list[tuple[str, str | None]]]] = {
         "Add a member or execute one approved application as the designated receptionist.",
         [
             ("CONVERSATION_ID", "Group id (g.…)."),
-            ("AGENT", "Member reference or application:<request> with the approved 32-character lowercase hex ID."),
+            ("AGENT", "Local member, org/<encoded-org>/user:<account> or org/<encoded-org>/<full-agent-URI> for a verified organization member, or application:<request> with the approved 32-character lowercase hex ID."),
             JSON,
         ],
     ),

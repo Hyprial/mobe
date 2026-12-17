@@ -13,6 +13,7 @@ _ADAPTER = {
     "configured": True,
     "desired": True,
     "processRunning": True,
+    "historyHealth": "restricted",
     "agent": None,
 }
 
@@ -22,7 +23,7 @@ ADAPTER_EXAMPLES = (
         cases=(
             MethodExample(
                 name="one-online-adapter", kind="success",
-                description="one configured adapter is online",
+                description="live events are online and some chat history is inaccessible",
                 params={}, result={"ok": True, "adapters": [_ADAPTER]},
             ),
             MethodExample(
@@ -86,7 +87,8 @@ ADAPTER_EXAMPLES = (
             name="stopped", kind="success", description="one configured adapter was stopped",
             params={"name": "lark-example"},
             result={"ok": True, "changed": True, "adapter": {**_ADAPTER,
-                "status": "stopped", "online": False, "desired": False, "processRunning": False}},
+                "status": "stopped", "online": False, "desired": False, "processRunning": False,
+                "historyHealth": "unknown"}},
         ), MethodExample(
             name="missing-name", kind="invalid-params", description="an adapter name is required",
             params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "name is required"),

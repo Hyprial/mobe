@@ -1,3 +1,4 @@
+export { MemberChatRecovery } from './impl/overview/MemberChatRecovery';
 export { copyOrgInvitation } from './impl/org-copy';
 export {
   OrgDomainProvider,

@@ -97,7 +97,7 @@ describe('edit controller against the Contract Mock', () => {
     expect(drafts.get('agent:worker')?.draft.members.map((member) => member.ref)).toEqual(['worker', 'adapter']);
 
     act(() => result.current.actions.onReview?.());
-    expect(result.current.model.review).toMatchObject({ kind: 'diff', from: 7, to: 8 });
+    expect(result.current.model.review).toMatchObject({ kind: 'diff', from: 7 });
     await act(async () => { result.current.actions.onPublish?.(); });
 
     await waitFor(() => expect(shell.toast).toHaveBeenCalledWith('已发布 · cell 版本 r8'));

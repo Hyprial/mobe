@@ -371,7 +371,7 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
         if any(entry.system and entry.system.scope not in (None, scope) for entry in entries):
             raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
     else:
-        candidate = resolve_member(app, reference)
+        candidate = resolve_member(app, reference, adding=True)
     replay = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if replay is not None:
         event = replay.system
