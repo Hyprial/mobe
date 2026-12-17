@@ -146,6 +146,7 @@ class OrgRequestMailboxService:
             acquire_lock=acquire_lock,
             busy=busy,
             wire_contract=self._wire,
+            share_session=wire_contract is None and clock is time.monotonic,
             clock=clock,
         )
 
@@ -179,7 +180,7 @@ class OrgRequestMailboxService:
         session = self._resolve_bound_session(require_generation=True)
         for attempt in range(2):
             token = self._tokens.access_token_for(
-                session, remaining=remaining, force_refresh=(attempt == 1)
+                session, remaining=remaining
             )
             recheck_bound_session(self._home, session)
             try:
@@ -198,7 +199,7 @@ class OrgRequestMailboxService:
                 else None
             )
             if status == 401:
-                self._tokens.invalidate(session)
+                self._tokens.invalidate(session, token)
                 if attempt == 0 and wire_error != "token_client_not_allowed":
                     continue
             if not (200 <= status < 300):

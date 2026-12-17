@@ -17,6 +17,7 @@ Decisions recorded here instead of inline:
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import Future
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -25,6 +26,7 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
+from weakref import WeakValueDictionary
 
 from ...home_binding import normalize_issuer, read_home_binding
 from ...identity_record import read_identity_snapshot
@@ -50,6 +52,7 @@ MAILBOX_CLIENT_AUDIENCE = "mobe"
 _DEFAULT_CACHE_TTL_S = 60.0
 _MAX_CACHE_TTL_S = 300.0
 _EXPIRY_SKEW_S = 15.0
+_REFRESH_BUDGET_S = 30.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +155,24 @@ def recheck_bound_session(home: Path, expected: BoundSession) -> None:
         raise MailboxPrincipalMismatch("identity-changed")
 
 
+class _SessionTokens:
+    """Shared by the built-in mailbox and registry clients while a home is in use."""
+
+    def __init__(self) -> None:
+        self.guard = threading.Lock()
+        self.cache: dict[BoundSession, _CachedAccessToken] = {}
+        self.refreshing: dict[BoundSession, Future[str]] = {}
+
+
+_homes: WeakValueDictionary[Path, _SessionTokens] = WeakValueDictionary()
+_homes_guard = threading.Lock()
+
+
+def _home_tokens(home: Path) -> _SessionTokens:
+    with _homes_guard:
+        return _homes.setdefault(home.absolute(), _SessionTokens())
+
+
 class MailboxAccessTokenProvider:
     """Credential-layer token manager with in-memory reuse and single-flight refresh."""
 
@@ -163,6 +184,7 @@ class MailboxAccessTokenProvider:
         acquire_lock: Callable[[float | None], AbstractContextManager[Any]],
         busy: type[BaseException],
         wire_contract: MailboxWireContract,
+        share_session: bool = False,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._home = Path(home)
@@ -171,32 +193,61 @@ class MailboxAccessTokenProvider:
         self._busy = busy
         self._wire_contract = wire_contract
         self._clock = clock
-        self._guard = threading.Lock()
-        self._cache: dict[tuple[str, str, str, int], _CachedAccessToken] = {}
+        self._tokens = _home_tokens(self._home) if share_session else _SessionTokens()
 
-    def invalidate(self, session: BoundSession) -> None:
-        with self._guard:
-            self._cache.pop(
-                (session.issuer, session.uid, session.owner, session.generation), None
-            )
+    def invalidate(self, session: BoundSession, rejected: str) -> None:
+        with self._tokens.guard:
+            cached = self._tokens.cache.get(session)
+            if cached is not None and cached.token == rejected:
+                self._tokens.cache.pop(session)
 
     def access_token_for(
         self,
         session: BoundSession,
         *,
         remaining: Callable[[], float],
-        force_refresh: bool = False,
     ) -> str:
-        """Return a valid credential-layer ``mobe`` access token for ``session``."""
+        """Wait only for this caller's budget. The exchange owns its own deadline."""
 
-        key = (session.issuer, session.uid, session.owner, session.generation)
-        if not force_refresh:
-            with self._guard:
-                cached = self._cache.get(key)
-                if cached is not None and self._clock() < cached.expires_at:
-                    recheck_bound_session(self._home, session)
-                    return cached.token
-                self._cache.pop(key, None)
+        shared = self._tokens
+        with shared.guard:
+            if remaining() <= 0:
+                raise MailboxUnavailable("timeout")
+            cached = shared.cache.get(session)
+            if cached is not None and self._clock() < cached.expires_at:
+                return cached.token
+            shared.cache.pop(session, None)
+            flight = shared.refreshing.get(session)
+            if flight is None:
+                flight = Future()
+                shared.refreshing[session] = flight
+                try:
+                    threading.Thread(
+                        target=self._finish_refresh, args=(session, flight),
+                        name="mobe-credential-refresh", daemon=False,
+                    ).start()
+                except RuntimeError:
+                    shared.refreshing.pop(session)
+                    raise MailboxUnavailable("refresh-incomplete") from None
+        try:
+            return flight.result(timeout=remaining())
+        except TimeoutError:
+            raise MailboxUnavailable("timeout").at("token") from None
+
+    def _finish_refresh(self, session: BoundSession, flight: Future[str]) -> None:
+        try:
+            flight.set_result(self._exchange(session))
+        except Exception as error:
+            flight.set_exception(error)
+        finally:
+            with self._tokens.guard:
+                self._tokens.refreshing.pop(session)
+
+    def _exchange(self, session: BoundSession) -> str:
+        deadline = self._clock() + _REFRESH_BUDGET_S
+
+        def remaining() -> float:
+            return max(0.0, deadline - self._clock())
 
         tokens = self._refresh_under_lock(session, remaining=remaining)
         try:
@@ -214,8 +265,8 @@ class MailboxAccessTokenProvider:
         recheck_bound_session(self._home, session)
         ttl = _compute_cache_ttl(tokens.expires_in)
         if ttl > 0:
-            with self._guard:
-                self._cache[key] = _CachedAccessToken(
+            with self._tokens.guard:
+                self._tokens.cache[session] = _CachedAccessToken(
                     token=tokens.access_token,
                     expires_at=self._clock() + ttl,
                 )
