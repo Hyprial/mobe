@@ -3,6 +3,7 @@
   "name": "managed-worker",
   "harnessTools": [
     "harness_ack",
+    "harness_admit_member",
     "harness_delegate",
     "harness_progress",
     "harness_read",

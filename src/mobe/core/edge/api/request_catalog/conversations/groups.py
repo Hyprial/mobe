@@ -118,7 +118,8 @@ _GET_PARAMS = _params(["conversationId"], conversationId=GROUP_ID)
 _ADD_PARAMS = _params(
     ["conversationId", "member", "idempotencyKey"],
     conversationId=GROUP_ID,
-    member=_MEMBER_REF,
+    member={**_STRING, "description": "Local member or org/<percent-encoded organization>/<user URI or full agent URI> "
+            "verified against current organization seats. Managers add directly. A bound receptionist may execute an approved application:<request> once."},
     idempotencyKey=_KEY,
 )
 _REMOVE_PARAMS = _params(
@@ -182,7 +183,7 @@ _AGENT_NOT_FOUND = MethodError(
 _UNSUPPORTED = MethodError(
     ipc_errors.UNSUPPORTED_TARGET,
     _data(member=_STRING),
-    description="the member belongs to another owner",
+    description="the member cannot be verified for this group and organization",
 )
 _UNAVAILABLE = MethodError(
     ipc_errors.DAEMON_UNAVAILABLE,
@@ -264,7 +265,7 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
-        audience=("local-operator", "bound-agent"),
+        audience=("local-operator",) if name == "conversations.admission" else ("local-operator", "bound-agent"),
         http_exposed=True,
         http_binding=_HTTP,
         confirmation="none",
@@ -381,7 +382,28 @@ CONVERSATIONS_GROUP_LIST_SPEC = _spec(
 )
 
 
+def conversations_admission(
+    app: Any, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app._ipc_group_admission(dict(params), trusted_message_origin)
+
+
+_ADMISSION = _spec(
+    "conversations.admission",
+    _params(["conversationId", "action"], conversationId=GROUP_ID,
+            action={"enum": ["apply", "list", "approve", "revoke"], "type": "string"},
+            request={**_STRING, "pattern": "^[0-9a-f]{32}$"}, title={**_STRING, "maxLength": 200},
+            recipient=_STRING, org=_STRING, confirm={"type": "boolean"}),
+    _data(ok={"const": True}, items={"type": "array", "items": _data(
+        request=_STRING, applicant=_STRING, title=_STRING, recipient=_STRING, state=_STRING,
+        expiresAt={"type": "integer", "minimum": 0},
+    )}),
+    (_NOT_FOUND, _NOT_MEMBER, _NOT_AUTHORIZED, _UNSUPPORTED, _UNAVAILABLE), mutates=True,
+)
+
+
 GROUP_BINDINGS = (
+    (_ADMISSION, conversations_admission),
     (CONVERSATIONS_GROUP_CREATE_SPEC, conversations_group_create),
     (CONVERSATIONS_GROUP_LIST_SPEC, conversations_group_list),
     (CONVERSATIONS_CREATE_SPEC, conversations_create),

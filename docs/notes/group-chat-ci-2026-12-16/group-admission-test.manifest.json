@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "6663d6c602fa0560cc6aeac247ad8dff3f5994fb",
+  "rules": [
+    {
+      "rule_id": "group-admission.collection",
+      "kind": "layout_move",
+      "stage": "S1",
+      "status": "approved",
+      "expected_matches": 1,
+      "reason": "Give group admission tests a distinct pytest module name from identity access tests.",
+      "moves": [
+        {
+          "from": "tests/daemon/conversations/group_sharing/test_admission.py",
+          "to": "tests/daemon/conversations/group_sharing/test_group_admission.py",
+          "from_sha256": "b0e5b390f2f1c74f68c4f3c5f15ce4e193b77b5199f66b67a1592a91ee9e7320"
+        }
+      ]
+    }
+  ]
+}

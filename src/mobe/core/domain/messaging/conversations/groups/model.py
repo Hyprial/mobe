@@ -151,11 +151,15 @@ class SystemEvent:
     member_id: str
     member: GroupMember | None = None
     title: str | None = None
+    scope: str | None = None
+    seat: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         document: dict[str, Any] = {"event": self.event, "memberId": self.member_id}
         if self.member is not None:
             document["member"] = self.member.to_json()
+        if self.seat is not None:
+            document.update(scope=self.scope, seat=self.seat)
         if self.title is not None:
             document["title"] = self.title
         return document
@@ -175,7 +179,14 @@ class SystemEvent:
                 raise _Invalid("member")
         if event == EVENT_CREATED:
             title = _text(record, "title")
-        return cls(event=event, member_id=member_id, member=member, title=title)
+        scope = _optional_text(record, "scope")
+        seat = _optional_text(record, "seat")
+        if scope is not None or seat is not None:
+            if event != EVENT_MEMBER_ADDED or any(
+                not item or len(item) != 64 or not set(item) <= _HEX for item in (scope, seat)
+            ) or not member or member.manager:
+                raise _Invalid("seat")
+        return cls(event=event, member_id=member_id, member=member, title=title, scope=scope, seat=seat)
 
 
 @dataclass(frozen=True)
@@ -202,6 +213,7 @@ class GroupEntry:
     kind: str = ENTRY_KIND
     tags: tuple[str, ...] = ()
     mention_joins: tuple[str, ...] = ()
+    sender_join: str | None = None
 
     @property
     def key(self) -> str:
@@ -228,6 +240,7 @@ class GroupEntry:
             "intent": self.intent,
             "payloadSha256": self.payload_sha256,
             "operationKeySha256": self.operation_key_sha256,
+            "senderJoin": self.sender_join,
         }
         document.update({name: value for name, value in optional.items() if value is not None})
         if self.kind == "recap":
@@ -282,6 +295,7 @@ class GroupEntry:
             "writer": _text(document, "writer"),
             "from_address": _optional_text(document, "fromAddress"),
             "operation_key_sha256": _optional_text(document, "operationKeySha256"),
+            "sender_join": _optional_text(document, "senderJoin"),
         }
         if kind == "recap":
             if message_class != CLASS_INTERACTION:

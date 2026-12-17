@@ -98,6 +98,7 @@ GROUP_NOT_A_TARGET = {
     "conversations.group.list": "lists conversations within a group; " + _GROUP_WHY,
     "conversations.create": "creates a group; " + _GROUP_WHY,
     "conversations.get": "reads a group; " + _GROUP_WHY,
+    "conversations.admission": "handles confirmed admission requests for operators only; " + _GROUP_WHY,
     "conversations.members.add": "adds a group member; " + _GROUP_WHY,
     "conversations.members.remove": "removes a group member; " + _GROUP_WHY,
     "conversations.post": (
