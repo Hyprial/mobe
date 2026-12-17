@@ -111,6 +111,9 @@ def test_holder_can_offer_only_to_the_org_owner_and_matching_server(tmp_path, mo
             device_public_key=address.authority_server_public, preferred_username="other",
             nonce=nonce("owner", root, address.authority_server_public),
         )
+        from .test_org_uuid_claim import _direct_service
+
+        app.org_request_admission = SimpleNamespace(authority_service=lambda: _direct_service(app))
         app._request_mailbox_ports = SimpleNamespace(
             verifier=SimpleNamespace(verify_request=lambda *args, **kwargs: checked)
         )

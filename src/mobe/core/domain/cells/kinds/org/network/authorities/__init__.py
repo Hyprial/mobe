@@ -8,6 +8,7 @@ import json
 from typing import Any
 
 from mobe.identity import directory_owner_principal
+from mobe.kernel import ipc_errors
 
 from ..binding import OrgFsError
 
@@ -71,7 +72,7 @@ def update_policy(
     from ..service import OrgNetworkError
 
     if (policy is not None and policy not in POLICIES) or (add is not None and add == remove):
-        raise OrgNetworkError("INVALID_ARGUMENT", "Invalid authority policy change.")
+        raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "Invalid authority policy change.")
     for attempt in range(3):
         current, version = read_policy(fs, acl_id)
         devices = set(current.authorities)

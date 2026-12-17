@@ -207,7 +207,7 @@ def org_authority(
     remove: str | None = typer.Option(None, "--remove", help="Device ID to demote. Combine with --add to transfer."),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Configure the root authority list as the organization owner."""
+    """Set the root policy or transfer authority as owner. Keep at least one authority device."""
     services = get_services()
 
     def operation() -> CliResult:

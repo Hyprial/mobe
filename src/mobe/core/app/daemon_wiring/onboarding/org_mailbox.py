@@ -33,6 +33,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     call_budget_seconds, step_caps,
 )
 from mobe.core.domain.cells.kinds.org.network.request.operations import (
+    authority_service_for_app,
     claim_and_create_default_org,
     ipc_org_address,
     ipc_org_request_policy_set,
@@ -61,6 +62,9 @@ class OrgRequestAdmission:
             verifier=verifier, issuer=org_credential_issuer_for_app(app, seat_version=self.seat_version), precheck=self,
             deployed_issuer=lambda: app.user_issuer,
         )
+
+    def authority_service(self):
+        return authority_service_for_app(self.app)
 
     def seat_version(self, **fields):
         from mobe.core.app.application.netendpoints.org_admission import _AdmitFailure

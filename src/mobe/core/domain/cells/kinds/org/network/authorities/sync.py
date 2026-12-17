@@ -41,11 +41,9 @@ def _check(ports, address, item, now):
 
 
 def supply(app, address, payload):
-    from ..ipc import _request_service
-
     root = address.org_id
     org = org_key_for_space_id(root)
-    service = _request_service(app)
+    service = app.org_request_admission.authority_service()
     directory = service._require_space(org)
     authority = payload["authority"]
     proof = MailboxRequestItem(**payload["proof"])
@@ -63,7 +61,7 @@ def supply(app, address, payload):
     policy, _ = read_policy(service._fs, acl.space_id)
     target = service._resolve_membership_target(org)
     if not target.owns_network or policy.policy != AUTO:
-        raise DaemonRequestError(ipc_errors.ORG_ACTION_NOT_AUTHORIZED, "Automatic authority admission is disabled.")
+        raise DaemonRequestError("ORG_ACTION_NOT_AUTHORIZED", "Automatic authority admission is disabled.")
     try:
         service._tailnet_port().offer_replica(target, authority)
     except TailnetError as error:
@@ -89,7 +87,7 @@ def _finish(app, service, pending, target):
     acl = service._require_acl_space(org)
     current, _ = read_policy(service._fs, acl.space_id)
     if current.policy != AUTO or service._org_state(org) != "active":
-        raise DaemonRequestError(ipc_errors.ORG_ACTION_NOT_AUTHORIZED, "Automatic authority admission is disabled.")
+        raise DaemonRequestError("ORG_ACTION_NOT_AUTHORIZED", "Automatic authority admission is disabled.")
     if app.org_request_admission.principal() != pending.principal:
         raise DaemonRequestError(ipc_errors.IDENTITY_CONFLICT, "The login changed.")
     updated = update_policy(service._fs, acl_id, add=service._node_id)
@@ -104,14 +102,12 @@ def _finish(app, service, pending, target):
 
 
 def poll_waiting(app, pending, cancel):
-    from ..ipc import _request_service
-
     address = pending.address
     root, box = address.org_id, address.mailbox_id
     if app.org_request_admission.principal() != pending.principal:
         waiting(app).pop(root, None)
         return False
-    service = _request_service(app)
+    service = app.org_request_admission.authority_service()
     target = service._bind_scope(Scope(local_scope_id=root))
     row = service._tailnet_status(target).tailnet(root)
     if row is None or row.role != "authority" or row.closed:

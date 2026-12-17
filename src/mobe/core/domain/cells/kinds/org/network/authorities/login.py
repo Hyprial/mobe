@@ -32,7 +32,6 @@ def waiting(app):
 
 
 def activate_authority(admission, registry, record, principal, replica) -> bool:
-    from ..ipc import _request_service
     from ..service import OrgNetworkError
 
     app = admission.app
@@ -46,7 +45,7 @@ def activate_authority(admission, registry, record, principal, replica) -> bool:
     template = "default" if record.is_default_for_creator else "ordinary"
     if replica is None and template_policy(template) != AUTO:
         return False
-    service = _request_service(app)
+    service = admission.authority_service()
     if replica is not None:
         if replica.name != org or replica.seat != "active":
             return False
