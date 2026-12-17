@@ -211,7 +211,7 @@ class DeviceToolManager:
     def inspect(self, tool: str):
         return inspect(tool)
 
-    def install(self, *, tool: str, approve: bool):
+    def start_tool_download(self, *, tool: str, approve: bool):
         if approve is not True or tool != "magpie":
             raise ModelProviderError("tool_approval_required")
         with self._lock:
