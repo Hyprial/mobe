@@ -1,5 +1,9 @@
 # J03 · 找到接待对象并发送申请（第 13–15 步）
 
+**研发交接 · 2026-12-17**　#1133 只改样式和插画。#1158 单独恢复五处入口。按顺序检查新建菜单、搜索无匹配、选择对话对象为空三处入口。用 Alice 搜索后核对通讯录里的关键词和结果。清空后恢复完整可见列表。用无目录权限的账号复验入口隐藏。真人收件需另用第二个账号核对。
+
+下方截图记录原 dev 版本。其余修改目标供研发复验和跟进。资料链接见本 PR 正文。
+
 第 13 步先确认身份。第 14 步以私聊出现申请为准。第 15 步还要在接收端核对。
 
 | 页面或状态 | #455 Demo | dev | 修改目标 |
@@ -12,13 +16,13 @@
 
 ## 逐页修改与复验
 
-编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为待实施目标和验收条件。
+编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为修改目标和验收条件。
 
 | 编号 · 页面 | 观察与范围 | 改成什么样 | 怎样复验 |
 | --- | --- | --- | --- |
 | 15 · 寻找通讯录入口 | 仅 dev。Demo 从左上角加号进入通讯录。dev 要打开左下角账号菜单。 | 保留账号菜单的通讯录入口，返回时恢复原位置。 | 从账号菜单和加号均打开同一个通讯录。 |
 | 16 · 展开新建菜单 | 局部对照。Demo 同时列出新对话、通讯录和邀请成员。dev 当前菜单只有创建 Agent 和新建群聊。 | 加号增加“通讯录”和“新对话”，保留建群和创建 Agent。 | 键盘可选。没有邀请权限时不出现邀请操作。 |
-| 17 · 选择对话对象 | 仅 dev。Demo 直接打开“新对话”输入页。dev 空账号从最近列表进入选择页，提示没有可对话的对象。 | 无对象时按组织状态提供“加入组织”或“查找成员”。 | 目录加载中、加载失败与确实为空分别显示。 |
+| 17 · 选择对话对象 | 仅 dev。Demo 直接打开“新对话”输入页。dev 空账号从最近列表进入选择页，提示没有可对话的对象。 | 无对象且有通讯录权限时显示“查看通讯录”。 | 目录加载中、加载失败与确实为空分别显示。 |
 | 18 · 查看通讯录 | 局部对照。Demo 在中间窄列展示 Agent 和成员。dev 使用更宽的列表，另有本地用户和目录读取提示。 | 按组织成员、Agent、本地用户分组。行尾固定“发消息”。 | 同名跨组记录可区分。一个目录失败时其他组可用。 |
 | 19 · 打开组织名册 | 仅 dev。Demo 只列姓名和组织角色。dev 在“成员”标签里显示人员和“发消息”按钮。 | 成员页保留角色和发消息按钮。资料与发送分成两个操作。 | 缺投递地址仍能看资料，不能错误进入其他会话。 |
 | 20 · 搜索接待人 | 局部对照。Demo 中央搜索框返回成员和 Agent 等分组。dev 在左上角搜索对话，本次输入 Alice 没有匹配的对话。 | 无历史对话时显示“在通讯录查找 Alice”，保留关键词。 | 有成员无会话时能找到本人，无权读取目录时不泄露成员。 |
@@ -35,9 +39,9 @@
 
 ## 实施边界与代码检查
 
-- [搜索](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat-search/impl/search-view-model.ts#L95-L124)匹配已有会话标题和真实摘要。没有历史对话时不应断言没有成员。先增加保留关键词的通讯录入口，继续使用受权限约束的目录。
-- [名册](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/org/impl/domain/selectors.ts#L200-L208)只在 uidRef 合法时生成聊天地址。[私聊目标](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat-channels/impl/direct-targets.ts#L22-L42)校验可投递状态、身份一致性、重复地址和组织信息。用户目录读取异常会被转换为空数组，界面可能把失败当成没有联系人。保留错误状态并单独重试真人目录，不影响 Agent 列表。禁止根据显示名拼地址。
-- [会话控制器](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/controller/use-chat-controller.ts#L464-L475)区分成员不可达和对象不存在。名册缺地址、地址冲突与网络暂时失败应分别提示。发信前重新校验目标。编号 24、25 重拍同名 Code，仅看开场和资料。编号 28 的 Reception 是独立本机对象。
+- 搜索匹配已有会话标题和真实摘要。没有历史对话时不应断言没有成员。先增加保留关键词的通讯录入口，继续使用受权限约束的目录。
+- 名册只在 uidRef 合法时生成聊天地址。私聊目标校验可投递状态、身份一致性、重复地址和组织信息。用户目录读取异常会被转换为空数组，界面可能把失败当成没有联系人。保留错误状态并单独重试真人目录，不影响 Agent 列表。禁止根据显示名拼地址。
+- 会话控制器区分成员不可达和对象不存在。名册缺地址、地址冲突与网络暂时失败应分别提示。发信前重新校验目标。编号 24、25 重拍同名 Code，仅看开场和资料。编号 28 的 Reception 是独立本机对象。
 - 编号 27 发送失败，29 是单独构造的收件记录。不能连成投递成功。用两个账号从通讯录与组织名册各发送一次，换接收设备后核对发件标识和原文。J03 负责私聊和群聊共用的气泡、输入框和发送状态，J05 负责提及与引用。
 
 先跑 `tests/chat-channels/people-direct.test.tsx` 与 `tests/features/chat/chat-view.test.tsx`。补目录抛错、同名不同账号、缺少地址及结果未知的回归。
@@ -65,7 +69,7 @@
 ## 验收
 
 - [ ] 用没有个人 Agent 的账号分别找真人和接待 Agent。验证首次私聊与已有私聊都能打开正确对象。
-- [ ] 发送“我已加入 Hyprial，请拉我进〈实际群名〉”。替换群名后，在接收端核对账号和正文。
+- [ ] 发送“我已加入〈组织名〉，请拉我进〈实际群名〉”。替换组织名和群名后，在接收端核对账号和正文。
 - [ ] 分别验证目录加载失败、成员不可私聊、同名成员与切换组织。不能把申请发给其他对象。
 - [ ] 接待 Agent 路径在第 16B 步核对真实身份和群名。缺少依据时停止加人。
 
@@ -73,6 +77,6 @@
 
 ## 对照位置
 
-[#455 Demo](https://github.com/Hyprial/mobe/blob/9f7d62bf2eec21708719ba89ad146e38870f51b5/docs/design/user-journey/recording/member-agent-handoff/preview.html)。dev 取自 42cad686b。尺寸按桌面样式声明列出。
+#455 Demo。dev 取自 42cad686b。尺寸按桌面样式声明列出。
 
-[ContactsView.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/account/impl/contacts/ContactsView.tsx) · [use-contacts-controller.ts](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/account/impl/contacts/use-contacts-controller.ts) · [OverviewTabs.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/org/impl/overview/OverviewTabs.tsx) · [PersonPanel.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/panel/PersonPanel.tsx) · [ChatNewView.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/new/ChatNewView.tsx) · [MessageRow.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/message/MessageRow.tsx) · [chat.css](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/chat.css)
+ContactsView.tsx · use-contacts-controller.ts · OverviewTabs.tsx · PersonPanel.tsx · ChatNewView.tsx · MessageRow.tsx · chat.css
