@@ -1,5 +1,9 @@
 # J05 · 找到服务群并核对回复（第 17–21 步）
 
+**研发交接 · 2026-12-17**　#1133 只改样式和插画。#1158 单独恢复五处入口。复验最近列表、气泡、输入栏和提及候选。#1158 不改变进群、提及或回复逻辑。对照 #1090，用未配置个人 AI 的申请账号核对群内可见性和真实回复。
+
+下方截图记录原 dev 版本。其余修改目标供研发复验和跟进。资料链接见本 PR 正文。
+
 申请人用群内已有的服务 Agent 提问。个人 AI 保持未接入。
 
 | 步骤与页面 | #455 Demo | dev | 修改目标 |
@@ -12,7 +16,7 @@
 
 ## 逐页修改与复验
 
-编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为待实施目标和验收条件。
+编号对应审核 HTML。仅比较指定控件。单侧记录不能推断另一侧的表现。右侧两列为修改目标和验收条件。
 
 | 编号 · 页面 | 观察与范围 | 改成什么样 | 怎样复验 |
 | --- | --- | --- | --- |
@@ -33,8 +37,8 @@
 
 ## 实施边界与代码检查
 
-- [最近摘要](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/recents/recents-view-model.ts#L76-L94)区分没有未读记录和记录中没有消息。群入口跟随授权目录。摘要缺失不能隐藏群，也不能据此宣称群内无消息。成员变化后更新最近和搜索共用的数据。切账号先清掉上个账号的结果。
-- [提及保留逻辑](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/composer/mention-model.ts#L96-L102)使用字符串包含判断。[编辑时](https://github.com/Hyprial/mobe/blob/a25257ec1e92a4237f684c6f88f3344e8eb074ef/gui/src/features/chat/impl/controller/use-chat-controller.ts#L553-L564)据此筛选已选对象。直接调用函数复现了下表结果。没有向错误对象实际发信的证据。
+- 最近摘要区分没有未读记录和记录中没有消息。群入口跟随授权目录。摘要缺失不能隐藏群，也不能据此宣称群内无消息。成员变化后更新最近和搜索共用的数据。切账号先清掉上个账号的结果。
+- 提及保留逻辑使用字符串包含判断。编辑时据此筛选已选对象。直接调用函数复现了下表结果。没有向错误对象实际发信的证据。
 
 | 原选择 | 编辑结果 | 当前返回 | 期望 |
 | --- | --- | --- | --- |
@@ -78,6 +82,6 @@
 
 ## 对照位置
 
-[#455 Demo](https://github.com/Hyprial/mobe/blob/9f7d62bf2eec21708719ba89ad146e38870f51b5/docs/design/user-journey/recording/member-agent-handoff/preview.html)。dev 取自 42cad686b。尺寸按桌面样式声明列出。
+#455 Demo。dev 取自 42cad686b。尺寸按桌面样式声明列出。
 
-[RecentsView.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/recents/RecentsView.tsx) · [recents.css](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/recents/recents.css) · [SearchView.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat-search/impl/SearchView.tsx) · [GroupPanel.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/panel/GroupPanel.tsx) · [MentionPopover.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/composer/MentionPopover.tsx) · [Composer.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/composer/Composer.tsx) · [MessageRow.tsx](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/message/MessageRow.tsx) · [chat.css](https://github.com/Hyprial/mobe/blob/42cad686b27a05fa69bd79733fbc528ea55bba9e/gui/src/features/chat/impl/chat.css)
+RecentsView.tsx · recents.css · SearchView.tsx · GroupPanel.tsx · MentionPopover.tsx · Composer.tsx · MessageRow.tsx · chat.css
