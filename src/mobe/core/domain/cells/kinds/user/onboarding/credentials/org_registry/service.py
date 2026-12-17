@@ -87,6 +87,7 @@ class OrgRegistryClaimService:
             acquire_lock=acquire_lock,
             busy=busy,
             wire_contract=self._wire,
+            share_session=wire_contract is None and clock is time.monotonic,
             clock=clock,
         )
 
@@ -335,7 +336,7 @@ class OrgRegistryClaimService:
         for attempt in range(2):
             try:
                 token = self._tokens.access_token_for(
-                    session, remaining=remaining, force_refresh=(attempt == 1)
+                    session, remaining=remaining
                 )
             except MailboxError as failure:
                 raise map_mailbox_error(failure) from None
@@ -357,7 +358,7 @@ class OrgRegistryClaimService:
                 else None
             )
             if status == 401:
-                self._tokens.invalidate(session)
+                self._tokens.invalidate(session, token)
                 if attempt == 0 and wire_error != "token_client_not_allowed":
                     continue
             if status in accepted:

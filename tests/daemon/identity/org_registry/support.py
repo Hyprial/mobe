@@ -60,6 +60,7 @@ class FakeOrgRegistryState:
     fail_token_status: int | None = None
     fail_token_body: dict[str, Any] | None = None
     on_claim_received: Any = None
+    before_token_response: Any = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -165,6 +166,8 @@ class FakeBetterAuthOrgRegistryServer:
                     access_token = f"{SECRET_ACCESS_PREFIX}{idx}"
                     refresh_token = f"{SECRET_REFRESH_PREFIX}{idx}"
                     state.active_tokens[access_token] = UID
+                if state.before_token_response is not None:
+                    state.before_token_response()
                 self._send_json(
                     200,
                     {

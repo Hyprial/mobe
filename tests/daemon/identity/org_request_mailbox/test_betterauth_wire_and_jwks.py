@@ -104,6 +104,7 @@ class BetterAuthV1StubServer:
         self.jwks_keys = [_rsa_jwk(self.key_primary, "kid-1")]
         self.active_refresh = f"{SECRET_REFRESH_PREFIX}0"
         self.refresh_counter = 0
+        self.access_token_ttl = 300
         self.issued_access_tokens: set[str] = set()
         self.issued_capabilities: list[str] = []
         self.mailboxes: dict[str, dict[str, Any]] = {}
@@ -226,7 +227,7 @@ class BetterAuthV1StubServer:
                             "access_token": access,
                             "refresh_token": rotated,
                             "token_type": "Bearer",
-                            "expires_in": 300,
+                            "expires_in": outer.access_token_ttl,
                         },
                     )
 

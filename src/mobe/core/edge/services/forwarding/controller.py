@@ -277,16 +277,20 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             self._response_condition.notify_all()
             return self._reader_fatal
 
-    def _next(self, *, deadline: float) -> dict[str, Any]:
+    def _next(self, *, deadline: float, startup_stage: str | None = None) -> dict[str, Any]:
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise ForwardingSidecarError("forwarding sidecar response timed out")
         try:
+            if remaining <= 0:
+                raise queue.Empty
             raw = self._events.get(timeout=remaining)
         except queue.Empty as error:
-            raise ForwardingSidecarError(
-                "forwarding sidecar response timed out"
-            ) from error
+            if startup_stage is not None:
+                raise ForwardingSidecarError(
+                    f"Local forwarding sidecar timed out waiting for {startup_stage}.",
+                    code="FORWARDING_UNAVAILABLE",
+                    details={"startupStage": startup_stage},
+                ) from error
+            raise ForwardingSidecarError("forwarding sidecar response timed out") from error
         if raw is None:
             code = self._process.poll()
             raise self._record_reader_fatal(
@@ -402,7 +406,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
 
     def _start(self) -> None:
         deadline = time.monotonic() + self._timeout
-        hello = self._next(deadline=deadline)
+        hello = self._next(deadline=deadline, startup_stage="hello")
         if hello.get("event") != "hello" or not hello.get("sidecar"):
             raise ForwardingSidecarError(
                 f"forwarding sidecar v{FORWARD_PROTOCOL_VERSION} hello mismatch",
@@ -433,7 +437,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         } <= capability_set
         self._send(self._up)
         while True:
-            event = self._next(deadline=deadline)
+            event = self._next(deadline=deadline, startup_stage="running")
             if event.get("event") == "error":
                 raise self._forwarding_error(event)
             if event.get('event') in ('membership-changed', 'readiness'):

@@ -138,14 +138,15 @@ def _outcome(app, address: str) -> tuple:
     return "ok", None
 
 
-def _install(server, own_daemon_application, monkeypatch, tmp_path, prepare=None, **deps):
+def _install(server, own_daemon_application, monkeypatch, tmp_path, prepare=None, *, cold=False, **deps):
     """A real daemon composition whose issuer is ``server`` and whose sidecar answers at once.
 
     Returns the app, the daemon's log rows and a shareable address whose
     mailbox id the stub issued.  Creating that mailbox is the authority side
     of the same daemon and talks to the stub too, so it runs first, at the
     stub's normal speed; ``prepare`` then makes the issuer slow or unwilling
-    for the caller's requests alone.
+    for the caller's requests alone. With cold=True the setup token expires
+    inside the cache skew, so the requester must perform discovery and refresh.
     """
 
     home = seed_bound_home(tmp_path, server.issuer, owner=wire.OWNER, uid=UID)
@@ -172,7 +173,10 @@ def _install(server, own_daemon_application, monkeypatch, tmp_path, prepare=None
         expires_at="2100-01-01T00:00:00Z",
     )
     monkeypatch.setattr(requester, "decode_invite", lambda text: link)
-    mailbox_id = app._request_mailbox_ports.mailbox.create_mailbox("group-test").mailbox_id
+    with monkeypatch.context() as setup:
+        if cold:
+            setup.setattr(server, "access_token_ttl", 1)
+        mailbox_id = app._request_mailbox_ports.mailbox.create_mailbox("group-test").mailbox_id
     address = encode_address_v2(OrgAddressV2("12345678-1234-4234-8234-123456789abc", server.issuer, mailbox_id, PIN))
     if prepare is not None:
         prepare(server)
@@ -215,7 +219,7 @@ def test_three_slow_issuer_requests_finish_inside_the_declared_deadline(
 
     server = slow_issuer()
     with server:
-        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path,
+        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path, cold=True,
                                       prepare=lambda issuer: setattr(issuer, "delay", 3.0))
         mark = len(server.arrivals_since(0))
         started = time.monotonic()
@@ -300,7 +304,7 @@ def test_a_step_never_outlives_an_overridden_cap(
 ) -> None:
     server = slow_issuer()
     with server:
-        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path,
+        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path, cold=True,
                                       prepare=lambda issuer: setattr(issuer, "delay", 3.0))
         mark = len(server.arrivals_since(0))
         monkeypatch.setenv("MOBE_ORG_REQUEST_MAILBOX_POST_SECONDS", "7.0")
@@ -338,7 +342,7 @@ def test_a_step_that_outlives_its_allowance_reports_that_step(
     server = slow_issuer()
     with server:
         app, rows, address = _install(
-            server, own_daemon_application, monkeypatch, tmp_path,
+            server, own_daemon_application, monkeypatch, tmp_path, cold=True,
             prepare=lambda issuer: setattr(issuer, "delay", budget.DEFAULT_STEP_CAPS_SECONDS["mailbox-post"] + 4.0))
         with pytest.raises(DaemonRequestError) as caught:
             _invoke(app, address)
@@ -420,7 +424,7 @@ def test_a_slow_sidecar_step_is_reported_as_its_own_step(
 def test_a_second_call_of_the_same_login_reuses_its_access_token(
     tmp_path, own_daemon_application, monkeypatch, slow_issuer
 ) -> None:
-    """The first call pays for discovery and the token; the next call only reads."""
+    """Mailbox creation, posting and polling share one token for the same login."""
 
     server = slow_issuer()
     with server:
@@ -434,32 +438,35 @@ def test_a_second_call_of_the_same_login_reuses_its_access_token(
         _pending(app, address)
         second = _calls(server, before + len(first))
         refreshes = server.refresh_counter
-    token = wire.OPAQUE_ACCESS_PREFIX + "2"
-    assert [row[:2] for row in first] == [
-        ("GET", DISCOVERY), ("POST", TOKEN), ("POST", f"{wire.V1_BASE}/request"),
-        ("GET", f"{wire.V1_BASE}/request/<id>"),
-    ], first
-    assert first[2:] == [("POST", f"{wire.V1_BASE}/request", token), ("GET", first[3][1], token)], first
-    assert second == [("GET", first[3][1], token)], second
-    assert refreshes == 2, refreshes
+    token = wire.OPAQUE_ACCESS_PREFIX + "1"
+    read = ("GET", f"{wire.V1_BASE}/request/<id>", token)
+    assert first == [("POST", f"{wire.V1_BASE}/request", token), read]
+    assert second == [read]
+    assert refreshes == 1
     assert _failures(rows) == []
 
 
-def test_a_token_request_that_runs_out_is_logged_and_asks_for_a_new_login(
+def test_caller_timeout_during_token_exchange_preserves_the_login(
     tmp_path, own_daemon_application, monkeypatch, slow_issuer
 ) -> None:
-    """The refresh token may have been rotated, so the login ends; the cause is logged."""
+    """The caller leaves at its deadline. A different operation can use the finished exchange."""
 
     def stall_token(issuer):
         issuer.delays[TOKEN] = budget.DEFAULT_STEP_CAPS_SECONDS["mailbox-post"] + 4.0
 
     server = slow_issuer()
     with server:
-        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path, prepare=stall_token)
+        app, rows, address = _install(server, own_daemon_application, monkeypatch, tmp_path, cold=True, prepare=stall_token)
+        mark = len(server.arrivals_since(0))
         with pytest.raises(DaemonRequestError) as caught:
             _invoke(app, address)
-    assert (caught.value.code, caught.value.data) == ("IDENTITY_UNBOUND", None)
-    assert _failures(rows) == [{"phase": "token", "reason": "timeout"}]
+        assert (caught.value.code, caught.value.data) == (UNAVAILABLE, {"phase": "token", "reason": "timeout"})
+        assert _failures(rows) == [{"phase": "token", "reason": "timeout"}]
+        assert server.arrivals_since(mark) == [DISCOVERY, TOKEN]
+        app._request_mailbox_ports.mailbox.create_mailbox("group-other")
+        assert server.arrivals_since(mark) == [DISCOVERY, TOKEN, f"{wire.V1_BASE}/mailbox"]
+        assert server.refresh_counter == 2
+        assert not (app.mobe_home / "secrets" / "refresh-intent.json").exists()
 
 
 def test_a_refused_token_asks_for_a_new_login_and_is_not_a_failed_step(
@@ -470,7 +477,7 @@ def test_a_refused_token_asks_for_a_new_login_and_is_not_a_failed_step(
     server = slow_issuer()
     with server:
         app, rows, address = _install(
-            server, own_daemon_application, monkeypatch, tmp_path,
+            server, own_daemon_application, monkeypatch, tmp_path, cold=True,
             prepare=lambda issuer: operator.setitem(issuer.force_once, TOKEN, [(400, {"error": "invalid_grant"}, {})]))
         mark = len(server.arrivals_since(0))
         with pytest.raises(DaemonRequestError) as refused:
@@ -500,9 +507,10 @@ def test_a_new_login_does_not_reuse_the_access_token_of_the_previous_one(
         outcome = _outcome(app, address)
         second = _calls(server, before + len(first))
         refreshes = server.refresh_counter
-    old, new = wire.OPAQUE_ACCESS_PREFIX + "2", wire.OPAQUE_ACCESS_PREFIX + "3"
-    assert outcome == ("REQUEST_PENDING", outcome[1]), outcome
-    assert [row[:2] for row in second] == [("GET", DISCOVERY), ("POST", TOKEN), ("GET", first[3][1])], second
-    assert [row[2] for row in second] == [None, None, new], second
-    assert first[-1][2] == old and refreshes == 3, (first, refreshes)
+    old, new = wire.OPAQUE_ACCESS_PREFIX + "1", wire.OPAQUE_ACCESS_PREFIX + "2"
+    read = f"{wire.V1_BASE}/request/<id>"
+    assert outcome[0] == "REQUEST_PENDING", outcome
+    assert first == [("POST", f"{wire.V1_BASE}/request", old), ("GET", read, old)]
+    assert second == [("GET", DISCOVERY, None), ("POST", TOKEN, None), ("GET", read, new)]
+    assert refreshes == 2
     assert _failures(rows) == []
