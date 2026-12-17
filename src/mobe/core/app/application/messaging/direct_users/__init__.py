@@ -8,10 +8,12 @@ from typing import Any
 
 from mobe.core.app.application.netendpoints.org_admission import _admission_scope
 from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
-from mobe.kernel import DaemonRequestError, is_user_id_segment
+from mobe.core.runtime.ports import TailnetError
+from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment
 
 
-def verified_roster(app: Any, fs: Any, space: str) -> dict[str, Any] | None:
+def verified_roster(app: Any, fs: Any, space: str, *, report_outage: bool = False) -> dict[str, Any] | None:
+    """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
     read = getattr(app, "_dm_roster", None)
     if not callable(read):
         return None
@@ -20,6 +22,10 @@ def verified_roster(app: Any, fs: Any, space: str) -> dict[str, Any] | None:
         if directory != space:
             return None
         view = read(network, space)
+    except TailnetError as error:
+        if report_outage and error.code in {"AUTHORITY_UNREACHABLE", "MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL"}:
+            raise ipc_errors.DaemonUnavailableError("group application roster unavailable") from None
+        return None
     except (OrgFsError, DaemonRequestError, RuntimeError, OSError, ValueError):
         return None
     if not isinstance(view, dict) or view.get("spaceId") != space or view.get("tailnetId") != network:

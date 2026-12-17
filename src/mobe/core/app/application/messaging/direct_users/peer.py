@@ -46,7 +46,7 @@ class Route:
         }
 
 
-def routes_for(app: Any):
+def routes_for(app: Any, *, required_org: str | None = None):
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
         return
@@ -57,9 +57,9 @@ def routes_for(app: Any):
         return
     for space in spaces:
         org = org_from_space_name(space.name, space_id=space.space_id)
-        if org is None:
+        if org is None or (required_org is not None and org != required_org):
             continue
-        view = verified_roster(app, fs, space.space_id)
+        view = verified_roster(app, fs, space.space_id, report_outage=required_org is not None)
         if view is None:
             continue
         members = sorted(view["members"], key=lambda row: row["deviceId"])

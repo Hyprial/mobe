@@ -969,6 +969,13 @@ devices, users and nonce. A missing or revoked route cannot yield a receipt.
   32-character lowercase hexadecimal request ID and explicit confirmation.
   Only an authenticated organization device query supplies the requester
   account and device. Historic direct messages confer no authority.
+  When the selected organization's roster cannot be fetched because the
+  authority is unreachable, the membership sidecar times out or forwarding
+  fails at the protocol layer, the daemon returns `DAEMON_UNAVAILABLE`
+  before sending the application. A missing receipt after sending also
+  returns `DAEMON_UNAVAILABLE`, so never retry automatically. Check the
+  creator's list before a new submission. An unauthorized caller, a revoked
+  seat or a mismatched binding still yields `CALLER_NOT_AUTHORIZED`.
 * The creator-manager uses `list` and selects one request to `approve`
   or `revoke`. Approval releases a private request to the named Agent.
   An acknowledgement confirms recording of the application only. If the

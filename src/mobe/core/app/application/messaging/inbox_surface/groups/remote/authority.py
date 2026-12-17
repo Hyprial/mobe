@@ -114,7 +114,7 @@ def _apply(app, exchange, params):
     target = parse_agent_uri(recipient)
     if not target or params.get("confirm") is not True:
         raise PermissionError
-    routes = [r for r in seats.routes_for(app) if r.org == params["org"]
+    routes = [r for r in seats.routes_for(app, required_org=params["org"]) if r.org == params["org"]
               and r.local["owner"] == app.owner and r.local["deviceId"] == app.node_id
               and r.peer["deviceId"] == r.view["authorityDeviceId"]
               and target[:2] == (r.peer["owner"], r.peer["deviceId"])]
