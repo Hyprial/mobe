@@ -79,13 +79,15 @@ def test_member_lookup_failure_is_before_the_write(monkeypatch):
 
 
 def test_connect_failure_is_known_before_send(monkeypatch):
-    error = ipc_errors.DaemonUnavailableError("socket missing", before_send=True)
+    detail = "isolated/daemon.sock: [Errno 2] No such file or directory"
+    error = ipc_errors.DaemonUnavailableError(detail, before_send=True)
     calls = record(monkeypatch, {"message.send": _failure(error)})
     result = _send(GROUP_ID, "--json")
     assert result.exit_code == 1
     assert len(calls) == 1
     reply = json.loads(result.stdout)
     assert reply["code"] == error.code and "not dispatched" in reply["error"]
+    assert detail in reply["error"]
     assert "unconfirmed" not in reply["error"] and "history" not in reply["error"]
 
 
