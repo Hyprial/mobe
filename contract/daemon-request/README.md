@@ -851,7 +851,7 @@ return the existing declared-only refusal.
 
 ### Root group request bindings
 
-These candidate bindings depend on the pending [root group proposal](https://github.com/Hyprial/mobe/pull/1150).
+These candidate bindings depend on the pending root group proposal #1150.
 
 On an existing root, a manager may pass `org/<encoded-org>/<address>` to
 `conversations.members.add`. Encode the selected organization as a URI component.
