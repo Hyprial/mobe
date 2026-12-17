@@ -91,19 +91,22 @@ def _refused(code: str, message: str, reference: str | None = None) -> DaemonReq
     return DaemonRequestError(code, message, data)
 
 
-def resolve_member(app: Any, reference: str) -> Candidate:
+def resolve_member(app: Any, reference: str, *, adding: bool = False) -> Candidate:
     """The member *reference* names; refuses what cannot be a member."""
 
     owner = owner_member_id(app)
+    other_owner = (
+        "For a verified member, use org/<encoded-org>/user:<account> or org/<encoded-org>/<full-agent-URI>. "
+        "Use the organization roster account. A user:u.<id> chat address alone cannot identify the organization."
+        if adding else "a member of another owner cannot join this round"
+    )
     if parse_user_uri(reference) is not None:
         if reference == owner:
             return owner_candidate(app)
-        raise _refused(ipc_errors.UNSUPPORTED_TARGET,
-                       "a member of another owner cannot join this round", reference)
+        raise _refused(ipc_errors.UNSUPPORTED_TARGET, other_owner, reference)
     parsed = parse_agent_uri(reference)
     if parsed is not None and canonical_user_uri(parsed[0]) != owner:
-        raise _refused(ipc_errors.UNSUPPORTED_TARGET,
-                       "a member of another owner cannot join this round", reference)
+        raise _refused(ipc_errors.UNSUPPORTED_TARGET, other_owner, reference)
     if is_user_agent_address(reference):
         return owner_candidate(app)
     try:

@@ -68,6 +68,28 @@ Resolution uses exact names and active organizations. To discover incomplete cre
 
 Delete, leave and member removal resolve each selector once. Preview and confirmation both use that ID.
 
+## Add a verified member to an existing group
+
+Use the group creator's account on the organization's authority device. Check
+that both accounts are verified in the organization. A direct chat address
+such as `user:u.<id>` alone does not specify which organization to use.
+
+1. Run `mobe org resolve "name:Research" --json` and set `org` to the
+   returned `org` value (`group-<uuid>`). This identifier needs no escaping.
+2. Run `mobe org network "$org" --json`. Check the intended device in
+   `directory[org]` and set `account` to its `owner` value, without a
+   `user:` prefix. Use the member's account, not a display name.
+3. Set `group_id` to the existing group conversation ID (`g.…`). Run
+   `mobe message group members add "$group_id" "org/$org/user:$account" --json`
+   once. For an Agent, replace `user:$account` with its full Agent URI.
+4. Check `mobe message group show "$group_id" --json` on both devices.
+   If a request times out, check membership before attempting another change.
+   If the server rejects the target, check the organization, account and
+   authority device before trying again.
+
+An approved application handled by the designated receptionist still uses
+`application:<request>`.
+
 ## Rename an organization
 
 An owner can rename the organization by specifying the current selector and the new name.
