@@ -138,6 +138,12 @@ function AccountAndDomain(props: AppShellProps) {
       dispatch={dispatch}
       authenticated={authenticated}
       loginConfirmed={accountStatus.status === 'unauthenticated'}
+      onStartLogin={() => {
+        if (accountStatus.status === 'unauthenticated' && account.canLogout && account.hasLogin &&
+            account.busy === null && !account.snapshot.pendingLogin) {
+          void account.run('login');
+        }
+      }}
       onRefreshAccount={() => void account.run('read')}
     />
   );
@@ -159,6 +165,7 @@ function AccountAndDomain(props: AppShellProps) {
 interface ShellBodyProps extends AppShellProps {
   readonly authenticated: boolean;
   readonly loginConfirmed: boolean;
+  readonly onStartLogin: () => void;
   readonly onRefreshAccount: () => void;
 }
 
@@ -170,6 +177,7 @@ function ShellBody({
   dispatch,
   authenticated,
   loginConfirmed,
+  onStartLogin,
   onRefreshAccount,
 }: ShellBodyProps) {
   const capabilities = useGuiCapabilities();
@@ -354,7 +362,10 @@ function ShellBody({
   const loginRequired = !authenticated && !LOGIN_FREE_PAGES.includes(route.page);
   const page = loginRequired
     ? <LoginRequiredPage key={route.page} page={route.page} confirmed={loginConfirmed}
-        onLogin={() => navigate({ page: 'settings' })} onRefresh={onRefreshAccount}
+        onLogin={() => {
+          onStartLogin();
+          navigate({ page: 'settings' });
+        }} onRefresh={onRefreshAccount}
         daemonProxy={daemonProxy} />
     : pageModule && pageRender ? <Slot key={route.page} render={() => pageRender({ ...contextFor(pageModule), route })} /> : null;
 

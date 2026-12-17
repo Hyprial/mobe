@@ -378,10 +378,10 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     renderWithNotifications(<App capabilities={{ account: accountActions }} />);
 
-    expect(await screen.findByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '去登录' }));
+    expect(await screen.findByRole('heading', { name: '你好我是mobe' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '立即加入' }));
 
-    await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
+    expect(accountActions.authenticateAccount).toHaveBeenCalledTimes(1);
     const ai = await screen.findByRole('button', { name: '接入 AI' });
     expect(screen.getByRole('button', { name: '账号与登录' })).toBeVisible();
     expect(screen.queryByText(/首次设置|继续加入组织|为 mobe 配置 AI 引擎/)).toBeNull();

@@ -176,7 +176,7 @@ describe('mobile-shell composition root', () => {
     fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
 
     await screen.findByText('Office PC');
-    expect(screen.queryByText('请先登录')).toBeNull();
+    expect(screen.queryByText('你好我是mobe')).toBeNull();
     const caps = createMobileCapabilities('u:verified-owner');
     expect(await caps.account.getAccountState?.()).toEqual({
       account: { status: 'authenticated', owner: 'u:verified-owner' },

@@ -76,7 +76,7 @@ describe('account menu', () => {
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
     await user.click(within(await screen.findByRole('dialog', { name: '退出本机登录' })).getByRole('button', { name: '退出登录' }));
-    expect(await screen.findByText('请先登录')).toBeInTheDocument();
+    expect(await screen.findByText('你好我是mobe')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(screen.getByRole('button', { name: '我的账号' }));
     expect(screen.getByRole('menu', { name: '账号' })).toBeInTheDocument();

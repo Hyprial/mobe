@@ -94,10 +94,10 @@ describe('phone layout', () => {
     });
     const { container } = render(<App backend={{ status: 'connected', connection }} />);
     const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
-    expect(await sidebar.findByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
+    expect(await sidebar.findByRole('heading', { name: '你好我是mobe' })).toBeInTheDocument();
     expect(container.querySelectorAll('.first-use-page')).toHaveLength(1);
     expect(sidebar.queryByRole('navigation', { name: '最近对话' })).toBeNull();
-    fireEvent.click(sidebar.getByRole('button', { name: '去登录' }));
+    fireEvent.click(sidebar.getByRole('button', { name: '立即加入' }));
     expect(await screen.findByRole('heading', { name: '用户设置' })).toBeInTheDocument();
   });
 

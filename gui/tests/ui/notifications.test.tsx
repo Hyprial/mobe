@@ -217,7 +217,7 @@ describe('AppShell notifications', () => {
     }
     const user = userEvent.setup();
     render(<SignedOut />);
-    await screen.findByRole('button', { name: '去登录' });
+    await screen.findByRole('button', { name: '立即加入' });
 
     await user.click(screen.getByRole('button', { name: '触发' }));
 

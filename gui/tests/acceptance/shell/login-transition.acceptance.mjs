@@ -53,9 +53,9 @@ async function checkLogin(rejectFirst) {
         if (method.startsWith('auth.')) requests.push(method);
       });
       await page.goto(gui.launchUrl);
-      await page.getByRole('button', { name: '去登录', exact: true }).click();
-      const start = page.getByRole('button', { name: '登录 mobe', exact: true });
+      const start = page.getByRole('button', { name: '立即加入', exact: true });
       await start.waitFor();
+      assert.equal(await page.locator('.first-use-page button').count(), 1);
       if (rejectFirst) {
         const submitted = () => page.waitForResponse((response) =>
           new URL(response.url()).pathname.endsWith('/auth.login.begin'));
@@ -71,7 +71,7 @@ async function checkLogin(rejectFirst) {
         await page.getByRole('button', { name: '刷新账号状态', exact: true }).click();
         await refreshed;
         assert.deepEqual(requests, ['auth.login.begin']);
-        const [retry] = await Promise.all([submitted(), start.click()]);
+        const [retry] = await Promise.all([submitted(), page.getByRole('button', { name: '登录 mobe', exact: true }).click()]);
         assert.equal(retry.status(), 200);
         const { result } = await retry.json();
         assert.notEqual(result.operationId, first.operationId);
@@ -94,7 +94,13 @@ async function checkLogin(rejectFirst) {
         }).observe(document.body, { subtree: true, childList: true, characterData: true });
         return observation;
       });
-      await start.click();
+      const popup = page.waitForEvent('popup', { timeout: 5000 });
+      const authorization = page.context().waitForEvent('request', {
+        predicate: (request) => request.isNavigationRequest() && new URL(request.url()).origin !== origin,
+        timeout: 5000,
+      });
+      const [opened, request] = await Promise.all([popup, authorization, start.click()]);
+      assert.equal(request.frame().page(), opened);
       await page.getByRole('button', { name: '账号与登录', exact: true }).waitFor();
       await page.getByRole('button', { name: '接入 AI', exact: true }).waitFor();
       assert.equal(await page.getByText(/首次设置|继续加入组织|为 mobe 配置 AI 引擎/).count(), 0);

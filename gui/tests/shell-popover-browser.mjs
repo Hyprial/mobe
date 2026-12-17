@@ -53,7 +53,7 @@ test('short notification panel and account surface in preview and dist-parity', 
         await page.getByRole('button', { name: '我的账号' }).click();
         await page.getByRole('menuitem', { name: '退出本机登录' }).click();
         await page.getByRole('dialog').getByRole('button', { name: '退出登录' }).click();
-        await page.getByRole('button', { name: '去登录' }).waitFor();
+        await page.getByRole('button', { name: '立即加入' }).waitFor();
         const label = ['signed-out', entry, width].join('-');
         problems.push(...await inspectPopover(page, 'account', label, { signedOut: true }));
       } finally {

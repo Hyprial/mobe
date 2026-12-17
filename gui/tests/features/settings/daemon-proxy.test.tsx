@@ -99,7 +99,7 @@ describe('daemon proxy shared dialog', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     const { rerender } = renderWithNotifications(
-      <LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={onRefresh} />,
+      <LoginRequiredPage page="chat" confirmed={false} onLogin={onLogin} onRefresh={onRefresh} />,
     );
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     expect(await screen.findByRole('dialog', { name: '网络代理' })).toBeInTheDocument();
@@ -107,8 +107,8 @@ describe('daemon proxy shared dialog', () => {
     expect(onRefresh).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    rerender(<LoginRequiredPage page="chat" confirmed={false} onLogin={onLogin} onRefresh={onRefresh} />);
-    expect(screen.getByRole('button', { name: '网络代理' })).toBeInTheDocument();
+    rerender(<LoginRequiredPage page="chat" confirmed onLogin={onLogin} onRefresh={onRefresh} />);
+    expect(screen.queryByRole('button', { name: '网络代理' })).toBeNull();
   });
 
   it('renders SET AND TEST ONLY controls, unread state, Test disclosure and keyboard segmented modes', async () => {
@@ -150,7 +150,7 @@ describe('daemon proxy shared dialog', () => {
   it('clears credential-bearing paste immediately and checks Custom completeness', async () => {
     const user = userEvent.setup();
     renderWithNotifications(
-      <LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} />,
+      <LoginRequiredPage page="chat" confirmed={false} onLogin={vi.fn()} onRefresh={vi.fn()} />,
     );
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     const dialog = await screen.findByRole('dialog', { name: '网络代理' });
@@ -175,7 +175,7 @@ describe('daemon proxy shared dialog', () => {
     const storageSet = vi.spyOn(Storage.prototype, 'setItem');
 
     renderWithNotifications(
-      <LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} />,
+      <LoginRequiredPage page="chat" confirmed={false} onLogin={vi.fn()} onRefresh={vi.fn()} />,
     );
     await user.click(screen.getByRole('button', { name: '网络代理' }));
     const dialog = await screen.findByRole('dialog', { name: '网络代理' });
@@ -224,7 +224,7 @@ describe('daemon proxy N6 wired controller and dialog behavior', () => {
   const expectReload = (r: HTMLElement) => waitFor(() => expect(btn(r, '重新读取')).toBeInTheDocument());
   const expectToast = (t: string) => waitFor(() => expect(toastTexts()).toContain(t));
   const prelogin = (daemonProxy?: DaemonProxyApi) =>
-    renderWithNotifications(<LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={daemonProxy} />);
+    renderWithNotifications(<LoginRequiredPage page="chat" confirmed={false} onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={daemonProxy} />);
   const device = (daemonProxy?: DaemonProxyApi) =>
     renderWithNotifications(<DevicePageView model={deviceModel('current')} actions={stubActions()} daemonProxy={daemonProxy} />);
   const openDlg = async (user: ReturnType<typeof userEvent.setup>, trigger: string | RegExp = '网络代理') => {
@@ -343,7 +343,7 @@ describe('daemon proxy N6 wired controller and dialog behavior', () => {
       return <>
         <button type="button" onClick={() => setStage('old')}>old</button>
         <button type="button" onClick={() => setStage('new')}>new</button>
-        <LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={apis[stage]} />
+        <LoginRequiredPage page="chat" confirmed={false} onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={apis[stage]} />
       </>;
     }
 
@@ -586,7 +586,7 @@ describe('daemon proxy N6 wired controller and dialog behavior', () => {
     };
     function RebindTestHost() {
       const [which, setWhich] = useState<'a' | 'b'>('a');
-      return <><button type="button" onClick={() => setWhich('b')}>switch</button><LoginRequiredPage page="chat" confirmed onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={apis[which]} /></>;
+      return <><button type="button" onClick={() => setWhich('b')}>switch</button><LoginRequiredPage page="chat" confirmed={false} onLogin={vi.fn()} onRefresh={vi.fn()} daemonProxy={apis[which]} /></>;
     }
     renderWithNotifications(<RebindTestHost />);
     const d3 = await openDlg(user);

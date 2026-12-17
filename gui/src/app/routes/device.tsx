@@ -20,6 +20,7 @@
  * - The sidebar name prefers the profile's display name, then the account's username or owner; the avatar comes
  *   from the shared loader under `user:<owner>`. Signed out or reading, there is no identity.
  */
+import { PreloginProxy } from '../PreloginProxy';
 import type { ReactNode } from 'react';
 import { Button, Icon } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
@@ -239,6 +240,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
       <UserSettingsView model={model} actions={actions} sectionContent={sectionContent} />
+      {model.section === 'list' && model.signIn && <PreloginProxy daemonProxy={ctx.ports?.daemonProxy} />}
     </ShellPage>
   );
 }

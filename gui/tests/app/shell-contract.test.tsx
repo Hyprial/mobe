@@ -297,7 +297,7 @@ describe('the product org module’s availability rule', () => {
         <Product />
       </GuiCapabilitiesProvider>,
     );
-    await screen.findByRole('button', { name: '去登录' });
+    await screen.findByRole('button', { name: '立即加入' });
     const sidebar = within(screen.getByRole('navigation', { name: '侧栏' }));
     expect(sidebar.queryByRole('button', { name: '服务' })).toBeNull();
     await userEvent.setup().click(sidebar.getByRole('button', { name: '我的账号' }));

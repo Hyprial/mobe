@@ -139,7 +139,7 @@ for (const viewport of [{ width: 1024, height: 653 }, { width: 1180, height: 792
         const menu = await openAccountMenu(page);
         await menu.getByRole('menuitem', { name: '退出本机登录' }).click();
         await page.getByRole('dialog').getByRole('button', { name: '退出登录' }).click();
-        await page.getByRole('button', { name: '去登录' }).waitFor();
+        await page.getByRole('button', { name: '立即加入' }).waitFor();
         const title = page.getByRole('heading', { level: 1, name: '聊天', exact: true });
         await page.evaluate(() => document.fonts.ready);
         const bounds = await title.boundingBox();

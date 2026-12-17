@@ -163,13 +163,14 @@ describe('app shell', () => {
     } as unknown as GuiCapabilities;
     const user = userEvent.setup();
     const first = render(<ShellHarness capabilities={signedOut} />);
-    expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '立即加入' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '退出本机登录' })).toBeNull();
     first.unmount();
 
     const second = render(<ShellHarness page="settings" capabilities={signedOut} />);
-    expect(screen.queryByRole('button', { name: '去登录' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '立即加入' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: '用户设置' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '网络代理' })).toBeInTheDocument();
     second.unmount();
     void user;
   });
@@ -253,6 +254,6 @@ describe('app shell', () => {
     await user.click(screen.getByRole('menuitem', { name: '退出本机登录' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '退出登录' }));
     await waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
-    await waitFor(() => expect(screen.getByRole('button', { name: '去登录' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('button', { name: '立即加入' })).toBeInTheDocument());
   });
 });

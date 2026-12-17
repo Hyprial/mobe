@@ -23,16 +23,11 @@ export function FirstUseWelcome({ confirmed, onLogin, onRefresh }: FirstUseWelco
 
   return (
     <Card padding="lg" className="first-use-welcome">
-      <div className="first-use-welcome__step">
-        <h2 className="first-use-welcome__title">
-          登录 mobe 账号
-        </h2>
-        <p className="first-use-welcome__cue">请先登录</p>
-        <p className="first-use-welcome__body">
-          前往用户设置登录或注册。
-        </p>
+      <div className="first-use-welcome__hero">
+        <h2 className="first-use-welcome__title">你好我是mobe</h2>
+        <p className="first-use-welcome__tagline">欢迎加入新世纪的 agent 网络。</p>
         <div className="first-use__actions">
-          <Button variant="primary" onClick={onLogin}>去登录</Button>
+          <Button variant="primary" onClick={onLogin}>立即加入</Button>
         </div>
       </div>
     </Card>

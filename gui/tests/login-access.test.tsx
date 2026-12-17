@@ -40,16 +40,16 @@ it.each(['contacts', 'chat', 'org', 'feed'] as const)('keeps %s empty without mo
     createGateway: () => createUnwiredGateway(),
   };
   render(<App initialPage={page} capabilities={{ ...capabilities, orgSource }} />);
-  expect(await screen.findByText('请先登录')).toBeInTheDocument();
+  expect(await screen.findByText('你好我是mobe')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
-  await userEvent.setup().click(screen.getByRole('button', { name: '去登录' }));
-  expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeInTheDocument();
+  await userEvent.setup().click(screen.getByRole('button', { name: '立即加入' }));
+  expect(await screen.findByRole('button', { name: '账号与登录' })).toBeInTheDocument();
 });
 
 it('does not enter the device route without a connection and reads nothing before login', async () => {
   const { capabilities, read, initializeDevice } = accountCapabilities();
   render(<App initialPage="device" capabilities={capabilities} />);
-  expect(await screen.findByText('请先登录')).toBeInTheDocument();
+  expect(await screen.findByText('你好我是mobe')).toBeInTheDocument();
   expect(document.querySelector('.app-frame')?.getAttribute('data-shell-page')).not.toBe('device');
   expect(read).not.toHaveBeenCalled();
   expect(initializeDevice).not.toHaveBeenCalled();
@@ -76,14 +76,14 @@ it('shares login and logout receipts with navigation without retaining protected
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: '我的账号' }));
   await user.click(screen.getByRole('menuitem', { name: /^通讯录/ }));
-  expect(await screen.findByText('请先登录')).toBeInTheDocument();
+  expect(await screen.findByText('你好我是mobe')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
 });
 
 it('keeps the login gate on the default chat page', async () => {
   const { capabilities, read } = accountCapabilities();
   render(<App capabilities={capabilities} />);
-  expect(await screen.findByText('请先登录')).toBeInTheDocument();
+  expect(await screen.findByText('你好我是mobe')).toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
 });
 
