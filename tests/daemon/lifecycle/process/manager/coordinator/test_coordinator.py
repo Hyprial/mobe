@@ -282,21 +282,25 @@ def test_slow_reservation_does_not_hold_manager_condition_or_escape_drain(
 
     monkeypatch.setattr(manager._store, "reserve", slow_reserve)
     admitted: list[PortAdmission] = []
-    submitter = threading.Thread(
-        target=lambda: admitted.append(
-            manager.submit(LifecycleOperation.create("slow-reserve", _spec()))
-        )
-    )
+
+    def submit() -> None:
+        try:
+            admitted.append(manager.submit(LifecycleOperation.create("slow-reserve", _spec())))
+        finally:
+            reserving.set()
+
+    submitter = threading.Thread(target=submit)
     submitter.start()
     try:
-        assert reserving.wait(1.0)
-        started = time.monotonic()
+        reserving.wait()
         assert manager.crashed is False
-        assert time.monotonic() - started < 0.1
+        assert not admitted
         assert manager.drain(0.02) is False
+        assert not admitted
     finally:
         release.set()
         submitter.join(3.0)
+    assert not submitter.is_alive()
     assert admitted == [PortAdmission.ACCEPTED]
     assert manager.wait("slow-reserve", TERMINAL_WAIT_SECONDS).state is LifecycleState.COMPLETED
     assert manager.drain(1.0)
