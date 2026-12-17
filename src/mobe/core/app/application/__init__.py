@@ -106,9 +106,7 @@ from mobe.core.app.operations.watchdog_actor import AsyncQuotaWatchdog as QuotaW
 from mobe.core.app.lifecycle.duplicate_actor  import DuplicateInstanceAuthority as DuplicateInstanceWatch
 from mobe.core.app.lifecycle.maintenance_watchdog import ActorMaintenanceWatchdog as MaintenanceWatchdog
 from mobe.core.domain.pac.workflows.runtime import GraphWorkflowService
-from mobe.core.domain.messaging.inbox.links.io import (
-    InboxDeliveryIoAdapter,
-)
+from mobe.core.domain.messaging.inbox.links.io import InboxDeliveryIoAdapter
 from mobe.core.app.state_db  import StateDatabase
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
