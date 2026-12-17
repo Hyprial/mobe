@@ -18,6 +18,7 @@ import {
 } from '../../../src/features/chat';
 import { GroupAdminController, type GroupAdminApi, type GroupDetail, type GroupMember, type MessageReadApi } from '../../../src/features/chat-channels';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
+import { OrgDomainProvider, createUnwiredGateway, UNWIRED_SNAPSHOT, type OrgDetail, type OrgDomainSource } from '../../../src/features/org';
 import type { ObjectPanelSubject } from '../../../src/state/routes';
 
 const GROUP_ID = 'g.panelgroupaaaaaaaaaaaaaaaa';
@@ -81,14 +82,15 @@ function capabilities(api: Partial<GroupAdminApi>): GuiCapabilities {
 }
 
 interface HarnessProps {
+  readonly currentOrgId?: string;
   readonly caps: GuiCapabilities;
   readonly ports?: Partial<ConversationPorts>;
   readonly openPanel?: (subject: ObjectPanelSubject | null) => void;
   readonly toast?: Parameters<typeof useGroupPanel>[0]['notify'];
 }
 
-function GroupHarness({ caps, ports, openPanel = vi.fn(), toast = vi.fn() }: HarnessProps) {
-  const view = useGroupPanel({ conversationId: GROUP_ID, capabilities: caps, ports: ports as ConversationPorts | undefined,
+function GroupHarness({ currentOrgId, caps, ports, openPanel = vi.fn(), toast = vi.fn() }: HarnessProps) {
+  const view = useGroupPanel({ conversationId: GROUP_ID, currentOrgId, capabilities: caps, ports: ports as ConversationPorts | undefined,
     canCall: () => true, canChangeAvatar: false, navigate: vi.fn(), openPanel, notify: toast });
   return <GroupPanel {...view} />;
 }
@@ -322,6 +324,142 @@ describe('group panel add members', () => {
     render(<GroupHarness caps={capabilities({ getGroup: async () => detail(everyone) })} />);
     fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
     expect(await screen.findByText('所有成员都已在群里')).toBeInTheDocument();
+  });
+});
+
+function groupDirectory(verified: () => boolean, authorityDevice = true, initiallyCached = false, verifySelf = true) {
+  const orgId = 'group-desk';
+  const makeDetail = (): OrgDetail => ({
+    people: [
+      { id: OWNER, account: 'owner', isMe: true, displayName: '本人', source: 'orgfs', role: 'owner', sync: 'synced',
+        ...(verifySelf ? { chatTargetId: 'user:u.ou_aaaaaaaaaaaaaaaa' } : {}), machineIds: [], agentIds: [] },
+      { id: 'user:bob', account: 'bob', isMe: false, displayName: '小鲍', source: 'orgfs', role: 'member', sync: 'synced',
+        ...(verified() ? { chatTargetId: 'user:u.ou_bbbbbbbbbbbbbbbb' } : {}), machineIds: [], agentIds: [] },
+    ],
+    agents: [], machines: [], spaces: [], files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: null,
+  });
+  const reads = vi.fn();
+  const source: OrgDomainSource = {
+    initial: {
+      ...UNWIRED_SNAPSHOT, currentOrgId: orgId, status: 'ready',
+      orgs: [{ id: orgId, name: '案头', spaceId: 'space-desk', kind: 'work', role: 'owner', lifecycle: 'active',
+        authorityDevice, ownerLabel: null, deviceCount: 2, parentId: null, tailnetId: 'net' }],
+      details: initiallyCached ? { [orgId]: makeDetail() } : {},
+    },
+    createGateway: store => ({
+      ...createUnwiredGateway(),
+      async loadOrgDetail(id) {
+        await reads(id);
+        store.update(previous => ({ ...previous, details: { [id]: makeDetail() } }));
+        return { kind: 'ok', value: undefined };
+      },
+    }),
+  };
+  return { source, reads };
+}
+
+describe('organization members on existing root groups', () => {
+  it('loads the selected organization on opening, searches by account and submits one scoped reference', async () => {
+    const { source, reads } = groupDirectory(() => true);
+    const addMember = vi.fn(async (_params: AddParams) => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member('user:bob', 'user', '小鲍')], entryId: null,
+    }));
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'bob' } });
+    fireEvent.click(await screen.findByRole('switch', { name: '小鲍' }));
+    expect(reads.mock.calls).toEqual([['group-desk']]);
+    expect(addMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '添加' }));
+    expect(await screen.findByText('4 位成员')).toBeTruthy();
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual(['org/group-desk/user:bob']);
+  });
+
+  it('explains missing verification and reloads without granting admission or replaying a selection', async () => {
+    let verified = false;
+    const { source, reads } = groupDirectory(() => verified, true, true);
+    const addMember = vi.fn();
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByRole('switch', { name: '小鲍' })).toBeDisabled();
+    expect(screen.getByText(/尚未核验/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    verified = true;
+    fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
+    await waitFor(() => expect(screen.getByRole('switch', { name: '小鲍' })).toBeEnabled());
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('keeps local agents available when this device cannot admit remote users', async () => {
+    const { source } = groupDirectory(() => true, false, true);
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByRole('switch', { name: '小鲍' })).toBeDisabled();
+    expect(await screen.findByRole('switch', { name: 'Research' })).toBeEnabled();
+    expect(screen.getByText(/组织所有者/)).toBeTruthy();
+  });
+
+  it('disables cached members on a failed read and never replays a cleared selection', async () => {
+    const { source, reads } = groupDirectory(() => true, true, true);
+    const addMember = vi.fn();
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    const choice = () => screen.getByRole('switch', { name: '小鲍' });
+    await waitFor(() => expect(choice()).toBeEnabled());
+    fireEvent.click(choice());
+    expect(screen.getByRole('button', { name: '添加' })).toBeEnabled();
+    reads.mockRejectedValueOnce(new Error('offline'));
+    fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
+    expect(await screen.findByText(/暂时无法读取组织成员/)).toBeTruthy();
+    expect(choice()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: '重新读取组织成员' }));
+    await waitFor(() => expect(choice()).toBeEnabled());
+    expect(choice()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('keeps verified peers disabled when the owner has no verified account', async () => {
+    const { source } = groupDirectory(() => true, true, true, false);
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByText(/尚未核验/)).toBeTruthy();
+    expect(screen.getByRole('switch', { name: '小鲍' })).toBeDisabled();
+  });
+
+  it('does not carry a checked name into another organization', async () => {
+    const { source, reads } = groupDirectory(() => true, true, true);
+    const [desk] = source.initial.orgs!;
+    const two = { ...source, initial: { ...source.initial, orgs: [desk, { ...desk, id: 'other', name: '另一组织' }] } };
+    const addMember = vi.fn();
+    const caps = capabilities({ addMember });
+    const panel = (id: string) =>
+      <OrgDomainProvider source={two}><GroupHarness currentOrgId={id} caps={caps} /></OrgDomainProvider>;
+    const { rerender } = render(panel('group-desk'));
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    const choice = () => screen.getByRole('switch', { name: '小鲍' });
+    await waitFor(() => expect(choice()).toBeEnabled());
+    fireEvent.click(choice());
+    expect(screen.getByRole('button', { name: '添加' })).toBeEnabled();
+    rerender(panel('other'));
+    expect(await screen.findByText(/另一组织/)).toBeTruthy();
+    await waitFor(() => expect(choice()).toBeEnabled());
+    expect(reads.mock.calls).toEqual([['group-desk'], ['other']]);
+    expect(choice()).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
+    expect(addMember).not.toHaveBeenCalled();
+  });
+
+  it('states the search scope and a recovery action for a missing account', async () => {
+    const { source } = groupDirectory(() => true, true, true);
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({})} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '＋ 添加成员' }));
+    fireEvent.change(await screen.findByRole('searchbox'), { target: { value: 'unlisted' } });
+    expect(await screen.findByText('没有匹配的成员')).toBeTruthy();
+    expect(screen.getByText(/案头/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '重新读取组织成员' })).toBeEnabled();
   });
 });
 
