@@ -7,7 +7,8 @@ import json
 from urllib.parse import unquote
 
 from mobe.core.app.application.messaging.direct_users.peer import Route, routes_for
-from mobe.core.domain.messaging.interface import MEMBER_AGENT, MEMBER_USER
+from mobe.core.domain.messaging.interface import GroupRead, MEMBER_AGENT, MEMBER_USER
+from mobe.core.runtime.ports import StorageError
 from mobe.kernel import (
     DaemonRequestError, canonical_user_uri, ipc_errors, is_agent_id_segment, parse_agent_uri, parse_user_uri,
 )
@@ -37,7 +38,24 @@ def _refuse():
     return DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "no verified organization member for this group")
 
 
-def resolve(app, reference: str):
+def owns(app, route: Route, owner: str) -> bool:
+    try:
+        fs = app._require_orgfs_runtime().facade
+        return any(row.space_id == route.view["spaceId"] and row.owner == canonical_user_uri(owner)
+                   for row in fs.spaces())
+    except (StorageError, DaemonRequestError, OSError):
+        return False
+
+
+def authority_matches(read: GroupRead, route: Route, *, receiving: bool = False) -> bool:
+    source = route.peer if receiving else route.local
+    return (
+        read.state.created_by == canonical_user_uri(source["owner"])
+        and read.root_writer == source["deviceId"] == route.view.get("authorityDeviceId")
+    )
+
+
+def resolve(app, reference: str, read: GroupRead):
     _, encoded, uri = reference.split("/", 2) if reference.count("/") >= 2 else ("", "", "")
     org = unquote(encoded)
     agent = parse_agent_uri(uri)
@@ -47,9 +65,9 @@ def resolve(app, reference: str):
     matches = [
         route for route in routes_for(app)
         if route.org == org and route.local.get("owner") == app.owner
-        and route.view.get("authorityDeviceId") == app.node_id
         and route.local["deviceId"] == app.node_id and route.peer.get("owner") == owner
         and (not agent or agent[1] == route.peer["deviceId"])
+        and authority_matches(read, route) and owns(app, route, app.owner)
     ]
     if len({binding(route) for route in matches}) != 1:
         raise _refuse()

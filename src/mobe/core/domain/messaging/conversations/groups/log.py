@@ -7,7 +7,7 @@ from dataclasses import dataclass, replace
 import json
 from typing import Any, Protocol
 
-from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, GroupEntry, GroupState, fold_group, ordered
+from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, read_blocks, update_blocks,
 )
@@ -51,6 +51,14 @@ class GroupRead:
     group_id: str | None = None
     state: GroupState = GroupState()
     root_entries: tuple[GroupEntry, ...] = ()
+
+    @property
+    def root_writer(self) -> str | None:
+        """A copied home or an ambiguous creation record cannot establish a new writer."""
+        created = [row for row in self.entries if row.system and row.system.event == EVENT_CREATED]
+        if self.pending or self.group_id or len(created) != 1 or created[0].sender != self.state.created_by:
+            return None
+        return created[0].writer
 
     @property
     def timeline(self) -> tuple[GroupEntry, ...]:
@@ -198,13 +206,18 @@ class GroupLog:
                 fresh.setdefault(entry.entry_id, entry.to_line().rstrip())
         if fresh:
             scoped = any(row.sender_join or (row.system and row.system.seat) for row in entries)
-            if feed_block_id is None and not existing.group_id and not scoped:
+            shared = not existing.group_id and any(row.system and row.system.seat for row in existing.entries)
+            if feed_block_id is None and not existing.group_id and not scoped and not shared:
                 stored = append_blocks(fs, space, group_id, fresh)
             else:
                 def commit(values: dict[str, str]) -> None:
                     live = self._read_files(fs, spaces, group_id, snapshot=(space, values))
                     if live.pending or live.group_id != existing.group_id:
                         raise RecordUnavailable("unresolved-group-association")
+                    if not live.group_id and (shared or any(row.system and row.system.seat for row in entries)):
+                        writer = live.root_writer
+                        if not writer or any(row.writer != writer for row in entries):
+                            raise RecordUnavailable("group-writer-mismatch")
                     for entry in entries:
                         if entry.entry_id not in fresh or entry.entry_id in values:
                             continue

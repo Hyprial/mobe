@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -43,8 +44,8 @@ def test_readiness_timeout_captures_blocked_import_stacks(
         "from pathlib import Path\n"
         "import os\n"
         "import time\n"
-        "Path(os.environ['AT01_TEST_IMPORT_MARKER']).write_text('blocked')\n"
         "def blocked_import():\n"
+        "    Path(os.environ['AT01_TEST_IMPORT_MARKER']).write_text('blocked')\n"
         "    time.sleep(60)\n"
         "blocked_import()\n"
     )
@@ -60,6 +61,22 @@ def test_readiness_timeout_captures_blocked_import_stacks(
         AT01_READINESS_TIMEOUT_SECONDS="0.5",
     )
 
+    start = time.monotonic()
+    blocked_at = None
+
+    def readiness_clock():
+        """Start the real half-second timeout inside the import, independently of child startup."""
+        nonlocal blocked_at
+        now = time.monotonic()
+        if blocked_at is None:
+            if not marker.exists():
+                if now - start >= 15:
+                    pytest.fail("child startup timed out before entering blocked_import")
+                return start
+            blocked_at = now
+        return start + (now - blocked_at)
+
+    monkeypatch.setattr(runner, "clock", readiness_clock)
     try:
         with pytest.raises(AssertionError) as caught:
             scenario.start()

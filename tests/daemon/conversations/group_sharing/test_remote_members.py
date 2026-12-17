@@ -33,7 +33,10 @@ def _routes(boot, patch):
 
     local = dict(uid='u.' + 'l' * 26, owner=boot.app.owner, deviceId=boot.app.node_id, addedAt='1')
     peer = dict(uid='u.' + 'g' * 26, owner='guest', deviceId='node-b', addedAt='2')
-    route = Route('support', {'spaceId': 'space', 'tailnetId': 'net', 'authorityDeviceId': boot.app.node_id}, local, peer)
+    space = next((row.space_id for row in boot.fs.spaces() if row.name == 'support'), None)
+    if space is None:
+        space = boot.fs.create_space('support').space_id
+    route = Route('support', {'spaceId': space, 'tailnetId': 'net', 'authorityDeviceId': boot.app.node_id}, local, peer)
     routes = [route]
     targets = [dict(agentId=BOT, targetUri=ADDRESS, displayName='Pat', orgs=['support'], deliverable=True)]
     patch.setattr(seats, 'routes_for', lambda app: routes)
@@ -106,3 +109,41 @@ def test_only_authority_may_publish_a_root(golden_daemon, monkeypatch):
     routes[0].view["authorityDeviceId"] = "node-b"
     result = boot.refused(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="wrong-owner")
     assert result.code == "UNSUPPORTED_TARGET"
+
+
+@pytest.mark.parametrize("reference", ["user:guest", ADDRESS])
+@pytest.mark.parametrize("mismatch", ["space-owner", "creation-device"])
+def test_other_owner_or_creation_device_keeps_root_private(golden_daemon, monkeypatch, mismatch, reference):
+    with monkeypatch.context() as patch:
+        if mismatch == "creation-device":
+            patch.setattr(requests, "_writer", lambda app: "other-node")
+        boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    if mismatch == "space-owner":
+        _change_space_owner(boot, monkeypatch, routes[0])
+    log = requests.group_log(boot.app)
+    before = log.read(cid)
+    result = boot.refused(ADD, conversationId=cid, member="org/support/" + reference, idempotencyKey="deny")
+    assert result.code == "UNSUPPORTED_TARGET"
+    assert log.read(cid) == before
+    assert member_ids(boot.call('conversations.get', conversationId=cid)) == [OWNER, boot.agent_id('alpha')]
+
+
+def _change_space_owner(boot, patch, route):
+    spaces = boot.fs.spaces
+    patch.setattr(boot.fs, 'spaces', lambda: [
+        replace(space, owner='user:other') if space.space_id == route.view['spaceId'] else space
+        for space in spaces()
+    ])
+
+
+def test_other_device_cannot_write_shared_owner_log(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="share")
+    log = requests.group_log(boot.app)
+    before = log.read(cid)
+    monkeypatch.setattr(requests, "_writer", lambda app: "other-node")
+    result = boot.refused(ADD, conversationId=cid, member="beta", idempotencyKey="second-device")
+    assert result.code == "DAEMON_UNAVAILABLE"
+    assert log.read(cid) == before

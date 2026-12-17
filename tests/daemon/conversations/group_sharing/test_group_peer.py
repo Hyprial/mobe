@@ -32,7 +32,8 @@ def _pair(boot, patch):
 
     patch.setattr(seats, "routes_for", lookup)
     patch.setattr(peer, "routes_for", lookup)
-    patch.setattr(exchange, "_owns", lambda app, r, owner: owner == boot.app.owner)
+    directory = next(space for space in boot.fs.spaces() if space.space_id == route.view["spaceId"])
+    guest._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [directory]))
     owner_log = requests.group_log(boot.app)
     def local():
         return SimpleNamespace(groups=lambda: ())
@@ -52,6 +53,10 @@ def test_authenticated_group_projection_and_return_post(golden_daemon, monkeypat
     boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
     first.sync()
     read = second.current()[cid][2]
+    created, *rest = read.entries
+    foreign = replace(read, entries=(replace(created, writer="other-node"), *rest))
+    assert not exchange._admitted(foreign, route, receiving=True)
+    assert not exchange._project(foreign, peer.routes_for(boot.app)[0])
     assert read.state.member(BOT).address == ADDRESS
     assert read.state.member("user:guest").manager is False
     assert not second.receive(route, cid, "snapshot", [row.to_line() for row in read.entries[:-2]])

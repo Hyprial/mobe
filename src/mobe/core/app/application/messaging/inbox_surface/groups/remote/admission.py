@@ -117,7 +117,7 @@ def inspect_request(
         raise PermissionError("no current local receptionist in this root")
     routes = [r for r in seats.routes_for(app)
               if r.local.get("owner") == app.owner and r.local["deviceId"] == app.node_id
-              and r.view.get("authorityDeviceId") == app.node_id
+              and seats.authority_matches(read, r) and seats.owns(app, r, app.owner)
               and r.peer["deviceId"] == receipt.device and is_user_id_segment(r.peer["uid"])
               and canonical_user_uri(r.peer["uid"]) == receipt.applicant and r.pin == receipt.pin]
     if len(routes) != 1:
