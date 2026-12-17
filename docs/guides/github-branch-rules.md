@@ -18,8 +18,8 @@
 
 ## 阻塞等待检查改名
 
-2026-12-17，[#1176](https://github.com/Hyprial/mobe/pull/1176) 合入后，
-[同一次架构评审](https://github.com/Hyprial/mobe/actions/runs/50004701199) 在同一 PR 头提交上
+2026-12-17，PR #1176 合入后，
+架构评审（`gh run view 50004701199`）在 PR #1177 的同一头提交上
 发布了新旧两个等待状态。核对两者一致后，dev 规则将旧名替换为 `no-new-blocking-waits`，
 保留 GitHub Actions 来源绑定（15368）。其他必需项和 main 规则不变。
 合入后由 `gate.yml` 的 `actor-turn-audit` 检查账本增长，状态来源仍须是 dev 上的
