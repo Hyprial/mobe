@@ -4,7 +4,7 @@
  */
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../../src/App';
@@ -90,7 +90,7 @@ function snapshotOf(account: AccountSnapshot['account'], device: AccountSnapshot
   return { account, device };
 }
 
-function setupTools() {
+function setupTools(service: 'running' | 'stopped' = 'running') {
   const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValue([]);
   const importKey = vi.fn(async () => undefined);
   const beginLogin = vi.fn(async () => ({
@@ -100,7 +100,7 @@ function setupTools() {
   const inspect = vi.fn(async ({ tool }: { tool: 'pi' | 'codex' | 'claude' | 'agy' | 'magpie' }) => ({
     tool, state: missing.has(tool) ? 'missing' as const : 'installed' as const,
     compatibility: 'supported' as const, platform: 'Linux/x86_64', version: missing.has(tool) ? '' : '1.3.0',
-    service: tool === 'magpie' ? 'running' as const : 'on-demand' as const, automatic: tool === 'magpie',
+    service: tool === 'magpie' ? service : 'on-demand' as const, automatic: tool === 'magpie',
   }));
   const flow = { operationId: 'task', phase: 'downloading' as const, received: 50, total: 100, reason: '' as const };
   const install = vi.fn(async () => flow);
@@ -112,6 +112,7 @@ function setupTools() {
       capabilities: [],
       choices: [
         { provider: 'openai', label: 'OpenAI', kind: 'api-key' },
+        { provider: 'deepseek', label: 'DeepSeek', kind: 'api-key' },
         { provider: 'codex', label: 'Codex', kind: 'subscription' },
         { provider: 'claude', label: 'Claude', kind: 'subscription' },
         { provider: 'antigravity', label: 'Google', kind: 'subscription' },
@@ -162,6 +163,35 @@ describe('device dependencies and first-use provider authorization', () => {
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(inspect).toHaveBeenCalledWith({ tool: 'agy' });
     expect(list).not.toHaveBeenCalled();
+  });
+
+  it('retains the chosen provider across a manual engine check without collecting a key early', async () => {
+    const { user, missing, importKey } = setupTools();
+    missing.add('claude');
+    await user.click(await screen.findByRole('radio', { name: 'Claude Code' }));
+    await user.click(screen.getByRole('button', { name: '接入 AI' }));
+    const select = await screen.findByRole('combobox', { name: '模型服务商' });
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+    fireEvent.keyDown(select, { key: 'Enter' });
+    fireEvent.keyDown(await screen.findByRole('option', { name: /DeepSeek/ }), { key: 'Enter' });
+    expect(screen.queryByLabelText('API Key')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '查看安装指引' }));
+    missing.clear();
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByLabelText('API Key')).toBeVisible();
+    expect(screen.getByRole('combobox', { name: '模型服务商' })).toHaveTextContent('DeepSeek');
+    expect(importKey).not.toHaveBeenCalled();
+  });
+
+  it('keeps service registration separate from device inspection', async () => {
+    const { user, list, install } = setupTools('stopped');
+    await user.click(await screen.findByRole('button', { name: '接入 AI' }));
+    const approve = await screen.findByRole('button', { name: '允许并读取服务商' });
+    expect(list).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+    await user.click(approve);
+    expect(await screen.findByLabelText('API Key')).toBeVisible();
+    expect(list).toHaveBeenCalledOnce();
   });
 
   it.each([['Codex', 'codex'], ['Claude Code', 'claude'], ['Pi', 'codex'], ['Antigravity', 'antigravity']])(

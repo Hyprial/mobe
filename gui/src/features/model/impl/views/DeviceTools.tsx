@@ -97,11 +97,11 @@ export function DeviceTools({ api, engine, method = 'api-key' }: {
         </> : native ? render('agy') : <>
           <p>{names[engine]} {rows[engine]?.version} · Magpie {rows.magpie?.version} · {services[service ?? 'unknown']}</p>
           {required.some(t => rows[t]?.compatibility === 'unknown') && <p>版本兼容性未验证，请在使用前核对。</p>}
-          {needsStart ? <div className="device-tools">
+        </>}
+        {!native && ready('magpie') && (needsStart ? <div className="device-tools">
             <p>继续访问模型服务商时，daemon 会按需注册或启动当前用户的 Magpie 服务。</p>
             <Button onClick={() => setApproved(true)}>允许并读取服务商</Button>
-          </div> : <ProviderSetup key={engine + method} api={api} engine={engine} method={method} />}
-        </>}
+          </div> : <ProviderSetup key={engine + method} api={api} engine={engine} method={method} ready={!checking && !blocked.length} />)}
       </> : <>
         <strong>模型网关</strong>
         {render('magpie')}

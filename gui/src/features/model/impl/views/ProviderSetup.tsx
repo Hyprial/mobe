@@ -9,8 +9,8 @@ const subscriptions = {
   codex: ['codex'], claude: ['claude', 'claudecode'], pi: ['codex', 'claude', 'claudecode'], agy: ['antigravity', 'agy'],
 };
 
-export function ProviderSetup({ api, engine, method }: {
-  api: ProviderAccountsApi; engine: keyof typeof subscriptions; method: 'api-key' | 'subscription';
+export function ProviderSetup({ api, engine, method, ready }: {
+  api: ProviderAccountsApi; engine: keyof typeof subscriptions; method: 'api-key' | 'subscription'; ready: boolean;
 }) {
   const { model, actions } = useProviderKeysController(api);
   const id = useId();
@@ -23,7 +23,7 @@ export function ProviderSetup({ api, engine, method }: {
   const provider = selected?.provider ?? '';
   const row = providers.find(p => p.provider === provider);
   const existing = row?.enabled && row.credentials.some(c => c.enabled && c.kind === (key ? 'key' : 'account'));
-  const allowed = !!selected && canChooseTarget(catalog, method, provider, new Set(providers.map(p => p.provider)),
+  const allowed = ready && !!selected && canChooseTarget(catalog, method, provider, new Set(providers.map(p => p.provider)),
     key ? model.canImportKey : model.canLogin);
   const locked = model.refreshing || model.outcomeUnknown || model.gateway !== 'running' || !catalog;
   const add = dialog?.kind === 'add' && dialog.provider === provider && dialog.method === method ? dialog : null;
@@ -48,7 +48,8 @@ export function ProviderSetup({ api, engine, method }: {
       <Select id={id} disabled={busy} value={provider} onValueChange={setChosen}
         options={choices.map(p => ({ value: p.provider, label: `${label(p)} · ${p.provider}` }))} />
     </Field>
-    {existing ? <p role="status">已接入 {label(selected)} · 当前设备已有启用的{key ? '密钥' : '账号'}，可在 Agent 中选择模型。</p>
+    {!ready ? <p>复检通过后继续授权。</p>
+      : existing ? <p role="status">已接入 {label(selected)} · 当前设备已有启用的{key ? '密钥' : '账号'}，可在 Agent 中选择模型。</p>
       : !allowed ? <p>此服务商暂不允许添加凭据。</p>
       : add && <>
         {key ? <>
