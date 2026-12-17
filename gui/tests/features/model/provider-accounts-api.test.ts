@@ -59,6 +59,14 @@ describe('provider accounts port against the Contract Mock', () => {
 });
 
 describe('provider accounts port parameters', () => {
+  it('does not treat unrelated credentials or a pending login as key acceptance', async () => {
+    const { client, provider } = stubClient();
+    const api = createProviderAccountsApi({ client })!;
+    for (const result of [{ provider: 'other', state: 'ready' }, { provider: 'example', state: 'waiting' }]) {
+      provider.login.mockResolvedValueOnce(result);
+      await expect(api.importKey!({ provider: 'example', secret: 'test-only' })).rejects.toThrow();
+    }
+  });
   it('sends a subscription login without secret or new', async () => {
     const { client, provider } = stubClient();
     provider.login.mockResolvedValueOnce({ operationId: 'op', state: 'installing' } as never);

@@ -31,12 +31,12 @@ function deviceApis(): DeviceApis {
   };
 }
 
-function mount(route: DeviceRoute) {
+function mount(route: DeviceRoute, inspect?: ReturnType<typeof vi.fn>) {
   const navigate = vi.fn();
   const ctx = {
     shell: { navigate, openPanel: vi.fn(), openPopover: vi.fn(), closePopover: vi.fn() },
     capabilities: {},
-    ports: { device: deviceApis(), providers: undefined, platforms: {}, profile: {}, avatar: {} },
+    ports: { device: deviceApis(), providers: inspect ? { tools: { inspect } } : undefined, platforms: {}, profile: {}, avatar: {} },
     canCall: () => false,
     authenticated: true,
     route,
@@ -48,6 +48,24 @@ function mount(route: DeviceRoute) {
 }
 
 describe('device route module', () => {
+  it('opens dependency management on demand on this device', async () => {
+    const inspect = vi.fn().mockRejectedValue(new Error('unavailable'));
+    mount({ page: 'device', deviceId: 'dev-a' }, inspect);
+    const open = await screen.findByRole('button', { name: '第三方依赖' });
+    expect(inspect).not.toHaveBeenCalled();
+    await userEvent.click(open);
+    expect(await screen.findByText('Magpie')).toBeInTheDocument();
+    expect(inspect.mock.calls.map(([request]) => request.tool)).toEqual(['magpie', 'codex', 'claude', 'pi', 'agy']);
+  });
+
+  it('does not offer local installs when viewing another machine', async () => {
+    const inspect = vi.fn();
+    mount({ page: 'device', deviceId: 'dev-b' }, inspect);
+    await screen.findByRole('heading', { level: 1, name: 'laptop' });
+    expect(screen.queryByRole('button', { name: '第三方依赖' })).toBeNull();
+    expect(inspect).not.toHaveBeenCalled();
+  });
+
   it('keeps restart on the current device and reports a refusal without starting a transition', async () => {
     mount({ page: 'device' });
     await userEvent.click(await screen.findByRole('button', { name: '重启 daemon' }));

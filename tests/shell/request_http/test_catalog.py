@@ -161,6 +161,7 @@ def test_only_eligible_unary_operator_routes_become_routes() -> None:
         "org.rename",
         "org.repair",
         "org.address",
+        "org.authority.configure",
         "org.request",
         "org.request_policy.set",
         "orgfs.checkout",

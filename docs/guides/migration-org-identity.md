@@ -91,3 +91,38 @@ mobe org repair group-12345678-1234-4234-8234-123456789abc --apply
 ```
 
 Use `mobe org repair --json` to inspect incomplete creations. Copy the selected candidate’s `org` field into the repair command before adding `--apply`.
+
+## Replace a stranded legacy default organization
+
+Use this procedure only when the owner has decided to **retire** the old organization.
+A replacement has a new UUID. Existing devices must join it again. A new join address
+alone cannot change a legacy directory key into `group-<spaceId>`.
+
+1. Identify the old directory UUID and its creator. Export required data, coordinate
+   with all members, and preserve the original home and its backup. Keep old clients
+   from signing in again during the replacement. If the original authority can
+   resolve the organization, prefer [normal deletion](migration-oc7-org-lifecycle.md#org-deletion)
+   with `mobe org delete <old-uuid>`. Confirm the exact preview. This also retires the
+   old network. Do not delete a working authority home to release a reservation.
+2. If the legacy key prevents normal deletion, the creator can release the stranded
+   registration through the BetterAuth registry API. Use the original issuer and an
+   authenticated client with an opaque `mobe` access token for the creator. Keep
+   credentials out of shell history and logs. There is no standalone CLI command
+   for deleting a registry row. Under `/api/auth/mobe/org-registry`, first call
+   `GET /orgs/default` and check that `org.id`, `org.creator` and `org.type` match
+   the intended UUID, signed-in creator and `personal`. Stop on any mismatch.
+3. Send `POST /orgs/<old-uuid>/delete` with JSON body `{}` as that creator. Check
+   HTTP 200, the same `id` and `deleted: true`. This removes the discovery row
+   and its membership index and releases the unique default reservation. It
+   does **not** revoke leases, close the old mailbox, shut down the old network
+   or erase replicas. Keep retired devices offline until separately decommissioned.
+   `POST /orgs/<old-uuid>/members/self/delete` cannot release the reservation.
+4. Before another login, verify `GET /orgs/default` returns HTTP 404 with
+   `org_not_found`. After an interrupted request, read back the default first.
+   If another client has already created a replacement, verify that UUID and
+   never repeat deletion against the new UUID.
+5. In a fresh private `MOBE_HOME`, run `mobe init` and then `mobe login` with the
+   same account. Login creates the new default. Verify the new UUID with
+   `mobe org list --json` and `mobe org resolve <new-uuid> --json`, then bring
+   other devices back using fresh homes. Confirm the same new UUID, successful
+   synchronization and actual connectivity on each device.

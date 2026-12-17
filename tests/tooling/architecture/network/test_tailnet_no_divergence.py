@@ -92,7 +92,11 @@ BINDING_RECEIVER_NAMES = frozenset({
 
 LIFECYCLE_VERBS = ("create", "invite", "join", "leave", "revoke", "destroy")
 
+AUTHORITY_OPS = frozenset({"authority-set", "replica-allow", "replica-offer"})
+AUTHORITY_SERVICE = "src/mobe/core/edge/services/tailnet/lifecycle/service.py"
+
 CANONICAL_SIDECAR_MUTATION_OPS: dict[str, tuple[str, frozenset[str]]] = {
+    **{op: ("authority", frozenset({AUTHORITY_SERVICE})) for op in AUTHORITY_OPS},
     "membership-init": ("create", frozenset({
         "src/mobe/core/edge/services/tailnet/lifecycle/create.py",
         "src/mobe/core/edge/services/tailnet/receipts/replay.py",
@@ -141,13 +145,13 @@ SIDECAR_RPC_CALL_NAMES = frozenset({"request", "membership_request", "_call", "_
 DURABLE_MUTATION_CALL_NAMES = frozenset({"durable_json_write", "atomic_json_write", "pin_authority", "write_text", "unlink"})
 ALTERNATE_FUNC_MARKERS = ("personal", "user_cell", "usercell", "alternate", "_alt", "alt_", "_v2", "_legacy", "_second", "_shadow")
 
-EXPECTED_GO_WIRE_OPS = frozenset({
+EXPECTED_GO_WIRE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin",
     "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions",
     "org-admission-fetch", "dm-roster",
 })
-GO_LIFECYCLE_OPS = frozenset({
+GO_LIFECYCLE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "invite-create", "invite-redeem",
     "tailnet-forget", "member-revoke", "tailnet-shutdown",
 })
@@ -840,3 +844,12 @@ def test_scanner_negative_controls_allow_neutral_kinds_and_ordinary_wrappers(
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(snippet, encoding="utf-8")
     assert scan_python_trees(tmp_path, (Path(rel_path).parent,)) == []
+
+
+@pytest.mark.parametrize("operation", sorted(AUTHORITY_OPS))
+def test_authority_operations_cannot_be_dispatched_outside_the_tailnet_service(tmp_path, operation):
+    path = tmp_path / ORG_DOMAIN_ROOT / "alternative.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"def run(rpc):\n    return rpc.request({operation!r}, {{}})\n", encoding="utf-8")
+    hits = scan_python_trees(tmp_path, (ORG_DOMAIN_ROOT,))
+    assert any(hit.rule == "alternate-lifecycle-rpc" and operation in hit.symbol for hit in hits)

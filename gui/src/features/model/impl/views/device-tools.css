@@ -1,0 +1,32 @@
+.device-tools,
+.device-tools__row {
+  display: grid;
+  gap: var(--ui-space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ui-ink-1);
+  font-size: var(--ui-text-sm);
+}
+.device-tools__row {
+  padding: var(--ui-space-3);
+  background: var(--ui-surface-muted);
+  border-radius: var(--ui-radius-md);
+}
+.device-tools p {
+  margin: 0;
+  color: var(--ui-ink-2);
+}
+.device-tools__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  align-items: center;
+  min-width: 0;
+}
+.device-tools progress {
+  width: 100%;
+}
+.device-tools a {
+  color: var(--ui-ink-1);
+  text-decoration: underline;
+}

@@ -74,6 +74,7 @@ class FakeMembershipSidecar:
     """
 
     fields = {
+        "authority-set": {"tailnetId", "deviceIds"},
         "membership-init": {"operationId", "tailnetId", "authority", "migration", "members"},
         "roster-fetch": {"tailnetId"},
         "member-announce": {"operationId", "tailnetId", "address", "clientPublicByServer"},
@@ -221,6 +222,22 @@ class FakeMembershipSidecar:
             self.receipt_tailnets[operation_id] = str(params.get("tailnetId") or "")
         return deepcopy(result)
 
+    def _authority_set(self, params):
+        table = self._table(params["tailnetId"])
+        ids = params["deviceIds"]
+        if not ids:
+            self._error("LAST_AUTHORITY_REFUSED")
+        if any(table["members"].get(i, {}).get("state") != "active" for i in ids):
+            self._error("DEVICE_NOT_FOUND")
+        table["authorityDeviceIds"] = list(ids)
+        selected = self.local["deviceId"] if self.local["deviceId"] in ids else ids[0]
+        if self._authority(table) and selected != self.local["deviceId"]:
+            self.leases.pop(params["tailnetId"], None)
+        table["authority"].update({
+            k: table["members"][selected][k] for k in ("deviceId", "masterPublic", "serverPublic", "address", "owner")
+        })
+        return params
+
     def _membership_status(self, params):
         if params.get('tailnetId') and (
             params['tailnetId'] in self._forgotten or params['tailnetId'] not in self.tailnets
@@ -247,6 +264,8 @@ class FakeMembershipSidecar:
                 "tombstoneCount": sum(row["state"] == "tombstone" for row in self._rows(table)),
                 "code": code, "members": self._rows(table),
             }
+            if "authorityDeviceIds" in table:
+                row["authorityDeviceIds"] = table["authorityDeviceIds"]
             if self._closed(table):
                 row.update(closed=True, memberReady=False)
             statuses.append(row)

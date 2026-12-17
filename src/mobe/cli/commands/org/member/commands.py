@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from typing import Any
+from uuid import UUID
 
 import typer
 
@@ -114,6 +115,19 @@ def org_join(
     )
 
 
+def _address_target(value: str) -> str:
+    """A waiting authority has a UUID and a mailbox before its directory is selectable."""
+    if value.startswith("group-"):
+        try:
+            parsed = UUID(value.removeprefix("group-"))
+        except ValueError:
+            pass
+        else:
+            if parsed.version == 4 and value == f"group-{parsed}":
+                return value
+    return _validated_org(value)
+
+
 def org_address(
     org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
@@ -128,7 +142,7 @@ def org_address(
         services = get_services()
         result = services.runtime.request(
             "org.address",
-            {"org": _validated_org(org)},
+            {"org": _address_target(org)},
         )
         if (
             not isinstance(result, dict)

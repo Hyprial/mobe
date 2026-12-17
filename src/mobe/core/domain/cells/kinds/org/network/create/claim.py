@@ -807,6 +807,12 @@ def run_org_create(
     if needs_finalize:
         if needs_policy:
             write_default_acl_policy(service._fs, acl_info.space_id)
+        if sub_context is None:
+            from ..authorities import install_policy
+
+            install_policy(
+                service._fs, acl_info.space_id, (intent or {}).get("claimOp") or "ordinary", service._node_id
+            )
         meta_update: dict[str, Any] = {"aclSpaceId": acl_info.space_id}
         recorded_name = None if intent is None else intent.get("initialName")
         if isinstance(recorded_name, str) and read_org_name(service._fs, info.space_id) is None:

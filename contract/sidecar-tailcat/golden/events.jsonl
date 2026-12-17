@@ -38,3 +38,4 @@
 {"v":8,"event":"exited"}
 {"v":8,"event":"membership-result","requestId":"list","op":"invite-decisions","data":{"decisions":[],"next":""}}
 {"v":8,"event":"membership-result","requestId":"expired","op":"invite-decisions","data":{"decisions":[{"inviteId":"expired-1","generation":"generation-1","tailnetId":"org-space","spaceId":"sub","state":"expired","owner":"","deviceId":"","peer":"","masterPublic":"","serverPublic":""}],"next":""}}
+{"v":8,"event":"membership-result","requestId":"authorities","op":"authority-set","data":{"tailnetId":"org-space","deviceIds":["laptop","tablet"]}}

@@ -472,3 +472,25 @@ def test_resolve_help_describes_disambiguation_and_literal_names() -> None:
     assert result.exit_code == 0, result.output
     for token in ("id:", "8", "name:", "UUID"):
         assert token in result.stdout
+
+
+def test_authority_transfer_is_one_request_after_resolution(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path)
+    calls = []
+
+    def request(method, params=None, **kwargs):
+        calls.append((method, params))
+        if method == "org.resolve":
+            return _resolved(params["org"])
+        return {"org": ORG, "policy": "owner-grant", "authorities": ["new"]}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(
+        _cli_root_app, ["org", "authority", "Research", "--add", "new", "--remove", "old", "--json"],
+    )
+    assert result.exit_code == 0, result.output
+    assert calls == [
+        ("org.resolve", {"org": "Research"}),
+        ("org.authority.configure", {"org": ORG, "add": "new", "remove": "old"}),
+    ]
+    assert json.loads(result.stdout)["authorities"] == ["new"]
