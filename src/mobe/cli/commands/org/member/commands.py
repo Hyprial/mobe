@@ -10,7 +10,7 @@ import typer
 
 from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import JsonObject
-from mobe.cli.commands.org.member.render import join_progress, request_progress
+from mobe.cli.commands.org.member.render import explain_org_readiness, join_progress, request_progress
 from mobe.cli.output import CliResult
 from mobe.error import codes
 
@@ -92,6 +92,8 @@ def _org_join_via_ipc(
             raise services.CliError(
                 "INVALID_RESPONSE", f"{method} must return an object"
             )
+        if result.get("ok", True) is True and result.get("spaceId"):
+            explain_org_readiness(json_output=json_output)
         return {"ok": True, **result}
 
     services.runtime.execute(operation, json_output=json_output)

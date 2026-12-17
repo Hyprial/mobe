@@ -35,6 +35,33 @@ def _text(env: dict[str, str], *argv: str) -> str:
     return actual["stdout"]
 
 
+def test_first_message_to_unstarted_agent_explains_wait_without_resending() -> None:
+    with tempfile.TemporaryDirectory(prefix="offline-cli-", dir=mobe_test_tmp_root()) as raw:
+        root = Path(raw)
+        env = environment(root)
+        process, log = start_daemon(root, env)
+        try:
+            sock = Path(env["HARNESS_STATE_DIR"]) / "daemon.sock"
+            created = ipc(sock, "agent.create", {"name": "alice"})
+            target = created.get("result", created)["agent"]["uri"]
+            sent = run_cli(env, [
+                "message", "send", "first question", "--from", OPERATOR,
+                "--to", "alice", "--summary", "question",
+            ])
+            assert sent["exitCode"] == 0, sent
+            assert target in sent["stdout"]
+            assert "offline" in sent["stderr"]
+            assert "waiting" in sent["stderr"]
+            assert "do not resend" in sent["stderr"]
+            [head] = _json(env, "message", "conversation", "list")["conversations"]
+            history = _json(env, "message", "history", "--conversation", head["conversationId"])
+            assert [entry["message"] for entry in history["entries"]] == ["first question"]
+        finally:
+            process.terminate()
+            process.wait(timeout=30)
+            log.close()
+
+
 def test_send_then_read_back_by_conversation() -> None:
     with tempfile.TemporaryDirectory(prefix="b-cli-", dir=mobe_test_tmp_root()) as raw:
         root = Path(raw) / "threads"
