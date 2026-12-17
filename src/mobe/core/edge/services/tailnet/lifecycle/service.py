@@ -206,6 +206,14 @@ class TailnetService:
         )
         return snapshot_from_raw(raw, selection=selection)
 
+    def set_authorities(self, target: Binding, device_ids: tuple[str, ...]) -> None:
+        if not target.owns_network or not target.tailnet_id:
+            raise ValueError("Only a root network can change authorities")
+        params = {"tailnetId": target.tailnet_id, "deviceIds": sorted(device_ids)}
+        result = self._rpc.request("authority-set", params, deadline=10.0)
+        if result != params:
+            raise ForwardingSidecarError("Unexpected authority set response.", code="INVALID_STATUS")
+
     def create(
         self,
         target: Binding,

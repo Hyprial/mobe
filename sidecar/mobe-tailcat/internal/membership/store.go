@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -209,7 +210,7 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 		if id != "" && id != key {
 			continue
 		}
-		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, MemberReady: m.valid(tn, time.Now()), Closed: tn.Closed, Members: members(tn)}
+		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: m.valid(tn, time.Now()), Closed: tn.Closed, Members: members(tn)}
 		if isAuthority(tn.Authority, m.self) {
 			s.Role = "authority"
 		} else {
@@ -331,7 +332,7 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
-	if old.Authority != r.Authority {
+	if !slices.Contains(old.pins(), r.Authority) {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
 	if r.Revision < old.Revision {
@@ -343,6 +344,9 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	next := cloneStore(m.store)
 	tn := next.Tailnets[r.TailnetID]
 	tn.Revision = r.Revision
+	if !isAuthority(old.Authority, m.self) {
+		tn.Authority = r.Authority
+	}
 	tn.Members = map[string]Member{}
 	for _, row := range r.Members {
 		if previous, ok := old.Members[row.DeviceID]; ok && (previous.Owner != row.Owner || previous.MasterPublic != row.MasterPublic || previous.ServerPublic != row.ServerPublic) {
@@ -378,4 +382,88 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	m.timers[r.TailnetID] = time.AfterFunc(time.Until(start.Add(Lease)), m.Expire)
 	delete(m.codes, r.TailnetID)
 	return nil
+}
+
+type AuthoritySetParams struct {
+	TailnetID string   `json:"tailnetId"`
+	DeviceIDs []string `json:"deviceIds"`
+}
+
+func (tn *storedTailnet[I]) authorityIDs() []string {
+	if len(tn.AuthorityDeviceIDs) == 0 {
+		return []string{tn.Authority.DeviceID}
+	}
+	return tn.AuthorityDeviceIDs
+}
+
+func (tn *storedTailnet[I]) pins() []Authority {
+	pins := []Authority{tn.Authority}
+	for _, id := range tn.authorityIDs() {
+		if id == tn.Authority.DeviceID {
+			continue
+		}
+		row := tn.Members[id]
+		if row.State == "active" {
+			pins = append(pins, Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort})
+		}
+	}
+	return pins
+}
+
+func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) {
+	m.mu.Lock()
+	var notify Changed
+	var revision uint64
+	defer func() {
+		m.mu.Unlock()
+		if notify != nil {
+			notify(p.TailnetID, revision, "")
+		}
+	}()
+	if m.closed || m.poisoned {
+		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	}
+	tn := m.store.Tailnets[p.TailnetID]
+	if tn == nil {
+		return nil, fail("MEMBERSHIP_NOT_INITIALIZED")
+	}
+	if tn.Closed || m.suspended[p.TailnetID] {
+		return nil, fail("MEMBER_REVOKED")
+	}
+	if len(p.DeviceIDs) == 0 {
+		return nil, fail("LAST_AUTHORITY_REFUSED")
+	}
+	sort.Strings(p.DeviceIDs)
+	preferred := p.DeviceIDs[0]
+	for i, id := range p.DeviceIDs {
+		if i > 0 && p.DeviceIDs[i-1] == id {
+			return nil, fail("BAD_REQUEST")
+		}
+		row, ok := tn.Members[id]
+		if !ok || row.State != "active" || !address(row.Address, row.ServerPublic, false) {
+			return nil, fail("DEVICE_NOT_FOUND")
+		}
+		if id == m.self.DeviceID || (id == tn.Authority.DeviceID && preferred != m.self.DeviceID) {
+			preferred = id
+		}
+	}
+	if !reflect.DeepEqual(p.DeviceIDs, tn.authorityIDs()) || preferred != tn.Authority.DeviceID {
+		next := cloneStore(m.store)
+		dest := next.Tailnets[p.TailnetID]
+		dest.AuthorityDeviceIDs = p.DeviceIDs
+		row := dest.Members[preferred]
+		dest.Authority = Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort}
+		if err := m.commit(next); err != nil {
+			return nil, err
+		}
+		notify, revision = m.changed, dest.Revision
+		if isAuthority(tn.Authority, m.self) != isAuthority(dest.Authority, m.self) {
+			delete(m.leases, p.TailnetID)
+			delete(m.codes, p.TailnetID)
+			if timer := m.timers[p.TailnetID]; timer != nil {
+				timer.Stop()
+			}
+		}
+	}
+	return bounded(p)
 }

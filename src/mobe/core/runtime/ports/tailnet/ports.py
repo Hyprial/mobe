@@ -85,6 +85,8 @@ class TailnetStatusPort(Protocol):
 class TailnetCreatePort(Protocol):
     """Authority initialization on owned tailnet bindings."""
 
+    def set_authorities(self, target: Binding, device_ids: tuple[str, ...]) -> None: ...
+
     def create(
         self,
         target: Binding,

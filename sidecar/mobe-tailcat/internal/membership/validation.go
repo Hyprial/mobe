@@ -317,6 +317,18 @@ func validateMembership[I any](s membershipStore[I], validInvites func(*storedTa
 			return fail("MEMBERSHIP_STORE_INVALID")
 		}
 		if tn.Revision > 0 && !tn.Closed {
+			found := false
+			for i, id := range tn.authorityIDs() {
+				if tn.Members[id].State != "active" || i > 0 && id <= tn.authorityIDs()[i-1] {
+					return fail("MEMBERSHIP_STORE_INVALID")
+				}
+				if id == tn.Authority.DeviceID {
+					found = true
+				}
+			}
+			if !found {
+				return fail("MEMBERSHIP_STORE_INVALID")
+			}
 			a, ok := tn.Members[tn.Authority.DeviceID]
 			if !ok || a.State != "active" || !isAuthority(tn.Authority, Sender{a.Owner, a.DeviceID, a.MasterPublic, a.ServerPublic, a.Address}) {
 				return fail("MEMBERSHIP_STORE_INVALID")
@@ -533,6 +545,8 @@ func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
 func ValidateResult(op string, data []byte) error {
 	var value any
 	switch op {
+	case "authority-set":
+		value = &AuthoritySetParams{}
 	case "membership-init":
 		value = &struct {
 			TailnetID   string `json:"tailnetId"`
@@ -625,7 +639,7 @@ func ValidateResult(op string, data []byte) error {
 }
 func IsOp(op string) bool {
 	switch op {
-	case "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
+	case "authority-set", "membership-init", "roster-fetch", "member-announce", "member-revoke", "membership-status", "invite-create", "invite-redeem", "authority-repin", "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions", admissionFetchOp, dmRosterOp:
 		return true
 	}
 	return false
@@ -679,6 +693,8 @@ func parseVersion(data []byte, remote bool, version int) (Request, error) {
 	}
 	var p any
 	switch r.Op {
+	case "authority-set":
+		p = &AuthoritySetParams{}
 	case "membership-init":
 		p = &InitParams{}
 	case "roster-fetch":

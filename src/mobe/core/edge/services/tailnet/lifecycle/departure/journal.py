@@ -536,7 +536,8 @@ def _prepare_locked(
             selected = _selection(tailnet, owner, selected)
         targets = _targets(tailnet, owner, only_device, selected)
         authority = tailnet["authorityDeviceId"]
-        if authority in targets or (only_device is not None and only_device == authority):
+        authorities = set(tailnet.get("authorityDeviceIds") or [authority])
+        if authorities.intersection(targets) or only_device in authorities:
             raise ForwardingSidecarError(
                 "Authority cannot be removed; use a transfer maintenance procedure.",
                 code="LAST_AUTHORITY_REFUSED",

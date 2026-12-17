@@ -823,3 +823,34 @@ var zeroWriteReleaseCodes = map[string]string{
 	"NO_WRITE_INVITE_INVALID":            "INVITE_INVALID",
 	"NO_WRITE_AUTHORITY_REQUIRED":        "AUTHORITY_REQUIRED",
 }
+
+func (m *Manager) fetchRoster(ctx context.Context, pins []Authority, r Request, self Sender) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
+	id, _ := paramsIdentity(r)
+	var last error
+	for i, pin := range pins {
+		if ctx.Err() != nil {
+			break
+		}
+		deadline, _ := ctx.Deadline()
+		attempt, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(pins)-i))
+		data, err := m.exchange(attempt, pin, r, self)
+		stop()
+		if err == nil {
+			var snapshot Roster
+			if Decode(data, &snapshot) != nil || snapshot.Authority != pin || snapshot.TailnetID != id {
+				return nil, fail("AUTHORITY_PIN_MISMATCH")
+			}
+			return data, nil
+		}
+		if Code(err) != "AUTHORITY_UNREACHABLE" && Code(err) != "AUTHORITY_REQUIRED" {
+			return nil, err
+		}
+		last = err
+	}
+	if last == nil {
+		last = fail("AUTHORITY_UNREACHABLE")
+	}
+	return nil, last
+}

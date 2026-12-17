@@ -6,6 +6,17 @@ forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architectur
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
 及其 `fixtures.json` 为准。
 
+## 根组织授权设备
+
+daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。
+成功返回同一网络和排序后的 ID。空集返回 `LAST_AUTHORITY_REFUSED`，重复 ID 被拒，目标须是
+当前 active 且有有效地址的设备。远端不能使用此操作。旧表缺列表时沿用原单个 pin。
+
+`membership-status` 的 `authorityDeviceIds` 列出设备，`authorityDeviceId` 仍表示本机选用的
+单个路由。授权设备选自己并免租，撤下本机后必须重新取得租约。移除授权设备前先在组织中撤权。
+普通成员按本机已知集合依次尝试获取名册，共用一次请求预算，从请求发起时间计算最多 300 秒。
+验证响应所绑定的网络、设备和公钥，保留名册修订及身份检查。邀请仍绑定具体签发设备。
+
 ## 一次性组织邀请
 
 `invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。

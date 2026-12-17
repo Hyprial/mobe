@@ -50,6 +50,7 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "invite-decisions": MembershipBudget(10.0, ("invite-decisions",)),
     "invite-withdraw": MembershipBudget(10.0, ("invite-withdraw",)),
     "invite-create": MembershipBudget(10.0, ("invite-create",)),
+    "authority-set": MembershipBudget(10.0, ("authority-set",)),
     "authority-repin": MembershipBudget(10.0, ("authority-repin",)),
     "tailnet-shutdown": MembershipBudget(10.0, ("tailnet-shutdown",)),
     "tailnet-forget": MembershipBudget(10.0, ("tailnet-forget",)),
