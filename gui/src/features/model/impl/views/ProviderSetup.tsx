@@ -39,7 +39,7 @@ export function ProviderSetup({ api, engine, method, ready }: {
     {model.outcomeUnknown ? '授权结果未知，请先核对。' : '未能读取网关目录，请核对服务和访问权限。'}
     <Button onClick={actions.onRefresh}>重新读取</Button>
   </div>;
-  if (!selected) return <div>网关未提供此授权方式。<Button onClick={actions.onRefresh}>重新读取</Button></div>;
+  if (!selected) return <div>网关目录中没有匹配的服务商。请切换授权方式，或刷新目录。<Button onClick={actions.onRefresh}>重新读取</Button></div>;
   const label = (p: (typeof choices)[number]) => key
     ? catalog.directory?.presets.find(item => item.provider === p.provider)?.name ?? p.label
     : p.provider === 'codex' ? 'OpenAI' : ['claude', 'claudecode'].includes(p.provider) ? 'Anthropic' : 'Google';
@@ -50,7 +50,7 @@ export function ProviderSetup({ api, engine, method, ready }: {
     </Field>
     {!ready ? <p>复检通过后继续授权。</p>
       : existing ? <p role="status">已接入 {label(selected)} · 当前设备已有启用的{key ? '密钥' : '账号'}，可在 Agent 中选择模型。</p>
-      : !allowed ? <p>此服务商暂不允许添加凭据。</p>
+      : !allowed ? <p>此服务商限制了凭据添加。请在“模型服务商”中检查授权设置。</p>
       : add && <>
         {key ? <>
           <Field label="API Key" htmlFor={id + '-key'}>

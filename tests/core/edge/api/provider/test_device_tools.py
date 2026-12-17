@@ -9,6 +9,24 @@ from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, ipc_errors
 
 
+def test_exact_operator_tool_surface_and_retry_policy():
+    policies = {
+        "user.provider.tools.inspect": (False, "safe"),
+        "user.provider.tools.install": (True, "never"),
+        "user.provider.tools.operation": (False, "safe"),
+        "user.provider.tools.cancel": (True, "never"),
+    }
+    registered = {
+        spec.name: spec for spec in METHOD_REGISTRY.specs
+        if spec.name.startswith("user.provider.tools.")
+    }
+    assert registered.keys() == policies.keys()
+    for name, spec in registered.items():
+        assert spec.http_exposed and spec.http_binding is not None
+        assert spec.audience == ("local-operator",)
+        assert (spec.mutates, spec.retry) == policies[name]
+
+
 def test_operator_only_and_fixed_arguments(monkeypatch):
     name = "user.provider.tools.inspect"
     monkeypatch.setattr(tools, "resolve", lambda _: None)

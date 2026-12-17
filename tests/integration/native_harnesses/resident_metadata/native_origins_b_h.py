@@ -383,6 +383,7 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/provider/magpie/editor/preferences.py": ("resident", ("new-module: local model preferences and save verification",)),
     "core/edge/api/request_catalog/provider_accounts/__init__.py": ("resident", ("new-module: operator model account request handlers (#233)",)),
     "core/edge/api/request_catalog/provider_accounts/examples.py": ("resident", ("new-module: operator model account contract examples (#233)",)),
+    "core/edge/api/request_catalog/provider_accounts/tools.py": ("resident", ("new-module: operator device tool inspection and installation (#1195)",)),
     "core/edge/adapters/storage/bundle_stream/__init__.py": ("binding", ("new-module: Teleport bundle extractor composition (#163 item 2)",)),
     "core/edge/adapters/storage/bundle_stream/interface.py": ("binding", ("new-module: Teleport bundle extractor composition (#163 item 2)",)),
     "core/runtime/agent/interface.py": ("binding", ("new-module: Agent Runtime binding public interface (#154 S1)",)),
