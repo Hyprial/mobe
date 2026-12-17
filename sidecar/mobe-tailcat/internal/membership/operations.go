@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net"
 	"reflect"
+	"slices"
 	"sort"
 	"time"
 
@@ -51,6 +52,16 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	r = parsed
 	switch r.Op {
+	case "replica-allow":
+		var p replicaAllow
+		json.Unmarshal(r.Params, &p)
+		return m.allowReplica(p)
+	case "replica-offer":
+		return m.offerReplica(ctx, r)
+	case "authority-set":
+		var p AuthoritySetParams
+		json.Unmarshal(r.Params, &p)
+		return m.setAuthorities(p)
 	case dmRosterOp:
 		return m.dmRoster(ctx, r)
 	case "invite-create":
@@ -197,9 +208,18 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		r.Params = marshal(p)
 	}
 	self := m.self
+	var pins []Authority
+	if r.Op == "roster-fetch" {
+		pins = tn.pins()
+	}
 	m.mu.Unlock()
 	start := time.Now()
-	data, err := m.exchange(ctx, pin, r, self)
+	var data json.RawMessage
+	if len(pins) > 1 {
+		data, err = m.fetchRoster(ctx, pins, r, self)
+	} else {
+		data, err = m.exchange(ctx, pin, r, self)
+	}
 	if err != nil {
 		m.noteFailure(id, Code(err))
 		return nil, err
@@ -469,7 +489,10 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if _, ok := current.Members[device]; !ok {
 				return nil, fail("MEMBER_UNKNOWN")
 			}
-			if device == current.Authority.DeviceID {
+			if slices.Contains(current.authorityIDs(), device) {
+				if len(current.authorityIDs()) > 1 {
+					return nil, fail("AUTHORITY_REQUIRED")
+				}
 				return nil, fail("LAST_AUTHORITY_REFUSED")
 			}
 			if device == m.self.DeviceID {
@@ -517,6 +540,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			return nil, err
 		}
 		current.Authority = p.Authority
+		current.AuthorityDeviceIDs = nil
 		result = map[string]any{"tailnetId": id, "revision": current.Revision, "backupPath": backup, "restartRequired": true}
 	case "tailnet-shutdown":
 		var p ShutdownParams

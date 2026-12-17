@@ -386,3 +386,34 @@ describe('org request mailbox: accept requests policy switch', () => {
     }
   });
 });
+
+it('shows the authority devices and sends one owner policy change', async () => {
+  let policy = 'owner-grant';
+  const port = fakePort((method, params) => {
+    if (method === 'org.list') return {
+      ...LIST_OWNER_AND_MEMBER,
+      orgs: [{
+        ...LIST_OWNER_AND_MEMBER.orgs[0],
+        authority: {
+          policy, authorities: ['node-1', 'node-2'], eligibleDevices: ['node-1', 'node-2'],
+          syncState: 'ready', localRole: 'authority', leaseRemainingSeconds: null,
+        },
+      }],
+    };
+    if (method === 'org.network') return networkResult({});
+    if (method === 'org.authority.configure') {
+      policy = String(params.policy);
+      return { org: params.org, policy, authorities: ['node-1', 'node-2'] };
+    }
+    return {};
+  });
+  const { user } = await renderLive(port);
+  openManage();
+  expect(await screen.findByText('授权设备')).toBeInTheDocument();
+  expect(screen.getByText('node-2')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: '允许同账号设备自动授权' }));
+  await waitFor(() => expect(callsFor(port, 'org.authority.configure')).toEqual([
+    { method: 'org.authority.configure', params: { org: 'group-mobe-dev', policy: 'same-account-auto' } },
+  ]));
+  expect(await screen.findByRole('button', { name: '改为手动授权' })).toBeInTheDocument();
+});

@@ -6,6 +6,17 @@ forward 基线见同文档 [§3.3](../../docs/design/tailnet-cutover-architectur
 service-connect-v1 扩展以 [service-connect baseline-C contract](../service-connect/README.md)
 及其 `fixtures.json` 为准。
 
+## 根组织授权设备
+
+daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。
+成功返回同一网络和排序后的 ID。空集返回 `LAST_AUTHORITY_REFUSED`，重复 ID 被拒，目标须是
+当前 active 且有有效地址的设备。远端不能使用此操作。旧表缺列表时沿用原单个 pin。
+
+`membership-status` 的 `authorityDeviceIds` 列出设备，`authorityDeviceId` 仍表示本机选用的
+单个路由。授权设备选自己并免租，撤下本机后必须重新取得租约。移除授权设备前先在组织中撤权。
+普通成员按本机已知集合依次尝试获取名册，共用一次请求预算，从请求发起时间计算最多 300 秒。
+验证响应所绑定的网络、设备和公钥，保留名册修订及身份检查。邀请仍绑定具体签发设备。
+
 ## 一次性组织邀请
 
 `invite-create` 接受 `operationId`、`tailnetId`、目标目录 `spaceId` 和 `expiresAtMs`。返回的 v3 邀请最多有效一小时。子组织使用根组织的 `tailnetId` 和自己的 `spaceId`。签发时只在 authority 的 membership store 中登记邀请。
@@ -330,3 +341,10 @@ v8 要求每条 `expose` 命令**显式提供** `admission`（`"allow"` 或 `"ke
 - `mobile-unexpose` 命令严格接受键 `v`、`op`、`requestId`、`port`（`1024..=65535`）。
 - 响应事件为 `mobile-exposed`（携带 `v`、`event`、`requestId`、`port`、`target`、`proxyProtocol: "v2"`）与 `mobile-unexposed`（携带 `v`、`event`、`requestId`、`port`）。
 - 准入语义：允许在启用 `membership` 时独立运行；拒绝与 `peerPort`、`controlPort` 或普通 `expose` 端口冲突（返回 `PORT_IN_USE`）。对每条已完成 Tailcat PSK WireGuard 握手的入站连接，通过 `inboundPeerKey` 实测对端公钥（失败即 fail-closed 关闭连接），强制写入带 TLV `0xE0` 对端 `nodekey:` 的 PROXY v2 头再转发给本机 Unix socket，由 daemon 移动准入层执行配对与 Bearer 鉴权。`mobile-unexpose` 与 `down` 立即关闭监听及所有已建立连接对。
+
+## 首次副本同步
+
+本地 `replica-allow {tailnetId, owner, peer}` 绑定核验申请中的账号与派生公钥，返回本机授权设备描述。
+持有方以 `replica-offer {tailnetId, authority}` 发起控制连接，控制帧携带名册及修订，接收方核对实测
+peer 与申请绑定。双方临时的 `replicaPeer` 仅用于建立同步连接，最长 300 秒，不给过期持有方续租，
+不加入普通服务映射。上层读回组织目录与 ACL 后用 `authority-set` 安装经确认的投影。

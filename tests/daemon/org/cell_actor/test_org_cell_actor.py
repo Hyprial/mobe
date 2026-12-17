@@ -809,6 +809,9 @@ class _Service:
         self.revision = 0
         self.calls: list[tuple[str, int]] = []
 
+    def reconcile_authorities(self) -> None:
+        self.calls.append(("authorities", self.revision))
+
     def leave_request_orgs(self) -> tuple[str, ...]:
         return ("group-acme",)
 
@@ -913,7 +916,7 @@ def test_leave_maintenance_and_org_mutation_share_actor_barrier(
         assert maintenance_future.result() == {"processed": [], "skipped": []}
         assert mutation_future.result() == {"ok": True}
 
-    assert service.calls == [("leave:group-acme", 1), ("invite:group-acme", 2)]
+    assert service.calls == [("authorities", 0), ("leave:group-acme", 1), ("invite:group-acme", 2)]
 
 
 @pytest.mark.parametrize("mutation", ["org_invite", "org_remove"])

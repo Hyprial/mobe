@@ -1,0 +1,4 @@
+{
+  "default": {"policy": "same-account-auto"},
+  "ordinary": {"policy": "owner-grant"}
+}

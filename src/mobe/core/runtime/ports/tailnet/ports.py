@@ -85,6 +85,12 @@ class TailnetStatusPort(Protocol):
 class TailnetCreatePort(Protocol):
     """Authority initialization on owned tailnet bindings."""
 
+    def allow_replica(self, target: Binding, owner: str, peer: str) -> dict[str, Any]: ...
+
+    def offer_replica(self, target: Binding, authority: Mapping[str, Any]) -> None: ...
+
+    def set_authorities(self, target: Binding, device_ids: tuple[str, ...]) -> None: ...
+
     def create(
         self,
         target: Binding,

@@ -457,7 +457,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const orgs: OrgSummary[] = rows.map((row) => ({
             id: row.org,
-            name: row.name ?? ORG_COPY.nameSyncing,
+            name: row.authority?.syncState === 'waiting-for-sync' ? '已授权，等待组织同步' : row.name ?? ORG_COPY.nameSyncing,
             ...(row.name === null ? { namePending: true } : {}),
             spaceId: row.spaceId,
             kind: 'work',
@@ -465,6 +465,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             lifecycle: lifecycleOf(row.state),
             ownerLabel: null,
             authorityDevice: row.authorityDevice ?? null,
+            ...(row.authority ? { authority: row.authority } : {}),
             deviceCount: row.devices,
             parentId: row.parent ?? null,
             tailnetId: row.tailnetId ?? null,
@@ -666,6 +667,23 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           } catch (error) {
             if (unknownOutcome(error)) return unknownFailure(error, ORG_COPY.renameUnknown);
             return failed(error);
+          }
+        },
+        async configureAuthorities(orgId, change) {
+          const unknown = '授权结果未确认，请刷新组织后核对。';
+          try {
+            await api.configureAuthorities(orgId, change);
+            const reread = await refresh(orgId);
+            const state = store.get().orgs?.find((row) => row.id === orgId)?.authority;
+            if (reread.kind !== 'ok' || !state
+              || (change.policy && state.policy !== change.policy)
+              || (change.add && !state.authorities.includes(change.add))
+              || (change.remove && state.authorities.includes(change.remove))) {
+              return { kind: 'failed', message: unknown, unknown: true };
+            }
+            return { kind: 'ok', value: undefined };
+          } catch (error) {
+            return unknownOutcome(error) ? unknownFailure(error, unknown) : failed(error);
           }
         },
         async previewDelete(orgId) {

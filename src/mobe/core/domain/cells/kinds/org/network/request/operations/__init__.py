@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from mobe.kernel import DaemonRequestError, ipc_errors
+from ...authorities.login import activate_authority, waiting
 from ...lifecycle.registry import (
     committed_org_deletion,
     default_create_intent,
@@ -45,6 +46,28 @@ def _bool_param(params: dict[str, Any], label: str) -> bool:
     return value
 
 
+def authority_service_for_app(app: Any):
+    """Bind authority operations to this daemon's request service."""
+    from ...ipc import _request_service
+
+    return _request_service(app)
+
+
+def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    from ... import ipc
+
+    org = _text_param(params, "org")
+    if not any(field in params for field in ("add", "remove", "policy")):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Select a policy or a device.")
+    try:
+        result = ipc._request_service(app).configure_authorities(
+            org, policy=params.get("policy"), add=params.get("add"), remove=params.get("remove"),
+        )
+        return {"org": org, **result}
+    except (ipc.OrgFsError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+
+
 def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     """``org.address``: read-only shareable address for ``params.org``."""
     from ... import ipc
@@ -52,6 +75,15 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     body = _require_exact_params(params, frozenset({"org"}), "org.address")
     org = _text_param(body, "org")
     try:
+        for pending in waiting(app).values():
+            if pending.org == org:
+                from ..address import encode_address_v2
+
+                address = pending.address
+                return {
+                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
+                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
+                }
         return org_address(ipc._request_service(app), org)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
@@ -131,10 +163,13 @@ def claim_and_create_default_org(
 
 
 __all__ = [
+    "activate_authority",
+    "authority_service_for_app",
     "claim_and_create_default_org",
     "committed_org_deletion",
     "default_create_intent",
     "ipc_org_address",
+    "ipc_org_authority_configure",
     "ipc_org_rename",
     "ipc_org_request_policy_set",
     "join_approved_request",

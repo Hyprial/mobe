@@ -8,6 +8,21 @@
 
 import type { MethodRefusal } from '../../../../client';
 
+export interface AuthorityChange {
+  readonly policy?: 'same-account-auto' | 'owner-grant';
+  readonly add?: string;
+  readonly remove?: string;
+}
+
+export interface AuthorityView {
+  readonly authorities: readonly string[];
+  readonly eligibleDevices: readonly string[];
+  readonly localRole: string | null;
+  readonly leaseRemainingSeconds: number | null;
+  readonly policy: 'same-account-auto' | 'owner-grant';
+  readonly syncState: 'ready' | 'pending' | 'waiting-for-sync' | 'unknown';
+}
+
 export type OrgKind = 'work';
 export type OrgRole = 'owner' | 'member';
 /** `creating`、`partial` 表示创建未完成；`sync-problem` 为规划中的状态；`unknown` 为来源未提供。 */
@@ -28,6 +43,7 @@ export interface OrgSummary {
   readonly ownerLabel: string | null;
   /** 本机是该组织的 authority 设备时不能直接离开组织。 */
   readonly authorityDevice: boolean | null;
+  readonly authority?: AuthorityView;
   /** org.list 的 devices；未连接来源时为 null。 */
   readonly deviceCount: number | null;
   /** org.list 的 parent：子组织的上级组织 id；根组织为 null。 */
@@ -498,6 +514,7 @@ export interface OrgGateway {
     address: string,
     onStep: (step: JoinStep) => void,
   ): Promise<OrgResult<OrgSummary>>;
+  configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
   refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult>;
   /**

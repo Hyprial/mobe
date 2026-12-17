@@ -125,7 +125,10 @@ class TailnetDeviceOwners:
         from mobe.core.edge.services.tailnet import active_members
 
         owners: dict[str, str | None] = {}
-        for member in active_members(status):
+        members = list(active_members(status))
+        if isinstance(status, MembershipSnapshot):
+            members.extend(row.replica_peer.to_dict() for row in status.tailnets if row.replica_peer)
+        for member in members:
             device = member.get("deviceId")
             owner = member.get("owner")
             if not isinstance(device, str) or not device or not isinstance(owner, str) or not owner:

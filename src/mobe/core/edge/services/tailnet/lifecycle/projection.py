@@ -92,6 +92,15 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
     tombstone_count = raw.get("tombstoneCount")
     role = raw.get("role")
     authority_device_id = raw.get("authorityDeviceId")
+    pins = raw.get("authorityDeviceIds")
+    if pins is None:
+        pins = [authority_device_id] if authority_device_id else []
+    elif (
+        not isinstance(pins, list) or not pins or authority_device_id not in pins
+        or any(not isinstance(item, str) or not item for item in pins)
+        or len(pins) != len(set(pins))
+    ):
+        raise ForwardingSidecarError("Invalid authority list.", code="INVALID_STATUS")
     code = raw.get("code")
     return TailnetRow(
         tailnet_id=raw["tailnetId"],
@@ -122,6 +131,8 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
         ),
         code=code if isinstance(code, str) else None,
         members=members,
+        authority_device_ids=tuple(sorted(pins)),
+        replica_peer=_decode_member(raw["replicaPeer"]) if isinstance(raw.get("replicaPeer"), Mapping) else None,
     )
 
 
@@ -188,6 +199,11 @@ def candidates(
 ) -> dict[str, str]:
     """Compute deterministically ordered dial candidates from active members."""
     peers: dict[str, str] = {}
+    if isinstance(status, MembershipSnapshot):
+        for row in status.tailnets:
+            peer = row.replica_peer
+            if peer and row.tailnet_id != exclude_tailnet_id and row.role == "authority" and peer.address:
+                peers[peer.device_id] = peer.address
     for member in active_members(status, exclude_tailnet_id=exclude_tailnet_id):
         peer = member["deviceId"]
         if peer == device_id or not member.get("address"):

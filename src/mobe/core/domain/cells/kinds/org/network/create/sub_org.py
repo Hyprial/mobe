@@ -917,11 +917,14 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
 
     items: list[dict[str, Any]] = []
     orgs = service._orgs()
-    authority = (
+    from ..authorities.status import views
+
+    authority, snapshot = (
         authority_devices(service._tailnet_status, service._log, service._node_id)
         if orgs
-        else {}
+        else ({}, None)
     )
+    statuses = views(service, orgs, snapshot)
     for org in orgs:
         space = service._require_space(org)
         try:
@@ -958,5 +961,7 @@ def list_orgs_payload(service: Any) -> dict[str, Any]:
         if parent_org is not None:
             row["parent"] = parent_org
             row["tailnetId"] = tailnet_id
+        if org in statuses:
+            row["authority"] = statuses[org]
         items.append(row)
     return {"orgs": items, "leftOrgs": read_left_orgs(service._home)}

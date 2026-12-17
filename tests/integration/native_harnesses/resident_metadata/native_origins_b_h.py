@@ -488,6 +488,10 @@ NATIVE_ORIGINS_PART = {
 
     "core/app/daemon_wiring/onboarding/org_registry.py": ("resident", ("new-module: compose registry discovery over committed organizations and ordinary admission",)),
     "core/domain/cells/kinds/org/network/create/claim.py": ("resident", ("new-module: serialize exact organization UUID claims and creation",)),
+    "core/domain/cells/kinds/org/network/authorities/__init__.py": ("resident", ("new-module: root authority policy and roster projection",)),
+    "core/domain/cells/kinds/org/network/authorities/login.py": ("resident", ("new-module: creator account authority admission",)),
+    "core/domain/cells/kinds/org/network/authorities/status.py": ("resident", ("new-module: authority status for organization reads",)),
+    "core/domain/cells/kinds/org/network/authorities/sync.py": ("resident", ("new-module: synchronize an authority from an existing replica",)),
     "core/domain/cells/kinds/org/network/create/handler.py": ("resident", ("new-module: dispatch organization creation with a reserved directory UUID",)),
     "core/domain/cells/kinds/org/network/create/metadata.py": ("resident", ("new-module: validate organization names and project directory metadata",)),
     "core/domain/cells/kinds/org/network/rename/__init__.py": ("resident", ("new-module: authorize and commit organization name changes",)),
