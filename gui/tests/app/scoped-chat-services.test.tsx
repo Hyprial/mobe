@@ -16,10 +16,10 @@ async function connected() {
   await screen.findByRole('button', { name: '当前组织，点击切换' });
 }
 
-it('limits global creation to entities and locates services in the footer', async () => {
+it('allows shortcuts to chat and contacts and locates services in the footer', async () => {
   await connected();
   fireEvent.click(screen.getByRole('button', { name: '新建' }));
-  expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['创建 Agent', '新建群聊']);
+  expect(screen.getAllByRole('menuitem').map(row => row.textContent)).toEqual(['新对话', '通讯录', '创建 Agent', '新建群聊']);
   fireEvent.keyDown(document, { key: 'Escape' });
   const services = screen.getByRole('button', { name: '服务' });
   expect(services.closest('.app-sidebar__footer')).not.toBeNull();

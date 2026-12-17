@@ -12,11 +12,12 @@ import type { ChatNewActions, ChatNewViewModel } from './new-view-model';
 import './new.css';
 
 export interface ChatNewViewProps {
+  readonly onContacts?: () => void;
   readonly model: ChatNewViewModel;
   readonly actions: ChatNewActions;
 }
 
-export function ChatNewView({ model, actions }: ChatNewViewProps) {
+export function ChatNewView({ model, actions, onContacts }: ChatNewViewProps) {
   return (
     <div className="chat-entry-page" data-page="chat-new" data-chat-new-status={model.status}>
       <ShellPage title="选择对话对象" onBack={actions.onBack}>
@@ -33,7 +34,7 @@ export function ChatNewView({ model, actions }: ChatNewViewProps) {
               onRetry={actions.onRetry}
             />
           ) : model.status === 'empty' ? (
-            <EmptyState title="没有可对话的对象" />
+            <EmptyState title="没有可对话的对象" action={onContacts ? { label: '查看通讯录', onClick: onContacts } : undefined} />
           ) : (
             <div className="chat-new__section">
               <ul className="chat-new__list">

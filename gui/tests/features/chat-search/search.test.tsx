@@ -125,6 +125,16 @@ describe('search-view-model pure helpers', () => {
 });
 
 describe('useSearchController and SearchView', () => {
+  it('passes a missing conversation query to the directory', async () => {
+    const navigate = vi.fn();
+    const closePopover = vi.fn();
+    render(<SearchHarness capabilities={searchCapabilities()} ports={{ avatar: {} }} navigate={navigate} closePopover={closePopover} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: ' Alice ' } });
+    fireEvent.click(await screen.findByRole('button', { name: '在通讯录查找 Alice' }));
+    expect(navigate).toHaveBeenCalledWith({ page: 'contacts', query: 'Alice' });
+    expect(closePopover).toHaveBeenCalledOnce();
+  });
+
   it('offers matching local destinations and opens them with the keyboard', async () => {
     const navigate = vi.fn();
     const closePopover = vi.fn();

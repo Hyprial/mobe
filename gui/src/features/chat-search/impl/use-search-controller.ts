@@ -61,6 +61,12 @@ export function useSearchController({
   const destinations = needle ? targets
     .filter(([shown, title]) => shown && title.toLowerCase().includes(needle))
     .map(([, title, route]) => ({ title, open: () => { closePopover(); navigate(route); } })) : [];
+  if (contacts && needle && model.status === 'empty' && destinations.length === 0) {
+    destinations.push({
+      title: '在通讯录查找 ' + query.trim(),
+      open: () => { closePopover(); navigate({ page: 'contacts', query: query.trim() }); },
+    });
+  }
   const actions: SearchActions = {
     destinations,
     onQuery: setQuery,

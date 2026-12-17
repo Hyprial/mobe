@@ -45,11 +45,11 @@ interface OrgPorts {
   readonly users?: ContactUsersPort;
 }
 
-function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
+function ContactsRoute({ ctx, query }: { readonly query?: string; readonly ctx: RouteContext<OrgPorts> }) {
   const chat = usePageAvailable('chat');
   const agentCreate = usePageAvailable('agent-create');
   return (
-    <ContactsScreen
+    <ContactsScreen key={query} initialQuery={query}
       shell={ctx.shell}
       access={{ chat, agentCreate }}
       agents={ctx.capabilities.agents}
@@ -93,7 +93,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
     users: createContactUsersPort(input.client, input.methodAccess),
   }),
   pages: {
-    contacts: (ctx) => <ContactsRoute ctx={ctx} />,
+    contacts: (ctx) => <ContactsRoute ctx={ctx} query={ctx.route.query} />,
     org: (ctx) => <OrgOverviewRoute ctx={ctx} route={ctx.route} />,
     'org-manage': (ctx) => (
       <OrgManageScreen shell={ctx.shell} route={{ orgId: ctx.route.orgId, tab: ctx.route.tab }} avatarPorts={ctx.ports?.avatar} />
@@ -107,6 +107,7 @@ export const orgModule = defineRouteModule<OrgPorts>({
   popovers: {
     'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
     'org-dialog': ({ shell }) => <OrgDialogScreen shell={shell} />,
+    'org-join-dialog': ({ shell }) => <OrgDialogScreen shell={shell} initialMode="join" />,
     'org-request-dialog': ({ shell }) => <OrgDialogScreen shell={shell} initialMode="request" />,
   },
   objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,

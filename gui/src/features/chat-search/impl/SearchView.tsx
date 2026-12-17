@@ -98,7 +98,7 @@ export function SearchView({ model, actions }: SearchViewProps) {
               onRetry={actions.onRetry}
             />
           ) : model.status === 'empty' || model.status === 'unavailable' ? (
-            destinations.length ? null : <EmptyState title="没有匹配的对话" />
+            <EmptyState title="没有匹配的对话" />
           ) : (
             <>
               <p className="chat-search__group">对话</p>

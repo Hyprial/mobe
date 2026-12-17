@@ -293,6 +293,17 @@ describe('contacts', () => {
     expect(port.calls.some((call) => call.method === 'identity.users.add')).toBe(false);
   });
 
+  it('filters the current directory and restores it when cleared', async () => {
+    const page = await openContacts(backend());
+    await within(page).findByRole('button', { name: /^Bob Chen/ });
+    const field = within(page).getByRole('searchbox', { name: '搜索成员和 Agent' });
+    fireEvent.change(field, { target: { value: 'bob' } });
+    expect(within(page).queryByRole('button', { name: /^Writer/ })).toBeNull();
+    expect(within(page).getByRole('button', { name: /^Bob Chen/ })).toBeTruthy();
+    fireEvent.change(field, { target: { value: '' } });
+    expect(within(page).getByRole('button', { name: /^Writer/ })).toBeTruthy();
+  });
+
   it('lists Agents and the viewed organisation’s members, names members by owner and offers no message to oneself', async () => {
     const page = await openContacts(backend());
     const agents = group(page, 'agents');

@@ -208,7 +208,7 @@ export function useCollaborationGuide(
           report(card.actionLabel, createRefusal ?? joinRefusal ?? { source: 'org.create' });
           return;
         }
-        shell.openPopover('org-dialog');
+        shell.openPopover(joinRefusal === null ? 'org-join-dialog' : 'org-dialog');
         return;
       }
       case 'invite-members': {

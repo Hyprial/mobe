@@ -78,7 +78,8 @@ function ChatRoutePage({ ctx, route }: { readonly ctx: Ctx; readonly route: Chat
 function ChatNewRoute({ ctx }: { readonly ctx: Ctx }) {
   const view = useChatNewController({ capabilities: ctx.capabilities, navigate: ctx.shell.navigate,
     backToChat: ctx.shell.backToChat, avatar: ctx.ports?.avatar });
-  return <ChatNewView {...view} />;
+  const contacts = usePageAvailable('contacts');
+  return <ChatNewView {...view} onContacts={contacts ? () => ctx.shell.navigate({ page: 'contacts' }) : undefined} />;
 }
 
 function GroupNewRoute({ ctx }: { readonly ctx: Ctx }) {

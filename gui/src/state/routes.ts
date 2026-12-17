@@ -60,7 +60,7 @@ export type GuiRoute =
   | ChatRoute
   | { readonly page: 'chat-new' }
   | { readonly page: 'group-new' }
-  | { readonly page: 'contacts' }
+  | { readonly page: 'contacts'; readonly query?: string }
   | { readonly page: 'agent-create' }
   | { readonly page: 'agent-edit'; readonly agentId: string; readonly tab?: AgentEditTab; readonly focusTitle?: true }
   | { readonly page: 'avatar'; readonly subject: AvatarPageSubject }
@@ -113,10 +113,10 @@ export const GUI_PAGES: readonly GuiPage[] = [
 export const DEFAULT_ROUTE: GuiRoute = { page: 'chat' };
 
 export type ShellAnchoredPopover = 'plus' | 'account' | 'notifications' | 'devices' | 'org-switcher' | 'search';
-export type ShellModal = 'org-dialog' | 'org-request-dialog' | 'logout-confirm';
+export type ShellModal = 'org-dialog' | 'org-join-dialog' | 'org-request-dialog' | 'logout-confirm';
 export type ShellPopover = ShellAnchoredPopover | ShellModal;
 
-export const SHELL_MODALS: readonly ShellModal[] = ['org-dialog', 'org-request-dialog', 'logout-confirm'];
+export const SHELL_MODALS: readonly ShellModal[] = ['org-dialog', 'org-join-dialog', 'org-request-dialog', 'logout-confirm'];
 
 export function isShellModal(popover: ShellPopover): popover is ShellModal {
   return (SHELL_MODALS as readonly string[]).includes(popover);

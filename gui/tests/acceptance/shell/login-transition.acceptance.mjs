@@ -95,7 +95,14 @@ async function checkLogin(rejectFirst) {
         return observation;
       });
       await start.click();
-      await page.getByText('为 mobe 配置 AI 引擎', { exact: true }).waitFor();
+      const personal = page.getByRole('button', { name: '配置个人 AI' });
+      const engine = page.getByText('为 mobe 配置 AI 引擎', { exact: true });
+      await personal.or(engine).waitFor();
+      if (await personal.isVisible()) {
+        await page.getByRole('button', { name: '继续加入组织' }).waitFor();
+        await personal.click();
+      }
+      await engine.waitFor();
       const status = await read('onboarding.status');
       assert.equal(status.authenticated, true);
       assert.equal(status.deviceReady, true);

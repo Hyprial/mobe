@@ -191,6 +191,18 @@ describe('new-view-model validation and projections', () => {
 });
 
 describe('chat-new controller and view', () => {
+  it('offers a contacts shortcut only when enabled on the empty picker', () => {
+    const model = chatNewViewModel({ status: 'ready', targets: [] });
+    const actions = { onPickTarget: vi.fn() };
+    const onContacts = vi.fn();
+    const view = render(<ChatNewView model={model} actions={actions} />);
+    expect(screen.queryByText('查看通讯录')).toBeNull();
+    view.rerender(<ChatNewView model={model} actions={actions} onContacts={onContacts} />);
+    fireEvent.click(screen.getByRole('button', { name: '查看通讯录' }));
+    expect(onContacts).toHaveBeenCalledOnce();
+    expect(actions.onPickTarget).not.toHaveBeenCalled();
+  });
+
   it('reloads only eligible targets on returning to the picker without recreating the session', async () => {
     let created = false;
     const read = makeReadApi();

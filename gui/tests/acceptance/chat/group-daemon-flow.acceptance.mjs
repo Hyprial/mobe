@@ -589,7 +589,7 @@ test('real-daemon phone home at 390px: the sidebar is the home screen, a recent 
       const menu = page.getByRole('menu', { name: '新建' });
       await menu.waitFor();
       const entries = await menu.getByRole('menuitem').evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim() ?? ''));
-      assert.deepEqual(entries, ['创建 Agent', '新建群聊']);
+      assert.deepEqual(entries, ['新对话', '通讯录', '创建 Agent', '新建群聊']);
       const menuBox = await menu.boundingBox();
       assert.ok(menuBox && menuBox.x >= 0 && menuBox.x + menuBox.width <= 390, `the ＋ menu fits the width: ${JSON.stringify(menuBox)}`);
       await page.keyboard.press('Escape');

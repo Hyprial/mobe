@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { createUnwiredGateway, UNWIRED_SNAPSHOT, type OrgDomainSnapshot } from '../../../src/features/org';
 import { App } from '../../../src/App';
 import { PiGuideDialog } from '../../../src/app/first-use';
 import { deviceModule } from '../../../src/app/routes/device';
@@ -358,6 +359,62 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(homeLink).toHaveAttribute('rel', 'noopener noreferrer');
     expect(within(dialog).queryByRole('link', { name: '安装指南' })).toBeNull();
     expect(within(dialog).getByRole('button', { name: '安装指南' })).toBeInTheDocument();
+  });
+
+  function mountOrgSettings(
+    snapshot: Pick<OrgDomainSnapshot, 'status' | 'orgs'>,
+    refused = false,
+    device: AccountSnapshot['device'] = { status: 'ready' },
+  ) {
+    const joinByLink = vi.fn();
+    renderWithNotifications(<App capabilities={{
+      account: {
+        getAccountState: vi.fn(async () =>
+          snapshotOf({ status: 'authenticated', owner: 'alice@example.invalid' }, device)),
+      },
+      orgSource: {
+        initial: { ...UNWIRED_SNAPSHOT, ...snapshot },
+        createGateway: () => ({ ...createUnwiredGateway(), joinByLink }),
+        refusal: (method) => refused && method === 'joinByLink' ? { code: 'METHOD_NOT_FOUND' } : null,
+      },
+    }} initialPage="settings" />);
+    return joinByLink;
+  }
+
+  it('keeps personal setup for existing members', async () => {
+    mountOrgSettings({ status: 'ready', orgs: [{
+      id: 'group-acme', name: 'acme', kind: 'work', role: 'member', lifecycle: 'active',
+      ownerLabel: null, authorityDevice: null, deviceCount: null, parentId: null, tailnetId: null,
+    }] });
+    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '继续加入组织' })).toBeNull();
+  });
+
+  it.each(['error', 'loading', 'ready'] as const)('keeps personal setup if the list is %s and joining is not confirmed', async (status) => {
+    mountOrgSettings({ status, orgs: [] }, status === 'ready');
+    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '继续加入组织' })).toBeNull();
+  });
+
+  it('keeps the join step pending until device readiness is confirmed', async () => {
+    mountOrgSettings({ status: 'ready', orgs: [] }, false, { status: 'not-ready' });
+    const progress = await screen.findByRole('navigation', { name: '首次设置进度' });
+    expect(within(progress).getByText('加入组织').closest('li')).toHaveAttribute('data-status', 'pending');
+    expect(screen.queryByRole('button', { name: '继续加入组织' })).toBeNull();
+  });
+
+  it('opens an invitation without configuring an engine or submitting a link', async () => {
+    const user = userEvent.setup();
+    const joinByLink = mountOrgSettings({ status: 'ready', orgs: [] });
+    await user.click(await screen.findByRole('button', { name: '继续加入组织' }));
+    expect(await screen.findByLabelText('邀请码或邀请链接')).toBeInTheDocument();
+    expect(screen.queryByText('接入引擎')).toBeNull();
+    expect(joinByLink).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: '配置个人 AI' }));
+    expect(screen.getByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '返回上一步' }));
+    expect(screen.getByRole('button', { name: '继续加入组织' })).toBeEnabled();
   });
 
   it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready engine guidance', async () => {

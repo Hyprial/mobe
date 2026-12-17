@@ -309,6 +309,9 @@ function ShellBody({
     navigate(next);
   };
   const plusItems: MenuItem[] = [
+    ...(can('chat-new') ? [{ id: 'chat-new', label: '新对话', icon: 'chat-circle' as const, onSelect: go({ page: 'chat-new' }) }] : []),
+    ...(can('contacts') && (can('chat-new') || can('group-new') || can('agent-create'))
+      ? [{ id: 'contacts', label: '通讯录', icon: 'user' as const, onSelect: go({ page: 'contacts' }) }] : []),
     ...(can('agent-create') ? [{ id: 'agent-create', label: '创建 Agent', icon: 'robot' as const, onSelect: go({ page: 'agent-create' }) }] : []),
     ...(can('group-new') ? [{ id: 'group-new', label: '新建群聊', icon: 'users' as const, onSelect: go({ page: 'group-new' }) }] : []),
   ];

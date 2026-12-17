@@ -189,6 +189,7 @@ describe('ConnectedCollaborationGuide in AppShell', () => {
     const region = await screen.findByRole('region', { name: '协作引导' });
     await userEvent.click(within(region).getByRole('button', { name: '加入或创建组织' }));
     expect(await screen.findByRole('dialog', { name: '加入或创建组织' })).toBeInTheDocument();
+    expect(screen.getByLabelText('邀请码或邀请链接')).toBeInTheDocument();
     await userEvent.keyboard('{Escape}');
 
     const dots = region.querySelectorAll<HTMLButtonElement>('.first-guide-dot');

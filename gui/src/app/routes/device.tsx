@@ -70,6 +70,7 @@ import {
   type DeviceSectionLink,
 } from '../../features/settings';
 import type { GuiRoute, DeviceSection } from '../../state/routes';
+import { useOrgDomain } from '../../features/org';
 import { FirstUseSetupCard } from '../first-use';
 import { usePageAvailable } from '../page-availability';
 import { useTheme } from '../theme';
@@ -218,8 +219,13 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   const sub = model.section !== 'list';
   const canOpenProviderKeys = ctx.authenticated && ctx.ports !== undefined
     && hasDeviceRead(ctx.ports.device) && Boolean(ctx.ports.providers);
+  const org = useOrgDomain();
+  const canJoin = org.snapshot.status === 'ready' && org.snapshot.orgs?.length === 0
+    && org.refusal('joinByLink') === null;
   const onboarding = model.section === 'list' ? (
     <FirstUseSetupCard
+      key={owner}
+      onJoinOrg={canJoin ? () => ctx.shell.openPopover('org-join-dialog') : undefined}
       account={session.snapshot.account}
       device={session.snapshot.device}
       statusLoaded={session.statusLoaded}
