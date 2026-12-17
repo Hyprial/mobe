@@ -181,6 +181,11 @@ function useChatProjection({
   const identity = capabilities.chatSession?.actor;
   const trusted = typeof identity === 'string' && identity.length > 0;
   const refreshDirectory = useCallback(async () => { await controller?.refreshDirectory(); }, [controller]);
+  useEffect(() => {
+    if (capabilities.groupChatRead && controller?.getSnapshot().status === 'ready') {
+      void controller.refreshDirectory();
+    }
+  }, [controller, capabilities.groupChatRead, route.conversationId, route.targetUri, route.draftId, route.orgId]);
 
   const participant = identity?.startsWith('u.') ? state.participant ?? identity : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (

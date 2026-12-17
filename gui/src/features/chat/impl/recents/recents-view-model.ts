@@ -177,7 +177,8 @@ export function recentsViewModel(
 ): RecentsViewModel {
   if (!source) return { status: 'unavailable', rows: [], selectedId, error: null, now };
   const rows = recentRows(source, enrichment);
-  if (rows.length > 0) return { status: 'ready', rows, selectedId, error: null, now };
+  if (rows.length > 0) return { status: 'ready', rows, selectedId,
+    error: source.groupsUnknown ? '会话列表可能不完整' : null, now };
   if (source.status === 'loading') return { status: 'loading', rows, selectedId, error: null, now };
   if (source.status === 'error') return { status: 'error', rows, selectedId, error: source.error ?? null, now };
   return { status: source.groupsUnknown ? 'unconfirmed' : 'empty', rows, selectedId, error: null, now };

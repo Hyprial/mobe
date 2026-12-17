@@ -10,7 +10,7 @@
  * - They are jsdom evidence with hand-written ports. They do not prove a real daemon, the Contract Mock world or a
  *   browser; the phone route probe covers the shell in a browser.
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
 import {
   ChatView,
@@ -21,6 +21,7 @@ import {
   routeForTarget,
   selectionForRoute,
   useChatController,
+  useSharedConnectedChat,
 } from '../../../src/features/chat';
 import type { HistoryPage, MessageReadApi } from '../../../src/features/chat-channels';
 import type { GuiRoute } from '../../../src/state/routes';
@@ -209,6 +210,95 @@ describe('the chat page follows the route', () => {
     await screen.findByRole('list', { name: '消息' });
     rerender({});
     await waitFor(() => expect(screen.queryByRole('list', { name: '消息' })).toBeNull());
+  });
+});
+
+describe('returning to conversations after creating a group elsewhere', () => {
+  const head = { conversationId: GROUP, title: '同名群', memberCount: 3, lastMessageAtMs: 2000 };
+  const other = { ...head, conversationId: 'g.dddddddddddddddddddddddddd' };
+  type PageResult = Awaited<ReturnType<MessageReadApi['conversations']>>;
+
+  function directory() {
+    const base = world().capabilities;
+    const list = vi.fn(base.messageRead!.conversations);
+    const caps: GuiCapabilities = { ...base, messageRead: { ...base.messageRead!, conversations: list },
+      groupChatRead: { history: async () => ({ entries: [], nextCursor: null }) } };
+    const page = (groups = [head], recordAvailable = true, nextCursor: string | null = null): PageResult => ({
+      groups, recordAvailable, nextCursor,
+      entries: [{ documentId: DOCUMENT, conversationId: SEND_ID, peer: WORKER, lastMessageAtMs: 3000 }],
+    });
+    const onOpen = vi.fn();
+    function Route({ route }: { readonly route: ChatRouteRef }) {
+      return <ChatView {...useChatController({ capabilities: caps, route, navigate: onOpen })} />;
+    }
+    const tree = (route?: ChatRouteRef) => <GuiCapabilitiesProvider value={caps}>
+      <ConnectedRecents capabilities={caps} selectedId={route?.conversationId ?? null} onOpen={onOpen} />
+      {route && <Route route={route} />}
+    </GuiCapabilitiesProvider>;
+    return { caps, list, page, onOpen, tree };
+  }
+
+  it('shares the initial read, refreshes on a switch and on return, and keys even same-title groups by conversation', async () => {
+    const { tree, onOpen, list, page } = directory();
+    const view = render(tree({}));
+    const recent = within(await screen.findByRole('navigation', { name: '最近对话' }));
+    expect(list).toHaveBeenCalledTimes(1);
+    list.mockResolvedValueOnce(page([head], true, 'next')).mockResolvedValueOnce(page([head, other]));
+    view.rerender(tree({ conversationId: DOCUMENT }));
+    await waitFor(() => expect(recent.getAllByRole('button', { name: /同名群/ })).toHaveLength(2));
+    expect(list.mock.calls.slice(1)).toEqual([[undefined, ['direct', 'group']], ['next', ['direct', 'group']]]);
+    expect(onOpen).not.toHaveBeenCalled();
+    expect(await screen.findByText('你好 worker')).toBeVisible();
+    view.rerender(tree());
+    list.mockResolvedValueOnce(page([{ ...head, title: '外部新群' }]));
+    view.rerender(tree({}));
+    fireEvent.click(await recent.findByRole('button', { name: /外部新群/ }));
+    expect(onOpen.mock.calls).toEqual([[GROUP]]);
+  });
+
+  it.each(['failed', 'partial'])('keeps the list, selection and draft through a %s read, then allows a manual refresh', async kind => {
+    const { tree, list, caps, page, onOpen } = directory();
+    list.mockResolvedValueOnce(page());
+    const view = render(tree({}));
+    const recent = within(await screen.findByRole('navigation', { name: '最近对话' }));
+    const probe = renderHook(() => useSharedConnectedChat(caps));
+    const chat = probe.result.current!;
+    if (kind === 'failed') list.mockRejectedValueOnce(new Error('offline'));
+    else list.mockResolvedValueOnce(page([], false));
+    view.rerender(tree({ conversationId: DOCUMENT }));
+    await screen.findByText('你好 worker');
+    act(() => chat.setDraft(WORKER, '未发送文本'));
+    const retry = await recent.findByRole('button', { name: '重新读取会话列表' });
+    expect(recent.getByRole('button', { name: /同名群/ })).toBeVisible();
+    list.mockResolvedValueOnce(page([{ ...other, title: '最新群' }]));
+    fireEvent.click(retry);
+    expect(await recent.findByRole('button', { name: /最新群/ })).toBeVisible();
+    expect(recent.queryByRole('button', { name: '重新读取会话列表' })).toBeNull();
+    expect(recent.queryByRole('button', { name: /同名群/ })).toBeNull();
+    expect(chat.getSnapshot()).toMatchObject({ activeTargetId: WORKER, drafts: { [WORKER]: '未发送文本' } });
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it.each(['newer', 'generation', 'account'])('ignores a delayed read after a %s change', async kind => {
+    const { list, caps, page } = directory();
+    const probe = renderHook(value => useSharedConnectedChat(value), { initialProps: caps });
+    const chat = probe.result.current!;
+    await act(() => chat.start());
+    let release!: (reply: PageResult) => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const delayed = chat.refreshDirectory();
+    if (kind === 'newer') {
+      list.mockResolvedValueOnce(page([other]));
+      await act(() => chat.refreshDirectory());
+    } else {
+      probe.rerender({ ...caps, chatSession: { actor: kind === 'generation' ? OWNER : 'user:other', generation: 'two' } });
+      await act(() => probe.result.current!.start());
+    }
+    release(page());
+    await act(() => delayed);
+    expect(chat.getSnapshot().groups).toEqual(kind === 'newer' ? [other] : []);
+    expect(probe.result.current!.getSnapshot().groups).toEqual(kind === 'newer' ? [other] : []);
   });
 });
 

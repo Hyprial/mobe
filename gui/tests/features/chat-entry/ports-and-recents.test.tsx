@@ -8,6 +8,7 @@
 import { renderWithNotifications, expectUnavailableToast } from '../../support/notify-harness';
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { GuiCapabilitiesProvider, createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import { PageAvailabilityProvider } from '../../../src/app/page-availability';
 import type { MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import {
@@ -318,6 +319,31 @@ describe('home question', () => {
     type();
     return { navigate, send, chat: probe.result.current!, pick, view, rerender, capabilities };
   }
+
+  it('opens the existing group form without copying the question, picking a recipient or sending', async () => {
+    const list = vi.fn(async () => [personal]);
+    const { navigate, send, chat } = openQuestion(list);
+    await act(() => chat.start());
+    expect(screen.getByText(/个人 Agent.*工具权限/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '新建群聊' }));
+    expect(navigate.mock.calls).toEqual([[{ page: 'group-new' }]]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(list).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(chat.tabDrafts.ids(WORKER)).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    expect(screen.getByRole('textbox', { name: '发消息' })).toHaveValue('还书和买菜');
+  });
+
+  it('hides the group shortcut when the group form is unavailable', () => {
+    renderWithNotifications(<PageAvailabilityProvider hiddenPages={new Set(['group-new'])}>
+      <MobeCard connected navigate={vi.fn()} />
+    </PageAvailabilityProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '和 mobe 对话' }));
+    expect(screen.queryByRole('button', { name: '新建群聊' })).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '保留原问题' } });
+    expect(screen.getByRole('button', { name: '选择接收人' })).toBeEnabled();
+  });
 
   it.each([false, true])('stages a new draft for a chosen personal Agent only, prior chat %s', async (prior) => {
     const { navigate, send, chat, pick } = openQuestion(async () => [personal]);
