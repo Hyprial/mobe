@@ -120,6 +120,27 @@ def test_adapter_refuses_to_start_without_explicit_magpie_approval(monkeypatch):
             manager.start_tool_download(tool=tool, approve=approve)
 
 
+@pytest.mark.parametrize("asset", sorted(tools.RELEASES))
+def test_unconfirmed_release_is_manual_only_even_with_operator_approval(asset, tmp_path, monkeypatch):
+    system, arch = asset.split("-")
+    monkeypatch.setattr(tools, "platform", SimpleNamespace(system=lambda: system, machine=lambda: arch))
+    monkeypatch.setattr(tools, "resolve", lambda _: None)
+    monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
+    monkeypatch.setattr(tools, "download", lambda _: pytest.fail("download must not start"))
+    app = SimpleNamespace(device_tools=build_device_tools(Event()))
+    result = METHOD_REGISTRY.invoke(
+        app, "user.provider.tools.inspect", {"tool": "magpie"}, trusted_message_origin="ipc",
+    )
+    assert result["state"] == "missing" and result["automatic"] is False
+    with pytest.raises(DaemonRequestError) as refused:
+        METHOD_REGISTRY.invoke(
+            app, "user.provider.tools.install", {"tool": "magpie", "approve": True},
+            trusted_message_origin="ipc",
+        )
+    assert refused.value.code == ipc_errors.SERVICE_UNAVAILABLE
+    assert not list(tmp_path.iterdir())
+
+
 def test_release_pins_exactly_match_the_device_contract():
     contract = Path(__file__).resolve().parents[5] / "contract/identity/device-tools.md"
     rows = contract.read_text(encoding="utf-8").splitlines()

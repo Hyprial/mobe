@@ -23,14 +23,17 @@ function Guide({ tool }: { tool: Tool }) {
     : null;
 }
 
-function ToolRow({ tool, row, port, recheck }: { tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void }) {
+function ToolRow({ tool, row, port, recheck, checking }: {
+  tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean;
+}) {
   const [guide, setGuide] = useState(false);
   const text = !row || row.state === 'failed' ? '检测失败' : row.state === 'missing' ? '未安装'
     : `已安装 · ${row.version} · ${row.compatibility === 'unsupported' ? '版本不兼容' : row.compatibility === 'supported' ? '版本兼容' : '兼容性未验证'} · ${services[row.service]}`;
   return <div className="device-tools__row">
     <div><strong>{names[tool]}</strong><p>{text}</p></div>
     <div className="device-tools__actions">
-      {row?.state === 'missing' && row.automatic && tool === 'magpie' && <ToolInstall port={port} recheck={recheck} />}
+      {row?.state === 'missing' && row.automatic && tool === 'magpie' &&
+        <ToolInstall port={port} recheck={recheck} checking={checking} />}
       <Button variant="text" size="compact" onClick={() => setGuide(!guide)}>{guide ? '收起指引' : '查看安装指引'}</Button>
     </div>
     {guide && <div>
@@ -52,7 +55,7 @@ export function DeviceTools({ api, engine, method = 'api-key' }: {
   const [gateway, setGateway] = useState(false);
   const native = engine === 'agy' && !gateway;
   const required: Tool[] = native ? ['agy'] : engine ? ['magpie', engine] : tools;
-  const recheck = () => { setApproved(false); setRevision(n => n + 1); };
+  const recheck = () => { setChecking(true); setApproved(false); setRevision(n => n + 1); };
   useEffect(() => {
     if (!port) return;
     let stale = false;
@@ -77,7 +80,8 @@ export function DeviceTools({ api, engine, method = 'api-key' }: {
   if (!port) return null;
   const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
   const blocked = required.filter(t => !ready(t));
-  const render = (tool: Tool) => <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} />;
+  const render = (tool: Tool) =>
+    <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} />;
   const service = rows.magpie?.service;
   const needsStart = service !== 'running' && !approved;
   return <div className="device-tools">

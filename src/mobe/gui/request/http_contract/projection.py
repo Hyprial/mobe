@@ -268,14 +268,12 @@ def _component(prefix: str, name: str) -> str:
 def _operation(method: HttpMethod) -> dict[str, Any]:
     if method.mutates:
         description = (
-            "Writes are never retried. Budget expiry before dispatch returns 408 "
-            "(dispatch=not-dispatched). After dispatch, timeout, cancellation "
-            "or disconnect preserves dispatched or unknown and implies no rollback."
+            "Writes are never retried. After dispatch, a lost response leaves the "
+            "outcome unknown. Check state before writing again."
         )
     else:
         description = (
-            "After the budget check, perform one read. A retry is safe only "
-            "if the client saw no completed response."
+            "Unary read. A retry is safe only if the client saw no completed response."
         )
     caller = dict(_CALLER)
     if method.caller_mode != "none":

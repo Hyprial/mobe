@@ -90,7 +90,7 @@ function snapshotOf(account: AccountSnapshot['account'], device: AccountSnapshot
   return { account, device };
 }
 
-function setupTools(service: 'running' | 'stopped' = 'running') {
+function setupTools(service: 'running' | 'stopped' = 'running', automatic = true) {
   const list = vi.fn<ProviderAccountsApi['list']>().mockResolvedValue([]);
   const importKey = vi.fn(async () => undefined);
   const beginLogin = vi.fn(async () => ({
@@ -100,10 +100,10 @@ function setupTools(service: 'running' | 'stopped' = 'running') {
   const inspect = vi.fn(async ({ tool }: { tool: 'pi' | 'codex' | 'claude' | 'agy' | 'magpie' }) => ({
     tool, state: missing.has(tool) ? 'missing' as const : 'installed' as const,
     compatibility: 'supported' as const, platform: 'Linux/x86_64', version: missing.has(tool) ? '' : '1.3.0',
-    service: tool === 'magpie' ? service : 'on-demand' as const, automatic: tool === 'magpie',
+    service: tool === 'magpie' ? service : 'on-demand' as const, automatic: automatic && tool === 'magpie',
   }));
   const flow = { operationId: 'task', phase: 'downloading' as const, received: 50, total: 100, reason: '' as const };
-  const install = vi.fn(async () => flow);
+  const install = vi.fn<NonNullable<NonNullable<ProviderAccountsApi['tools']>['install']>>(async () => flow);
   const cancel = vi.fn(async () => ({ ...flow, phase: 'canceled' as const }));
   const operation = vi.fn(async () => flow);
   const providerApi: ProviderAccountsApi = {
@@ -125,7 +125,7 @@ function setupTools(service: 'running' | 'stopped' = 'running') {
       getAccountState: async () => snapshotOf({ status: 'authenticated', owner: 'alice' }, { status: 'ready' }),
     },
   });
-  return { user: userEvent.setup(), missing, inspect, install, cancel, importKey, beginLogin, list, navigate };
+  return { user: userEvent.setup(), missing, inspect, install, operation, cancel, importKey, beginLogin, list, navigate };
 }
 
 describe('device dependencies and first-use provider authorization', () => {
@@ -208,6 +208,58 @@ describe('device dependencies and first-use provider authorization', () => {
       expect(importKey).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps an unapproved asset on the manual guide and recheck path', async () => {
+    const { user, missing, install, list } = setupTools('running', false);
+    missing.add('magpie');
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    const guides = await screen.findAllByRole('button', { name: '查看安装指引' });
+    expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
+    await user.click(guides[0]);
+    expect(await screen.findByText(/将 magpie 加入/)).toBeVisible();
+    missing.delete('magpie');
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await waitFor(() => expect(screen.queryByText('未安装')).toBeNull());
+    expect(install).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it.each(['install', 'operation', 'cancel'])('rechecks after a lost %s receipt without replaying writes', async (lost) => {
+    const { user, missing, inspect, install, operation, cancel, list } = setupTools();
+    missing.add('magpie');
+    if (lost === 'install') install.mockRejectedValueOnce(new Error('lost'));
+    if (lost === 'cancel') cancel.mockRejectedValueOnce(new Error('lost'));
+    operation.mockRejectedValue(new Error('expired'));
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    const before = inspect.mock.calls.length;
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    if (lost === 'cancel') await user.click(await screen.findByRole('button', { name: '取消安装' }));
+    await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(before), { timeout: 3000 });
+    expect(operation).toHaveBeenCalledTimes(lost === 'install' ? 0 : 1);
+    if (lost !== 'install') expect(operation).toHaveBeenCalledWith({ operationId: 'task' });
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(cancel).toHaveBeenCalledTimes(lost === 'cancel' ? 1 : 0);
+    expect(list).not.toHaveBeenCalled();
+    expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
+  });
+
+  it('rechecks a failed installation before offering another approval when a tool appeared', async () => {
+    const { user, missing, inspect, install } = setupTools();
+    missing.add('magpie');
+    install.mockResolvedValueOnce({
+      phase: 'failed', reason: 'destination', operationId: 'task', received: 0, total: 0,
+    });
+    await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    const before = inspect.mock.calls.length;
+    missing.delete('magpie');
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(before));
+    expect(screen.queryByRole('button', { name: '重试安装' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
+    expect(install).toHaveBeenCalledOnce();
+  });
 
   it('requires approval and projects actual bytes and cancellation without starting a provider', async () => {
     const { user, missing, install, cancel, list } = setupTools();

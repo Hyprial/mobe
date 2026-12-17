@@ -26,6 +26,7 @@ RELEASES = {
     "darwin-amd64": (101592592, "1e32d6d63b7b4c9e51d9a795c6fa1022003fd6051df2cbc5cd006747c7bcb6a0"),
     "darwin-arm64": (94187810, "16953cb70de147bc2cd1efe085030fa049c536b8de0a20184dc64404660db5a5"),
 }
+APPROVED_DOWNLOADS: frozenset[tuple[str, str, str]] = frozenset()
 TERMINAL = ("installed", "failed", "canceled")
 
 
@@ -33,13 +34,13 @@ def release():
     arch = platform.machine().lower()
     cpu = {"x86_64": "amd64", "aarch64": "arm64"}.get(arch, arch)
     asset = platform.system().lower() + "-" + cpu
-    if asset in RELEASES:
+    if asset in RELEASES and (VERSION, asset, RELEASES[asset][1]) in APPROVED_DOWNLOADS:
         return asset, *RELEASES[asset]
     return None
 
 
 def destination():
-    if release() is None or current_uid() == 0:
+    if current_uid() == 0:
         return None
     home = Path.home()
     folder = home / ".local" / "bin"
@@ -91,7 +92,8 @@ def inspect(tool):
     try:
         executable = resolve(tool)
         if executable is None:
-            return {**row, "state": "missing", "automatic": tool == "magpie" and destination() is not None}
+            automatic = tool == "magpie" and release() is not None and destination() is not None
+            return {**row, "state": "missing", "automatic": automatic}
         output = read(executable, "--version")
         match = re.search(r"(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,6})(?![\d.-])", output)
         if match:
@@ -119,7 +121,8 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def download(asset):
-    if asset not in RELEASES:
+    build = release()
+    if not build or build[0] != asset:
         raise ValueError
     url = f"https://github.com/yetone/magpie-releases/releases/download/v{VERSION}/magpie-cli-{asset}"
     return urllib.request.build_opener(ReleaseRedirect()).open(url, timeout=10)
@@ -215,7 +218,7 @@ class DeviceToolManager:
         if approve is not True or tool != "magpie":
             raise ModelProviderError("tool_approval_required")
         with self._lock:
-            if self._shutdown.is_set():
+            if self._shutdown.is_set() or release() is None:
                 raise ModelProviderError("tool_download_unavailable")
             if self._current is None or self._current.snapshot()["phase"] in TERMINAL:
                 job = Install(self._shutdown)
