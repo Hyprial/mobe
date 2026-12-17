@@ -209,6 +209,31 @@ def _switch_track(executable: Path, root: Path, env: dict[str, str], track: str)
         raise AssertionError(f"failed to switch updateTrack to {track}: {result}")
 
 
+def assert_digest_refused(
+    executable: Path, environment: dict[str, str], receipt_path: Path, *flags: str,
+) -> None:
+    before = receipt_path.read_bytes()
+    installed = version(executable, environment)
+    tampered = subprocess.run(
+        [str(executable), "daemon", "upgrade", *flags, "--json"],
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=120,
+        check=False,
+    )
+    if tampered.returncode == 0:
+        raise AssertionError(f"SHA-256 mismatch did not fail: {tampered.stdout}")
+    payload = json.loads(tampered.stdout.strip().splitlines()[-1])
+    if (
+        payload.get("code") != "UPGRADE_CHECK_FAILED"
+        or "SHA-256 mismatch" not in str(payload.get("error"))
+    ):
+        raise AssertionError(f"SHA-256 mismatch failed wrong: {tampered.stdout}")
+    if receipt_path.read_bytes() != before or version(executable, environment) != installed:
+        raise AssertionError("digest refusal changed the installation or receipt")
+
+
 def main() -> int:
     tools = check_install_prerequisites()
     uv = tools["uv"]
@@ -307,6 +332,8 @@ def main() -> int:
 
                 assert_retired_flags_refused(executable, environment)
 
+                channel.publish(DEFAULT_TRACK, upgraded_path, digest_override="0" * 64)
+                assert_digest_refused(executable, environment, receipt_path)
                 channel.publish(DEFAULT_TRACK, upgraded_path)
                 upgrade = json.loads(
                     run(executable, "daemon", "upgrade", "--json", env=environment)
@@ -370,22 +397,18 @@ def main() -> int:
                     raise AssertionError("declined downgrade changed installed version")
 
                 channel.publish(DOWNGRADE_TRACK, upgraded_path, digest_override="0" * 64)
-                tampered = subprocess.run(
-                    [str(executable), "daemon", "upgrade", "--json"],
-                    env=environment,
-                    text=True,
-                    capture_output=True,
-                    timeout=120,
-                    check=False,
+                before = receipt_path.read_bytes()
+                same_version = json.loads(
+                    run(executable, "daemon", "upgrade", "--json", env=environment)
                 )
-                if tampered.returncode == 0:
-                    raise AssertionError(f"SHA-256 mismatch did not fail: {tampered.stdout}")
-                tampered_payload = json.loads(tampered.stdout.strip().splitlines()[-1])
                 if (
-                    tampered_payload.get("code") != "UPGRADE_CHECK_FAILED"
-                    or "SHA-256 mismatch" not in str(tampered_payload.get("error"))
+                    same_version.get("upgraded") is not False
+                    or same_version.get("resolvedVersion") != UPGRADED_VERSION
+                    or same_version.get("resolvedSha256") != "0" * 64
+                    or receipt_path.read_bytes() != before
                 ):
-                    raise AssertionError(f"SHA-256 mismatch failed wrong: {tampered.stdout}")
+                    raise AssertionError(f"same version changed the install: {same_version}")
+                assert_digest_refused(executable, environment, receipt_path, "--force")
                 assert_install_receipt(
                     receipt_path,
                     track=DOWNGRADE_TRACK,

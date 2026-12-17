@@ -198,7 +198,7 @@ def test_a_nameless_record_cannot_be_offset_by_expected_failures(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = args.ledger_root / f"wave-{wave_number}-run-{run_number}"
         ledger.mkdir(parents=True)
@@ -213,7 +213,7 @@ def test_a_nameless_record_cannot_be_offset_by_expected_failures(
             ],
         )
         write_xml(junit, NAMED_PASS, REAL_FAILURE, *([NAMELESS] * nameless))
-        return 1, junit, ledger, None, []
+        return 1, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -245,11 +245,11 @@ def test_the_summary_names_the_nameless_record_that_turns_a_passing_run_red(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(args.ledger_root / f"wave-{wave_number}-run-{run_number}", ("tests/a.py::test_ok",))
         write_xml(junit, NAMED_PASS, NAMELESS)
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -295,7 +295,7 @@ def test_nameless_records_do_not_stop_the_later_waves(tmp_path: Path, monkeypatc
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         started.append((wave_number, run_number, list(files)))
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(
@@ -308,9 +308,9 @@ def test_nameless_records_do_not_stop_the_later_waves(tmp_path: Path, monkeypatc
                 ledger / "interceptor-hits.jsonl",
                 [{"pid": 4242, "sig": 0, "nodeid": "tests/a.py::test_ok"}],
             )
-            return 3, junit, ledger, None, []
+            return 3, junit, ledger, None, [], None
         write_xml(junit, f'<testcase classname="tests.{"abc"[wave_number - 1]}" name="test_ok" time="0.010" />')
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -341,7 +341,7 @@ def test_a_real_duplicate_keeps_the_later_waves_running_and_the_leg_red(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         started.append((wave_number, run_number, list(files)))
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(
@@ -350,9 +350,9 @@ def test_a_real_duplicate_keeps_the_later_waves_running_and_the_leg_red(
         )
         if wave_number == 1:
             write_xml(junit, DUP_CASE, DUP_CASE)
-            return 0, junit, ledger, None, []
+            return 0, junit, ledger, None, [], None
         write_xml(junit, f'<testcase classname="tests.{"abc"[wave_number - 1]}" name="test_ok" time="0.010" />')
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -391,7 +391,7 @@ def test_union_duplicate_does_not_hide_a_run_time_duplicate(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         started.append((wave_number, run_number))
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = args.ledger_root / f"wave-{wave_number}-run-{run_number}"
@@ -402,10 +402,10 @@ def test_union_duplicate_does_not_hide_a_run_time_duplicate(
                 ledger / "gw0.jsonl",
                 [{"event": "collect", "collected": 0, "errors": [{"nodeid": "tests/a.py", "summary": "bad import"}]}],
             )
-            return 1, junit, ledger, None, []
+            return 1, junit, ledger, None, [], None
         write_xml(junit, RUN_TIME_DUP_CASE, RUN_TIME_DUP_CASE)
         write_ledger(ledger)
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -433,12 +433,12 @@ def test_union_read_failure_leaves_the_leg_hard_red(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         started.append((wave_number, run_number))
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(args.ledger_root / f"wave-{wave_number}-run-{run_number}")
         write_xml(junit, COLLECTION_ERROR + '<testcase classname="tests.b" name="test_ok" time="0.010" />')
-        return 1, junit, ledger, None, []
+        return 1, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -465,7 +465,7 @@ def test_union_read_failure_on_passing_waves_sets_the_status(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(
             args.ledger_root / f"wave-{wave_number}-run-{run_number}",
@@ -473,7 +473,7 @@ def test_union_read_failure_on_passing_waves_sets_the_status(
         )
         own = f'<testcase classname="tests.{"ab"[wave_number - 1]}" name="test_ok" time="0.010" />'
         write_xml(junit, outside, own)
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     monkeypatch.setattr(run_waves_module, "_run_one", fake_run_one)
     monkeypatch.setattr(run_waves_module, "_self_check", lambda: {"passed": True})
@@ -499,11 +499,11 @@ def test_union_read_error_that_is_no_duplicate_is_raised(
     def fake_run_one(
         *, files: list[str], deselect: list[str], args: argparse.Namespace, run_number: int,
         wave_number: int, wave_deadline: float, job_deadline: float, root: Path,
-    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]]]:
+    ) -> tuple[int, Path, Path, str | None, list[dict[str, Any]], dict[str, str] | None]:
         junit = args.results / f"shard-0-wave-{wave_number}-run-{run_number}.xml"
         ledger = write_ledger(args.ledger_root / f"wave-{wave_number}-run-{run_number}", ("tests/a.py::test_ok",))
         write_xml(junit, NAMED_PASS)
-        return 0, junit, ledger, None, []
+        return 0, junit, ledger, None, [], None
 
     def raising_read_junit(*args: Any, **kwargs: Any) -> Any:
         raise ValueError("not-a-duplicate: boom")

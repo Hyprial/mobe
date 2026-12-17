@@ -9711,6 +9711,24 @@
         },
         {
           "opts": [
+            "--verify-account"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Verify the signed-in account and device before joining, including an existing member's new device.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
             "--json"
           ],
           "secondaryOpts": [],
@@ -9749,7 +9767,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "The invite link — mobe:// deep link, bare token or 'v3.<payload>' — or '-' to read it from stdin (keeps the secret out of the shell history).",
+          "help": "The invite link — mobe:// deep link, bare token or 'v3.<payload>' / 'v4.<payload>' — or '-' to read it from stdin (keeps the secret out of the shell history).",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -10859,6 +10877,24 @@
           "nargs": 1,
           "metavar": null,
           "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--verify-account"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": true,
+          "multiple": false,
+          "hidden": false,
+          "type": "boolean",
+          "help": "Verify the signed-in account and device before joining, including an existing member's new device.",
+          "nargs": 1,
+          "metavar": null,
+          "default": false,
           "choices": [],
           "min": null,
           "max": null

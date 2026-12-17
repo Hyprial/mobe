@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 from mobe.core.edge.adapters.harness import pi
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from mobe.kernel import HarnessLaunchSpec
+from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 
 
 @pytest.fixture
@@ -93,9 +95,14 @@ def test_terminal_rejects_duplicate_selection_sources(launch_inputs, field, opti
 def test_terminal_approval_recovery_preserves_original_model_options(launch_inputs):
     spec, kwargs = launch_inputs
     kwargs['mode'] = 'resume'
+    kwargs['cwd'] /= 'workspace with spaces'
     with pytest.raises(ValueError) as caught:
         prepare_pi_terminal(replace(spec, model_provider='openai', args=('--model=chosen',)), **kwargs)
-    assert f'--cwd {kwargs["cwd"]} --provider openai --resume local:pi -- --approve --model=chosen' in str(caught.value)
+    _, command, _ = str(caught.value).split('`')
+    assert shlex.split(command) == [
+        'mobe', 'agent', 'start', 'pi', '--name', 'worker', '--cwd', str(kwargs['cwd']),
+        '--provider', 'openai', '--resume', 'local:pi', '--', '--approve', '--model=chosen',
+    ]
 
 
 def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
@@ -149,8 +156,11 @@ def test_installed_pi_resume_requires_one_exact_session(launch_inputs, history, 
         transcript = launch.session_root / f'{i}_{session_id}.jsonl'
         transcript.write_text(json.dumps(record) + '\n')
     previous = {path.name: path.read_bytes() for path in launch.session_root.glob('*.jsonl')}
-    result = subprocess.run(launch.argv, env={**launch.environment, 'PATH': str(Path(NODE).parent)},
-                            cwd=kwargs['cwd'], stdin=subprocess.DEVNULL, capture_output=True,
-                            text=True, timeout=10, check=False)
+    environment = node_environment(kwargs['context'].roots.agent_home, {
+        **launch.environment, 'PATH': str(Path(NODE).parent),
+    })
+    result = subprocess.run(launch.argv, env=environment, cwd=kwargs['cwd'],
+                            stdin=subprocess.DEVNULL, capture_output=True,
+                            encoding='utf-8', timeout=10, check=False)
     assert result.returncode != 0 and f'{error}: local.pi' in result.stderr
     assert {path.name: path.read_bytes() for path in launch.session_root.glob('*.jsonl')} == previous

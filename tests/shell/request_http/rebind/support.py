@@ -14,6 +14,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from typing import Any
 import urllib.error
@@ -34,6 +35,7 @@ from mobe.gui.request.request_http.config import (
     RequestHttpConfig,
     _budgets,
 )
+from mobe.gui.request.request_http.server import RequestHttpServer
 
 OWNER = "rebind-owner@example.test"
 OTHER = "rebind-other@example.test"
@@ -195,6 +197,16 @@ def install_daemon(monkeypatch, tmp_path: Path, **kwargs: Any) -> PhaseDaemon:
 
 def new_host(tmp_path: Path) -> GuiRuntimeHost:
     return GuiRuntimeHost(tmp_path / "home")
+
+
+def after_rebind_tick(server: RequestHttpServer) -> float:
+    """Give a post-rebind request a timestamp strictly after the admission fence."""
+    cutoff = server._binding.admit_after
+    deadline = time.perf_counter() + 0.1
+    while (started := time.monotonic()) <= cutoff:
+        assert time.perf_counter() < deadline, "monotonic clock did not advance past rebind"
+        time.sleep(0.001)
+    return started
 
 
 def call(endpoint: str, token: str | None, method: str, path: str, body: dict | None = None) -> tuple[int, dict[str, Any]]:

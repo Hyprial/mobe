@@ -15,7 +15,8 @@ import secrets
 import sqlite3
 import stat
 from collections import Counter
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field as dataclass_field
 from math import log2
 from pathlib import Path
@@ -28,6 +29,8 @@ from mobe.kernel import (
     PrivateAccessUnsupported,
     harden_private_path,
     private_metadata_violation,
+    read_private_file,
+    write_private_file_atomic,
 )
 
 _SCHEMA = """
@@ -272,7 +275,7 @@ class AgentSecretStore:
             via=via,
             at_ms=at_ms,
         )
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             connection.execute(
                 """
                 INSERT INTO secrets(service, field, value, fingerprint, updated_at_ms)
@@ -317,7 +320,7 @@ class AgentSecretStore:
             via=via,
             at_ms=at_ms,
         )
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             cursor = connection.execute(
                 """
                 UPDATE secrets
@@ -360,7 +363,7 @@ class AgentSecretStore:
             via=via,
             at_ms=at_ms,
         )
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             if field is None:
                 rows = connection.execute(
                     """
@@ -423,7 +426,7 @@ class AgentSecretStore:
         )
         if not isinstance(result, str) or not result:
             raise ValueError("secret event result must not be blank")
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             fingerprint = None
             if action == "revoke_remote" and field is not None:
                 row = connection.execute(
@@ -458,7 +461,7 @@ class AgentSecretStore:
     def get(self, service: str, field: str) -> StoredSecret | None:
         """Read one current table row; event history never hides it."""
 
-        with closing(self._connect()) as connection:
+        with self._connect() as connection:
             row = connection.execute(
                 """
                 SELECT service, field, value, fingerprint, updated_at_ms
@@ -471,7 +474,7 @@ class AgentSecretStore:
     def list(self, *, service: str | None = None) -> tuple[StoredSecret, ...]:
         """Read current rows in stable key order."""
 
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             if service is None:
                 rows = connection.execute(
                     """
@@ -492,7 +495,7 @@ class AgentSecretStore:
     def history(self, *, service: str | None = None) -> tuple[SecretEvent, ...]:
         """Read append-only event rows in sequence order."""
 
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             if service is None:
                 rows = connection.execute(
                     "SELECT * FROM secret_events ORDER BY seq"
@@ -522,7 +525,7 @@ class AgentSecretStore:
             if created:
                 harden_private_path(self.path, mode=0o600)
             self._require_private_database()
-            with self._connect(initialize=False) as connection:
+            with self._connect(initialize=False) as connection, connection:
                 connection.executescript(_SCHEMA)
         except PrivateAccessUnsupported:
             raise ValueError("private access is unsupported for secrets.sqlite") from None
@@ -534,7 +537,7 @@ class AgentSecretStore:
                 via="daemon",
                 at_ms=0,
             )
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             established = self._hmac_key_event(connection)
         key = self._read_hmac_key()
         if established is not None:
@@ -579,17 +582,7 @@ class AgentSecretStore:
 
     def _read_hmac_key(self) -> bytes:
         try:
-            metadata = self.key_path.lstat()
-            if stat.S_ISLNK(metadata.st_mode) or not stat.S_ISREG(metadata.st_mode):
-                raise FingerprintUnavailable()
-            violation = private_metadata_violation(
-                self.key_path, metadata, mode=0o600
-            )
-            if violation is not None:
-                raise FingerprintUnavailable()
-            key = self.key_path.read_bytes()
-        except FingerprintUnavailable:
-            raise
+            key, _ = read_private_file(self.key_path, max_bytes=_HMAC_KEY_BYTES)
         except (OSError, PrivateAccessUnsupported):
             raise FingerprintUnavailable() from None
         if len(key) != _HMAC_KEY_BYTES:
@@ -605,7 +598,7 @@ class AgentSecretStore:
     ) -> bytes:
         """Create or adopt K and append its one durable lifecycle event."""
 
-        with self._connect() as connection:
+        with self._connect() as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             established = self._hmac_key_event(connection)
             if established is not None:
@@ -664,53 +657,25 @@ class AgentSecretStore:
 
     def _create_hmac_key(self) -> bytes:
         key = secrets.token_bytes(_HMAC_KEY_BYTES)
-        descriptor: int | None = None
-        created = False
         try:
-            descriptor = os.open(
-                self.key_path,
-                os.O_WRONLY
-                | os.O_CREAT
-                | os.O_EXCL
-                | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
-            created = True
-            written = 0
-            while written < len(key):
-                written += os.write(descriptor, key[written:])
-            os.fsync(descriptor)
+            write_private_file_atomic(self.key_path, key, exclusive=True, create_parent=False)
         except FileExistsError:
             return self._read_hmac_key()
-        except OSError:
-            if created:
-                try:
-                    self.key_path.unlink()
-                except OSError:
-                    pass
+        except (OSError, PrivateAccessUnsupported):
             raise FingerprintUnavailable() from None
-        finally:
-            if descriptor is not None:
-                os.close(descriptor)
-        try:
-            harden_private_path(self.key_path, mode=0o600)
-            return self._read_hmac_key()
-        except (OSError, PrivateAccessUnsupported, FingerprintUnavailable):
-            try:
-                self.key_path.unlink()
-            except OSError:
-                pass
-            raise FingerprintUnavailable() from None
+        return self._read_hmac_key()
 
-    def _connect(self, *, initialize: bool = True) -> sqlite3.Connection:
+    @contextmanager
+    def _connect(self, *, initialize: bool = True) -> Iterator[sqlite3.Connection]:
+        """Own the connection through setup and use. Callers control transactions."""
         if initialize:
             self._require_private_home()
             self._require_private_database()
-        if self._read_only:
-            return sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=5.0)
-        connection = sqlite3.connect(self.path, timeout=5.0)
-        connection.execute("PRAGMA secure_delete = ON")
-        return connection
+        database = self.path.as_uri() + "?mode=ro" if self._read_only else self.path
+        with closing(sqlite3.connect(database, uri=self._read_only, timeout=5.0)) as connection:
+            if not self._read_only:
+                connection.execute("PRAGMA secure_delete = ON")
+            yield connection
 
     def _require_private_home(self) -> None:
         try:

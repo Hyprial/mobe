@@ -61,8 +61,8 @@ FLOWS = (
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "shell/settings.acceptance.mjs")),
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "agents/lark-unbind.acceptance.mjs")),
     ), "provider 真实 Magpie 联调未包含，单独 BLOCKED"),
-    Flow("ACC-6", "declared-only 页面不可用（全部 19 项）", "BLOCKED", "ACC-6-feed 验收动态和 3 项通知不可用能力，其余 16 项由 GUI15 验收"),
-    Flow("ACC-6-feed", "动态全流程和 3 项通知不可用能力", "RUNNABLE", "", (
+    Flow("ACC-6", "通知和暂不可用能力（共 19 项）", "BLOCKED", "ACC-6-feed 验收动态和 3 项通知能力，其余 16 项由 GUI15 验收"),
+    Flow("ACC-6-feed", "动态全流程和 3 项通知能力", "RUNNABLE", "", (
         ("node", "--test", "--test-concurrency=1", str(ACCEPTANCE / "feed/feed-unavailable.acceptance.mjs")),
     )),
 )
@@ -71,14 +71,14 @@ FLOWS = (
 def unavailable_flow(root: Path, registered: tuple[Flow, ...]) -> Flow:
     feed = next((flow for flow in registered if flow.ident == "ACC-6-feed"), None)
     if feed and feed.commands and all((root / cmd[-1]).is_file() for cmd in feed.commands):
-        feed = replace(feed, observation="3 declared-only IPC refusals")
+        feed = replace(feed, observation="3 live notification methods")
     else:
-        feed = Flow("ACC-6-feed", "动态全流程和 3 项通知不可用能力", "BLOCKED", "等待 GUI14 合入 ACC-6-feed 验收入口")
+        feed = Flow("ACC-6-feed", "动态全流程和 3 项通知能力", "BLOCKED", "等待 GUI14 合入 ACC-6-feed 验收入口")
     path = ACCEPTANCE / "shell/remaining-unavailable.acceptance.mjs"
     remaining = Flow("ACC-6-remaining", "账号、设备、Agent 与会话 16 项不可用能力", "RUNNABLE", "", (
         ("node", "--test", "--test-concurrency=1", str(path)),
     ), observation="PASS ACC-6 remaining: 16 declared-only")
-    return Flow("ACC-6", "全部 19 项 declared-only 能力", feed.state, feed.reason, parts=(feed, remaining))
+    return Flow("ACC-6", "通知和暂不可用能力（共 19 项）", feed.state, feed.reason, parts=(feed, remaining))
 
 
 def top_level_flows() -> Iterator[Flow]:

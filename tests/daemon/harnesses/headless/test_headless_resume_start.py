@@ -30,13 +30,13 @@ from mobe.core.domain.cells.kinds.agent.runtime.context import (
     resolve_agent_runtime_context,
 )
 from mobe.core.app.application import DaemonRequestError
-from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.engine.transfer.archive.session_files import (
     claude_project_dir_name,
     pi_session_dir_name,
 )
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
+from tests.support.runtime._owned_applications import close_application
 
 NODE = "server"
 CWD = "/work"
@@ -46,8 +46,8 @@ CWD = "/work"
 def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """The transfer tests' application: real runtime + desired state, stub launcher.
 
-    A claude start through the funnel composes the cell runtime to seed the member's
-    launch rules (I6-5a), so teardown closes it and the OrgFS runtime too.
+    The synchronous lifecycle stub owns no drainable task. Detach it before
+    closing the real application, its actor engines and the home lease.
     """
 
     apps = []
@@ -66,11 +66,8 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "state").mkdir()
     yield factory
     for app in apps:
-        close_cell_runtime(app)
-        if app._orgfs_runtime is not None:
-            app._orgfs_runtime.close()
-            app._orgfs_runtime = None
-        app.agents.close()
+        app._lifecycle_manager = None
+        close_application(app)
 
 
 @pytest.fixture

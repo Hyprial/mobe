@@ -49,6 +49,7 @@ import {
   AgentPanelView,
   DeleteAgentDialog,
   createAgentPorts,
+  readTrialEntry,
   useAgentEditController,
   useAgentPanelController,
   type AgentEditControllerInput,
@@ -136,7 +137,7 @@ function AgentEditPage({ ctx, route }: { readonly ctx: Ctx; readonly route: Agen
     const active = () => epoch.current === turn;
     setOpeningTrial(true);
     try {
-      const targetUri = await prepareTrialChat(chat, agentId, active);
+      const targetUri = await prepareTrialChat(chat, agentId, active, () => readTrialEntry(shared.ports, agentId));
       if (!active()) return;
       if (targetUri) ref.current.navigate({ page: 'chat', targetUri });
       else unavailable('试聊');

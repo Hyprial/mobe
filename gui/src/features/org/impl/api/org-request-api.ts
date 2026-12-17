@@ -14,7 +14,7 @@
  *   `tailnetInitialized` / `published` / `devicePublished` / `existed`。隔离创建的
  *   两个发布标志为 null，表示未尝试发布，不能补成 true 或丢失。create 不返回 role/state/机器数：它们留 null/unknown，
  *   由随后的 org.list 刷新补齐，不按 “刚创建” 猜成 owner/active。
- * - `org.invite` 只传 `{ org }`。`command` 映射为 `joinCommand`，`expiresAt` 映射为本地 hh:mm。
+ * - `org.invite` 仅在核验账号时附加 `verifyAccount`。`command` 映射为 `joinCommand`，`expiresAt` 映射为本地 hh:mm。
  *   `deepLink` / `invite` 只做形状校验，已退场的短链接在过渡视图类型中保持 null。
  * - `org.join` 映射为 `OrgJoinOutcome`：`connect-inviter`/`join-org`/
  *   `register-device`/`connect-members` 依次映射到现有 `JoinStep`；未声明的 kind
@@ -171,7 +171,7 @@ export interface OrgRequestApi {
   fetchContext(options?: OrgFetchOptions): Promise<OrgContextSyncResult>;
   createOrg(name: string, spaceId: string, parent?: string): Promise<OrgCreateOutcome>;
   renameOrg(spaceId: string, name: string): Promise<{ readonly spaceId: string; readonly name: string }>;
-  invite(org: string): Promise<InviteResult>;
+  invite(org: string, verifyAccount?: boolean): Promise<InviteResult>;
   address(org: string): Promise<OrgAddressView>;
   join(link: string): Promise<OrgJoinOutcome>;
   requestJoin(address: string): Promise<OrgJoinOutcome>;
@@ -731,8 +731,17 @@ export function createOrgRequestApi(client: OrgRequestClient): OrgRequestApi {
       if (!isOrgSpaceId(spaceId)) throw bad('spaceId');
       return checkRename(await client.org.rename({ spaceId, name }), spaceId);
     },
-    async invite(org) {
-      return checkInvite(await client.org.invite({ org }));
+    async invite(org, verifyAccount = false) {
+      const result = await client.org.invite(verifyAccount ? { org, verifyAccount } : { org });
+      const receipt = checkInvite(result);
+      if (verifyAccount) {
+        const prefix = 'mobe-invite:v4:';
+        const payload = result.invite.slice(prefix.length);
+        if (!result.invite.startsWith(prefix) || !payload || result.org !== org ||
+            result.link !== result.deepLink || result.link !== `mobe://join#v4.${payload}` ||
+            result.command !== `mobe org join '${result.link}'`) throw bad('invite');
+      }
+      return receipt;
     },
     async address(org) {
       return checkAddress(await client.org.address({ org }), org);

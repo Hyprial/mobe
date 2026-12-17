@@ -13,8 +13,8 @@ Five findings from the 460e421c review (mobe-developer, 2026-09-15):
   endpoints plus ``restartRequired``.
 * **A** -- the first-start race now has its Go wire shape: the sidecar's
   first ``up`` answers ``CONTROL_UNREACHABLE`` "Running status is incomplete"
-  and dies; the relaunch is ready. Plus a real SIGKILL cell whose post
-  recovery ticks are silent.
+  and dies; the relaunch is ready. Post-recovery ticks are also silent after
+  externally terminating a real child.
 * **C** -- an exit landing between the controller handshake and the backend
   install used to get the dead child installed as ``running``. The exit
   callback now carries its incarnation's identity.
@@ -30,8 +30,6 @@ from __future__ import annotations
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
 import json
-import os
-import signal
 import sys
 import time
 from pathlib import Path
@@ -44,18 +42,13 @@ from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.services.forwarding import ForwardingSidecarSupervisor
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
-from mobe.core.edge.services.forwarding.slots import slot_endpoints
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.daemon.forwarding.launch_home import direct_sidecar_home
+from tests.support.windows_suite.host import pid_alive
 
 FIXTURE = Path(__file__).resolve().parents[4] / 'tests/fixtures/network/fake_forwarding_sidecar.py'
 _POLICY = DEFAULT_POLICIES[PROCESS_LIFECYCLE]
 
-
-def _slot_set(tmp_path: Path) -> list[str]:
-    """The fixed 2-slot connect set the forwarding half dials."""
-
-    return list(slot_endpoints(tmp_path / "home", 2))
 
 #: The org-directory view the daemon-side tests pin: two members, self excluded.
 DIRECTORY = {
@@ -202,18 +195,25 @@ def _wait_recovery(
     raise AssertionError("forwarding never reported a recovered start")
 
 
+def _terminate_sidecar(app: DaemonApplication) -> int:
+    pid = app._forwarding_status_json()["pid"]
+    assert isinstance(pid, int)
+    process = app._forwarding_supervisor.endpoints()._controller._controller._process
+    assert process.pid == pid and process.poll() is None
+    process.kill()
+    return pid
+
+
 # -- B: wedged child -------------------------------------------------------
 
 
 def test_wedged_status_channel_degrades_once_then_relaunches_within_budget(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     app = _app(tmp_path, monkeypatch, extra_env={"FAKE_FORWARD_STATUS_BROKEN": "1"})
     events = _watch(app, monkeypatch)
     try:
-        # A wedged status channel logs the fault but does not empty the
-        # connect set: the fixed slot set is returned regardless (design §5).
-        assert app._discover_peer_endpoints() == tuple(_slot_set(tmp_path))
+        assert app._discover_peer_endpoints() == forwarding_slots.running
 
         def failed_events() -> list[str]:
             return [
@@ -273,47 +273,43 @@ def test_wedged_child_that_recovers_reports_recovery_once(
     supervisor.close()
 
 
-# -- D: effective vs dialed ------------------------------------------------
-#
-# The legacy per-peer-loopback-port churn across relaunch (ports change ->
-# restartRequired) cannot happen with the fixed slot pool: the connect set
-# is derived from the home and is identical across relaunch and first-start
-# failure.  That invariance is pinned by the supervisor's real-relaunch test
-# (tests/daemon/forwarding/supervisor, which asserts the same slot set before
-# and after a SIGKILL) and by the slots suite's restart test; the three
-# old-path tests that lived here (ports-stable, ports-changed, first-start
-# dialed-empty-gap) are removed with their premise.
-
-
 def test_sigkill_relaunch_keeps_the_fixed_slot_set_dialed(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
-    """The slot invariant: a relaunch never changes the connect set, so
-    ``restartRequired`` stays False and ``dialed`` never drifts."""
+    """Relaunch preserves Unix paths and successfully reclaims requested TCP ports."""
 
     app = _app(tmp_path, monkeypatch)
     events = _watch(app, monkeypatch)
     _pin_directory(app, monkeypatch)
     try:
-        assert app._discover_peer_endpoints() == tuple(_slot_set(tmp_path))
-        pid = app._forwarding_status_json()["pid"]
-        assert isinstance(pid, int)
-        os.kill(pid, signal.SIGKILL)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        pid = _terminate_sidecar(app)
         _wait_recovery(events)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
         status = app._forwarding_status_json()
         assert status["state"] == "running"
-        assert status["endpoints"] == _slot_set(tmp_path)
-        assert status["dialed"] == _slot_set(tmp_path)
+        replacement = status["pid"]
+        assert isinstance(replacement, int) and replacement != pid
+        assert not pid_alive(pid)
+        assert status["endpoints"] == list(forwarding_slots.running)
+        assert status["dialed"] == list(forwarding_slots.running)
         assert status["restartRequired"] is False
     finally:
         app._close()
+    assert not pid_alive(replacement)
+    receipt = (tmp_path / "receipt.jsonl").read_text(encoding="utf-8")
+    up_commands = [command for line in receipt.splitlines() if (command := json.loads(line))["op"] == "up"]
+    assert len(up_commands) == 2
+    if forwarding_slots.initial_tcp_specs:
+        assert up_commands[0]["slots"] == list(forwarding_slots.initial_tcp_specs)
+        assert up_commands[1]["slots"] == list(forwarding_slots.resolved_tcp_specs)
 
 
 # -- A: Go wire shapes ------------------------------------------------------
 
 
 def test_go_shaped_first_up_error_is_start_failed_then_recovers(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     marker = tmp_path / "first-up-error"
     app = _app(
@@ -323,9 +319,7 @@ def test_go_shaped_first_up_error_is_start_failed_then_recovers(
     )
     events = _watch(app, monkeypatch)
     try:
-        # The first up errors and the child dies; the connect set is still
-        # the derivable fixed slot set, never empty.
-        assert app._discover_peer_endpoints() == tuple(_slot_set(tmp_path))
+        assert app._discover_peer_endpoints() == forwarding_slots.before_start
         start_failed = [
             fields
             for event, fields in events
@@ -340,20 +334,24 @@ def test_go_shaped_first_up_error_is_start_failed_then_recovers(
         names = [event for event, _fields in events]
         assert "zenoh.forwarding.restarting" in names
         assert "zenoh.forwarding.started" in names
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        status = app._forwarding_status_json()
+        assert status["endpoints"] == list(forwarding_slots.running)
+        assert status["dialed"] == list(forwarding_slots.before_start)
+        assert status["restartRequired"] is (forwarding_slots.running != forwarding_slots.before_start)
     finally:
         app._close()
 
 
 def test_real_sigkill_relaunch_is_silent_after_recovery(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch, forwarding_slots
 ) -> None:
     app = _app(tmp_path, monkeypatch)
     events = _watch(app, monkeypatch)
     _pin_directory(app, monkeypatch)
     try:
-        assert app._discover_peer_endpoints() == tuple(_slot_set(tmp_path))
-        pid = app._forwarding_status_json()["pid"]
-        os.kill(pid, signal.SIGKILL)
+        assert app._discover_peer_endpoints() == forwarding_slots.running
+        _terminate_sidecar(app)
         _wait_recovery(events)
         # Post-recovery ticks on a healthy child are silent: failure events
         # follow state changes, and there was no state change to report.
@@ -520,7 +518,9 @@ class _WiringStub:
 
 
 @pytest.mark.parametrize("method", ["ping", "ps"])
-def test_ipc_handlers_carry_the_forwarding_block(tmp_path, monkeypatch, method) -> None:
+def test_ipc_handlers_carry_the_forwarding_block(
+    tmp_path, monkeypatch, method, forwarding_slots
+) -> None:
     """Both payloads, through the dispatcher, never by calling the helper.
 
     The two payloads were pinned separately after a mutation that dropped
@@ -534,14 +534,14 @@ def test_ipc_handlers_carry_the_forwarding_block(tmp_path, monkeypatch, method) 
     app._harnesses = _WiringStub()  # type: ignore[assignment]
     app._presence = _WiringStub()  # type: ignore[assignment]
     try:
-        assert app._discover_peer_endpoints() == tuple(_slot_set(tmp_path))
+        assert app._discover_peer_endpoints() == forwarding_slots.running
         payload = app.handle(method, {})
         forwarding = payload["forwarding"]
         assert forwarding["state"] == "running"
         assert forwarding["failures"] == 0
         assert isinstance(forwarding["pid"], int)
-        assert forwarding["endpoints"] == _slot_set(tmp_path)
-        assert forwarding["dialed"] == _slot_set(tmp_path)
+        assert forwarding["endpoints"] == list(forwarding_slots.running)
+        assert forwarding["dialed"] == list(forwarding_slots.running)
         assert forwarding["restartRequired"] is False
     finally:
         app._close()

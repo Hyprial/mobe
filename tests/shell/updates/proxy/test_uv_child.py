@@ -16,6 +16,7 @@ import pytest
 
 import mobe.core.app.updates as updates
 from mobe.cli.commands.common import pending_restart
+from tests.support.upgrade_channel import stub_tool_activation
 
 _LOOPBACK = (
     "localhost",
@@ -58,6 +59,7 @@ class _CliError(RuntimeError):
 def _setup_install(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> tuple[SimpleNamespace, Path]:
+    stub_tool_activation(monkeypatch)
     for key in _CLEAN_KEYS:
         monkeypatch.delenv(key, raising=False)
     tool_dir = tmp_path / "uv" / "tools"

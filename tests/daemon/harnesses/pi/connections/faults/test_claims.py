@@ -15,8 +15,10 @@ from ..support import options, refused, reservation, running
 def instrumented(tmp_path, payload, env, script):
     hook = tmp_path / "preload.mjs"
     hook.write_text('import fs from "node:fs";\nimport { syncBuiltinESMExports } from "node:module";\n' + script + '\nsyncBuiltinESMExports();\n')
-    return subprocess.Popen([shutil.which("node"), "--import", str(hook), str(PI_CONTROLLED_LOADER), "run-rpc", json.dumps(payload)],
-                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+    return subprocess.Popen(
+        [shutil.which("node"), "--import", hook.as_uri(), str(PI_CONTROLLED_LOADER), "run-rpc", json.dumps(payload)],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=payload["cwd"],
+    )
 
 
 @pytest.mark.parametrize("stage", ["mkdir", "owner", "receipt"])

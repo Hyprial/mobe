@@ -111,8 +111,8 @@ class LogPager:
                             else:
                                 pending.append((path, depth + 1))
                         elif re.search(r"\.jsonl(?:\.\d+)?$", path.name):
-                            metadata = entry.stat(follow_symlinks=False)
-                            if not stat.S_ISREG(metadata.st_mode):
+                            metadata = path.stat(follow_symlinks=False)
+                            if not stat.S_ISREG(metadata.st_mode) or path_is_reparse(metadata):
                                 reasons.add("unsafe-path")
                                 continue
                             files.append(_File(path, metadata.st_dev, metadata.st_ino,

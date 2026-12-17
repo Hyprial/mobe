@@ -427,6 +427,15 @@ class OrgRegistryLifecycle:
         except OrgRegistryError as error:
             raise _registry_failure(error) from None
 
+    def removal_subject(self, owner: str, seat: dict) -> str | None:
+        from mobe.core.app.application.netendpoints.org_admission import _AdmitFailure
+        from mobe.core.app.application.netendpoints.reconciliation.seats import pinned_seat_subject
+
+        try:
+            return pinned_seat_subject(self.app.mobe_home, seat, owner)
+        except (_AdmitFailure, OSError, ValueError, KeyError):
+            return None
+
     def changed(self, action: str, result: dict, *, target: tuple[str, str] | None = None) -> None:
         if not self.enabled:
             return

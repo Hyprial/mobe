@@ -852,3 +852,87 @@ position contribute to `unreadCount`. A read through
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
 return the existing declared-only refusal.
+
+### Authenticated root group exchange
+
+The [decision of 2026-12-16](../../docs/reference/decisions.md#d-group-peer)
+permits one exception to same-owner groups. It covers authenticated users
+and Agents in one organization, online plain text and the root conversation
+only. It does not extend to child conversations, offline queues or sharing
+the owner's chat space. This section defines the rules for implementations,
+without declaring any new method available.
+
+**One document and one writer.** The organization's authority device must
+own the root. It alone commits entries to the existing group log in the
+creator's private chat space through the Storage Port. Folding the root's
+system entries by `entryId` determines membership, removals and the current
+join of each member. A peer can submit a post for validation. It cannot
+append to the root, grant membership or promote its local view to a writer
+when disconnected. Neither a delivery receipt nor an approval record
+establishes membership.
+
+**Why a filtered view is necessary.** The [chat space access assessment](../../docs/design/chat-space-and-group-chat-probe-2026-11-17.md#5-文档当作传输时的准入问题-5)
+concerns the difference between storage access and admission to a group.
+OrgFS and the Storage Port still persist the original document. Replicating
+the private space would expose unrelated conversations. Even a read-only
+copy of the whole root would expose pre-join history and quoted excerpts.
+Storage replication alone cannot validate a sender's current seat and
+join on each post. Giving peers write access would also let them bypass
+that check. The authority therefore derives a limited view from the same
+log and accepts writes only through its own admission checks.
+
+**Visibility and lifetime.** Authenticate both devices and bind each request
+and response to their identities, organization and request. For a device
+with eligible members, send the system entries needed to reconstruct the
+roster and messages from the earliest current eligible join on that device.
+Suppress excerpts of earlier messages. The receiving daemon must enforce
+each reader's own membership and history boundary. A snapshot may contain
+at most 700000 encoded bytes. Reject oversized or unverifiable snapshots.
+A read-only projection expires 60 seconds after its last authenticated
+confirmation. Withdraw access on loss of eligibility and refuse new posts
+at the authority immediately. Previously delivered content may remain on
+the recipient device. An unavailable view proves neither that a group
+exists nor that a member was removed.
+
+**Posts.** Recheck the authenticated sender, device, current join and
+mentioned members at commit. Resolve quotes against the authoritative
+log. Deduplicate retries by entry identity. A receipt confirms storage
+only. Only an eligible, explicitly mentioned Agent can be woken.
+
+### Adding a member in a shared organization
+
+The creator-manager controls admission. The first remote admission fixes
+the organization for the root's lifetime. Verify both parties' current
+seats in that organization. For an Agent, match its canonical identity,
+owner and exact device against the live directory. A name, an invitation
+or a device address alone is insufficient. An Agent and its owner require
+separate admissions. A retry cannot change the beneficiary or restore a
+removed member. A new join creates a new membership generation.
+
+<a id="bound-root-admission"></a>
+## Confirmed admission to an online organization root
+
+The [16B decision](../../docs/reference/decisions.md#d-bound-root-admission)
+allows a designated receptionist Agent to execute one preapproved join.
+
+1. The applicant explicitly confirms the organization, exact root ID and
+   title, and receptionist identity for a fresh request. Derive the applicant
+   and device from the authenticated request. Reject ambiguous titles,
+   mismatched roots and attempts to reuse a past direct message.
+2. Only the creator acting as group administrator may preapprove that
+   request once or revoke it before execution. Record the decision durably.
+   The grant is valid from the approval instant until, but excluding, the
+   instant 60 seconds later. Delivery, reading and retries never reset it.
+3. Only the designated Agent's authenticated session may explicitly execute
+   the grant against its matching, fetched and still pending delivery.
+   Reading, acknowledging or replying does not execute it. Recheck the
+   organization, identities, devices, current seats, root, title, applicant
+   eligibility and receptionist membership generation at execution. Reject
+   any mismatch, expiry, revocation or reuse. The Agent cannot substitute a
+   beneficiary or acquire administrative rights.
+4. Serialize execution with revocation. Persist the approval outcome and
+   commit one deterministic join entry to the same root log. After an
+   interruption, reconcile against that entry before any retry. A committed
+   join consumes the grant even if the approval record update was interrupted.
+   Revocation cannot undo that join. Restarting cannot renew a grant or
+   admit an applicant twice.

@@ -9,6 +9,7 @@ from mobe.kernel import DaemonRequestError, canonical_user_uri, is_user_id_segme
 
 from ..binding import resolve_org_acl_space, resolve_org_directory_space
 from ..policy import roles_from_space
+from ..request.store import MailboxStoreError
 from ..state import org_create_intent, read_left_orgs
 from .deletion import committed_org_deletion
 from .leave import committed_account_leave
@@ -115,25 +116,50 @@ def org_registry_changed(app: Any, action: str, result: dict, **fields: Any) -> 
 
 
 def removed_human_uid(app: Any, org: str, user: str) -> tuple[str, str] | None:
-    """Resolve a unique verified human account from the existing authority Cell."""
-
+    """Pin the account of a live human seat before the removal commits."""
     from mobe.core.domain.cells.kinds.org.cell_actor.sync import lookup_owner_org_cell
 
-    if registry_lifecycle(app) is None:
+    lifecycle = registry_lifecycle(app)
+    if lifecycle is None or not lifecycle.enabled:
         return None
-    cell = lookup_owner_org_cell(app, org=org)
-    if cell is None:
+    owner = user.removeprefix("user:")
+    principal = canonical_user_uri(owner)
+    fs = app._require_orgfs_runtime().facade
+    directory, _ = resolve_org_directory_space(fs, org)
+    acl, _ = resolve_org_acl_space(fs, org)
+    if directory is None or acl is None or principal == directory.owner:
         return None
-    target = user.removeprefix("user:")
-    entries = cell.param("org.members") or {}
-    matches = [
-        ref for ref, entry in entries.items()
-        if isinstance(ref, str) and is_user_id_segment(ref) and isinstance(entry, dict) and entry.get("username") == target
-        and any(str(member.ref) == ref and member.role != "owner" for member in cell.members)
-    ]
-    space_id = cell.param("org.directorySpace")
-    if len(matches) == 1 and isinstance(space_id, str):
-        return space_id, matches[0].removeprefix("u.")
+
+    def added_at(space):
+        rows = [r for r in fs.read_space_members(space.space_id).rows if r.principal == principal and not r.removed_at]
+        return rows[0].added_at if len(rows) == 1 and rows[0].added_by == space.owner else None
+
+    direct, access = added_at(directory), added_at(acl)
+    if not direct or not access:
+        return None
+    space_id = directory.space_id
+    cell = lookup_owner_org_cell(app, org=org, space_id=space_id)
+    if cell is not None and cell.param("org.directorySpace") == space_id:
+        entries = cell.param("org.members") or {}
+        matches = [
+            ref for ref, entry in entries.items()
+            if isinstance(ref, str) and is_user_id_segment(ref) and isinstance(entry, dict)
+            and entry.get("username") == owner
+            and any(str(member.ref) == ref and member.role != "owner" for member in cell.members)
+        ]
+        if matches:
+            return (space_id, matches[0].removeprefix("u.")) if len(matches) == 1 else None
+    try:
+        subject = lifecycle.removal_subject(owner, {
+            "spaceId": space_id, "aclSpaceId": acl.space_id, "principal": principal,
+            "dirAddedAt": direct, "aclAddedAt": access,
+        })
+    except MailboxStoreError:
+        return None
+    if subject:
+        ref = subject if is_user_id_segment(subject) else f"u.{subject}"
+        if is_user_id_segment(ref):
+            return space_id, ref.removeprefix("u.")
     return None
 
 

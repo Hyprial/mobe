@@ -49,7 +49,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const current = progress && 'step' in progress ? progress.step : '';
   const waiting = (pending?.remaining ?? 0) > 0;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
-  const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '邀请链接 …/join#v2.… 或邀请码 mobe-invite:v2:…';
+  const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
   const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : '加入组织';
   return (
     <Dialog
@@ -91,7 +91,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         </Field>
         {joined ? (
           <Button type="button" variant="primary" onClick={onClose}>完成</Button>
-        ) : !requestUnknown ? (
+        ) : !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy} disabled={waiting || cooldown > 0}>
             {submitLabel}
           </Button>
@@ -105,7 +105,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
       {pending || outcome ? (
         <div className={pending || requestUnknown ? 'org-dialog__pending' : undefined}>
           {pending ? (
-            <Notice tone="warning" role="status" title={ORG_COPY.requestPendingTitle}>
+            <Notice tone="warning" role="status" title={request ? ORG_COPY.requestPendingTitle : ORG_COPY.inviteWait}>
               {waiting ? `请等待 ${Math.ceil(pending.remaining / 1000)} 秒后再查询。` : '现在可以再次查询。'}
               {pending.requestId ? <p>申请编号：{pending.requestId}</p> : null}
             </Notice>

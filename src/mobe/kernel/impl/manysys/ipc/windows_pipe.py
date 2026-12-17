@@ -319,7 +319,7 @@ def _dispose_pending(handle, operation, settled):
 
 
 class PipeListener:
-    def __init__(self, endpoint: Path, *, gui_write_sid: str | None = None):
+    def __init__(self, endpoint: Path, *, gui_write_sid: str | None = None, publish_hint=None):
         self.name = rf"\\.\pipe\mobe-{uuid4().hex}"
         self.timeout = 0.25
         self._cond = threading.Condition()
@@ -356,7 +356,11 @@ class PipeListener:
         self.security.SECURITY_DESCRIPTOR = descriptor
         try:
             self._prepare(first=True)
-            endpoint.write_text(json.dumps({"transport": "windows-pipe-v1", "pipe": self.name}), encoding="utf-8")
+            hint = json.dumps({"transport": "windows-pipe-v1", "pipe": self.name})
+            if publish_hint is None:
+                endpoint.write_text(hint, encoding="utf-8")
+            else:
+                publish_hint(hint.encode("utf-8"))
         except BaseException:
             self.close()
             raise

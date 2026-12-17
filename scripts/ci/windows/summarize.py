@@ -47,6 +47,7 @@ import json
 import os
 import re
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -391,6 +392,8 @@ def _collect_suite_cases(
     xml_paths: Sequence[Path],
     planned_files: Sequence[str],
     ledger_ends: dict[str, dict[str, Any]],
+    *,
+    observe_case: Callable[[str, str], dict[str, Any]] | None = None,
 ) -> tuple[dict[str, int], list[dict[str, Any]], list[str]]:
     planned = frozenset(_normalise_path(path) for path in planned_files)
     totals = {"tests": 0, "passed": 0, "failures": 0, "errors": 0, "skipped": 0}
@@ -437,8 +440,12 @@ def _collect_suite_cases(
             if fail_node is None and err_node is None and skip_node is None:
                 totals["passed"] += 1
             detail_node = fail_node if fail_node is not None else err_node
-            if detail_node is not None:
+            if observe_case is not None:
+                outcome = "red" if detail_node is not None else "skipped" if skip_node is not None else "passed"
+                end_event = observe_case(nodeid, outcome)
+            else:
                 end_event = ledger_ends.get(nodeid, {})
+            if detail_node is not None:
                 raw_excinfo = end_event.get("excinfo")
                 excinfo = raw_excinfo if isinstance(raw_excinfo, dict) else {}
                 exc_type = str(excinfo.get("type", ""))

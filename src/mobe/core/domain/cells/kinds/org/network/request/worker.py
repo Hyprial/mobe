@@ -46,8 +46,10 @@ from mobe.identity import normalize_issuer
 from mobe.kernel import ipc_errors
 
 from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
-from .policy import read_accept_requests, read_request_mailbox_ref
+from .invitations import resolve_proof
+from .invitations.polling import PollTarget, has_active_invitations, poll_targets
 from .ports import (
+    InvitationProof,
     MailboxReplyTerminal,
     MailboxRequestInvalid,
     MailboxRequestItem,
@@ -61,10 +63,8 @@ from .store import (
     check_24h_quota,
     deterministic_operation_id,
     mailbox_space_lock,
-    read_private_mailbox,
     read_request_record,
     record_24h_approval,
-    write_private_mailbox,
     write_request_record,
 )
 
@@ -133,16 +133,6 @@ def _valid_preferred_username(value: object) -> str | None:
     if not isinstance(value, str) or not value or len(value.encode("utf-8")) > _MAX_FIELD_LEN:
         return None
     return value
-
-
-def _is_mailbox_active(home: Path, space_id: str, mailbox_id: str, issuer: str) -> bool:
-    private = read_private_mailbox(home, space_id)
-    return (
-        private is not None
-        and private["state"] == "active"
-        and private["mailboxId"] == mailbox_id
-        and private["issuer"] == issuer
-    )
 
 
 def _has_valid_device_binding(record: Mapping[str, Any]) -> bool:
@@ -231,8 +221,7 @@ def _send_and_mark_replied(
     ports: RequestMailboxPorts,
     *,
     space_id: str,
-    mailbox_id: str,
-    issuer: str,
+    target: PollTarget,
     record: dict[str, Any],
     now_ms: int,
     expected_generation: object | None = None,
@@ -242,13 +231,13 @@ def _send_and_mark_replied(
     if _is_cancelled(cancel_event, expected_generation, generation_reader):
         return False
     with mailbox_space_lock(home, space_id):
-        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+        if not target.active(home, space_id, now_ms):
             return False
     decision = "approve" if record["decision"] in {"approve", "approved"} else "refuse"
     reason = _normalize_refuse_reason(record["errorCode"]) if record.get("errorCode") else None
     try:
         ports.mailbox.reply_request(
-            mailbox_id,
+            target.mailbox_id,
             record["requestId"],
             decision=decision,
             reply_ciphertext=record.get("replyCiphertext") if decision == "approve" else None,
@@ -287,17 +276,19 @@ def _request_record(
 
 
 def _process_one_item(
-    *, home: Path, org: str, space_id: str, tailnet_id: str, issuer: str, mailbox_id: str,
+    *, home: Path, org: str, space_id: str, tailnet_id: str, target: PollTarget,
     item: MailboxRequestItem, ports: RequestMailboxPorts, now_ms: int,
     expected_generation: object | None, generation_reader: Callable[[], object | None] | None,
     cancel_event: threading.Event | None, log: Callable[..., None],
 ) -> str:
+    issuer, mailbox_id = target.issuer, target.mailbox_id
+
     def cancelled() -> bool:
         return _is_cancelled(cancel_event, expected_generation, generation_reader)
 
     def send_reply(record: dict[str, Any]) -> bool:
         return _send_and_mark_replied(
-            home, ports, space_id=space_id, mailbox_id=mailbox_id, issuer=issuer, record=record,
+            home, ports, space_id=space_id, target=target, record=record,
             now_ms=now_ms, expected_generation=expected_generation,
             generation_reader=generation_reader, cancel_event=cancel_event,
         )
@@ -308,7 +299,7 @@ def _process_one_item(
         if cancelled():
             return "deferred"
         with mailbox_space_lock(home, space_id):
-            if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+            if not target.active(home, space_id, now_ms):
                 return "deferred"
             record = write_request_record(
                 home,
@@ -333,7 +324,7 @@ def _process_one_item(
     if cancelled():
         return "deferred"
     with mailbox_space_lock(home, space_id):
-        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+        if not target.active(home, space_id, now_ms):
             return "deferred"
         existing = read_request_record(home, space_id, mailbox_id, item.request_id)
     if existing is not None:
@@ -393,9 +384,19 @@ def _process_one_item(
             return "deferred"
         return reject(bad_code)
 
+    invitation = None
+    if target.invitation_only:
+        if not item.nonce or item.nonce != verified.nonce:
+            return reject("INVITE_INVALID")
+        with mailbox_space_lock(home, space_id):
+            proof = resolve_proof(home, space_id, tailnet_id, verified, now_ms=now_ms, reserve=False)
+        if isinstance(proof, str):
+            return reject(proof)
+        invitation = InvitationProof(item.nonce, proof)
+
     operation_id = deterministic_operation_id(space_id, mailbox_id, item.request_id)
     with mailbox_space_lock(home, space_id):
-        if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+        if not target.active(home, space_id, now_ms):
             return "deferred"
         existing = read_request_record(home, space_id, mailbox_id, item.request_id)
         if existing is not None and existing["state"] == "issuing":
@@ -442,12 +443,17 @@ def _process_one_item(
             )
 
         with mailbox_space_lock(home, space_id):
-            if not _is_mailbox_active(home, space_id, mailbox_id, issuer):
+            if not target.active(home, space_id, now_ms):
                 return "deferred"
             allowed, retry_after_ms = check_24h_quota(
                 home, space_id, now_ms=now_ms, limit=ports.max_approvals_per_24h
             )
-            if not allowed:
+            refusal = None
+            if allowed and target.invitation_only:
+                deadline = resolve_proof(home, space_id, tailnet_id, verified, now_ms=now_ms, reserve=True)
+                if isinstance(deadline, str):
+                    refusal = deadline
+            if not allowed or refusal:
                 quota_rec = write_request_record(
                     home,
                     _request_record(
@@ -455,7 +461,7 @@ def _process_one_item(
                         state="rejected", decision="refuse", now_ms=now_ms, sub=verified.sub,
                         preferred_username=verified.preferred_username,
                         device_public_key=verified.device_public_key,
-                        error_code="rate_limited", retry_after_ms=retry_after_ms,
+                        error_code=_normalize_refuse_reason(refusal) if refusal else "rate_limited", retry_after_ms=retry_after_ms,
                     ),
                 )
             else:
@@ -472,7 +478,8 @@ def _process_one_item(
                 )
         if quota_rec is not None:
             send_reply(quota_rec)
-            log("info", "org", "org.request.rate_limited", org=org, spaceId=space_id, retryAfterMs=retry_after_ms)
+            if not allowed:
+                log("info", "org", "org.request.rate_limited", org=org, spaceId=space_id, retryAfterMs=retry_after_ms)
             return "rejected"
 
     if cancelled():
@@ -488,6 +495,7 @@ def _process_one_item(
             preferred_username=verified.preferred_username,
             device_public_key=verified.device_public_key,
             request_id=item.request_id,
+            **({"invitation": invitation} if invitation else {}),
         )
     except Exception as error:  # noqa: BLE001
         err_code = getattr(error, "code", None)
@@ -500,7 +508,7 @@ def _process_one_item(
         return "deferred"
 
     with mailbox_space_lock(home, space_id):
-        still_active = _is_mailbox_active(home, space_id, mailbox_id, issuer)
+        still_active = target.active(home, space_id, now_ms)
         issued_record = write_request_record(
             home,
             _request_record(
@@ -545,84 +553,36 @@ def process_org_mailbox_once(
     expected_gen = gen_reader() if gen_reader is not None else None
     if _is_cancelled(cancel_event, expected_gen, gen_reader):
         return counts
-    if not read_accept_requests(fs, space_id):
-        return counts
-    public_ref = read_request_mailbox_ref(fs, space_id)
-    if public_ref is None:
-        return counts
-    public_issuer, public_mailbox_id = public_ref
     deployed = ports.deployed_issuer() if ports.deployed_issuer is not None else None
     try:
         expected_issuer = validate_issuer(deployed)
     except ValueError:
         return counts
-    if public_issuer != expected_issuer:
-        return counts
-
-    try:
-        with mailbox_space_lock(home, space_id):
-            private = read_private_mailbox(home, space_id)
-    except MailboxStoreError:
-        return counts
-    if (
-        private is None
-        or private["state"] != "active"
-        or private["mailboxId"] != public_mailbox_id
-        or private["issuer"] != expected_issuer
-    ):
-        return counts
-
-    if _is_cancelled(cancel_event, expected_gen, gen_reader):
-        return counts
-    cursor = private.get("cursor")
-    try:
-        page = ports.mailbox.list_requests(public_mailbox_id, cursor=cursor)
-    except Exception:  # noqa: BLE001
-        log("warn", "org", "org.request.list_failed", org=org, spaceId=space_id)
-        counts["list_failed"] = 1
-        return counts
-
-    for item in page.items:
-        if _is_cancelled(cancel_event, expected_gen, gen_reader):
-            break
-        outcome = _process_one_item(
-            home=home,
-            org=org,
-            space_id=space_id,
-            tailnet_id=tailnet_id,
-            issuer=expected_issuer,
-            mailbox_id=public_mailbox_id,
-            item=item,
-            ports=ports,
-            now_ms=ts_ms,
-            expected_generation=expected_gen,
-            generation_reader=gen_reader,
-            cancel_event=cancel_event,
-            log=log,
-        )
-        counts[outcome] = counts.get(outcome, 0) + 1
-
-    if (
-        page.next_cursor != cursor
-        and counts["deferred"] == 0
-        and not _is_cancelled(cancel_event, expected_gen, gen_reader)
-    ):
+    for target in poll_targets(home, fs, space_id, ts_ms):
+        if target.issuer != expected_issuer or _is_cancelled(cancel_event, expected_gen, gen_reader):
+            continue
         try:
-            with mailbox_space_lock(home, space_id):
-                latest = read_private_mailbox(home, space_id)
-                if latest is not None and latest["state"] == "active" and latest["mailboxId"] == public_mailbox_id:
-                    write_private_mailbox(
-                        home,
-                        org=org,
-                        space_id=space_id,
-                        issuer=expected_issuer,
-                        mailbox_id=public_mailbox_id,
-                        state="active",
-                        now_ms=ts_ms,
-                        cursor=page.next_cursor,
-                    )
-        except MailboxStoreError:
-            pass
+            page = ports.mailbox.list_requests(target.mailbox_id, cursor=target.cursor)
+        except Exception:
+            log("warn", "org", "org.request.list_failed", org=org, spaceId=space_id)
+            counts["list_failed"] = 1
+            continue
+        deferred = False
+        for item in page.items:
+            if _is_cancelled(cancel_event, expected_gen, gen_reader):
+                break
+            outcome = _process_one_item(
+                home=home, org=org, space_id=space_id, tailnet_id=tailnet_id, target=target, item=item,
+                ports=ports, now_ms=_now_ms(now_ms), expected_generation=expected_gen, generation_reader=gen_reader,
+                cancel_event=cancel_event, log=log,
+            )
+            counts[outcome] += 1
+            deferred |= outcome == "deferred"
+        if page.next_cursor != target.cursor and not deferred and not _is_cancelled(cancel_event, expected_gen, gen_reader):
+            try:
+                target.advance(home, org, space_id, page.next_cursor, ts_ms)
+            except MailboxStoreError:
+                pass
     return counts
 
 
@@ -814,16 +774,7 @@ def _local_owner_matches(app: Any, space_owner: object) -> bool:
 def _is_local_authority_space(app: Any, fs: Any, home: Path, space: Any) -> bool:
     if not _local_owner_matches(app, getattr(space, "owner", None)):
         return False
-    if not read_accept_requests(fs, space.space_id):
-        return False
-    ref = read_request_mailbox_ref(fs, space.space_id)
-    if ref is None:
-        return False
-    try:
-        with mailbox_space_lock(home, space.space_id):
-            return _is_mailbox_active(home, space.space_id, ref[1], ref[0])
-    except MailboxStoreError:
-        return False
+    return bool(poll_targets(home, fs, space.space_id, _now_ms(None)))
 
 
 def _is_live_tailnet_authority(app: Any, tailnet_id: str) -> bool:
@@ -959,7 +910,8 @@ def notify_org_request_policy_changed_for_app(app: Any, _org: str, space_id: str
     if getattr(app, "network_isolated", False) or getattr(app, "_org_request_mailbox_closed", False):
         return
     worker = getattr(app, "_org_request_mailbox_worker", None)
-    if accept:
+    home = getattr(app, "mobe_home", None)
+    if accept or (home and has_active_invitations(Path(home), space_id, _now_ms(None))):
         if not isinstance(worker, OrgRequestMailboxWorker) or not worker.is_running():
             worker = start_org_request_mailbox_worker_for_app(app)
         if isinstance(worker, OrgRequestMailboxWorker):

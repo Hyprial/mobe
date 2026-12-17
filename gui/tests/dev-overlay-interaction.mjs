@@ -27,16 +27,21 @@
  *   so it is checked for pointer reachability like every other control.
  * - The desktop Agent management entry opens the object panel from the row
  *   in 通讯录. Its close control and edit action remain reachable with the tools ball.
+ * - KP-439 and #919 need center hits even where an edge remains clickable.
+ *   The archive has no send capability, so the direct chat uses the CLI's
+ *   Contract Mock session with developer tools enabled.
  */
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright-core';
+import { recentConversation } from './acceptance/support/browser.mjs';
+import { startActualGui, stopChild } from './acceptance/support/cli.mjs';
+import { prepareRoot, withRoot } from './acceptance/support/home.mjs';
 import { browserExecutable } from './support/browser.mjs';
 import {
   DEV_TOOLS_LAYER_SELECTOR,
   DEV_TOOLS_TOGGLE_SELECTOR,
   assertNoPersistentDevChromeInProductRoot,
-  openParityPage,
   parityUrl,
   probeDevTools,
   startParityDevServer,
@@ -48,7 +53,7 @@ process.env.MOBE_GUI_DEV_PREVIEW = '1';
 process.env.MOBE_DEV_MODULE_LABELS = '1';
 
 const CHROME_PATH = browserExecutable();
-const VIEWPORT_WIDTHS = [375, 760, 800, 900, 1440];
+const VIEWPORT_WIDTHS = [375, 390, 760, 800, 900, 1024, 1440];
 const ACCOUNT_TRIGGER = '我的账号';
 const PHONE_WIDTH = 820;
 const INTERACTIVE_SELECTOR = [
@@ -269,7 +274,7 @@ async function assertControlOperable(page, control, width, pageName, index) {
 
 async function assertEveryControlReachable(page, width, pageName) {
   const viewport = page.viewportSize();
-  const controls = page.locator(`#root ${INTERACTIVE_SELECTOR}`);
+  const controls = page.locator('#root').locator(INTERACTIVE_SELECTOR);
   const count = await controls.count();
   for (let index = 0; index < count; index += 1) {
     const control = controls.nth(index);
@@ -322,8 +327,38 @@ async function assertSkipLinkKeyboardFlow(page, width, pageName) {
   );
 }
 
+async function assertNoOverlap(page, label) {
+  const conflicts = await page.evaluate(async ({ controls, toggle, layer }) => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const button = document.querySelector(toggle);
+    const ball = button.getBoundingClientRect();
+    const hits = [];
+    for (const control of document.querySelectorAll(controls)) {
+      if (control.closest(layer) || !control.checkVisibility({ visibilityProperty: true })) continue;
+      const rect = control.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const center = button.contains(document.elementFromPoint(x, y));
+      if (center || (rect.right > ball.left && rect.left < ball.right &&
+          rect.bottom > ball.top && rect.top < ball.bottom)) {
+        hits.push({ name: control.getAttribute('aria-label') ?? control.localName, x, y, center });
+      }
+    }
+    return hits;
+  }, {
+    controls: INTERACTIVE_SELECTOR + ',summary,label[for],[contenteditable],[role="tab"],[role="combobox"],' +
+      '[role="option"],[role="link"],[role="checkbox"],[role="radio"],[role="switch"]',
+    toggle: DEV_TOOLS_TOGGLE_SELECTOR,
+    layer: DEV_TOOLS_LAYER_SELECTOR,
+  });
+  assert.deepEqual(conflicts, [], label + ' overlaps the development toggle');
+}
+
 async function assertFloatingBallContract(page, width, pageName) {
   await assertNoPersistentDevChromeInProductRoot(page, `${pageName} ${width}px`);
+  await assertNoOverlap(page, pageName + ' ' + width + 'px');
   const probe = await probeDevTools(page);
   assert.equal(
     probe.toolsRootPresent,
@@ -372,13 +407,15 @@ for (const width of VIEWPORT_WIDTHS) {
   test(
     `${width}px development entry keeps product controls reachable with floating tools`,
     { concurrency: true },
-    async () => {
+    async t => {
       const page = await browser.newPage({
         viewport: { width, height: 900 },
         deviceScaleFactor: 1,
       });
+      t.after(() => page.close());
       await page.goto(parityUrl(server.url, { scenario: 'j2=m04' }), { waitUntil: 'networkidle' });
       await page.locator('.app-frame[data-shell-page="chat"]').waitFor({ timeout: 15_000 });
+      await page.getByRole('button', { name: '设备', exact: true }).waitFor();
 
       for (const entry of PAGES) {
         await entry.open(page);
@@ -387,17 +424,70 @@ for (const width of VIEWPORT_WIDTHS) {
           await assertSkipLinkKeyboardFlow(page, width, entry.name);
         }
         await assertEveryControlReachable(page, width, entry.name);
+        if (entry.name === '用户设置') {
+          await page.getByRole('main').evaluate(el => el.scrollTo(0, el.scrollHeight));
+          await assertFloatingBallContract(page, width, '用户设置底部');
+        }
 
         if (entry.name === '通讯录' && width > PHONE_WIDTH) {
           await directoryAgent(page).click({ timeout: 2_000 });
           const panel = page.getByRole('complementary', { name: 'worker', exact: true });
           await panel.getByRole('button', { name: '编辑', exact: true }).click({ trial: true, timeout: 5_000 });
+          await assertFloatingBallContract(page, width, 'Agent 面板');
           await panel.getByRole('button', { name: '关闭面板', exact: true }).click({ timeout: 2_000 });
           await panel.waitFor({ state: 'hidden', timeout: 2_000 });
         }
       }
-
-      await page.close();
     },
   );
 }
+
+test('a center click sends one direct message at 764×744 and leaves the tools usable', async () => {
+  await withRoot('dev-tools-chat-', async root => {
+    await prepareRoot(root);
+    const page = await browser.newPage({ viewport: { width: 764, height: 744 } });
+    let gui;
+    try {
+      gui = await startActualGui({ root, driver: 'contract-mock', scenario: 'success', mode: 'dev' });
+      page.setDefaultTimeout(15_000);
+      const isSend = event => event.url() === gui.origin + '/daemon/request/message.send';
+      let sends = 0;
+      page.on('request', request => { if (isSend(request)) sends += 1; });
+      await page.goto(gui.launchUrl);
+      await recentConversation(page, 'c.defaultconversationaaaaaaa').click();
+      const input = page.getByRole('textbox', { name: '发消息', exact: true });
+      const send = page.getByRole('button', { name: '发送', exact: true });
+      await input.fill('点击发送');
+      await send.waitFor();
+      await assertFloatingBallContract(page, 764, '私聊');
+      const rect = await send.boundingBox();
+      const [response] = await Promise.all([
+        page.waitForResponse(isSend),
+        page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2),
+      ]);
+      assert.equal((await response.json()).ok, true);
+      await page.waitForFunction(el => el.value === '', await input.elementHandle());
+      await page.locator(DEV_TOOLS_TOGGLE_SELECTOR).click();
+      await page.getByRole('dialog', { name: '开发工具面板' }).waitFor();
+      await page.keyboard.press('Escape');
+      await input.fill('调整窗口');
+      for (const width of VIEWPORT_WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await send.waitFor();
+        await assertFloatingBallContract(page, width, '私聊');
+      }
+      const session = await page.context().newCDPSession(page);
+      const insets = { top: 44, right: 8, bottom: 34, left: 8 };
+      await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
+      await page.setViewportSize({ width: 390, height: 584 });
+      await assertFloatingBallContract(page, 390, '私聊安全区');
+      const ball = await page.locator(DEV_TOOLS_TOGGLE_SELECTOR).boundingBox();
+      assert.ok(ball.x >= insets.left && ball.x + ball.width <= 390 - insets.right &&
+        ball.y >= insets.top && ball.y + ball.height <= 584 - insets.bottom);
+      assert.equal(sends, 1);
+    } finally {
+      await stopChild(gui?.child);
+      await page.close();
+    }
+  });
+});

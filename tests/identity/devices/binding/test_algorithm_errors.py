@@ -13,6 +13,7 @@ from mobe.identity.interface import (
     TransportCredentialError,
     stage_transport_credential,
 )
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 from . import support
 from .test_extension_errors import _call, _material
@@ -179,7 +180,7 @@ def test_algorithm_boundaries_preserve_control_signals(tmp_path, monkeypatch, si
 @pytest.mark.parametrize("operation", ["read", "material"])
 def test_private_algorithm_error_does_not_hide_unsafe_storage(tmp_path, monkeypatch, operation):
     material = _material(tmp_path, committed=True)
-    (tmp_path / "secrets/transport/device-key.pem").chmod(0o640)
+    make_nonprivate(tmp_path / "secrets/transport/device-key.pem")
     before = support.inventory(tmp_path)
     _patch_private_key(monkeypatch, lambda: UnsupportedAlgorithm(DETAIL))
     error_type = TransportClientError if operation == "material" else TransportCredentialError

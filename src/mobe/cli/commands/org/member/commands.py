@@ -34,6 +34,9 @@ def _read_address_argument(address: str) -> str:
 
 def org_invite(
     org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
+    verify_account: bool = typer.Option(
+        False, "--verify-account", help="Verify the signed-in account and device before joining, including an existing member's new device.",
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Create a recipient-free org invite link and print it (§5.1).
@@ -54,7 +57,7 @@ def org_invite(
         services = get_services()
         result = services.runtime.request(
             "org.invite",
-            {"org": _validated_org(org)},
+            {"org": _validated_org(org), **({"verifyAccount": True} if verify_account else {})},
         )
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
@@ -97,7 +100,7 @@ def org_join(
         ...,
         help=(
             "The invite link — mobe:// deep link, bare token "
-            "or 'v3.<payload>' — or '-' to read it from stdin (keeps the "
+            "or 'v3.<payload>' / 'v4.<payload>' — or '-' to read it from stdin (keeps the "
             "secret out of the shell history)."
         ),
     ),

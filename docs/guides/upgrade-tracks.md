@@ -45,7 +45,10 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
   一行。`tests/shell/updates/general/channel/test_installer_parity.py` 直接读两个脚本
   的字节做对照，脚本改了而升级没跟上就会变红。
 - 下载后先核对 SHA-256，不符即删除、什么也不装；通过后用安装脚本找到的那个 uv
-  （先 `PATH`，再 `${UV_INSTALL_DIR:-~/.local/bin}`）执行 `uv tool install --force`。
+  （先 `PATH`，再 `${UV_INSTALL_DIR:-~/.local/bin}`）在独立工具目录执行 `uv tool install --force`。
+  新入口必须通过 `mobe version --json` 自检且版本与目标一致，之后才切换正式目录。
+  安装失败、超时或中断时旧入口仍可用。切换后再次自检，若失败或无法写入安装回执则回滚。
+  旧版本升级失败后命令已丢失时，见 [KP-467](../reference/known-problems.md#kp-467-脚本安装升级失败后-mobe-命令消失)。
   找不到 uv 报 `UPGRADE_UV_NOT_FOUND`，不猜别的位置。装完读回的版本与清单不符报
   `UPGRADE_VERSION_MISMATCH`，不重启。
 
@@ -78,10 +81,12 @@ checkout/wheel 安装都是开发者安装，不承诺自动升级。
 
 ### 是否有新版本
 
-先比摘要：回执记录的 wheel 摘要等于清单摘要即为最新（这对应下文规矩 1 的
-“比构建身份，不比版本串”，摘要就是构建身份）。摘要不同时，去掉 `+g<sha>` 本地段
-只比公开版本 `X.Y.Z.N`：更高，或相同但摘要变了（nightly 重建），都是升级；更低是
-降级，按上一节处理。不比本地段的大小。
+安装回执的 wheel 摘要与清单一致，或已装版本与清单版本完全相同（包括 `+g<sha>`）时，
+默认跳过下载和安装。完整版本相同但摘要变化时仍保留原回执，需要主动重装可用
+`mobe daemon upgrade --force`。实际安装始终核对清单中的 SHA-256。
+
+其余情况只用公开版本 `X.Y.Z.N` 判断是否降级。公开版本相同、本地构建标识不同的
+nightly 仍可升级，不比较本地段的大小。
 
 ### 自动升级
 

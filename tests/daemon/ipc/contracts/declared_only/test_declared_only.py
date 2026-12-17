@@ -82,7 +82,7 @@ AVATAR = {
     "avatar.image.read",
 }
 LIBRARY = {"agent.library.list"}
-EXPECTED = CONVERSATION_SURFACE | NOTIFICATIONS | ACCOUNT | AVATAR | LIBRARY
+EXPECTED = CONVERSATION_SURFACE | ACCOUNT | AVATAR | LIBRARY
 PING = {
     "version": __version__,
     "nodeId": "node",
@@ -137,6 +137,7 @@ def test_http_entry_builds_no_route_for_them() -> None:
         name: DECLARED_ONLY_REASON for name in EXPECTED
     }
     assert "conversations.history" in view.routes
+    assert NOTIFICATIONS.issubset(view.routes)
 
 
 @pytest.mark.parametrize("method", sorted(EXPECTED))

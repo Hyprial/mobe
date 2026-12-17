@@ -62,6 +62,22 @@ ORG_REQUEST_ERRORS = (
     MethodError("MEMBER_UNKNOWN", description="joining the child organization requires active parent membership"),
 )
 
+ACCOUNT_INVITE_ERRORS = (
+    _IDENTITY, _UNAVAILABLE, _CHANGED,
+    MethodError(ipc_errors.IDENTITY_CONFLICT, description="the invitation issuer or local identity changed"),
+    MethodError("AUTHORITY_UNREACHABLE", description="the organization authority is unavailable"),
+)
+ACCOUNT_JOIN_ERRORS = (
+    _IDENTITY, _REQUEST_FAILED, _LIMIT,
+    MethodError(ipc_errors.ORG_REQUESTS_CLOSED, description="the invitation mailbox is closed"),
+    MethodError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, description="the invitation authority changed"),
+    MethodError(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED, description="the signed owner cannot join this organization"),
+    MethodError(ipc_errors.REQUEST_PENDING, _record(requestId=_TEXT, retryAfterMs=_DELAY),
+                "check this same invitation with org.join after the indicated delay"),
+    MethodError("MEMBER_REVOKED", description="the requesting device's membership was revoked"),
+    MethodError("MEMBER_UNKNOWN", description="joining the child organization requires active parent membership"),
+)
+
 _ACCESS_ERRORS = (
     MethodError(ipc_errors.INVALID_ARGUMENT, description="invalid organization or request policy"),
     MethodError("unknown-space", UNKNOWN_SPACE_DATA, "the organization has no local directory"),

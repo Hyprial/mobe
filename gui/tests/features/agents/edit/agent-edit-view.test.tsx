@@ -159,6 +159,36 @@ describe('AgentEditView', () => {
     expect(screen.queryByRole('button', { name: '＋ 添加平台接入' })).toBeNull();
   });
 
+  it('explains the automatic Agent row before creating a named entry', () => {
+    const draft = draftFromCell({ ...cell(), members: [{ ref: 'helper', role: 'harness' }], params: {} });
+    const view = model({ mode: { kind: 'create' }, base: null, agentId: null, draft, tab: 'members' });
+    inShell(<AgentEditView model={view} actions={actions()} />);
+    expect(screen.getByText(/创建后会列出 Agent 本体.*无需再为本体选模型/)).toBeInTheDocument();
+    expect(screen.getByText('helper')).toBeInTheDocument();
+    expect(screen.queryByLabelText('入口成员')).toBeNull();
+  });
+
+  it('distinguishes the registered Agent from its entry without changing the address passed to the editor', () => {
+    const uri = 'agent:team:node:a.research';
+    const base = { ...cell(), members: [{ ref: uri, role: 'harness' }, ...cell().members] };
+    const onOpenMember = vi.fn();
+    const view = model({
+      tab: 'members', base, draft: draftFromCell(base),
+      agentDirectory: [{
+        actor: 'research', uri, agentId: 'a.research', displayName: 'Research', owner: 'team', host: 'node',
+        provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'offline' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null,
+      }],
+    });
+    inShell(<AgentEditView model={view} actions={actions({ onOpenMember })} />);
+    const self = screen.getByRole('button', { name: /Agent 本体.*非入口/ });
+    fireEvent.click(self);
+    expect(onOpenMember).toHaveBeenCalledWith(uri);
+    expect(screen.getByRole('button', { name: /harness · 入口\s*lead/ })).toBeInTheDocument();
+    expect(screen.queryByText(uri)).toBeNull();
+  });
+
   it('shows members with runtime words and opens the member editor', () => {
     const onOpenMember = vi.fn();
     inShell(<AgentEditView model={model({ tab: 'members' })} actions={actions({ onOpenMember, onAddHarness: vi.fn(), onAddAdapter: vi.fn() })} />);

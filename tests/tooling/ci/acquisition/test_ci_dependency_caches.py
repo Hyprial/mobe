@@ -128,6 +128,22 @@ def test_url_free_uv_sync_is_uncovered(tmp_path):
     assert "http" not in inventory.sites[0].command
 
 
+def test_script_relative_dirname_keeps_the_checkout_path_literal(tmp_path):
+    checkout = tmp_path / r'checkout space\Users'
+    inventory = scan(
+        checkout,
+        command="bash scripts/entry.sh",
+        files={
+            "scripts/entry.sh": 'bash "$(dirname "${BASH_SOURCE[0]}")/acquire.sh"\n',
+            "scripts/acquire.sh": "uv sync --locked\n",
+        },
+    )
+    assert inventory.diagnostics == []
+    assert [(site.family, Path(site.file)) for site in inventory.sites] == [
+        ("UV", Path("scripts/acquire.sh"))
+    ]
+
+
 def test_preceding_matching_cache_with_key_passes(tmp_path):
     inventory, data = cached(tmp_path)
     assert not policy.violations(inventory, data)
@@ -240,9 +256,9 @@ def test_npm_prefix_resolves_from_actual_workflow_cwd(tmp_path, prefix):
             }
         },
     )
+    expected_script = str(Path("packages/gui/acquire.mjs"))
     assert any(
-        site.file == "packages/gui/acquire.mjs" and site.family == "NPM"
-        and site.call_chain
+        site.file == expected_script and site.family == "NPM" and site.call_chain
         for site in inventory.sites
     )
     assert not any(site.family == "HTTP" for site in inventory.sites)
@@ -264,7 +280,7 @@ def test_shell_to_python_argv_go_download(tmp_path):
     )
     sites = [s for s in inventory.sites if s.family == "GOMOD"]
     assert len(sites) == 1
-    assert sites[0].file == "tools/download.py"
+    assert sites[0].file == str(Path("tools/download.py"))
     assert len(sites[0].call_chain) == 2
     assert policy.violations(inventory, manifest())
     # The forwarded definition is symbolic, but the call site is resolved.

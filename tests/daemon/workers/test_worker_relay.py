@@ -2,7 +2,7 @@
 # fixture's 0.5 s deadline during daemon dispatch. Give functional requests 5 s
 # and keep the client waiting long enough to report the complete relay frame.
 # Half-frame and admission tests retain independent short deadlines.
-"""Real Unix clients, daemon dispatch and SQLite inbox behind a scoped relay.
+"""Real local IPC clients, daemon dispatch and SQLite inbox behind a scoped relay.
 
 Supervisor projection and mesh transport are synthetic; no worker/model runs.
 
@@ -20,16 +20,12 @@ dropped worker ref never renews.
 from __future__ import annotations
 
 import json
-import os
 import shutil
-import socket
-import socketserver
-import stat
 import subprocess
 import tempfile
 import threading
 import time
-import types
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -38,7 +34,10 @@ import pytest
 from mcp.client._memory import InMemoryTransport
 from mcp.client.session import ClientSession
 
-from mobe.kernel import WorkerBinding
+from mobe.kernel import (
+    WorkerBinding, connect_local_ipc, is_directory_link, link_directory,
+    listen_local_ipc, private_metadata_violation,
+)
 from mobe.core.app.application import DaemonApplication
 from mobe.kernel import HarnessLaunchSpec
 from mobe.kernel.impl.manysys.ipc import local_ipc_backend
@@ -82,12 +81,7 @@ class Presence:
 
 @pytest.fixture
 def isolated(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
-    root = Path(
-        tempfile.mkdtemp(
-            prefix="wrelay-",
-            dir="/private/tmp" if os.uname().sysname == "Darwin" else "/tmp",
-        )
-    ).resolve()
+    root = Path(tempfile.mkdtemp(prefix="wrelay-")).resolve()
     user_home = root / "user-home"
     user_home.mkdir()
     monkeypatch.setenv("HOME", str(user_home))
@@ -122,16 +116,30 @@ def isolated(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
             )
         )
 
-    class Handler(socketserver.BaseRequestHandler):
-        def handle(self):
-            self.request.settimeout(2)
-            app._serve_connection(self.request)
+    server = listen_local_ipc(app.socket_path)
+    server.settimeout(0.05)
+    stopped = threading.Event()
+    pool = ThreadPoolExecutor(max_workers=8)
+    requests = []
 
-    server = socketserver.ThreadingUnixStreamServer(str(app.socket_path), Handler)
-    server.daemon_threads = True
-    thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.01}
-    )
+    def handle(stream):
+        with stream:
+            stream.settimeout(2)
+            app._serve_connection(stream)
+
+    def serve():
+        while not stopped.is_set():
+            try:
+                stream, _ = server.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                if stopped.is_set():
+                    return
+                raise
+            requests.append(pool.submit(handle, stream))
+
+    thread = threading.Thread(target=serve)
     thread.start()
     binding = WorkerBinding(app.agents.get("alice").uri, "alice-session", app.epoch)
     try:
@@ -143,26 +151,39 @@ def isolated(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest):
         ) as relay:
             yield root, app, relay, binding
     finally:
-        server.shutdown()
-        server.server_close()
+        stopped.set()
+        server.close()
         thread.join(2)
-        app._inbox.close()
-        app._agent_session_domains.close()
-        app.agents.close()
-        shutil.rmtree(root)
+        pool.shutdown()
+        try:
+            assert not thread.is_alive()
+            for future in requests:
+                future.result()
+        finally:
+            app._inbox.close()
+            app._agent_session_domains.close()
+            app.agents.close()
+            shutil.rmtree(root)
 
 
 def frame(method="identity.whoami", params=None, request_id="test-id"):
     return {"version": 1, "id": request_id, "method": method, "params": params or {}}
 
 
+def _read_frame(stream):
+    data = bytearray()
+    while b"\n" not in data:
+        chunk = stream.recv(65536)
+        if not chunk:
+            raise EOFError("local IPC closed before a complete frame")
+        data.extend(chunk)
+    return json.loads(data.partition(b"\n")[0])
+
+
 def request(path, document):
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(6)
-        client.connect(str(path))
+    with connect_local_ipc(path, timeout=6) as client:
         client.sendall(json.dumps(document).encode() + b"\n")
-        with client.makefile("rb") as stream:
-            return json.loads(stream.readline())
+        return _read_frame(client)
 
 
 def _result_payload(reply):
@@ -385,22 +406,18 @@ def test_python_and_typescript_clients_use_same_socket(isolated, monkeypatch):
     )
     assert result.returncode == 0, result.stderr
     parsed = json.loads(result.stdout)
-    assert parsed["socket"] == str(relay.socket_path)
+    assert Path(parsed["socket"]) == relay.socket_path
     assert parsed["result"]["actor"] == binding.actor
 
 
 @pytest.mark.parametrize("isolated", [0.5], indirect=True)
 def test_half_frame_deadline_and_close_revoke_connections(isolated):
     _, _, relay, binding = isolated
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    client.settimeout(2)
-    client.connect(str(relay.socket_path))
-    client.sendall(b'{"version":')
-    assert json.loads(client.recv(4096))["error"]["code"] == "DAEMON_UNAVAILABLE"
-    client.close()
+    with connect_local_ipc(relay.socket_path, timeout=2) as client:
+        client.sendall(b'{"version":')
+        assert _read_frame(client)["error"]["code"] == "DAEMON_UNAVAILABLE"
     assert _result_payload(request(relay.socket_path, frame()))["actor"] == binding.actor
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as old:
-        old.connect(str(relay.socket_path))
+    with connect_local_ipc(relay.socket_path, timeout=2) as old:
         old.sendall(b"{")
         relay.close()
     assert not relay.socket_path.exists()
@@ -425,12 +442,9 @@ def test_limit_and_unknown_payloads_leave_channel_usable(isolated, monkeypatch, 
     import mobe.core.runtime.harness.turn_delivery.channel.worker_relay as module
 
     monkeypatch.setattr(module, "MAX_FRAME_BYTES", 4096)
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(6)
-        peer.connect(str(relay.socket_path))
+    with connect_local_ipc(relay.socket_path, timeout=6) as peer:
         peer.sendall(b"x" * 4097)
-        with peer.makefile("rb") as stream:
-            assert json.loads(stream.readline())["error"]["code"] == "PAYLOAD_TOO_LARGE"
+        assert _read_frame(peer)["error"]["code"] == "PAYLOAD_TOO_LARGE"
     assert "error" in request(relay.socket_path, value)
     assert _result_payload(request(relay.socket_path, frame()))["actor"] == binding.actor != ACTOR
 
@@ -468,13 +482,13 @@ def test_worker_mcp_read_crosses_bound_relay_and_returns_daemon_batch(isolated):
 
 def test_existing_paths_permissions_and_no_unrelated_cleanup(isolated):
     root, _, relay, binding = isolated
-    assert stat.S_IMODE(relay.directory.stat().st_mode) == 0o700
-    assert stat.S_IMODE(relay.socket_path.stat().st_mode) == 0o600
+    assert private_metadata_violation(relay.directory, relay.directory.lstat(), mode=0o700) is None
+    assert private_metadata_violation(relay.socket_path, relay.socket_path.lstat(), mode=0o600) is None
     existing = root / "existing"
     existing.mkdir()
     for path in (existing, root / "link"):
         if path.name == "link":
-            path.symlink_to(existing, target_is_directory=True)
+            link_directory(existing, path)
         with pytest.raises(FileExistsError):
             BoundWorkerRelay(
                 directory=path, daemon_socket=relay.daemon_socket, binding=binding
@@ -502,8 +516,7 @@ def test_relay_maps_an_older_daemon_retired_code_to_daemon_error(isolated, monke
     _, app, relay, _ = isolated
 
     def respond(stream):
-        with stream.makefile("rb") as frames:
-            wrapped = json.loads(frames.readline())
+        wrapped = _read_frame(stream)
         reply = {
             "version": 1,
             "id": wrapped["id"],
@@ -550,16 +563,12 @@ def test_busy_relay_bounds_admission_and_recovers(isolated):
         max_clients=1,
         timeout=0.3,
     ) as relay:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as first:
-            first.settimeout(2)
-            first.connect(str(relay.socket_path))
+        with connect_local_ipc(relay.socket_path, timeout=2) as first:
             first.sendall(b"{")
             deadline = time.monotonic() + 1
             while not relay._threads and time.monotonic() < deadline:
                 time.sleep(0.005)
-            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as excess:
-                excess.settimeout(2)
-                excess.connect(str(relay.socket_path))
+            with connect_local_ipc(relay.socket_path, timeout=2) as excess:
                 assert excess.recv(1) == b""
             assert "error" in json.loads(first.recv(4096))
         deadline = time.monotonic() + 1
@@ -585,25 +594,71 @@ def test_listen_and_forward_go_through_the_ipc_seam(isolated):
                 == binding.actor
             )
     assert recorder.listens == [(seam_relay.socket_path, 4)]
-    assert recorder.connects == [app.socket_path]
+    assert recorder.connects == [seam_relay.socket_path, app.socket_path]
+
+
+def test_start_preserves_an_endpoint_created_after_the_relay_directory(isolated, monkeypatch):
+    import mobe.core.runtime.harness.turn_delivery.channel.worker_relay as module
+
+    root, app, _, binding = isolated
+    relay = BoundWorkerRelay(
+        directory=root / "occupied", daemon_socket=app.socket_path, binding=binding,
+    )
+
+    def reserve_endpoint(endpoint, **kwargs):
+        endpoint.write_text("keep", encoding="utf-8")
+        return listen_local_ipc(endpoint, **kwargs)
+
+    monkeypatch.setattr(module, "listen_local_ipc", reserve_endpoint)
+    with pytest.raises(OSError):
+        with relay:
+            pass
+    assert relay.socket_path.read_text(encoding="utf-8") == "keep"
 
 
 def test_close_never_unlinks_a_socket_the_relay_did_not_bind(isolated):
-    """The recorded (st_dev, st_ino) gates the close-time unlink."""
-
+    """Preserve the endpoint published by a different listener."""
     _, _, relay, _ = isolated
-    info = relay.socket_path.lstat()
-    assert relay._socket_identity == (info.st_dev, info.st_ino)
-    relay.socket_path.unlink()
-    replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    replacement.bind(str(relay.socket_path))
-    replacement.listen(1)
+    original = relay.socket_path.with_name("original.sock")
+    relay.socket_path.rename(original)
+    replacement = listen_local_ipc(relay.socket_path, backlog=1)
     try:
         relay.close()
         assert relay.socket_path.exists()
     finally:
         replacement.close()
         relay.socket_path.unlink(missing_ok=True)
+
+
+def test_close_preserves_a_regular_file_at_the_endpoint_path(isolated):
+    _, _, relay, _ = isolated
+    relay.socket_path.rename(relay.socket_path.with_name("original.sock"))
+    relay.socket_path.write_text("replacement", encoding="utf-8")
+    relay.close()
+    assert relay.socket_path.read_text(encoding="utf-8") == "replacement"
+
+
+def test_repeated_close_preserves_a_new_directory_and_endpoint(isolated):
+    _, _, relay, _ = isolated
+    relay.close()
+    assert not relay.directory.exists()
+    relay.directory.mkdir()
+    relay.close()
+    assert relay.directory.is_dir()
+    relay.socket_path.write_text("replacement", encoding="utf-8")
+    relay.close()
+    assert relay.socket_path.read_text(encoding="utf-8") == "replacement"
+
+
+def test_close_preserves_an_endpoint_replaced_with_a_directory_link(isolated):
+    root, _, relay, _ = isolated
+    target = root / "target"
+    target.mkdir()
+    relay.socket_path.unlink()
+    link_directory(target, relay.socket_path)
+    relay.close()
+    assert is_directory_link(relay.socket_path)
+    assert target.is_dir()
 
 
 def test_close_does_not_unlink_a_rebind_that_reuses_the_freed_inode(
@@ -617,36 +672,37 @@ def test_close_does_not_unlink_a_rebind_that_reuses_the_freed_inode(
 
     _, _, relay, _ = isolated
     server = relay._server
-    recorded = relay._socket_identity
-    replacement = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = server._listener
+    recorded = relay.socket_path.lstat()
+    replacement = None
 
     class RebindWhenListenerCloses:
         def __getattr__(self, name):
-            return getattr(server, name)
+            return getattr(listener, name)
 
         def close(self):
-            server.close()
-            relay.socket_path.unlink(missing_ok=True)
-            replacement.bind(str(relay.socket_path))
-            replacement.listen(1)
+            nonlocal replacement
+            listener.close()
+            replacement = listen_local_ipc(relay.socket_path, backlog=1)
 
     real_lstat = Path.lstat
 
     def lstat_reusing_freed_inode(path):
         info = real_lstat(path)
-        if path != relay.socket_path or not stat.S_ISSOCK(info.st_mode):
-            return info
-        return types.SimpleNamespace(
-            st_mode=info.st_mode, st_dev=recorded[0], st_ino=recorded[1]
-        )
+        if path == relay.socket_path and replacement is not None:
+            return recorded
+        return info
 
-    relay._server = RebindWhenListenerCloses()
-    monkeypatch.setattr(Path, "lstat", lstat_reusing_freed_inode)
     try:
+        with monkeypatch.context() as patch:
+            patch.setattr(server, "_listener", RebindWhenListenerCloses())
+            patch.setattr(Path, "lstat", lstat_reusing_freed_inode)
+            relay.close()
+            assert replacement is not None
+            assert relay.socket_path.exists()
         relay.close()
         assert relay.socket_path.exists()
     finally:
-        monkeypatch.undo()
-        relay._server = server
-        replacement.close()
+        if replacement is not None:
+            replacement.close()
         relay.socket_path.unlink(missing_ok=True)

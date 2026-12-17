@@ -117,6 +117,7 @@
 | <a id="d-orgfs-doc"></a>结构化文档 open_doc 接口 | 2026-11-25 | [变更记录 L174](../../CHANGELOG.md#L174) | 已退役 | OrgFS 文档 | 不删除现用的文本和二进制文件 |
 | <a id="d-work"></a>任务专用写入、图审计与自动关联 | 2026-11-08 | [现行契约](../../contract/work-items/README.md) | 已退役 | work/、org work | 按 #2214 保留普通文档和读取捷径 |
 | <a id="d-personal"></a>个人专用邮箱和独立担保模型 | 2026-12-14 | [设计记录](../design/personal-tailnet-mailbox-contract-2026-12-13.md) | 被 [默认个人组织采用普通组织模型](#d-ordinary-org) 取代 | 个人 Tailnet、申请邮箱 | 旧方案不实施，保留普通组织申请 |
+| <a id="d-org-device-admission"></a>同一账号的新设备仍须取得组织准入 | 2026-12-17 | 换机决定 #1135（评论 7778707857）、[反馈 26](../design/gui-org-invite-2026-12-17.md) | 生效中 | 组织成员与设备 | 新设备需新邀请或在组织开放时重新申请。登录不自动继承，原邀请不可复用。具体路径以单独的验收记录为准。 |
 | <a id="d-ordinary-org"></a>默认个人组织采用普通组织模型 | 2026-12-14 | [设计记录](../design/tailnet-module-unification-2026-12-12.md) | 生效中 | 组织登记、不可变目录 UUID | 方案生效不代表线上切换已验收 |
 | <a id="d-proxy-v2"></a>撤销仅记录 PROXY v2 缺口的旧安排，批准实施 | 2026-10-30 | [设计记录](../design/sidecar-proxy-v2-unix-gap-2026-10-18.md) | 生效中 | Tailcat 校验 | 原报告的暂缓决定失效 |
 | <a id="d-uuid"></a>UUID 寻址初稿的迁移安排 | 2026-10-15 | [设计记录](../design/uuid-addressing-migration-draft-v0.1-2026-10-15.md) | 已退役 | 寻址草案 | 后续稿见 [迁移路径](../design/uuid-addressing-migration-path.md)，草案不作实施授权 |
@@ -131,6 +132,9 @@
 | <a id="d-grant-http-renewal"></a>按调用入口区分授权更新的旧决定 | 2026-12-16 | #1025 | 被[同一授权更新规则](#d-grant-reissue)取代 | service.grant | 仅保留历史锚点 |
 | <a id="d-grant-reissue"></a>CLI 与 GUI 续授权时，省略凭据或备注即保留，提供则替换，显式 null 清除 | 2026-12-16 | [服务授权契约](../../contract/service-grants/README.md#renewal) · #1025 | 生效中 | service.grant | daemon 在写入时读取当前授权。HTTP 仍拒绝自报 confirmedBy，输出不含凭据和备注 |
 | <a id="d-grant-writer"></a>单个 daemon 内串行处理授权创建、续期和显式撤销，进入写入区后重查绑定、有效期和当前记录 | 2026-12-16 | [服务授权并发回归](../../tests/daemon/service_grants/authority/test_grant_order.py) · #1025、#1027 | 生效中 | service.grant、service.revoke | 读取和准入通知不持有写锁。跨设备协调及 KP-224 另计 |
+| <a id="d-group-peer"></a>同组织跨账号根群沿用唯一群日志 | 2026-12-16 | 负责人批准的[投影与写入规则](../../contract/daemon-request/README.md#authenticated-root-group-exchange) | 已批准 | 在线纯文本根群 | 组织权威设备独占写入，仍由创建者私有空间中的根文档推导成员。其他设备的只读投影未获确认满 60 秒即失效，每份快照最多 700000 个编码后字节。 |
+| <a id="d-group-seats"></a>同组织跨账号成员须绑定当前席位 | 2026-12-16 | [成员准入](../../contract/daemon-request/README.md#adding-a-member-in-a-shared-organization) | 已批准 | 已认证用户与 Agent | 复核组织、席位和加入代次，Agent 还须匹配属主与具体设备。用户与 Agent 各自入群，不互相授权。 |
+| <a id="d-bound-root-admission"></a>接待 Agent 仅可执行指定申请的一次性预批（16B） | 2026-12-16 | 负责人明确同意[同组织跨账号例外和单次审批规则](../../contract/daemon-request/README.md#bound-root-admission) | 已批准 | 根群申请、审批与入群 | 申请人明确确认组织、群和接待人。创建者兼管理员的预批可撤销，60 秒内限指定接待会话执行一次。权威端复核身份和席位，持久记录审批与入群，拒绝重放。接待无管理权。 |
 | <a id="d-codex-idle"></a>受管 headless Codex 新线程到首次尝试提交回合才发布恢复引用 | 2026-12-16 | [CLI 恢复说明](../../contract/cli/README.md#managed-headless-codex-recovery) | 生效中 | Agent home P2、Magpie | 已保存或显式指定的引用仍严格恢复。旧记录缺失 rollout 时由操作者核对归属并决定是否停止后重开 |
 | <a id="d-group-quoted-followup"></a>人类在群内引用并提及原作者 Agent 时，收件批次提示该 Agent 回复 | 2026-12-16 | [批次契约](../../contract/wire/inbox-batch-v1.md) · Q-11 | 生效中 | 群内引用追问 | 保留引用的 reply 意图，单独判定预期动作。仅在非可信消息区展示引用摘录。引用本身不唤醒，Agent 间的回复仍提示确认，明确无需回复时可静默确认。 |
 | <a id="d-group-conversations"></a>同一群内可建多个独立对话，群成员以根文档为准 | 2026-12-16 | [请求契约](../../contract/daemon-request/README.md#group-conversations) · #1033 | 生效中 | 群对话、历史、已读 | 群标识固定为首个对话 ID。授权按当前成员表复核，私聊另行处理。群摘要取该对话最新可见的非系统消息，包括已读和本人发送的消息。未读数只计已读位置之后他人的非系统消息。 |

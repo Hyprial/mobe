@@ -126,7 +126,7 @@
 | KP-120b | `mobe gui --stdin-stop` 收到 `SIGHUP` 时前端子进程留在孤立会话 | 观察 / 暂不修（用关闭 stdin 停机；PR #3051 实测 F4）；核实 2026-12-14 |
 | KP-121 | 升级前处于登录态、升级后未重新登录就 `mobe logout` 的老 home，同一账号再登录以 `IDENTITY_CONFLICT`（`reason=home-binding-missing`）被拒 | 接受（不在登出时自动补写绑定；迁移说明与 CHANGELOG 警告，手工补写 `homeAccount` 恢复）；核实 2026-12-14 |
 | KP-122 | cell 成员 reconcile（I6-2）的一次有界漂移重启失败后，该成员在本次 daemon 运行内停在 `FAILED`（`config-digest-mismatch`），旧进程仍在运行；另有几处已知边界 | 暂缓（cell 模型线；改文档回到与运行中进程一致或重启 daemon 可恢复）；核实 2026-12-14 |
-| KP-123 | Windows 上以提升权限的进程运行时，`mkdir(0o700)` 建出的目录没有当前用户 ACE，私有性校验报 `unsafe-acl` | 暂不修（登记；runner 上已实测，真机未测；规避：用非提升的 shell 运行；负责人 Windows 可移植性线）；核实 2026-12-14 |
+| KP-123 | Windows 上以提升权限的进程运行时，`mkdir(0o700)` 建出的目录没有当前用户 ACE，旧私有性校验报 `unsafe-acl` | 已修复；托管 Windows runner 提升与标准令牌定向验收均通过；Windows 全量和真机不在本次验收范围；负责人 Windows 可移植性线 |
 | KP-124 | Windows 上 `mobe gui --no-open --json` 启动记录的 `handoff_note` 仍称「private 0600 file」，而 Windows 没有 mode 位，文件私有性靠运行时目录的账号私有访问 | 暂不修（登记；`handoff_note` 是可改写的说明文字，不影响 `handoff_path` 与文件本身；负责人 Windows 可移植性线）；核实 2026-12-14 |
 | KP-125 | 同一 adapter 被两个 agent 的 cell 声明时，写入不拒绝，路由读作“未绑定” | 延后（I6-4 critic P2-3；cm 线）；核实 2026-12-14 |
 | KP-126 | cell 文档里的 adapter 成员不检查 adapter 是否存在 | 延后（I6-4 critic P2-4；cm 线）；核实 2026-12-14 |
@@ -145,7 +145,7 @@
 | KP-139 | device transport 存储与 tailnet `Slot` 在 Windows 上用 POSIX 模式位判定私有性，而 Windows 上模式位不代表访问控制 | 已修复（v0.5.5.5，#93） |
 | KP-140 | 管理员账户下 tailnet `Slot` 的 `operation.lock` 建好后没有加固，随后的私有性检查必然失败（`TAILNET_STORAGE_UNSAFE`） | 已修复（v0.5.5.5，#106） |
 | KP-141 | Pi workspace 信任根只看 `st_mode & 0o077`：不查属主，Windows 上模式位不代表访问控制，这项判定没有意义，Windows 上 workspace 信任根恒被拒绝（推断） | 已修复（v0.5.5.5，#105） |
-| KP-142 | Windows 上读 agent 配置项报 `changed while being read`（实测 15 条），原因推断为 CRLF 与缺 `O_BINARY`，未实测 | 待核实 |
+| KP-142 | Windows 上含 CRLF 的 agent 配置读取长度错误 | 已修复，托管 Windows 定向回归通过，真机未测 |
 | KP-143 | OrgFS 的节点名与作者是自报的，签名今天不强制 | 接受（owner 2026-11-25）；核实 2026-12-14 |
 | KP-144 | OrgFS 只读成员与被降级成员的写入只在写入节点本地与第一跳节点门被拒 | 接受（owner 2026-11-25）；核实 2026-12-14 |
 | KP-145 | OrgFS 的 blob 拉取请求带自报的请求方，只能拦住未改动的软件 | 接受；核实 2026-12-14 |
@@ -163,7 +163,7 @@
 | KP-157 | 加入 OrgFS 空间时，供给方信任加入者自报的作者 | 待加入与身份负责人决定；核实 2026-12-14 |
 | KP-158 | GUI 回收站列表只显示默认上限内的条目 | 已过时（旧回收站入口已删除，#532） |
 | KP-159 | 一个对端被分区时，重启的节点连不上其他对端（不属于 OrgFS 改动） | 待核实 |
-| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 已修复侧车积压时的重启失败（dev 未发布，#903 GUI44） |
+| KP-160 | 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启（不属于 OrgFS 改动） | 已修复侧车积压时的重启失败（#1022，unreleased (dev)） |
 | KP-161 | `org invite` 返回 `USER_DELIVERY_TIMEOUT` 但成员已经加入（不属于 OrgFS 改动） | 已过时（邀请改为签发链接，#527） |
 | KP-162 | 本机 IPC 请求超过 8 MiB 时直接断开，不回错误（不属于 OrgFS 改动） | 待查；核实 2026-12-14 |
 | KP-163 | 离开组织的请求在等待 owner 确认时没有日志（不属于 OrgFS 改动） | 已过时（离开确认流程已替换，#631） |
@@ -272,7 +272,7 @@
 | KP-436 | OrgFS join 错误排序用例偶发返回 `supplier-not-online` | 已登记（2026-12-12）。在基线和候选提交上延迟 owner mesh 初始化，各 3/3 复现同一断言失败；核实 2026-12-14 |
 | KP-437 | 首次登录测试在驱动首次轮询前检查 `identity.polls`，偶发读到空列表 | 待修（2026-12-13）。在 dev 和 #743 上将驱动延后 250 ms，均复现第 93 行失败；核实 2026-12-14 |
 | KP-438 | Codex 强制清理用例第二次停止进程时偶发报告 `turn runtime did not drain` | 待查（2026-12-13）。停止超时为 10 ms，本地焦点测试通过；核实 2026-12-14 |
-| KP-439 | 开发工具浮动球在 760 和 800 px 宽时遮挡聊天页的「设备」按钮 | 已登记（2026-12-13）。仅影响启用开发工具的界面，普通发布入口不挂载该浮动球；核实 2026-12-14 |
+| KP-439 | 开发工具浮动球遮挡「设备」和私聊「发送」按钮 | 已修复（unreleased (dev)，#1105） |
 | KP-440 | Service Connect 启动测试扫描整个进程，可能把无关 `threading.Timer` 计入启动线程 | 待测（2026-12-13）。单跑核对并保留创建栈；核实 2026-12-14 |
 | KP-441 | 回复超时与重启重试测试收到 SQLite 锁错误，清理时仍有 3 个文件描述符打开 | 待核实 |
 | KP-443 | Zenoh 收件箱重启测试中，接收方已确认的消息仍在发送队列 | 待查（2026-12-13）。两个版本均可通过延迟状态回复复现，首次 CI 触发原因未明；核实 2026-12-14 |
@@ -294,10 +294,11 @@
 | KP-460 | OrgFS 加入清理用例偶发以 `no-holder-online` 结束 | 已修复（测试，unreleased (dev)） |
 | KP-461 | 默认组织失去 authority 设备后无法接纳新设备，预留仍阻挡新建 | 延后至多 authority 线（#866） |
 | KP-462 | E2E-034 S3 耗尽 mailbox 创建配额，部分清理导致 S4–S9 级联失败 | HARNESS；夹具、清理与产品错误码在 0.5.6.1 后处理 |
-| KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 站内收发按当前组织核验的 UID，真实双账号复验待完成 |
-| KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，待真实双成员复验 |
+| KP-463 | 同组织两人从名册进聊天，站内不能互发私信 | 原组织双机可重开，回信仍待确认，部分组织名册不可用 |
+| KP-464 | 指定成员作入口后收到用户原问，直接回复被拒 | 入口按 Agent 身份回信，两种入口已通过双 Pi 复验 |
 | KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
 | KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
+| KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -314,7 +315,7 @@
 | KP-341 | `test_concurrent_first_service_calls_construct_and_close_exactly_one_manager` 稳定红「进程内仍有 `service-connect-scheduler` 存活线程」：同一 worker 先跑的启动失败用例漏了一个 scheduler 线程（`_build_service_manager` 在 try 之外调 `_grant_source()`） | 已修复（v0.5.5.6，#500） |
 | KP-342 | `test_confirming_a_member_whose_exit_was_handled_is_answered_at_once` 偶发 `record.process` 仍为 `ProcessOwner`：用例只做 50 次无间隔 reconcile，负载下退出还没被观察到就停了 | 已修复（v0.5.5.6，#503） |
 | KP-360 | Tailcat closecheck 子测试 `TestPublicServerCloseRelayRestart/restored-no-rogue` 偶发 `stopped relay still listening` | 不修，待观察（非 org 离开改动引入：两点测试二进制逐字节相同，复现率都是 1/10；原因未证明）；核实 2026-12-14 |
-| KP-365 | 已加入组织的用户在第二台设备上兑换 v3 邀请时收到 `MEMBER_CONFLICT` | 已关闭（#865；E2E-034 staging S1 `PASS`，2026-12-14） |
+| KP-365 | 已有成员在第二台设备上用邀请加入时收到 `MEMBER_CONFLICT` | 核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。 |
 | KP-366 | v2、v3 组织邀请链接携带服务端长期传输 PSK；v3 不限接收人，转发扩大影响 | 发版后改用收件箱交付，并逐项验证控制操作的传输 peer 绑定；核实 2026-12-14 |
 | KP-367 | 历史账号的登录名含冒号或首尾空白时，组织加入申请返回 `ORG_REQUEST_OWNER_UNSUPPORTED` | 本版在签发前拒绝，保留原始身份；核实 2026-12-14 |
 | KP-368 | 申请获批后，`org.request` 同步执行加入，耗时可超过会话 host 的 15 秒请求期限，调用方得到结果未知 | 本版保留已加入记录，再次查询返回同一结果；后台加入在 0.5.6 之后；核实 2026-12-14 |
@@ -1828,6 +1829,8 @@
 
 ## KP-114 daemon 通知只写日志，`mobe log` 没有按事件名过滤
 
+- 2026-12-16 补充。组织邀请在本机完成成员接纳后，组织所有者可在铃铛查看新增成员通知。列表、未读数和已读进度按本机账号、身份签发方和用户 ID 分库存储。历史日志不会补录到铃铛。设备离线、平台重新授权和下列运维告警仍需分别核实事件来源。
+
 - 决定：待做（`--event` 过滤与 GUI 日志页列为后续）；CLI 过滤已修，GUI 分类待补；核实 2026-12-14
 - 核实依据：`133f996156` 已为 CLI 添加 `--event`。GUI 日志所用的 `src/mobe/core/edge/api/request_catalog/maintenance/logs.py:17,89` 仍按固定列表归类，通知事件仍会归入 `other`。
 
@@ -1966,14 +1969,15 @@
 
 ## KP-123 Windows 提升权限进程下 `mkdir(0o700)` 目录被判 `unsafe-acl`
 
-- 决定：暂不修（登记；runner 上已实测，真机未测；规避：用非提升的 shell 运行；负责人 Windows 可移植性线）；核实 2026-12-14
-- 核实依据：`src/mobe/kernel/impl/manysys/fs/private_access.py:531-585` 的 `_windows_violation` 仅在 `owner_sid == current` 时将 `OWNER RIGHTS` 计为当前用户可读。产品路径 `src/mobe/core/app/onboarding/first_run_attempt.py:791` 与 `src/mobe/core/domain/cells/kinds/user/user_key/store.py:82` 仍先 `mkdir(mode=0o700)` 后检私有性而不建后加固（`7f3e119589` 仅加固测试 home）。
+- 决定（2026-12-16）：修复产品，不要求用户自行准备目录或修改 ACL。
+- 定向验收（2026-12-16）：修复提交 `41742360eef521e8710c49619f40dc47d72890d6` 集成到基线 `dd074d79ac84070afbe02317095e8a72eb8a5c2f`，产品树为 `249f5d010ac9ff366a6ffcef3489e9f33fe6365d`；探针提交 `c5999237b306cc9c466038f880d0940b80de76c0` 只追加探针与工作流。GitHub 托管 Windows runner 实测 `49705613356`（Windows Server 2025 x64、CPython 3.12.10）：提升令牌 5/5、标准令牌 5/5，两个进程退出码均为 0。后续原子锁修复 `de4eb2eabb` 在托管运行 `49710393718` 的两种令牌下也各通过 5 项，代理设置可写。两腿都验证了 CPython 私有目录准入、新建产品目录的受保护 DACL、既有合规目录下 `Store.ensure()` 两次成功且目录 ACL 不变、拒绝既有继承宽授权且 ACL 不变、拒绝缺少当前账号授权的锁文件。仅为定向验收，不代替 Windows 全量、ARM 或真机测试。
+- 已实现：私有目录仅接受当前用户属主，或进程令牌确实提升且启用 Administrators 时的 Administrators 属主。目录 DACL 只允许当前用户、SYSTEM、Administrators，以及解析为已验证属主的 OWNER RIGHTS；宽授予（包括继承）、无 DACL、重解析点、无法核实的 ACE 或无法读取的描述符仍拒绝。文件（含锁）的私有性规则和 POSIX 权限规则不变。首次运行尝试、用户密钥及 request-http 运行目录复用内核的私有目录创建逻辑，在 Windows 上创建时带受保护的 DACL；既有和并发创建成功的目录仅校验，不覆盖 ACL。下述现象与对照是修复前的历史证据。
 
 - 现象：CPython 3.12.4+（gh-118486）在 Windows 上对 `os.mkdir(path, 0o700)` 写入受保护的 DACL `D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)`。提升权限的进程（管理员 PowerShell、内置 Administrator、关闭 UAC 的管理员账户）新建对象的默认 owner 是 `BUILTIN\Administrators`，不是用户本人。这样建出的目录没有当前用户 ACE，`OWNER RIGHTS` 又只在 owner 等于当前用户时才计为当前用户可读，`private_metadata_violation` 返回 `unsafe-acl`。被 `secure_private_directory(create=True)` 建出并 harden 的 home 与 state 不受影响；之后用普通 `mkdir(mode=0o700)` 建、随后被校验的目录受影响，例如 `src/mobe/core/app/onboarding/first_run_attempt.py:791`（`FIRST_RUN_STORE_UNAVAILABLE`）与 `src/mobe/core/domain/cells/kinds/user/user_key/store.py:61`（`USER_KEY_QUARANTINED`）。这些目录下新建的文件继承同一 DACL，owner 同样是 Administrators。
 - 影响：只有 Windows、Python 3.12.4 及以后、且进程处于提升状态。bootstrap 在 admission 通过后的下一个私有目录上失败。此前在提升状态下运行失败而留下的 home，其 `state\` 已存在，launcher 不改写，仍被拒。非提升进程不受影响；POSIX 不受影响。
 - 规避：用非提升的 shell 运行 mobe。真机验收须记录 `whoami /groups` 的输出，确认 `BUILTIN\Administrators` 不是 enabled 状态。已被提升进程建坏的 home 换一个新目录重新 `mobe init`。
 - 原决定：暂不修（PR `fix/windows-bootstrap-private-acl` 只登记）。待真机证据确认提升状态下的实际 owner 与失败点后再定方案；候选是把这些 `mkdir` 改为创建后 harden，或在 owner 为 Administrators/SYSTEM 且当前令牌已启用该组时把对应 ACE 计为可读。
-- 依据：`src/mobe/kernel/impl/manysys/fs/private_access.py` 文件头决策块与 `_windows_violation`；`tests/kernel/platform/test_private_access.py::test_owner_rights_does_not_count_as_current_user_read_for_an_admin_owner` 与 `tests/daemon/onboarding/lifecycle/test_windows_state_dacl.py::test_elevated_launch_is_admitted_but_a_plain_private_mkdir_stays_unsafe` 钉住当前结果（模拟的 Windows 安全描述符）；CPython `Modules/posixmodule.c` 在 v3.12.4 起的 `mode == 0700` 分支。提升进程的默认 owner 为 Administrators 是 Windows 平台行为，真机 UNKNOWN。
+- 依据：CPython `Modules/posixmodule.c` 在 v3.12.4 起的 `mode == 0700` 分支及下方历史实测。修复后的回归见 `tests/kernel/platform/test_private_access.py`（令牌、OWNER RIGHTS、拒绝矩阵和文件锁）与 `tests/daemon/onboarding/lifecycle/test_windows_state_dacl.py`（模拟的安全描述符、新建与既有路径）。
 - 状态更新（2026-11-26，PR #69 的后续调查，只探测、没有改代码）：上面“真机 UNKNOWN”的两点在 GitHub 托管 Windows runner 上测到了（不是 Windows 11 真机）。runner 账户是提升权限的管理员（默认属主 `BUILTIN\Administrators`，`Administrators` 组启用）。① 位置（`%USERPROFILE%` / `RUNNER_TEMP`）× 建法（pwsh `New-Item` / 普通 `os.mkdir` / `os.mkdir(…, 0o700)` / pytest `tmp_path`）八格逐格实测：用 0o700 建的目录（含 `tempfile.mkdtemp`、pytest 的 `tmp_path` 与 xdist 目录）描述符是受保护的 SYSTEM / Administrators / OWNER RIGHTS 三项，在用户目录下属主是 `Administrators`、被拒；pwsh 建的或继承了 pwsh 所建父目录的目录带着账户自己的 ACE，在用户目录下通过。`RUNNER_TEMP` 下任何建法的目录都被拒：未受保护的会从那里继承 `BUILTIN\Users` 等条目，0o700 建的虽然挡住了继承，但在标准账户的宽测里同样未通过。② 用户目录下同样的 0o700 目录在标准账户（非提升，属主是账户自己）下通过。③ 全量运行里 bootstrap / agent home 这一类 `unsafe-acl` 失败（四个目录宽测，x64，307 个失败里占 127 个）在标准账户下归零。所以只把 pytest 的 `--basetemp` 挪到用户目录不解决问题：在用户目录下，决定结果的是 `mkdir` 的 mode 参数加提升权限的账户。另外两类同名公开错误的失败与临时目录无关：transport 存储目录和 tailnet 的锁文件在 Windows 上拿 `stat` 的模式位去比 `0o700` / `0o600`（目录恒为 `0o777`、文件恒为 `0o666`），标准账户下照旧失败（宽测里分别为 104、73 个），属于产品问题。换标准账户还新出现 8 个 “changed while being read”（`config.py:814`），未定位。全套没有在标准账户下跑过，不能按比例外推；真机未测。决定不变：待负责人定。可选方向有两个：把产品里这些 `mkdir(0o700)` 改成创建后加固（KP-123 原有的候选）；或者让 Windows 上的测试在非提升账户下运行——后者只消得掉第一类。运行 https://github.com/Hyprial/mobe/actions/runs/45651791091 与 https://github.com/Hyprial/mobe/actions/runs/45656522065 ，临时分支已删除。
 - 负责人：Windows 可移植性线。
 
@@ -2218,15 +2222,13 @@
 - 依据：2026-11-26 Windows 测试分诊时读代码核对上述行号；KP-134 的 2026-11-25 更新。
 - 负责人：Windows 可移植性线。
 
-## KP-142 Windows 上读 agent 配置项报 `changed while being read`（待探测）
+## KP-142 Windows 上含 CRLF 的 agent 配置读取长度错误
 
-- 决定：待核实
-- 核实依据：`src/mobe/core/runtime/agent/home/config.py:788,810-814` 仍按字节数比对。需在 Windows 用已知 CRLF 字节及同一读取路径核对长度，才能确认文本模式是否是原错误的原因。
-
+- 决定（2026-12-16）为已修复，托管 Windows 定向回归通过，Windows 真机未测。
+- 现象与影响见 `src/mobe/core/runtime/agent/home/config.py:788,810–814`。只读描述符以文本方式打开时，含 CRLF 的文件会在读取时折叠换行，字节数校验把静态文件判作 `changed while being read`。原有身份、大小和时间戳漂移检查继续生效。
+- 修复前的托管 Windows 运行 `49702659510` 在 `34e219545e` 的 `test_freeze_manifest_preserves_config_bytes` 中 LF 通过、CRLF 在第 814 行失败。修复后的托管运行 `49704977074` 在 `952467508a` 以同一对输入校验原始长度和 SHA-256，均通过。该次选择还剩四个权限断言失败。使用平台相应的私有性判据后，托管运行 `49707568548` 覆盖的本文件 25 项均通过。
+- 修复为 `beaf6b2aa5`，在可用时加二进制打开标志。旧版本可暂用 LF 文件。此前的 15 条报告是否全部同源仍为 UNKNOWN。
 - 现象：`src/mobe/core/runtime/agent/home/config.py:787-815` 的 `_read_regular_file` 报 `config item … changed while being read`。GitHub 托管 Windows runner 全量试跑 https://github.com/Hyprial/mobe/actions/runs/45627738457（管理员账户）分片 1、4 实测 15 条，全在 `tests/identity/agents/configuration/test_agent_config_loading.py`，全部停在 `:814` 的 `len(body) != after.st_size` 或 `st_mtime_ns` 比较（前一道 `:794-798` 的 inode 比较通过）；标准账户下另见 8 条（`test_pi_provider_credentials`、`test_pi_sdk_required`）。
-- 原因（推断，未实测）：测试用 `Path.write_text(body, encoding="utf-8")` 写源文件，Windows 文本模式把 `\n` 写成 `\r\n`；产品以 `os.open(..., O_RDONLY)` 读原始字节，标志里没有 `O_BINARY` 时 CRT 文本模式把 `\r\n` 折成 `\n`，`len(body)` 就小于 `after.st_size`。
-- 影响：只有 Windows。若推断成立，含 CRLF 的配置项在 Windows 上一律读不出来。
-- 规避：无（推断成立时，配置文件只用 `\n` 换行可以避开，未实测）。
 - 原决定：待探测：先探测再修；探测确认后再修，不用 xfail。首个提交在 `test_agent_config_loading.py` 加一条用例：写入含 `\r\n` 的源文件后断言读回字节与 `lstat().st_size` 相等（Linux 上本来相等），在 GitHub 托管 Windows runner 上实测先失败。假设成立则把标志改为 `flags |= getattr(os, "O_BINARY", 0)`（与同一行的 `O_NOFOLLOW` 同形，非平台分支；POSIX 上 `getattr` 返回 0，行为不变），修完把本条状态改为“已修复（GitHub 托管 Windows runner 验证；真机未测）”；假设不成立则把实测到的比较项写进本条，关闭本条并退回分诊。
 - 依据：上述 runner 运行分片 1、4 的结果文件；标准账户下的分诊实测（https://github.com/Hyprial/mobe/actions/runs/45651791091、https://github.com/Hyprial/mobe/actions/runs/45658042708）；读代码核对上述行号。
 - 负责人：Windows 可移植性线。
@@ -2446,7 +2448,7 @@
 
 ## KP-160 侧车停顿约 3 分钟后，转发一直宕到 daemon 重启
 
-- 决定。已修复侧车积压时的重启失败（dev 未发布，#903 GUI44）。修复 PR 和合入记录见 #903 的 GUI44。保留原重启次数和退避策略。
+- 决定。已修复侧车积压时的重启失败（#1022，unreleased (dev)）。已合入 dev `13ef071bb`，见 [#903 合入后复验](../notes/gui-repair-2026-12-15/post-merge.md#post-1022)。保留原重启次数和退避策略。
 - 根因。转发请求超时后，已接收的工作仍占用队列。16 个位置占满时，连续三次状态查询失败会触发重启，但旧进程的关闭请求也被满队列拒绝。旧进程仍持有 `membership.json.lock`，后续两次启动都拿不到锁并报 `MEMBERSHIP_STORE_INVALID`。这个错误也有其他成因，排查时先核实锁的持有者，不要删除成员文件或锁文件。
 - 修复。为关闭操作单留一个位置。关停开始后拒绝新工作，重复关闭等待同一个结果。正常情况按顺序处理，关停超时才终止本次托管的子进程，由原执行者收尾。主动终止不会重复计入崩溃次数。
 - 复验。2026-12-16，`uv run pytest -q tests/daemon/forwarding/controller/test_forwarding_shutdown.py` 修前 4 例失败，修后 4 例通过。在独立目录冻结真实 v8 侧车 180 秒、积压 16 个请求并触发三次状态探测。修前旧进程仍在，重启两次失败。修后第一次重启成功，可读状态，交接时成员文件摘要一致。未验证原三节点拓扑、发布包升级或真正损坏的成员文件。私信回执问题另计。
@@ -4334,7 +4336,9 @@
 
 ## KP-365 已有成员的第二台设备不能用一次性链接加入
 
-- 决定：已关闭。#865 的同账号第二台设备准入修复通过 E2E-034 staging S1 验收（2026-12-14）。
+- 决定。核验邀请可登记新设备。历史 v3 首次入组缺少账号证明时仍拒绝，保留原席位。
+- 2026-12-17 核验邀请。#1153 集成线在隔离环境验证。首次通过地址申请或核验邀请加入的成员，可在关闭公开申请时用新签发的 v4 邀请加入第二台设备。原成员、角色和加入时间保持不变，链接不可重复使用。网页默认核验账号，命令行使用 `mobe org invite <org> --verify-account`。#1136 跟踪[浏览器和命令行复验](../notes/org-invite-2026-12-17/verified.md)。线上签发方、跨物理机与发布包尚未复验。
+- 2026-12-17 补测。#865 在 2026-12-14 通过的 E2E-034 staging S1 使用 `org.request`。在 dev `359498bca` 上，已有成员用另一台设备提交全新的普通邀请，仍被拒绝，刷新后组织为空。首次由地址申请加入的成员可在组织开放申请后用当前地址再次申请。首次用普通 v3 邀请加入，缺少已核验账号的成员无法据此认领原席位。保留原设备和成员资格，联系组织所有者核实。由组织与 GUI 维护线跟进[两种入组方式的对照](../design/gui-org-invite-2026-12-17.md)。
 - 原核实依据（2026-12-14）。修复前，`sidecar/mobe-tailcat/internal/membership/store.go:349-352` 与 `src/mobe/core/domain/cells/kinds/org/network/request/issuer.py:309-313` 对已有成员的第二台设备兑换一次性链接返回 `MEMBER_CONFLICT`，E2E-034 N1a（#633）记录 `FAIL(KP-365)`。
 
 - 现象与影响：v3 邀请在首次兑换时绑定 authority 握手认证的派生客户端公钥。新设备自报的用户名已在目标组织的目录、ACL 或角色表中时，准入返回 `MEMBER_CONFLICT`。根组织还检查 Tailcat 成员表。子组织允许父成员使用已绑定的原设备加入。
@@ -4950,14 +4954,19 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-439 开发工具浮动球遮挡聊天页的「设备」按钮
 
-- 决定：已登记（2026-12-13）。仅影响启用开发工具的界面，普通发布入口不挂载该浮动球；核实 2026-12-14
-- 核实依据：`gui/src/dev/dev-module-index.css:43-55` 的浮动按钮定位和 `gui/tests/dev-overlay-interaction.mjs:51` 的视口范围均保留。遮挡读数沿用原报告，本次未复跑浏览器。
+- 决定：已修复（unreleased (dev)，#1105）。2026-12-16，GUI 开发工具维护者在 `749646384d` 修复。仅启用开发工具时，`DevToolsLayer` 在安全区内从右下角向上、向左寻找空位。没有足够空间时暂时收起，滚动或布局变化后重新定位。产品控件位置不变。
+- 修复前。在 `360f8acb68` 上运行 `npm --prefix gui run test:browser`，原有 5 项中 2 项失败。新增浏览器检查复现了「设备」中心 (728, 868)、(768, 868) 和 764 × 744 私聊「发送」中心 (713, 703) 命中开发工具。
+- 修复后。同一命令 8/8 通过。`gui/tests/dev-overlay-interaction.mjs` 在 375、390、760、800、900、1024、1440 px 宽的聊天首页、通讯录、设置和私聊检查可见控件的中心命中与矩形相交，另测 390 × 584 安全区。用原有 `j2=m04` 输入复核，760 × 900 和 800 × 900 的「设备」按钮各有 9/9 个采样点命中自身。
+- 私聊 #919。在 764 × 744 的无头 Chrome 中，Contract Mock 下点击「发送」中心发出一次 `message.send`，输入框清空，仍可打开开发工具。另用隔离 daemon 新建私聊，`mobe gui dev` 和 `mobe gui --with-dev-tools` 两个入口各验证一次，均只发出一次请求，历史中各有一条匹配回执 ID 的消息。未在原报告的 Windows 环境复测。
+- 测试限制。Contract Mock 的成功样例把已有消息和新发送回执的 ID 都设为 `message-1`，发送后出现两条 React 重复键诊断。关闭开发工具也可复现。此次保留契约样例，模拟场景只核对点击、请求次数和输入框，消息历史用隔离 daemon 核对。
+
+原始记录（2026-12-13，2026-12-14 静态复核）
 
 在 `gui/` 运行 `npm run test:browser`。干净 dev `3a004ee91edd14510ab0d4634b1eb7778f56220e` 和标题间距修复 `ef8956e2610d2c997813fe0cad93171ee02a99f8` 均为 3 通过、2 失败。`tests/dev-overlay-interaction.mjs` 在 760 × 900 和 800 × 900 的聊天页报告「设备」按钮被遮挡。按钮尺寸为 40 × 40，左上角分别为 (708, 848) 和 (748, 848)。
 
 两棵树使用相同的 `j2=m04` 输入。按测试在按钮宽高的 20%、50%、80% 处交叉取九个点，两个宽度下开发入口的 `document.elementFromPoint` 均有 9/9 命中 `dev-tools-fab` 或其子元素。生产等价测试入口 `dist-parity` 未挂载浮动球，9/9 命中按钮。该遮挡只涉及开发工具，普通发布入口不显示浮动球。
 
-临时可将开发窗口调宽至 900 px，实测两棵树的九个点均可命中按钮。由 GUI 开发工具维护者跟进，本次只登记，保留原测试和布局。
+当时的临时规避办法是将开发窗口调宽至 900 px，实测两棵树的九个点均可命中按钮。
 
 ## KP-440 Service Connect 启动测试的线程快照可能计入无关计时器
 
@@ -5180,22 +5189,25 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 
 ## KP-463 同组织两人从名册进聊天，站内不能互发私信
 
-- 决定（2026-12-16）。#970 修复一直加载。两个人应能在同组织站内私聊。双方各记自己的 conversation，依据组织入组时已核验的 UID、席位及设备投递。外部推送不能代替站内收件。
+- 决定（2026-12-16）。原组织双机可重开，回信仍待确认，部分组织名册不可用。#970 修复一直加载。两个人应能在同组织站内私聊。双方各记自己的 conversation，依据组织入组时已核验的 UID、席位及设备投递。外部推送不能代替站内收件。
 - 现象。两个账号在同一个组织，能在名册找到对方。点发消息，原页面停在“正在读取消息”。#970 合入后，目标目录没有该用户时提示“当前无法给这位成员发私信。”，重试只重查目录，页面没有输入框。
 - 复现与证据。#891 的 C01.1、#903 的 GUI18 和 #970。两台隔离设备各用一个测试账号，两边都未指定外部推送接收设备。分别从名册打开对方。在每端确认测试收件人后，用 `mobe message send --from "$OWN" --to "$OTHER" --summary "$MARK" --json "$MARK"` 单向各发一次不同标记。3.26 秒和 3.55 秒后各得 `USER_DELIVERY_TIMEOUT`。仅核对两个标记，两端的收件记录、发件副本和待发记录均为零。页面提示与只读重试另在 #970 的真实浏览器和本机名册夹具复验，合并提交为 `a2c1c4746`。
 - 原版本的影响范围与原因。名册列人，聊天目标只按 Agent 查询。[UC11](../../contract/daemon-request/README.md) 和[用户收件设计](../design/user-cell/architecture-and-implementation.md)规定跨账号发给人的消息走外部推送。推送依赖选定的接收设备，即使成功也不提供双方站内聊天记录。这里的超时只对应上述设备条件。同账号本机收件、发给 Agent、#969 的原路回信是不同路径。
 - 规避。双方可用已经约定的通信方式联系。收到超时时不要自动重发。
-- 复验条件。两端不配置外部推送，在同组织名册分别对另一人发信。按实际作者、消息编号核对正文，重开后双方都能读回。撤销设备、替换回执或冒用第三方身份均须失败。隔离回归见 `tests/daemon/transport/inbox/test_direct_peer.py`。真实双账号浏览器和发布包待验。
-- 负责人。GUI 维护线跟踪 C01.1，跨账号投递按 UC11 的决策推进。
+- 复验条件。两端不配置外部推送，在同组织名册分别对另一人发信。按实际作者、消息编号核对正文，重开后双方都能读回。撤销设备、替换回执或冒用第三方身份均须失败。隔离回归见 `tests/daemon/transport/inbox/test_direct_peer.py`。双机浏览器复测见下，发布包未测。
+- 复验。#999、#1014、#1013、#1008 合入后，dev `c59869c9e` 两台机器各用一个测试账号，双方各保留 6 条历史。成员端名册缺少 `uidRef`，点击发消息提示“成员私聊暂不可用。”。对方已收到的回复在发送端仍为 `pending`，未手动重发。详见 [#903 双机复测](../notes/gui-repair-2026-12-15/post-merge.md#dm-dev)。
+- 再验。#1041、#1059 合入后，dev `419091481` 的原组织名册在两端均取得可用编号，均能打开输入框并读到同一问答。另一个组织仍缺编号。回信在接收端可读，发送端仍为 `pending`。详见 [#903 双机再验](../notes/gui-repair-2026-12-15/post-merge.md#dm-dev2)。
+- 负责人。GUI 维护线在 C01.1 记录复现，后续按同组织站内私信实现追踪名册与收件确认。UC11 的外部推送单独验收。
 
 ## KP-464 指定成员作入口后收到用户原问，直接回复被拒
 
-- 决定（2026-12-16）。#964 修复首跳（`db30e2e77`）。当前入口代 Agent 回信，换入口后由新入口接续。隔离回归见 `tests/daemon/conversations/user_target/test_user_reply.py`，真实双成员和发布包待验。
+- 决定。入口按 Agent 身份回信，两种入口已通过双 Pi 复验。#964 修复首跳（`db30e2e77`），#990 修复当前入口代表 Agent 在原会话回复（`21e8ffebf`）。换入口后由新入口接续。隔离回归见 `tests/daemon/conversations/user_target/test_user_reply.py`，未验证发布包。
 - 现象。用户给自己的 Agent 发消息，第一位指定的成员已经执行，尝试用原消息编号回复时收到 `MESSAGE_REPLY_UNAVAILABLE`。用户重开对话仍然只有原问。对照组让 Agent 本体作入口，原会话可见一条对应的回复。
 - 复现与证据。#961、#964、#903 的 GUI22。见 #903 的 `docs/notes/gui-repair-2026-12-15/first-batch.md` 中“本体与具名成员直接回信对照”。在 `d5057d910` 的两份独立本机环境各建一个 Agent，配置两个受管 Pi，一份以具名成员为入口，另一份以本体为入口。使用隔离身份和测试模型目录。页面启用第一位，用公开的 `agent.start` 指定第二位，确认两进程在线。各从通讯录打开聊天，只发送一次“请用本批原消息编号调用一次 `harness_reply` 回复指定短语”。核对调用结果，从通讯录重开，再读 `conversations.history`。只计发件人、回复意图和完整短语都相符的消息，原问和自动小结不计。
 - 对照。两组 `message.send` 都是 HTTP 200，都观察到一次真实工具调用。具名成员被拒，回复 0 条。本体调用成功，回复 1 条。两组浏览器均无页面错误或失败请求。发送成功只能说明原问已提交。
 - 影响范围与原因。原问收件人是 Agent，具名成员的会话只持有自己的收件身份。按 `inbox_surface/queries.py` 中的 `_message_consumer_keys` 及 `inbox_surface/reply/__init__.py` 的原有校验，具名成员找不到允许自己回复的原件。#964 修正了原问送达哪个进程，没有改变谁可以代表 Agent 回信。此处验证第一位直接回信，后续成员通过转交执行任务另计。
-- 规避。需要直接回信时，本轮已验证可让本体作入口。
+- 规避。使用未包含 #990 的版本时，可先让本体作入口。
+- 复验结果。dev `7591f82a6` 两个隔离环境各启动两名 Pi。以本体和以具名成员为入口，各从通讯录向 Agent 发一次原问。均收到一条该 Agent 的明确回复，刷新再打开仍可读。入口切换、旧入口拒绝与不同对话隔离由受控测试覆盖，未在浏览器中途切换。见 [#903 双成员对照](../notes/gui-repair-2026-12-15/post-merge.md#reply990)。
 - 复验条件。复跑上面的双成员对照，核对原问与回信的收发地址均为用户与 Agent。替换入口后，新入口在同一对话中能答旧问。旧入口、其他收件人或其他对话的编号均应被拒，原问仍待处理。
 - 负责人。消息维护线负责回复授权，GUI 维护线跟踪复验。
 
@@ -5216,3 +5228,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 影响。CI 的 pytest 分片 3 出现一次失败。尚无证据确认产品投递受影响。
 - 规避。暂无。若再次出现，保留派发记录，排查本次计数为 0 的原因。
 - 负责人。未分配。
+
+## KP-467 脚本安装升级失败后 mobe 命令消失
+
+- 现象。自动升级记录出现 `UPGRADE_FAILED`，随后 `selfCheck.ok=false` 并提示找不到可执行文件。现场记录包括 0.5.6 升到 0.5.6.1 时超时，以及 0.5.6.1 重装同一版本时 uv 退出 2。后者没有保留原始错误，具体诱因未知。
+- 影响。旧版脚本安装直接替换正在使用的 uv 工具。若旧入口已移除，新安装又失败或中断，终端无法运行 `mobe`，重启也可能找不到程序。0.5.6.2 仍使用这条安装路径。开发者自行管理的安装不走此自动升级路径。
+- 恢复。macOS 或 Linux 的 stable 脚本安装用户可在原用户、原安装环境中重跑 `curl -fsSL https://dl.hyprial.com/install.sh | sh`，完成后用 `mobe version --json` 核对 `ok=true`、`installKind=script` 和版本。无需删除配置目录或重新初始化。网络须能访问下载站和依赖源。恢复命令本身不保证运行中的 daemon 已换版。
+- 决定。完整版本相同默认不重装。新工具在独立目录安装并自检，切换后再次核对，正式入口或回执验证失败则回滚。已损坏的安装通过上述命令恢复，不做迁移。
+- 依据。2026-12-16 在 macOS 的独立 HOME、XDG、uv 工具与命令目录中，真实 uv 0.11.7 原地安装缺少入口的测试 wheel 后退出 2，旧工具消失。中断安装也能留下缺少入口的工具目录。上述两种状态均通过公开脚本恢复到 stable 0.5.6.2，两个入口均返回正确版本。回归测试见 `tests/shell/upgrades/test_atomic_install.py`。
+- 负责人。安装与自动升级维护者。

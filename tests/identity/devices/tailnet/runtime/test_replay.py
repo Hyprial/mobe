@@ -8,6 +8,7 @@ import struct
 import pytest
 
 from mobe.identity import TailnetCredentialError
+from mobe.kernel import private_metadata_violation
 
 from .support import Context, encoded, frame, state, unavailable
 
@@ -24,7 +25,7 @@ def test_bootstrap_installs_only_socket_authenticated_descriptor(tmp_path):
         original = path.read_bytes()
         assert context.provision() == descriptor
         assert path.read_bytes() == original
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert private_metadata_violation(path, path.lstat(), mode=0o600) is None
         with pytest.raises(FrozenInstanceError):
             descriptor.target.remote_port = 1
     finally:

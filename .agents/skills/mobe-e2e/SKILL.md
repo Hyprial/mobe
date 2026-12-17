@@ -216,7 +216,19 @@ acceptance.
 
 ## Explicit organization invitations
 
-The recipient joins with `mobe org join <link>`. Verify that `org.invite`
+For an existing member on a new device, issue a fresh invitation with
+`mobe org invite <org> --verify-account` on the organization's authority.
+The shared GUI uses this mode by default. On the new device, sign in to
+the same issuer and supply the link on standard input to `mobe org join -`.
+If `REQUEST_PENDING` is returned, respect `retryAfterMs` and check with the
+same link and device. Keep public requests closed for this test. Compare
+device count, unchanged directory and ACL rows, and the new device's
+organization list after reopening. Check rejection of a consumed link and
+of an old seat missing account evidence. Keep the original device enrolled.
+See the [invitation guide](../../../docs/guides/migration-org-invite-v3.md).
+
+For compatibility, omit `--verify-account` when testing the v3 path for
+new members. Verify that `org.invite`
 grants directory `rw` and ACL `ro` and that the explicit join uses both spaces.
 Cover delayed directory and ACL bodies and joining again with an explicit link
 after leaving. Verify that `mobe login --json` and the daemon request catalog

@@ -530,10 +530,68 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         closed_priv = read_private_mailbox(owner_home, space_id)
         assert closed_priv is not None and closed_priv["state"] == "closed"
 
+        from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
+        from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
+
+        with pytest.raises(DaemonRequestError) as unauthenticated:
+            issue_for_account(owner_app, ORG)
+        assert unauthenticated.value.code == "IDENTITY_UNBOUND"
+        owner_app.user_id = "test-owner-uid"
+        generation = [1]
+        monkeypatch.setattr("mobe.identity.read_login_generation", lambda _: generation[0])
+
+        original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
+        with pytest.raises(DaemonRequestError) as invalid_meta:
+            issue_for_account(owner_app, ORG)
+        assert invalid_meta.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        assert len(mailbox_port.created_calls) == 1
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+
+        def changed_session():
+            generation[0] += 1
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mailbox_port, "_on_create", changed_session)
+            with pytest.raises(DaemonRequestError) as switched:
+                issue_for_account(owner_app, ORG)
+            assert switched.value.code == "IDENTITY_CONFLICT"
+        restored = json.loads(original)
+        del restored["state"]
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, json.dumps(restored))
+        legacy = issue_for_account(owner_app, ORG)
+        owner_rt.facade.write_text(space_id, ORG_META_DOC, original)
+        from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
+
+        private_invites = [
+            legacy,
+            METHOD_REGISTRY.invoke(owner_app, "org.invite", {"org": ORG, "verifyAccount": True}),
+        ]
+        left, right = [open_invitation(row["link"]) for row in private_invites]
+        assert left != right and left.address == right.address
+        assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]
+        assert len(mailbox_port.created_calls) == 2
+        assert mailbox_port.created_calls[-1]["org_id"] != space_id
+        assert private_invites[0]["invite"] == left.code
+        assert private_invites[0]["spaceId"] == space_id
+        assert private_invites[0]["command"] == f"mobe org join '{left.link}'"
+        assert private_invites[0]["aclSpaceId"] == created["aclSpaceId"]
+        assert read_private_mailbox(owner_home, space_id) == closed_priv
+        assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        with pytest.raises(OrgNetworkError) as closed_address:
+            owner_svc.address(ORG)
+        assert closed_address.value.code == "ORG_REQUESTS_CLOSED"
+        assert all(not active for active in port_in_turn + lookup_in_turn + notify_in_turn)
+        assert all(not active for _op, active in sidecar_in_turn)
+
         assert ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True}) == {
             "org": ORG,
             "accept": True,
         }
+        public_address = owner_svc.address(ORG)
+        assert public_address["mailboxId"] != left.address.mailbox_id
+        assert open_invitation(issue_for_account(owner_app, ORG)["link"]).address == left.address
+        assert owner_svc.address(ORG) == public_address
         table = authority.tailnets[space_id]
         successor = member(OWNER, "node-successor")
         table["members"]["node-successor"] = successor
@@ -557,6 +615,9 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         with pytest.raises(OrgNetworkError) as non_auth_err:
             owner_svc.set_request_policy(ORG, False)
         assert non_auth_err.value.code == "ORG_ACTION_NOT_AUTHORIZED"
+        with pytest.raises(DaemonRequestError) as inactive:
+            issue_for_account(owner_app, ORG)
+        assert inactive.value.code == "ORG_ACTION_NOT_AUTHORIZED"
 
         for bad_params in ({}, {"org": ORG, "accept": 1}, {"org": ORG, "accept": True, "x": 1}):
             with pytest.raises(DaemonRequestError) as bad:

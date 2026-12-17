@@ -957,6 +957,9 @@ def test_http_exposure_is_explicit() -> None:
         "feed.blocks.related.list",
         "feed.blocks.replies.list",
         "feed.blocks.status",
+        "notifications.list",
+        "notifications.seen",
+        "notifications.status",
     } | declared_only_names()
     # Negative coverage: internal/owner-gated methods stay out of HTTP.
     assert {

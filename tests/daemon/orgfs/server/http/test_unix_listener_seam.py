@@ -19,7 +19,7 @@ from mobe.core.edge.services.orgfs_web.webserver import (
 )
 from mobe.core.edge.services.orgfs_web.webserver import server as server_module
 
-from .support import _write_self_signed_cert
+from .support import _write_self_signed_cert, unix_listener_available
 from .support import sock_dir as sock_dir
 
 
@@ -46,6 +46,12 @@ def test_the_unix_server_base_comes_from_the_seam(
     monkeypatch.setattr(
         server_module, "local_ipc_stream_server_base", _recording
     )
+    if not unix_listener_available():
+        with pytest.raises(OSError, match="serving on a local unix socket is not supported"):
+            build_server(config, resolver=None)
+        assert calls == [True]
+        assert not endpoint.parent.exists()
+        return
     server = build_server(config, resolver=None)
     try:
         assert calls == [True]

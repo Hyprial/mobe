@@ -41,6 +41,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Iterable, Mapping
 
+from mobe.kernel import file_metadata_matches_mode
+
 BUNDLE_SCHEMA_VERSION = 2
 BUNDLE_PROTOCOL_VERSION = 1
 SUPPORTED_PROTOCOL_VERSIONS = (1,)
@@ -662,7 +664,7 @@ def validate_bundle(
                 f"manifest={entry.size} actual={info.st_size}"
             )
         actual_mode = stat.S_IMODE(info.st_mode)
-        if actual_mode != entry.mode:
+        if not file_metadata_matches_mode(absolute, info, entry.mode):
             raise BundleTamperError(
                 f"mode mismatch for {relative!r}: "
                 f"manifest={oct(entry.mode)} actual={oct(actual_mode)}"

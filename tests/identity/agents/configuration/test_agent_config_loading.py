@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import dataclasses
+import hashlib
 import json
 import os
 import re
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -23,6 +27,8 @@ from mobe.core.domain.cells.kinds.agent import (
     verify_native_projection,
 )
 from mobe.core.domain.cells.kinds.agent.actor.ports import AgentProjection
+from mobe.kernel import harden_private_path, inspect_private_file, secure_private_directory
+from tests.support.windows_suite.private_paths import make_nonprivate
 
 
 def _config(source: Path, *, required: bool = True) -> AgentConfig:
@@ -84,8 +90,9 @@ def test_t03_projection_uses_frozen_mapping_and_atomic_private_publish(
     assert projection.mapping_version == NATIVE_CONFIG_MAPPING_VERSION
     assert {item.native_path for item in projection.items} == expected
     assert {path.relative_to(target).as_posix() for path in target.rglob("*") if path.is_file()} == expected
-    assert stat_mode(target) == 0o700
-    assert {stat_mode(path) for path in target.rglob("*") if path.is_file()} == {0o600}
+    secure_private_directory(target, mode=0o700)
+    for relative in expected:
+        inspect_private_file(target / relative, mode=0o600)
     verify_native_projection(projection, target)
     assert NativeConfigProjection.from_json(projection.to_json()) == projection
     assert ConfigProjectionReceipt.from_json(receipt.to_json()) == receipt
@@ -111,6 +118,20 @@ def test_t03_projection_uses_frozen_mapping_and_atomic_private_publish(
             entity_token="incarnation-2",
             projection_root=target,
         )
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_freeze_manifest_preserves_config_bytes(tmp_path: Path, newline: bytes) -> None:
+    source = tmp_path / "C"
+    item = source / "native" / "claude" / "CLAUDE.md"
+    item.parent.mkdir(parents=True)
+    body = newline.join((b"# Agent instructions", b"Review changes before publishing."))
+    item.write_bytes(body)
+
+    (manifest_item,) = _config(source).freeze_manifest().items
+
+    assert manifest_item.size == len(body)
+    assert manifest_item.digest == hashlib.sha256(body).hexdigest()
 
 
 def test_t03_rejects_mapping_collisions_instead_of_inventing_precedence(
@@ -229,12 +250,33 @@ def test_t03_walk_errors_links_and_fifo_fail_closed(
     (source / "linked").unlink()
 
     fifo = source / "pipe"
-    os.mkfifo(fifo)
-    with pytest.raises(AgentConfigError, match="regular file"):
-        _config(source).freeze_manifest()
-    fifo.unlink()
-
+    mkfifo = getattr(os, "mkfifo", None)
     real_scandir = os.scandir
+
+    def fifo_entry(entry: os.DirEntry[str]) -> SimpleNamespace:
+        def fifo_stat(*, follow_symlinks: bool) -> SimpleNamespace:
+            metadata = entry.stat(follow_symlinks=follow_symlinks)
+            return SimpleNamespace(
+                st_mode=stat.S_IFIFO | stat.S_IMODE(metadata.st_mode),
+                st_file_attributes=getattr(metadata, "st_file_attributes", 0),
+            )
+
+        return SimpleNamespace(path=entry.path, stat=fifo_stat)
+
+    @contextmanager
+    def scandir_with_fifo(path: os.PathLike[str] | str):
+        with real_scandir(path) as entries:
+            yield (fifo_entry(entry) if Path(entry.path) == fifo else entry for entry in entries)
+
+    with monkeypatch.context() as patch:
+        if mkfifo is None:
+            fifo.touch()
+            patch.setattr(config_module, "os", SimpleNamespace(**(vars(os) | {"scandir": scandir_with_fifo})))
+        else:
+            mkfifo(fifo)
+        with pytest.raises(AgentConfigError, match="config item pipe must be a regular file"):
+            _config(source).freeze_manifest()
+    fifo.unlink()
 
     def failed_scandir(path: os.PathLike[str] | str | int):  # type: ignore[no-untyped-def]
         if not isinstance(path, int) and Path(path) == source:
@@ -401,10 +443,6 @@ def test_t16_internal_round_trips_reject_extra_fields(tmp_path: Path) -> None:
         NativeConfigProjection.from_json(payload)
 
 
-def stat_mode(path: Path) -> int:
-    return path.stat().st_mode & 0o777
-
-
 def test_claude_may_rewrite_its_seeded_dot_claude_json_but_nothing_else(
     tmp_path: Path,
 ) -> None:
@@ -450,10 +488,10 @@ def test_claude_may_rewrite_its_seeded_dot_claude_json_but_nothing_else(
             verify_native_projection(projection, target)
         other.unlink()
 
-    seeded.chmod(0o644)
-    with pytest.raises(AgentConfigError, match="mode must be 0600"):
+    make_nonprivate(seeded)
+    with pytest.raises(AgentConfigError, match=r"mode must be 0600|must be account-private \(unsafe-acl\)"):
         verify_native_projection(projection, target)
-    seeded.chmod(0o600)
+    harden_private_path(seeded, mode=0o600)
 
     settings = target / "settings.json"
     original = settings.read_text()

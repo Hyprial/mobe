@@ -303,6 +303,9 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "feed.blocks.read",
         "feed.blocks.related.list",
         "feed.blocks.status",
+        "notifications.list",
+        "notifications.seen",
+        "notifications.status",
         "feed.blocks.replies.list",
         "feed.blocks.ref.resolve",
     } | EXPECTED

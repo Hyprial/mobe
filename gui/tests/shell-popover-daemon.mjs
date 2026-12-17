@@ -20,7 +20,7 @@ test('isolated daemon with local membership fixture covers both sides of the she
     await sidebar.getByRole('menu', { name: '账号' }).getByText(longName, { exact: false }).waitFor();
     await page.getByRole('main').click({ position: { x: 10, y: 10 } });
     await sidebar.getByRole('menu', { name: '账号' }).waitFor({ state: 'hidden' });
-    await inspectSidebar(page, 'daemon', [821, 820, 375], { unavailable: true });
+    await inspectSidebar(page, 'daemon', [821, 820, 375], { emptyNotifications: true });
 
     await page.setViewportSize({ width: 375, height: 120 });
     await sidebar.getByRole('button', { name: '新建', exact: true }).press('Enter');
@@ -43,7 +43,7 @@ test('isolated daemon with local membership fixture covers both sides of the she
     await session.send('Emulation.setDeviceMetricsOverride', { ...viewport, deviceScaleFactor: 2, mobile: false });
     assert.deepEqual(await page.evaluate(() => [innerWidth, innerHeight, devicePixelRatio]), [720, 450, 2]);
     assert.deepEqual(await inspectPopover(page, 'account', 'daemon-double-density-account'), []);
-    assert.deepEqual(await inspectPopover(page, 'bell', 'daemon-double-density-bell', { unavailable: true }), []);
+    assert.deepEqual(await inspectPopover(page, 'bell', 'daemon-double-density-bell', { emptyNotifications: true }), []);
     await sidebar.getByRole('button', { name: '搜索', exact: true }).press('Enter');
     await layer.getByRole('searchbox').fill('较长的搜索文本'.repeat(30));
     await layer.getByText('没有匹配的对话', { exact: true }).waitFor();

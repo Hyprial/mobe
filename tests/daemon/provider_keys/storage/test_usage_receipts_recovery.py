@@ -5,6 +5,7 @@ import json
 import os
 import stat
 import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -41,53 +42,104 @@ def test_unavailable_is_a_fixed_message_os_error_not_a_store_code() -> None:
     assert storage.ReceiptLogUnavailable is receipts.ReceiptLogUnavailable
 
 
-def test_foreign_owner_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    receipts.append_receipt(tmp_path, _row())
-    real_uid = os.getuid()
-    monkeypatch.setattr(private_access.os, "getuid", lambda: real_uid + 1)
-    with pytest.raises(receipts.ReceiptLogUnavailable):
-        receipts.append_receipt(tmp_path, _row(at=2))
-    with pytest.raises(receipts.ReceiptLogUnavailable):
-        receipts.last_used(tmp_path)
-
-
-class _ForeignOwned:
-    """A stat result whose st_uid is replaced; every other field is the real one."""
-
-    def __init__(self, real: os.stat_result, uid: int) -> None:
-        self._real = real
-        self.st_uid = uid
+class _Overrides:
+    def __init__(self, original: Any, **overrides: Any) -> None:
+        self._original = original
+        vars(self).update(overrides)
 
     def __getattr__(self, name: str) -> Any:
-        return getattr(self._real, name)
+        return getattr(self._original, name)
+
+
+def _override_lstat(
+    monkeypatch: pytest.MonkeyPatch, target: Path, override: Callable[[os.stat_result], Any],
+) -> None:
+    real_lstat = Path.lstat
+
+    def lstat(path: Path) -> Any:
+        info = real_lstat(path)
+        return override(info) if path == target else info
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+
+
+def _override_windows_owner(
+    monkeypatch: pytest.MonkeyPatch, target: Path, active: Callable[[], bool],
+) -> None:
+    windows = private_access._windows_security()
+    assert windows is not None
+    security = windows.security
+    real_get_descriptor = security.GetNamedSecurityInfo
+    foreign_sid = security.CreateWellKnownSid(security.WinWorldSid, None)
+
+    def get_descriptor(name: str, *args: Any) -> Any:
+        descriptor = real_get_descriptor(name, *args)
+        if Path(name) == target and active():
+            return _Overrides(descriptor, GetSecurityDescriptorOwner=lambda: foreign_sid)
+        return descriptor
+
+    monkeypatch.setattr(security, "GetNamedSecurityInfo", get_descriptor)
+
+
+def _forbid_log_write(monkeypatch: pytest.MonkeyPatch, log: Path) -> None:
+    log_stat = log.stat()
+    real_write = private_access.os.write
+
+    def write(fd: int, data: Any) -> int:
+        assert not os.path.samestat(os.fstat(fd), log_stat), "attempted to write an unsafe receipt log"
+        return real_write(fd, data)
+
+    monkeypatch.setattr(private_access, "os", _Overrides(private_access.os, write=write))
+
+
+def test_foreign_owner_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    receipts.append_receipt(tmp_path, _row(at=10))
+    log = _log(tmp_path)
+    before = log.read_bytes()
+    with monkeypatch.context() as patch:
+        _forbid_log_write(patch, log)
+        if private_access.posix_metadata_enforced():
+            _override_lstat(patch, log.parent, lambda info: _Overrides(info, st_uid=info.st_uid + 1))
+        else:
+            _override_windows_owner(patch, log.parent, lambda: True)
+        with pytest.raises(receipts.ReceiptLogUnavailable):
+            receipts.append_receipt(tmp_path, _row(at=20))
+        with pytest.raises(receipts.ReceiptLogUnavailable):
+            receipts.last_used(tmp_path)
+    assert log.read_bytes() == before
+    assert receipts.last_used(tmp_path) == {KEY_ID: 10}
 
 
 def test_foreign_owned_log_file_in_own_partition_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     receipts.append_receipt(tmp_path, _row(at=10))
-    before = _log(tmp_path).read_bytes()
-    real_fstat = os.fstat
-    foreign = os.getuid() + 1
-    seen: list[str] = []
+    log = _log(tmp_path)
+    before = log.read_bytes()
+    log_stat = log.stat()
+    posix = private_access.posix_metadata_enforced()
+    seen = False
 
     def fstat(fd: int) -> Any:
-        info = real_fstat(fd)
-        if stat.S_ISDIR(info.st_mode):
-            seen.append("dir-own" if info.st_uid == os.getuid() else "dir-foreign")
+        nonlocal seen
+        info = os.fstat(fd)
+        if not os.path.samestat(info, log_stat):
             return info
-        seen.append("file")
-        return _ForeignOwned(info, foreign)
+        seen = True
+        return _Overrides(info, st_uid=info.st_uid + 1) if posix else info
 
-    monkeypatch.setattr(private_access.os, "fstat", fstat)
-    with pytest.raises(receipts.ReceiptLogUnavailable) as caught:
-        receipts.append_receipt(tmp_path, _row(at=20))
-    assert caught.value.__cause__ is None and caught.value.__suppress_context__
-    assert seen and set(seen) == {"file"}
-    seen.clear()
-    with pytest.raises(receipts.ReceiptLogUnavailable):
-        receipts.last_used(tmp_path)
-    assert seen and set(seen) == {"file"}
-    monkeypatch.undo()
-    assert _log(tmp_path).read_bytes() == before
+    with monkeypatch.context() as patch:
+        _forbid_log_write(patch, log)
+        patch.setattr(private_access, "os", _Overrides(private_access.os, fstat=fstat))
+        if not posix:
+            _override_windows_owner(patch, log, lambda: seen)
+        with pytest.raises(receipts.ReceiptLogUnavailable) as caught:
+            receipts.append_receipt(tmp_path, _row(at=20))
+        assert caught.value.__cause__ is None and caught.value.__suppress_context__
+        assert seen
+        seen = False
+        with pytest.raises(receipts.ReceiptLogUnavailable):
+            receipts.last_used(tmp_path)
+        assert seen
+    assert log.read_bytes() == before
     assert receipts.last_used(tmp_path) == {KEY_ID: 10}
 
 
@@ -116,17 +168,30 @@ def test_append_after_a_torn_trailing_line_starts_a_new_line(tmp_path: Path) -> 
 
 def test_failed_fsync_truncates_the_row_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     receipts.append_receipt(tmp_path, _row(at=10))
-    before = _log(tmp_path).read_bytes()
+    log = _log(tmp_path)
+    before = log.read_bytes()
+    log_stat = log.stat()
+    real_fsync = os.fsync
+    injected = False
 
-    def broken_fsync(fd: int) -> None:
-        raise OSError(5, "synthetic fsync failure")
+    def fail_receipt_fsync(fd: int) -> None:
+        nonlocal injected
+        if os.path.samestat(os.fstat(fd), log_stat):
+            injected = True
+            raise OSError(5, "synthetic fsync failure")
+        real_fsync(fd)
 
-    monkeypatch.setattr(private_access.os, "fsync", broken_fsync)
+    monkeypatch.setattr(private_access, "os", _Overrides(private_access.os, fsync=fail_receipt_fsync))
     with pytest.raises(receipts.ReceiptLogUnavailable) as caught:
         receipts.append_receipt(tmp_path, _row(at=20))
+    assert injected
     assert "synthetic" not in str(caught.value)
     assert caught.value.__cause__ is None and caught.value.__suppress_context__
-    assert _log(tmp_path).read_bytes() == before
+    assert log.read_bytes() == before
+    with (tmp_path / "unrelated.jsonl").open("wb") as stream:
+        stream.write(b"{}\n")
+        stream.flush()
+        private_access.os.fsync(stream.fileno())
 
 
 def test_short_write_failure_truncates_the_partial_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,6 +218,7 @@ def test_short_write_failure_truncates_the_partial_row(tmp_path: Path, monkeypat
 
 def test_rollback_never_cuts_a_concurrent_committed_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     receipts.append_receipt(tmp_path, _row(at=1))
+    log_stat = _log(tmp_path).stat()
     real_fsync = os.fsync
     failing_thread = threading.get_ident()
     outcome: list[BaseException | None] = []
@@ -168,14 +234,14 @@ def test_rollback_never_cuts_a_concurrent_committed_row(tmp_path: Path, monkeypa
     other = threading.Thread(target=concurrent_append)
 
     def failing_fsync(fd: int) -> None:
-        if threading.get_ident() != failing_thread:
+        if threading.get_ident() != failing_thread or not os.path.samestat(os.fstat(fd), log_stat):
             real_fsync(fd)
             return
         other.start()
         other.join(timeout=0.5)
         raise OSError(28, "synthetic disk full")
 
-    monkeypatch.setattr(private_access.os, "fsync", failing_fsync)
+    monkeypatch.setattr(private_access, "os", _Overrides(private_access.os, fsync=failing_fsync))
     with pytest.raises(receipts.ReceiptLogUnavailable):
         receipts.append_receipt(tmp_path, _row(at=3))
     other.join(timeout=5)
@@ -186,14 +252,36 @@ def test_rollback_never_cuts_a_concurrent_committed_row(tmp_path: Path, monkeypa
     assert rows == [_row(at=1), _row(at=2)]
 
 
-def _partition(tmp_path: Path) -> Path:
+@pytest.fixture(params=("native", "metadata") if hasattr(os, "mkfifo") else ("metadata",))
+def fifo_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[bool]:
+    log = _log(tmp_path)
     receipts.append_receipt(tmp_path, _row())
-    _log(tmp_path).unlink()
-    return _log(tmp_path)
+    native = request.param == "native"
+    if native:
+        log.unlink()
+        os.mkfifo(log, 0o600)
+    before = None if native else log.read_bytes()
+    with monkeypatch.context() as patch:
+        _forbid_log_write(patch, log)
+        if not native:
+            log_stat = log.stat()
+
+            def as_fifo(info: os.stat_result) -> Any:
+                return _Overrides(info, st_mode=stat.S_IFIFO | stat.S_IMODE(info.st_mode))
+
+            def fstat(fd: int) -> Any:
+                info = os.fstat(fd)
+                return as_fifo(info) if os.path.samestat(info, log_stat) else info
+
+            _override_lstat(patch, log, as_fifo)
+            patch.setattr(private_access, "os", _Overrides(private_access.os, fstat=fstat))
+        yield native
+    if before is not None:
+        assert log.read_bytes() == before
+        assert receipts.last_used(tmp_path) == {KEY_ID: _row()["at"]}
 
 
-def test_a_fifo_at_the_log_path_refuses_the_read_without_blocking(tmp_path: Path) -> None:
-    os.mkfifo(_partition(tmp_path), 0o600)
+def test_a_fifo_at_the_log_path_refuses_the_read_without_blocking(tmp_path: Path, fifo_log: bool) -> None:
     outcome: list[object] = []
 
     def read() -> None:
@@ -206,14 +294,15 @@ def test_a_fifo_at_the_log_path_refuses_the_read_without_blocking(tmp_path: Path
     reader.start()
     reader.join(timeout=5)
     if reader.is_alive():
-        os.close(os.open(_log(tmp_path), os.O_WRONLY | os.O_NONBLOCK))
-        reader.join(timeout=5)
+        if fifo_log:
+            os.close(os.open(_log(tmp_path), os.O_WRONLY | os.O_NONBLOCK))
+            reader.join(timeout=5)
         pytest.fail("reading the receipt log blocked on a FIFO")
     assert len(outcome) == 1 and isinstance(outcome[0], receipts.ReceiptLogUnavailable)
 
 
+@pytest.mark.usefixtures("fifo_log")
 def test_a_fifo_at_the_log_path_refuses_the_append(tmp_path: Path) -> None:
-    os.mkfifo(_partition(tmp_path), 0o600)
     with pytest.raises(receipts.ReceiptLogUnavailable):
         receipts.append_receipt(tmp_path, _row())
 

@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 import json
-import socket
+from pathlib import Path
 import time
 import uuid
 
@@ -29,9 +29,9 @@ SETTLE_SECONDS = 30.0
 
 def request(path, method, timeout=10):
     """The ``result`` of one parameterless *method* over the daemon socket at *path*."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(timeout)
-        client.connect(str(path))
+    from mobe.kernel import connect_local_ipc
+
+    with connect_local_ipc(Path(path), timeout) as client:
         message = {"version": 1, "id": uuid.uuid4().hex, "method": method, "params": {}}
         client.sendall(json.dumps(message).encode() + b"\n")
         data = b""

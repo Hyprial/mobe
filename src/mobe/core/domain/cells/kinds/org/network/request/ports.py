@@ -200,6 +200,16 @@ class RequestVerifierPort(Protocol):
     ) -> VerifiedMailboxRequest: ...
 
 
+@dataclass(frozen=True, slots=True)
+class InvitationProof:
+    nonce: str
+    expires_at_ms: int
+
+    @property
+    def grant_prefix(self) -> str:
+        return f"mobe-account-grant:v4:{self.nonce}:"
+
+
 class CredentialIssuerPort(Protocol):
     def issue_and_encrypt(
         self,
@@ -213,6 +223,7 @@ class CredentialIssuerPort(Protocol):
         preferred_username: str,
         device_public_key: str,
         request_id: str,
+        invitation: InvitationProof | None = None,
     ) -> IssuedCredentialReply: ...
 
 
@@ -247,6 +258,7 @@ __all__ = [
     "DEFAULT_MAX_APPROVALS_PER_24H",
     "AdmissionPrecheckPort",
     "CredentialIssuerPort",
+    "InvitationProof",
     "IssuedCredentialReply",
     "MailboxClosed",
     "MailboxCreated",

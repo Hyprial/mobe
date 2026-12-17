@@ -32,10 +32,9 @@
 #   creator's SID when a child inherits the ACE and grants nothing on the
 #   object itself, while OW is evaluated against the current owner at every
 #   access check.  Both end at a principal this validator has checked.
-#   An OW read/full ACE that is not inherit-only counts as current-user read
-#   only when the owner IS the current user; with an Administrators/SYSTEM
-#   owner and no current-user ACE the path stays ``unsafe-acl`` (a
-#   non-elevated process of the same account would be locked out).
+#   KP-123 separates directories from files: an Administrators-owned directory
+#   can count Administrators' effective group membership only for an elevated
+#   process. Files still need an account-specific read grant.
 #   Users, Authenticated Users, Everyone and every other SID stay untrusted.
 # - write_private_file_atomic captures fstat metadata and closes the temporary
 #   descriptor BEFORE os.link/os.replace because Windows refuses link/replace
@@ -56,26 +55,20 @@ path".  The Windows trust boundary is explicit:
 
 * the path must not be a symlink or any other reparse point.  A junction can
   redirect the subtree without changing the POSIX-looking metadata;
-* the owner must be the current user or a Windows machine authority
-  (``SYSTEM`` / ``BUILTIN\\Administrators``).  Those authorities can take
-  ownership or use backup semantics independently of any DACL, so they are
-  trusted by the platform, not by this code;
-* the DACL must exist and every allow ACE must name only the current user or
-  those machine authorities.  ``CREATOR OWNER`` and ``OWNER RIGHTS`` ACEs
-  are accepted because they resolve to the already-checked owner (the latter
-  is what CPython 3.12.4+ (gh-118486) ``os.mkdir(path, 0o700)`` writes on
-  Windows).  Any other allow ACE -- including
-  inherited ``Users``/``Authenticated Users`` entries -- makes the path
-  unprivate, even if its mask is read-only;
-* the current user must still have a non-inherit-only read/full allow ACE
-  (an ``OWNER RIGHTS`` ACE counts only when the current user is the owner), so
-  a descriptor that locks the application itself out is not reported private.
+* directories must be owned by the current user or by Administrators when
+  the process token is elevated and Administrators is enabled. Files retain
+  their existing owner policy (current user, SYSTEM or Administrators);
+* the DACL must exist and every grant must name the current user, SYSTEM,
+  Administrators, or OWNER RIGHTS resolved to the validated owner. Files
+  also retain their existing acceptance of the CREATOR OWNER placeholder.
+  Broad grants, even inherited or read-only, are not private;
+* a read grant must apply to the object itself. Files require an
+  account-specific grant; an admitted Administrators-owned directory may
+  also count a read grant to the enabled Administrators group.
 
-Newly created paths are hardened with a protected DACL containing one
-current-user allow ACE that children inherit, which is the Windows equivalent
-of creating with 0700/0600 and a sane umask.  Validation accepts inherited
-ACEs when every allow ACE is trusted, so an existing user-profile directory
-does not have to be rewritten merely to pass the fence.
+Windows directories created here receive a protected DACL with one
+inheritable current-user ACE at creation. Existing directories, including
+race winners, are checked without rewriting their DACL.
 
 If pywin32 is unavailable on Windows the caller receives
 ``unsupported-private-acl``; it never gets a silent success.  The caller maps
@@ -87,6 +80,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+import errno
 import importlib
 import os
 from pathlib import Path
@@ -103,6 +97,8 @@ __all__ = [
     "append_private_file",
     "harden_private_path",
     "inspect_private_file",
+    "prepare_private_lock_file",
+    "mkdir_private_directory",
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
@@ -116,12 +112,16 @@ __all__ = [
 
 _FILE_ATTRIBUTE_REPARSE_POINT = 0x400
 _ACCESS_ALLOWED_ACE_TYPE = 0
+_ACCESS_DENIED_ACE_TYPE = 1
+_ERROR_FILE_EXISTS = 80
+_ERROR_ALREADY_EXISTS = 183
 _UNVERIFIABLE_ALLOW_ACE_TYPES = frozenset({4, 5, 9, 11})
 _NON_GRANTING_ACE_TYPES = frozenset({1, 2, 3, 6, 7, 8, 10, 12, 13, 14, 15, 16, 17})
 _INHERIT_CHILDREN = 0x1 | 0x2
 _INHERIT_ONLY_ACE = 0x8
 _READ_OR_ALL = 0x1 | 0x80000000 | 0x10000000
-_TRUSTED_AUTHORITY_SIDS = frozenset({"S-1-5-18", "S-1-5-32-544"})
+_ADMINISTRATORS_SID = "S-1-5-32-544"
+_TRUSTED_AUTHORITY_SIDS = frozenset({"S-1-5-18", _ADMINISTRATORS_SID})
 _CREATOR_OWNER_SID = "S-1-3-0"
 _OWNER_RIGHTS_SID = "S-1-3-4"
 
@@ -186,7 +186,26 @@ def private_metadata_violation(
     windows = _windows_security()
     if windows is None:
         return "unsupported-private-acl"
-    return _windows_violation(windows, path)
+    return _windows_violation(windows, path, directory=stat.S_ISDIR(metadata.st_mode))
+
+
+def file_metadata_matches_mode(path: Path, info: os.stat_result, declared: int) -> bool:
+    """Preserve sealed private entries on hosts with synthetic file modes.
+
+    os.chmod only controls the read-only attribute on Windows. The manifest
+    still records 0600 for private generated files such as session transcripts.
+    Require a writable, single-link file with verified private access there.
+    Other mode declarations and POSIX payloads retain exact mode matching.
+    """
+    actual = stat.S_IMODE(info.st_mode)
+    if declared != 0o600 or posix_metadata_enforced():
+        return actual == declared
+    if actual not in (0o600, 0o666) or info.st_nlink != 1:
+        return False
+    try:
+        return private_metadata_violation(path, info, mode=declared) is None
+    except (OSError, PrivateAccessUnsupported):
+        return False
 
 
 def private_config_file_violation(
@@ -261,19 +280,7 @@ def harden_private_path(path: Path, *, mode: int) -> None:
             "this pywin32 has no protected-DACL security information"
         )
     try:
-        current = _current_user_sid(windows)
-        dacl = windows.security.ACL()
-        add_allowed = getattr(dacl, "AddAccessAllowedAceEx", None)
-        if add_allowed is None:  # pragma: no cover
-            raise PrivateAccessUnsupported(
-                "this pywin32 cannot create an inheritable DACL entry"
-            )
-        add_allowed(
-            windows.security.ACL_REVISION,
-            _INHERIT_CHILDREN,
-            windows.con.GENERIC_ALL,
-            current,
-        )
+        dacl = _current_user_dacl(windows)
         windows.security.SetNamedSecurityInfo(
             str(path),
             windows.security.SE_FILE_OBJECT,
@@ -300,7 +307,7 @@ def private_access_supported() -> bool:
     return posix_metadata_enforced() or _windows_security() is not None
 
 
-def _validate_ancestry(path: Path) -> None:
+def _validate_ancestry(path: Path, *, all_parents: bool = False) -> None:
     for parent in path.absolute().parents:
         try:
             metadata = parent.lstat()
@@ -308,15 +315,20 @@ def _validate_ancestry(path: Path) -> None:
             continue
         if stat.S_ISLNK(metadata.st_mode) or path_is_reparse(metadata):
             raise PrivateAccessUnsupported("unsafe-ancestry")
-        break
+        if not all_parents:
+            break
 
 
 def secure_private_directory(path: Path, *, create: bool = False, mode: int | None = 0o700) -> Path:
     """Return a validated private directory, optionally creating missing ancestors."""
 
     path = Path(path).absolute()
-    _validate_ancestry(path)
-    if create:
+    windows = os.name == "nt"
+    _validate_ancestry(path, all_parents=windows)
+    if windows and create:
+        mkdir_private_directory(path, parents=True, exist_ok=True)
+        _validate_ancestry(path, all_parents=True)
+    elif create:
         harden_mode = 0o700 if mode is None else mode
         missing: list[Path] = []
         current = path
@@ -328,13 +340,79 @@ def secure_private_directory(path: Path, *, create: bool = False, mode: int | No
             harden_private_path(directory, mode=harden_mode)
         harden_private_path(path, mode=harden_mode)
         _validate_ancestry(path)
+    _require_private_directory(path, mode)
+    return path
+
+
+def _require_private_directory(path: Path, mode: int | None) -> None:
     metadata = path.lstat()
     if not stat.S_ISDIR(metadata.st_mode):
         raise PrivateAccessUnsupported("unsafe-directory")
     violation = private_metadata_violation(path, metadata, mode=mode)
     if violation is not None:
         raise PrivateAccessUnsupported(violation)
-    return path
+
+
+def _private_creation_attributes():
+    windows = _windows_security()
+    if windows is None:
+        raise PrivateAccessUnsupported("unsupported-private-acl")
+    try:
+        win32file = importlib.import_module("win32file")
+        pywintypes = importlib.import_module("pywintypes")
+        attributes = pywintypes.SECURITY_ATTRIBUTES()
+        descriptor = windows.security.SECURITY_DESCRIPTOR()
+        descriptor.SetSecurityDescriptorDacl(True, _current_user_dacl(windows), False)
+        protected = windows.security.SE_DACL_PROTECTED
+        descriptor.SetSecurityDescriptorControl(protected, protected)
+        attributes.SECURITY_DESCRIPTOR = descriptor
+    except PrivateAccessUnsupported:
+        raise
+    except Exception as error:
+        raise OSError("cannot prepare a protected Windows DACL") from error
+    return windows, win32file, attributes
+
+
+def mkdir_private_directory(
+    path: Path, *, mode: int = 0o700, parents: bool = False, exist_ok: bool = False,
+) -> None:
+    """Create with private permissions; callers still validate existing paths.
+
+    POSIX preserves mkdir's mode and umask semantics. Windows supplies a
+    protected current-user DACL when each missing component is created.
+    Neither implementation rewrites a directory it did not create.
+    """
+
+    if posix_metadata_enforced():
+        path.mkdir(mode=mode, parents=parents, exist_ok=exist_ok)
+        return
+    if os.name != "nt":
+        raise PrivateAccessUnsupported("unsupported-private-acl")
+    path = path.absolute()
+    _validate_ancestry(path, all_parents=True)
+    if exist_ok and path.is_dir():
+        return
+    missing = [path]
+    if parents:
+        for parent in path.parents:
+            try:
+                parent.lstat()
+                break
+            except FileNotFoundError:
+                missing.append(parent)
+
+    _windows, win32file, attributes = _private_creation_attributes()
+    for directory in reversed(missing):
+        try:
+            win32file.CreateDirectory(str(directory), attributes)
+        except Exception as error:
+            if not isinstance(error, FileExistsError) and getattr(error, "winerror", None) != _ERROR_ALREADY_EXISTS:
+                raise OSError("cannot create private Windows directory") from error
+            if directory == path:
+                if exist_ok and path.is_dir():
+                    return
+                raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), path) from error
+        _require_private_directory(directory, None)
 
 
 def inspect_private_file(path: Path, *, mode: int = 0o600) -> os.stat_result:
@@ -348,6 +426,51 @@ def inspect_private_file(path: Path, *, mode: int = 0o600) -> os.stat_result:
     if violation is not None:
         raise PrivateAccessUnsupported(violation)
     return metadata
+
+
+def _create_windows_lock_file(path: Path) -> os.stat_result:
+    windows, win32file, attributes = _private_creation_attributes()
+    con = windows.con
+    try:
+        handle = win32file.CreateFile(
+            str(path), con.GENERIC_WRITE, con.FILE_SHARE_READ | con.FILE_SHARE_WRITE,
+            attributes, con.CREATE_NEW, con.FILE_ATTRIBUTE_NORMAL, None,
+        )
+    except Exception as error:
+        if isinstance(error, FileExistsError) or getattr(error, "winerror", None) == _ERROR_FILE_EXISTS:
+            return inspect_private_file(path)
+        raise OSError("cannot create private Windows lock") from error
+    try:
+        return inspect_private_file(path)
+    finally:
+        handle.Close()
+
+
+def prepare_private_lock_file(path: Path) -> os.stat_result:
+    """Prepare a dedicated empty lock in a validated home without changing an existing file."""
+    try:
+        return inspect_private_file(path)
+    except FileNotFoundError:
+        pass
+    if os.name == "nt":
+        return _create_windows_lock_file(path)
+    if not posix_metadata_enforced():
+        raise PrivateAccessUnsupported("unsupported-private-acl")
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return inspect_private_file(path)
+    try:
+        created = os.fstat(fd)
+        if created.st_nlink != 1 or not os.path.samestat(created, path.lstat()):
+            raise PrivateAccessUnsupported("unsafe-file")
+        os.fchmod(fd, 0o600)
+        verified = inspect_private_file(path)
+        if not os.path.samestat(created, verified):
+            raise PrivateAccessUnsupported("unsafe-file")
+        return verified
+    finally:
+        os.close(fd)
 
 
 @contextmanager
@@ -394,11 +517,17 @@ def read_private_file(
 def write_private_file_atomic(
     path: Path, data: bytes, *, mode: int = 0o600, exclusive: bool = False,
     before_publish: Callable[[os.stat_result], None] | None = None,
+    create_parent: bool = True,
+    parent_mode: int | None = 0o700,
 ) -> os.stat_result:
-    """Publish a private file atomically after the optional staging callback returns."""
+    """Publish privately, optionally preserving an already provisioned parent.
+
+    A parent mode of None retains the owner, type, reparse and ACL checks
+    without requiring an exact POSIX directory mode.
+    """
 
     path = Path(path).absolute()
-    secure_private_directory(path.parent, create=True)
+    secure_private_directory(path.parent, create=create_parent, mode=parent_mode)
     _validate_ancestry(path)
     if exclusive and path.exists():
         raise FileExistsError(path)
@@ -528,7 +657,7 @@ def _ace_fields(ace) -> tuple[int, int, int, object]:
     return ace_type, ace_flags, access_mask, sid
 
 
-def _windows_violation(windows: _WindowsSecurity, path: Path) -> str | None:
+def _windows_violation(windows: _WindowsSecurity, path: Path, *, directory: bool) -> str | None:
     try:
         descriptor = windows.security.GetNamedSecurityInfo(
             str(path),
@@ -547,15 +676,22 @@ def _windows_violation(windows: _WindowsSecurity, path: Path) -> str | None:
     current = _sid_string(windows, _current_user_sid(windows))
     trusted = {current, *_TRUSTED_AUTHORITY_SIDS}
     owner_sid = _sid_string(windows, owner)
-    if owner_sid not in trusted:
-        return "wrong-owner"
+    reads_as_current = {current}
+    if directory:
+        if owner_sid != current:
+            if owner_sid != _ADMINISTRATORS_SID or not _elevated_administrator(windows):
+                return "wrong-owner"
+            reads_as_current.add(_ADMINISTRATORS_SID)
+        allowed = trusted
+        non_granting = {_ACCESS_DENIED_ACE_TYPE}
+    else:
+        if owner_sid not in trusted:
+            return "wrong-owner"
+        allowed = trusted | {_CREATOR_OWNER_SID}
+        non_granting = _NON_GRANTING_ACE_TYPES
     if dacl is None:
         return "unsafe-acl"
     current_can_read = False
-    allowed = trusted | {_CREATOR_OWNER_SID, _OWNER_RIGHTS_SID}
-    reads_as_current = {current}
-    if owner_sid == current:
-        reads_as_current.add(_OWNER_RIGHTS_SID)
     try:
         for index in range(dacl.GetAceCount()):
             ace_type, ace_flags, access_mask, sid = _ace_fields(
@@ -563,11 +699,13 @@ def _windows_violation(windows: _WindowsSecurity, path: Path) -> str | None:
             )
             if ace_type in _UNVERIFIABLE_ALLOW_ACE_TYPES:
                 return "unsafe-acl"
-            if ace_type in _NON_GRANTING_ACE_TYPES:
+            if ace_type in non_granting:
                 continue
             if ace_type != _ACCESS_ALLOWED_ACE_TYPE:
                 return "unsafe-acl"
             trustee = _sid_string(windows, sid)
+            if trustee == _OWNER_RIGHTS_SID:
+                trustee = owner_sid
             if trustee not in allowed:
                 return "unsafe-acl"
             if (
@@ -585,21 +723,57 @@ def _windows_violation(windows: _WindowsSecurity, path: Path) -> str | None:
     return None
 
 
-def _current_user_sid(windows: _WindowsSecurity):
-    token = None
+def _current_user_dacl(windows: _WindowsSecurity):
+    dacl = windows.security.ACL()
+    add_allowed = getattr(dacl, "AddAccessAllowedAceEx", None)
+    if add_allowed is None:
+        raise PrivateAccessUnsupported("this pywin32 cannot create an inheritable DACL entry")
+    add_allowed(
+        windows.security.ACL_REVISION,
+        _INHERIT_CHILDREN,
+        windows.con.GENERIC_ALL,
+        _current_user_sid(windows),
+    )
+    return dacl
+
+
+@contextmanager
+def _windows_process_token(windows: _WindowsSecurity):
+    token = windows.security.OpenProcessToken(
+        windows.api.GetCurrentProcess(), windows.con.TOKEN_QUERY
+    )
     try:
-        token = windows.security.OpenProcessToken(
-            windows.api.GetCurrentProcess(), windows.con.TOKEN_QUERY
-        )
-        return windows.security.GetTokenInformation(token, windows.security.TokenUser)[0]
+        yield token
+    finally:
+        try:
+            token.Close()
+        except Exception:
+            pass
+
+
+def _current_user_sid(windows: _WindowsSecurity):
+    try:
+        with _windows_process_token(windows) as token:
+            return windows.security.GetTokenInformation(token, windows.security.TokenUser)[0]
     except Exception as error:
         raise OSError("cannot read the current Windows user SID") from error
-    finally:
-        if token is not None:
-            try:
-                token.Close()
-            except Exception:
-                pass
+
+
+def _elevated_administrator(windows: _WindowsSecurity) -> bool:
+    security = windows.security
+    try:
+        with _windows_process_token(windows) as token:
+            if not security.GetTokenInformation(token, security.TokenElevation):
+                return False
+            groups = security.GetTokenInformation(token, security.TokenGroups)
+            return any(
+                flags & security.SE_GROUP_ENABLED
+                and not flags & security.SE_GROUP_USE_FOR_DENY_ONLY
+                and _sid_string(windows, sid) == _ADMINISTRATORS_SID
+                for sid, flags in groups
+            )
+    except Exception as error:
+        raise OSError("cannot inspect Windows process token elevation") from error
 
 
 def _sid_string(windows: _WindowsSecurity, sid) -> str:

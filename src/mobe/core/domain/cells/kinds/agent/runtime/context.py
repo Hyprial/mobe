@@ -30,6 +30,8 @@ from mobe.kernel import (
     PrivateAccessUnsupported,
     harden_private_path,
     ipc_errors,
+    is_agent_id_segment,
+    parse_agent_uri,
     private_metadata_violation,
 )
 
@@ -314,6 +316,33 @@ class AgentRuntimeContext:
     home_resource_token: str | None = field(default=None, repr=False)
     launch_token: str | None = field(default=None, repr=False)
     notices: tuple[AgentRuntimeNotice, ...] = ()
+    home_receipt: HomeReceipt | None = field(default=None, repr=False)
+
+    def matches_registered_home(self, owner: str, node_id: str, name: str) -> bool:
+        """Bind the registered home and native projection to the same Agent incarnation."""
+        receipt = self.home_receipt
+        projection = self.projection_receipt
+        address = parse_agent_uri(self.actor)
+        if (
+            receipt is None or receipt.status != "ready" or receipt.actor != name
+            or receipt.entity_token != self.entity_token or receipt.resource_token != self.home_resource_token
+            or address is None or projection.actor != self.actor or projection.entity_token != self.entity_token
+            or projection.harness != self.harness or projection.projection_root != str(self.roots.projection_root)
+        ):
+            return False
+        segment = name
+        if is_agent_id_segment(address[2]):
+            from mobe.core.domain.cells.kinds.agent.registry._base import AgentError, agent_id_for_entity_token
+
+            try:
+                segment = agent_id_for_entity_token(receipt.entity_token)
+            except AgentError:
+                return False
+        return address == (owner, node_id, segment) and self.roots == derive_runtime_roots(
+            agent_home=Path(receipt.path), entity_token=receipt.entity_token, harness=self.harness,
+            config_revision=self.config_revision, tool_profile_id=self.tool_profile_id,
+            config_source=self.roots.config_source,
+        )
 
     @staticmethod
     def session_root_for(agent_home: Path, harness: str) -> Path:

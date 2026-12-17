@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+import os
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -25,14 +26,21 @@ from mobe.core.runtime.agent.home.provisioner import AgentHomeProvisioner
 from mobe.core.app.identity.impl.identity_slug import identity_slug
 from mobe.kernel import (
     ProcessFileLock,
-    atomic_json_write,
     inspect_private_file,
     ipc_errors,
+    mkdir_private_directory,
+    prepare_private_lock_file,
     private_access_supported,
     read_private_file,
+    write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
 from .models import Error, Record
+
+
+def _write_key_record(path: Path, document: dict) -> None:
+    data = (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    write_private_file_atomic(path, data, create_parent=False)
 
 
 def unique_fields(pairs):
@@ -79,9 +87,9 @@ class Store:
             for index, path in enumerate(paths):
                 if not (path.exists() or path.is_symlink()):
                     try:
-                        path.mkdir(mode=0o700, parents=index == 0)
+                        mkdir_private_directory(path, parents=index == 0)
                     except FileExistsError:
-                        pass  # Concurrent creation is validated below.
+                        pass
                 AgentHomeProvisioner.safe_directory(
                     path, self.owner, "user-key", mode=None if index == 0 else 0o700)
         except (OSError, RuntimeError, ValueError):
@@ -111,14 +119,16 @@ class Store:
         path = self.root / ".lock"
         lock = ProcessFileLock(path)
         try:
-            lock.acquire(timeout=timeout)
-            self.check_file(path)
-            self.prepare()
-        except Error:
-            raise
-        except (OSError, RuntimeError, ValueError):
-            raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
-        try:
+            try:
+                before = prepare_private_lock_file(path)
+                lock.acquire(timeout=timeout)
+                if not os.path.samestat(before, inspect_private_file(path)):
+                    raise Error(ipc_errors.USER_KEY_QUARANTINED)
+                self.prepare()
+            except Error:
+                raise
+            except (OSError, RuntimeError, ValueError):
+                raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
             yield
         finally:
             lock.release()
@@ -126,7 +136,7 @@ class Store:
     def _write(self, record: Record) -> None:
         self.prepare()
         self.check_file(self.root / "key.json", absent=True)
-        atomic_json_write(self.root / "key.json", record.disk())
+        _write_key_record(self.root / "key.json", record.disk())
 
     def _read(self) -> Record:
         path = self.root / "key.json"
@@ -229,7 +239,7 @@ class Store:
                     return record.public()
                 quarantine = self.root / "quarantine"
                 try:
-                    quarantine.mkdir(mode=0o700, exist_ok=True)
+                    mkdir_private_directory(quarantine, exist_ok=True)
                     AgentHomeProvisioner.safe_directory(quarantine, self.owner, "quarantine", mode=0o700)
                     destination = quarantine / (record.key_id + ".json")
                     self.check_file(destination, absent=True)
@@ -237,7 +247,7 @@ class Store:
                     # quarantined public record, never an archived private key.
                     record = replace(record, private_key=None)
                     self._write(record)
-                    atomic_json_write(destination, record.disk(include_private=False))
+                    _write_key_record(destination, record.disk(include_private=False))
                 except (OSError, RuntimeError, ValueError):
                     raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
             kid, public, private = generate()

@@ -42,6 +42,8 @@ from mobe.identity import (
 from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
 from ..address import ADDRESS_V2_SCHEME, OrgAddressV2, decode_operator_address_v2, validate_nodekey
+from ..invitations import AccountInvitation, open_invitation
+from ..ports import InvitationProof
 from ..store import _digest, _read_json, _root, _write_json, mailbox_space_lock
 from .budget import (
     SIDECAR_TIMEOUT, CallBudget, call_budget_seconds, phase_data, step_allowance, step_caps,
@@ -163,11 +165,26 @@ class MailboxRequester:
         self.log("warn", "org", "org.request.failed",
                  **phase_data(step if phase in (None, "mailbox") else phase, "timeout"))
 
+    def accept_invitation(self, text: str, *, wait: Callable[[float], bool] | None = None) -> dict:
+        try:
+            invitation = open_invitation(text)
+        except ValueError:
+            raise _error("INVITE_INVALID") from None
+        if invitation.expires_at_ms <= time.time() * 1000:
+            raise _error("INVITE_EXPIRED")
+        return self._submit(invitation.address, invitation=invitation, wait=wait)
+
     def request(self, text: str) -> dict:
         try:
             address = decode_operator_address_v2(text)
         except ValueError:
             raise _error(ipc_errors.INVALID_ARGUMENT) from None
+        return self._submit(address)
+
+    def _submit(
+        self, address: OrgAddressV2, *, invitation: AccountInvitation | None = None,
+        wait: Callable[[float], bool] | None = None,
+    ) -> dict:
         try:
             identity = self.principal()
             if not all(identity):
@@ -177,11 +194,28 @@ class MailboxRequester:
             key = validate_nodekey(self._run("derive-key", self.derive_key, address.authority_server_public))
             local_id = _digest(ADDRESS_V2_SCHEME, address.issuer, identity[1], address.mailbox_id, address.org_id,
                                address.authority_server_public, key)
+            if invitation:
+                local_id = _digest("invite-v4", local_id, invitation.code)
             path = _root(self.home) / "outgoing" / (local_id + ".json")
-            with mailbox_space_lock(self.home, local_id):
-                return self._resume(path, address, identity, key)
+            resume_id = None
+            while True:
+                try:
+                    with mailbox_space_lock(self.home, local_id):
+                        return self._resume(path, address, identity, key, invitation, resume_id)
+                except DaemonRequestError as pending:
+                    if not invitation or not wait or pending.code != ipc_errors.REQUEST_PENDING:
+                        raise
+                    delay = pending.data["retryAfterMs"] / 1000
+                    if delay > 5 or (self.budget and self.budget.allowance("mailbox-read") <= delay):
+                        raise
+                    resume_id = pending.data["requestId"]
+                    if wait(delay):
+                        raise
+                    wait = None
         except DaemonRequestError as error:
-            if error.code.startswith("INVITE_"):
+            if invitation and error.code == ipc_errors.REQUEST_EXPIRED:
+                raise _error("INVITE_EXPIRED") from None
+            if not invitation and error.code.startswith("INVITE_"):
                 raise _error(_PORT_ERRORS.get(error.code, ipc_errors.SERVICE_UNAVAILABLE)) from None
             raise
         except Exception as error:
@@ -194,16 +228,26 @@ class MailboxRequester:
         if self.principal() != expected:
             raise _error(ipc_errors.IDENTITY_CONFLICT)
 
-    def _resume(self, path: Path, address: OrgAddressV2, identity: tuple, key: str) -> dict:
+    def _resume(
+        self, path: Path, address: OrgAddressV2, identity: tuple, key: str,
+        invitation: AccountInvitation | None = None, resume_id: str | None = None,
+    ) -> dict:
         state = _read_json(path)
         self._check_identity(identity)
+        if invitation and invitation.expires_at_ms <= time.time() * 1000:
+            raise _error("INVITE_EXPIRED")
+        if resume_id and (not state or state.get("requestId") != resume_id):
+            raise _error("INVITE_INVALID")
         if state is not None and "joined" in state:
+            if invitation:
+                raise _error("INVITE_CONSUMED")
             if state.get("joinedUntilMs", 0) > time.time() * 1000:
                 return state["joined"]
             _remove(path)
             state = None
         if state is None:
-            state = {"nonce": secrets.token_urlsafe(16)}
+            nonce = invitation.nonce(identity[1], identity[2], key) if invitation else secrets.token_urlsafe(16)
+            state = {"nonce": nonce}
             _write_json(path, state)
         if "requestId" not in state:
             receipt = self._run("mailbox-post", self.mailbox.post_request, address.mailbox_id,
@@ -254,6 +298,8 @@ class MailboxRequester:
                 reason = (view.error_code or "").upper()
                 if reason == ipc_errors.RATE_LIMITED:
                     raise _error(ipc_errors.RATE_LIMITED, {"retryAfterMs": _delay(view.retry_after_ms)})
+                if invitation and reason in {"INVITE_EXPIRED", "INVITE_INVALID", "INVITE_CONSUMED"}:
+                    raise _error(reason)
                 raise _error(reason if reason in _REJECTIONS else ipc_errors.SERVICE_UNAVAILABLE)
             if view.status != "replied" or view.decision != "approved" or not view.reply_ciphertext:
                 raise _error(ipc_errors.SERVICE_UNAVAILABLE)
@@ -267,6 +313,12 @@ class MailboxRequester:
                                         "org": address.org_id, "uid": identity[1]},
                                ciphertext=state["reply"])
             payload = opened["payload"]
+            if invitation:
+                proof = InvitationProof(invitation.nonce(identity[1], identity[2], key), invitation.expires_at_ms)
+                if not isinstance(payload, str) or not payload.startswith(proof.grant_prefix):
+                    _remove(path)
+                    raise _error("INVITE_INVALID")
+                payload = payload.removeprefix(proof.grant_prefix)
             link = decode_invite(payload)
             if link.space_id != address.org_id or link.tailnet["authority"]["serverPublic"] != address.authority_server_public:
                 raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
@@ -274,6 +326,8 @@ class MailboxRequester:
             inner_expiries = (link.tailnet["expiresAtMs"], int(datetime.fromisoformat(link.expires_at).timestamp() * 1000))
             if min(expiry, *inner_expiries) <= time.time() * 1000:
                 raise _error(ipc_errors.REQUEST_EXPIRED)
+            if invitation and expiry > invitation.expires_at_ms:
+                raise _error("INVITE_INVALID")
             if max(inner_expiries) > expiry:
                 raise _error(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
             self._check_identity(identity)

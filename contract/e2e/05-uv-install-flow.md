@@ -37,15 +37,18 @@ production sources, or home state.
    inside the tool environment with no `secrets/login.json` written), and
    `mobe version --json` (`0.4.0.dev0`, `installKind=script`, `track=stable`).
 5. Confirm retired Git-tag CLI flags exit `2`.
-6. Publish `0.4.0` on `stable`, run `mobe daemon upgrade --json`, verify the
+6. Offer `0.4.0` on `stable` with a wrong SHA-256 and verify that the upgrade
+   fails without changing the installed version or receipt. Publish the correct
+   digest, run `mobe daemon upgrade --json`, verify the
    upgraded `0.4.0` version and rewritten `install.json` receipt, then re-run
    `mobe daemon upgrade --json` to verify the current-digest no-op.
 7. Publish `0.4.0.dev0` on `nightly`, switch `updateTrack` to `nightly` via
    `mobe config set updateTrack`, and verify downgrade is declined
    (`declinedDowngrade=true`) without changing `0.4.0`.
-8. Publish a wrong SHA-256 digest on `nightly` and verify `UPGRADE_CHECK_FAILED`
-   (`SHA-256 mismatch`) leaves the installation and receipt untouched; then
-   switch to unpublished `internal` (HTTP 404) and verify `UPGRADE_CHECK_FAILED`
+8. Offer the installed version with a wrong SHA-256 on `nightly`. Verify a
+   normal upgrade skips it without rewriting the receipt. Explicitly request
+   `--force` and verify `UPGRADE_CHECK_FAILED` (`SHA-256 mismatch`) leaves the
+   installation and receipt untouched. Switch to unpublished `internal` (HTTP 404) and verify `UPGRADE_CHECK_FAILED`
    without fallback.
 9. Run `uv tool uninstall mobe` and verify both executable and tool directories
    are removed.
@@ -63,7 +66,8 @@ production sources, or home state.
   `packageVersion`/`localVersion`, and loopback `persistentUpdateSource`.
 - Retired Git-tag upgrade flags exit `2`.
 - `mobe daemon upgrade --json` upgrades `0.4.0.dev0` to `0.4.0`, rewrites
-  `install.json`, and returns a no-op (`upgraded=false`) at the same digest.
+  `install.json`, and returns a no-op (`upgraded=false`) for the same digest
+  or the same full version unless explicitly forced.
 - Older track declines downgrade (`declinedDowngrade=true`), tampered SHA-256
   fails `UPGRADE_CHECK_FAILED`, and missing track manifest (HTTP 404) fails
   `UPGRADE_CHECK_FAILED` without fallback.
