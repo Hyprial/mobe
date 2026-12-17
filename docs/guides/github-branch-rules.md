@@ -1,7 +1,20 @@
 # GitHub 分支规则与团队权限
 
-状态：建议稿（2026-11-25）。规则文件已入库，**尚未在 GitHub 上生效**：起草会话没有修改
-仓库规则、团队或默认分支的权限，需要组织管理员按“启用步骤”操作。
+分支规则模板见 `.github/rulesets/`。线上以 GitHub 实际生效的规则为准。
+仓库中的 JSON 不会随合并自动应用。团队与初次启用步骤沿用 2026-11-25 的建议稿。
+
+## 在 dev 启用 contributing-rules
+
+2026-12-17 核对时，`dev` 已要求 `gate`、`actor-turn-waits`（GitHub Actions，应用 ID 15368），
+`main` 只要求 `gate`。两者均未要求旧名 `pr-hygiene`。切换顺序如下。
+
+1. 先合入 `contributing-rules.yml`。检查每个开放 PR 的当前 head 是否出现
+   `contributing-rules`，列出缺少引用或检查失败的非草稿 PR，通知作者。
+   旧 PR 编辑标题或正文会重新检查，存在合并冲突时需先解决冲突。
+2. 确认新检查能正常产生后，在现有 `dev` 规则集的必需检查中仅追加
+   `contributing-rules`。保留原有检查、来源绑定和其他设置。不要整份导入覆盖，也不改 `main`。
+3. 用 `gh api repos/{owner}/{repo}/rules/branches/dev` 回读生效的三项检查。
+   若需回滚，先撤销新增的必需项，再回退工作流。
 
 ## 团队与仓库角色
 
@@ -27,8 +40,8 @@ New ruleset → Import a ruleset 逐个导入。
 
 | 文件 | 对象 | 规则 |
 | --- | --- | --- |
-| `dev.json` | `dev` | 只能经 PR 合入；1 个批准；有新提交时旧批准失效；评审对话须全部解决；必需检查 `gate`；禁止强推与删除 |
-| `main.json` | `main` | 同上，另加 code owner 批准 |
+| `dev.json` | `dev` | 只能经 PR 合入，1 个批准，有新提交时旧批准失效，评审对话须全部解决，必需检查 `gate`、`actor-turn-waits`、`contributing-rules`，禁止强推与删除 |
+| `main.json` | `main` | 必需检查只有 `gate`，另加 code owner 批准，其他同上 |
 | `version-tags.json` | `v*` tag | 创建、移动、删除都只允许组织管理员（版本 tag 不可变） |
 | `track-tags.json` | `stable`、`nightly`、`internal` tag | 创建、移动、删除只允许组织管理员 |
 
@@ -59,13 +72,13 @@ New ruleset → Import a ruleset 逐个导入。
 2. 默认分支：Settings → General，把默认分支从 `main` 改为 `dev`。
 3. 等最小合并门的 PR 合入且 `gate` 在 `dev` 上为绿。
 4. 导入 `version-tags.json`、`track-tags.json`（这两个不依赖 `gate`，可以先导）。
-5. 导入 `dev.json`，再导入 `main.json`。
+5. 新仓库确认各项检查都能产生后再导入分支规则。已有规则集按上面的切换步骤原地更新。
 6. Settings → Actions → General：Fork pull request workflows 设为“Require approval for all
    external contributors”；Workflow permissions 设为只读。
 7. Settings → Code security：开启 secret scanning 与 push protection。
 
 ## 未验证
 
-- 规则文件没有被导入过，导入格式是否被 GitHub 原样接受是 UNKNOWN。
+- 新仓库直接导入模板的结果为 UNKNOWN。
 - 团队 slug 是假设的。
 - 免费方案下公开仓库对这些规则与绕过设置的支持，以导入时的界面为准。

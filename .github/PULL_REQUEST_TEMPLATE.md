@@ -31,10 +31,10 @@ Submitted-by: agent:<URI>
 <!-- Required when the architecture review reads this PR: it changes src/mobe/,
      a declared generated output or scripts/ci/architecture-review-generated.json,
      or the body has an /architecture-review replay declaration.
-     scripts/ci/check_pr_hygiene.py architecture-section (pr-hygiene) checks that
+     scripts/ci/check_pr_hygiene.py architecture-section (contributing-rules) checks that
      each key below has a value; write 无 when it does not apply. Over the
      review budget the model reviews against this section instead of the diff.
-     Editing the body reruns pr-hygiene only. -->
+     Editing the body reruns contributing-rules only. -->
 
 - 模块与公共面：
 - 边界账本：
@@ -61,3 +61,9 @@ its PASS/FAIL/BLOCKED/NOT_RUN result, and exact pass/skip counts. -->
       `mobe.kernel.listen_local_ipc` / `connect_local_ipc` (W020, AST, no baseline); no file deleted
       or replaced (`unlink`/`os.replace`) while a child process may still have it open (W017, checklist);
       a spawned process is identified by a launch nonce, never by `Popen.pid` (W018, checklist).
+
+<!-- For dev, add these lines below with the actual numbers. See CONTRIBUTING.md#设计先行
+     for issue-only changes and the release preparation exemption.
+     Design-PR: #<n>
+     Issue: #<m>
+-->

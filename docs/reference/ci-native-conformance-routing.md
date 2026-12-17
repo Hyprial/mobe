@@ -91,7 +91,7 @@ checkout 与事件 head 不一致、无法验证的范围使 `plan` 失败；五
 diff 决定，所以只有改到原生范围的 dev 落地才会排队 arm64。schedule 与 workflow_dispatch（本
 workflow 目前只有后者）选择完整矩阵，arm64 随之运行。目标为 main / `release/**` 的 PR 保留
 arm64（发版门需要合并前的证据）；目标为 dev、`intg/**`、`intg/batch-*` 的 PR 不运行。
-自 `ci/pr-ci-dev-main-bases` 合入起 `gate.yml` 与 `pr-hygiene.yml` 的 `pull_request` 只对 base 为 dev 或 main 的 PR
+自 `ci/pr-ci-dev-main-bases` 合入起 `gate.yml` 与 `contributing-rules.yml` 的 `pull_request` 只对 base 为 dev 或 main 的 PR
 触发：开到 `intg/*` 或 feature 分支的 PR 连 workflow 本身都不运行，本节的 planner 输出无从产生；
 现行触发范围见 [CI integration routing](ci-integration-routing.md)。
 

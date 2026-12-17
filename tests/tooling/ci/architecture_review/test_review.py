@@ -18,6 +18,31 @@ def untouched_actor_turn(monkeypatch):
     monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
 
 
+@pytest.mark.parametrize('problems', [[], ['new wait']])
+def test_wait_status_transition_publishes_the_same_verdict_on_the_pr_head(monkeypatch, problems):
+    pull = {'state': 'open', 'number': 7, 'head': {'sha': SHA}, 'base': {'sha': 'b' * 40, 'ref': 'dev'}}
+    posted = []
+
+    def api(path, *, data=None):
+        if path == 'pulls/7':
+            return pull
+        assert path == 'statuses/' + SHA
+        posted.append(data)
+
+    verdict = review.actor_check.Verdict(touched=True, problems=problems, overrides=['row'])
+    monkeypatch.setenv('GITHUB_REPOSITORY', 'org/repo')
+    monkeypatch.setenv('GITHUB_RUN_ID', '42')
+    monkeypatch.setattr(review, 'api', api)
+    monkeypatch.setattr(review.actor_check, 'check', lambda *args, **kwargs: verdict)
+    assert REAL_ACTOR_TURN(pull, [], []) is verdict
+    state, description = verdict.status()
+    assert posted == [
+        {'context': context, 'state': state, 'description': description,
+         'target_url': 'https://github.com/org/repo/actions/runs/42'}
+        for context in ('actor-turn-waits', 'no-new-blocking-waits')
+    ]
+
+
 def test_explanation_is_from_author_for_reviewed_head_only():
     body = f'/architecture-review accept {SHA}\nThis PR must reuse the old format.'
     assert review.explanation(body, SHA, author=2, commenter=2, state='failure', awaiting=True)

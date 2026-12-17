@@ -563,7 +563,7 @@ def test_the_gate_file_name_decides_the_strictness_and_nothing_else():
     """The same relaxed job is refused under each owning file's name and allowed under another."""
 
     text = relaxed()
-    assert policy.STRICT_FILES == {policy.GATE_FILE, policy.PR_HYGIENE_FILE}
+    assert policy.STRICT_FILES == {policy.GATE_FILE, policy.CONTRIBUTING_RULES_FILE}
     for owner in sorted(policy.STRICT_FILES):
         owner_named = policy.relaxed_gate_surfaces(text, owner)
         assert len(owner_named) == 1 and "job windows-smoke" in owner_named[0].message, owner

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge-blocking PR-hygiene gates (standard library + git only).
+"""Contributing rules and local merge checks (standard library + git only).
 
 Four rules, each its own subcommand, so a red CI step names the rule it failed
 on instead of collapsing separate contracts into one anonymous failure:
@@ -230,10 +230,10 @@ def _measured(
     ]
     if source == CHECKOUT_REF:
         fields.append("base_freshness=point-in-time-at-job-start")
-    print("pr-hygiene measured: " + " ".join(fields))
+    print("contributing-rules measured: " + " ".join(fields))
     if source == CHECKOUT_REF:
         print(
-            "pr-hygiene note: base_source=checkout-ref (job-start; freshness is "
+            "contributing-rules note: base_source=checkout-ref (job-start; freshness is "
             "point-in-time) -- this run measured the base ref the checkout fetched "
             "when the job started, not the base tip at gate time."
         )
@@ -323,7 +323,7 @@ def materialise_merge_tree(
             # NOT the author's problem.  Say so, and do not ask for a rebase: a
             # rebase cannot fix a gate whose own operation failed.
             print(
-                "pr-hygiene measured: "
+                "contributing-rules measured: "
                 f"gate=merge-tree base={remote}/{base_ref}@{base_sha} state=gate-operation-failed"
             )
             raise RuleFailure(
@@ -332,7 +332,7 @@ def materialise_merge_tree(
                 f"(scripts/ci/check_pr_hygiene.py, rule 2):\n{_tail(output)}"
             )
         print(
-            "pr-hygiene measured: "
+            "contributing-rules measured: "
             f"gate=merge-tree base={remote}/{base_ref}@{base_sha} state=conflict"
         )
         raise RuleFailure(
@@ -344,7 +344,7 @@ def materialise_merge_tree(
     # named by value rather than inferred from the two commits.
     tree_sha = git(["write-tree"], worktree, check=False).stdout.strip()
     print(
-        "pr-hygiene measured: "
+        "contributing-rules measured: "
         f"gate=merge-tree tree=@{tree_sha} state=merged worktree={worktree}"
     )
     return worktree
@@ -393,7 +393,7 @@ def merge_tree_gate_errors(
         # reader to infer that they ran at all.
         summary = _tail(completed.stdout + completed.stderr, 1)
         print(
-            "pr-hygiene measured: "
+            "contributing-rules measured: "
             f"gate=merge-tree command={command!r} "
             f"status={'red' if completed.returncode else 'green'} "
             f"last_line={summary!r}"

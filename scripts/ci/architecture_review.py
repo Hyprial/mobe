@@ -19,7 +19,7 @@
 # Over the handwritten budget it no longer returns split-required: the model gets the PR's declared
 # `## Architecture` section and a per-file list (path, status, counts, serialized patch size) instead of
 # the patches and reviews against the declaration. The section goes in its own field, cut at 8000
-# characters, so the 4096-character body cut never removes it. pr-hygiene requires the section exactly
+# characters, so the 4096-character body cut never removes it. contributing-rules requires the section exactly
 # when section_required is true, i.e. when this review would hand the PR to the model. The model may
 # still return split-required when implementation and normative changes are mixed.
 # Decision 2026-12-08: the PR API refreshes base.sha only when the PR is pushed, while GitHub recomputes
@@ -255,7 +255,8 @@ def actor_turn(pull, files, mappings):
         note(line)
     state, description = verdict.status()
     url = f'https://github.com/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{os.environ.get("GITHUB_RUN_ID", "")}'
-    publish(pull, state, description, url, context=actor_check.CONTEXT)
+    for context in (actor_check.CONTEXT, 'no-new-blocking-waits'):
+        publish(pull, state, description, url, context=context)
     return verdict
 
 

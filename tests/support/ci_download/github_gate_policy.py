@@ -18,8 +18,8 @@ import tests.support.ci.ci_workflow_policy as tree
 from tests.support.ci_download.runners import GITHUB_HOSTED_VM_LABELS, matrix_runs_on_values
 
 GATE_FILE = "gate.yml"
-PR_HYGIENE_FILE = "pr-hygiene.yml"
-REQUIRED_CHECK_OWNERS = {"gate": GATE_FILE, "pr-hygiene": PR_HYGIENE_FILE}
+CONTRIBUTING_RULES_FILE = "contributing-rules.yml"
+REQUIRED_CHECK_OWNERS = {"gate": GATE_FILE, "contributing-rules": CONTRIBUTING_RULES_FILE}
 STRICT_FILES = frozenset(REQUIRED_CHECK_OWNERS.values())
 GITHUB_HOSTED_RUNNER_LABELS = GITHUB_HOSTED_VM_LABELS | {"ubuntu-latest"}
 POWERSHELL_SHELLS = frozenset({"pwsh", "powershell", "pwsh.exe", "powershell.exe"})
@@ -48,8 +48,8 @@ def gate_path() -> Path:
     return tree.WORKFLOW_DIR / GATE_FILE
 
 
-def pr_hygiene_path() -> Path:
-    return tree.WORKFLOW_DIR / PR_HYGIENE_FILE
+def contributing_rules_path() -> Path:
+    return tree.WORKFLOW_DIR / CONTRIBUTING_RULES_FILE
 
 
 WORKFLOW_DIR = tree.WORKFLOW_DIR
