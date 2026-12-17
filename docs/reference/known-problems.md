@@ -299,6 +299,7 @@
 | KP-465 | macOS 双 daemon 迁移后离线启动返回 `SERVICE_UNAVAILABLE`，未记录预期的 Magpie 状态探测 | 待核实，2026-12-16 |
 | KP-466 | 运行中的 turn 收到排队批次后，测试首次派发计数为 0，预期为 1 | 登记观察，原因 UNKNOWN，2026-12-16 |
 | KP-467 | 脚本安装升级失败后 `mobe` 命令消失 | 修复中，已验证重跑安装脚本可恢复，2026-12-16 |
+| KP-468 | Discord 网关收到关闭码 4002 后，测试等待第二次连接超时 | 待查，原因 UNKNOWN，2026-12-17 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
 | KP-288 | Lark exit 75 退避测试在把注入时钟拨过退避期后 `reconcile()` 仍答 0，没有重启第三个 worker（与 KP-174 方向相反） | 待查（退避用注入时钟，子进程退出与观测是真实时间；先登记，机理后看；KP-174 不重开）；核实 2026-12-14 |
 | KP-290 | Lark 重连风暴测试偶发只扫一轮（`calls` 为 1）：第一轮 0.02 s 的 reconcile 期限包住了测试自己的 100 次回调 | 待查（读代码的假设，未实测；倾向只改测试）；核实 2026-12-14 |
@@ -4950,6 +4951,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象与影响。#754 的提交 `80c1c5019c5cfd24bb09c89b0096412a250dd9e2` 在 CI 运行 `49004511236` 的作业 `150728800564` 中，`tests/daemon/harnesses/codex/app_server/ownership/test_ownership.py::test_repeated_process_stop_finishes_an_incomplete_forced_cleanup` 第 526 行第二次调用 `process.stop()` 时抛出 `RuntimeError: test app-server turn runtime did not drain`，导致分片失败。
 - 依据。该用例设置 `stop_timeout_seconds=0.01`（10 ms）。`src/mobe/core/runtime/harness/streaming/failure.py:96` 在剩余时间内未能排空运行时时抛出异常。测试文件和流式运行时与 dev `55ac85e7b6cdfccb8a242f4817783d9e8f5db9db` 相同。原提交本地焦点测试通过，尚未确认 CI 的触发条件或实际产品影响。
 - 后续观测（2026-12-14）。#865 的 gate 运行 `49209249222`、pytest (4) 作业 `151384811951` 中，同一用例在第 526 行第二次调用 `process.stop()` 时再次从 `src/mobe/core/runtime/harness/streaming/failure.py:96` 抛出 `RuntimeError: test app-server turn runtime did not drain`。该分片有 1 项失败、8,875 项通过、18 项跳过和 12 条告警（1,566.67 s）；#865 未改该测试或相关流式运行时。本次仍只登记复发，不作根因判断。
+- 复发（2026-12-17）。#1180 合入 dev 的 `e4fd563b6c`，推送检查 `50014117689` 首轮 pytest (2) 作业 `154170834850` 中，同一测试第 526 行第二次调用 `process.stop()` 时再次报 `RuntimeError: test app-server turn runtime did not drain`。停止预算仍为 10 ms。本分片另有 KP-468，共 2 failed、10098 passed、27 skipped、2 xfailed。触发原因 UNKNOWN。
 - 原规避与决定。保留停止超时和断言，出现同一错误时保留作业日志并单跑该用例核对。由 Codex turn runtime 线负责排查，本次只登记。
 
 ## KP-439 开发工具浮动球遮挡聊天页的「设备」按钮
@@ -5237,3 +5239,10 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。完整版本相同默认不重装。新工具在独立目录安装并自检，切换后再次核对，正式入口或回执验证失败则回滚。已损坏的安装通过上述命令恢复，不做迁移。
 - 依据。2026-12-16 在 macOS 的独立 HOME、XDG、uv 工具与命令目录中，真实 uv 0.11.7 原地安装缺少入口的测试 wheel 后退出 2，旧工具消失。中断安装也能留下缺少入口的工具目录。上述两种状态均通过公开脚本恢复到 stable 0.5.6.2，两个入口均返回正确版本。回归测试见 `tests/shell/upgrades/test_atomic_install.py`。
 - 负责人。安装与自动升级维护者。
+
+## KP-468 Discord 网关收到关闭码 4002 后，测试等待第二次连接超时
+
+- 决定（2026-12-17）。待查，原因 UNKNOWN。保留原断言和超时。
+- 现象与依据。dev `e4fd563b6c` 的 gate `50014117689` 首轮 pytest (2) 作业 `154170834850` 中，`tests/daemon/adapters/discord/test_gateway_ws.py::test_remote_resume_close_codes_reconnect_with_durable_tuple[4002]` 在第 430 行等待第二次连接，3 秒后抛出 `TimeoutError`。回环服务同时记录握手失败，读取 HTTP 请求行时连接已关闭。尚未执行新连接上的会话恢复断言。
+- 影响与规避。该用例与 KP-438 一同失败，首轮未能推进 internal 轨道。同一提交仅重跑失败作业一次，第二轮 pytest (2) 作业 `154184372029` 为 10100 passed、27 skipped、2 xfailed，gate 通过。两项失败的根因仍未确定。线上 Discord 重连影响 UNKNOWN。暂无已验证的规避办法。再次出现时对照关闭事件、拨号和握手的时间记录。
+- 负责人。Discord adapter 维护者。
