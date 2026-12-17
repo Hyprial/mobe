@@ -28,6 +28,7 @@ from .network.create import (
     create_default_org,
     org_create_intent,
     org_key_for_space_id,
+    read_org_name,
     validate_name,
 )
 from .network.join.proof import (
@@ -101,6 +102,7 @@ __all__ = [
     "create_default_org",
     "org_create_intent",
     "org_key_for_space_id",
+    "read_org_name",
     "validate_name",
     "step_caps",
     "ADDRESS_V2_SCHEME",

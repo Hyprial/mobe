@@ -78,13 +78,24 @@ def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(auth
     assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
 
 
-def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(authority):
+def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(authority, monkeypatch):
+    observed = []
+    record = org_admission.member_joined
+
+    def observe(app, **event):
+        observed.append(event)
+        record(app, **event)
+
+    monkeypatch.setattr(org_admission, "member_joined", observe)
     space, _ = _create_bound_org(authority, "group-directory")
     fs = authority._orgfs_runtime.facade
     fs.update_space_meta(space, {"orgName": "校样团队"})
     fields = dict(tailnet_id=space, space_id=space, invite_id="join-person",
                   owner="copyeditor", device_id="dev-1", peer=PEER_1)
     assert admit_org_member(authority, **fields) == ""
+    event, = observed
+    assert set(event) == {"org", "org_name", "member", "added_at"}
+    assert event["org_name"] == "校样团队"
     fs.update_space_meta(space, {"orgName": "新名称"})
     assert admit_org_member(authority, **fields) == ""
     item, = Reader(authority).request("list")["items"]
@@ -98,10 +109,7 @@ def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(
 def test_long_labels_do_not_break_a_notification_page(authority, owner, org_name):
     from mobe.core.app.application.messaging.notifications import member_joined
 
-    space, _ = _create_bound_org(authority, "group-long")
-    fs = authority._orgfs_runtime.facade
-    fs.update_space_meta(space, {"orgName": org_name})
-    member_joined(authority, fs=fs, space_id=space, org="group-long", member="user:" + owner,
+    member_joined(authority, org_name=org_name, org="group-long", member="user:" + owner,
                   added_at="2026-12-17T01:00:00Z")
     reader = Reader(authority)
     item, = reader.request("list")["items"]
@@ -126,7 +134,9 @@ def test_optional_metadata_cannot_prevent_admission_notices(authority, meta):
                 raise meta
             return meta
 
-    member_joined(authority, fs=Directory(), space_id="desk", org="group-desk", member="user:bob",
+    label = org_admission._notification_org_name(Directory(), "desk")
+    assert label is None
+    member_joined(authority, org_name=label, org="group-desk", member="user:bob",
                   added_at="2026-12-17T01:00:00Z")
     item, = Reader(authority).request("list")["items"]
     assert item["text"] == "bob 已加入组织，请查看成员名册。"
