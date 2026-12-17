@@ -88,7 +88,7 @@ function snapshotOf(account: AccountSnapshot['account'], device: AccountSnapshot
 }
 
 describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
-  it('shows setup progress on confirmed signed-out settings without hiding the sign-in flow', async () => {
+  it('shows sign-in without an onboarding checklist', async () => {
     mountSettings({
       authenticated: false,
       accountActions: {
@@ -97,9 +97,9 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
       },
     });
 
-    const stepper = await screen.findByRole('navigation', { name: '首次设置进度' });
-    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('账号登录');
-    expect(screen.getByRole('button', { name: '登录 mobe' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: '登录 mobe' })).toBeEnabled();
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '接入 AI' })).toBeNull();
   });
 
   it('does not fabricate setup progress when account status is unconfirmed or refused', async () => {
@@ -136,6 +136,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       accountActions: { getAccountState, initializeDevice },
     });
 
@@ -147,8 +148,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     expect(initializeDevice).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
-    const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
-    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('接入引擎');
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
   });
 
   it('checks read-only state and never resends device write when device readiness is unknown (B01)', async () => {
@@ -163,6 +163,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
 
     mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       accountActions: { getAccountState, initializeDevice },
     });
 
@@ -178,6 +179,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const user = userEvent.setup();
     const { navigate } = mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       hasDeviceRead: true,
       hasProviders: true,
       accountActions: {
@@ -217,6 +219,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const user = userEvent.setup();
     const { navigate } = mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       hasDeviceRead: true,
       hasProviders: false,
       accountActions: {
@@ -235,6 +238,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const user = userEvent.setup();
     mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       accountActions: {
         getAccountState: vi.fn(async () =>
           snapshotOf({ status: 'authenticated', owner: 'alice@example.invalid' }, { status: 'ready' }),
@@ -281,23 +285,19 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(within(modeGroup).getByRole('radio', { name: '账号登录' })).toBeChecked();
   });
 
-  it('lets signed-in users step back from engine setup to inspect device readiness (B01)', async () => {
-    const user = userEvent.setup();
+  it('shows device status independently without prompting to connect AI', async () => {
     mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'device-status' },
       accountActions: {
         getAccountState: vi.fn(async () =>
           snapshotOf({ status: 'authenticated', owner: 'alice@example.invalid' }, { status: 'ready' }),
         ),
       },
     });
-
-    await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' });
-    await user.click(screen.getByRole('button', { name: '返回上一步' }));
-    expect(screen.getByText('当前设备已就绪')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: '继续配置 AI 引擎' }));
-    expect(screen.getByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    expect(await screen.findByText('当前设备已就绪')).toBeVisible();
+    expect(screen.getByRole('button', { name: '刷新设备状态' })).toBeEnabled();
+    expect(screen.queryByText(/配置 AI 引擎/)).toBeNull();
   });
 
   it('shows ErrorState and retries when device preparation fails', async () => {
@@ -305,6 +305,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const initializeDevice = vi.fn(async () => ({ status: 'failed' as const, message: '设备登记失败，请重试。', retryable: true }));
     mountSettings({
       authenticated: true,
+      route: { page: 'settings', section: 'ai' },
       accountActions: {
         getAccountState: vi.fn(async () =>
           snapshotOf(
@@ -360,7 +361,7 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     expect(within(dialog).getByRole('button', { name: '安装指南' })).toBeInTheDocument();
   });
 
-  it('connects LoginRequiredPage welcome transition into real App settings sign-in and ready engine guidance', async () => {
+  it('keeps account and AI separate after login without a setup or organization prompt', async () => {
     const user = userEvent.setup();
     let authenticated = false;
     const accountActions: AccountActions = {
@@ -381,6 +382,12 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     await user.click(screen.getByRole('button', { name: '去登录' }));
 
     await user.click(await screen.findByRole('button', { name: '登录 mobe' }));
-    expect(await screen.findByRole('heading', { name: '为 mobe 配置 AI 引擎' })).toBeInTheDocument();
+    const ai = await screen.findByRole('button', { name: '接入 AI' });
+    expect(screen.getByRole('button', { name: '账号与登录' })).toBeVisible();
+    expect(screen.queryByText(/首次设置|继续加入组织|为 mobe 配置 AI 引擎/)).toBeNull();
+    await user.click(ai);
+    expect(await screen.findByRole('radiogroup', { name: 'AI 引擎' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '返回用户设置' }));
+    expect(await screen.findByRole('button', { name: '账号与登录' })).toBeVisible();
   });
 });

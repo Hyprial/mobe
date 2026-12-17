@@ -1,15 +1,9 @@
 /**
  * Decision record (first-use onboarding, #522 F01-F04 B01-B03, 2026-12-12):
- * - Pure data and state derivation for the first-use setup flow. Steps and device
- *   readiness come strictly from the real account/device snapshot; nothing invents
- *   credentials, login files, installation state, progress timers or engine bindings.
+ * - Harness options and guidance used in AI settings.
  * - Official Pi link references carry only host/path labels without absolute URLs so
  *   GUI request-path rules stay intact; validated external URLs may be injected by a host.
  */
-import type { StepDefinition } from '../../components/primitives';
-import type { AccountActionResult, DeviceActionResult } from '../../features/account';
-
-export type FirstUseStepId = 'account' | 'device' | 'engine';
 export type FirstUseHarnessId = 'codex' | 'claude-code' | 'pi' | 'antigravity';
 export type FirstUseAuthMode = 'key' | 'account';
 export type PiOfficialLinkId = 'home' | 'quickstart';
@@ -91,55 +85,10 @@ export const PI_GUIDE_STEPS: readonly string[] = [
   '在 Pi 中发送一条消息。收到回复后，回到 mobe，点击「使用 Pi」。',
 ];
 
-export const SIGNED_OUT_STEPS: readonly StepDefinition[] = [
-  { id: 'account', label: '账号登录', status: 'active' },
-  { id: 'device', label: '设备准备', status: 'pending' },
-  { id: 'engine', label: '接入引擎', status: 'pending' },
-];
-
-export interface FirstUseProgress {
-  readonly currentId: FirstUseStepId;
-  readonly steps: readonly StepDefinition[];
-}
-
 export function harnessOptionById(id: FirstUseHarnessId): FirstUseHarnessOption {
   return FIRST_USE_HARNESSES.find((item) => item.id === id) ?? FIRST_USE_HARNESSES[0]!;
 }
 
 export function authModeLabel(mode: FirstUseAuthMode): string {
   return mode === 'key' ? 'API key' : '账号登录';
-}
-
-export function deriveFirstUseProgress(input: {
-  readonly account: AccountActionResult;
-  readonly device: DeviceActionResult;
-  readonly deviceBusy: boolean;
-  readonly inspectingDevice: boolean;
-}): FirstUseProgress | null {
-  if (input.account.status === 'unauthenticated') {
-    return { currentId: 'account', steps: SIGNED_OUT_STEPS };
-  }
-  if (input.account.status !== 'authenticated') {
-    return null;
-  }
-  const deviceStatus: StepDefinition['status'] = input.deviceBusy
-    ? 'active'
-    : input.device.status === 'ready'
-      ? 'completed'
-      : input.device.status === 'failed'
-        ? 'failed'
-        : input.device.status === 'unknown' || input.device.status === 'unavailable'
-          ? 'blocked'
-          : 'active';
-  const engineReadyToConfigure = !input.deviceBusy && input.device.status === 'ready';
-  const engineStatus: StepDefinition['status'] = engineReadyToConfigure ? 'active' : 'pending';
-  const currentId: FirstUseStepId = !engineReadyToConfigure || input.inspectingDevice ? 'device' : 'engine';
-  return {
-    currentId,
-    steps: [
-      { id: 'account', label: '账号登录', status: 'completed' },
-      { id: 'device', label: '设备准备', status: deviceStatus },
-      { id: 'engine', label: '接入引擎', status: engineStatus },
-    ],
-  };
 }

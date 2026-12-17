@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1.2; owner items 27–29):
- * - 用户设置 is one route with sections: the list, 个人资料, 显示名称, 外观 and 账号与登录. 语言与时区 is not rendered
+ * - 用户设置 is one route with sections: the list, 个人资料, 显示名称, 外观, 账号与登录, 当前设备 and 接入 AI. 语言与时区 is not rendered
  *   (owner item 29: no i18n); a route naming it, or naming a section whose row is not offered, shows the list.
  * - A row exists only when what it opens works: 更换头像 needs the avatar page, 显示名称 needs both profile
  *   methods, 账号与登录 needs a signed-in account. 外观 is always there, so the page renders even unconnected.
@@ -20,7 +20,7 @@ import type { AuthOpenResult } from '../../../../platform/auth';
 import type { AccountProgress } from '../account-types';
 
 export type ThemeChoice = 'light' | 'dark' | 'system';
-export type UserSettingsSection = 'profile' | 'display-name' | 'appearance' | 'account';
+export type UserSettingsSection = 'profile' | 'display-name' | 'appearance' | 'account' | 'device-status' | 'ai';
 type RouteSection = UserSettingsSection | 'language';
 
 export const THEME_LABELS: Readonly<Record<ThemeChoice, string>> = { light: '浅色', dark: '深色', system: '跟随系统' };
@@ -133,6 +133,8 @@ const TITLES: Readonly<Record<'list' | UserSettingsSection, string>> = {
   'display-name': '显示名称',
   appearance: '外观',
   account: '账号与登录',
+  'device-status': '当前设备',
+  ai: '接入 AI',
 };
 
 function profileRows(input: UserSettingsInput): SettingsRowModel[] {
@@ -157,11 +159,18 @@ function listGroups(input: UserSettingsInput): SettingsGroupModel[] {
   if (input.account.kind === 'signed-in' || (input.account.kind === 'unconfirmed' && !input.signIn)) {
     groups.push({ title: '账号', rows: [{ id: 'account', label: '账号与登录', value: null }] });
   }
+  if (input.account.kind === 'signed-in') {
+    groups.push({ title: '设备与 AI', rows: [
+      { id: 'device-status', label: '当前设备', value: null },
+      { id: 'ai', label: '接入 AI', value: null },
+    ] });
+  }
   return groups;
 }
 
 function offered(input: UserSettingsInput, section: RouteSection | undefined): 'list' | UserSettingsSection {
   if (section === undefined || section === 'language') return 'list';
+  if (section === 'device-status' || section === 'ai') return input.account.kind === 'signed-in' ? section : 'list';
   if (section === 'appearance') return section;
   if (section === 'profile') return profileRows(input).length > 0 ? section : 'list';
   if (section === 'display-name') return input.profile && input.canEditName ? section : 'list';

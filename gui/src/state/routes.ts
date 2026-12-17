@@ -40,7 +40,7 @@ export type AgentEditTab = 'basics' | 'members' | 'flow' | 'run';
 export type OrgTab = 'overview' | 'members' | 'sub-orgs' | 'machines' | 'topology' | 'files' | 'invites';
 export type OrgManageTab = 'basics' | 'roster' | 'sub-orgs';
 export type DeviceSection = 'overview' | 'services' | 'provider-keys' | 'platforms' | 'diagnostics' | 'updates';
-export type SettingsSection = 'profile' | 'display-name' | 'appearance' | 'language' | 'account';
+export type SettingsSection = 'profile' | 'display-name' | 'appearance' | 'language' | 'account' | 'device-status' | 'ai';
 
 export interface FeedBlockRef {
   readonly conversationId: string;

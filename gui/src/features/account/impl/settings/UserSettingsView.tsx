@@ -5,7 +5,7 @@
  * - The list is grouped rows that open a section; a row's current value sits at its end. Sub-pages render one
  *   thing each: the name form, the appearance choice, or the account facts with 退出本机登录.
  * - The sign-in block heads the list when the model carries one; while a login runs only its progress shows.
- * - Optional `onboarding` slot lets the route compose first-use progress and engine guidance inside the list
+ * - The section slot renders device status or AI configuration only on the selected subpage
  *   without coupling the account feature to `app/`. Each region links its landmark to a visible heading via
  *   `aria-labelledby` for desktop and phone screen-reader navigation.
  */
@@ -25,7 +25,7 @@ import type {
 export interface UserSettingsViewProps {
   readonly model: UserSettingsViewModel;
   readonly actions: UserSettingsActions;
-  readonly onboarding?: ReactNode;
+  readonly sectionContent?: ReactNode;
 }
 
 function Groups({ groups, actions }: { readonly groups: readonly SettingsGroupModel[]; readonly actions: UserSettingsActions }) {
@@ -174,10 +174,10 @@ function SignIn({ signIn, actions }: { readonly signIn: SignInModel; readonly ac
   );
 }
 
-export function UserSettingsView({ model, actions, onboarding }: UserSettingsViewProps) {
+export function UserSettingsView({ model, actions, sectionContent }: UserSettingsViewProps) {
   return (
     <div className="user-settings">
-      {model.section === 'list' && onboarding ? onboarding : null}
+      {sectionContent}
       {model.signIn ? <SignIn signIn={model.signIn} actions={actions} /> : null}
       {model.section === 'list' || model.section === 'profile' ? <Groups groups={model.groups} actions={actions} /> : null}
       {model.section === 'display-name' && model.displayName ? <DisplayNameForm form={model.displayName} actions={actions} /> : null}

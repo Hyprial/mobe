@@ -95,7 +95,9 @@ async function checkLogin(rejectFirst) {
         return observation;
       });
       await start.click();
-      await page.getByText('为 mobe 配置 AI 引擎', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '账号与登录', exact: true }).waitFor();
+      await page.getByRole('button', { name: '接入 AI', exact: true }).waitFor();
+      assert.equal(await page.getByText(/首次设置|继续加入组织|为 mobe 配置 AI 引擎/).count(), 0);
       const status = await read('onboarding.status');
       assert.equal(status.authenticated, true);
       assert.equal(status.deviceReady, true);

@@ -43,11 +43,11 @@ function input(overrides: Partial<Input> = {}): Input {
 const rows = (model: Model) => model.groups.flatMap((group) => group.rows.map((row) => `${group.title}/${row.id}`));
 
 describe('user settings view model', () => {
-  it('offers only 外观 and 账号与登录 to a signed-in account with no profile or avatar port', () => {
+  it('offers separate appearance, account, device and AI settings to a signed-in account with no profile or avatar port', () => {
     const model = toUserSettingsViewModel(input());
     expect(model.section).toBe('list');
     expect(model.title).toBe('用户设置');
-    expect(rows(model)).toEqual(['偏好/appearance', '账号/account']);
+    expect(rows(model)).toEqual(['偏好/appearance', '账号/account', '设备与 AI/device-status', '设备与 AI/ai']);
     expect(model.groups[0]!.rows[0]!.value).toBe('跟随系统');
     expect(model.displayName).toBeNull();
   });

@@ -218,9 +218,10 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   const sub = model.section !== 'list';
   const canOpenProviderKeys = ctx.authenticated && ctx.ports !== undefined
     && hasDeviceRead(ctx.ports.device) && Boolean(ctx.ports.providers);
-  const onboarding = model.section === 'list' ? (
+  const sectionContent = model.section === 'ai' || model.section === 'device-status' ? (
     <FirstUseSetupCard
-      account={session.snapshot.account}
+      key={owner}
+      section={model.section}
       device={session.snapshot.device}
       statusLoaded={session.statusLoaded}
       busy={session.busy}
@@ -237,7 +238,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       title={model.title}
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
-      <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
+      <UserSettingsView model={model} actions={actions} sectionContent={sectionContent} />
     </ShellPage>
   );
 }

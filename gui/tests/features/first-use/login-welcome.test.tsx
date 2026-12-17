@@ -1,5 +1,5 @@
 /** Signed-out users start at login. An unknown account still needs a refresh. */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { LoginRequiredPage } from '../../../src/app/LoginRequiredPage';
@@ -16,11 +16,8 @@ describe('LoginRequiredPage', () => {
     expect(screen.queryByRole('button', { name: '重新开始' })).toBeNull();
     expect(onLogin).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: '登录 mobe 账号' })).toBeInTheDocument();
-    const stepper = screen.getByRole('navigation', { name: '首次设置进度' });
-    expect(within(stepper).getByText('账号登录')).toBeInTheDocument();
-    expect(within(stepper).getByText('设备准备')).toBeInTheDocument();
-    expect(within(stepper).getByText('接入引擎')).toBeInTheDocument();
-    expect(stepper.querySelector('[aria-current="step"]')).toHaveTextContent('账号登录');
+    expect(screen.queryByRole('navigation', { name: '首次设置进度' })).toBeNull();
+    expect(screen.queryByText(/AI 引擎/)).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '去登录' }));
     expect(onLogin).toHaveBeenCalledTimes(1);

@@ -1,8 +1,6 @@
 /**
  * Decision record (first-use onboarding, #522 F01-F04 B01-B03, 2026-12-12):
- * - Cohesive first-use progress, real device readiness check, and AI engine guidance
- *   composed on the settings landing list. Unconfirmed accounts render nothing here so
- *   error and refusal states stay strictly truthful.
+ * - Device and AI settings open independently from the user settings list.
  * - Device readiness is projected strictly from the real account/device snapshot; an
  *   unknown write outcome offers only read-only verification and never auto-resends.
  * - AI engine setup offers the four harnesses and API key vs account guidance without
@@ -10,7 +8,7 @@
  *   to the existing device provider-keys section when available, and missing ports or
  *   the missing built-in assistant launch warn via useNotifyUnavailable.
  */
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import {
   Button,
   Card,
@@ -18,15 +16,13 @@ import {
   Icon,
   LoadingState,
   Notice,
-  Stepper,
 } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
-import type { AccountActionResult, DeviceActionResult } from '../../features/account';
+import type { DeviceActionResult } from '../../features/account';
 import {
   FIRST_USE_AUTH_MODES,
   FIRST_USE_HARNESSES,
   authModeLabel,
-  deriveFirstUseProgress,
   harnessOptionById,
   type FirstUseAuthMode,
   type FirstUseExternalLinks,
@@ -36,7 +32,7 @@ import { PiGuideDialog } from './PiGuideDialog';
 import './first-use.css';
 
 export interface FirstUseSetupCardProps {
-  readonly account: AccountActionResult;
+  readonly section: 'ai' | 'device-status';
   readonly device: DeviceActionResult;
   readonly statusLoaded: boolean;
   readonly busy: 'read' | 'login' | 'device' | 'logout' | null;
@@ -51,7 +47,7 @@ export interface FirstUseSetupCardProps {
 }
 
 export function FirstUseSetupCard({
-  account,
+  section,
   device,
   statusLoaded,
   busy,
@@ -65,23 +61,12 @@ export function FirstUseSetupCard({
   externalLinks,
 }: FirstUseSetupCardProps) {
   const notifyUnavailable = useNotifyUnavailable();
-  const headingId = useId();
   const [harness, setHarness] = useState<FirstUseHarnessId>('codex');
   const [authMode, setAuthMode] = useState<FirstUseAuthMode>('key');
-  const [inspectingDevice, setInspectingDevice] = useState(false);
   const [piGuideOpen, setPiGuideOpen] = useState(false);
 
   const deviceBusy = busy === 'device' || (!statusLoaded && busy === 'read');
-  const progress = deriveFirstUseProgress({
-    account,
-    device,
-    deviceBusy,
-    inspectingDevice,
-  });
-
-  if (!progress) {
-    return null;
-  }
+  const showDevice = section === 'device-status' || deviceBusy || device.status !== 'ready';
 
   const selectedHarness = harnessOptionById(harness);
   const guidanceText =
@@ -110,22 +95,9 @@ export function FirstUseSetupCard({
   };
 
   return (
-    <section className="first-use-section" aria-labelledby={headingId}>
+    <div className="first-use-section">
       <Card padding="lg" className="first-use-card">
-        <div className="first-use-card__head">
-          <h2 id={headingId} className="first-use-card__title">首次设置</h2>
-          <Stepper
-            ariaLabel="首次设置进度"
-            currentId={progress.currentId}
-            steps={progress.steps}
-          />
-        </div>
-
-        {account.status === 'unauthenticated' ? (
-          <p className="first-use__hint">
-            完成账号登录后，再确认当前设备状态并前往配置 AI 引擎。
-          </p>
-        ) : progress.currentId === 'device' ? (
+        {showDevice ? (
           <div className="first-use__panel" data-first-use-step="device">
             {deviceBusy ? (
               <LoadingState
@@ -136,13 +108,10 @@ export function FirstUseSetupCard({
               <>
                 <Notice tone="positive" title="当前设备已就绪" data-inline-feedback="state">
                   {deviceName
-                    ? `当前设备 ${deviceName} 已就绪，可以继续配置 AI 引擎。`
-                    : '当前设备已就绪，可以继续配置 AI 引擎。'}
+                    ? `当前设备 ${deviceName} 已就绪。`
+                    : '设备状态已确认。'}
                 </Notice>
                 <div className="first-use__actions">
-                  <Button variant="primary" onClick={() => setInspectingDevice(false)}>
-                    继续配置 AI 引擎
-                  </Button>
                   <Button
                     variant="text"
                     size="compact"
@@ -225,18 +194,8 @@ export function FirstUseSetupCard({
           </div>
         ) : (
           <div className="first-use__panel" data-first-use-step="engine">
-            <div className="first-use__panel-bar">
-              <Button
-                variant="text"
-                size="compact"
-                leadingIcon={<Icon name="arrow-left" />}
-                onClick={() => setInspectingDevice(true)}
-              >
-                返回上一步
-              </Button>
-            </div>
             <div className="first-use__engine-head">
-              <h3 className="first-use__engine-title">为 mobe 配置 AI 引擎</h3>
+              <h2 className="first-use__engine-title">为 mobe 配置 AI 引擎</h2>
               <p className="first-use__hint">
                 选择引擎和授权方式，再前往当前设备配置真实凭据。选择本身不会保存密钥或视为已连接。
               </p>
@@ -314,6 +273,6 @@ export function FirstUseSetupCard({
         }}
         {...(externalLinks ? { externalLinks } : {})}
       />
-    </section>
+    </div>
   );
 }
