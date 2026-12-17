@@ -46,6 +46,13 @@ def _bool_param(params: dict[str, Any], label: str) -> bool:
     return value
 
 
+def authority_service_for_app(app: Any):
+    """Bind authority operations to this daemon's request service."""
+    from ...ipc import _request_service
+
+    return _request_service(app)
+
+
 def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, Any]:
     from ... import ipc
 
@@ -157,6 +164,7 @@ def claim_and_create_default_org(
 
 __all__ = [
     "activate_authority",
+    "authority_service_for_app",
     "claim_and_create_default_org",
     "committed_org_deletion",
     "default_create_intent",
