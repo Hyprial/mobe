@@ -215,3 +215,23 @@ def test_only_verified_peer_can_supply_application(golden_daemon, monkeypatch):
     finally:
         first.close()
         second.close()
+
+
+def test_approval_loses_authority_when_space_owner_changes(case, monkeypatch):
+    from tests.daemon.conversations.group_sharing.test_remote_members import _change_space_owner
+
+    boot, read, inspect, routes, _, _, execute = case
+    pending = inspect()
+    grant = pending.review(pending.manager, revoke=False, at=10**14)
+    _change_space_owner(boot, monkeypatch, routes[0])
+    with pytest.raises(PermissionError):
+        execute(grant, grant.receptionist, now=10**14)
+    assert not read.state.member(grant.target)
+
+
+def test_application_cannot_convert_root_created_elsewhere(case):
+    _, read, inspect, _, _, _, _ = case
+    created, *rest = read.entries
+    view = replace(read, entries=(replace(created, writer="other-node"), *rest))
+    with pytest.raises(PermissionError):
+        inspect(view=view)

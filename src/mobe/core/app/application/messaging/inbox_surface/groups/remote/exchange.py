@@ -23,9 +23,7 @@ def _owner(app):
 
 def _admitted(read, route, *, receiving=False):
     destination = route.local if receiving else route.peer
-    source = route.peer if receiving else route.local
-    if (read.pending or read.group_id or read.state.created_by != canonical_user_uri(source["owner"])
-            or route.view.get("authorityDeviceId") != source["deviceId"]):
+    if not seats.authority_matches(read, route, receiving=receiving):
         return {}
     joins = dict(read.state.join_ids)
     result = {}
@@ -73,14 +71,8 @@ def _project(read, route):
     return lines
 
 
-def _owns(app, route, owner):
-    fs = app._require_orgfs_runtime().facade
-    return any(row.space_id == route.view["spaceId"] and row.owner == canonical_user_uri(owner)
-               for row in fs.spaces())
-
-
 def _snapshot(app, route, cid, lines):
-    if not isinstance(lines, list) or not lines or not _owns(app, route, route.peer["owner"]):
+    if not isinstance(lines, list) or not lines or not seats.owns(app, route, route.peer["owner"]):
         return None
     entries = []
     for line in lines:
@@ -167,7 +159,7 @@ class GroupExchange:
         active = {route.pin for route in routes}
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
         for route in routes:
-            if self.stop.is_set() or not _owns(self.app, route, self.app.owner):
+            if self.stop.is_set() or not seats.owns(self.app, route, self.app.owner):
                 continue
             for cid, read in groups:
                 key = (cid, route.pin)
@@ -193,7 +185,7 @@ class GroupExchange:
         from ..delivery import deliver_written
 
         if action == "application":
-            if not _owns(self.app, route, self.app.owner):
+            if not seats.owns(self.app, route, self.app.owner):
                 return False
             from . import authority
 
@@ -227,7 +219,7 @@ class GroupExchange:
     def _accept(self, route, cid, data):
         from ..messages import _mentions, _message, append_message
 
-        if (not _owns(self.app, route, self.app.owner) or not isinstance(data, dict)
+        if (not seats.owns(self.app, route, self.app.owner) or not isinstance(data, dict)
                 or not isinstance(data.get("entry"), str) or not isinstance(data.get("mentions"), list)):
             return False
         if set(data) != {"entry", "join", "mentions"}:
@@ -249,7 +241,7 @@ class GroupExchange:
         else:
             if entry.from_address != author.address:
                 return False
-            _, live = seats.resolve(self.app, "org/" + quote(route.org, safe="") + "/" + author.address)
+            _, live = seats.resolve(self.app, "org/" + quote(route.org, safe="") + "/" + author.address, read)
             if live.pin != route.pin:
                 return False
         stored = next((row for row in read.entries if row.entry_id == entry.entry_id), None)

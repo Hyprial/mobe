@@ -871,6 +871,16 @@ append to the root, grant membership or promote its local view to a writer
 when disconnected. Neither a delivery receipt nor an approval record
 establishes membership.
 
+Creating a local group on another account or device still writes to that
+creator's own private chat space. Creation does not designate an organization
+or move the document. To share a root, the creator must own the organization
+space identified by the authenticated route. The single creation entry must
+name that creator and record the same device as the route's authority.
+A mismatch prevents adding an organization seat and executing a reception
+request. A second device of the same owner cannot take over a shared log.
+The receiving peer checks the creator and creation device against the
+authenticated source before accepting a projection.
+
 **Why a filtered view is necessary.** The [chat space access assessment](../../docs/design/chat-space-and-group-chat-probe-2026-11-17.md#5-文档当作传输时的准入问题-5)
 concerns the difference between storage access and admission to a group.
 OrgFS and the Storage Port still persist the original document. Replicating

@@ -366,7 +366,7 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     if reference.startswith("org/"):
         from .remote import seats
 
-        candidate, route = seats.resolve(app, reference)
+        candidate, route = seats.resolve(app, reference, read)
         scope, seat = seats.scope(route), seats.binding(route)
         if any(entry.system and entry.system.scope not in (None, scope) for entry in entries):
             raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
