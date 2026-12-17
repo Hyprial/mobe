@@ -22,6 +22,7 @@ import { orgPermissions } from '../domain/selectors';
 import { OrgAddressPanel, RequestPolicyControl } from '../request/OrgRequestPanels';
 import type { OrgEntryShell } from '../entry/use-org-entry-controller';
 import { personAvatarKey } from '../overview/use-org-overview-controller';
+import { AuthorityControls } from './AuthorityControls';
 import { MemberSheet } from './MemberSheet';
 import { ORG_MANAGE_TAB_LABELS } from './org-manage-view-model';
 import { SubOrgSheet } from './SubOrgSheet';
@@ -93,6 +94,7 @@ function Basics({ controller }: { readonly controller: OrgManageController }) {
           ) : null}
         </div>
       ) : null}
+      {org ? <AuthorityControls key={`authority-${org.id}`} org={org} /> : null}
       {perms.invite ? (
         <div key={model.org.id}>
           <OrgAddressPanel api={api} />

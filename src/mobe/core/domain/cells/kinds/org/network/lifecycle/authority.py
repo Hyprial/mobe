@@ -47,7 +47,7 @@ def authority_devices(
     status_reader: Callable[[StatusSelection], MembershipSnapshot],
     log: _Logger,
     node_id: str,
-) -> dict[str, bool | None]:
+) -> tuple[dict[str, bool | None], MembershipSnapshot | None]:
     """Project each tailnet's authority onto the local device (read-only)."""
 
     try:
@@ -59,7 +59,7 @@ def authority_devices(
             "org.list.authority-unavailable",
             code=getattr(error, "code", type(error).__name__),
         )
-        return {}
+        return {}, None
     if snapshot.source == "unavailable":
         log(
             "warn",
@@ -67,7 +67,7 @@ def authority_devices(
             "org.list.authority-unavailable",
             code="MEMBERSHIP_NOT_INITIALIZED",
         )
-        return {}
+        return {}, None
     authority: dict[str, bool | None] = {}
     for row in snapshot.tailnets:
         tailnet_id = row.tailnet_id
@@ -79,7 +79,7 @@ def authority_devices(
             if isinstance(authority_device_id, str) and authority_device_id
             else None
         )
-    return authority
+    return authority, snapshot
 
 
 def require_roster_write_authority(

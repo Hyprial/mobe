@@ -41,6 +41,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
+from .membership.schemas import AUTHORITY_VIEW
 from .wire import (
     AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS,
@@ -320,6 +321,7 @@ _NETWORK_RESULT = {
     "properties": {
         "owner": {"type": ["string", "null"]},
         "orgs": {"type": "array", "items": _ORG},
+        "authorities": {"type": "object", "additionalProperties": AUTHORITY_VIEW},
         "acceptRequests": {"type": "object", "additionalProperties": _BOOL},
         "unavailableOrgs": {"type": "array", "items": _UNAVAILABLE_ORG},
         "dataProblems": {"type": "array", "items": _DATA_PROBLEM},

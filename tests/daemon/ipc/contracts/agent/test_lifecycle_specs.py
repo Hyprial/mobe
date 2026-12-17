@@ -874,6 +874,7 @@ def test_http_exposure_is_explicit() -> None:
         "onboarding.initialize",
         "onboarding.status",
         "org.address",
+        "org.authority.configure",
         "org.create",
         "org.delete",
         "org.fetch",

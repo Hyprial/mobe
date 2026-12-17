@@ -145,6 +145,7 @@ from .orgfs import BATCH3_ORGFS_BINDINGS, BATCH4_ORGFS_BINDINGS
 from .membership.request_specs import (
     ACCOUNT_INVITE_ERRORS, ACCOUNT_JOIN_ERRORS,
     ORG_ADDRESS_SPEC, ORG_REQUEST_ERRORS, ORG_REQUEST_PARAMS, ORG_REQUEST_POLICY_SPEC,
+    ORG_AUTHORITY_CONFIGURE_SPEC, org_authority_configure,
     org_address, org_request, org_request_policy_set,
 )
 from .view_specs import BATCH5_VIEW_BINDINGS
@@ -916,6 +917,7 @@ def org_fetch(
 
 ORG_BINDINGS = (
     (ORG_ADDRESS_SPEC, org_address),
+    (ORG_AUTHORITY_CONFIGURE_SPEC, org_authority_configure),
     (ORG_REQUEST_SPEC, org_request),
     (ORG_REQUEST_POLICY_SPEC, org_request_policy_set),
     (ORG_CREATE_SPEC, org_create),

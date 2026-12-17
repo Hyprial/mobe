@@ -46,6 +46,21 @@ def _bool_param(params: dict[str, Any], label: str) -> bool:
     return value
 
 
+def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, Any]:
+    from ... import ipc
+
+    org = _text_param(params, "org")
+    if not any(field in params for field in ("add", "remove", "policy")):
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Select a policy or a device.")
+    try:
+        result = ipc._request_service(app).configure_authorities(
+            org, policy=params.get("policy"), add=params.get("add"), remove=params.get("remove"),
+        )
+        return {"org": org, **result}
+    except (ipc.OrgFsError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+
+
 def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     """``org.address``: read-only shareable address for ``params.org``."""
     from ... import ipc
@@ -146,6 +161,7 @@ __all__ = [
     "committed_org_deletion",
     "default_create_intent",
     "ipc_org_address",
+    "ipc_org_authority_configure",
     "ipc_org_rename",
     "ipc_org_request_policy_set",
     "join_approved_request",
