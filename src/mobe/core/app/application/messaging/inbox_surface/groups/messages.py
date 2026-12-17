@@ -130,9 +130,12 @@ def append_message(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
             {"conversationId": entry.conversation_id, "blockId": feed_block_id},
         ) from None
-    written = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
+    stored = next((item for item in read.entries if item.entry_id == entry.entry_id), entry)
+    written = read.entry_for(entry.sender, stored)
+    if written is None:
+        return entry
     if not read.pending and (not read.group_id or written.mention_joins):
-        deliver_written(app, written, read.state)
+        deliver_written(app, written, read.state, projection=read)
     return written
 
 

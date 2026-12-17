@@ -367,3 +367,68 @@ def test_projected_mention_clips_earlier_quote_for_agent_on_arrival_and_recovery
     finally:
         first.close()
         second.close()
+
+
+@pytest.mark.parametrize("method", ["send", "reply"])
+def test_projection_limits_immediate_local_delivery_after_authority_confirms(golden_daemon, monkeypatch, method):
+    import json
+
+    from mobe.core.app.application.messaging.inbox_surface.groups.messages import reply_in_group, send_to_group
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    reader = "user:guest"
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author=reader))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest.agents.get = lambda key: SimpleNamespace(uri=ADDRESS, actor="bot") if key == BOT else None
+    delivered = []
+    guest._local_delivery = SimpleNamespace(deliver=lambda row: delivered.append(json.loads(row.payload)) or True)
+    guest._wake_dormant_agent = lambda *args, **kwargs: None
+    try:
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="user")
+        earlier = send(boot, cid, "before agent", key="before")["messageId"]
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        first.sync()
+        if method == "send":
+            params = {"conversationId": cid, "message": "answer", "replyTo": earlier, "mentions": [BOT]}
+            send_to_group(guest, params, sender=reader, summary="answer", block={})
+        else:
+            original = SimpleNamespace(conversation_id=cid, message_id="question",
+                                       payload=json.dumps({"groupMessageId": earlier}))
+            reply_in_group(guest, sender=reader, row=original, text="answer", summary="answer",
+                           pending=True, mentions=[BOT], no_mention=True)
+        [arrival] = delivered
+        assert arrival["message"] == "answer"
+        assert arrival["replyTo"]["messageId"] == earlier
+        assert arrival["replyTo"]["excerpt"] == ""
+        first.sync()
+        assert all(not row["replyTo"]["excerpt"] for row in delivered)
+        assert requests.read_for_member(guest, cid, reader).entries[-1].reply_to.excerpt == "before agent"
+    finally:
+        first.close()
+        second.close()
+
+
+def test_projected_history_uses_current_roster_and_visible_participants(golden_daemon, monkeypatch):
+    from mobe.core.app.application.messaging.inbox_surface.groups.history import group_history
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    first, second, _, _ = _pair(boot, monkeypatch)
+    guest = second.app
+    guest._conversation_placement = OwnerHomePlacement(guest, fs=LocalOrgFs(author="user:guest"))
+    guest._direct_messages = SimpleNamespace(groups=second)
+    guest._history_caller = lambda *args: SimpleNamespace(subject="user:guest")
+    try:
+        alpha = boot.agent_id("alpha")
+        boot.call(ADD, conversationId=cid, member="org/support/" + ADDRESS, idempotencyKey="bot")
+        boot.call("conversations.members.remove", conversationId=cid, memberId=alpha, idempotencyKey="left")
+        boot.call(ADD, conversationId=cid, member="org/support/user:guest", idempotencyKey="user")
+        first.sync()
+        page = group_history(guest, "conversations.history", {"conversationId": cid, "mode": "tail"}, "ipc")
+        assert alpha not in page["memberNames"]
+        assert page["memberNames"][BOT] == "Pat"
+        assert all(entry["system"]["memberId"] == "user:guest" for entry in page["entries"])
+    finally:
+        first.close()
+        second.close()

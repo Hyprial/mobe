@@ -11,8 +11,8 @@ GC3):
   with ``onBehalfOf`` the agent acted for) must be a current member; the
   owner always is. A partial log can confirm the owner who created the
   group, since that membership cannot be removed. Other callers need a
-  complete log to confirm current membership. A member reads the document
-  including what was written before it joined. Unknown group
+  complete log to confirm current membership. Local readers keep the full document.
+  On a receiving peer the current join bounds each reader. Unknown group
   ``CONVERSATION_NOT_FOUND``, other reader ``CONVERSATION_NOT_MEMBER``, a
   document that cannot be read ``DAEMON_UNAVAILABLE``: there is no other
   source to fall back to, so ``recordAvailable`` is always true.
@@ -172,8 +172,20 @@ def group_history(app: Any, method: str, params: dict[str, Any],
     reader = member_id_of(app, str(caller.subject))
     if reader is None or state.member(reader, pending=read.pending) is None:
         raise _not_member(group_id)
-    rows = tuple(_Row(entry) for entry in read.for_member(reader).entries)
+    visible = read.for_member(reader).entries
+    rows = tuple(_Row(entry) for entry in visible)
     names = _names(read.root_entries or read.entries)
+    if read.projected_joins is not None:
+        included = {member.member_id for member in state.members}
+        for entry in visible:
+            included.add(entry.sender)
+            included.update(entry.mentions)
+            if entry.system:
+                included.add(entry.system.member_id)
+            if entry.reply_to:
+                included.add(entry.reply_to.sender)
+        names = {mid: name for mid, name in names.items() if mid in included}
+        names.update({member.member_id: member.display_name or member.member_id for member in state.members})
     page = history_answer(
         params,
         read=partial(_read, rows),
