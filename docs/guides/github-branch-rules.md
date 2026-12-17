@@ -16,6 +16,15 @@
 3. 用 `gh api repos/{owner}/{repo}/rules/branches/dev` 回读生效的三项检查。
    若需回滚，先撤销新增的必需项，再回退工作流。
 
+## 阻塞等待检查改名
+
+2026-12-17，PR #1176 合入后，
+架构评审（`gh run view 50004701199`）在 PR #1177 的同一头提交上
+发布了新旧两个等待状态。核对两者一致后，dev 规则将旧名替换为 `no-new-blocking-waits`，
+保留 GitHub Actions 来源绑定（15368）。其他必需项和 main 规则不变。
+合入后由 `gate.yml` 的 `actor-turn-audit` 检查账本增长，状态来源仍须是 dev 上的
+`architecture-review.yml`。详见 [CI 工作流与必需检查](../reference/ci-workflows.md)。
+
 ## 团队与仓库角色
 
 组织里已有三个团队。本文假设它们的 slug 是 `dev`、`prod`、`operator`；若不同，改
@@ -40,7 +49,7 @@ New ruleset → Import a ruleset 逐个导入。
 
 | 文件 | 对象 | 规则 |
 | --- | --- | --- |
-| `dev.json` | `dev` | 只能经 PR 合入，1 个批准，有新提交时旧批准失效，评审对话须全部解决，必需检查 `gate`、`actor-turn-waits`、`contributing-rules`，禁止强推与删除 |
+| `dev.json` | `dev` | 只能经 PR 合入，1 个批准，有新提交时旧批准失效，评审对话须全部解决，必需检查 `gate`、`no-new-blocking-waits`、`contributing-rules`，禁止强推与删除 |
 | `main.json` | `main` | 必需检查只有 `gate`，另加 code owner 批准，其他同上 |
 | `version-tags.json` | `v*` tag | 创建、移动、删除都只允许组织管理员（版本 tag 不可变） |
 | `track-tags.json` | `stable`、`nightly`、`internal` tag | 创建、移动、删除只允许组织管理员 |

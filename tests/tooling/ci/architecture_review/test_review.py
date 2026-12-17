@@ -19,7 +19,7 @@ def untouched_actor_turn(monkeypatch):
 
 
 @pytest.mark.parametrize('problems', [[], ['new wait']])
-def test_wait_status_transition_publishes_the_same_verdict_on_the_pr_head(monkeypatch, problems):
+def test_wait_status_publishes_only_the_required_context_on_the_pr_head(monkeypatch, problems):
     pull = {'state': 'open', 'number': 7, 'head': {'sha': SHA}, 'base': {'sha': 'b' * 40, 'ref': 'dev'}}
     posted = []
 
@@ -36,11 +36,10 @@ def test_wait_status_transition_publishes_the_same_verdict_on_the_pr_head(monkey
     monkeypatch.setattr(review.actor_check, 'check', lambda *args, **kwargs: verdict)
     assert REAL_ACTOR_TURN(pull, [], []) is verdict
     state, description = verdict.status()
-    assert posted == [
-        {'context': context, 'state': state, 'description': description,
-         'target_url': 'https://github.com/org/repo/actions/runs/42'}
-        for context in ('actor-turn-waits', 'no-new-blocking-waits')
-    ]
+    assert posted == [{
+        'context': 'no-new-blocking-waits', 'state': state, 'description': description,
+        'target_url': 'https://github.com/org/repo/actions/runs/42',
+    }]
 
 
 def test_explanation_is_from_author_for_reviewed_head_only():

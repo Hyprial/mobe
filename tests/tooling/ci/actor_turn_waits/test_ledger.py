@@ -79,12 +79,21 @@ def test_growth_with_the_reviews_success_status_passes():
     assert run(BASE, GROWN) == []
 
 
+def test_audit_accepts_only_the_current_wait_status():
+    api = github()
+    statuses = api(f"commits/{HEAD}/statuses?per_page=100")
+    statuses[1]["context"] = "actor-turn-waits"
+    assert not audit.reviewed(api, HEAD)
+    statuses[1]["context"] = "no-new-blocking-waits"
+    assert audit.reviewed(api, HEAD)
+
+
 @pytest.mark.parametrize("problem", [{"status": None}, {"status": "failure"}, {"status": "pending"},
                                      {"creator": "someone-with-a-pat"}, {"path": ".github/workflows/gate.yml"}])
 def test_growth_without_a_trusted_review_success_fails_closed(problem):
     problems = run(BASE, GROWN, **problem)
     assert any("ledger row added" in line for line in problems)
-    assert any("no trusted actor-turn-waits success" in line for line in problems)
+    assert any("no trusted no-new-blocking-waits success" in line for line in problems)
 
 
 def test_growth_with_owner_forced_merge_and_override_row_passes():
