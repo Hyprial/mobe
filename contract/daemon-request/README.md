@@ -683,16 +683,35 @@ the record, there is no separate list.
   method is implemented; implementing it replaces the binding and keeps the
   declaration.
 
-The declared-only methods are `conversations.unread.list`,
-`conversations.read.mark`, `conversations.title.set`, `conversations.find`,
-the `notifications.*` and `avatar.*` families, `agent.library.list`,
-`user.device.list`, `user.profile.get`, `user.profile.set`, `daemon.restart`
+The declared-only methods are `conversations.title.set`, `conversations.find`,
+the `avatar.*` family, `agent.library.list`, `user.device.list`, `daemon.restart`
 and `autoupdate.history`.
 
 Avatar pictures move in chunks (`avatar.image.upload.begin/append/commit`,
 `avatar.image.read`; 64 KiB per chunk) because the GUI session host caps a
 request body at 128 KiB. The examples' picture bytes are the synthetic sentinel
 text, so the sensitive-material scan applies to them unchanged.
+
+## Owner display name
+
+A local operator can read `user.profile.get` with an empty object and save a
+name with `user.profile.set`. Both use the active login and its existing user
+cell. Neither accepts an account selector. A permanent home binding alone
+does not authorize a logged-out account. The owner must match the current
+login, issuer, subject, writer and cell. An unavailable store never supplies
+an empty default profile.
+
+The read returns `displayName` and the cell's actual `revision`. An unnamed
+new cell starts at revision 1 and returns a null name. Send that revision as
+`expectedRevision`. The wire format limits the name to 1–64 Unicode code
+points. The GUI trims before sending. The daemon validates the wire format,
+trims the value and rejects empty text, controls, unpaired surrogates and
+line or paragraph separators. The acknowledgement returns the committed
+name and revision. An unchanged value keeps its revision. Concurrent writes
+with an old revision return HTTP 409 (`PROFILE_REVISION_CONFLICT`) with the current
+profile in `data`. If the outcome is unknown, read the profile before
+considering another write. Changing this label leaves login, organization
+membership, device identity and delivery addresses unchanged.
 
 ## Conversation recaps and the feed
 

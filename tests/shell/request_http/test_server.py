@@ -765,3 +765,35 @@ def test_listener_must_finish_draining_before_the_server_reports_stopped():
     with pytest.raises(StartupRefusal, match="drain"):
         server._stop_uvicorn()
     assert listener.force_exit
+
+
+def test_profile_conflict_is_dispatched_409_with_current_revision(tmp_path: Path) -> None:
+    from mobe.kernel import DaemonRequestError
+
+    current = {"displayName": "夏", "revision": 5}
+    fixtures, _ = _fake(_entries())
+    writes = []
+
+    def request_once(method, params, **kwargs):
+        if method == "user.profile.set":
+            writes.append(params)
+            raise DaemonRequestError("PROFILE_REVISION_CONFLICT", "Profile has changed.", current)
+        return fixtures(method, params, **kwargs)
+
+    server = RequestHttpServer(_config(tmp_path), request_once=request_once)
+    server.start()
+    try:
+        path = "/daemon/request/user.profile.set"
+        body = {"displayName": "春", "expectedRevision": 4}
+        status, _, raw = _http(server, "POST", path, body=body, token=server.token)
+        reply = json.loads(raw)
+        assert writes == [body]
+        assert (status, reply["code"], reply["dispatch"]) == (409, "PROFILE_REVISION_CONFLICT", "dispatched")
+        assert reply["data"] == current
+        status, _, raw = _http(server, "GET", "/openapi.json", token=server.token, timeout=10)
+        assert status == 200
+        document = json.loads(raw)
+        schema = document["paths"][path]["post"]["responses"]["409"]["content"]["application/json"]["schema"]
+        Draft202012Validator(_inline_schema(document, schema)).validate(reply)
+    finally:
+        server.shutdown()

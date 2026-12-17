@@ -33,6 +33,13 @@ describe('user profile ports', () => {
     expect(apis.set).toBeUndefined();
   });
 
+  it('accepts a full-length name made of Unicode characters', async () => {
+    const { client, get } = fakeClient();
+    const result = { displayName: '🐬'.repeat(64), revision: 2 };
+    get.mockResolvedValueOnce(result);
+    await expect(createUserProfileApis({ client }).get!()).resolves.toEqual(result);
+  });
+
   it('reads the profile, an unset name included, and passes the signal', async () => {
     const { client, get } = fakeClient();
     get.mockResolvedValueOnce({ displayName: null, revision: 0 });

@@ -25,6 +25,7 @@
       "CATALOG_MISMATCH": 409,
       "CATALOG_STALE": 503,
       "VERSION_MISMATCH": 409,
+      "PROFILE_REVISION_CONFLICT": 409,
       "PROXY_REVISION_CONFLICT": 409,
       "DAEMON_UNAVAILABLE": 503,
       "DAEMON_RESTORING": 503,
@@ -20880,7 +20881,7 @@
           "reason": "a new account has no display name",
           "result": {
             "displayName": null,
-            "revision": 0
+            "revision": 1
           }
         },
         {
