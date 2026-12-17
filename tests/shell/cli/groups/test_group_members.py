@@ -132,3 +132,14 @@ def test_remove_json_is_the_daemon_answer(monkeypatch: pytest.MonkeyPatch) -> No
 
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == REMOVED
+
+
+def test_add_passes_a_scoped_organization_member_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = record(monkeypatch, {"conversations.members.add": ADDED})
+    reference = "org/desk%20%2F%20ops/user:guest"
+    result = invoke("members", "add", GROUP_ID, reference, "--json")
+    assert result.exit_code == 0, result.output
+    assert_declared_params(calls)
+    [(method, params)] = calls
+    assert method == "conversations.members.add"
+    assert _without_key(params) == {"from": OPERATOR, "conversationId": GROUP_ID, "member": reference}

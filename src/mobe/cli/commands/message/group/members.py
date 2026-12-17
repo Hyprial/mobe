@@ -16,7 +16,13 @@ from mobe.cli.commands.common.services import get_services
 @members_app.command("add")
 def members_add(
     conversation_id: str = typer.Argument(..., help=GROUP_HELP),
-    agent: str = typer.Argument(..., help="Member reference or application:<request> with the approved 32-character lowercase hex ID."),
+    agent: str = typer.Argument(
+        ...,
+        help=(
+            "Local member, org/<encoded-org>/user:<account> or org/<encoded-org>/<full-agent-URI> "
+            "for a verified organization member, or application:<request> with the approved 32-character lowercase hex ID."
+        ),
+    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Add a member or execute one approved application as the designated receptionist."""

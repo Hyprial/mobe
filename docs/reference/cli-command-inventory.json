@@ -4931,7 +4931,7 @@
           "multiple": false,
           "hidden": false,
           "type": "str",
-          "help": "Member reference or application:<request> with the approved 32-character lowercase hex ID.",
+          "help": "Local member, org/<encoded-org>/user:<account> or org/<encoded-org>/<full-agent-URI> for a verified organization member, or application:<request> with the approved 32-character lowercase hex ID.",
           "nargs": 1,
           "metavar": null,
           "default": null,
