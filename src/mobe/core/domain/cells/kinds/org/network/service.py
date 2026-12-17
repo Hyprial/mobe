@@ -633,6 +633,13 @@ class OrgNetworkService(TailnetLifecycle):
         annotate_deleted_orgs(self, view, org)
         return view
 
+    def configure_authorities(
+        self, org: str, *, policy: str | None = None, add: str | None = None, remove: str | None = None,
+    ) -> dict[str, Any]:
+        from .authorities import configure
+
+        return configure(self, org, policy=policy, add=add, remove=remove)
+
     def require_roster_write_authority(self, org: str, space_id: str) -> None:
         """M2: refuse org-cell roster writes off the tailnet authority device."""
 

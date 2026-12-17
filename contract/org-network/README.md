@@ -12,6 +12,23 @@ active, bound directory and returns the committed `{spaceId, name}` only after
 metadata readback. Creation, selection, invitations, membership, and deletion
 continue to use the stable UUID identity after a rename.
 
+## Root authority policy
+
+New root organizations store `policy/authorities.json` in their bound ACL
+space. The owner writes a JSON object with exactly two fields. The `policy`
+is `same-account-auto` for the default template and `owner-grant` for the
+ordinary template. The `authorities` list contains distinct device IDs and
+starts with the creator device. Children inherit the root list.
+
+Changing the template does not overwrite an existing document. Only the
+root owner can reconfigure the policy, grant an active device authority,
+remove a device from the list or transfer authority in one write. Removing
+the last entry fails with `LAST_AUTHORITY_REFUSED`. Concurrent changes
+reapply the selected additions and removals against the latest local
+document version. Membership and OrgFS access rights remain unchanged.
+
+## Network status
+
 `org.network` is a best-effort view with three independent panes:
 
 - `directory`, sourced from the local OrgFS projection;
