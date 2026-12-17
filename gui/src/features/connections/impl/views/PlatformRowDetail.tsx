@@ -52,7 +52,16 @@ export function PlatformRowDetail({ id, row, busy, actions }: PlatformRowDetailP
           <dt>绑定 Agent</dt>
           <dd>{row.boundAgent ?? '未绑定'}</dd>
         </div>
+        <div>
+          <dt>实时连接</dt>
+          <dd>{row.runtime}</dd>
+        </div>
+        <div>
+          <dt>历史补读</dt>
+          <dd>{row.history.label}</dd>
+        </div>
       </dl>
+      {row.history.hint && <p className="platforms-hint">{row.history.hint}</p>}
 
       <section className="platform-row__section" aria-labelledby={`authorization-${row.name}`}>
         <div className="platform-row__section-head">

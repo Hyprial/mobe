@@ -51,7 +51,7 @@ EXAMPLES = (
         method="user.profile.get",
         cases=(
             success("named", "alice set her display name", {}, {"displayName": "Alice Chen", "revision": 2}),
-            empty("unnamed", "no display name yet", {}, {"displayName": None, "revision": 0},
+            empty("unnamed", "no display name yet", {}, {"displayName": None, "revision": 1},
                   "a new account has no display name"),
             invalid_case("unexpected-field", "the read takes no params", {"user": "alice"},
                          "unexpected field user"),

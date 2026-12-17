@@ -39,6 +39,7 @@ export type ProfileState =
   | { readonly kind: 'failed' };
 
 export interface NameForm {
+  readonly needsCheck?: boolean;
   readonly draft: string;
   readonly saving: boolean;
   readonly error: string | null;
@@ -86,12 +87,8 @@ export interface SettingsGroupModel {
   readonly rows: readonly SettingsRowModel[];
 }
 
-export interface DisplayNameModel {
+export interface DisplayNameModel extends NameForm {
   readonly status: ProfileState['kind'];
-  readonly draft: string;
-  readonly saving: boolean;
-  readonly error: string | null;
-  readonly notice: string | null;
 }
 
 export interface AccountModel {
@@ -189,7 +186,8 @@ function accountModel(input: UserSettingsInput): AccountModel | null {
 export function validateDisplayName(value: string): string | null {
   const name = value.trim();
   if (name.length === 0) return '显示名称不能为空。';
-  if (name.length > 64) return '显示名称最多 64 个字。';
+  if (Array.from(name).length > 64) return '显示名称最多 64 个字。';
+  if (/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)) return '显示名称不能包含换行或控制字符。';
   return null;
 }
 

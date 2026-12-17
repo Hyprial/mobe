@@ -147,6 +147,13 @@ describe('用户设置 · 显示名称', () => {
     renderWithNotifications(<Page accountActions={signedIn()} profile={port.apis} section="display-name" />);
     await editName('New');
     expect(await screen.findByText(PROFILE_COPY.unknownUnread)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '保存' })).toBeNull();
+    expect(screen.getByLabelText('显示名称')).toHaveValue('New');
+    port.get.mockResolvedValueOnce({ displayName: 'New', revision: 4 });
+    await userEvent.click(screen.getByRole('button', { name: '重新核对' }));
+    expect(await screen.findByText(PROFILE_COPY.saved('New'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
+    expect(port.get).toHaveBeenCalledTimes(3);
     expect(port.set).toHaveBeenCalledTimes(1);
   });
 
@@ -158,6 +165,20 @@ describe('用户设置 · 显示名称', () => {
     await waitFor(() => expectUnavailableToast(`${PROFILE_COPY.subject}暂不可用。`));
     expect(screen.getByRole('button', { name: '保存' })).toBeEnabled();
     expect(screen.getByLabelText('显示名称')).toBeEnabled();
+  });
+
+  it('keeps the draft after a storage refusal and retries only on explicit save', async () => {
+    const port = profilePort();
+    port.set.mockRejectedValueOnce(new DomainError('DAEMON_UNAVAILABLE', 'busy', null, diag('dispatched')));
+    port.set.mockResolvedValueOnce({ displayName: 'New', revision: 4 });
+    renderWithNotifications(<Page accountActions={signedIn()} profile={port.apis} section="display-name" />);
+    const field = await editName('New');
+    expect(await screen.findByText(/暂时无法保存显示名称/)).toBeInTheDocument();
+    expect(field.value).toBe('New');
+    expect(port.set).toHaveBeenCalledTimes(1);
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    expect(await screen.findByText(PROFILE_COPY.saved('New'))).toBeInTheDocument();
+    expect(port.set.mock.calls).toEqual([['New', 3], ['New', 3]]);
   });
 
   it('shows a dispatched failure with its code', async () => {

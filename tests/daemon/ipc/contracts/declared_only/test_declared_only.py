@@ -68,8 +68,6 @@ FEED_BLOCKS: set[str] = set()
 NOTIFICATIONS = {"notifications.list", "notifications.seen", "notifications.status"}
 ACCOUNT = {
     "user.device.list",
-    "user.profile.get",
-    "user.profile.set",
     "daemon.restart",
     "autoupdate.history",
 }

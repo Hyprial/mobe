@@ -312,6 +312,8 @@ def test_the_real_registered_method_projection_loads_and_passes_the_checks(
         "notifications.list",
         "notifications.seen",
         "notifications.status",
+        "user.profile.get",
+        "user.profile.set",
         "feed.blocks.replies.list",
         "feed.blocks.ref.resolve",
     } | EXPECTED

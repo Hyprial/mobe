@@ -123,6 +123,14 @@ describe('user settings view model', () => {
     ]);
   });
 
+  it('counts Unicode characters like the contract and rejects control characters', () => {
+    expect(validateDisplayName('🐬'.repeat(64))).toBeNull();
+    expect(validateDisplayName('🐬'.repeat(65))).toBe('显示名称最多 64 个字。');
+    for (const value of ['a\nb', 'a\u0000b', 'a\u2028b', 'a\ud800b']) {
+      expect(validateDisplayName(value)).toBe('显示名称不能包含换行或控制字符。');
+    }
+  });
+
   it('validates the trimmed name: not empty, at most 64 characters', () => {
     expect(validateDisplayName('   ')).toBe('显示名称不能为空。');
     expect(validateDisplayName('a'.repeat(65))).toBe('显示名称最多 64 个字。');

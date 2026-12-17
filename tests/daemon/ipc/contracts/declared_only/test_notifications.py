@@ -1,5 +1,8 @@
 """The bell reads real events from the operator's own home."""
 
+from contextlib import closing
+import sqlite3
+
 import pytest
 
 from mobe.core.app.application import DaemonApplication
@@ -73,6 +76,91 @@ def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(auth
     assert reader.request("seen", throughSeq=newest["seq"]) == {"unseenCount": 1}
     assert Reader(authority).request("seen", throughSeq=older["seq"]) == {"unseenCount": 1}
     assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
+
+
+def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(authority, monkeypatch):
+    observed = []
+    record = org_admission.member_joined
+
+    def observe(app, **event):
+        observed.append(event)
+        record(app, **event)
+
+    monkeypatch.setattr(org_admission, "member_joined", observe)
+    space, _ = _create_bound_org(authority, "group-directory")
+    fs = authority._orgfs_runtime.facade
+    fs.update_space_meta(space, {"orgName": "校样团队"})
+    fields = dict(tailnet_id=space, space_id=space, invite_id="join-person",
+                  owner="copyeditor", device_id="dev-1", peer=PEER_1)
+    assert admit_org_member(authority, **fields) == ""
+    event, = observed
+    assert set(event) == {"org", "org_name", "member", "added_at"}
+    assert event["org_name"] == "校样团队"
+    fs.update_space_meta(space, {"orgName": "新名称"})
+    assert admit_org_member(authority, **fields) == ""
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "copyeditor 已加入组织「校样团队」。"
+    assert item["target"] == {"kind": "org", "org": "group-directory", "tab": "members"}
+    assert Reader(authority).request("status") == {"unseenCount": 1}
+
+
+@pytest.mark.parametrize("owner, org_name", [("bob", "组" * 500), ("a" * 600, "Desk"), ("b" * 600, "组" * 500)],
+                         ids=["long-org", "long-member", "long-both"])
+def test_long_labels_do_not_break_a_notification_page(authority, owner, org_name):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    member_joined(authority, org_name=org_name, org="group-long", member="user:" + owner,
+                  added_at="2026-12-17T01:00:00Z")
+    reader = Reader(authority)
+    item, = reader.request("list")["items"]
+    assert item["target"]["org"] == "group-long"
+    assert 0 < len(item["text"]) <= 500
+    assert item["text"].startswith(owner[:3]) and org_name[:3] in item["text"]
+    path, = authority.state_dir.glob("notifications-*.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        assert len(db.execute("SELECT body FROM join_text").fetchone()[0]) <= 500
+        db.execute("UPDATE join_text SET body = ?", ("长" * 501,))
+    old, = reader.request("list")["items"]
+    assert len(old["text"]) <= 500 and old["target"] == item["target"]
+
+
+@pytest.mark.parametrize("meta", [object(), None, RuntimeError("private detail")])
+def test_optional_metadata_cannot_prevent_admission_notices(authority, meta):
+    from mobe.core.app.application.messaging.notifications import member_joined
+
+    class Directory:
+        def space_meta(self, space):
+            if isinstance(meta, Exception):
+                raise meta
+            return meta
+
+    label = org_admission._notification_org_name(Directory(), "desk")
+    assert label is None
+    member_joined(authority, org_name=label, org="group-desk", member="user:bob",
+                  added_at="2026-12-17T01:00:00Z")
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "bob 已加入组织，请查看成员名册。"
+
+
+def test_unlabelled_membership_does_not_expose_identifiers(authority):
+    join(authority, "group-hidden")
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "有新成员加入组织，请查看成员名册。"
+    assert item["target"]["org"] == "group-hidden"
+
+
+def test_old_notification_keeps_its_target_and_read_state(authority):
+    reader = Reader(authority)
+    reader.request("status")
+    path, = authority.state_dir.glob("notifications-*.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE join_text")
+        db.execute("INSERT INTO joins(event, org, at_ms, seen) VALUES ('old', 'group-old', 10, 1)")
+    join(authority, "group-new")
+    newest, old = reader.request("list")["items"]
+    assert newest["unseen"] and not old["unseen"]
+    assert old["target"]["org"] == "group-old"
+    assert old["text"] == "有新成员加入组织，请查看成员名册。"
 
 
 def test_bad_cursor_and_unavailable_storage_never_look_empty(authority):

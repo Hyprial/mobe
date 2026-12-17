@@ -239,7 +239,8 @@ describe('AgentEditView', () => {
     expect(screen.queryByRole('tablist')).toBeNull();
     expect(screen.getByRole('heading', { name: '发布前确认' })).toBeInTheDocument();
     expect(screen.getByText('整理周报 → 写日报')).toBeInTheDocument();
-    expect(screen.getByText(/cell 版本 r4 → r5。发布时带上 expectedRevision 4/)).toBeInTheDocument();
+    expect(screen.getByText(/当前 cell 版本为 r4/)).toBeInTheDocument();
+    expect(screen.queryByText(/r4 → r5/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '发布' }));
     expect(onPublish).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: '返回修改' })).toBeInTheDocument();
