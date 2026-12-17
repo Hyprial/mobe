@@ -1,5 +1,8 @@
 """The bell reads real events from the operator's own home."""
 
+from contextlib import closing
+import sqlite3
+
 import pytest
 
 from mobe.core.app.application import DaemonApplication
@@ -73,6 +76,42 @@ def test_completed_membership_is_deduplicated_paged_and_seen_across_restart(auth
     assert reader.request("seen", throughSeq=newest["seq"]) == {"unseenCount": 1}
     assert Reader(authority).request("seen", throughSeq=older["seq"]) == {"unseenCount": 1}
     assert [item["unseen"] for item in reader.request("list")["items"]] == [True, False, False]
+
+
+def test_join_shows_the_admitted_member_and_org_name_but_targets_the_stable_key(authority):
+    space, _ = _create_bound_org(authority, "group-directory")
+    fs = authority._orgfs_runtime.facade
+    fs.update_space_meta(space, {"orgName": "校样团队"})
+    fields = dict(tailnet_id=space, space_id=space, invite_id="join-person",
+                  owner="copyeditor", device_id="dev-1", peer=PEER_1)
+    assert admit_org_member(authority, **fields) == ""
+    fs.update_space_meta(space, {"orgName": "新名称"})
+    assert admit_org_member(authority, **fields) == ""
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "copyeditor 已加入组织「校样团队」。"
+    assert item["target"] == {"kind": "org", "org": "group-directory", "tab": "members"}
+    assert Reader(authority).request("status") == {"unseenCount": 1}
+
+
+def test_unlabelled_membership_does_not_expose_identifiers(authority):
+    join(authority, "group-hidden")
+    item, = Reader(authority).request("list")["items"]
+    assert item["text"] == "有新成员加入组织，请查看成员名册。"
+    assert item["target"]["org"] == "group-hidden"
+
+
+def test_old_notification_keeps_its_target_and_read_state(authority):
+    reader = Reader(authority)
+    reader.request("status")
+    path, = authority.state_dir.glob("notifications-*.sqlite3")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE join_text")
+        db.execute("INSERT INTO joins(event, org, at_ms, seen) VALUES ('old', 'group-old', 10, 1)")
+    join(authority, "group-new")
+    newest, old = reader.request("list")["items"]
+    assert newest["unseen"] and not old["unseen"]
+    assert old["target"]["org"] == "group-old"
+    assert old["text"] == "有新成员加入组织，请查看成员名册。"
 
 
 def test_bad_cursor_and_unavailable_storage_never_look_empty(authority):

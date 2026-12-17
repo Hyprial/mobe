@@ -10,8 +10,10 @@ import json
 import re
 import sqlite3
 from typing import Any
+import unicodedata
 
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.core.runtime.ports import StorageError
+from mobe.kernel import DaemonRequestError, ipc_errors, is_user_id_segment, parse_user_uri
 
 
 @contextmanager
@@ -28,18 +30,44 @@ def _inbox(app: Any) -> Iterator[sqlite3.Connection]:
             "at_ms INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)"
         )
         db.execute("CREATE INDEX IF NOT EXISTS unread ON joins(seq) WHERE seen = 0")
+        db.execute("CREATE TABLE IF NOT EXISTS join_text (event TEXT PRIMARY KEY, body TEXT NOT NULL)")
         yield db
 
 
-def member_joined(app: Any, *, org: str, member: str, added_at: str) -> None:
+_UNKNOWN_JOIN = "有新成员加入组织，请查看成员名册。"
+
+
+def _label(value: object) -> str:
+    if not isinstance(value, str) or any(unicodedata.category(c) in {"Cc", "Cf"} for c in value):
+        return ""
+    return value.strip()
+
+
+def _join_text(fs: Any, space_id: str, org: str, member: str) -> str:
+    try:
+        name = _label(fs.space_meta(space_id).get("orgName"))
+    except (StorageError, OSError, ValueError, KeyError):
+        name = ""
+    owner = _label(parse_user_uri(member))
+    if is_user_id_segment(owner):
+        owner = ""
+    if not name or name == org:
+        return f"{owner} 已加入组织，请查看成员名册。" if owner else _UNKNOWN_JOIN
+    return f"{owner or '新成员'} 已加入组织「{name}」。"
+
+
+def member_joined(app: Any, *, fs: Any, space_id: str, org: str, member: str, added_at: str) -> None:
     try:
         event = sha256(f"{org}\0{member}\0{added_at}".encode()).hexdigest()
         at_ms = int(datetime.fromisoformat(added_at).timestamp() * 1000)
+        body = _join_text(fs, space_id, org, member)
         with _inbox(app) as db:
-            db.execute(
+            inserted = db.execute(
                 "INSERT INTO joins(event, org, at_ms) VALUES (?, ?, ?) ON CONFLICT(event) DO NOTHING",
                 (event, org, at_ms),
             )
+            if inserted.rowcount:
+                db.execute("INSERT INTO join_text(event, body) VALUES (?, ?)", (event, body))
     except (sqlite3.Error, OSError, ValueError, DaemonRequestError):
         app._log("warn", "org", "notifications.member_joined_failed")
 
@@ -57,7 +85,7 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
             )
         before = int(match[1])
     rows = db.execute(
-        "SELECT seq, event, org, at_ms, seen FROM joins "
+        "SELECT seq, event, org, at_ms, seen, body FROM joins LEFT JOIN join_text USING (event) "
         "WHERE (? IS NULL OR seq < ?) ORDER BY seq DESC LIMIT ?",
         (before, before, limit + 1),
     ).fetchall()
@@ -65,10 +93,10 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
         "items": [
             {
                 "id": event, "seq": seq, "kind": "org-member-joined",
-                "text": f"新成员已加入组织「{org}」。", "atMs": at_ms, "unseen": not seen,
+                "text": body or _UNKNOWN_JOIN, "atMs": at_ms, "unseen": not seen,
                 "target": {"kind": "org", "org": org, "tab": "members"},
             }
-            for seq, event, org, at_ms, seen in rows[:limit]
+            for seq, event, org, at_ms, seen, body in rows[:limit]
         ],
         "nextCursor": f"notifications-after-{rows[limit - 1][0]}" if len(rows) > limit else None,
     }

@@ -970,7 +970,7 @@ def admit_org_member(
                 ),
             )
             if record["state"] != "completed" and principal not in _local_owner_uris(app):
-                member_joined(app, org=target.name, member=principal, added_at=dir_added_at)
+                member_joined(app, fs=fs, space_id=space_id, org=target.name, member=principal, added_at=dir_added_at)
             return ""
     except _AdmitFailure as failure:
         if claim_releasable:
