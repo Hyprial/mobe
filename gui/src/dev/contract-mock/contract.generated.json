@@ -22228,6 +22228,372 @@
         }
       ]
     },
+    "user.provider.tools.cancel": {
+      "path": "/daemon/request/user.provider.tools.cancel",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "operationId": "example-flow"
+          },
+          {
+            "operationId": "example-flow"
+          },
+          {
+            "operationId": "example-flow"
+          }
+        ],
+        "properties": {
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "operationId"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "operationId": "example-flow"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "phase": "canceled",
+            "reason": "",
+            "received": 0,
+            "total": 100241570
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "operationId": "example-flow"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "operationId": "example-flow"
+          }
+        }
+      ]
+    },
+    "user.provider.tools.inspect": {
+      "path": "/daemon/request/user.provider.tools.inspect",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "tool": "pi"
+          },
+          {
+            "tool": "pi"
+          },
+          {
+            "tool": "pi"
+          }
+        ],
+        "properties": {
+          "tool": {
+            "enum": [
+              "magpie",
+              "codex",
+              "claude",
+              "pi",
+              "agy"
+            ]
+          }
+        },
+        "required": [
+          "tool"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "tool"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "tool": "pi"
+          },
+          "result": {
+            "automatic": false,
+            "compatibility": "unknown",
+            "platform": "Linux/x86_64",
+            "service": "on-demand",
+            "state": "missing",
+            "tool": "pi",
+            "version": ""
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "tool": "pi"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "tool": "pi"
+          }
+        }
+      ]
+    },
+    "user.provider.tools.install": {
+      "path": "/daemon/request/user.provider.tools.install",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "approve": true,
+            "tool": "magpie"
+          },
+          {
+            "approve": true,
+            "tool": "magpie"
+          },
+          {
+            "approve": true,
+            "tool": "magpie"
+          }
+        ],
+        "properties": {
+          "approve": {
+            "const": true
+          },
+          "tool": {
+            "const": "magpie"
+          }
+        },
+        "required": [
+          "tool",
+          "approve"
+        ],
+        "type": "object"
+      },
+      "selectors": [],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "approve": true,
+            "tool": "magpie"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "phase": "downloading",
+            "reason": "",
+            "received": 0,
+            "total": 100241570
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "approve": true,
+            "tool": "magpie"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "approve": true,
+            "tool": "magpie"
+          }
+        }
+      ]
+    },
+    "user.provider.tools.operation": {
+      "path": "/daemon/request/user.provider.tools.operation",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "operationId": "example-flow"
+          },
+          {
+            "operationId": "example-flow"
+          },
+          {
+            "operationId": "example-flow"
+          }
+        ],
+        "properties": {
+          "operationId": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "operationId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {
+        "empty": "A successful operation has a receipt."
+      },
+      "examples": [
+        {
+          "description": "Local operator request.",
+          "kind": "success",
+          "name": "accepted",
+          "params": {
+            "operationId": "example-flow"
+          },
+          "result": {
+            "operationId": "example-flow",
+            "phase": "downloading",
+            "reason": "",
+            "received": 0,
+            "total": 100241570
+          }
+        },
+        {
+          "description": "Unexpected parameter.",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "Unexpected parameter."
+          },
+          "kind": "invalid-params",
+          "name": "invalid",
+          "params": {
+            "extra": true
+          }
+        },
+        {
+          "description": "Account service unavailable.",
+          "error": {
+            "code": "SERVICE_UNAVAILABLE",
+            "message": "Model account service unavailable."
+          },
+          "kind": "domain-error",
+          "name": "unavailable",
+          "params": {
+            "operationId": "example-flow"
+          }
+        },
+        {
+          "description": "Only an admitted local operator may access accounts.",
+          "error": {
+            "code": "CALLER_NOT_AUTHORIZED",
+            "message": "Operator required."
+          },
+          "kind": "domain-error",
+          "name": "denied",
+          "params": {
+            "operationId": "example-flow"
+          }
+        }
+      ]
+    },
     "user.provider.update": {
       "path": "/daemon/request/user.provider.update",
       "paramsSchema": {

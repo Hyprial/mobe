@@ -253,7 +253,25 @@ UPDATE["oneOf"] = [
         ("create", ["custom"], ["settings", "confirm", "expectedRevision"]),
     )
 ]
+TOOL = {"enum": ["magpie", "codex", "claude", "pi", "agy"]}
+INSPECTION = obj({
+    "tool": TOOL, "state": {"enum": ["missing", "installed", "failed"]},
+    "service": {"enum": ["unknown", "stopped", "running", "unregistered", "on-demand"]},
+    "compatibility": {"enum": ["supported", "unknown", "unsupported"]},
+    "version": {"type": "string"}, "automatic": FLAG, "platform": TEXT,
+})
+INSTALL = obj({
+    "operationId": NAME,
+    "phase": {"enum": ["starting", "downloading", "verifying", "publishing", "installed", "failed", "canceled"]},
+    "received": {"type": "integer", "minimum": 0},
+    "total": {"type": "integer", "minimum": 0},
+    "reason": {"enum": ["", "integrity", "destination", "download"]},
+})
 METHODS = {
+    "user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),
+    "user.provider.tools.install": (obj({"tool": {"const": "magpie"}, "approve": {"const": True}}), INSTALL),
+    "user.provider.tools.operation": (OP, INSTALL),
+    "user.provider.tools.cancel": (OP, INSTALL),
     "user.provider.models": (PICKER, MODEL_CHOICES),
     "user.provider.update": (UPDATE, UPDATE_RESULT),
     "user.provider.list": (obj({"provider": NAME}, []), obj({"providers": items(PROVIDER)})),
@@ -335,6 +353,10 @@ def handle(action, app, params, *, trusted_message_origin=None):
     from ..model import admit
 
     admit(app, params, trusted_message_origin=trusted_message_origin)
+    if action.startswith("tools."):
+        from . import tools
+
+        return tools.handle(action, params)
     for name in ("secret", "callbackUrl"):
         if name in params:
             try:
@@ -388,7 +410,7 @@ def handle(action, app, params, *, trusted_message_origin=None):
 
 def binding(name, schemas):
     action = name.removeprefix("user.provider.")
-    read = action in ("list", "catalog", "models", "login.status")
+    read = action in ("list", "catalog", "models", "login.status", "tools.inspect", "tools.operation")
     mapped = (*_ERRORS.values(), *_ACTION_ERRORS.get(action, {}).values())
     errors = {code for code, _ in (*mapped, _UNAVAILABLE)} | {
         ipc_errors.CALLER_NOT_AUTHORIZED, ipc_errors.DAEMON_ERROR

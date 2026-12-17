@@ -17,7 +17,15 @@ _WAITING = {
     "verificationUrl": "https://example.test/device",
     "userCode": "AB-CD",
 }
+_DOWNLOAD = {**_OP, "phase": "downloading", "received": 0, "total": 100241570, "reason": ""}
 _EXAMPLES = {
+    "tools.inspect": ({"tool": "pi"}, {
+        "tool": "pi", "state": "missing", "service": "on-demand", "compatibility": "unknown",
+        "version": "", "automatic": False, "platform": "Linux/x86_64",
+    }),
+    "tools.install": ({"tool": "magpie", "approve": True}, _DOWNLOAD),
+    "tools.operation": (_OP, _DOWNLOAD),
+    "tools.cancel": (_OP, {**_DOWNLOAD, "phase": "canceled"}),
     "models": (
         {"harness": "pi"},
         {"models": [

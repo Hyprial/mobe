@@ -52,6 +52,7 @@ _ACCOUNT_TERMS = {
     ),
     f"{_CATALOG}/migration.py": (
         "'user.provider.catalog',",
+        *(f"'user.provider.tools.{action}'," for action in ("inspect", "install", "operation", "cancel")),
         "'user.provider.models',",
         "'user.provider.setEnabled',",
         "'user.provider.update',",
@@ -64,6 +65,10 @@ _ACCOUNT_TERMS = {
     _ACCOUNT_REQUESTS: (
         '"user.provider.catalog": (obj({"includeDirectory": FLAG}, []), CATALOG),',
         '"user.provider.models": (PICKER, MODEL_CHOICES),',
+        '"user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),',
+        '"user.provider.tools.install": (obj({"tool": {"const": "magpie"}, "approve": {"const": True}}), INSTALL),',
+        '"user.provider.tools.operation": (OP, INSTALL),',
+        '"user.provider.tools.cancel": (OP, INSTALL),',
         '"user.provider.setEnabled": (SET_ENABLED, SET_ENABLED),',
         '"user.provider.update": (UPDATE, UPDATE_RESULT),',
         '"managed_provider": (',

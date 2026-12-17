@@ -57,6 +57,8 @@
 
 ## 生命周期、登录和模型
 
+设备工具检测与按需安装（2026-12-17，[#1177](https://github.com/Hyprial/mobe/pull/1177)、[#912](https://github.com/Hyprial/mobe/issues/912)）遵循[本机操作员契约](../../contract/identity/device-tools.md)。登录、组织与群聊不要求个人模型配置。程序、服务、凭据与 Agent 模型绑定各自核对，安装程序不启动服务。
+
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
 | <a id="d-daemon"></a>daemon 作为唯一常驻后端，GUI 先确保 daemon | 2026-11-15 | [负责人裁定 L58](/../../blob/238f2a39c6fd7eb65f2dd2317c221c017a879958/AGENTS.md#L58) | 生效中 | bootstrap、GUI launcher | 关闭界面不停止 daemon |
