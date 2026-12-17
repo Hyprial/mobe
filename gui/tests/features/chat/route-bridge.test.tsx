@@ -280,6 +280,64 @@ describe('returning to conversations after creating a group elsewhere', () => {
     expect(onOpen).not.toHaveBeenCalled();
   });
 
+  it('clears just the startup directory error when a later list read succeeds', async () => {
+    const { tree, caps, list, page } = directory();
+    list.mockRejectedValueOnce(new Error('lookup offline')).mockResolvedValueOnce(page());
+    render(tree({}));
+    expect(await screen.findByText(/会话目录读取失败：lookup offline/)).toBeVisible();
+    const chat = renderHook(() => useSharedConnectedChat(caps)).result.current!;
+    await act(() => chat.refreshDirectory());
+    expect(screen.getByRole('navigation', { name: '最近对话' })).toBeVisible();
+    expect(screen.queryByText(/会话目录读取失败/)).toBeNull();
+  });
+
+  it.each(['late', 'removed', 'failed'] as const)('retains the newer list when a document lookup is %s', async outcome => {
+    const { caps, list, page } = directory();
+    const value: GuiCapabilities = { ...caps, messageRead: {
+      ...caps.messageRead!, query: async () => [{ messageId: 'm', conversationId: SEND_ID, from: OWNER, to: WORKER, createdAtMs: 1 }],
+    } };
+    list.mockResolvedValueOnce({ entries: [], nextCursor: null });
+    const chat = renderHook(() => useSharedConnectedChat(value)).result.current!;
+    await act(() => chat.start());
+    let release!: () => void;
+    list.mockImplementationOnce(() => new Promise((resolve, reject) => {
+      release = () => outcome === 'failed' ? reject(new Error('earlier failure')) : resolve(page());
+    }));
+    act(() => chat.select(WORKER));
+    expect(list).toHaveBeenCalledTimes(2);
+    list.mockResolvedValueOnce(outcome === 'removed' ? { ...page([other]), entries: [] } : page([other]));
+    await act(() => chat.refreshDirectory());
+    await act(async () => { release(); });
+    await waitFor(() => expect(chat.getSnapshot().entries[WORKER]?.historyStatus).toBe(outcome === 'removed' ? 'unread' : 'ready'));
+    expect(chat.getSnapshot().groups).toEqual([other]);
+  });
+
+  it('keeps the later refresh if the initial list arrives last', async () => {
+    const { caps, list, page } = directory();
+    let release!: (reply: PageResult) => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const chat = renderHook(() => useSharedConnectedChat(caps)).result.current!;
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    list.mockResolvedValueOnce(page([other]));
+    const fresh = chat.refreshDirectory();
+    await act(async () => { release(page()); await Promise.all([fresh, chat.start()]); });
+    expect(chat.getSnapshot()).toMatchObject({ status: 'ready', groups: [other] });
+  });
+
+  it('uses the same in-flight read when opening a newly created group', async () => {
+    const { tree, caps, list, page } = directory();
+    const view = render(tree());
+    const chat = renderHook(() => useSharedConnectedChat(caps)).result.current!;
+    await act(() => chat.start());
+    let release!: (reply: PageResult) => void;
+    list.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const created = chat.refreshDirectory(GROUP);
+    view.rerender(tree({ conversationId: GROUP }));
+    await act(async () => { release(page()); await created; });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(chat.getSnapshot().groups).toEqual([head]);
+  });
+
   it.each(['newer', 'generation', 'account'])('ignores a delayed read after a %s change', async kind => {
     const { list, caps, page } = directory();
     const probe = renderHook(value => useSharedConnectedChat(value), { initialProps: caps });
