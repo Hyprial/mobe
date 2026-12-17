@@ -220,6 +220,11 @@ loop (2026-10-28: 271 failed starts in 1 h 49 min). The daemon now owns the thro
 - Every `daemon.start.failed` event carries `code` (the daemon/sidecar error code token, or `null`),
   `attempt` (consecutive failed starts, 1-based) and `backoffMs` (`5000 * 2^(attempt-1)`, capped
   at `60000`). The stderr mirror carries `code` only when one exists.
+- When local forwarding startup times out during `actor-runtime-forwarding-reconfigure`,
+  `daemon.start.failed` reports `FORWARDING_UNAVAILABLE`. The diagnostic names the missing
+  `hello` or `running` response. No membership probe is issued against that failed start.
+  If the sidecar starts and a remote authority cannot be reached, the membership failure
+  retains its original `AUTHORITY_UNREACHABLE` code. Startup and relaunch budgets are unchanged.
 - The counter is persisted at `<state>/daemon-start-failures.json` (atomic, mode 0600) as
   `{count, firstAt, lastAt, lastCode, lastPhase}` and is deleted when `daemon.ready` is logged.
   `mobe doctor` reports it as the `daemon-start-failures` check (`warn` below 3, `fail` from 3)

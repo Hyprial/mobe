@@ -11,7 +11,7 @@ from mobe.core.edge.services.tailnet import (
     startup_exclusions,
     validate_managed_listeners,
 )
-from mobe.core.runtime.ports import AllLocal, PreparedSpaceImport
+from mobe.core.runtime.ports import AllLocal, PreparedSpaceImport, TailnetError
 from mobe.identity import org_from_space_name
 
 
@@ -75,5 +75,7 @@ def start_before_transport(
     validate_managed_listeners(listen, connect)
     app.zenoh_listen = listen
     plans = plan_migrations(app)
-    app._start_forwarding_supervisor()
+    startup_failure = app._start_forwarding_supervisor()
+    if isinstance(startup_failure, TailnetError):
+        raise startup_failure
     migrate_for_app(app, plans)

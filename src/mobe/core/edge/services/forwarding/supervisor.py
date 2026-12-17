@@ -523,18 +523,18 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
 
     # -- write side --------------------------------------------------------
 
-    def ensure_started(self) -> None:
+    def ensure_started(self) -> ForwardingSidecarError | None:
         """Perform the first start attempt, synchronously, exactly once."""
 
         if self._state_owner is not None:
             if self._state_owner.call(_SupervisorAction.BEGIN_START) is True:
-                self._spawn(expected_generation=0)
+                return self._spawn(expected_generation=0)
             return
         with self._lock:
             if self._first_happened or self._closed:
                 return
             self._first_happened = True
-        self._spawn(expected_generation=0)
+        return self._spawn(expected_generation=0)
 
     def restart(self, *, reason: str) -> None:
         """Atomically replace the current child after an identity reissue.
@@ -823,7 +823,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 detail=str(error)[:500],
             )
 
-    def _spawn(self, *, expected_generation: int) -> None:
+    def _spawn(self, *, expected_generation: int) -> ForwardingSidecarError | None:
         cell: dict[str, Any] = {"backend": None, "exit": None}
         token = uuid.uuid4().hex
 
@@ -876,7 +876,9 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 detail=str(error)[:500],
             )
             self._account_for_failure(reason="start-failed", exit_status=None)
-            return
+            if isinstance(error, ForwardingSidecarError) and error.details.get("startupStage") in ("hello", "running"):
+                return error
+            return None
         if self._own_io:
             controller = ForwardingControllerAuthority(
                 controller, actor_host=self._actor_host, exposure_control=exposure_control,
